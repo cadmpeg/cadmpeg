@@ -3823,6 +3823,13 @@ fn decode_result(
     crate::assemble::state_loopless_faces(&mut ir, &mut body.losses);
     ir.source = Some(crate::assemble::source_meta(scan, matched)?);
     body.notes = crate::container::notes(scan);
+    if scan.document_kind.is_non_part() {
+        body.losses
+            .push(CatiaLossCode::SourceNonPartDocumentKind.note(format!(
+                "document kind is {}; the part grammar does not apply",
+                scan.document_kind.as_str()
+            )));
+    }
     if let Some(loss) = crate::dialect::dialect_loss(matched) {
         body.losses.push(loss);
     }

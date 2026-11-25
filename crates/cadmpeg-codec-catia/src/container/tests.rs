@@ -684,6 +684,7 @@ fn container_summary_exposes_extent_words_in_logical_order() {
         has_outer_container_declarations: false,
         census: Census::default(),
         variant: Variant::Unknown,
+        document_kind: crate::V5DocumentKind::UnknownV5,
     };
     let summary = summarize_service(&scan);
     assert_eq!(
@@ -1510,4 +1511,258 @@ fn absent_outer_declarations_do_not_create_modeling_scope() {
     let inventory = super::parse_outer_container_declarations(&class_strings, |_| None);
     assert!(!inventory.has_declarations);
     assert!(inventory.resolved.is_empty());
+}
+
+fn synthetic_outer_descriptor(name: &str, phys_off: u32, phys_len: u32) -> Vec<u8> {
+    let mut b = vec![0u8; 0x54];
+    b[0x0c..0x10].copy_from_slice(&phys_len.to_be_bytes());
+    let mut pos = 0x10;
+    for byte in name.bytes() {
+        b[pos] = byte;
+        b[pos + 1] = 0x00;
+        pos += 2;
+    }
+    b[0x50..0x54].copy_from_slice(&1u32.to_be_bytes());
+    b.extend_from_slice(&phys_off.to_be_bytes());
+    b.extend_from_slice(&phys_len.to_be_bytes());
+    b.extend_from_slice(&phys_len.to_be_bytes());
+    b.extend_from_slice(&0u32.to_be_bytes());
+    b.extend_from_slice(&0u32.to_be_bytes());
+    b
+}
+
+fn synthetic_outer_v5(streams: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut body = Vec::new();
+    let mut offsets = Vec::new();
+    for (name, payload) in streams {
+        let off = u32::try_from(16 + body.len()).expect("fixture fits u32");
+        let len = u32::try_from(payload.len()).expect("fixture fits u32");
+        body.extend_from_slice(payload);
+        offsets.push((*name, off, len));
+    }
+    let mut dir = Vec::new();
+    dir.extend_from_slice(super::DIR_MAGIC);
+    for (name, off, len) in offsets {
+        dir.extend_from_slice(&synthetic_outer_descriptor(name, off, len));
+    }
+    dir.extend_from_slice(b"CB__END");
+    let dir_off = u32::try_from(16 + body.len()).expect("fixture fits u32");
+    let dir_len = u32::try_from(dir.len()).expect("fixture fits u32");
+
+    let mut file = Vec::new();
+    file.extend_from_slice(OUTER_MAGIC);
+    file.extend_from_slice(&dir_off.to_be_bytes());
+    file.extend_from_slice(&dir_len.to_be_bytes());
+    file.extend_from_slice(&body);
+    file.extend_from_slice(&dir);
+    file
+}
+
+fn framed_declaration_payload(entries: &[(&str, &str, [u32; 4])]) -> Vec<u8> {
+    let mut data = Vec::new();
+    for (ordinal, (class_name, base_class, uuid)) in entries.iter().enumerate() {
+        let mut record = vec![0; 40];
+        record[8..12].copy_from_slice(b"\x01\x00\x03\x00");
+        record[12..16].copy_from_slice(&(u32::try_from(ordinal + 1).unwrap()).to_le_bytes());
+        record[16..24].copy_from_slice(b"\x01\x00\x6c\x00\x02\x00\x00\x00");
+        record[32..36].copy_from_slice(b"\x02\x00\x81\x20");
+        record.extend_from_slice(class_name.as_bytes());
+        record.push(0);
+        record.extend_from_slice(base_class.as_bytes());
+        record.extend_from_slice(&[0, 0]);
+        record.extend_from_slice(b"\x03\x00\xf7\x00\x03\x00\x00\x00");
+        for word in uuid {
+            record.extend_from_slice(&word.to_be_bytes());
+        }
+        data.extend(record);
+    }
+    data
+}
+
+#[test]
+fn classify_v5_document_distinguishes_part_product_cgr_and_shape() {
+    let part = standard_catpart();
+    assert_eq!(
+        crate::classify_v5_document(&part),
+        crate::V5DocumentKind::CatPart
+    );
+    assert!(super::looks_like_catia(&part));
+    assert_eq!(
+        crate::test_support::with_service_context(|ctx| {
+            CatiaCodec.detect(ctx, cadmpeg_core::decode::View::over_retained(&part))
+        })
+        .expect("detect"),
+        Confidence::High
+    );
+
+    let (part_with_base_prod, _) =
+        crate::test_support::test_container::outer_container_catpart(b"part-body-payload");
+    assert_eq!(
+        crate::classify_v5_document(&part_with_base_prod),
+        crate::V5DocumentKind::CatPart
+    );
+    assert!(super::looks_like_catia(&part_with_base_prod));
+
+    let part_with_external_product_ref =
+        outer_body_catpart(&external_reference_segment("subassembly.CATProduct"));
+    assert!(super::looks_like_catia(&part_with_external_product_ref));
+
+    // Reference text containing `ASMPRODUCT` or `CATProdCont` must not classify
+    // an outer body as a `.CATProduct` or suppress detection.
+    let e5_with_asmproduct_ref =
+        outer_body_catpart(&external_reference_segment("ASMPRODUCT.CATPart"));
+    assert_eq!(
+        crate::classify_v5_document(&e5_with_asmproduct_ref),
+        crate::V5DocumentKind::UnknownV5
+    );
+    assert!(super::looks_like_catia(&e5_with_asmproduct_ref));
+
+    let e5_with_catprodcont_ref =
+        outer_body_catpart(&external_reference_segment("CATProdCont_ref.CATPart"));
+    assert_eq!(
+        crate::classify_v5_document(&e5_with_catprodcont_ref),
+        crate::V5DocumentKind::UnknownV5
+    );
+
+    let product_data = framed_declaration_payload(&[("CATProdCont", "CATFeatCont", [1, 2, 3, 4])]);
+    let product = synthetic_outer_v5(&[("Data", &product_data)]);
+    assert_eq!(
+        crate::classify_v5_document(&product),
+        crate::V5DocumentKind::CatProduct
+    );
+    assert!(super::looks_like_catia(&product));
+    assert_eq!(
+        crate::test_support::with_service_context(|ctx| {
+            CatiaCodec.detect(ctx, cadmpeg_core::decode::View::over_retained(&product))
+        })
+        .expect("detect"),
+        Confidence::High
+    );
+    let product_summary = CatiaCodec
+        .inspect(
+            &mut Cursor::new(product.as_slice()),
+            &cadmpeg_core::decode::InspectOptions::default(),
+        )
+        .expect("inspect product container");
+    assert!(product_summary
+        .notes
+        .iter()
+        .any(|note| note.contains("document kind: CATProduct")));
+    assert!(product_summary
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CatiaLossCode::SourceNonPartDocumentKind.kind()));
+    let decoded_product = CatiaCodec
+        .decode(
+            &mut Cursor::new(product.as_slice()),
+            &cadmpeg_ir::codec::DecodeOptions::default(),
+        )
+        .expect("decode product fallback");
+    assert!(decoded_product
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CatiaLossCode::SourceNonPartDocumentKind.kind()));
+
+    // Incidental `Data` bytes in a `.cgr` payload do not defeat outer directory CGR detection.
+    let cgr = synthetic_outer_v5(&[("Header", b"Data-hdr"), ("SceneGraph", b"sg-bytes")]);
+    assert_eq!(
+        crate::classify_v5_document(&cgr),
+        crate::V5DocumentKind::Cgr
+    );
+    assert!(super::looks_like_catia(&cgr));
+
+    let shape_data = framed_declaration_payload(&[("CATShapeCont", "CATFeatCont", [5, 6, 7, 8])]);
+    let shape = synthetic_outer_v5(&[("Data", &shape_data)]);
+    assert_eq!(
+        crate::classify_v5_document(&shape),
+        crate::V5DocumentKind::CatShape
+    );
+    assert!(super::looks_like_catia(&shape));
+
+    let drawing_data =
+        framed_declaration_payload(&[("CATDrwCont", "CATFeatCont", [9, 10, 11, 12])]);
+    let drawing = synthetic_outer_v5(&[("Data", &drawing_data)]);
+    assert_eq!(
+        crate::classify_v5_document(&drawing),
+        crate::V5DocumentKind::CatDrawing
+    );
+    assert!(super::looks_like_catia(&drawing));
+
+    // Prefix above the 128 KiB detection window still admits V5_CFV2 and reads
+    // framed declarations from the prefix without the trailing outer directory.
+    let large_padding = vec![0u8; 132 * 1024];
+    let large_product = synthetic_outer_v5(&[("Data", &product_data), ("Body", &large_padding)]);
+    let prefix_128k = &large_product[..128 * 1024];
+    assert_eq!(
+        crate::classify_v5_document(prefix_128k),
+        crate::V5DocumentKind::CatProduct
+    );
+    assert!(super::looks_like_catia(prefix_128k));
+
+    assert_eq!(
+        crate::classify_v5_document(b"NOT_V5_HEADER"),
+        crate::V5DocumentKind::NotV5
+    );
+}
+
+#[test]
+fn outer_stream_view_reads_data_document_property_and_see_body_streams() {
+    let data_payload = b"CATProdCont\0ASMPRODUCT\0instance-tree";
+    let prop_payload = b"CATDocumentProperty\0locator-table";
+    let file = synthetic_outer_v5(&[
+        ("Data", data_payload),
+        ("CATDocumentProperty", prop_payload),
+    ]);
+
+    let view = crate::V5OuterStreamView::parse(&file).expect("valid V5_CFV2 view");
+    assert_eq!(view.document_kind(), crate::V5DocumentKind::CatProduct);
+    assert_eq!(view.stream_names(), vec!["Data", "CATDocumentProperty"]);
+    assert_eq!(view.data_stream().as_deref(), Some(data_payload.as_slice()));
+    assert_eq!(
+        view.document_property_stream().as_deref(),
+        Some(prop_payload.as_slice())
+    );
+    assert!(crate::V5OuterStreamView::parse(b"plain text").is_none());
+
+    let preview_part = outer_body_catpart(&summary_preview_segment());
+    let preview_view = crate::V5OuterStreamView::parse(&preview_part).expect("summary view");
+    assert_eq!(
+        preview_view.last_save_version().as_deref(),
+        Some("V5R27 SP2 HF0")
+    );
+
+    // Trailing directory bytes outside [P, D) must not conflict with outer-body LastSaveVersion.
+    let mut dir_bytes = super::DIR_MAGIC.to_vec();
+    dir_bytes.extend_from_slice(
+        b"FINJPL  \x01\x01\x00\x03\x00\x00\x00\x15\x00CATSummaryInformation\
+          <Version>5/<Version><Release>28/<Release><ServicePack>0/<ServicePack>\
+          <BuildDate>01-01-2018.00.00/<BuildDate><HotFix>0/<HotFix>",
+    );
+    let summary = summary_preview_segment();
+    let dir_len = u32::try_from(dir_bytes.len()).unwrap();
+    let mut body = vec![0u8; dir_bytes.len().saturating_sub(16)];
+    body.extend_from_slice(&summary);
+    let dir_off = 16u32 + u32::try_from(body.len()).unwrap();
+    let mut bounded_part = OUTER_MAGIC.to_vec();
+    bounded_part.extend_from_slice(&dir_off.to_be_bytes());
+    bounded_part.extend_from_slice(&dir_len.to_be_bytes());
+    bounded_part.extend_from_slice(&body);
+    bounded_part.extend_from_slice(&dir_bytes);
+    let bounded_view = crate::V5OuterStreamView::parse(&bounded_part).expect("bounded summary");
+    assert_eq!(
+        bounded_view.last_save_version().as_deref(),
+        Some("V5R27 SP2 HF0")
+    );
+
+    // Declared class streams resolve uniquely via `declared_class_stream` and all
+    // instances via `declared_class_streams` even when two declarations share a class.
+    let (see_part, _) =
+        crate::test_support::test_container::outer_container_catpart(b"part-body-payload");
+    let see_view = crate::V5OuterStreamView::parse(&see_part).expect("declared part view");
+    assert_eq!(
+        see_view.declared_class_stream("CATPrtCont").as_deref(),
+        Some(b"part-body-payload".as_slice())
+    );
+    assert_eq!(see_view.declared_class_streams("CATPrtCont").len(), 1);
 }
