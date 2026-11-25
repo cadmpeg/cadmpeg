@@ -136,6 +136,34 @@ A parallel representation of faces/edges/vertices indexed by the same topologica
 - **Freeform curve rows:** `60 <tag_u24le> 00 00 00 <face_ref> <face_ref>` (count tracks the freeform-curve subset).
 - **`01 00 04 00 <tag_u32le>` alias:** a freeform surface tag can have one matching fixed alias row. The four-byte little-endian lead value is `0x00000001`, `0x0000008e`, `0x0000008f`; grouped rows admit other retained leads through their closed allocation header. The third F1 byte is a one-based object-graph record ordinal and links the tag to design-history storage. The row does not name a consolidated `a5 03 34` carrier. Vertex tags carry no such alias. Bounded storage-property members use the separate framing in §7.6.
 
+### 3.6 `MainDataStream` `BagRep` and `3DRep` scene tree
+
+When `MainDataStream` begins with `A3 FF`, it stores a recursive `BagRep` (`0x62`) and `3DRep` (`0x95`) scene tree starting at byte offset 6. Each `BagRep` header begins with `04 FD FF` within eight bytes of node start and occupies 42 bytes:
+
+- `marker` at `+0`: `04 FD FF` (3 bytes)
+- `has_sphere` (`u32be`) at `+3`: `0` or `1`
+- `reserved_a` (`bytes[21]`) at `+7`
+- `entity_id` (`u32le`) at `+28`: `CATPrtCont` entity identity
+- `kind` (`bytes[2]`) at `+32`: `FF 03` or `FF FF`
+- `vis_byte` (`u8`) at `+34`: `0` hides the node and `1` shows the node
+- `reserved_b` (`bytes[3]`) at `+35`
+- `child_count` (`u32le`) at `+38`
+
+Before each child entry, an optional `0x01` byte precedes lead `0x00` or `0x01`. The following opcode selects the child form:
+
+- `0x62`: nested `BagRep` node starting at the byte after the opcode.
+- `0x95`: `3DRep` span. When byte `+2` is `0xFF`, `length` is `u32le` at `+3`, `rstart` is `+7`, and `rend` is `+3 + length` (extended by four bytes when byte `rend - 1` equals `0xFF`). Otherwise `length` is byte `+2`, `rstart` is `+3`, and `rend` is `rstart + length`.
+- `0x64` or `0x78`: auxiliary span with `0xFF` at `+2` and `raw_len:u32le` at `+3`, `abs_len = (0x1_0000_0000 - raw_len) as u32` when `raw_len >= 0x8000_0000`, `rstart = +7`, and `rend = +1 + abs_len`.
+
+Within a `3DRep` or auxiliary span, an allocation-end header begins with `04 FD FF` within ten bytes of `rstart` and occupies 32 bytes:
+
+- `marker` at `+0`: `04 FD FF` (3 bytes)
+- `has_sphere` (`u32be`) at `+3`: `0` or `1`
+- `reserved` (`bytes[21]`) at `+7`
+- `cgm_allocation_end` (`u32le`) at `+28`: matching `CATSeeBodyCont` allocation end in `CGMGeom`
+
+A `BagRep` ancestor chain maps each `BagRep` `entity_id` to its paired `7C05` entity in `CATPrtCont`: `MechanicalTool` maps to `PartBody`, `HybridBody` maps to `HybridBody`, and `GSMTool` or `Open_body` maps to `GeometricalSet`. A leaf is marked hidden when any ancestor has `vis_byte == 0`, any ancestor `VPGlobal` sets `NoShow`, or `CATSeeBodyCont` omits its `cgm_allocation_end`; otherwise it is marked shown when any ancestor `VPGlobal` sets `Show`, or when a body container resolves with a complete `7C0B` block and every ancestor has `vis_byte == 1`.
+
 ---
 
 ## 4. Marker inventory
@@ -1805,7 +1833,7 @@ The class field names the record's class. The second field selects one entry of 
 | `GSMTool` | `Open_body` |
 | `MechanicalPart` | the part's name |
 
-Preserve the class tag or wide ordinal, the selected zero-based ordinal, and the selected entry and name. Each wide field is also a definition selector under the walk above, which resolves each stored ordinal as a zero-based entry. The compact class reading is a separate reading of the same bytes.
+Preserve the class tag or wide ordinal, the selected zero-based ordinal, and the selected entry and name. Each wide field is also a definition selector under the walk above, which resolves each stored ordinal as a zero-based entry. The compact class reading is a separate reading of the same bytes. `Open_body` and `Solid` also occur as compact class or subtype entries. A `7C07` value payload can store `MMAlias 37 <alias_selector>`, where both selectors follow the `7C0B` value-field selector encoding (`32 <zero_based_ordinal:u32le>` or compact `0x34..0x7F` byte minus `0x34`). For a body container (`MechanicalTool`, `HybridBody`, `GSMTool`, `Open_body`), `MMAlias` supplies the body name, falling back to a distinct subtype name or a `Solid` subtype name (`__CADM` suffix stripped when matching).
 
 The paired `7C0A` payload of a part root, a body, a geometrical set, or a Boolean feature (`Add`, `Remove`, `Assemble`, `Intersect`) in the compact form is a run of tagged segments:
 
@@ -1939,6 +1967,10 @@ A `FeatureForColor` schema selection can carry `EC 03 R G B A`, followed by a `S
 The payload is a serialized token stream. `32 <ordinal:u32le>` stores a source-schema selector candidate. An ordinal below the source schema's entry population selects that zero-based entry; an ordinal equal to the population is the absent-schema sentinel. A larger ordinal remains a fixed-width field without delimiting a schema-selected value. `87 E6 <bits:u64le>` stores one IEEE-754 binary64 value. `87 E7` and `87 E8` are zero-payload markers. `8E <code:E8..EF> 84 <bytes[code-E7]>` stores one through eight inline bytes. `80..D0` stores the unsigned atom `byte - 80`; `D1..E4 <low:u8>` stores `(byte - D1) * 256 + low + 1`. The longer assigned forms take precedence over atom recognition. Multi-byte token payloads are opaque to token recognition: marker-like bytes inside them do not start another token. Bytes outside these forms are single-byte literals, so tokenization preserves the complete payload without residual bytes.
 
 Resolve every in-range selector to the exact entry in the block's source schema and preserve both the entry identity and its UTF-8 string value. An in-range selector begins one stored value; its complete encoded value is every following token before the next in-range selector, absent-schema sentinel, or end of the payload. Consecutive delimiting selectors give the first selector an empty encoded value. The selector's absolute marker offset is its persistent source identity; preserve its containing block, payload offset, and serialized order. Preserve the absent-schema sentinel as a selector without an entry link, name, or encoded value.
+
+When a `7C0B` value block accompanies a `7C05` entity run, its payload stores one positional group per entity: `<count_plus_1:vb_int> (<key_selector> <value>){count_plus_1 - 1}`. Integer `vb_int` encodes `0x80 <u32le>`, `0x81..=0xD0` (`byte - 0x80`), or `0xD1..=0xE4 <low:u8>` (`(byte - 0xD1) * 256 + low + 1`). `key_selector` is `32 <zero_based_ordinal:u32le>` or compact `>= 0x34` (`byte - 0x34`). Value packets decode as `0x81`, `0x83..=0x86 <vb_int>`, `0x87 E6 <8B>`, `0x87 E7..=E9`, `0x8C|0x8F <selector>`, `0x8E <E8..EF> 84 <bytes[code-E7]>`, `0x8E EE <8B>`, `0x8E E5 <len:u32le> <bytes[len]>`, or `0xE5 <len:u32le> <bytes[len]>`.
+
+An inline packet keyed by `VPGlobal` carries display visibility flags in byte 0: bit `0x01` marks an explicit show-attribute override, and bit `0x08` marks `NoShow` (hidden) when bit `0x01` is set.
 
 ### 7.5 Outer alias rows
 

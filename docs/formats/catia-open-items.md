@@ -596,3 +596,19 @@ limits do not establish the endpoint parameters of an operand-only side.
 sides. Change the lower trim, save again, and compare the side operands,
 endpoint selectors, support limits and ring records to identify the
 stored endpoint relation.
+
+### CN-03. `BagRep` and `3DRep` header reserved bytes and ancestor visibility precedence
+
+**Question.** Which roles do the 21-byte (`+7..+28`) and 3-byte (`+35..+38`) regions in `mds_bagrep_header` and `mds_rep_allocation_header` carry, and how do conflicting ancestor `Show` and `NoShow` overrides combine?
+
+**Known.** `catia.md` §3.6 defines the 42-byte `BagRep` header (`04 FD FF`, `has_sphere` at `+3`, `entity_id` at `+28`, `kind` at `+32`, `vis_byte` at `+34`, `child_count` at `+38`) and 32-byte `3DRep` header (`cgm_allocation_end` at `+28`). The decoder skips both reserved regions and treats any ancestor `NoShow` or `vis_byte == 0` as hidden.
+
+**Need.** Save nested `PartBody`, `HybridBody`, and `Geometrical Set` containers with bounding spheres enabled and disabled, and toggle parent vs child Show/NoShow states to settle the reserved header fields and override precedence.
+
+### CN-04. `7C0B` per-entity property opcodes
+
+**Question.** Which visualization attributes correspond to `7C0B` per-entity value packets outside `VPGlobal` (`0x83..=0x86`, `0x87 E6..=E9`, `0x8C`/`0x8F`, `0x8E EE`, `0x8E E5`)?
+
+**Known.** `catia.md` §7.4 defines the per-entity property framing and `VPGlobal` inline visibility bits (`0x01` present, `0x08` `NoShow`). Other packets are skipped structurally while matching catalog keys.
+
+**Need.** Toggle color, transparency, line type, thickness, and rendering attributes on individual bodies and compare the resulting `7C0B` property key selectors and value packets.
