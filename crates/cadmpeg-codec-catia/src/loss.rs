@@ -94,6 +94,8 @@ pub(crate) enum CatiaLossCode {
     GeometrySheetSurfaceFitted,
     /// A transferred rolling-ball fit uses adjusted rail points.
     GeometryRollingBallRailsAdjusted,
+    /// Planar circle-circle intersection vertices were snapped from stored f32 positions.
+    GeometryPlanarCircleVertexRefined,
     /// Transferred model retains unresolved curve or surface carriers.
     GeometryUnresolvedCarriers,
     /// No B-rep geometry was transferred for this storage variant.
@@ -114,6 +116,8 @@ pub(crate) enum CatiaLossCode {
     GeometryFaceLocalFreeformNotTransferred,
     /// Revolution carriers retain profile identity without bound directrices.
     GeometryRevolutionProfileUnbound,
+    /// Coedge pcurve uses were discarded when revolution wire winding flipped the edge arc.
+    GeometryRevolutionWindingPcurvesDropped,
     /// Consolidated line-profile records were not transferred by the active route.
     GeometryLineProfileNotTransferred,
     /// Detected FBB face rows were not emitted as a B-rep boundary graph.
@@ -275,6 +279,7 @@ impl CatiaLossCode {
             Self::GeometryPlanePcurveProjected => "geometry.plane-pcurve-projected",
             Self::GeometrySheetSurfaceFitted => "geometry.sheet-surface-fitted",
             Self::GeometryRollingBallRailsAdjusted => "geometry.rolling-ball-rails-adjusted",
+            Self::GeometryPlanarCircleVertexRefined => "geometry.planar-circle-vertex-refined",
             Self::GeometryUnresolvedCarriers => "geometry.unresolved-carriers",
             Self::GeometryBrepNotTransferred => "geometry.brep-not-transferred",
             Self::GeometryPlaneParametersInvalid => "geometry.plane-parameters-invalid",
@@ -289,6 +294,9 @@ impl CatiaLossCode {
                 "geometry.face-local-freeform-not-transferred"
             }
             Self::GeometryRevolutionProfileUnbound => "geometry.revolution-profile-unbound",
+            Self::GeometryRevolutionWindingPcurvesDropped => {
+                "geometry.revolution-winding-pcurves-dropped"
+            }
             Self::GeometryLineProfileNotTransferred => "geometry.line-profile-not-transferred",
             Self::TopologyBoundaryGraphNotEmitted => "topology.boundary-graph-not-emitted",
             Self::TopologyFbbRowsWithheld => "topology.fbb-rows-withheld",
@@ -409,7 +417,8 @@ impl CatiaLossCode {
             | Self::GeometryAntipodalSemicircleInferred
             | Self::GeometryPlaneNormalInferred
             | Self::GeometrySheetSurfaceFitted
-            | Self::GeometryRollingBallRailsAdjusted => LossTaxonomy::GeometryAgreementSampled,
+            | Self::GeometryRollingBallRailsAdjusted
+            | Self::GeometryPlanarCircleVertexRefined => LossTaxonomy::GeometryAgreementSampled,
             Self::GeometrySurfaceParametersNotTransferred
             | Self::GeometrySurfaceExtrapolationNotTransferred
             | Self::GeometryPlaneBoundsNotTransferred
@@ -423,6 +432,7 @@ impl CatiaLossCode {
             | Self::GeometryPcurveSourceUseUntransferred
             | Self::GeometryFaceLocalFreeformNotTransferred
             | Self::GeometryRevolutionProfileUnbound
+            | Self::GeometryRevolutionWindingPcurvesDropped
             | Self::GeometryLineProfileNotTransferred => LossTaxonomy::GeometryNotTransferred,
             Self::TopologyStandardSearchBounded
             | Self::TopologyPlanarBoundaryBounded
@@ -543,6 +553,7 @@ mod tests {
                 "geometry.plane-normal-inferred",
                 "geometry.sheet-surface-fitted",
                 "geometry.rolling-ball-rails-adjusted",
+                "geometry.planar-circle-vertex-refined",
                 "geometry.unresolved-carriers",
                 "geometry.brep-not-transferred",
                 "geometry.plane-parameters-invalid",
@@ -553,6 +564,7 @@ mod tests {
                 "geometry.pcurve-source-use-untransferred",
                 "geometry.face-local-freeform-not-transferred",
                 "geometry.revolution-profile-unbound",
+                "geometry.revolution-winding-pcurves-dropped",
                 "geometry.line-profile-not-transferred",
                 "topology.boundary-graph-not-emitted",
                 "topology.fbb-rows-withheld",

@@ -415,6 +415,26 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_planar_circle_vertex_refined(
+        &mut self,
+        vertices: usize,
+        max_displacement_mm: f64,
+    ) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryPlanarCircleVertexRefined.note(format!(
+                "Snapped {vertices} planar circle-circle intersection vertex/vertices from stored `05 08 01` positions; maximum displacement {max_displacement_mm:.9} mm."
+            )),
+        );
+    }
+
+    pub(crate) fn push_revolution_winding_pcurves_dropped(&mut self, uses: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryRevolutionWindingPcurvesDropped.note(format!(
+                "Discarded {uses} non-planar coedge pcurve use(s) after revolution wire winding flipped their edge arc intervals."
+            )),
+        );
+    }
+
     pub(crate) fn push_sheet_boundary_recovery(
         &mut self,
         code: crate::loss::CatiaLossCode,
