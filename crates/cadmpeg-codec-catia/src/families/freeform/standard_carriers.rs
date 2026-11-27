@@ -76,13 +76,12 @@ pub(in crate::families) fn recover_missing_plane_normals(
     data: &[u8],
     sources: &[Vec<SourceExtent>],
     records: &[ConsolidatedRecord],
+    journal: &AllocationJournal<'_>,
     brep: &[u8],
     surface_records: &[StandardSurfaceRecord],
-    normals: &mut HashMap<u32, FiniteVector<3>>,
-    inferred_normals: &mut HashSet<u32>,
+    (normals, inferred_normals): (&mut HashMap<u32, FiniteVector<3>>, &mut HashSet<u32>),
 ) -> HashMap<u32, PlaneSurface> {
-    let journal = AllocationJournal::with_sources(data, sources, records);
-    let face_carriers = unique_5f_carriers(data, sources, records, &journal).carriers;
+    let face_carriers = unique_5f_carriers(data, sources, records, journal).carriers;
     let b2_planes: HashMap<_, _> = b2_plane_carriers_from_records(data, records)
         .into_iter()
         .map(|carrier| (carrier.pos, carrier))
@@ -124,7 +123,7 @@ pub(in crate::families) fn recover_missing_plane_normals(
         let bounds = parsed_bounds[index];
         if let Some(Some((_, carrier))) = face_carriers.get(&u64::from(prefix.target)) {
             if let Some(plane) =
-                resolve_b2_plane(data, sources, &journal, carrier, &b2_planes, &b2_offsets, 0)
+                resolve_b2_plane(data, sources, journal, carrier, &b2_planes, &b2_offsets, 0)
             {
                 let axis = *plane.frame().axis().as_raw();
                 let bounds_ok = bounds.is_none_or(|b| {
@@ -213,6 +212,7 @@ pub(in crate::families) struct JournalCarrierSource<'a> {
     pub data: &'a [u8],
     pub sources: &'a [Vec<SourceExtent>],
     pub records: &'a [ConsolidatedRecord],
+    pub journal: &'a AllocationJournal<'a>,
     pub a5_carriers: &'a [FreeformSurface],
 }
 
@@ -231,13 +231,21 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
         data,
         sources,
         records,
+        journal,
         a5_carriers,
     } = source;
-    let journal = AllocationJournal::with_sources(data, sources, records);
+    if !ir.geometry.surfaces.iter().any(|surface| {
+        matches!(
+            surface.geometry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None })
+        )
+    }) {
+        return Ok(0);
+    }
     let Unique5fCarriers {
         carriers: face_carriers,
         rejected_tags,
-    } = unique_5f_carriers(data, sources, records, &journal);
+    } = unique_5f_carriers(data, sources, records, journal);
     if face_carriers.is_empty() && rejected_tags.is_empty() {
         return Ok(0);
     }
@@ -287,8 +295,9 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
         ctx,
         data,
         sources,
-        journal: &journal,
+        journal,
         a5_by_pos: &a5_by_pos,
+        a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
         b2_planes: &b2_planes,
         b2_cylinders: &b2_cylinders,
         b2_cones: &b2_cones,
@@ -528,6 +537,7 @@ struct CarrierResolver<'a> {
     sources: &'a [Vec<SourceExtent>],
     journal: &'a AllocationJournal<'a>,
     a5_by_pos: &'a HashMap<usize, &'a NurbsSurface>,
+    a5_multi_extent_cache: std::cell::RefCell<HashMap<usize, Option<NurbsSurface>>>,
     b2_planes: &'a HashMap<usize, crate::families::b2::records::B2PlaneCarrier>,
     b2_cylinders: &'a HashMap<usize, crate::families::b2::records::B2Cylinder>,
     b2_cones: &'a HashMap<usize, crate::families::b2::records::B2Cone>,
@@ -722,8 +732,17 @@ impl<'a> CarrierResolver<'a> {
                         ConsolidatedCarrierChart::Identity,
                     )));
                 }
-                if let Some(surface) =
-                    crate::families::a5a8::records::a5_owned_surface_from_record_in_sources(
+                let pos = carrier.byte_offset();
+                if let Some(cached) = self.a5_multi_extent_cache.borrow().get(&pos) {
+                    return Ok(cached.clone().map(|surface| {
+                        (
+                            SolvedSurfaceGeometry::Nurbs(surface),
+                            ConsolidatedCarrierChart::Identity,
+                        )
+                    }));
+                }
+                let decoded =
+                    match crate::families::a5a8::records::a5_owned_surface_from_record_in_sources(
                         self.data,
                         self.sources,
                         carrier,
@@ -731,21 +750,26 @@ impl<'a> CarrierResolver<'a> {
                     )
                     .ok()
                     .flatten()
-                {
-                    return Ok(Some((
-                        SolvedSurfaceGeometry::Nurbs(surface.geometry),
+                    .map(|surface| surface.geometry)
+                    {
+                        Some(nurbs) => Some(nurbs),
+                        None => decode_u32_nurbs_surface(
+                            self.ctx,
+                            self.data,
+                            self.sources,
+                            carrier,
+                            refusal,
+                        )?,
+                    };
+                self.a5_multi_extent_cache
+                    .borrow_mut()
+                    .insert(pos, decoded.clone());
+                Ok(decoded.map(|surface| {
+                    (
+                        SolvedSurfaceGeometry::Nurbs(surface),
                         ConsolidatedCarrierChart::Identity,
-                    )));
-                }
-                Ok(
-                    decode_u32_nurbs_surface(self.ctx, self.data, self.sources, carrier, refusal)?
-                        .map(|surface| {
-                            (
-                                SolvedSurfaceGeometry::Nurbs(surface),
-                                ConsolidatedCarrierChart::Identity,
-                            )
-                        }),
-                )
+                    )
+                }))
             }
             // The 48-byte `a5 03 39` tail is unsettled; do not bind guide records as surfaces.
             (ConsolidatedFamily::A, 0x39) => Ok(None),
@@ -1284,6 +1308,7 @@ impl<'a> CarrierResolver<'a> {
             origin,
             UnitVector3::from(axis),
             [0.0, angle_span],
+            ang_bounds,
         ))
     }
 
@@ -1687,11 +1712,17 @@ pub(in crate::families) fn revolve_nurbs_curve(
     origin: Point3,
     axis: UnitVector3,
     [a0, a1]: [f64; 2],
+    [v0, v1]: [f64; 2],
 ) -> Option<NurbsSurface> {
     let span = a1 - a0;
+    let v_span = v1 - v0;
     if !a0.is_finite()
         || !a1.is_finite()
         || !span.is_finite()
+        || !v0.is_finite()
+        || !v1.is_finite()
+        || !v_span.is_finite()
+        || v_span <= 0.0
         || span <= MIN_REVOLUTION_SPAN_RAD
         || span > std::f64::consts::TAU + REVOLUTION_FULL_TURN_TOLERANCE_RAD
     {
@@ -1713,6 +1744,7 @@ pub(in crate::families) fn revolve_nurbs_curve(
         _ => 4.0,
     };
     let seg_angle = span / seg_count_f;
+    let seg_v = v_span / seg_count_f;
     let half = 0.5 * seg_angle;
     let cos_half = half.cos();
     if !cos_half.is_finite() || cos_half <= 0.1 {
@@ -1721,18 +1753,18 @@ pub(in crate::families) fn revolve_nurbs_curve(
     let inv_cos = 1.0 / cos_half;
 
     let mut v_knots = Vec::with_capacity(2 * segments + 4);
-    v_knots.extend_from_slice(&[a0, a0, a0]);
+    v_knots.extend_from_slice(&[v0, v0, v0]);
     for seg in 1..segments {
         let seg_f = match seg {
             1 => 1.0,
             2 => 2.0,
             _ => 3.0,
         };
-        let knot = a0 + seg_f * seg_angle;
+        let knot = v0 + seg_f * seg_v;
         v_knots.push(knot);
         v_knots.push(knot);
     }
-    v_knots.extend_from_slice(&[a1, a1, a1]);
+    v_knots.extend_from_slice(&[v1, v1, v1]);
 
     let axis_vec = *axis.as_raw();
     let cols = 2 * segments + 1;
@@ -3637,14 +3669,15 @@ mod tests {
         )];
         let mut normals = HashMap::new();
         let mut inferred = HashSet::new();
+        let empty_journal = AllocationJournal::with_sources(&[], &[], &[]);
         recover_missing_plane_normals(
             &[],
             &[],
             &[],
+            &empty_journal,
             &brep,
             &surface_records,
-            &mut normals,
-            &mut inferred,
+            (&mut normals, &mut inferred),
         );
         assert!(normals.contains_key(&7));
         assert!(inferred.contains(&7));
@@ -4083,6 +4116,7 @@ mod tests {
             sources: &[],
             journal: &journal,
             a5_by_pos: &empty_a5,
+            a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
             b2_planes: &empty_planes,
             b2_cylinders: &empty_cyl,
             b2_cones: &empty_cone,
@@ -4116,6 +4150,7 @@ mod tests {
             Point3::new(0.0, 0.0, 0.0),
             UnitVector3::Z_AXIS,
             [0.0, std::f64::consts::FRAC_PI_2],
+            [0.0, std::f64::consts::FRAC_PI_2],
         )
         .expect("quarter revolution");
         assert_eq!(quarter.v_degree(), 2);
@@ -4132,6 +4167,26 @@ mod tests {
         assert!((mid.x - expected_xy).abs() < TOL);
         assert!((mid.y - expected_xy).abs() < TOL);
         assert!((mid.z - 5.0).abs() < TOL);
+
+        // Preserve non-zero stored angular lower bound and scale in V knots while revolving [0, span].
+        let shifted = super::revolve_nurbs_curve(
+            &line,
+            Point3::new(0.0, 0.0, 0.0),
+            UnitVector3::Z_AXIS,
+            [0.0, std::f64::consts::FRAC_PI_2],
+            [1.0, 1.0 + std::f64::consts::PI],
+        )
+        .expect("shifted revolution");
+        assert_eq!(shifted.v_knots().first().copied(), Some(1.0));
+        assert_eq!(
+            shifted.v_knots().last().copied(),
+            Some(1.0 + std::f64::consts::PI)
+        );
+        let at_start =
+            eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &shifted, 0.5, 1.0)
+                .expect("start point")
+                .get();
+        assert!((at_start.x - 5.0).abs() < TOL && at_start.y.abs() < TOL);
     }
 
     #[test]
@@ -4257,6 +4312,7 @@ mod tests {
         });
         let mut annotations = AnnotationBuilder::new();
         let mut refusal = crate::nurbs::LaneRefusals::new();
+        let j1 = AllocationJournal::with_sources(&stream, &[], &records);
         let bound = bind_journal_standard_surfaces(
             &ctx,
             &mut ir,
@@ -4265,6 +4321,7 @@ mod tests {
                 data: &stream,
                 sources: &[],
                 records: &records,
+                journal: &j1,
                 a5_carriers: &[],
             },
             &mut refusal,
@@ -4303,6 +4360,7 @@ mod tests {
         });
         let mut annotations2 = AnnotationBuilder::new();
         let mut refusal2 = crate::nurbs::LaneRefusals::new();
+        let j2 = AllocationJournal::with_sources(&padded_stream, &[], &padded_records);
         let bound2 = bind_journal_standard_surfaces(
             &ctx2,
             &mut ir2,
@@ -4311,6 +4369,7 @@ mod tests {
                 data: &padded_stream,
                 sources: &[],
                 records: &padded_records,
+                journal: &j2,
                 a5_carriers: &[],
             },
             &mut refusal2,
@@ -4358,6 +4417,7 @@ mod tests {
         });
         let mut annotations3 = AnnotationBuilder::new();
         let mut refusal3 = crate::nurbs::LaneRefusals::new();
+        let j3 = AllocationJournal::with_sources(&valid_stream, &[], &valid_records);
         let bound3 = bind_journal_standard_surfaces(
             &ctx3,
             &mut ir3,
@@ -4366,6 +4426,7 @@ mod tests {
                 data: &valid_stream,
                 sources: &[],
                 records: &valid_records,
+                journal: &j3,
                 a5_carriers: &[],
             },
             &mut refusal3,
@@ -4425,6 +4486,7 @@ mod tests {
             sources: &[],
             journal: &journal,
             a5_by_pos: &empty_a5,
+            a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
             b2_planes: &empty_planes,
             b2_cylinders: &empty_cyl,
             b2_cones: &empty_cone,
@@ -4496,6 +4558,7 @@ mod tests {
             sources: &[],
             journal: &journal,
             a5_by_pos: &empty_a5,
+            a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
             b2_planes: &empty_planes,
             b2_cylinders: &empty_cyl,
             b2_cones: &empty_cone,
@@ -4545,6 +4608,7 @@ mod tests {
                 sources: &[],
                 journal: &bad_journal,
                 a5_by_pos: &empty_a5,
+                a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
                 b2_planes: &empty_planes,
                 b2_cylinders: &empty_cyl,
                 b2_cones: &empty_cone,
@@ -4620,6 +4684,7 @@ mod tests {
             sources: &[],
             journal: &journal,
             a5_by_pos: &empty_a5,
+            a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
             b2_planes: &empty_planes,
             b2_cylinders: &empty_cyl,
             b2_cones: &empty_cone,

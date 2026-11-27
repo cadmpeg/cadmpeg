@@ -490,6 +490,7 @@ pub(super) struct Sheets {
     pub(super) selection: Option<SelectedGroups>,
     pub(super) roots: BodyRoots,
     pub(super) selected_face_count: usize,
+    pub(super) unresolved_selected_groups: usize,
 }
 
 fn selected_indices(alloc: &Allocations, ends: &[usize]) -> Option<Vec<usize>> {
@@ -622,6 +623,7 @@ pub(super) fn patches(
     }
     let mut excluded_groups = 0;
     let mut selected_face_count = 0usize;
+    let mut unresolved_selected_groups = 0usize;
     for ((source, start), group_position) in groups {
         let extents = &sources[source];
         let bytes = match source_bytes.entry(source) {
@@ -629,18 +631,26 @@ pub(super) fn patches(
             Entry::Vacant(entry) => entry.insert(logical_bytes(ctx, data, extents)?),
         };
         let bytes = bytes.as_ref();
-        let Some(group) = parse_consolidated_allocation_record(bytes, start, bytes.len()) else {
-            continue;
-        };
-        let group = &group;
-        if !root(group, bytes) && !backward_root(group, bytes) {
-            continue;
-        }
         if selected
             .as_ref()
             .is_some_and(|selected| selected.source == source && !selected.groups.contains(&start))
         {
-            excluded_groups += 1;
+            let Some(group) = parse_consolidated_allocation_record(bytes, start, bytes.len())
+            else {
+                continue;
+            };
+            if root(&group, bytes) || backward_root(&group, bytes) {
+                excluded_groups += 1;
+            }
+            continue;
+        }
+        let Some(group) = parse_consolidated_allocation_record(bytes, start, bytes.len()) else {
+            unresolved_selected_groups += 1;
+            continue;
+        };
+        let group = &group;
+        if !root(group, bytes) && !backward_root(group, bytes) {
+            unresolved_selected_groups += 1;
             continue;
         }
         let backward = backward_root(group, bytes);
@@ -701,6 +711,7 @@ pub(super) fn patches(
                                 })
                     });
                 if !mixed {
+                    unresolved_selected_groups += 1;
                     continue;
                 }
                 let members = alloc.mixed_faces(bytes, group);
@@ -709,6 +720,7 @@ pub(super) fn patches(
             }
         };
         let Some(members) = members else {
+            unresolved_selected_groups += 1;
             continue;
         };
         selected_face_count += members.len();
@@ -941,6 +953,7 @@ pub(super) fn patches(
         selection: selected,
         roots,
         selected_face_count,
+        unresolved_selected_groups,
     })
 }
 

@@ -94,7 +94,7 @@ fn owned_sheet_emits_one_shared_edge_and_reports_partial_transfer() {
             &mut crate::nurbs::LaneRefusals::new(),
             &mut FamilyEntityAdmission::new(ctx),
             &BodyRoots::new(),
-            0,
+            (0, 0),
         )
     })
     .expect("sheet transfer succeeds")
@@ -293,7 +293,7 @@ fn transfer_fit_patches(patches: Vec<Patch>, faces: usize) -> Vec<LossNote> {
             &mut refusal,
             &mut FamilyEntityAdmission::new(ctx),
             &BodyRoots::new(),
-            0,
+            (0, 0),
         )
     })
     .expect("transfer the sheet");
@@ -400,7 +400,7 @@ fn planar_transfer_preserves_pcurves_with_native_accuracy() {
             &mut crate::nurbs::LaneRefusals::new(),
             &mut FamilyEntityAdmission::new(ctx),
             &BodyRoots::new(),
-            0,
+            (0, 0),
         )
     })
     .expect("transfer");
@@ -435,7 +435,7 @@ fn reused_native_faces_keep_distinct_owner_occurrences() {
             &mut LaneRefusals::new(),
             &mut FamilyEntityAdmission::new(ctx),
             &BodyRoots::new(),
-            0,
+            (0, 0),
         )
     })
     .expect("transfer shared native faces");
@@ -466,7 +466,7 @@ fn disconnected_recovered_shells_keep_their_native_body_owner() {
             &mut LaneRefusals::new(),
             &mut FamilyEntityAdmission::new(ctx),
             &BodyRoots::new(),
-            0,
+            (0, 0),
         )
     })
     .expect("transfer disconnected native body subsets");
@@ -500,7 +500,7 @@ fn one_native_body_keeps_multiple_face_rosters() {
             &mut LaneRefusals::new(),
             &mut FamilyEntityAdmission::new(ctx),
             &roots,
-            0,
+            (0, 0),
         )
     })
     .expect("transfer body with two face rosters");
@@ -526,7 +526,7 @@ fn reused_face_roster_keeps_each_native_body_instance() {
             &mut LaneRefusals::new(),
             &mut FamilyEntityAdmission::new(ctx),
             &roots,
-            0,
+            (0, 0),
         )
     })
     .expect("transfer reused roster instances");
@@ -668,26 +668,66 @@ fn closed_manifold_shell_promotes_to_solid_with_exact_orientation() {
             &mut refusal,
             &mut FamilyEntityAdmission::new(ctx),
             &BodyRoots::new(),
-            6,
+            (6, 0),
         )
     })
     .expect("closed box transfer");
-    assert!(outcome.complete_exact);
-    assert!(outcome.loss.is_none());
-    assert!(refusal.take_notes().is_empty());
+    assert!(!outcome.complete_exact);
+    let subset_loss = outcome
+        .loss
+        .expect("closed-shell promotion is not complete_exact");
+    assert_eq!(subset_loss.code.local_code(), "topology.owned-patch-subset");
+    let notes = refusal.take_notes();
+    assert!(notes
+        .iter()
+        .any(|n| n.code.local_code() == "topology.closed-shell-solid-inferred"));
+    assert!(notes
+        .iter()
+        .any(|n| n.code.local_code() == "topology.owned-patch-sense-inferred"));
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
     assert_eq!(ir.geometry.faces.len(), 6);
     assert_eq!(ir.geometry.edges.len(), 12);
     let annotations = annotations.build();
     for face in &ir.geometry.faces {
-        assert!(!annotations
-            .exactness()
-            .get(face.id.as_str())
-            .is_some_and(|e| e.fields().contains_key("sense")));
+        assert_eq!(
+            annotations
+                .exactness()
+                .get(face.id.as_str())
+                .and_then(|e| e.fields().get("sense").copied()),
+            Some(Exactness::Inferred)
+        );
     }
     ir.finalize();
     cadmpeg_ir::examples::add_document_root(&mut ir);
     let report = cadmpeg_ir::validate_neutral(&ir, vec![]).expect("validate solid box");
     assert!(report.is_ok(), "{:?}", report.findings);
+}
+
+#[test]
+fn unresolved_selected_group_withholds_complete_exact() {
+    let mut patches = two_face_sheet();
+    for patch in &mut patches {
+        patch.sense_inferred = false;
+    }
+    let mut ir = CadIr::empty();
+    let mut annotations = AnnotationBuilder::new();
+    let mut refusal = LaneRefusals::new();
+    let outcome = crate::test_support::with_service_context(|ctx| {
+        append(
+            &mut ir,
+            &mut annotations,
+            patches,
+            &mut refusal,
+            &mut FamilyEntityAdmission::new(ctx),
+            &BodyRoots::new(),
+            (2, 1),
+        )
+    })
+    .expect("transfer succeeds");
+    assert!(!outcome.complete_exact);
+    assert_eq!(
+        outcome.loss.expect("subset loss").code.local_code(),
+        "topology.owned-patch-subset"
+    );
 }

@@ -172,13 +172,14 @@ pub(super) fn append(
     refusal: &mut LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
     body_roots: &BodyRoots,
-    selected_face_count: usize,
+    (selected_face_count, unresolved_selected_groups): (usize, usize),
 ) -> Result<TransferOutcome, CodecError> {
     let mut by_body = BTreeMap::<_, Vec<_>>::new();
     for patch in patches {
         by_body.entry(patch.body).or_default().push(patch);
     }
     let mut count = 0;
+    let mut closed_solids = 0;
     let mut inferred_senses = 0;
     let mut boundary_recovery = [(0_usize, 0.0_f64); 3];
     let mut reconciled = [0; 4];
@@ -220,6 +221,9 @@ pub(super) fn append(
                     append_component(ir, annotations, source, (root, body), &patches, admission)?;
                 if outcome.appended {
                     count += patches.len();
+                    if outcome.closed_solid {
+                        closed_solids += 1;
+                    }
                     for index in &component {
                         if let Some(record) = reconciliations.get(index) {
                             for (count, gap) in reconciled.iter_mut().zip([
@@ -256,10 +260,7 @@ pub(super) fn append(
                             }
                         }
                     }
-                    if !outcome.closed_solid {
-                        inferred_senses +=
-                            patches.iter().filter(|patch| patch.sense_inferred).count();
-                    }
+                    inferred_senses += patches.iter().filter(|patch| patch.sense_inferred).count();
                     for fit in patches.iter().filter_map(|patch| patch.surface_fit) {
                         match fit {
                             SheetSurfaceFit::RollingBall { max_rail_shift_mm } => {
@@ -294,6 +295,9 @@ pub(super) fn append(
     if inferred_senses != 0 {
         refusal.push_owned_patch_sense_inferred(inferred_senses);
     }
+    if closed_solids != 0 {
+        refusal.push_closed_shell_solid_inferred(closed_solids);
+    }
     if rolling_ball + offset + ruled + extrusion != 0 {
         refusal.push_sheet_surface_fitted(rolling_ball, offset, ruled, extrusion);
     }
@@ -301,6 +305,8 @@ pub(super) fn append(
         refusal.push_rolling_ball_rails_adjusted(adjusted, max_shift_mm);
     }
     let complete_exact = selected_face_count > 0
+        && unresolved_selected_groups == 0
+        && closed_solids == 0
         && count == selected_face_count
         && inferred_senses == 0
         && rolling_ball + offset + ruled + extrusion == 0
@@ -934,11 +940,9 @@ fn append_component(
     for (id, field) in inferred_fields {
         annotations.field_exactness(id, field, Exactness::Inferred)?;
     }
-    if !closed_solid {
-        for (face, patch) in faces.iter().zip(patches) {
-            if patch.sense_inferred {
-                annotations.field_exactness(face, "sense", Exactness::Inferred)?;
-            }
+    for (face, patch) in faces.iter().zip(patches) {
+        if patch.sense_inferred {
+            annotations.field_exactness(face, "sense", Exactness::Inferred)?;
         }
     }
     if faces.is_empty() {

@@ -604,7 +604,7 @@ pub(super) fn append(
         refusal,
         admission,
         &sheets.roots,
-        selected_face_count,
+        (selected_face_count, sheets.unresolved_selected_groups),
     )?;
     Ok(OwnedPatchOutcome {
         loss: outcome.loss,

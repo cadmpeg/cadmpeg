@@ -435,6 +435,14 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_closed_shell_solid_inferred(&mut self, solids: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyClosedShellSolidInferred.note(format!(
+                "Promoted {solids} closed manifold owned-patch shell(s) to solid body kind without an explicit native body-kind enum."
+            )),
+        );
+    }
+
     pub(crate) fn push_sheet_boundary_recovery(
         &mut self,
         code: crate::loss::CatiaLossCode,

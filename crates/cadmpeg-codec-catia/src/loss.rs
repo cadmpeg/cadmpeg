@@ -172,6 +172,8 @@ pub(crate) enum CatiaLossCode {
     TopologyZeroEntityFaceUnresolved,
     /// A face on a plane, cylinder, or cone states no loop, so it is stated partial.
     TopologyFaceBoundaryUnstated,
+    /// A closed manifold owned-patch shell was promoted to solid without a body-kind enum.
+    TopologyClosedShellSolidInferred,
     /// Endpoint surface membership used the widened 1.5e-2 mm face-bounds tolerance.
     TopologySurfaceMembershipToleranceRelaxed,
     /// Native endpoint pair was retained after incident-face checks rejected all pairs.
@@ -326,6 +328,7 @@ impl CatiaLossCode {
             Self::TopologyZeroEntityNotTransferred => "topology.zero-entity-not-transferred",
             Self::TopologyZeroEntityFaceUnresolved => "topology.zero-entity-face-unresolved",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologyClosedShellSolidInferred => "topology.closed-shell-solid-inferred",
             Self::TopologySurfaceMembershipToleranceRelaxed => {
                 "topology.surface-membership-tolerance-relaxed"
             }
@@ -459,6 +462,7 @@ impl CatiaLossCode {
             | Self::TopologyEndpointStationReadingInferred
             | Self::TopologySharedBoundaryReconciled
             | Self::TopologyTwoEdgeBindingInferred
+            | Self::TopologyClosedShellSolidInferred
             | Self::TopologySurfaceMembershipToleranceRelaxed
             | Self::TopologyNativeEndpointPairOnFaceUnverified => {
                 LossTaxonomy::TopologyGaugeSubstituted
@@ -592,6 +596,7 @@ mod tests {
                 "topology.zero-entity-not-transferred",
                 "topology.zero-entity-face-unresolved",
                 "topology.face-boundary-unstated",
+                "topology.closed-shell-solid-inferred",
                 "topology.surface-membership-tolerance-relaxed",
                 "topology.native-endpoint-pair-on-face-unverified",
                 "history.modeling-scope-unresolved",
