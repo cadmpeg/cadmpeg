@@ -1040,6 +1040,7 @@ impl<'a> CarrierResolver<'a> {
                         )
                     }
                     Some(0x82) => {
+                        const DUAL_ENDPOINT_TOL_MM: f64 = 0.05;
                         let mut dat = 1;
                         let Some(ref1) = allocation_reference(&dpl, &mut dat) else {
                             return Ok(None);
@@ -1104,7 +1105,7 @@ impl<'a> CarrierResolver<'a> {
                             let cg = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.clone()));
                             eval::decode::curve_point(EvaluationAdmission::Standard, &cg, t)
                                 .ok()
-                                .map(|p| p.get())
+                                .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
                         };
                         let (Some(p1a), Some(p1b), Some(p2a), Some(p2b)) = (
                             eval_end(&c1, range1[0]),
@@ -1114,7 +1115,6 @@ impl<'a> CarrierResolver<'a> {
                         ) else {
                             return Ok(None);
                         };
-                        const DUAL_ENDPOINT_TOL_MM: f64 = 0.05;
                         let same_dir = p1a.distance(p2a) <= DUAL_ENDPOINT_TOL_MM
                             && p1b.distance(p2b) <= DUAL_ENDPOINT_TOL_MM;
                         let opp_dir = p1a.distance(p2b) <= DUAL_ENDPOINT_TOL_MM
