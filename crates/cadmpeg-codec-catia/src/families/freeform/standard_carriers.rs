@@ -77,7 +77,7 @@ pub(in crate::families) fn recover_missing_plane_normals(
     normals: &mut HashMap<u32, FiniteVector<3>>,
     inferred_normals: &mut HashSet<u32>,
 ) {
-    let journal = AllocationJournal::new(records);
+    let journal = AllocationJournal::with_sources(data, sources, records);
     let face_carriers = unique_5f_carriers(data, sources, records, &journal);
     let b2_planes: HashMap<_, _> = b2_plane_carriers_from_records(data, records)
         .into_iter()
@@ -215,7 +215,7 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
         records,
         a5_carriers,
     } = source;
-    let journal = AllocationJournal::new(records);
+    let journal = AllocationJournal::with_sources(data, sources, records);
     let face_carriers = unique_5f_carriers(data, sources, records, &journal);
     if face_carriers.is_empty() {
         return Ok(0);
@@ -568,13 +568,14 @@ impl<'a> CarrierResolver<'a> {
                     )));
                 }
                 if let Some(surface) =
-                    crate::families::a5a8::records::a5_owned_surfaces_from_records(
+                    crate::families::a5a8::records::a5_owned_surface_from_record_in_sources(
                         self.data,
-                        std::slice::from_ref(carrier),
+                        self.sources,
+                        carrier,
                         refusal,
                     )
                     .ok()
-                    .and_then(|list| list.into_iter().next())
+                    .flatten()
                 {
                     return Ok(Some((
                         SolvedSurfaceGeometry::Nurbs(surface.geometry),
@@ -990,6 +991,139 @@ impl<'a> CarrierResolver<'a> {
             return Ok(None);
         }
         match (record.family(), record.class()) {
+            (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x24 | 0x25) => {
+                let Some(dpl) = record.payload_bytes(self.data, self.sources) else {
+                    return Ok(None);
+                };
+                match dpl.first().copied() {
+                    Some(0x81) => {
+                        let mut dat = 1;
+                        let Some(cref) = allocation_reference(&dpl, &mut dat) else {
+                            return Ok(None);
+                        };
+                        let Some(dslice) = dpl.get(dat..) else {
+                            return Ok(None);
+                        };
+                        let mut dview = View::over_retained(dslice);
+                        let range = match dview.u8() {
+                            Some(0x0f) => {
+                                let (Some(lo), Some(hi)) = (dview.f64_le(), dview.f64_le()) else {
+                                    return Ok(None);
+                                };
+                                if !dview.is_empty() {
+                                    return Ok(None);
+                                }
+                                let Some(interval) = IncreasingParameterInterval::new([lo, hi])
+                                else {
+                                    return Ok(None);
+                                };
+                                Some(interval.endpoints())
+                            }
+                            Some(_) => None,
+                            None => return Ok(None),
+                        };
+                        let Some(target) = resolve_ref(self.journal, curve_index, cref) else {
+                            return Ok(None);
+                        };
+                        let Some(target_index) = self
+                            .journal
+                            .index(target.source_index(), target.source_range().start)
+                        else {
+                            return Ok(None);
+                        };
+                        self.decode_3d_curve(
+                            target_index,
+                            target,
+                            explicit_range.or(range),
+                            refusal,
+                            depth + 1,
+                        )
+                    }
+                    Some(0x82) => {
+                        let mut dat = 1;
+                        let Some(ref1) = allocation_reference(&dpl, &mut dat) else {
+                            return Ok(None);
+                        };
+                        let Some(ref2) = allocation_reference(&dpl, &mut dat) else {
+                            return Ok(None);
+                        };
+                        let Some(dslice) = dpl.get(dat..) else {
+                            return Ok(None);
+                        };
+                        let mut dview = View::over_retained(dslice);
+                        if dview.take(3) != Some(&[0x0a, 0x05, 0x00][..]) {
+                            return Ok(None);
+                        }
+                        let (Some(r1_lo), Some(r1_hi), Some(_gap), Some(r2_lo), Some(r2_hi)) = (
+                            dview.f64_le(),
+                            dview.f64_le(),
+                            dview.f64_le(),
+                            dview.f64_le(),
+                            dview.f64_le(),
+                        ) else {
+                            return Ok(None);
+                        };
+                        let (Some(r1), Some(r2)) = (
+                            IncreasingParameterInterval::new([r1_lo, r1_hi]),
+                            IncreasingParameterInterval::new([r2_lo, r2_hi]),
+                        ) else {
+                            return Ok(None);
+                        };
+                        let range1 = r1.endpoints();
+                        let range2 = r2.endpoints();
+                        let Some(t1) = resolve_ref(self.journal, curve_index, ref1) else {
+                            return Ok(None);
+                        };
+                        let Some(t1_idx) = self
+                            .journal
+                            .index(t1.source_index(), t1.source_range().start)
+                        else {
+                            return Ok(None);
+                        };
+                        let Some(t2) = resolve_ref(self.journal, curve_index, ref2) else {
+                            return Ok(None);
+                        };
+                        let Some(t2_idx) = self
+                            .journal
+                            .index(t2.source_index(), t2.source_range().start)
+                        else {
+                            return Ok(None);
+                        };
+                        let Some((c1, tol1)) =
+                            self.decode_3d_curve(t1_idx, t1, Some(range1), refusal, depth + 1)?
+                        else {
+                            return Ok(None);
+                        };
+                        let Some((c2, _)) =
+                            self.decode_3d_curve(t2_idx, t2, Some(range2), refusal, depth + 1)?
+                        else {
+                            return Ok(None);
+                        };
+                        // Cross-check both dual-carrier representations agree at their endpoints.
+                        let eval_end = |curve: &NurbsCurve, t: f64| -> Option<Point3> {
+                            let cg = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.clone()));
+                            eval::decode::curve_point(EvaluationAdmission::Standard, &cg, t)
+                                .ok()
+                                .map(|p| p.get())
+                        };
+                        let (Some(p1a), Some(p1b), Some(p2a), Some(p2b)) = (
+                            eval_end(&c1, range1[0]),
+                            eval_end(&c1, range1[1]),
+                            eval_end(&c2, range2[0]),
+                            eval_end(&c2, range2[1]),
+                        ) else {
+                            return Ok(None);
+                        };
+                        const DUAL_ENDPOINT_TOL_MM: f64 = 0.05;
+                        let same_dir = p1a.distance(p2a) <= DUAL_ENDPOINT_TOL_MM
+                            && p1b.distance(p2b) <= DUAL_ENDPOINT_TOL_MM;
+                        let opp_dir = p1a.distance(p2b) <= DUAL_ENDPOINT_TOL_MM
+                            && p1b.distance(p2a) <= DUAL_ENDPOINT_TOL_MM;
+                        Ok((same_dir || opp_dir).then_some((c1, tol1)))
+                    }
+                    _ => Ok(None),
+                }
+            }
             (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x16) => Ok(self
                 .b2_nurbs_curves
                 .get(&record.byte_offset())
@@ -1265,8 +1399,12 @@ fn decode_u32_bspline_pcurve_payload(
     if !matches!(degree, 1 | 3 | 5) || !(2..=MAX_BSPLINE_PCURVE_KNOTS).contains(&nknots) {
         return None;
     }
-    if view.u8()? != 0x04 {
-        return None;
+    match view.u8()? {
+        0x04 => {}
+        0x00 => {
+            let _flag = view.u32_le()?;
+        }
+        _ => return None,
     }
     let mut distinct = Vec::with_capacity(nknots);
     for _ in 0..nknots {
@@ -1275,17 +1413,48 @@ fn decode_u32_bspline_pcurve_payload(
     if !cadmpeg_ir::geometry::nurbs::knots_strictly_increasing(&distinct) {
         return None;
     }
-    if view.u8()? != 0x01 {
+    let deg_usize = usize::try_from(degree).ok()?;
+    let multiplicities: Vec<usize> = match view.u8()? {
+        0x01 => {
+            let interior_mult = match degree {
+                _ if nknots == 2 => 1usize,
+                5 => 3usize,
+                1..=3 => 1usize,
+                _ => return None,
+            };
+            (0..nknots)
+                .map(|index| {
+                    if index == 0 || index + 1 == nknots {
+                        deg_usize + 1
+                    } else {
+                        interior_mult
+                    }
+                })
+                .collect()
+        }
+        0x00 => {
+            if nknots.checked_mul(4)? > view.remaining() {
+                return None;
+            }
+            let mut mults = Vec::with_capacity(nknots);
+            for _ in 0..nknots {
+                let mult = usize::try_from(view.u32_le()?).ok()?;
+                if mult == 0 || mult > deg_usize + 1 {
+                    return None;
+                }
+                mults.push(mult);
+            }
+            mults
+        }
+        _ => return None,
+    };
+    let total_knots = multiplicities
+        .iter()
+        .try_fold(0usize, |acc, &m| acc.checked_add(m))?;
+    let pole_count = total_knots.checked_sub(deg_usize.checked_add(1)?)?;
+    if pole_count <= deg_usize || pole_count.checked_mul(16)? > view.remaining() {
         return None;
     }
-    let interior_mult = match degree {
-        5 => 3usize,
-        _ => 1usize,
-    };
-    let pole_count = usize::try_from(degree)
-        .ok()?
-        .checked_add(1)?
-        .checked_add(interior_mult.checked_mul(nknots - 2)?)?;
     let mut poles = Vec::with_capacity(pole_count);
     for _ in 0..pole_count {
         let u = view.f64_le()?;
@@ -1295,13 +1464,8 @@ fn decode_u32_bspline_pcurve_payload(
         }
         poles.push(Point2::new(u, v));
     }
-    let mut knots = Vec::with_capacity(pole_count + usize::try_from(degree).ok()? + 1);
-    for (index, &knot) in distinct.iter().enumerate() {
-        let mult = if index == 0 || index + 1 == nknots {
-            usize::try_from(degree).ok()? + 1
-        } else {
-            interior_mult
-        };
+    let mut knots = Vec::with_capacity(total_knots);
+    for (&knot, &mult) in distinct.iter().zip(&multiplicities) {
         knots.extend(std::iter::repeat_n(knot, mult));
     }
     let range = [*distinct.first()?, *distinct.last()?];
@@ -1335,8 +1499,12 @@ fn decode_u32_jet_pcurve_payload(
     if degree != 5 || !(2..=MAX_BSPLINE_PCURVE_KNOTS).contains(&nknots) {
         return None;
     }
-    if view.u8()? != 0x04 {
-        return None;
+    match view.u8()? {
+        0x04 => {}
+        0x00 => {
+            let _flag = view.u32_le()?;
+        }
+        _ => return None,
     }
     let mut knots = Vec::with_capacity(nknots);
     for _ in 0..nknots {
