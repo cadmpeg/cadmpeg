@@ -597,11 +597,11 @@ sides. Change the lower trim, save again, and compare the side operands,
 endpoint selectors, support limits and ring records to identify the
 stored endpoint relation.
 
-### SN-42. `b2 03 2c` extrusion tail flags and `b2 03 27` extended bitmasks
+### SN-42. `b2 03 2c` extrusion tail flags, `b2 03 27` extended bitmasks, and `a5 03 39` 48-byte tail
 
-**Question.** What roles do the 2-byte and 8-byte tails on `b2 03 2c` extrusions carry, and which additional `layout`/`frame` bits can occur on `b2 03 27` bitmask planes?
+**Question.** What roles do 8-byte or non-direct 2-byte tails on `b2 03 2c` extrusions carry, which additional `layout`/`frame` bits can occur on `b2 03 27` bitmask planes, and what is the field layout of the 48-byte `a5 03 39` tail?
 
-**Known.** `catia.md` §6.5 defines `b2 03 27` bitmask planes for `(layout & 0x8f) == 0x84` and `08 <mask> <frame>` with `frame` in `0x18..=0x1f`. Extrusion `b2 03 2c` carriers admit 2-byte (`byte % 4 == 1`) or 8-byte tails after `[v_lim0, v_lim1]`.
+**Known.** `catia.md` §6.5 defines `b2 03 27` bitmask planes for `(layout & 0x8f) == 0x84` and `08 <mask> <frame>` with `frame` in `0x18..=0x1f`, and direct `b2 03 2c` extrusions with controls `05 05` or `[01|05, 29]`. Consolidated `b2 03 2c` carriers with other controls or 8-byte tails and `a5 03 39` guide-curve surfaces return `None` in journal carrier binding until settled.
 
 **Need.** Author extrusions with varied draft/extension limits and bitmask planes across tilted axes and compare the tail bytes and layout masks.
 

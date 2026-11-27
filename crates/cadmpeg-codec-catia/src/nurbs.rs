@@ -379,6 +379,22 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_allocation_backward_delta_inferred(&mut self, count: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::SourceAllocationBackwardDeltaInferred.note(format!(
+                "Interpreted {count} consolidated allocation header delta(s) in `4n+3`, `06`, `0a`, or `0e` form as backward address steps."
+            )),
+        );
+    }
+
+    pub(crate) fn push_unresolved_5f_carrier(&mut self, tag: u64) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryUnresolvedCarriers.note(format!(
+                "Left standard face carrier {tag:#x} unknown because its class-0x5f record is a compact face node or failed counted-owner validation."
+            )),
+        );
+    }
+
     pub(crate) fn push_sheet_boundary_recovery(
         &mut self,
         code: crate::loss::CatiaLossCode,

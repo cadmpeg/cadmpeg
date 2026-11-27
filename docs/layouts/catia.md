@@ -1809,6 +1809,59 @@ Parsed by:
 | 72 | 76 | `reserved` | `bytes[76]` | little | spec | 76 reserved bytes at `+72` |
 | 148 | 4 | `terminal` | `bytes[4]` | little | spec | `fe ff fe ff` at `+148` · value `[254, 255, 254, 255]` |
 
+## `b2_axis_mask_cylinder_header`
+
+Spec §5.11 · layout: byte offsets · size: 25 B
+
+Fixed 25-byte prefix of a consolidated `b2 03 28` axis-mask cylinder before variable radial components.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 24 | `origin` | `f64[3]` | little | spec | `origin:f64le[3]` |
+| 24 | 1 | `zero_mask` | `u8` | little | spec | `zero-mask:u8` at `+24` |
+
+## `b2_axis_mask_cylinder_full`
+
+Spec §5.11 · layout: byte offsets · size: 114 B
+
+Full 114-byte consolidated `b2 03 28` axis-mask cylinder with `zero-mask == 0` and terminal `07`.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 24 | `origin` | `f64[3]` | little | spec | `origin:f64le[3]` |
+| 24 | 1 | `zero_mask` | `u8` | little | spec | `zero-mask:u8` at `+24` · value `0` |
+| 25 | 48 | `radial_directions` | `f64[6]` | little | spec | non-zero radial components |
+| 73 | 8 | `radius` | `f64` | little | spec | `radius`, `u_range`, `v_range` |
+| 81 | 16 | `u_range` | `f64[2]` | little | spec | `radius`, `u_range`, `v_range` |
+| 97 | 16 | `v_range` | `f64[2]` | little | spec | `radius`, `u_range`, `v_range` |
+| 113 | 1 | `terminal` | `u8` | little | spec | either `07` (114 bytes when `zero-mask == 0`) · value `7` |
+
+## `b2_axis_mask_cylinder_partial`
+
+Spec §5.11 · layout: byte offsets · size: 122 B
+
+Full 122-byte consolidated `b2 03 28` axis-mask cylinder with `zero-mask == 0` and `03 <range_origin>` tail.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 24 | `origin` | `f64[3]` | little | spec | `origin:f64le[3]` |
+| 24 | 1 | `zero_mask` | `u8` | little | spec | `zero-mask:u8` at `+24` · value `0` |
+| 25 | 48 | `radial_directions` | `f64[6]` | little | spec | non-zero radial components |
+| 73 | 8 | `radius` | `f64` | little | spec | `radius`, `u_range`, `v_range` |
+| 81 | 16 | `u_range` | `f64[2]` | little | spec | `radius`, `u_range`, `v_range` |
+| 97 | 16 | `v_range` | `f64[2]` | little | spec | `radius`, `u_range`, `v_range` |
+| 113 | 1 | `terminal` | `u8` | little | spec | `03 <range_origin:f64le>` (122 bytes when `zero-mask == 0`) · value `3` |
+| 114 | 8 | `range_origin` | `f64` | little | spec | `03 <range_origin:f64le>` (122 bytes when `zero-mask == 0`) |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
@@ -1818,4 +1871,4 @@ Parsed by:
 | Analytic payload slots of `b2 03 19/28/29/2a/2b` (§5.9-§5.14) | §5.9 | These records state a total payload length and an ordered f64 slot list, but no per-slot byte offsets, and the leading compact record id has variable width in the circle case. They are slot layouts rather than byte layouts. |
 | `7C09` inline object records and `7C0A` atom payloads (§7.3) | §7.3 | Reference tokens are one or two bytes depending on value, and the head forms vary in arity, so every later field position depends on preceding values. |
 | Freeform surface and curve cores `a5 03 34` / `a5 03 32` (§6.1, §6.2) | §6.1 | Knot counts and pole grids drive every later position. The tail starts at a count-dependent offset. The fixed 141-byte surface tail and the A-family rolling-ball tail prefix and absent-jet suffix have separate relative layouts; the 59-byte `a8 03 32` jet tail starts after the variable jet grid. |
-| `u32le`-headed class-`0x20`/`0x21` pcurves, bitmask planes, and `b2 03 30` wrappers (§6.3, §6.5) | §6.3 | Each record begins with variable-width `allocation_reference` tokens or omitted-coordinate bitmasks that shift every subsequent offset. |
+| `u32le`-headed class-`0x20`/`0x21`/`0x16`/`0x32` carriers, bitmask planes, and `b2 03 2c`/`30` wrappers (§6.2–§6.5) | §6.3 | Each record begins with variable-width `allocation_reference` tokens, variable-length knot/pole lanes, or omitted-coordinate bitmasks that shift every subsequent offset. |

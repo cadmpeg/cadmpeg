@@ -5015,8 +5015,158 @@ source = "spec"
 anchor = "`fe ff fe ff` at `+148`"
 value = [254, 255, 254, 255]
 
+[[record]]
+name = "b2_axis_mask_cylinder_header"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+kind = "byte"
+section = "5.11"
+anchor = "The consolidated `b2 03 28` axis-mask cylinder uses the same `origin:f64le[3]`"
+size = 25
+note = "Fixed 25-byte prefix of a consolidated `b2 03 28` axis-mask cylinder before variable radial components."
+
+[[record.field]]
+name = "origin"
+offset = 0
+type = "f64[3]"
+source = "spec"
+anchor = "`origin:f64le[3]`"
+
+[[record.field]]
+name = "zero_mask"
+offset = 24
+type = "u8"
+source = "spec"
+anchor = "`zero-mask:u8` at `+24`"
+
+[[record]]
+name = "b2_axis_mask_cylinder_full"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+kind = "byte"
+section = "5.11"
+anchor = "either `07` (114 bytes when `zero-mask == 0`)"
+size = 114
+note = "Full 114-byte consolidated `b2 03 28` axis-mask cylinder with `zero-mask == 0` and terminal `07`."
+
+[[record.field]]
+name = "origin"
+offset = 0
+type = "f64[3]"
+source = "spec"
+anchor = "`origin:f64le[3]`"
+
+[[record.field]]
+name = "zero_mask"
+offset = 24
+type = "u8"
+source = "spec"
+anchor = "`zero-mask:u8` at `+24`"
+value = 0
+
+[[record.field]]
+name = "radial_directions"
+offset = 25
+type = "f64[6]"
+source = "spec"
+anchor = "non-zero radial components"
+
+[[record.field]]
+name = "radius"
+offset = 73
+type = "f64"
+source = "spec"
+anchor = "`radius`, `u_range`, `v_range`"
+
+[[record.field]]
+name = "u_range"
+offset = 81
+type = "f64[2]"
+source = "spec"
+anchor = "`radius`, `u_range`, `v_range`"
+
+[[record.field]]
+name = "v_range"
+offset = 97
+type = "f64[2]"
+source = "spec"
+anchor = "`radius`, `u_range`, `v_range`"
+
+[[record.field]]
+name = "terminal"
+offset = 113
+type = "u8"
+source = "spec"
+anchor = "either `07` (114 bytes when `zero-mask == 0`)"
+value = 7
+
+[[record]]
+name = "b2_axis_mask_cylinder_partial"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+kind = "byte"
+section = "5.11"
+anchor = "`03 <range_origin:f64le>` (122 bytes when `zero-mask == 0`)"
+size = 122
+note = "Full 122-byte consolidated `b2 03 28` axis-mask cylinder with `zero-mask == 0` and `03 <range_origin>` tail."
+
+[[record.field]]
+name = "origin"
+offset = 0
+type = "f64[3]"
+source = "spec"
+anchor = "`origin:f64le[3]`"
+
+[[record.field]]
+name = "zero_mask"
+offset = 24
+type = "u8"
+source = "spec"
+anchor = "`zero-mask:u8` at `+24`"
+value = 0
+
+[[record.field]]
+name = "radial_directions"
+offset = 25
+type = "f64[6]"
+source = "spec"
+anchor = "non-zero radial components"
+
+[[record.field]]
+name = "radius"
+offset = 73
+type = "f64"
+source = "spec"
+anchor = "`radius`, `u_range`, `v_range`"
+
+[[record.field]]
+name = "u_range"
+offset = 81
+type = "f64[2]"
+source = "spec"
+anchor = "`radius`, `u_range`, `v_range`"
+
+[[record.field]]
+name = "v_range"
+offset = 97
+type = "f64[2]"
+source = "spec"
+anchor = "`radius`, `u_range`, `v_range`"
+
+[[record.field]]
+name = "terminal"
+offset = 113
+type = "u8"
+source = "spec"
+anchor = "`03 <range_origin:f64le>` (122 bytes when `zero-mask == 0`)"
+value = 3
+
+[[record.field]]
+name = "range_origin"
+offset = 114
+type = "f64"
+source = "spec"
+anchor = "`03 <range_origin:f64le>` (122 bytes when `zero-mask == 0`)"
+
 [[not_applicable]]
-area = "`u32le`-headed class-`0x20`/`0x21` pcurves, bitmask planes, and `b2 03 30` wrappers (§6.3, §6.5)"
-reason = "Each record begins with variable-width `allocation_reference` tokens or omitted-coordinate bitmasks that shift every subsequent offset."
+area = "`u32le`-headed class-`0x20`/`0x21`/`0x16`/`0x32` carriers, bitmask planes, and `b2 03 2c`/`30` wrappers (§6.2–§6.5)"
+reason = "Each record begins with variable-width `allocation_reference` tokens, variable-length knot/pole lanes, or omitted-coordinate bitmasks that shift every subsequent offset."
 section = "6.3"
 anchor = "Class-`0x21` (`A_21` and `B_21`) `u32le`-headed 2D B-spline pcurves store"
