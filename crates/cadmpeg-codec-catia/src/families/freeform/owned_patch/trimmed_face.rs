@@ -244,15 +244,20 @@ where
             }
             (Family::B, 0x2c) => {
                 let ext = extrusion::DirectExtrusion::read(bytes)?;
-                let wrapper_idx = (self.resolve)(support, ext.directrix)?;
-                let wrapper = self.records.get(wrapper_idx)?;
-                if !matches!(wrapper.class(), 0x23..=0x25) {
+                let directrix_idx = (self.resolve)(support, ext.directrix)?;
+                let directrix_rec = self.records.get(directrix_idx)?;
+                if directrix_rec.class() == 0x16 {
+                    let curve = extrusion::compact_3d_curve(payload(self.bytes, directrix_rec)?)?;
+                    let surface = ext.nurbs_curve_surface(&curve)?;
+                    return Some(Carrier::OwnedTensor(Box::new(surface)));
+                }
+                if !matches!(directrix_rec.class(), 0x23..=0x25) {
                     return None;
                 }
                 let pcurve_idx = if let Some((pcurve_ref, _)) =
-                    extrusion::DirectExtrusion::wrapper_curve(payload(self.bytes, wrapper)?)
+                    extrusion::DirectExtrusion::wrapper_curve(payload(self.bytes, directrix_rec)?)
                 {
-                    (self.resolve)(wrapper_idx, pcurve_ref)?
+                    (self.resolve)(directrix_idx, pcurve_ref)?
                 } else {
                     return None;
                 };
@@ -286,6 +291,20 @@ where
                 };
                 let surface = ext.planar_nurbs_surface(&nurbs, |uv| plane.evaluate(uv))?;
                 Some(Carrier::OwnedTensor(Box::new(surface)))
+            }
+            (Family::B, 0x2d) => {
+                let (profile_ref, chart) =
+                    super::sheet_carrier::RevolvedSphere::read_revolution(bytes)?;
+                let profile_idx = (self.resolve)(support, profile_ref)?;
+                let profile_rec = self.records.get(profile_idx)?;
+                if profile_rec.family() != Family::B || profile_rec.class() != 0x0f {
+                    return None;
+                }
+                let sphere = super::sheet_carrier::RevolvedSphere::from_arc_profile(
+                    &chart,
+                    payload(self.bytes, profile_rec)?,
+                )?;
+                Some(Carrier::RevolvedSphere(sphere))
             }
             (Family::B, 0x38) => {
                 if let Some(([guide, profile], bounds)) = ruled::bridge(bytes) {
