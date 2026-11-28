@@ -18,6 +18,7 @@
 
 mod configurations;
 mod datum;
+mod dressup;
 mod equations;
 mod extrude;
 mod names;

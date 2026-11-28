@@ -22,7 +22,7 @@ use super::profile_check::{Difference, Unchecked};
 use super::revolve::AxisPick;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
-use super::{datum, extrude, pattern, revolve, sketch, swept};
+use super::{datum, dressup, extrude, pattern, revolve, sketch, swept};
 use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
 use crate::records::{FeatureHistory, FeatureInputLane};
 
@@ -131,6 +131,7 @@ pub(super) fn project(
     let datums = datum::project(&mut timeline.features, &context, lanes, scope.angular);
     let extrudes = extrude::project(&mut timeline.features, &context);
     let revolves = revolve::project(&mut timeline.features, &context);
+    let fillets = dressup::project(&mut timeline.features, &context);
     pattern::project(&mut timeline.features, &context);
     let mut bound = HashMap::<ParameterId, Option<Quantity>>::new();
     for (parameter, quantity) in sketches
@@ -138,6 +139,7 @@ pub(super) fn project(
         .iter()
         .chain(&extrudes.bound)
         .chain(&revolves.bound)
+        .chain(&fillets)
     {
         bound
             .entry(parameter.clone())

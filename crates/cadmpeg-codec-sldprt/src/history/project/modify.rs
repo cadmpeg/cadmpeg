@@ -137,7 +137,7 @@ pub(crate) fn fillet_radius_parameter_has_native_display(
         && dimension_display(expression).is_some()
 }
 
-fn variable_fillet(feature: &Feature) -> bool {
+pub(crate) fn variable_fillet(feature: &Feature) -> bool {
     feature.kind.eq_ignore_ascii_case("VarFillet")
         || feature
             .input_class
