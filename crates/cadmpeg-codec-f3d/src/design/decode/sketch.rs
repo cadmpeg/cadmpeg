@@ -4550,6 +4550,7 @@ fn decode_sketch_curve_identities_with_frames(
             geometry,
             planar_z_noise,
             tail_marker,
+            construction: None,
         });
     }
     push_unlisted_group_member_loss(losses, stream, "curve", &unlisted);

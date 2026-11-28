@@ -259,6 +259,7 @@ fn text_frame_curves_are_construction_geometry_not_profiles() {
             ),
             planar_z_noise: None,
             tail_marker: None,
+            construction: None,
         };
     let curves = vec![
         curve(10, 10, (0.0, 0.0), (10.0, 0.0)),
@@ -449,6 +450,7 @@ fn point_closure_does_not_mark_construction_geometry() {
         ),
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     };
 
     let (sketches, entities) = crate::test_support::with_decode_context(|decode_ctx| {
@@ -539,6 +541,7 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
         ),
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     };
     let clockwise_arc = SketchCurveIdentity {
         id: "f3d:native:curve#220".into(),
@@ -564,6 +567,7 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
         ),
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     };
     let nonclamped_nurbs = SketchCurveIdentity {
         id: "f3d:native:curve#218".into(),
@@ -600,6 +604,7 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
         )),
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     };
 
     let placements = vec![placement];
@@ -999,6 +1004,7 @@ fn nonplanar_sketch_curves_project_in_model_space() {
         geometry: Some(geometry),
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     };
     let mut curves = vec![
         curve(
@@ -1051,6 +1057,7 @@ fn nonplanar_sketch_curves_project_in_model_space() {
         geometry: None,
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     });
     curves.push(curve(
         104,
@@ -1501,6 +1508,7 @@ fn shared_curve_identity_pairs_project_distinct_entities() {
         SketchCurveIdentity {
             planar_z_noise: None,
             tail_marker: None,
+            construction: None,
             id: format!("f3d:Design/BulkStream.dat:curve#{record_index}"),
             record_index,
             owner_reference: Some(42),
@@ -1766,6 +1774,7 @@ fn sketch_curve_tail_construction_flags_and_profile_exclusion() {
         geometry: Some(geom),
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     };
 
     let c_line_const = mk_curve(10, off_line_const, line_geom((0.0, 0.0), (10.0, 0.0)));

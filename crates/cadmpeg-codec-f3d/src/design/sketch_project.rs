@@ -40,7 +40,7 @@ fn record_spline_segment<'a>(
         .or_insert(Some(points));
 }
 
-pub(crate) fn scan_construction_curve_identities(
+fn scan_construction_curve_identities(
     scan: &crate::container::ContainerScan<'_>,
     curves: &[SketchCurveIdentity],
     spatial_owners: &HashSet<(&str, u32)>,
@@ -104,6 +104,26 @@ pub(crate) fn scan_construction_curve_identities(
         }
     }
     construction_ids
+}
+
+pub(crate) fn retain_construction(
+    scan: &crate::container::ContainerScan<'_>,
+    points: &[SketchPoint],
+    curves: &mut [SketchCurveIdentity],
+    relations: &[SketchRelation],
+    texts: &[SketchText],
+) {
+    let construction = scan_construction_curve_identities(
+        scan,
+        curves,
+        &spatial_geometry_owners(points, curves),
+        &text_frame_curve_records(relations, curves, texts),
+    );
+    for curve in curves {
+        if construction.contains(&curve.id) {
+            curve.construction = Some(true);
+        }
+    }
 }
 
 fn distinct_return_member_indices(
@@ -270,7 +290,7 @@ pub(crate) struct SketchProjectInputs<'a, 's, 'c> {
     pub(crate) texts: &'a [SketchText],
 }
 
-impl<'a, 's, 'c> SketchProjectInputs<'a, 's, 'c> {
+impl<'a> SketchProjectInputs<'a, '_, '_> {
     pub(crate) fn new(
         placements: &'a [DesignSketchPlacement],
         points: &'a [SketchPoint],
@@ -287,7 +307,10 @@ impl<'a, 's, 'c> SketchProjectInputs<'a, 's, 'c> {
             texts,
         }
     }
+}
 
+#[cfg(test)]
+impl<'s, 'c> SketchProjectInputs<'_, 's, 'c> {
     pub(crate) fn with_scan(mut self, scan: &'s crate::container::ContainerScan<'c>) -> Self {
         self.scan = Some(scan);
         self
@@ -527,7 +550,8 @@ pub(crate) fn project_sketch_design(
             crate::ids::neutral_sketch_curve_id(&sketch, curve.primary_id.get(), curve.secondary_id)
         };
         let is_construction = text_frame_curves.contains(&(scope, curve.record_index))
-            || tail_construction_curves.contains(curve.id.as_str());
+            || tail_construction_curves.contains(curve.id.as_str())
+            || curve.construction == Some(true);
         entities.push(
             SketchEntity::new(entity_id, sketch, geometry)
                 .with_construction(is_construction)

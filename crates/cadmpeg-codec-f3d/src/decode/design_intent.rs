@@ -494,6 +494,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 &mut sketch_relations,
                 &mut sketch_losses,
             )?;
+            crate::design::sketch_project::retain_construction(
+                scan,
+                &sketch_points,
+                &mut sketch_curve_identities,
+                &sketch_relations,
+                &sketch_texts,
+            );
             let mut design_body_bounds = crate::design::decode::body::decode_body_bounds(
                 scan,
                 &prereqs.design_entity_headers,
@@ -1192,8 +1199,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &design.sketch_curve_identities,
             &design.sketch_relations,
             &design.sketch_texts,
-        )
-        .with_scan(inputs.scan),
+        ),
         geometry.tolerances.linear.get(),
     )?;
     model.sketches = planar.sketches;

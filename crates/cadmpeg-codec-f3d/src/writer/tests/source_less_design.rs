@@ -799,6 +799,7 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
             ),
             planar_z_noise: None,
             tail_marker: None,
+            construction: None,
         },
         SketchCurveIdentity {
             id: "f3d:generated:sketch-curve#1".into(),
@@ -825,6 +826,7 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
             ),
             planar_z_noise: None,
             tail_marker: None,
+            construction: None,
         },
         SketchCurveIdentity {
             id: "f3d:generated:sketch-curve#2".into(),
@@ -861,6 +863,7 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
             )),
             planar_z_noise: None,
             tail_marker: None,
+            construction: None,
         },
     ];
     native.sketch_relations =
@@ -906,6 +909,27 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
         ];
     drop(native);
     source_less
+}
+
+#[test]
+fn source_less_sketch_curve_retains_construction() {
+    let mut ir = sketch_graph_cube();
+    f3d_native_mut(&mut ir).sketch_curve_identities[0].construction = Some(true);
+    let mut bytes = Vec::new();
+    F3dCodec
+        .plan(EncodeInput::new(&ir, None))
+        .and_then(|plan| plan.write_to(&mut bytes))
+        .expect("write the sketch");
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("read the sketch");
+    let native = f3d_native(decoded.ir());
+    let curve = native
+        .sketch_curve_identities
+        .iter()
+        .find(|curve| curve.primary_id.get() == 700)
+        .expect("the line");
+    assert_eq!(curve.construction, Some(true));
 }
 
 #[test]
