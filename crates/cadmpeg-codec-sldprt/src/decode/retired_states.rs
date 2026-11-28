@@ -11,10 +11,10 @@
 //! geometry; the configuration feature-state outputs that name them, which
 //! the evaluation's name table states where a face of the body carries a
 //! name of the feature (§5.7), with one loss per configuration for the
-//! outputs no such name states; and the appearance bindings on them, which a
-//! model target cannot yet name in a state that is not current (interim,
-//! §8), with one loss per configuration. The display tables bind to the
-//! active configuration's faces only, so none names a retired record.
+//! outputs no such name states. Appearance bindings name the configuration's
+//! evaluation where one holds their targets; otherwise they leave with a loss.
+//! The display tables bind to the active configuration's faces only, so none
+//! names a retired record.
 //! [`retire`] first keys a copy of the annotations of each record the delta
 //! of a configuration's evaluation holds by that evaluation (§3.2), so a
 //! retired record keeps them.
@@ -25,7 +25,7 @@ use cadmpeg_ir::annotations::{AnnotationKey, Annotations};
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::evaluation::{StateBase, StateDelta};
 use cadmpeg_ir::design::names::TopoName;
-use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::design::refs::{EntityRef, StateRef};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::parameters::{ConfigurationEvaluation, DesignConfiguration};
 use cadmpeg_ir::features::{ConfigurationId, FeatureId};
@@ -61,9 +61,8 @@ fn annotate_state_records(ir: &CadIr, annotations: &mut Annotations) {
 /// evaluations of configurations that are not active hold, with every model
 /// reference to them: [`retire_model`], with one loss per configuration for
 /// the feature outputs on them that its evaluation's face names do not state;
-/// the appearance bindings on them, and the appearances only those bindings
-/// used, with one loss per configuration; their annotations and the
-/// unknown-record links to them.
+/// appearance bindings whose state is not held, and appearances only those
+/// bindings used; their annotations and the unknown-record links to them.
 pub(super) fn retire(
     ir: &mut CadIr,
     annotations: &mut Annotations,
@@ -78,6 +77,26 @@ pub(super) fn retire(
     let gone = |id: &str| retired.contains_key(id);
     let mut dropped = BTreeSet::new();
     let mut unbound = BTreeSet::new();
+    let mut states = BTreeMap::new();
+    for evaluation in &ir.design.evaluations {
+        let (Some(configuration), Some(content)) = (&evaluation.configuration, &evaluation.content)
+        else {
+            continue;
+        };
+        if content.base != StateBase::Empty {
+            continue;
+        }
+        topology_ids(&content.delta.records, |id| {
+            if retired.get(id.as_str()) == Some(configuration) {
+                states
+                    .entry(id.as_str().to_owned())
+                    .or_insert_with(|| StateRef {
+                        configuration: Some(configuration.clone()),
+                        of: evaluation.of.clone(),
+                    });
+            }
+        });
+    }
     {
         let colours = ir
             .geometry
@@ -94,12 +113,16 @@ pub(super) fn retire(
         // Per configuration: the bindings, and the face bindings whose colour
         // the face record states.
         let mut bindings = BTreeMap::<&ConfigurationId, (usize, usize)>::new();
-        for binding in &ir.model.appearance_bindings {
+        for binding in &mut ir.model.appearance_bindings {
             let Some((id, configuration)) =
                 target_id(&binding.target.entity).and_then(|id| Some((id, retired.get(id)?)))
             else {
                 continue;
             };
+            if let Some(state) = states.get(id) {
+                binding.target.state = Some(state.clone());
+                continue;
+            }
             let on_face = matches!(binding.target.entity, AppearanceTarget::Face(_))
                 && colours.get(id).is_some_and(|colour| {
                     base_colours.get(&binding.appearance).copied().flatten() == Some(*colour)
@@ -114,8 +137,7 @@ pub(super) fn retire(
             losses.push(
                 SldprtLossCode::ConfigStatePresentationUnstated.note(format!(
                 "configuration {configuration}: {count} appearance binding(s) on the records of \
-                 its state are not stated, because a model target cannot name a state that is \
-                 not current; {on_faces} of them state the colour that their face's record \
+                 its state are not stated because that state is not held; {on_faces} of them state the colour that their face's record \
                  keeps."
             )),
             );

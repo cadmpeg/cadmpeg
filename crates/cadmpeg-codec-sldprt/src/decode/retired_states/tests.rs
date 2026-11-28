@@ -10,7 +10,7 @@ use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::ids::EvaluationId;
-use cadmpeg_ir::design::refs::Evaluated;
+use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::features::geometry::FinitePoint3;
@@ -193,13 +193,26 @@ fn a_retired_record_keeps_its_annotations_under_its_evaluation() {
     );
     let mut ir = CadIr::empty();
     ir.geometry.points.push(point.clone());
+    let appearance_id = "sldprt:appearance:entity53#1@block@1";
+    ir.model.appearances.push(appearance(appearance_id));
+    ir.model.appearance_bindings.push(
+        json::from_value(json!({
+            "id": "sldprt:appearance:binding#point:4@block@1",
+            "target": {"entity": {"kind": "point", "value": id.as_str()}},
+            "appearance": appearance_id,
+            "channels": {},
+        }))
+        .unwrap(),
+    );
     let mut records = Topology::default();
     records.points.push(point);
     ir.design.evaluations.push(Evaluation {
         id: evaluation.clone(),
         scope: ProductDefinitionId::mint("sldprt:model:definition#part").unwrap(),
         configuration: Some(configuration.clone()),
-        of: Evaluated::Tool(FeatureId::mint("sldprt:history:feature#boss").unwrap()),
+        of: Evaluated::State(Position::After(Member::Feature(
+            FeatureId::mint("sldprt:history:feature#boss").unwrap(),
+        ))),
         status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
@@ -216,14 +229,27 @@ fn a_retired_record_keeps_its_annotations_under_its_evaluation() {
     builder.exactness(&id, Exactness::Inferred);
     let mut annotations = builder.build();
 
-    let retired = BTreeMap::from([(id.as_str().to_owned(), configuration)]);
-    super::retire(
-        &mut ir,
-        &mut annotations,
-        &mut [],
-        &retired,
-        &mut Vec::new(),
+    let retired = BTreeMap::from([(id.as_str().to_owned(), configuration.clone())]);
+    let mut losses = Vec::new();
+    super::retire(&mut ir, &mut annotations, &mut [], &retired, &mut losses);
+
+    let binding = &ir.model.appearance_bindings[0];
+    assert_eq!(
+        binding
+            .target
+            .state
+            .as_ref()
+            .unwrap()
+            .configuration
+            .as_ref(),
+        Some(&configuration)
     );
+    assert_eq!(
+        binding.target.state.as_ref().unwrap().of,
+        ir.design.evaluations[0].of
+    );
+    assert_eq!(ir.model.appearances.len(), 1);
+    assert!(losses.is_empty());
 
     let key = AnnotationKey::in_delta(&evaluation, &id);
     assert_eq!(

@@ -187,6 +187,85 @@ fn decode(name: &str) -> CadIr {
         .clone()
 }
 
+#[test]
+fn presentation_of_a_stored_state_follows_its_remapped_geometry() {
+    use cadmpeg_ir::appearance::AppearanceTarget;
+    use cadmpeg_ir::design::refs::StateRef;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
+    use std::collections::{BTreeMap, HashMap, HashSet};
+
+    let old_body = "fcstd:model:body#Pad:Shape:A.brp:1";
+    let old_face = "fcstd:model:face#Pad:Shape:A.brp:1";
+    let new_body = "fcstd:model:body#Base:Shape:B.brp:1";
+    let new_face = "fcstd:model:face#Base:Shape:B.brp:1";
+    let key = "Pad:Shape:A.brp";
+    let state = StateRef {
+        configuration: None,
+        of: Evaluated::State(Position::After(Member::Feature(feature("Pad")))),
+    };
+    let mut ir = CadIr::empty();
+    ir.model.tessellations.push(
+        Tessellation::new(
+            "fcstd:model:tessellation#Pad:Shape:A.brp:1"
+                .try_into()
+                .unwrap(),
+            TessellationMesh::List {
+                vertices: vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(1.0, 0.0, 0.0),
+                    Point3::new(0.0, 1.0, 0.0),
+                ],
+                triangles: vec![[0, 1, 2]],
+            },
+            Vec::new(),
+        )
+        .unwrap()
+        .with_of(Meshed::Body {
+            body: old_body.try_into().unwrap(),
+            faces: vec![old_face.try_into().unwrap()],
+        }),
+    );
+    ir.model.appearance_bindings.push(
+        json::from_value(cadmpeg_core::json!({
+            "id": "fcstd:appearance:binding#face",
+            "target": {"entity": {"kind": "face", "value": old_face}},
+            "appearance": "fcstd:appearance:material#1", "channels": {}
+        }))
+        .unwrap(),
+    );
+    let moved = HashMap::from([
+        (old_body.to_owned(), new_body.to_owned()),
+        (old_face.to_owned(), new_face.to_owned()),
+    ]);
+    let states = HashMap::from([(key.to_owned(), state.clone())]);
+    let mut losses = Vec::new();
+    super::restate_references(
+        &mut ir,
+        &moved,
+        &states,
+        &HashSet::new(),
+        None,
+        &BTreeMap::new(),
+        &mut losses,
+    )
+    .unwrap();
+    assert!(losses.is_empty());
+    assert_eq!(ir.model.tessellations[0].state.as_ref(), Some(&state));
+    assert_eq!(
+        ir.model.tessellations[0].of.body().unwrap().as_str(),
+        new_body
+    );
+    assert_eq!(ir.model.tessellations[0].of.faces()[0].as_str(), new_face);
+    assert!(
+        matches!(&ir.model.appearance_bindings[0].target.entity, AppearanceTarget::Face(id) if id.as_str() == new_face)
+    );
+    assert_eq!(
+        ir.model.appearance_bindings[0].target.state.as_ref(),
+        Some(&state)
+    );
+}
+
 fn feature(name: &str) -> FeatureId {
     FeatureId::mint(format!("fcstd:design:feature#{name}")).unwrap()
 }
@@ -262,12 +341,15 @@ fn the_appearance_of_a_shape_outside_the_current_geometry_is_a_loss() {
         .note("")
         .code;
     assert!(decoded.report().losses.iter().any(|loss| loss.code == code));
-    // No binding the decode keeps names a record outside the geometry.
+    // A binding with no state names a record in the current geometry.
     let ir = decoded.ir();
     let records = super::record_ids(&ir.geometry)
         .into_iter()
         .collect::<std::collections::HashSet<_>>();
     for binding in &ir.model.appearance_bindings {
+        if binding.target.state.is_some() {
+            continue;
+        }
         let value = json::to_value(&binding.target.entity).unwrap();
         if let Some(id) = value["value"].as_str() {
             if id.starts_with("fcstd:model:") && !id.contains(":product_definition#") {
