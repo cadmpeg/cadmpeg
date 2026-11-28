@@ -299,3 +299,181 @@ fn switching_configurations_retargets_model_objects_and_tessellations() {
     assert_eq!(document.model.tessellations[1].state, Some(incoming));
     assert_eq!(document.model.tessellations[2].state, None);
 }
+
+#[test]
+fn switching_the_active_configuration_exchanges_each_extent() {
+    let mut document = configured();
+    let chained = document.resolved(&id("evaluation", 6)).unwrap();
+    document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap()
+        .set_active_configuration(&definition(), &configuration(2))
+        .unwrap();
+
+    let bodies: Vec<BodyId> = document
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect();
+    assert_eq!(bodies, vec![id("body", 2), id("body", 9)]);
+    assert!(document.geometry.regions.is_empty());
+    let scope = &document.design.scopes[0];
+    assert_eq!(scope.active_configuration, Some(configuration(2)));
+    assert_eq!(scope.current[0].bodies, vec![id("body", 2)]);
+    assert_eq!(
+        document
+            .design
+            .names
+            .entries()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>(),
+        vec![EntityRef::Body(id("body", 2))]
+    );
+    let listed = &document.model.product_definitions[0].bodies;
+    assert_eq!(listed, &vec![id::<BodyId>("body", 2)]);
+    assert!(document
+        .design
+        .evaluations
+        .iter()
+        .all(|evaluation| evaluation.id != id("evaluation", 5)));
+    let written = document
+        .design
+        .evaluations
+        .iter()
+        .find(|evaluation| {
+            evaluation.configuration == Some(configuration(1))
+                && evaluation.of == Evaluated::State(after(3))
+        })
+        .unwrap();
+    let content = written.content.as_ref().unwrap();
+    assert_eq!(content.base, StateBase::Empty);
+    assert_eq!(content.delta.records.bodies, vec![body(1)]);
+    assert_eq!(content.delta.records.regions.len(), 1);
+    assert!(content
+        .delta
+        .names
+        .contains_key(&EntityRef::Body(id("body", 1))));
+    let rebased = document
+        .design
+        .evaluations
+        .iter()
+        .find(|evaluation| evaluation.id == id("evaluation", 6))
+        .unwrap();
+    assert_eq!(
+        rebased.content.as_ref().unwrap().base,
+        StateBase::Evaluation(written.id.clone())
+    );
+    assert_eq!(document.resolved(&id("evaluation", 6)).unwrap(), chained);
+
+    document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap()
+        .set_active_configuration(&definition(), &configuration(1))
+        .unwrap();
+    let bodies: Vec<BodyId> = document
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect();
+    assert_eq!(bodies, vec![id("body", 1), id("body", 9)]);
+    assert_eq!(document.geometry.regions.len(), 1);
+    assert_eq!(document.resolved(&id("evaluation", 6)).unwrap(), chained);
+}
+
+#[test]
+fn switching_exchanges_every_current_state_of_the_scope() {
+    let mut document = configured();
+    document
+        .design
+        .evaluations
+        .retain(|evaluation| evaluation.id != id("evaluation", 6));
+    document.geometry.bodies.push(body(3));
+    document.model.product_definitions[0]
+        .bodies
+        .push(id("body", 3));
+    document.design.containers.push(Container::Ordered {
+        id: id("container", 2),
+        kind: OrderedKind::Body,
+        members: vec![Member::Feature(feature(4))],
+        folders: Vec::new(),
+        rollback: Some(Rollback::End),
+        placement: None,
+    });
+    document.design.scopes[0].roots.push(id("container", 2));
+    document.design.features.push(unresolved(4));
+    document.design.scopes[0].current.push(CurrentState {
+        at: after(4),
+        bodies: vec![id("body", 3)],
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    });
+    document.design.evaluations.push(evaluation(
+        7,
+        Evaluated::State(after(4)),
+        Some(configuration(2)),
+        Some(with_bodies(&[4])),
+    ));
+    document.finalize();
+    document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap()
+        .set_active_configuration(&definition(), &configuration(2))
+        .unwrap();
+    let bodies: Vec<BodyId> = document
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect();
+    assert_eq!(bodies, vec![id("body", 2), id("body", 4), id("body", 9)]);
+    let current = &document.design.scopes[0].current;
+    assert_eq!(current[0].bodies, vec![id("body", 2)]);
+    assert_eq!(current[1].bodies, vec![id("body", 4)]);
+    let written: Vec<_> = document
+        .design
+        .evaluations
+        .iter()
+        .filter(|evaluation| evaluation.configuration == Some(configuration(1)))
+        .map(|evaluation| evaluation.of.clone())
+        .collect();
+    assert_eq!(written.len(), 2);
+    assert!(written.contains(&Evaluated::State(after(4))));
+    assert!(written.contains(&Evaluated::State(after(3))));
+}
+
+#[test]
+fn switching_to_a_configuration_with_no_state_keeps_the_geometry() {
+    let mut document = configured();
+    document
+        .design
+        .evaluations
+        .retain(|evaluation| evaluation.id != id("evaluation", 5));
+    document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap()
+        .set_active_configuration(&definition(), &configuration(2))
+        .unwrap();
+    assert_eq!(document.geometry.bodies.len(), 2);
+    let scope = &document.design.scopes[0];
+    assert_eq!(scope.current[0].status, EvaluationStatus::Stale);
+    assert_eq!(scope.current[0].bodies, vec![id("body", 1)]);
+    assert!(document
+        .design
+        .evaluations
+        .iter()
+        .any(
+            |evaluation| evaluation.configuration == Some(configuration(1))
+                && evaluation.of == Evaluated::State(after(3))
+        ));
+    assert_eq!(
+        document
+            .edit(&crate::report::strictness::Strictness::default())
+            .unwrap()
+            .set_active_configuration(&definition(), &configuration(7)),
+        Err(EditError::UnknownConfiguration(configuration(7)))
+    );
+}
