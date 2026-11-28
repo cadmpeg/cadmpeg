@@ -36,7 +36,8 @@ pub(super) fn check_semantic_annotations_with<'ir>(
         let native = |target: &str| {
             super::annotations_native::native_link_resolves(ir, |id| all_ids.contains(id), target)
         };
-        let mut refs_valid = native(annotation.object.as_str());
+        let mut refs_valid = native(annotation.object.as_str())
+            && annotation.native_ref.as_deref().is_none_or(native);
         if refs_valid {
             for id in &annotation.assets {
                 if !native(id.as_str()) {
