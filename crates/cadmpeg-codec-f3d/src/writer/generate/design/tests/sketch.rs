@@ -512,8 +512,7 @@ pub(super) fn near(a: [f64; 3], b: [f64; 3]) -> bool {
     (0..3).all(|axis| (a[axis] - b[axis]).abs() <= TOLERANCE)
 }
 
-#[test]
-fn sidecarless_sketch_edit_wins_without_a_timeline() {
+fn timeline_less_sketches() -> CadIr {
     let (source, _) = scoped_sketches();
     let (_, mut ir) = write(&source);
     for container in &mut ir.design.containers {
@@ -529,7 +528,37 @@ fn sidecarless_sketch_edit_wins_without_a_timeline() {
         scope.current.clear();
     }
     let wire = serde_json::to_vec(&ir).expect("CADIR serializes");
-    let mut ir: CadIr = serde_json::from_slice(&wire).expect("CADIR deserializes");
+    serde_json::from_slice(&wire).expect("CADIR deserializes")
+}
+
+#[test]
+fn unchanged_timeline_less_sketches_are_written() {
+    let ir = timeline_less_sketches();
+    assert!(!ir.design.sketches.is_empty());
+    let (report, decoded) = write(&ir);
+    assert_eq!(
+        decoded.design.sketch_entities.len(),
+        ir.design.sketch_entities.len()
+    );
+    assert!(
+        !report.losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted"
+                && [
+                    "`design.sketches`",
+                    "`design.sketch_entities`",
+                    "`design.sketch_constraints`",
+                ]
+                .iter()
+                .any(|arena| loss.message.contains(arena))
+        }),
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
+fn sidecarless_sketch_edit_wins_without_a_timeline() {
+    let mut ir = timeline_less_sketches();
     let circle = ir
         .design
         .sketch_entities
