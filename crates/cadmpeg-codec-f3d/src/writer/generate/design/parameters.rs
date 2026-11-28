@@ -573,44 +573,50 @@ pub(in crate::writer::generate) fn plan(
 /// neutral parameters match their projection up to expression and value edits.
 /// Otherwise write the root scope's parameters.
 pub(in crate::writer::generate) fn native_or_neutral(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     target: &CadIr,
     native: &F3dNative,
     neutral: &[cadmpeg_ir::features::parameters::DesignParameter],
     projected: &[cadmpeg_ir::features::parameters::DesignParameter],
 ) -> Result<ParameterSource, CodecError> {
     let root = super::root_scope(target);
-    let mut parameter_plan = if let Some(edits) = value_edits(neutral, projected, native) {
-        if let Some(configured) = root
-            .filter(|_| {
-                native
-                    .design_configurations
-                    .iter()
-                    .any(|document| document.kind() == DesignConfigurationKind::Table)
-            })
-            .and_then(|root| configured_parameter_plan(target, &root.definition, projected))
-        {
-            configured
+    let edits = value_edits(neutral, projected, native);
+    let design_edits = design_value_edits(ctx, target, native, projected)?;
+    let mut parameter_plan =
+        if let (Some(mut edits), Some((design_edits, counterparts))) = (edits, design_edits) {
+            edits.retain(|id, _| !counterparts.contains(id));
+            edits.extend(design_edits);
+            if let Some(configured) = root
+                .filter(|_| {
+                    native
+                        .design_configurations
+                        .iter()
+                        .any(|document| document.kind() == DesignConfigurationKind::Table)
+                })
+                .and_then(|root| configured_parameter_plan(target, &root.definition, projected))
+            {
+                configured
+            } else {
+                let (form, losses) = user_form(native, &edits)?;
+                let records = encode_document_parameters(&form, NATIVE_PARAMETER_COLLECTION)?;
+                return Ok(ParameterSource::Native(NativeParameters {
+                    records,
+                    edits,
+                    losses,
+                }));
+            }
         } else {
-            let (form, losses) = user_form(native, &edits)?;
-            let records = encode_document_parameters(&form, NATIVE_PARAMETER_COLLECTION)?;
-            return Ok(ParameterSource::Native(NativeParameters {
-                records,
-                edits,
-                losses,
-            }));
-        }
-    } else {
-        root.map_or_else(
-            || ParameterPlan {
-                written: Vec::new(),
-                claimed: Vec::new(),
-                owned: Vec::new(),
-                driven: Vec::new(),
-                losses: Vec::new(),
-            },
-            |scope| plan(target, &scope.definition),
-        )
-    };
+            root.map_or_else(
+                || ParameterPlan {
+                    written: Vec::new(),
+                    claimed: Vec::new(),
+                    owned: Vec::new(),
+                    driven: Vec::new(),
+                    losses: Vec::new(),
+                },
+                |scope| plan(target, &scope.definition),
+            )
+        };
     let restated = super::restated_parameters(target);
     parameter_plan.losses.extend(named_loss(
         F3dLossCode::WriterParameterOmitted,
@@ -622,6 +628,87 @@ pub(in crate::writer::generate) fn native_or_neutral(
             .filter(|id| !restated.contains(id.as_str())),
     ));
     Ok(ParameterSource::Neutral(parameter_plan))
+}
+
+fn design_value_edits(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    target: &CadIr,
+    native: &F3dNative,
+    projected: &[cadmpeg_ir::features::parameters::DesignParameter],
+) -> Result<Option<(ValueEdits, BTreeSet<String>)>, CodecError> {
+    let Some(root) = super::root_scope(target) else {
+        return Ok(Some((ValueEdits::new(), BTreeSet::new())));
+    };
+    let places = match target.native.namespace("f3d") {
+        Some(namespace) => crate::design_v11::parameters::owner_places(ctx, namespace)?,
+        None => HashMap::new(),
+    };
+    let scopes = BTreeMap::from([(String::new(), root.definition.clone())]);
+    let features = target
+        .design
+        .features
+        .iter()
+        .map(|feature| feature.id.as_str())
+        .collect();
+    let mut losses = Vec::new();
+    let design_projection = crate::design_v11::parameters::project(
+        projected,
+        &places,
+        &scopes,
+        &BTreeSet::new(),
+        &features,
+        &mut losses,
+    );
+    let projection = design_projection
+        .iter()
+        .map(|parameter| (&parameter.id, parameter))
+        .collect::<HashMap<_, _>>();
+    let records = native
+        .design_parameters
+        .iter()
+        .map(|record| (crate::ids::neutral_parameter_id(record), record))
+        .collect::<HashMap<_, _>>();
+    let names = projected
+        .iter()
+        .map(|parameter| (&parameter.id, parameter.name.as_str()))
+        .collect::<HashMap<_, _>>();
+    let mut edits = ValueEdits::new();
+    let mut counterparts = BTreeSet::new();
+    for stated in target
+        .design
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.scope == root.definition)
+    {
+        let Some(original) = projection.get(&stated.id) else {
+            return Ok(None);
+        };
+        let Some(record) = records.get(&stated.id) else {
+            return Ok(None);
+        };
+        counterparts.insert(record.id.clone());
+        if stated == *original {
+            continue;
+        }
+        let mut changed = (*original).clone();
+        changed.definition.clone_from(&stated.definition);
+        changed.value.clone_from(&stated.value);
+        if changed != *stated {
+            return Ok(None);
+        }
+        let Some(form) = Form::of(&stated.kind) else {
+            return Ok(None);
+        };
+        let Some(value) = cached(stated) else {
+            return Ok(None);
+        };
+        let Some(expression) = printed_expression(&stated.definition, &|id| names.get(id).copied())
+        else {
+            return Ok(None);
+        };
+        edits.insert(record.id.clone(), (expression, form.database(value)));
+    }
+    Ok(Some((edits, counterparts)))
 }
 
 /// The neutral plan when it supplies a configured parameter with no native

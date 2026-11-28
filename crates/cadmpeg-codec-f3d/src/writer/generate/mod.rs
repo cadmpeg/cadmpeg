@@ -377,6 +377,7 @@ fn attempt(
         .as_ref()
         .map(|projected| {
             design::parameters::native_or_neutral(
+                ctx,
                 target,
                 &native,
                 &stated_parameters,

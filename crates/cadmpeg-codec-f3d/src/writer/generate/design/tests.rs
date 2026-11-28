@@ -725,6 +725,12 @@ fn sidecarless_parameter_edit_wins_without_a_timeline() {
     let wire = serde_json::to_vec(&ir).expect("CADIR serializes");
     let mut ir: CadIr = serde_json::from_slice(&wire).expect("CADIR deserializes");
     assert!(!ir.model.omitted_arenas_held());
+    ir.design.parameters.retain(|parameter| {
+        parameter
+            .name
+            .as_ref()
+            .is_none_or(|name| name.as_str() != "Half")
+    });
     let width = ir
         .design
         .parameters
@@ -740,6 +746,7 @@ fn sidecarless_parameter_edit_wins_without_a_timeline() {
     width.value = Some(ParameterValue::Number(crate::test_support::real(70.0)));
     let (_, decoded_ir) = write(&ir);
     assert_length(&decoded_ir, "Width", "70 mm", 70.0);
+    assert_length(&decoded_ir, "Half", "(Width / 2)", 30.0);
 }
 
 #[test]
