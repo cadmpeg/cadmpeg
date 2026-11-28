@@ -221,7 +221,7 @@ fn a_geometry_depth_decode_keeps_a_removed_mesh_body_in_its_native_record() {
         cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(result.ir().model.tessellations.is_empty());
-    let native = crate::test_support::native_test::f3d_native(result.ir());
+    let native = crate::test_support::native_fixture::f3d_native(result.ir());
     let removed = native
         .design_mesh_features
         .iter()

@@ -364,7 +364,7 @@ mod tests {
             whole_body_selection(modify),
             BodySelection::Native(_)
         ));
-        let native = crate::test_support::native_test::f3d_native(&ir);
+        let native = crate::test_support::native_fixture::f3d_native(&ir);
         let removed = native
             .design_mesh_features
             .iter()
