@@ -45,8 +45,8 @@ fn scan_construction_curve_identities(
     curves: &[SketchCurveIdentity],
     spatial_owners: &HashSet<(&str, u32)>,
     text_frame_curves: &HashSet<(&str, u32)>,
-) -> HashSet<String> {
-    let mut construction_ids = HashSet::new();
+) -> HashMap<String, bool> {
+    let mut construction_ids = HashMap::new();
     for curve in curves {
         let Some(owner) = curve.owner_reference else {
             continue;
@@ -97,10 +97,10 @@ fn scan_construction_curve_identities(
         if !is_analytic_shape {
             continue;
         }
-        if crate::design::decode::sketch::planar_curve_tail(bytes, g_off)
-            .is_some_and(|tail| tail.construction)
+        if let Some(construction) = crate::design::decode::sketch::planar_curve_tail(bytes, g_off)
+            .and_then(|tail| tail.construction)
         {
-            construction_ids.insert(curve.id.clone());
+            construction_ids.insert(curve.id.clone(), construction);
         }
     }
     construction_ids
@@ -120,9 +120,7 @@ pub(crate) fn retain_construction(
         &text_frame_curve_records(relations, curves, texts),
     );
     for curve in curves {
-        if construction.contains(&curve.id) {
-            curve.construction = Some(true);
-        }
+        curve.construction = construction.get(&curve.id).copied();
     }
 }
 
@@ -345,7 +343,7 @@ pub(crate) fn project_sketch_design(
         placements_by_suffix.insert((scope, owner), placement);
     }
     let spatial_owners = spatial_geometry_owners(points, curves);
-    let tail_construction_curves = scan.map_or_else(HashSet::new, |scan| {
+    let tail_construction_curves = scan.map_or_else(HashMap::new, |scan| {
         scan_construction_curve_identities(scan, curves, &spatial_owners, &text_frame_curves)
     });
     let mut sketches = Vec::new();
@@ -550,7 +548,7 @@ pub(crate) fn project_sketch_design(
             crate::ids::neutral_sketch_curve_id(&sketch, curve.primary_id.get(), curve.secondary_id)
         };
         let is_construction = text_frame_curves.contains(&(scope, curve.record_index))
-            || tail_construction_curves.contains(curve.id.as_str())
+            || tail_construction_curves.get(curve.id.as_str()) == Some(&true)
             || curve.construction == Some(true);
         entities.push(
             SketchEntity::new(entity_id, sketch, geometry)

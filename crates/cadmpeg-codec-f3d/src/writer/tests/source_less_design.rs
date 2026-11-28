@@ -914,7 +914,11 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
 #[test]
 fn source_less_sketch_curve_retains_construction() {
     let mut ir = sketch_graph_cube();
-    f3d_native_mut(&mut ir).sketch_curve_identities[0].construction = Some(true);
+    {
+        let mut native = f3d_native_mut(&mut ir);
+        native.sketch_curve_identities[0].construction = Some(true);
+        native.sketch_curve_identities[1].construction = Some(false);
+    }
     let mut bytes = Vec::new();
     F3dCodec
         .plan(EncodeInput::new(&ir, None))
@@ -930,6 +934,12 @@ fn source_less_sketch_curve_retains_construction() {
         .find(|curve| curve.primary_id.get() == 700)
         .expect("the line");
     assert_eq!(curve.construction, Some(true));
+    let arc = native
+        .sketch_curve_identities
+        .iter()
+        .find(|curve| curve.primary_id.get() == 702)
+        .expect("the arc");
+    assert_eq!(arc.construction, Some(false));
 }
 
 #[test]

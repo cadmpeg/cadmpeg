@@ -512,9 +512,7 @@ pub(super) fn near(a: [f64; 3], b: [f64; 3]) -> bool {
     (0..3).all(|axis| (a[axis] - b[axis]).abs() <= TOLERANCE)
 }
 
-fn timeline_less_sketches() -> CadIr {
-    let (source, _) = scoped_sketches();
-    let (_, mut ir) = write(&source);
+fn make_unordered(ir: &mut CadIr) {
     for container in &mut ir.design.containers {
         if let Container::Ordered { id, members, .. } = container {
             *container = Container::Unordered {
@@ -527,8 +525,44 @@ fn timeline_less_sketches() -> CadIr {
     for scope in &mut ir.design.scopes {
         scope.current.clear();
     }
+}
+
+fn timeline_less_sketches() -> CadIr {
+    let (source, _) = scoped_sketches();
+    let (_, mut ir) = write(&source);
+    make_unordered(&mut ir);
     let wire = serde_json::to_vec(&ir).expect("CADIR serializes");
     serde_json::from_slice(&wire).expect("CADIR deserializes")
+}
+
+#[test]
+fn sketches_are_written_beside_an_empty_native_namespace() {
+    let (mut ir, _) = scoped_sketches();
+    make_unordered(&mut ir);
+    crate::test_support::native_fixture::add_empty_f3d_native(&mut ir);
+    let (_, decoded) = write(&ir);
+    assert!(decoded.model.sketch_entities.iter().any(|entity| matches!(
+        entity.geometry.definition(),
+        cadmpeg_ir::sketches::SketchGeometryDefinition::Circle { radius, .. }
+            if (radius.get() - 20.0).abs() < TOLERANCE
+    )));
+}
+
+#[test]
+fn sketches_without_a_body_are_reported_when_unwritten() {
+    let (mut ir, _) = scoped_sketches();
+    make_unordered(&mut ir);
+    ir.geometry = CadIr::empty().geometry;
+    crate::test_support::native_fixture::add_empty_f3d_native(&mut ir);
+    let sketch = ir.design.sketches[0].id.to_string();
+    let (report, _) = write(&ir);
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted" && loss.message.contains(&sketch)
+        }),
+        "{:#?}",
+        report.losses
+    );
 }
 
 #[test]

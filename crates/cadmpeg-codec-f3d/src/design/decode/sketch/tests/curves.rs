@@ -561,6 +561,16 @@ fn a_planar_tail_with_a_nonzero_pad_or_no_reference_run_has_no_marker() {
     );
 }
 
+#[test]
+fn a_truncated_planar_tail_does_not_state_construction() {
+    let mut bytes = planar_tail(133, 1, 1);
+    bytes.truncate(bytes.len() - 2);
+    let tail = crate::design::decode::sketch::planar_curve_tail(&bytes, 133)
+        .expect("the marker is present");
+    assert_eq!(tail.marker, 1);
+    assert_eq!(tail.construction, None);
+}
+
 /// A tail of two marked references, the pad, `opaque`, a zero marker, the u32
 /// `lane`, and flag byte `1`.
 fn lane_tail(opaque: &[u8], lane: u32) -> Vec<u8> {
@@ -586,7 +596,7 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
             planar_curve_tail(&lane_tail(&[1, 0, 0], lane), 133),
             Some(PlanarCurveTail {
                 marker: 0,
-                construction,
+                construction: Some(construction),
                 short: false
             })
         );
@@ -594,7 +604,7 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
             planar_curve_tail(&lane_tail(&[1, 0], lane), 133),
             Some(PlanarCurveTail {
                 marker: 0,
-                construction,
+                construction: Some(construction),
                 short: true
             })
         );
@@ -605,7 +615,7 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
         planar_curve_tail(&marked, 133),
         Some(PlanarCurveTail {
             marker: 1,
-            construction: true,
+            construction: Some(true),
             short: true
         })
     );

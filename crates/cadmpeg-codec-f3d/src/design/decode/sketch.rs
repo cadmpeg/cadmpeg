@@ -5033,7 +5033,7 @@ const PLANAR_TAIL_WINDOW_LEN: usize = 80;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PlanarCurveTail {
     pub(crate) marker: u8,
-    pub(crate) construction: bool,
+    pub(crate) construction: Option<bool>,
     /// The tail stores two opaque bytes before the marker.
     pub(crate) short: bool,
 }
@@ -5072,14 +5072,19 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
     if let Some(lane) = short_lane {
         return Some(PlanarCurveTail {
             marker: *tail.get(fields + 2)?,
-            construction: lane == 1,
+            construction: Some(lane == 1),
             short: true,
         });
     }
     Some(PlanarCurveTail {
         marker: *tail.get(fields + 3)?,
-        construction: View::u32_le_at(tail, fields + 4) == Some(1)
-            && tail.get(fields + 8) == Some(&1),
+        construction: View::u32_le_at(tail, fields + 4)
+            .zip(tail.get(fields + 8).copied())
+            .and_then(|(lane, flag)| match (lane, flag) {
+                (0, 1) | (1, 0) => Some(false),
+                (1, 1) => Some(true),
+                _ => None,
+            }),
         short: false,
     })
 }
