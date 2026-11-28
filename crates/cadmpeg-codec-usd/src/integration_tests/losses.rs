@@ -381,8 +381,9 @@ fn export_losses_are_emitted() {
     let (_, report) = encode(&ir);
     assert!(emitted(
         &report.losses,
-        UsdLossCode::ExportTopologyTessellated
+        UsdLossCode::ExportDisplayMeshNotWritten
     ));
+    assert!(emitted(&report.losses, UsdLossCode::ExportFaceNotWritten));
 
     let meshed = decode(&mesh(TRIANGLE));
     let (mut ir, _, _) = meshed.into_parts();
@@ -859,6 +860,15 @@ fn display_mesh_is_omitted_and_unresolved_mesh_is_written() {
         == UsdLossCode::ExportDisplayMeshNotWritten.kind()
         && loss.message.contains(&id)));
 
+    ir.model.tessellations[0].of = Meshed::Pmi {
+        pmi: "cadir:model:pmi#marker".try_into().expect("id"),
+    };
+    let (text, report) = encode(&ir);
+    assert!(decode(&text).ir().model.tessellations.is_empty());
+    assert!(report.losses.iter().any(|loss| loss.code
+        == UsdLossCode::ExportDisplayMeshNotWritten.kind()
+        && loss.message.contains(&id)));
+
     ir.model.tessellations[0].of = Meshed::Unresolved;
     let (text, report) = encode(&ir);
     let decoded = decode(&text);
@@ -891,8 +901,19 @@ fn body_display_mesh_does_not_replace_the_body_geometry() {
     let (text, report) = encode(&ir);
     let written = decode(&text);
     assert!(!written.ir().geometry.faces.is_empty());
-    assert!(written.ir().model.tessellations.is_empty());
-    assert!(report.losses.iter().any(|loss| loss.code
+    let [mesh] = written.ir().model.tessellations.as_slice() else {
+        panic!("one linked display mesh")
+    };
+    let Meshed::Body { body, .. } = &mesh.of else {
+        panic!("body display mesh")
+    };
+    assert!(written
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .any(|candidate| &candidate.id == body));
+    assert!(!report.losses.iter().any(|loss| loss.code
         == UsdLossCode::ExportDisplayMeshNotWritten.kind()
         && loss.message.contains(&mesh_id)));
 }

@@ -128,7 +128,7 @@ pub(crate) enum UsdLossCode {
     PhysicsPropertyNotTransferred,
     /// The writer wrote coordinates as binary32 values.
     ExportVertexPrecision,
-    /// A face with no tessellation and no NURBS surface was not written.
+    /// A face with no writable NURBS surface did not mesh and was not written.
     ExportFaceNotWritten,
     /// A curve with no NURBS form was not written.
     ExportCurveNotWritten,
