@@ -1713,6 +1713,25 @@ fn a_legacy_hole_beside_a_child_that_is_no_plane_keeps_the_hole() {
     assert!(message.contains("not a Type 108 plane"), "{message}");
 }
 
+#[test]
+fn malformed_or_unlinked_child_keeps_the_other_hole() {
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
+    let original = String::from_utf8(legacy_mixed_single_parent_file(global)).unwrap();
+    for (file, cause) in [
+        (
+            original.replacen("402,1,2,1,3,11;", "402,1,2,1,3,XX;", 1),
+            Cause::Unreadable,
+        ),
+        (
+            original.replacen("116,1,2,3,0,1,9,0;", "116,1,2,3,0,0,0,0;", 1),
+            Cause::Undecoded,
+        ),
+    ] {
+        let (roles, _) = legacy_face_with_a_lost_hole(file.into_bytes(), 2, cause);
+        assert_eq!(roles, [LoopBoundaryRole::Outer, LoopBoundaryRole::Inner]);
+    }
+}
+
 /// A legacy single-parent relation with two holes, one of which is not on
 /// the parent's plane, keeps the other hole (CADIR §3.3, §5.6).
 #[test]
