@@ -828,6 +828,29 @@ impl<'ir> Writer<'ir> {
             .cloned()
     }
 
+    fn occurrence_binding(
+        &self,
+        occurrence: &Occurrence,
+    ) -> Option<&cadmpeg_ir::appearance::AppearanceBinding> {
+        self.ir.model.appearance_bindings.iter().find(|binding| {
+            binding.target.entity == AppearanceTarget::Occurrence(occurrence.id.clone())
+                && binding.target.path.is_none()
+                && binding.target.state.is_none()
+        })
+    }
+
+    fn occurrence_relationship(&self, occurrence: &Occurrence) -> Option<String> {
+        let binding = self.occurrence_binding(occurrence)?;
+        let path = self.materials.get(&binding.appearance.to_string())?;
+        let strength = match binding.precedence {
+            Some(cadmpeg_ir::appearance::AppearancePrecedence::Outer) => "strongerThanDescendants",
+            _ => "weakerThanDescendants",
+        };
+        Some(format!(
+            "rel material:binding = <{path}> (bindMaterialAs = \"{strength}\")"
+        ))
+    }
+
     /// Writes an occurrence and its descendants. The root occurrence names
     /// the root prim `root` and holds the `Looks` scope.
     fn occurrence(&mut self, occurrence: &Occurrence, names: &mut Names, root: Option<&str>) {
@@ -934,17 +957,31 @@ impl<'ir> Writer<'ir> {
         } else {
             self.definition_meshes(&occurrence.prototype)
         };
+        let has_binding = self.occurrence_binding(occurrence).is_some();
+        if has_binding {
+            placement
+                .metadata
+                .push("prepend apiSchemas = [\"MaterialBindingAPI\"]".to_owned());
+        }
+        if root.is_none() {
+            if let Some(relationship) = self.occurrence_relationship(occurrence) {
+                placement.properties.push(relationship);
+            }
+        }
         if root.is_none() && children.is_empty() && !shared {
             match (bodies.as_slice(), meshes.as_slice()) {
                 ([body], []) => {
-                    if named_as(body, occurrence.name.as_deref().unwrap_or("Occurrence")) {
+                    if !has_binding
+                        && named_as(body, occurrence.name.as_deref().unwrap_or("Occurrence"))
+                    {
                         self.body(body, names, &placement, Some(&name));
                         self.stack.pop();
                         return;
                     }
                 }
                 ([], [mesh])
-                    if mesh_named_as(mesh, occurrence.name.as_deref().unwrap_or("Occurrence")) =>
+                    if mesh_named_as(mesh, occurrence.name.as_deref().unwrap_or("Occurrence"))
+                        && (!has_binding || self.binding_path(&mesh.id.to_string()).is_none()) =>
                 {
                     self.mesh(mesh, &name, None, &placement, &[]);
                     self.stack.pop();
@@ -969,6 +1006,11 @@ impl<'ir> Writer<'ir> {
         self.placement(&placement);
         if root.is_some() {
             self.looks(root);
+        }
+        if root.is_some() {
+            if let Some(relationship) = self.occurrence_relationship(occurrence) {
+                self.out.line(&relationship);
+            }
         }
         let mut child_names = Names::default();
         child_names.reserve(LOOKS);
@@ -1117,7 +1159,7 @@ impl<'ir> Writer<'ir> {
         let placed = child.transform.is_some_and(|transform| {
             transform.affine_rows() != Transform::identity().affine_rows()
         }) || child.visible.is_some();
-        if placed || !self.children(child).is_empty() {
+        if placed || self.occurrence_binding(child).is_some() || !self.children(child).is_empty() {
             return None;
         }
         let target = document
@@ -2212,6 +2254,11 @@ impl<'ir> Writer<'ir> {
             .appearance_bindings
             .iter()
             .filter(|binding| match &binding.target.entity {
+                AppearanceTarget::Occurrence(id)
+                    if binding.target.path.is_none() && binding.target.state.is_none() =>
+                {
+                    !self.paths.contains_key(id)
+                }
                 AppearanceTarget::Tessellation(_)
                 | AppearanceTarget::Body(_)
                 | AppearanceTarget::TriangleGroup { .. } => false,
