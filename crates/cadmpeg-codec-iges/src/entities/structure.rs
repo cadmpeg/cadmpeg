@@ -2028,7 +2028,7 @@ fn legacy_single_parent_face(
     let has_plane_child = children.iter().any(|(_, sequence)| {
         sequence
             .and_then(|sequence| entries.get(&sequence))
-            .is_some_and(|child| child.entity_type == 108)
+            .is_some_and(|child| child.entity_type == 108 && child.form == -1)
     });
     if !has_plane_child && children.iter().all(|(_, sequence)| sequence.is_some()) {
         return Ok(None);
@@ -2064,11 +2064,12 @@ fn legacy_single_parent_face(
     // Each child bounds its own hole: one that does not leaves the holes of
     // the others stated (§3.3).
     let mut lost = Vec::new();
-    for (offset, (pointer, child)) in children
-        .into_iter()
-        .enumerate()
-        .filter(|(_, (_, child))| has_plane_child || child.is_none())
-    {
+    for (offset, (pointer, child)) in children.into_iter().enumerate().filter(|(_, (_, child))| {
+        !child
+            .and_then(|id| entries.get(&id))
+            .is_some_and(|entry| entry.entity_type == 108 && entry.form == 1)
+            && (has_plane_child || child.is_none())
+    }) {
         let boundary_index = offset + 1;
         let Some(child) = child else {
             lost.push(LostHole {
