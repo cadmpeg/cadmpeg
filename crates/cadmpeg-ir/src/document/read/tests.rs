@@ -120,7 +120,6 @@ fn a_member_spelled_in_another_case_is_read_and_an_unknown_member_is_left_out() 
     let fragment = root.remove("fragment").unwrap();
     root.insert("Fragment".into(), fragment);
     root.insert("extra".into(), json!(1));
-    root.insert("repro".into(), Value::Null);
     let read = read(value.to_string().as_bytes());
     assert_eq!(read.document, ir);
     let mut codes = codes(&read.report);
@@ -132,9 +131,17 @@ fn a_member_spelled_in_another_case_is_read_and_an_unknown_member_is_left_out() 
             "read/member.ignored",
             "read/spelling.normalized",
             "read/spelling.normalized",
-            "read/spelling.normalized",
         ]
     );
+}
+
+#[test]
+fn an_old_root_repro_member_is_ignored_and_reported() {
+    let (ir, mut value) = wire();
+    value["repro"] = json!({"signature": {"stage": "future"}});
+    let result = read(value.to_string().as_bytes());
+    assert_eq!(result.document, ir);
+    assert_eq!(codes(&result.report), ["read/member.ignored"]);
 }
 
 #[test]

@@ -1117,22 +1117,12 @@ impl<'a> DecodeContext<'a> {
                             continue;
                         }
                     }
-                    // `SemanticAnnotation::order` must be globally unique and
-                    // is a `u32`. The arena length is the dense next index and
-                    // rolls back with the arena, unlike a standalone counter.
-                    let Ok(order) =
-                        u32::try_from(self.session.document().model.semantic_annotations.len())
-                    else {
-                        self.scan_warning(source_order, format_args!("dimension retained because the annotation arena exceeds u32 ordinals"));
-                        continue;
-                    };
                     let object = self.session.unknowns()[source_order].id().as_str();
                     let (annotation, unresolved) = match crate::dimensions::project(
                         &dimension,
                         key.as_str(),
                         (!identity.name.is_empty()).then_some(identity.name.as_str()),
                         object,
-                        order,
                     ) {
                         Ok(value) => value,
                         Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => {

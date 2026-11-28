@@ -592,7 +592,7 @@ impl_entity_schema!(
     crate::semantic_annotations::SemanticAnnotation,
     SemanticAnnotation,
     id;
-    id, object, kind, runtime_type, order, text, references, value, format, number_format, position,
+    id, object, kind, runtime_type, text, references, value, format, number_format, position,
     reference_anchors, text_style, dimension_kind, text_override, upper_tolerance, lower_tolerance,
     measured_on, basic, reflex, negated, line_directions, parameters, assets, native_ref
 );

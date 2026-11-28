@@ -9,9 +9,6 @@
     "fragment": {
       "type": "boolean"
     },
-    "repro": {
-      "$ref": "#/$defs/BundleMetadata"
-    },
     "scope": {
       "description": "The classes the document holds.",
       "$ref": "#/$defs/ContentScope"
@@ -4495,45 +4492,6 @@
         "normal_map",
         "depth",
         "normal_scale"
-      ]
-    },
-    "BundleMetadata": {
-      "description": "Reproduction metadata stored in a normal CADIR document.",
-      "type": "object",
-      "properties": {
-        "signature": {
-          "description": "Normalized finding contract.",
-          "$ref": "#/$defs/Signature"
-        },
-        "roots": {
-          "description": "Stripped root identities.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "context": {
-          "description": "Opaque application data.",
-          "$ref": "#/$defs/AttributeJson"
-        },
-        "manifest": {
-          "description": "Consent-screen inventory.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ManifestEntry"
-          }
-        },
-        "incomplete_reason": {
-          "description": "Reason this cut exceeds its resource bound or requires global context.",
-          "$ref": "#/$defs/NonBlankString"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "signature",
-        "roots",
-        "context",
-        "manifest"
       ]
     },
     "CacheContract": {
@@ -30442,39 +30400,6 @@
       "description": "Identifies a machining feature.",
       "$ref": "#/$defs/Identity"
     },
-    "ManifestEntry": {
-      "description": "One retained arena's size and purpose.",
-      "type": "object",
-      "properties": {
-        "arena": {
-          "description": "Dotted arena address.",
-          "$ref": "#/$defs/NonBlankString"
-        },
-        "rows": {
-          "description": "Retained rows.",
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0
-        },
-        "serialized_bytes": {
-          "description": "Compact JSON array size in bytes.",
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0
-        },
-        "description": {
-          "description": "One-line arena description.",
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "arena",
-        "rows",
-        "serialized_bytes",
-        "description"
-      ]
-    },
     "MassProperties": {
       "description": "Mass, density, center of mass, and inertia of a target.\n\nA stated mass takes precedence over a density; a density takes precedence\nover the density of the target's material.",
       "type": "object",
@@ -33808,30 +33733,6 @@
           "type": "string",
           "const": "symmetric"
         }
-      ]
-    },
-    "NumberBand": {
-      "description": "A numeric observation with an inclusive reproduction band.",
-      "type": "object",
-      "properties": {
-        "value": {
-          "description": "Original value.",
-          "$ref": "#/$defs/FiniteReal"
-        },
-        "lower": {
-          "description": "Inclusive lower bound.",
-          "$ref": "#/$defs/FiniteReal"
-        },
-        "upper": {
-          "description": "Inclusive upper bound.",
-          "$ref": "#/$defs/FiniteReal"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "value",
-        "lower",
-        "upper"
       ]
     },
     "NumberFormat": {
@@ -50494,12 +50395,6 @@
           "description": "Exact source runtime type.",
           "type": "string"
         },
-        "order": {
-          "description": "Source order among semantic annotations.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
         "text": {
           "description": "Ordered visible text fragments.",
           "type": "array",
@@ -50556,11 +50451,11 @@
           "type": "string"
         },
         "upper_tolerance": {
-          "description": "Upper signed tolerance in the measurement unit; zero means unset.",
+          "description": "Upper signed tolerance in canonical units.",
           "$ref": "#/$defs/FiniteReal"
         },
         "lower_tolerance": {
-          "description": "Lower signed tolerance in the measurement unit; zero means unset.",
+          "description": "Lower signed tolerance in canonical units.",
           "$ref": "#/$defs/FiniteReal"
         },
         "measured_on": {
@@ -50601,7 +50496,7 @@
           }
         },
         "native_ref": {
-          "description": "Native semantic annotation record supplying this entity.",
+          "description": "Source key of the semantic annotation.",
           "type": "string"
         }
       },
@@ -50611,14 +50506,12 @@
         "object",
         "kind",
         "runtime_type",
-        "order",
         "text",
         "references",
         "reference_anchors",
         "text_style",
         "parameters",
-        "assets",
-        "native_ref"
+        "assets"
       ]
     },
     "SemanticAnnotationId": {
@@ -50817,31 +50710,6 @@
     "SetupId": {
       "description": "Identifies a manufacturing setup.",
       "$ref": "#/$defs/Identity"
-    },
-    "Severity": {
-      "description": "Severity of a loss note or validation finding.",
-      "oneOf": [
-        {
-          "description": "Informational; no action needed.",
-          "type": "string",
-          "const": "info"
-        },
-        {
-          "description": "Non-fatal approximation or normalization.",
-          "type": "string",
-          "const": "warning"
-        },
-        {
-          "description": "A correctness problem in the produced IR or export.",
-          "type": "string",
-          "const": "error"
-        },
-        {
-          "description": "A hard stop: the requested operation cannot be completed faithfully.",
-          "type": "string",
-          "const": "blocking"
-        }
-      ]
     },
     "ShadedTriangle": {
       "description": "One triangle carrying a shading normal at each of its corners.",
@@ -51788,65 +51656,6 @@
             "id"
           ]
         }
-      ]
-    },
-    "Signature": {
-      "description": "Stable normalized identity of a finding.",
-      "type": "object",
-      "properties": {
-        "signature_version": {
-          "description": "Normalization contract version.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "stage": {
-          "description": "Producing stage.",
-          "$ref": "#/$defs/Stage"
-        },
-        "codec": {
-          "description": "Registry codec id.",
-          "$ref": "#/$defs/CodecId"
-        },
-        "check": {
-          "description": "The wire name of the check that found the finding, an open name.",
-          "$ref": "#/$defs/NonBlankString"
-        },
-        "severity": {
-          "description": "Finding severity.",
-          "$ref": "#/$defs/Severity"
-        },
-        "entity_kind": {
-          "description": "Entity kind from its identity.",
-          "type": "string"
-        },
-        "message": {
-          "description": "Message with entity identities and numeric values replaced.",
-          "type": "string"
-        },
-        "numbers": {
-          "description": "Observations, excluded from the deduplication hash.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/NumberBand"
-          }
-        },
-        "hash": {
-          "description": "First eight SHA-256 bytes of the normalized fields, in lowercase hex.",
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "signature_version",
-        "stage",
-        "codec",
-        "check",
-        "severity",
-        "entity_kind",
-        "message",
-        "numbers",
-        "hash"
       ]
     },
     "SilhouetteKind": {
@@ -57991,26 +57800,6 @@
             "value"
           ],
           "additionalProperties": false
-        }
-      ]
-    },
-    "Stage": {
-      "description": "Pipeline stage that emits a finding.",
-      "oneOf": [
-        {
-          "description": "Decoder finding.",
-          "type": "string",
-          "const": "decode"
-        },
-        {
-          "description": "Validator finding.",
-          "type": "string",
-          "const": "check"
-        },
-        {
-          "description": "Encoder finding.",
-          "type": "string",
-          "const": "write"
         }
       ]
     },

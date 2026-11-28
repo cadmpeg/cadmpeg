@@ -177,8 +177,7 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
                     .expect("identity grammar"),
                 cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Text,
                 "TextNote".into(),
-                0,
-                "native-note".into(),
+                Some("native-note".into()),
             )
         });
     let mut bom_properties = std::collections::BTreeMap::new();

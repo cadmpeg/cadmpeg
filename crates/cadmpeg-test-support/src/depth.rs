@@ -284,7 +284,6 @@ fn outside_design(ir: &CadIr) -> Value {
     }
     let mut document = serde_json::Map::from_iter([
         ("fragment".to_owned(), member(&ir.fragment)),
-        ("repro".to_owned(), member(&ir.repro)),
         ("source".to_owned(), member(&ir.source)),
         ("tolerances".to_owned(), member(&ir.tolerances)),
         ("geometry".to_owned(), member(&ir.geometry)),

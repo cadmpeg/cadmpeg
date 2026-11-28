@@ -56,6 +56,23 @@ pub(super) fn check_semantic_annotations_with<'ir>(
             }
         }
         check_dimension_kind(annotation, findings);
+        for (field, value) in [
+            ("upper_tolerance", annotation.upper_tolerance),
+            ("lower_tolerance", annotation.lower_tolerance),
+        ] {
+            if value.is_some_and(|value| value.get() == 0.0) {
+                record_finding(
+                    findings,
+                    Check::ReferentialIntegrity,
+                    Severity::Error,
+                    Some(annotation.id.as_str()),
+                    crate::rule!(
+                        "semantic_annotations.zero-tolerance",
+                        "semantic annotation {field} is zero"
+                    ),
+                );
+            }
+        }
         if !refs_valid {
             record_finding(
                 findings,
@@ -157,7 +174,7 @@ mod tests {
             ir.model.semantic_annotations.push(
                 json::from_value(cadmpeg_core::json!({
                     "id": id, "object": "test:source:unknown#record", "kind": "text",
-                    "runtime_type": "Test", "order": 7, "native_ref": "test:source:unknown#record",
+                    "runtime_type": "Test", "native_ref": "test:source:unknown#record",
                     "text": [], "references": {}, "reference_anchors": [], "text_style": {},
                     "parameters": {}, "assets": []
                 }))
@@ -183,7 +200,23 @@ mod tests {
     }
 
     #[test]
-    fn dimension_fields_and_zero_tolerances_are_admitted_on_any_kind() {
+    fn dimension_fields_and_nonzero_tolerances_are_admitted_on_any_kind() {
+        let mut ir = fixture();
+        ir.model.semantic_annotations.truncate(1);
+        let ids = crate::index::identities::BorrowedIdentities::build(|add| {
+            add("test:source:unknown#record", ());
+        });
+        let annotation = &mut ir.model.semantic_annotations[0];
+        annotation.upper_tolerance = Some(crate::scalar::FiniteReal::new(0.1).unwrap());
+        annotation.lower_tolerance = Some(crate::scalar::FiniteReal::new(-0.1).unwrap());
+        annotation.text_override = Some("R12".to_owned());
+        let mut findings = Vec::new();
+        check_semantic_annotations(&ir, &ids, &mut findings);
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn stated_tolerances_are_nonzero() {
         let mut ir = fixture();
         ir.model.semantic_annotations.truncate(1);
         let ids = crate::index::identities::BorrowedIdentities::build(|add| {
@@ -191,11 +224,10 @@ mod tests {
         });
         let annotation = &mut ir.model.semantic_annotations[0];
         annotation.upper_tolerance = Some(crate::scalar::FiniteReal::new(0.0).unwrap());
-        annotation.lower_tolerance = Some(crate::scalar::FiniteReal::new(-0.1).unwrap());
-        annotation.text_override = Some("R12".to_owned());
+        annotation.lower_tolerance = Some(crate::scalar::FiniteReal::new(-0.0).unwrap());
         let mut findings = Vec::new();
         check_semantic_annotations(&ir, &ids, &mut findings);
-        assert!(findings.is_empty(), "{findings:?}");
+        assert_eq!(findings.len(), 2, "{findings:?}");
     }
 
     #[test]
@@ -279,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn semantic_annotations_may_share_an_order() {
+    fn semantic_annotations_need_no_source_order() {
         let ir = fixture();
         let ids = crate::index::identities::BorrowedIdentities::build(|add| {
             add("test:source:unknown#record", ());

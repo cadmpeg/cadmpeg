@@ -1233,8 +1233,7 @@ fn drawing_and_annotation_references_take_the_one_spelling() {
         crate::ids::Identity::new("test:source:object#note").unwrap(),
         SemanticAnnotationKind::Text,
         "Note".to_owned(),
-        0,
-        "note".to_owned(),
+        Some("note".to_owned()),
     );
     note.references.insert(role.clone(), reference("base"));
     note.references

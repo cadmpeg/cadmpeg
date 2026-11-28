@@ -497,8 +497,7 @@ mod tests {
                 crate::ids::Identity::new("test:source:unknown#record").unwrap(),
                 crate::semantic_annotations::SemanticAnnotationKind::Text,
                 "Test".to_owned(),
-                0,
-                "test:source:unknown#record".to_owned(),
+                Some("test:source:unknown#record".to_owned()),
             ));
         assert!(with_target(&ir, ReferenceTarget::Annotation(annotation)).is_empty());
         ir.model.pmi.push(crate::pmi::PmiAnnotation::new(

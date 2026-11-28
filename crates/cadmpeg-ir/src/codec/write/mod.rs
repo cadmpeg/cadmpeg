@@ -1553,18 +1553,11 @@ fn within_the_bounds(
 }
 
 /// The CADIR empty file of `ir` (§3.4): no records, with the document-level
-/// fields of `ir`, its `fragment` flag, `repro` metadata, scope, source
-/// metadata, tolerances and up axis. Its `repro` has no root, manifest row or
-/// incomplete reason, since the file holds no record they describe.
+/// fields of `ir`, its `fragment` flag, scope, source metadata, tolerances
+/// and up axis.
 fn without_records(ir: &CadIr) -> CadIr {
     let mut empty = CadIr::empty();
     empty.fragment = ir.fragment;
-    empty.repro.clone_from(&ir.repro);
-    if let Some(repro) = &mut empty.repro {
-        repro.roots.clear();
-        repro.manifest.clear();
-        repro.incomplete_reason = None;
-    }
     empty.source.clone_from(&ir.source);
     empty.tolerances = ir.tolerances;
     empty.up_axis = ir.up_axis;

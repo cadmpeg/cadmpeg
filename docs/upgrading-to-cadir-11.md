@@ -22,6 +22,7 @@ A saved `.cadir.json` holds the four neutral layers `geometry`, `model`, `design
 - An unedited `.cadir.json` replays its retained source when written back to SolidWorks or Fusion. Given the decode sidecar of an edited `.cadir.json`, both writers restore the earlier history arenas from the retained source for supported parameter and feature edits; for a `design` edit those arenas cannot state, SolidWorks leaves it out with `sldprt:writer.*-edit-unwritten` and Fusion regenerates from `design` with `f3d:writer.history-unrestored`. Without the sidecar (including a CLI conversion of a hand-edited `.cadir.json`, whose sidecar is ignored with `decode/sidecar.stale`), SolidWorks refuses an edited document and Fusion regenerates it from `design`, with the synthesis cause that the encode holds no source fidelity. A document that the library decodes from the source file and edits in the same process writes its edits as before.
 - A document holds no `document_local_sha256` and no `*_local_sha256` source attribute. The decode sidecar records the content digest and the per-format digests.
 - A record's `native_ref` is an opaque source key. It need not resolve to a record in the document.
+- A semantic annotation has no `order`; its `native_ref` is optional. Its stated tolerances are nonzero and use canonical units.
 
 ## Document layout
 
@@ -54,3 +55,5 @@ Every value follows one spelling rule (`cadir-v11.md` §2.5):
 - `measure` on a document with no model class exits 0 with `measure:output.empty` unless `--reject-empty` is passed.
 - A writer produces a file and reports losses for many documents it refused before. A script that used a refusal as its signal reads the losses, or passes `--reject-lossy=export`.
 - CLI commands read hand-edited or out-of-order CADIR JSON through `CadIr::read` and report repairs as warnings; `CadIr::from_json` and `Deserialize` for `CadIr` refuse non-canonical arena order or repeated IDs.
+
+Reproduction bundles carry CADIR in `document` and their metadata in `metadata`. A CADIR reader ignores and reports an older root `repro` member.
