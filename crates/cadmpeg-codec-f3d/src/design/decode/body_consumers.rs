@@ -29,8 +29,9 @@ const LOCAL_REFERENCE_LEN: usize = 11;
 pub(super) fn consumed_body_entities(
     root: View<'_>,
     meta: &MetaStream,
+    listed: impl Fn(u64) -> bool,
 ) -> Result<HashSet<u64>, CodecError> {
-    Ok(consumed_nodes(root, meta)?
+    Ok(consumed_nodes(root, meta, listed)?
         .into_iter()
         .map(|consumed| consumed.entity)
         .collect())
@@ -64,7 +65,14 @@ pub(crate) fn mark_join_consumed_bodies(
             .map(|binding| binding.entity_suffix)
             .collect();
         let mut by_scope = HashMap::<u64, Vec<DesignCombineBodyNode>>::new();
-        for consumed in consumed_nodes(root, &meta)? {
+        let listed = |entity: u64| {
+            bindings.iter().any(|binding| {
+                binding.entity_suffix == entity
+                    && crate::ids::native_stream(binding.id()) == Some(stream.as_str())
+                    && (binding.component_owner.is_some() || binding.component_owner_unresolved)
+            })
+        };
+        for consumed in consumed_nodes(root, &meta, listed)? {
             let (true, Some(node)) = (consumed.join, consumed.node) else {
                 continue;
             };
@@ -108,7 +116,14 @@ struct ConsumedNode {
     node: Option<DesignCombineBodyNode>,
 }
 
-fn consumed_nodes(root: View<'_>, meta: &MetaStream) -> Result<Vec<ConsumedNode>, CodecError> {
+/// The hidden browser nodes that consuming scopes select. A join `Extrude`
+/// consumes its hidden participants only when another participant that it
+/// names stores hidden flag `0` or is `listed` in a Body container.
+fn consumed_nodes(
+    root: View<'_>,
+    meta: &MetaStream,
+    listed: impl Fn(u64) -> bool,
+) -> Result<Vec<ConsumedNode>, CodecError> {
     let mut consumers = entities_of(meta, |guid| {
         [COMBINE_TYPE_GUID, REMOVE_BODY_TYPE_GUID]
             .iter()
@@ -149,7 +164,7 @@ fn consumed_nodes(root: View<'_>, meta: &MetaStream) -> Result<Vec<ConsumedNode>
     let nodes = entities_of(meta, |guid| {
         crate::design::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
     });
-    let mut consumed = Vec::new();
+    let mut named = Vec::new();
     super::body_reference_tails::for_each_selection(root, meta, &frames, |frame, selected| {
         let Some(scope) = owner(bytes, frame).filter(|owner| consumers.contains(owner)) else {
             return;
@@ -158,20 +173,39 @@ fn consumed_nodes(root: View<'_>, meta: &MetaStream) -> Result<Vec<ConsumedNode>
             if !nodes.contains(node) {
                 continue;
             }
-            if let Some((entity, creating_scope)) = frames
+            if let Some(references) = frames
                 .get(node)
-                .and_then(|node| hidden_node_references(bytes, *node))
+                .and_then(|node| node_references(bytes, *node))
             {
-                consumed.push(ConsumedNode {
-                    scope,
-                    join: joins.contains(&scope),
-                    entity,
-                    node: browser_node(*node, entity, creating_scope),
-                });
+                named.push((
+                    references.hidden,
+                    ConsumedNode {
+                        scope,
+                        join: joins.contains(&scope),
+                        entity: references.entity,
+                        node: browser_node(*node, references.entity, references.creating_scope),
+                    },
+                ));
             }
         }
     });
-    Ok(consumed)
+    let merging_joins: HashSet<u64> = joins
+        .iter()
+        .copied()
+        .filter(|join| {
+            let participants = || named.iter().filter(|(_, named)| named.scope == *join);
+            participants().any(|(hidden, kept)| {
+                (!hidden || listed(kept.entity))
+                    && participants()
+                        .any(|(hidden, merged)| *hidden && merged.entity != kept.entity)
+            })
+        })
+        .collect();
+    Ok(named
+        .into_iter()
+        .filter(|(hidden, named)| *hidden && (!named.join || merging_joins.contains(&named.scope)))
+        .map(|(_, named)| named)
+        .collect())
 }
 
 fn browser_node(
@@ -226,20 +260,31 @@ fn owner(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<u64> {
     (cursor == frame.member_end).then_some(owner)
 }
 
-/// The body entity of a hidden browser node, and the creating scope that the
-/// node names next.
-fn hidden_node_references(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<(u64, Option<u64>)> {
+/// The references of a browser node: its hidden flag, its body entity, and
+/// the creating scope that it names next.
+struct NodeReferences {
+    hidden: bool,
+    entity: u64,
+    creating_scope: Option<u64>,
+}
+
+fn node_references(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<NodeReferences> {
     let record = bytes.get(frame.start..frame.member_end)?;
     let guid_end = fixed_guid_end(record, node_prefix::GUID_CODE_UNIT_COUNT)?;
     let mut cursor = guid_end.checked_add(2)?;
-    if !matches!(record.get(guid_end..cursor)?, [1, 0 | 1]) {
-        return None;
-    }
+    let hidden = match record.get(guid_end..cursor)? {
+        [hidden @ (0 | 1), 0 | 1] => *hidden == 1,
+        _ => return None,
+    };
     let entity = take_reference(record, &mut cursor)?.into_local()?.0;
     let creating_scope = take_reference(record, &mut cursor)
         .and_then(crate::bytes::Reference::into_local)
         .map(|(scope, _)| scope);
-    Some((entity, creating_scope))
+    Some(NodeReferences {
+        hidden,
+        entity,
+        creating_scope,
+    })
 }
 
 #[cfg(test)]

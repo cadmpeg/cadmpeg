@@ -1221,7 +1221,11 @@ pub(crate) fn decode_design_body_bindings(
         let hidden_by_entity =
             typed_browser_node_hidden_flags_from_scan(scan, &entry.name, bytes, &metadata)?;
         let consumed = match scan.entry_view(&entry.name) {
-            Some(root) => super::body_consumers::consumed_body_entities(root, &metadata)?,
+            Some(root) => {
+                super::body_consumers::consumed_body_entities(root, &metadata, |entity| {
+                    memberships.owners.contains_key(&entity)
+                })?
+            }
             None => std::collections::HashSet::new(),
         };
         for record in selected_body_map_records(bytes, &metadata)? {
@@ -2518,15 +2522,26 @@ mod tests {
         };
         const JOIN: u32 = 1;
         const CUT: u32 = 2;
+        let target = BodyConsumer {
+            others: &[(0, 351)],
+            ..BodyConsumer::extrude(JOIN)
+        };
         for (container, selected, expected) in [
-            (Container::Lists(&[]), BodyConsumer::extrude(JOIN), true),
-            (Container::Lists(&[350]), BodyConsumer::extrude(JOIN), false),
-            (Container::Lists(&[]), BodyConsumer::extrude(CUT), false),
+            (Container::Lists(&[]), target, true),
+            (Container::Lists(&[350]), target, false),
+            (
+                Container::Lists(&[]),
+                BodyConsumer {
+                    others: &[(0, 351)],
+                    ..BodyConsumer::extrude(CUT)
+                },
+                false,
+            ),
             (
                 Container::Lists(&[]),
                 BodyConsumer {
                     hidden: 0,
-                    ..BodyConsumer::extrude(JOIN)
+                    ..target
                 },
                 false,
             ),
@@ -2534,7 +2549,7 @@ mod tests {
                 Container::Lists(&[]),
                 BodyConsumer {
                     scope_version: 7,
-                    ..BodyConsumer::extrude(JOIN)
+                    ..target
                 },
                 false,
             ),
@@ -2542,7 +2557,7 @@ mod tests {
                 Container::Lists(&[]),
                 BodyConsumer {
                     extrude_operation: None,
-                    ..BodyConsumer::extrude(JOIN)
+                    ..target
                 },
                 false,
             ),
@@ -2550,6 +2565,43 @@ mod tests {
             assert_eq!(
                 bindings_with_consumer(&[(0, 350, None)], container, true, Some(selected)),
                 [(350, expected)],
+            );
+        }
+    }
+
+    #[test]
+    fn a_join_extrude_consumes_hidden_participants_beside_a_kept_one() {
+        use crate::test_support::component_body_test::{
+            BodyConsumer, HistoryOnlyContainer as Container,
+        };
+        const JOIN: u32 = 1;
+        let pairs = [(0, 350, None), (1, 351, None)];
+        for (container, others, expected) in [
+            (Container::Lists(&[]), &[][..], [(350, false), (351, false)]),
+            (
+                Container::Lists(&[]),
+                &[(1, 351)][..],
+                [(350, false), (351, false)],
+            ),
+            (
+                Container::Lists(&[]),
+                &[(0, 351)][..],
+                [(350, true), (351, false)],
+            ),
+            (
+                Container::Lists(&[351]),
+                &[(1, 351)][..],
+                [(350, true), (351, false)],
+            ),
+        ] {
+            let selected = BodyConsumer {
+                others,
+                ..BodyConsumer::extrude(JOIN)
+            };
+            assert_eq!(
+                bindings_with_consumer(&pairs, container, true, Some(selected)),
+                expected,
+                "{others:?}"
             );
         }
     }

@@ -118,6 +118,9 @@ pub(crate) struct BodyConsumer<'a> {
     /// Result operation of a join or cut `Extrude` scope prologue; `None`
     /// writes nine zero bytes after the scope header.
     pub(crate) extrude_operation: Option<u32>,
+    /// Further browser nodes, each a hidden flag and a body entity, that the
+    /// same selection names.
+    pub(crate) others: &'a [(u8, u64)],
 }
 
 impl<'a> BodyConsumer<'a> {
@@ -133,6 +136,7 @@ impl<'a> BodyConsumer<'a> {
             registered_node: true,
             scope_version: 1,
             extrude_operation: None,
+            others: &[],
         }
     }
 
@@ -206,6 +210,16 @@ pub(crate) fn history_only_pairs_with_consumer(
         bulk.extend_from_slice(&[consumer.hidden, consumer.flag]);
         local(&mut bulk, consumer.entity);
         local(&mut bulk, u64::from(SCOPE));
+        for (record, (hidden, entity)) in (NODE + 1..).zip(consumer.others) {
+            nodes.push(u64::from(record));
+            records.push((u64::from(record), u64_from_index(bulk.len())));
+            indexed_header(&mut bulk, *b"257", record);
+            bulk.extend_from_slice(&[0; 10]);
+            super::lp_utf16(&mut bulk, &format!("11111111-2222-8333-A444-{record:012}"));
+            bulk.extend_from_slice(&[*hidden, 1]);
+            local(&mut bulk, *entity);
+            local(&mut bulk, u64::from(SCOPE));
+        }
     }
     let entities = pairs
         .iter()
@@ -361,10 +375,13 @@ pub(crate) fn history_only_pairs_with_consumer(
         bulk.extend_from_slice(&1_u32.to_le_bytes());
         super::lp_utf16(&mut bulk, "11111111-2222-3333-4444-555555555555");
         super::lp_utf16(&mut bulk, "66666666-7777-8888-9999-AAAAAAAAAAAA");
-        for word in [2_u32, 0, 0, 1] {
+        let named = u32::try_from(consumer.others.len()).unwrap() + 1;
+        for word in [2_u32, 0, 0, named] {
             bulk.extend_from_slice(&word.to_le_bytes());
         }
-        local(&mut bulk, u64::from(NODE));
+        for record in NODE..NODE + named {
+            local(&mut bulk, u64::from(record));
+        }
         bulk.extend_from_slice(&9_u32.to_le_bytes());
         if let Some(owner) = consumer.selection_owner {
             local(&mut bulk, u64::from(owner));
