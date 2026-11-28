@@ -1801,11 +1801,7 @@ pub(crate) fn parameter_scope_previous_history_offset(
     {
         return Some(thread_companion_tail::PREVIOUS_HISTORY_STATE);
     }
-    fixed_tail_previous_history_offset(
-        kind.as_ref(),
-        tail_length,
-        second_tail_reference,
-    )
+    fixed_tail_previous_history_offset(kind.as_ref(), tail_length, second_tail_reference)
 }
 
 pub(crate) fn named_reciprocal_hole_previous_history_offset(
@@ -1848,23 +1844,26 @@ fn unparsed_rigid_group_frame(
         .chain([crate::layout::assembly_typed_rigid_group_scope::LEN
             - crate::layout::assembly_typed_rigid_group_scope::SCOPE_TAIL])
         .find_map(|tail_length| {
-        let kind_end = paired.checked_sub(tail_length)?;
-        let kind_at = kind_end.checked_sub(ordinary::SCOPE_TAIL - ordinary::KIND)?;
-        let table = kind_at.checked_sub(ordinary::KIND - ordinary::REFERENCE_COUNT)?;
-        if table < start.checked_add(ordinary::ZERO_RUN_8)? || View::u32_le_at(bytes, table)? != 0 {
-            return None;
-        }
-        let (kind, end) = lp_utf16_bounded(bytes.get(..paired)?, kind_at, 8..=8)?;
-        if kind != "As-built" || end != kind_end {
-            return None;
-        }
-        let guid_at = kind_at.checked_sub(ordinary::KIND - ordinary::JOINT_REFERENCE - stride)?;
-        let guid_end = crate::design::decode::text::fixed_guid_end(bytes, guid_at)?;
-        let padding = ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150;
-        (guid_end.checked_add(padding)? == table
-            && bytes.get(guid_end..table)?.iter().all(|byte| *byte == 0))
-        .then_some(tail_length)
-    });
+            let kind_end = paired.checked_sub(tail_length)?;
+            let kind_at = kind_end.checked_sub(ordinary::SCOPE_TAIL - ordinary::KIND)?;
+            let table = kind_at.checked_sub(ordinary::KIND - ordinary::REFERENCE_COUNT)?;
+            if table < start.checked_add(ordinary::ZERO_RUN_8)?
+                || View::u32_le_at(bytes, table)? != 0
+            {
+                return None;
+            }
+            let (kind, end) = lp_utf16_bounded(bytes.get(..paired)?, kind_at, 8..=8)?;
+            if kind != "As-built" || end != kind_end {
+                return None;
+            }
+            let guid_at =
+                kind_at.checked_sub(ordinary::KIND - ordinary::JOINT_REFERENCE - stride)?;
+            let guid_end = crate::design::decode::text::fixed_guid_end(bytes, guid_at)?;
+            let padding = ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150;
+            (guid_end.checked_add(padding)? == table
+                && bytes.get(guid_end..table)?.iter().all(|byte| *byte == 0))
+            .then_some(tail_length)
+        });
     if let Some(tail_length) = known_tail {
         return Some((tail_length, paired));
     }

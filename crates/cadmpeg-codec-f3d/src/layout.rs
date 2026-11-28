@@ -9200,18 +9200,6 @@ pub(crate) mod ordinary_rigid_group_tail_88 {
     pub(crate) const ZERO_TAIL: usize = 86;
 }
 
-/// Byte offsets for the `ordinary_rigid_group_tail_77` record.
-///
-/// Spec §Assembly operands. Record length 77 B.
-///
-/// ```text
-/// Offsets are relative to the kind end; the optional reference and field tag select the 77-byte closure independently.
-/// ```
-pub(crate) mod ordinary_rigid_group_tail_77 {
-    /// Record length in bytes. Spec §Assembly operands.
-    pub(crate) const LEN: usize = 77;
-}
-
 /// Byte offsets for the `ordinary_rigid_group_null_tail_77` record.
 ///
 /// Spec §Assembly operands. Record length 77 B.
@@ -9236,18 +9224,6 @@ pub(crate) mod ordinary_rigid_group_null_tail_77 {
     /// Offset of `zero_tail` (`bytes[2]`). Spec §Assembly operands.
     #[cfg(test)]
     pub(crate) const ZERO_TAIL: usize = 75;
-}
-
-/// Byte offsets for the `ordinary_rigid_group_tail_87` record.
-///
-/// Spec §Assembly operands. Record length 87 B.
-///
-/// ```text
-/// Offsets are relative to the kind end; the optional reference and field tag select the 87-byte closure independently.
-/// ```
-pub(crate) mod ordinary_rigid_group_tail_87 {
-    /// Record length in bytes. Spec §Assembly operands.
-    pub(crate) const LEN: usize = 87;
 }
 
 /// Byte offsets for the `assembly_alternate_rigid_group_prefix` record.

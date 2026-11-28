@@ -10635,7 +10635,7 @@ Parsed by:
 | 38 | 8 | `scalar` | `f64` | little | spec | The 76-byte tail |
 | 46 | 4 | `second_lane` | `u32` | little | spec | The 76-byte tail |
 | 50 | 11 | `second_reference` | `bytes[11]` | little | spec | The 76-byte tail |
-| 61 | 1 | `reference_prefix` | `u8` | little | spec | The 76-byte tail · value `0` |
+| 61 | 1 | `reference_prefix` | `u8` | little | spec | The 76-byte tail |
 | 62 | 1 | `reference_prefix_payload` | `bytes[1]` | little | spec | The 76-byte tail |
 | 63 | 11 | `third_reference` | `bytes[11]` | little | spec | The 76-byte tail |
 | 74 | 2 | `zero_tail` | `bytes[2]` | little | spec | The 76-byte tail |
@@ -10667,7 +10667,7 @@ Parsed by:
 
 Spec §Assembly operands · layout: byte offsets · size: 77 B
 
-Offsets are relative to the kind end; the optional reference and field tag select the 77-byte closure independently.
+Offsets are relative to the kind end; the slot form and the field width select the 77-byte closure independently.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/assembly.rs`
@@ -10716,7 +10716,7 @@ Parsed by:
 
 Spec §Assembly operands · layout: byte offsets · size: 87 B
 
-Offsets are relative to the kind end; the optional reference and field tag select the 87-byte closure independently.
+Offsets are relative to the kind end; the slot form and the field width select the 87-byte closure independently.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/assembly.rs`
@@ -10732,7 +10732,7 @@ Parsed by:
 | 49 | 8 | `scalar` | `f64` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 57 | 4 | `second_lane` | `u32` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 61 | 11 | `second_reference` | `bytes[11]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
-| 72 | 1 | `reference_prefix` | `u8` | little | derived | Apply the independent reference and field-width choices to the tail grammar. · value `0` |
+| 72 | 1 | `reference_prefix` | `u8` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 73 | 1 | `reference_prefix_payload` | `bytes[1]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 74 | 11 | `third_reference` | `bytes[11]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 85 | 2 | `zero_tail` | `bytes[2]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
