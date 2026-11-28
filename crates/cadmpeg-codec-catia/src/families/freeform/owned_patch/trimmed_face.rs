@@ -722,6 +722,17 @@ where
                     if full != range {
                         extended_spline_range = Some(full);
                     }
+                    let mut distinct = Vec::new();
+                    for &k in nurbs.knots() {
+                        if distinct.last().copied() != Some(k) {
+                            distinct.push(k);
+                        }
+                    }
+                    extrapolation_sites = distinct
+                        .iter()
+                        .position(|&k| super::near(k, range[0]))
+                        .unwrap_or(0);
+                    knots = Some(distinct);
                 }
                 (pcurve, range, range)
             }
@@ -794,8 +805,11 @@ where
         let domain = stations::Domain {
             range: source_range,
             knots: knots.as_deref().and_then(|knots| {
-                let first_arc =
-                    stations::spline_first_arc(payload(self.bytes, &records[0])?, knots)?;
+                let first_arc = if self.records[p].class() == 0x21 {
+                    1
+                } else {
+                    stations::spline_first_arc(payload(self.bytes, &records[0])?, knots)?
+                };
                 Some((knots, first_arc, extrapolation_sites))
             }),
             line: matches!(pcurve, PcurveGeometry::Line(_)),
@@ -1675,7 +1689,7 @@ fn oblique_line(
     Some((
         ends(1.0),
         range,
-        matches!(control, 0x40 | 0x80).then(|| ends(-1.0)),
+        matches!(control, 0x40 | 0x48 | 0x80 | 0x88).then(|| ends(-1.0)),
     ))
 }
 
@@ -2331,16 +2345,23 @@ fn fit_ring(
                     .get();
             Some([p.x, p.y, p.z])
         };
-        let curve = fit_edge_with_error(trim.range, evaluate, GAP_MM / 4.0)
-            .or_else(|| fit_lifted_edge(trim.range, evaluate))?;
-        for step in 0..=TRIM_STEPS {
-            let t = trim.sample(step, true);
-            let [u, v] = chart(trim.uv(t)?)?;
-            let p = native_point([u, v])?;
-            if p.distance(curve_point(&curve, t)?) > GAP_MM {
-                return None;
-            }
-        }
+        let curve_within_gap = |curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve| {
+            (0..=TRIM_STEPS).all(|step| {
+                let t = trim.sample(step, true);
+                let Some([u, v]) = trim.uv(t).and_then(chart) else {
+                    return false;
+                };
+                let Some(p) = native_point([u, v]) else {
+                    return false;
+                };
+                curve_point(curve, t).is_some_and(|c| p.distance(c) <= GAP_MM)
+            })
+        };
+        let curve = [GAP_MM / 4.0, GAP_MM / 16.0, GAP_MM / 2.0]
+            .into_iter()
+            .filter_map(|tol| fit_edge_with_error(trim.range, evaluate, tol))
+            .chain(std::iter::once_with(|| fit_lifted_edge(trim.range, evaluate)).flatten())
+            .find(|curve| curve_within_gap(curve))?;
         let vertices = if topological[index] == chart_order[index] {
             trim.vertices
         } else {
@@ -2636,5 +2657,24 @@ mod tests {
                 model: [[-2.0, 2.0], [-3.0, 3.0], [0.0, 1.0]],
             }))
         );
+    }
+
+    #[test]
+    fn symmetric_implicit_axis_oblique_lines_emit_reversed_alternate() {
+        use super::oblique_line;
+        for (control, expected, expected_alt) in [
+            (0x48u8, [[5.0, 1.0], [5.0, 9.0]], [[5.0, 9.0], [5.0, 1.0]]),
+            (0x88u8, [[1.0, 5.0], [9.0, 5.0]], [[9.0, 5.0], [1.0, 5.0]]),
+        ] {
+            let mut bytes = vec![0x05, control];
+            for v in [-4.0_f64, 5.0, 5.0] {
+                bytes.extend(v.to_le_bytes());
+            }
+            let (pts, range, alt) =
+                oblique_line(&bytes, [[0.0, 10.0], [0.0, 10.0]]).expect("symmetric oblique line");
+            assert_eq!(pts, expected);
+            assert_eq!(range, [-4.0, 4.0]);
+            assert_eq!(alt, Some(expected_alt));
+        }
     }
 }
