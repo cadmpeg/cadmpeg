@@ -170,10 +170,10 @@ fn decode_reads_a_compact_document_parameter_as_a_bound_parameter() {
     let bulk = compact_document_parameter_record(b"280", "User Parameter");
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    crate::test_support::manifest_test::write_synthetic_manifests(&mut zip, stored);
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(stream, stored).unwrap();
     zip.write_all(&bulk).unwrap();
-    let metadata = crate::test_support::streams_test::design_metastream_with_records(
+    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
         &[(
             "B0556F58-EE09-46A7-B18F-E296F48E5B13",
             "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
@@ -188,7 +188,7 @@ fn decode_reads_a_compact_document_parameter_as_a_bound_parameter() {
     zip.write_all(&metadata).unwrap();
     let archive = zip.finish().unwrap().into_inner();
     let decoded =
-        crate::test_support::zip_test::with_scan(&archive, super::super::decode_parameters)
+        crate::test_support::zip_fixture::with_scan(&archive, super::super::decode_parameters)
             .unwrap();
     let [parameter] = decoded.parameters.as_slice() else {
         panic!("expected the document parameter");
