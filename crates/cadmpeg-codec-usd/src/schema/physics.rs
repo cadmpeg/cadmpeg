@@ -78,6 +78,8 @@ pub(crate) struct JointData {
     pub(crate) rotations: [[f64; 4]; 2],
     /// `X`, `Y`, or `Z`.
     pub(crate) axis: char,
+    /// The authored axis that the cone of a spherical joint is around.
+    pub(crate) cone_axis: Option<&'static str>,
     pub(crate) lower: Option<f64>,
     pub(crate) upper: Option<f64>,
     pub(crate) min_distance: Option<f64>,
@@ -203,6 +205,12 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
     }
     let instances: Vec<String> = drives.iter().map(|drive| drive.instance.clone()).collect();
     let coupling = matches!(kind, JointType::Gear | JointType::RackPinion);
+    let authored_axis = token(prim, "physics:axis", issues).and_then(|axis| match axis.as_str() {
+        "X" => Some("X"),
+        "Y" => Some("Y"),
+        "Z" => Some("Z"),
+        _ => None,
+    });
     let schemas = prim.api_schemas();
     let carried = |name: &str| {
         schemas.iter().any(|schema| {
@@ -242,10 +250,10 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
             tuple(prim, "physics:localRot0", issues).unwrap_or([1.0, 0.0, 0.0, 0.0]),
             tuple(prim, "physics:localRot1", issues).unwrap_or([1.0, 0.0, 0.0, 0.0]),
         ],
-        axis: token(prim, "physics:axis", issues)
+        axis: authored_axis
             .and_then(|axis| axis.chars().next())
-            .filter(|axis| matches!(axis, 'X' | 'Y' | 'Z'))
             .unwrap_or('X'),
+        cone_axis: authored_axis.filter(|_| kind == JointType::Spherical),
         lower: finite(prim, "physics:lowerLimit", issues),
         upper: finite(prim, "physics:upperLimit", issues),
         min_distance: finite(prim, "physics:minDistance", issues).filter(|value| *value >= 0.0),

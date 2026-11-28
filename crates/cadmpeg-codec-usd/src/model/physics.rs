@@ -692,7 +692,7 @@ impl super::Builder<'_, '_, '_, '_> {
             };
             if feature.is_some() {
                 dropped.retain(|name| {
-                    !data.real_options.iter().any(|(option, value)| {
+                    !(data.real_options.iter().any(|(option, value)| {
                         let factor = if option.contains("coneAngle") {
                             std::f64::consts::PI / 180.0
                         } else if option == "physics:breakForce" {
@@ -701,7 +701,8 @@ impl super::Builder<'_, '_, '_, '_> {
                             self.kilograms_per_unit * self.scale * self.scale
                         };
                         option == name && (value * factor).is_finite()
-                    }) && !data.bool_options.iter().any(|(option, _)| option == name)
+                    }) || data.bool_options.iter().any(|(option, _)| option == name)
+                        || (data.cone_axis.is_some() && name == "physics:axis"))
                 });
             }
             if generic.is_some() || (data.kind == JointType::Generic && feature.is_some()) {
@@ -800,6 +801,14 @@ impl super::Builder<'_, '_, '_, '_> {
             ) {
                 design.native_options.insert(key, option);
             }
+        }
+        if let Some(axis) = data.cone_axis {
+            design.native_options.insert(
+                cadmpeg_ir::codec_name!("usd:physics:axis"),
+                cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(
+                    cadmpeg_core::text::NonBlankString::new(axis.to_owned())?,
+                )),
+            );
         }
         for (name, value) in &data.bool_options {
             if let Some(key) =

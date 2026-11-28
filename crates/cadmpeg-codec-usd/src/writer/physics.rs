@@ -902,6 +902,15 @@ impl Writer<'_> {
                             float(value.get() / self.millimetres_per_unit.powi(2))
                         ))
                     }
+                    ("usd:physics:axis", NativeOption::Text(Dimension::Literal(value)))
+                        if joint_type == "PhysicsSphericalJoint"
+                            && matches!(value.as_str(), "X" | "Y" | "Z") =>
+                    {
+                        Some(format!(
+                            "uniform token physics:axis = \"{}\"",
+                            value.as_str()
+                        ))
+                    }
                     (
                         "usd:physics:coneAngle0Limit" | "usd:physics:coneAngle1Limit",
                         NativeOption::Angle(Dimension::Literal(value)),

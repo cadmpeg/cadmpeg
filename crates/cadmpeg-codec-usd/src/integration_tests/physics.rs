@@ -1224,20 +1224,13 @@ fn a_mass_past_the_binary32_range_is_left_out_and_its_body_stays() {
 }
 
 #[test]
-fn reversed_joint_bounds_and_spherical_axis_are_reported() {
+fn reversed_joint_bounds_are_reported() {
     let source = LAYER
         .replace("physics:lowerLimit = -90", "physics:lowerLimit = 90")
         .replace("physics:upperLimit = 90", "physics:upperLimit = -90");
     let (_, losses) = joint_kind(&source);
     assert!(
         losses.iter().any(|loss| loss.contains("reversed")),
-        "{losses:?}"
-    );
-
-    let source = LAYER.replace("PhysicsRevoluteJoint", "PhysicsSphericalJoint");
-    let (_, losses) = joint_kind(&source);
-    assert!(
-        losses.iter().any(|loss| loss.contains("physics:axis")),
         "{losses:?}"
     );
 }
@@ -1316,10 +1309,20 @@ fn generic_motion_forms_survive_a_write() {
 #[test]
 fn spherical_options_survive_a_write() {
     let source = LAYER.replace("PhysicsRevoluteJoint", "PhysicsSphericalJoint")
-        .replace("        uniform token physics:axis = \"X\"\n", "        float physics:coneAngle0Limit = 30\n        float physics:coneAngle1Limit = 60\n        float physics:breakForce = 4\n        float physics:breakTorque = 5\n        bool physics:collisionEnabled = 1\n        bool physics:excludeFromArticulation = 1\n");
+        .replace("        uniform token physics:axis = \"X\"\n", "        uniform token physics:axis = \"Y\"\n        float physics:coneAngle0Limit = 30\n        float physics:coneAngle1Limit = 60\n        float physics:breakForce = 4\n        float physics:breakTorque = 5\n        bool physics:collisionEnabled = 1\n        bool physics:excludeFromArticulation = 1\n");
     let first = decode(&source);
+    assert!(
+        !first
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("physics:axis")),
+        "{:?}",
+        first.report().losses
+    );
     let (text, _) = encode(first.ir());
     for property in [
+        "uniform token physics:axis = \"Y\"",
         "coneAngle0Limit",
         "coneAngle1Limit",
         "breakForce",
@@ -1353,6 +1356,29 @@ fn spherical_options_survive_a_write() {
                 cadmpeg_ir::design::options::NativeOption::Angle(Dimension::Literal(b)),
             ) => assert!(close(a.get(), b.get())),
             (a, b) => assert_eq!(&a, b),
+        }
+    }
+}
+
+#[test]
+fn spherical_axis_authorship_survives_a_write() {
+    for axis in [Some("X"), Some("Y"), Some("Z"), None] {
+        let property =
+            axis.map(|axis| format!("        uniform token physics:axis = \"{axis}\"\n"));
+        let source = LAYER
+            .replace("PhysicsRevoluteJoint", "PhysicsSphericalJoint")
+            .replace(
+                "        uniform token physics:axis = \"X\"\n",
+                property.as_deref().unwrap_or(""),
+            );
+        let first = decode(&source);
+        let (text, _) = encode(first.ir());
+        match axis {
+            Some(axis) => assert!(
+                text.contains(&format!("uniform token physics:axis = \"{axis}\"")),
+                "{text}"
+            ),
+            None => assert!(!text.contains("physics:axis"), "{text}"),
         }
     }
 }
