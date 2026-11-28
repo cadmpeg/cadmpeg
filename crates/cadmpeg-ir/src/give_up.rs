@@ -41,8 +41,8 @@ use restate::{Restate, Schema};
 /// The arena that holds a record.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Arena {
-    /// The arena `field` of the home `home` (`geometry`, `model`, `design`,
-    /// or `process`).
+    /// The arena `field` of the home `home` (`geometry`, `model`, or
+    /// `design`).
     Home {
         home: &'static str,
         field: &'static str,
@@ -1718,8 +1718,8 @@ fn states_naming(ir: &CadIr) -> HashMap<String, BTreeSet<String>> {
     naming
 }
 
-/// The id and delta of each stored state of `ir`: each evaluation and process
-/// state with content.
+/// The id and delta of each stored state of `ir`: each evaluation
+/// with content.
 fn stored(ir: &CadIr) -> impl Iterator<Item = (&str, &StateDelta)> {
     ir.design.evaluations.iter().filter_map(|evaluation| {
         let content = evaluation.content.as_ref()?;

@@ -466,7 +466,7 @@ fn a_record_that_needs_a_given_up_record_is_dropped_and_named() {
                     .filter_map(Value::as_object)
                     .flat_map(|namespace| namespace.values())
             });
-        ["geometry", "model", "design", "process"]
+        ["geometry", "model", "design"]
             .into_iter()
             .filter_map(|home| document[home].as_object())
             .flat_map(|home| home.values())

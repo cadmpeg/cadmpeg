@@ -114,7 +114,7 @@ pub enum EditError {
     #[error("kept records name a deleted record: {0:?}")]
     Referenced(Vec<String>),
     /// The parameter's value is not set by a literal: it is `Driven`,
-    /// `Assigned`, or its expression references other parameters.
+    /// or its expression references other parameters.
     #[error("parameter {parameter} is driven: {drivers:?}")]
     DrivenParameter {
         /// The parameter.
@@ -288,7 +288,7 @@ impl Editor<'_> {
     /// # Errors
     ///
     /// Returns [`EditError::DrivenParameter`] for a parameter that is
-    /// `Driven`, `Assigned`, or whose expression has references, with what
+    /// `Driven` or whose expression has references, with what
     /// drives it; [`EditError::KindMismatch`] for a literal that is not a
     /// value of the parameter's kind (a number of another quantity, a number
     /// with a unit or a fraction for an integer kind, another variant, or any

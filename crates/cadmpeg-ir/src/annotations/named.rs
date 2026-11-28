@@ -8,8 +8,7 @@ use super::{AnnotationKey, AnnotationTarget, Annotations};
 use crate::document::{ArenaHome, ArenaName, CadIr, Topology};
 use crate::native::NativeRecord;
 
-/// The id and the delta records of each evaluation and process state of `ir`
-/// that has content.
+/// The id and the delta records of each evaluation of `ir` that has content.
 pub(crate) fn deltas(ir: &CadIr) -> impl Iterator<Item = (&str, &Topology)> {
     ir.design.evaluations.iter().filter_map(|evaluation| {
         Some((
@@ -31,8 +30,8 @@ pub(crate) fn delta_records(ir: &CadIr) -> BTreeSet<(&str, &str)> {
         .collect()
 }
 
-/// The ids of the records of the design and process arenas of `ir`, which
-/// the model index leaves out.
+/// The ids of the records of the design arenas of `ir`, which the model
+/// index leaves out.
 pub(crate) fn design_records(ir: &CadIr) -> BTreeSet<&str> {
     ir.arenas()
         .record_ids()
@@ -170,7 +169,7 @@ impl Removed {
     }
 
     /// Whether `key` names a removed record, a record of the delta of a
-    /// removed evaluation or process state, or a removed record of a delta.
+    /// removed evaluation, or a removed record of a delta.
     pub(crate) fn names(&self, key: &AnnotationKey) -> bool {
         match key.target() {
             AnnotationTarget::Entity(id) => self.entities.contains(id),
