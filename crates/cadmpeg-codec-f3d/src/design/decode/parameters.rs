@@ -946,6 +946,7 @@ enum CompactTrailers {
     Feature,
     /// Four zero bytes and the document flag `1`.
     Document,
+    /// Either trailer.
     FeatureOrDocument,
 }
 

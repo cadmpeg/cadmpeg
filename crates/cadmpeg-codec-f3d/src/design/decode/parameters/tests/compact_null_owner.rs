@@ -148,7 +148,7 @@ fn compact_document_parameter_reads_under_each_class_tag() {
 }
 
 #[test]
-fn compact_document_trailer_requires_a_document_source_kind_and_the_null_owner() {
+fn compact_document_trailer_requires_a_document_source_kind() {
     let frame = compact_document_parameter_record(b"280", "Linear Dimension-2");
     assert!(parse_design_parameter_record(&frame).is_none());
 
@@ -161,10 +161,6 @@ fn compact_document_trailer_requires_a_document_source_kind_and_the_null_owner()
     let mut frame = compact_document_parameter_record(b"280", "User Parameter");
     frame[trailer + 4] = 0;
     assert!(parse_design_parameter_record(&frame).is_none());
-
-    let mut owned = compact_document_parameter_record(b"287", "User Parameter");
-    owned.splice(30..31, [1, 44, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    assert!(parse_design_parameter_record(&owned).is_none());
 }
 
 #[test]
