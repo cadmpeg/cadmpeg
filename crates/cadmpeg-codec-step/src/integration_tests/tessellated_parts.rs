@@ -181,14 +181,22 @@ fn writer_reports_display_and_unresolved_mesh_roles() {
     let mut ir = decoded.ir().clone();
     let definition = ir.model.product_definitions[0].id.clone();
     let id = ir.model.tessellations[0].id.to_string();
-    for unresolved in [false, true] {
-        ir.model.tessellations[0].of = if unresolved {
-            Meshed::Unresolved
-        } else {
+    for (role, unresolved) in [
+        (
             Meshed::Display {
                 definition: definition.clone(),
-            }
-        };
+            },
+            false,
+        ),
+        (
+            Meshed::Pmi {
+                pmi: "cadir:model:pmi#marker".try_into().expect("id"),
+            },
+            false,
+        ),
+        (Meshed::Unresolved, true),
+    ] {
+        ir.model.tessellations[0].of = role;
         let mut bytes = Vec::new();
         let report = write_step(
             &ir,
@@ -220,4 +228,42 @@ fn writer_reports_display_and_unresolved_mesh_roles() {
             );
         }
     }
+}
+
+#[test]
+fn writer_carries_mesh_body_name_color_and_visibility() {
+    use crate::export::write_step;
+    use crate::{StepSchema, StepWriteOptions};
+    use cadmpeg_ir::tessellation::Meshed;
+
+    let decoded = StepCodec::default()
+        .decode(
+            &mut Cursor::new(tetrahedron_part(13, "").as_bytes()),
+            &DecodeOptions::default(),
+        )
+        .expect("decode");
+    let mut ir = decoded.ir().clone();
+    let definition = ir.model.product_definitions[0].id.clone();
+    ir.model.tessellations[0].of = Meshed::Definition {
+        definition,
+        name: cadmpeg_core::text::NonBlankString::new("Part mesh".to_owned()),
+        color: Some(cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0).expect("color")),
+        visible: Some(false),
+    };
+    let mut bytes = Vec::new();
+    write_step(
+        &ir,
+        &mut bytes,
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .expect("write");
+    let text = std::str::from_utf8(&bytes).expect("STEP text");
+    assert!(text.contains("TRIANGULATED_SURFACE_SET('Part mesh'"));
+    assert!(text.contains("COLOUR_RGB("));
+    assert!(text.contains("INVISIBILITY("));
+    let written = StepCodec::default()
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode written file");
+    assert_eq!(written.ir().model.tessellations.len(), 1);
 }

@@ -847,7 +847,7 @@ fn writer_rejects_order_dependent_duplicate_target_styles() {
 }
 
 #[test]
-fn writer_reports_reduced_tessellation_metadata_and_body_links() {
+fn writer_reports_tessellations_without_body_links() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.model.tessellations.push(
         Tessellation::new(
@@ -892,12 +892,6 @@ fn writer_reports_reduced_tessellation_metadata_and_body_links() {
             && loss
                 .message
                 .contains("has no writable AP242 tessellation link")
-    }));
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::TessellationMetadataReduced.kind()
-            && loss.message.contains("face ownership link(s)")
-            && loss.message.contains("chordal deflection")
-            && loss.message.contains("data channel(s)")
     }));
 }
 

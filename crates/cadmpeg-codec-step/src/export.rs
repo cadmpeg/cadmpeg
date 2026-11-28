@@ -1012,9 +1012,8 @@ impl<'a> Builder<'a> {
             }
         }
 
-        // Face-level STYLED_ITEM only: OCCT/VTK viewers read colors from
-        // ADVANCED_FACE and ignore MANIFOLD_SOLID_BREP. Bodies with no face use
-        // the shape carrier for whole-body color.
+        // OCCT/VTK viewers read body colors from ADVANCED_FACE and ignore
+        // MANIFOLD_SOLID_BREP. Bodies with no face use the shape carrier.
         let mut style_refs: HashMap<String, Ref> = HashMap::new();
         let mut styled = Vec::new();
         for mesh in &ir.model.tessellations {
@@ -1024,7 +1023,10 @@ impl<'a> Builder<'a> {
             else {
                 continue;
             };
-            if ir.model.appearance_bindings.iter().any(|binding| matches!(&binding.target.entity, AppearanceTarget::Tessellation(id) if id == &mesh.id)) {
+            if ir.model.appearance_bindings.iter().any(|binding| {
+                matches!(&binding.target.entity, AppearanceTarget::Tessellation(id) if id == &mesh.id)
+                    && appearances.get(binding.appearance.as_str()).is_some_and(|appearance| appearance.base_color.is_some())
+            }) {
                 continue;
             }
             if let Some(item) = self.tessellation_step_refs.get(mesh.id.as_str()).copied() {
@@ -1783,7 +1785,10 @@ impl<'a> Builder<'a> {
                 .tessellations
                 .iter()
                 .filter(|mesh| match &mesh.of {
-                    Meshed::Definition { definition, .. } => definition == &product.id,
+                    Meshed::Definition { definition, .. } => {
+                        definition == &product.id
+                            || graph.shared_products.get(&product.id) == Some(definition)
+                    }
                     Meshed::Body { body, .. } => product.bodies.contains(body),
                     Meshed::Unresolved => root_product == Some(&product.id),
                     Meshed::Display { .. } | Meshed::Pmi { .. } => false,

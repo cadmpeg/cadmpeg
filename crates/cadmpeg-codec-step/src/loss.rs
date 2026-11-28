@@ -1027,6 +1027,8 @@ mod tests {
                 "tessellation.texture-assignments",
                 "tessellation.invalid-cardinality",
                 "tessellation.body-link-unwritable",
+                "tessellation.display-omitted",
+                "tessellation.role-unresolved",
                 "tessellation.metadata-reduced",
                 "topology.unreachable-from-region",
                 "geometry.analytic-surface-normalized",
