@@ -343,6 +343,9 @@ pub(crate) enum F3dLossCode {
     BodyOverrideSuperseded,
     /// Source parametric edge references marked lost have no independent proof.
     EdgeReferenceLostUnrepaired,
+    /// An edge-treatment group whose every member is a lost edge reference
+    /// selects no edge.
+    FeatureEdgeGroupMembersLost,
     /// Feature scopes have no complete neutral feature definition.
     FeatureDefinitionIncomplete,
     FeatureMeshImportTessellationsUnresolved,
@@ -1752,6 +1755,7 @@ impl F3dLossCode {
             Self::BodyOverridePrecedenceAssumed => "appearance.body-override-precedence-assumed",
             Self::BodyOverrideSuperseded => "appearance.body-override-superseded",
             Self::EdgeReferenceLostUnrepaired => "feature.edge-reference-lost",
+            Self::FeatureEdgeGroupMembersLost => "feature.edge-group-members-lost",
             Self::FeatureStoredBodiesEmpty => "feature.stored-bodies-empty",
             Self::FeatureHistoryBodyBounded => "feature.history-body-bounded",
             Self::FeatureHistoryBodyUndecoded => "feature.history-body-undecoded",
@@ -3017,6 +3021,7 @@ impl F3dLossCode {
             | Self::DecalImageUnresolved
             | Self::DecalDefinitionUnresolved
             | Self::EdgeReferenceLostUnrepaired
+            | Self::FeatureEdgeGroupMembersLost
             | Self::FeatureStoredBodiesEmpty
             | Self::FeatureStoredBodiesRecipeAbsent
             | Self::FeatureHistoryBodyBounded
@@ -4431,6 +4436,7 @@ impl F3dLossCode {
             | Self::DecalImageUnresolved
             | Self::DecalDefinitionUnresolved
             | Self::EdgeReferenceLostUnrepaired
+            | Self::FeatureEdgeGroupMembersLost
             | Self::MeshAttributeNotTransferred
             | Self::TsplineRadialMapUnresolved
             | Self::BodyDisplayNameAmbiguous
@@ -4752,6 +4758,7 @@ mod tests {
                 "appearance.body-override-precedence-assumed",
                 "appearance.body-override-superseded",
                 "feature.edge-reference-lost",
+                "feature.edge-group-members-lost",
                 "feature.definition-incomplete",
                 "feature.mesh-import-tessellations-unresolved",
                 "feature.mesh-import-empty-source-assumed",

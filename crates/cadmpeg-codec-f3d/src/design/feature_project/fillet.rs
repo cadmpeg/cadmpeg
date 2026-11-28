@@ -149,7 +149,20 @@ pub(super) fn project<'a>(
             ctx,
         )?;
         let mut groups = Vec::new();
-        for (resolved, selection) in assignments.into_iter().zip(selections) {
+        for (ordinal, ((resolved, selection), scope_group)) in assignments
+            .into_iter()
+            .zip(selections)
+            .zip(&scope_groups)
+            .enumerate()
+        {
+            if scope_group.group.is_some_and(|group| {
+                !group.members().is_empty()
+                    && group.lost_edge_references.len() == group.members().len()
+            }) {
+                losses.push(crate::loss::F3dLossCode::FeatureEdgeGroupMembersLost.note(format!(
+                    "Fillet {feature_id} group {ordinal} selects no edge: every member is a lost edge reference"
+                )));
+            }
             let edges = match selection {
                 Some(selection) => {
                     losses.extend(selection.losses);

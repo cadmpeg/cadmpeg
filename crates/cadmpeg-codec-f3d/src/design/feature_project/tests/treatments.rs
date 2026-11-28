@@ -1899,5 +1899,6 @@ fn fillet_unit_conversion_rejects_finite_overflow() {
 mod boundary_fill;
 mod chamfer;
 
+mod lost_group;
 mod tangency_weight;
 mod typed_treatments;
