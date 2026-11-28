@@ -496,6 +496,18 @@ fn limits<Q: Copy>(
     JointLimits::new(min, max)
 }
 
+fn nonliteral_bounds<Q>(bounds: Option<&Bounds<Q>>) -> usize {
+    bounds
+        .into_iter()
+        .flat_map(|bounds| [&bounds.min, &bounds.max])
+        .filter(|value| {
+            value
+                .as_ref()
+                .is_some_and(|value| !matches!(value, Dimension::Literal(_)))
+        })
+        .count()
+}
+
 /// An assembly joint that the writer writes, and the count of the joint's
 /// values it has no place for.
 pub(crate) struct Assembly {
@@ -573,9 +585,7 @@ pub(crate) fn assembly(id: &FeatureId, joint: &Joint) -> Option<Assembly> {
                             ..
                         } => {
                             dropped += usize::from(rest.is_some());
-                            if let Some(bounds) = bounds {
-                                let _ = limits(Some(bounds), Angle::get, &mut dropped);
-                            }
+                            dropped += nonliteral_bounds(bounds.as_ref());
                         }
                         AxisLimits::Translation {
                             limits: bounds,
@@ -583,9 +593,7 @@ pub(crate) fn assembly(id: &FeatureId, joint: &Joint) -> Option<Assembly> {
                             ..
                         } => {
                             dropped += usize::from(rest.is_some());
-                            if let Some(bounds) = bounds {
-                                let _ = limits(Some(bounds), Length::get, &mut dropped);
-                            }
+                            dropped += nonliteral_bounds(bounds.as_ref());
                         }
                     }
                 }
