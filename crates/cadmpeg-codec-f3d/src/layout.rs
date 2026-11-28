@@ -7087,6 +7087,8 @@ pub(crate) mod local_component_occurrence_prefix {
 pub(crate) mod local_component_occurrence_identity_tail {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 20;
+    /// Offset of `instance_name_length` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const INSTANCE_NAME_LENGTH: usize = 0;
     /// Offset of `owner_marker` (`u8`). Spec §3.1.
     pub(crate) const OWNER_MARKER: usize = 9;
     /// Stated value of `owner_marker` (`u8`). Spec §3.1.
@@ -7105,6 +7107,8 @@ pub(crate) mod local_component_occurrence_identity_tail {
 pub(crate) mod local_component_occurrence_matrix_tail {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 148;
+    /// Offset of `instance_name_length` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const INSTANCE_NAME_LENGTH: usize = 128;
     /// Offset of `owner_marker` (`u8`). Spec §3.1.
     pub(crate) const OWNER_MARKER: usize = 137;
     /// Stated value of `owner_marker` (`u8`). Spec §3.1.
