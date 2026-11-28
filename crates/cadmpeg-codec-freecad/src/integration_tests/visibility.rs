@@ -10,6 +10,51 @@ use crate::test_support::test_archive::{archive_entries, assert_valid_document};
 use crate::FcstdCodec;
 
 #[test]
+fn invalid_width_does_not_discard_other_provider_appearance() {
+    let document = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="Part::Feature" name="A"/><Object type="Part::Feature" name="B"/></Objects><ObjectData Count="2"><Object name="A"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="A.brp"/></Property></Properties></Object><Object name="B"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="B.brp"/></Property></Properties></Object></ObjectData></Document>"#;
+    let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="2"><ViewProvider name="A"><Properties Count="1"><Property name="LineWidth" type="App::PropertyFloatConstraint"><Float value="-1"/></Property></Properties></ViewProvider><ViewProvider name="B"><Properties Count="2"><Property name="ShapeColor" type="App::PropertyColor"><PropertyColor value="3424269311"/></Property><Property name="Visibility" type="App::PropertyBool"><Bool value="false"/></Property></Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#;
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 1\nVe 0.001 0 0 0 0 0 1001000 *\n+1 0 *";
+    let bytes = archive_entries(&[
+        ("Document.xml", document),
+        ("GuiDocument.xml", gui),
+        ("A.brp", brep),
+        ("B.brp", brep),
+    ]);
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("document decodes");
+    let body = decoded
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .find(|body| body.id.as_str().contains(":B.brp:"))
+        .expect("second body");
+    assert_eq!(body.visible, Some(false));
+    assert!(body.color.is_some());
+}
+
+#[test]
+fn saved_gui_state_does_not_report_a_step_presentation_loss() {
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+
+    let document = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="App::DocumentObjectGroup" name="A"/></Objects><ObjectData Count="1"><Object name="A"><Properties Count="0"/></Object></ObjectData></Document>"#;
+    let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="A" expanded="1"><Properties Count="0"/></ViewProvider></ViewProviderData><Expand count="1"><Expand name="A"/></Expand><Camera settings="OrthographicCamera { position 1 2 3 }"/></Document>"#;
+    let bytes = archive_entries(&[("Document.xml", document), ("GuiDocument.xml", gui)]);
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("document decodes");
+    let plan = cadmpeg_codec_step::StepCodec::default()
+        .plan(EncodeInput::new(decoded.ir(), None))
+        .expect("STEP plan");
+    assert!(plan
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code.local_code() != "presentation.drawing-records-omitted"));
+}
+
+#[test]
 fn visible_body_and_tip_display_only_the_body_shape() {
     assert_visibility(true, true, false);
 }
