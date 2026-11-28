@@ -39,6 +39,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::NxLossCode;
 
+mod dressup;
 mod parameters;
 mod results;
 mod sketches;
@@ -381,10 +382,18 @@ fn operation(feature: &LegacyFeature) -> Result<FeatureOperation, CodecError> {
         LegacyOperation::Sweep { .. } => OperationFamily::Sweep,
         LegacyOperation::Loft { .. } => OperationFamily::Loft,
         LegacyOperation::Rib { .. } => OperationFamily::Rib,
-        LegacyOperation::Fillet { .. } | LegacyOperation::FaceBlend { .. } => {
+        value @ (LegacyOperation::Fillet { .. } | LegacyOperation::FaceBlend { .. }) => {
+            if let Some(operation) = dressup::operation(value) {
+                return Ok(operation);
+            }
             OperationFamily::Fillet
         }
-        LegacyOperation::Chamfer { .. } => OperationFamily::Chamfer,
+        value @ LegacyOperation::Chamfer { .. } => {
+            if let Some(operation) = dressup::operation(value) {
+                return Ok(operation);
+            }
+            OperationFamily::Chamfer
+        }
         LegacyOperation::Shell { .. } => OperationFamily::Shell,
         LegacyOperation::Draft { .. } => OperationFamily::Draft,
         LegacyOperation::Thicken { .. } => OperationFamily::Thicken,
