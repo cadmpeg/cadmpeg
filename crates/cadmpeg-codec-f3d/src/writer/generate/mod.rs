@@ -116,6 +116,13 @@ pub(super) fn write_new(
     if reduction.drops_neutral_design() {
         coverage.design = design::DROPPED;
     }
+    let sketch_edits = if coverage.design.sketch_entities == ArenaDisposition::Omitted
+        && !target.design.sketch_entities.is_empty()
+    {
+        unwritten_sketch_edits(ctx, target)?
+    } else {
+        None
+    };
     writer.write_all(staged.get_ref())?;
     let geometry_true = missing_states == MissingStateForm::HistoryTrue
         && reduction.drops_neutral_design()
@@ -134,6 +141,7 @@ pub(super) fn write_new(
     ));
     reduction.declare_regenerated_parameters(restated_parameters.as_ref());
     let (mut losses, native) = reduction.finish();
+    losses.extend(sketch_edits);
     losses.extend(staged_loss);
     losses.extend(rebased.iter().flat_map(|rebased| rebased.losses.clone()));
     losses.extend(design_losses);
@@ -143,6 +151,50 @@ pub(super) fn write_new(
         losses,
         geometry_true,
     })
+}
+
+fn unwritten_sketch_edits(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    target: &CadIr,
+) -> Result<Option<LossNote>, CodecError> {
+    use cadmpeg_ir::design::ops::sketch::EntityDefinition;
+    use cadmpeg_ir::design::projection::sketch::planar_curve;
+    use cadmpeg_ir::schema::EntityKind;
+
+    let Some(native) = f3d_native(ctx, target)? else {
+        return Ok(None);
+    };
+    let projected = crate::design::sketch_project::project_sketch_design(
+        ctx,
+        &crate::design::sketch_project::SketchProjectInputs::new(
+            &native.design_sketch_placements,
+            &native.sketch_points,
+            &native.sketch_curve_identities,
+            &native.sketch_relations,
+            &native.sketch_texts,
+        ),
+        target.tolerances.linear.get(),
+    )?;
+    let original = projected
+        .entities
+        .iter()
+        .map(|entity| (entity.id(), entity))
+        .collect::<BTreeMap<_, _>>();
+    let edited = target.design.sketch_entities.iter().filter_map(|entity| {
+        let stored = original.get(&entity.id)?;
+        let EntityDefinition::Free(curve) = &entity.definition else {
+            return None;
+        };
+        let geometry = planar_curve(&stored.geometry)?;
+        (curve != &geometry || (entity.construction == Some(true)) != stored.construction)
+            .then(|| entity.id.to_string())
+    });
+    Ok(cadmpeg_ir::codec::write::edit_dropped(
+        EntityKind::DesignSketchEntity,
+        "F3D",
+        "cannot write these sketch edits with the native Design records",
+        edited,
+    ))
 }
 
 /// Whether `stage` writes `target` (one body of the document, or the

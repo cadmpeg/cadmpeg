@@ -540,7 +540,16 @@ fn sketches_are_written_beside_an_empty_native_namespace() {
     let (mut ir, _) = scoped_sketches();
     make_unordered(&mut ir);
     crate::test_support::native_fixture::add_empty_f3d_native(&mut ir);
-    let (_, decoded) = write(&ir);
+    let (report, decoded) = write(&ir);
+    assert!(!report
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "edit.dropped"));
+    for sketch in &ir.design.sketches {
+        assert!(!report.losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted" && loss.message.contains(sketch.id.as_str())
+        }));
+    }
     assert!(decoded.model.sketch_entities.iter().any(|entity| matches!(
         entity.geometry.definition(),
         cadmpeg_ir::sketches::SketchGeometryDefinition::Circle { radius, .. }
@@ -566,32 +575,33 @@ fn sketches_without_a_body_are_reported_when_unwritten() {
 }
 
 #[test]
-fn unchanged_timeline_less_sketches_are_written() {
+fn unwritten_timeline_less_sketches_are_reported() {
     let ir = timeline_less_sketches();
     assert!(!ir.design.sketches.is_empty());
     let (report, decoded) = write(&ir);
-    assert_eq!(
-        decoded.design.sketch_entities.len(),
-        ir.design.sketch_entities.len()
-    );
     assert!(
-        !report.losses.iter().any(|loss| {
-            loss.code.local_code() == "arena.omitted"
-                && [
-                    "`design.sketches`",
-                    "`design.sketch_entities`",
-                    "`design.sketch_constraints`",
-                ]
-                .iter()
-                .any(|arena| loss.message.contains(arena))
-        }),
+        !report
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "edit.dropped"),
         "{:#?}",
         report.losses
     );
+    for sketch in &ir.design.sketches {
+        let written = decoded
+            .design
+            .sketches
+            .iter()
+            .any(|item| item.id == sketch.id);
+        let charged = report.losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted" && loss.message.contains(sketch.id.as_str())
+        });
+        assert_eq!(charged, !written, "{}: {:#?}", sketch.id, report.losses);
+    }
 }
 
 #[test]
-fn sidecarless_sketch_edit_wins_without_a_timeline() {
+fn unwritten_sidecarless_sketch_edit_is_reported() {
     let mut ir = timeline_less_sketches();
     let circle = ir
         .design
@@ -602,12 +612,20 @@ fn sidecarless_sketch_edit_wins_without_a_timeline() {
     if let EntityDefinition::Free(PlanarCurve::Circle { radius, .. }) = &mut circle.definition {
         *radius = PositiveLength::new(25.0).expect("a radius");
     }
-    let (_, decoded) = write(&ir);
-    assert!(decoded.model.sketch_entities.iter().any(|entity| matches!(
-        entity.geometry.definition(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Circle { radius, .. }
-            if (radius.get() - 25.0).abs() < TOLERANCE
-    )));
+    let id = circle.id.clone();
+    let (report, decoded) = write(&ir);
+    assert!(!decoded
+        .design
+        .sketch_entities
+        .iter()
+        .any(|entity| entity.id == id));
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(id.as_str())
+        }),
+        "{:#?}",
+        report.losses
+    );
 }
 
 #[test]
