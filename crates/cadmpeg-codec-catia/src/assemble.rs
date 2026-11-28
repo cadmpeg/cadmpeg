@@ -48,7 +48,7 @@ pub(crate) fn cgm_source_key(
     })?;
     Ok(SourceObjectAssociation {
         geometry_role: None,
-        format: cadmpeg_ir::codec_id!(crate::dialect::FORMAT),
+        format: cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
         object_id,
         instance_path: Vec::new(),
     })
@@ -1358,7 +1358,6 @@ mod route_tests {
 
     #[test]
     // These checked constructors must accept the explicit test fixtures.
-    #[allow(clippy::unwrap_used)]
     fn neutral_model_admissibility_includes_pending_unknown_records() {
         let record_id = UnknownId::mint("catia:test:unknown#0").expect("identity grammar");
         let mut ir = CadIr::empty();
