@@ -787,3 +787,48 @@ fn end_anchored_tail_rejects_invalid_prefix_flags_and_references() {
         assert!(end_anchored_scope_tail(&bytes[..length], kind_end, end).is_none());
     }
 }
+
+#[test]
+fn class441_mirror_marked_reference_tail_keeps_built_and_rolled_back_flags_unread() {
+    use super::super::parameter_scope::{end_anchored_scope_tail, parse_parameter_scope};
+    use crate::records::{feature::scope::DesignFeatureKind, references::DesignClassTag};
+
+    for history_state in [7u32, u32::MAX] {
+        let (mut bytes, draft_end) = plain_labeled_frame(&PlainTail {
+            label: "",
+            ..PlainTail::default()
+        });
+        bytes[4..7].copy_from_slice(b"441");
+        bytes.truncate(draft_end - 14);
+        let history_at = bytes.len() - 4;
+        bytes[history_at..].copy_from_slice(&history_state.to_le_bytes());
+        lp_utf16(&mut bytes, "Mirror");
+        let kind_end = bytes.len();
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 26]);
+        bytes.extend_from_slice(&history_state.to_le_bytes());
+        bytes.extend_from_slice(&61u32.to_le_bytes());
+        bytes.extend_from_slice(&0.01f64.to_le_bytes());
+        for target in [14, 13] {
+            push_reference_u64(&mut bytes, target);
+            bytes.extend_from_slice(&[0; 2]);
+        }
+        let paired_at = bytes.len();
+        assert_eq!(paired_at - kind_end, 72);
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(b"267");
+        bytes.extend_from_slice(&12u32.to_le_bytes());
+        assert!(end_anchored_scope_tail(&bytes, kind_end, paired_at).is_none());
+        let scope = parse_parameter_scope(
+            &bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+            12,
+            &DesignClassTag::try_from("441".to_owned()).unwrap(),
+            0,
+        )
+        .unwrap()
+        .expect("class-441 Mirror scope");
+        assert_eq!(scope.kind(), DesignFeatureKind::Mirror);
+        assert!(scope.tail_flags.is_none());
+    }
+}

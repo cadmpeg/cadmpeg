@@ -3055,6 +3055,24 @@ pub(super) fn end_anchored_scope_tail(
 ) -> Option<TailStateAt> {
     use crate::layout::end_anchored_scope_tail_suffix as suffix;
     let bytes = bytes.get(..paired_at)?;
+    const MARKED_REFERENCE_LEN: usize = 13;
+    let tail = bytes.get(kind_end..)?;
+    if let Some(references) = tail
+        .len()
+        .checked_sub(2 * MARKED_REFERENCE_LEN)
+        .and_then(|at| tail.get(at..))
+    {
+        if references.len() == 2 * MARKED_REFERENCE_LEN
+            && references
+                .chunks_exact(MARKED_REFERENCE_LEN)
+                .all(|reference| {
+                    super::shared_frames::marked_record_reference(reference, 0).is_some()
+                        && reference.get(11..) == Some(&[0, 0][..])
+                })
+        {
+            return None;
+        }
+    }
     let no_result_at = paired_at.checked_sub(suffix::LEN)?;
     let state_at = kind_end.checked_add(named_tail::STATE_BYTES)?;
     let state = bytes.get(state_at..state_at.checked_add(3)?)?;
