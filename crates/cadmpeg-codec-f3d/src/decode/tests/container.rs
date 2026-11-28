@@ -467,7 +467,7 @@ fn malformed_text_brep_returns_an_entry_named_error() {
 
 #[test]
 fn a_zero_pair_body_map_classifies_the_blob_it_names_and_selects_no_body() {
-    use crate::test_support::body_map_test::{
+    use crate::test_support::body_map_fixture::{
         f3d_with_model_breps_and_zero_pair_carrier, ModelBlob,
     };
     let model = synthetic_smbh();
@@ -478,7 +478,7 @@ fn a_zero_pair_body_map_classifies_the_blob_it_names_and_selects_no_body() {
     }];
     let selected = |blobs: &[ModelBlob<'_>], basename: &str, extra: &[(&str, &[u8])]| {
         let archive = f3d_with_model_breps_and_zero_pair_carrier(blobs, basename, extra);
-        crate::test_support::zip_test::with_scan(&archive, |scan| {
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
             crate::design::decode::body::design_model_selection(scan)
                 .map(|selection| (selection.blob_names, selection.explicitly_empty))
                 .map_err(|error| error.to_string())
