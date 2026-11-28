@@ -1457,6 +1457,14 @@ fn decode_container<'a>(
                     )));
                 }
                 losses.extend(nested_visibility_loss(assembly_projection.nested_hidden));
+                if assembly_projection.grounding_without_placement != 0 {
+                    losses.push(
+                        InventorLossCode::AssemblyGroundingPlacementMissing.note(format!(
+                            "Could not transfer {} grounding joint(s) without a placement frame.",
+                            assembly_projection.grounding_without_placement
+                        )),
+                    );
+                }
                 // An occurrence given up below has its one loss there.
                 let mut kept = assembly_projection
                     .unresolved_placements
