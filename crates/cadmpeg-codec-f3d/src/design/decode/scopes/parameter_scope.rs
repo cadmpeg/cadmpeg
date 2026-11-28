@@ -2027,8 +2027,10 @@ fn fixed_tail_previous_history_offset(
     second_tail_reference: bool,
 ) -> Option<usize> {
     if rigid_group && kind == "As-built" {
-        return crate::design::assembly::OrdinaryRigidGroupTail::for_length(tail_length)
-            .map(|tail| tail.previous_history);
+        let mut offsets =
+            crate::design::assembly::OrdinaryRigidGroupTail::previous_history_offsets(tail_length);
+        let offset = offsets.next()?;
+        return offsets.next().is_none().then_some(offset);
     }
     if kind == "Assemble" {
         if let Some((associated, _)) = assemble_extended_tail(tail_length) {
@@ -2401,10 +2403,17 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                     )?
                     .checked_add(label_bytes)
                 }
+                ScopeTailForm::Fixed
+                    if kind == scope::DesignFeatureKind::AsBuilt
+                        && reference_members.is_empty() =>
+                {
+                    crate::design::assembly::OrdinaryRigidGroupTail::read(tail)
+                        .map(|tail| tail.previous_history)
+                }
                 ScopeTailForm::Fixed => fixed_tail_previous_history_offset(
                     kind.as_str(),
                     tail_length,
-                    kind == scope::DesignFeatureKind::AsBuilt && reference_members.is_empty(),
+                    false,
                     tail.get(FIXED_TAIL_SECOND_REFERENCE) == Some(&1),
                 ),
             })

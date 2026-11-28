@@ -306,12 +306,28 @@ pub(crate) struct OrdinaryRigidGroupTail {
     end: usize,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum OptionalTailReference {
+    Absent,
+    Null,
+    Present,
+}
+
+impl OptionalTailReference {
+    const ALL: [Self; 3] = [Self::Absent, Self::Null, Self::Present];
+}
+
 impl OrdinaryRigidGroupTail {
-    fn new(additional_reference: bool, wide_field: bool) -> Self {
+    fn new(optional_reference: OptionalTailReference, wide_field: bool) -> Self {
+        use crate::layout::ordinary_rigid_group_null_tail_77 as null;
         use crate::layout::ordinary_rigid_group_tail_76 as short;
         use crate::layout::ordinary_rigid_group_tail_88 as long;
         let reference_width = long::PREVIOUS_HISTORY_STATE_ID - long::ADDITIONAL_REFERENCE;
-        let reference_shift = usize::from(additional_reference) * reference_width;
+        let reference_shift = match optional_reference {
+            OptionalTailReference::Absent => 0,
+            OptionalTailReference::Null => null::PREVIOUS_HISTORY_STATE_ID - null::NULL_REFERENCE,
+            OptionalTailReference::Present => reference_width,
+        };
         let second_reference = short::SECOND_REFERENCE + reference_shift;
         let prefix = second_reference + reference_width;
         let narrow_width = short::THIRD_REFERENCE - short::SECOND_REFERENCE - reference_width;
@@ -340,15 +356,23 @@ impl OrdinaryRigidGroupTail {
         closed.next().is_none().then_some(candidate)
     }
 
-    pub(crate) fn for_length(length: usize) -> Option<Self> {
-        Self::unique_closed(
-            length,
-            [false, true].into_iter().flat_map(|additional| {
-                [false, true]
-                    .into_iter()
-                    .map(move |wide| Self::new(additional, wide))
-            }),
-        )
+    fn forms() -> impl Iterator<Item = Self> {
+        OptionalTailReference::ALL.into_iter().flat_map(|optional| {
+            [false, true]
+                .into_iter()
+                .map(move |wide| Self::new(optional, wide))
+        })
+    }
+
+    /// The previous-history offset of each form that closes at `length`.
+    pub(crate) fn previous_history_offsets(length: usize) -> impl Iterator<Item = usize> {
+        Self::forms()
+            .filter(move |form| form.end == length)
+            .map(|form| form.previous_history)
+    }
+
+    pub(crate) fn admits_length(length: usize) -> bool {
+        Self::previous_history_offsets(length).next().is_some()
     }
 
     pub(crate) fn read(tail: &[u8]) -> Option<Self> {
@@ -364,26 +388,29 @@ impl OrdinaryRigidGroupTail {
         }
         Self::unique_closed(
             tail.len(),
-            [false, true].into_iter().filter_map(|additional| {
-                let narrow = Self::new(additional, false);
-                if additional && !target(short::PREVIOUS_HISTORY_STATE_ID) {
-                    return None;
-                }
-                let mut field = cadmpeg_core::decode::View::over_retained(tail);
-                field.seek(narrow.prefix)?;
-                let wide = match field.u8()? {
-                    0 => false,
-                    1 => true,
-                    _ => return None,
+            OptionalTailReference::ALL.into_iter().flat_map(|optional| {
+                let stored = match optional {
+                    OptionalTailReference::Absent => true,
+                    OptionalTailReference::Null => {
+                        tail.get(short::PREVIOUS_HISTORY_STATE_ID) == Some(&0)
+                    }
+                    OptionalTailReference::Present => target(short::PREVIOUS_HISTORY_STATE_ID),
                 };
-                let candidate = Self::new(additional, wide);
-                (target(candidate.second_reference)
-                    && target(candidate.final_reference)
-                    && tail
-                        .get(candidate.zero_tail..candidate.end)?
-                        .iter()
-                        .all(|byte| *byte == 0))
-                .then_some(candidate)
+                let widths: &[bool] = match tail.get(Self::new(optional, false).prefix) {
+                    Some(0) if stored => &[false],
+                    Some(1) if stored => &[false, true],
+                    _ => &[],
+                };
+                widths
+                    .iter()
+                    .map(move |wide| Self::new(optional, *wide))
+                    .filter(|candidate| {
+                        target(candidate.second_reference)
+                            && target(candidate.final_reference)
+                            && tail
+                                .get(candidate.zero_tail..candidate.end)
+                                .is_some_and(|run| run.iter().all(|byte| *byte == 0))
+                    })
             }),
         )
     }
@@ -413,7 +440,7 @@ impl RigidGroupLayout {
         use crate::layout::assembly_rigid_as_built_scope as ordinary;
         use crate::layout::assembly_typed_rigid_group_scope as typed;
         let (kind_end, count_at, first_reference, stride, empty_base) =
-            if OrdinaryRigidGroupTail::for_length(usize::try_from(tail_length).ok()?).is_some() {
+            if OrdinaryRigidGroupTail::admits_length(usize::try_from(tail_length).ok()?) {
                 (
                     ordinary::SCOPE_TAIL,
                     ordinary::LOCATOR_COUNT,
@@ -2017,17 +2044,27 @@ mod tests {
     #[test]
     fn rigid_group_tail_requires_unique_exact_closure() {
         use super::OrdinaryRigidGroupTail;
-        let candidate = OrdinaryRigidGroupTail::new(false, false);
+        let candidate = OrdinaryRigidGroupTail::new(super::OptionalTailReference::Absent, false);
         assert!(OrdinaryRigidGroupTail::unique_closed(76, [candidate].into_iter()).is_some());
         assert!(OrdinaryRigidGroupTail::unique_closed(77, [candidate].into_iter()).is_none());
         assert!(
             OrdinaryRigidGroupTail::unique_closed(76, [candidate, candidate].into_iter()).is_none()
         );
         for length in 0..=196 {
-            let expected = matches!(length, 76 | 77 | 87 | 88);
+            let expected: &[usize] = match length {
+                76 => &[30],
+                77 => &[30, 31],
+                78 => &[31],
+                87 | 88 => &[41],
+                _ => &[],
+            };
             assert_eq!(
-                OrdinaryRigidGroupTail::for_length(length).is_some(),
+                OrdinaryRigidGroupTail::previous_history_offsets(length).collect::<Vec<_>>(),
                 expected
+            );
+            assert_eq!(
+                OrdinaryRigidGroupTail::admits_length(length),
+                !expected.is_empty()
             );
         }
     }

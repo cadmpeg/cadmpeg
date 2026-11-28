@@ -9212,6 +9212,32 @@ pub(crate) mod ordinary_rigid_group_tail_77 {
     pub(crate) const LEN: usize = 77;
 }
 
+/// Byte offsets for the `ordinary_rigid_group_null_tail_77` record.
+///
+/// Spec §Assembly operands. Record length 77 B.
+///
+/// ```text
+/// Offsets are relative to the kind end; the optional reference slot stores a null reference and the field has two bytes.
+/// ```
+pub(crate) mod ordinary_rigid_group_null_tail_77 {
+    /// Record length in bytes. Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 77;
+    /// Offset of `null_reference` (`u8`). Spec §Assembly operands.
+    pub(crate) const NULL_REFERENCE: usize = 30;
+    /// Offset of `previous_history_state_id` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const PREVIOUS_HISTORY_STATE_ID: usize = 31;
+    /// Offset of `reference_prefix` (`u8`). Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const REFERENCE_PREFIX: usize = 62;
+    /// Offset of `third_reference` (`bytes[11]`). Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const THIRD_REFERENCE: usize = 64;
+    /// Offset of `zero_tail` (`bytes[2]`). Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const ZERO_TAIL: usize = 75;
+}
+
 /// Byte offsets for the `ordinary_rigid_group_tail_87` record.
 ///
 /// Spec §Assembly operands. Record length 87 B.

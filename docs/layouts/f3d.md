@@ -10687,6 +10687,31 @@ Parsed by:
 | 64 | 11 | `third_reference` | `bytes[11]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 75 | 2 | `zero_tail` | `bytes[2]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 
+## `ordinary_rigid_group_null_tail_77`
+
+Spec §Assembly operands · layout: byte offsets · size: 77 B
+
+Offsets are relative to the kind end; the optional reference slot stores a null reference and the field has two bytes.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `ordinal` | `u32` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 4 | 15 | `zero_run` | `bytes[15]` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 19 | 11 | `first_reference` | `bytes[11]` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 30 | 1 | `null_reference` | `u8` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 31 | 4 | `previous_history_state_id` | `u32` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 35 | 4 | `first_lane` | `u32` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 39 | 8 | `scalar` | `f64` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 47 | 4 | `second_lane` | `u32` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 51 | 11 | `second_reference` | `bytes[11]` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 62 | 1 | `reference_prefix` | `u8` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 63 | 1 | `reference_prefix_payload` | `u8` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 64 | 11 | `third_reference` | `bytes[11]` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 75 | 2 | `zero_tail` | `bytes[2]` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+
 ## `ordinary_rigid_group_tail_87`
 
 Spec §Assembly operands · layout: byte offsets · size: 87 B

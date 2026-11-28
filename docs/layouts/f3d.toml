@@ -35644,6 +35644,106 @@ note = "Apply the independent reference and field-width choices to the tail gram
 anchor = "77-byte tail"
 
 [[record]]
+name = "ordinary_rigid_group_null_tail_77"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/assembly.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "null-slot 77-byte tail: the final reference is at offset 64 and the two zero"
+size = 77
+note = "Offsets are relative to the kind end; the optional reference slot stores a null reference and the field has two bytes."
+
+[[record.field]]
+name = "ordinal"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "null-slot 77-byte tail: the final reference is at offset 64 and the two zero"
+
+[[record.field]]
+name = "zero_run"
+offset = 4
+type = "bytes[15]"
+source = "spec"
+anchor = "null-slot 77-byte tail: the final reference is at offset 64 and the two zero"
+
+[[record.field]]
+name = "first_reference"
+offset = 19
+type = "bytes[11]"
+source = "spec"
+anchor = "null-slot 77-byte tail: the final reference is at offset 64 and the two zero"
+
+[[record.field]]
+name = "null_reference"
+offset = 30
+type = "u8"
+source = "spec"
+anchor = "null-slot 77-byte tail: the final reference is at offset 64 and the two zero"
+
+[[record.field]]
+name = "previous_history_state_id"
+offset = 31
+type = "u32"
+source = "spec"
+anchor = "null-slot 77-byte tail: the final reference is at offset 64 and the two zero"
+
+[[record.field]]
+name = "first_lane"
+offset = 35
+type = "u32"
+source = "spec"
+anchor = "null-slot 77-byte tail: the final reference is at offset 64 and the two zero"
+
+[[record.field]]
+name = "scalar"
+offset = 39
+type = "f64"
+source = "spec"
+anchor = "null-slot 77-byte tail: the final reference is at offset 64 and the two zero"
+
+[[record.field]]
+name = "second_lane"
+offset = 47
+type = "u32"
+source = "spec"
+anchor = "null-slot 77-byte tail: the final reference is at offset 64 and the two zero"
+
+[[record.field]]
+name = "second_reference"
+offset = 51
+type = "bytes[11]"
+source = "spec"
+anchor = "null-slot 77-byte tail: the final reference is at offset 64 and the two zero"
+
+[[record.field]]
+name = "reference_prefix"
+offset = 62
+type = "u8"
+source = "spec"
+anchor = "null-slot 77-byte tail: the final reference is at offset 64 and the two zero"
+
+[[record.field]]
+name = "reference_prefix_payload"
+offset = 63
+type = "u8"
+source = "spec"
+anchor = "null-slot 77-byte tail: the final reference is at offset 64 and the two zero"
+
+[[record.field]]
+name = "third_reference"
+offset = 64
+type = "bytes[11]"
+source = "spec"
+anchor = "null-slot 77-byte tail: the final reference is at offset 64 and the two zero"
+
+[[record.field]]
+name = "zero_tail"
+offset = 75
+type = "bytes[2]"
+source = "spec"
+anchor = "null-slot 77-byte tail: the final reference is at offset 64 and the two zero"
+
+[[record]]
 name = "ordinary_rigid_group_tail_87"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/assembly.rs"
 kind = "byte"

@@ -3449,6 +3449,12 @@ impl DesignParameterScope {
                                 second_tail_reference,
                             )
                         })
+                        .chain(
+                            crate::design::assembly::OrdinaryRigidGroupTail::previous_history_offsets(
+                                tail,
+                            )
+                            .filter(|_| kind == "As-built" && draft.reference_members.is_empty()),
+                        )
                         .collect()
                 };
                 if relatives.is_empty() {
