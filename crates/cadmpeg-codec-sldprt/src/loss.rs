@@ -413,6 +413,8 @@ pub(crate) enum SldprtLossCode {
     WriterMaterialsOmitted,
     /// Export omits records named by the counted loss message.
     WriterTessellationMetadataOmitted,
+    /// A PMI mesh is not written.
+    WriterPmiMeshOmitted,
     /// Semantic regeneration omits native cache or directory-padding bytes.
     WriterNativeEnvelopeAuxiliaryOmitted,
     /// Export writes the unit code in a generated `Units` member that no
@@ -860,6 +862,7 @@ impl SldprtLossCode {
             Self::WriterUnboundAppearancesOmitted => "writer.unbound-appearances-omitted",
             Self::WriterMaterialsOmitted => "writer.materials-omitted",
             Self::WriterTessellationMetadataOmitted => "writer.tessellation-metadata-omitted",
+            Self::WriterPmiMeshOmitted => "writer.pmi-mesh-omitted",
             Self::WriterNativeEnvelopeAuxiliaryOmitted => {
                 "writer.native-envelope-auxiliary-omitted"
             }
@@ -988,7 +991,9 @@ impl SldprtLossCode {
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
-            Self::WriterTessellationMetadataOmitted => Severity::Warning,
+            Self::WriterTessellationMetadataOmitted | Self::WriterPmiMeshOmitted => {
+                Severity::Warning
+            }
             Self::BodyResolutionInvalid | Self::BodyResolutionUnread => Severity::Warning,
             Self::WriterNativeEnvelopeAuxiliaryOmitted => Severity::Warning,
             Self::WriterUnitsMemberGenerated => Severity::Warning,
@@ -1238,6 +1243,7 @@ impl SldprtLossCode {
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
             Self::WriterTessellationMetadataOmitted => LossTaxonomy::AttributesNotTransferred,
+            Self::WriterPmiMeshOmitted => LossTaxonomy::TessellationOmitted,
             Self::BodyResolutionInvalid => LossTaxonomy::SourceTopologyInvalid,
             Self::BodyResolutionUnread => LossTaxonomy::DecodeDiagnostic,
             Self::WriterNativeEnvelopeAuxiliaryOmitted
@@ -1821,6 +1827,7 @@ mod tests {
                 "writer.unbound-appearances-omitted",
                 "writer.materials-omitted",
                 "writer.tessellation-metadata-omitted",
+                "writer.pmi-mesh-omitted",
                 "writer.native-envelope-auxiliary-omitted",
                 "writer.units-member-generated",
                 "writer.native-history-summary",

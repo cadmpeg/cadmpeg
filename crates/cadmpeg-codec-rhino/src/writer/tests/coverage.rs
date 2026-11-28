@@ -330,3 +330,49 @@ fn a_carrier_from_another_format_is_written_without_its_source_identity() {
         .expect("the written archive decodes");
     assert_eq!(decoded.ir().geometry.faces.len(), 4);
 }
+
+#[test]
+fn pmi_mesh_is_withheld_from_object_geometry() {
+    let mut ir = super::planar_tetrahedron();
+    let pmi = cadmpeg_ir::ids::PmiId::mint("test:model:pmi#note").unwrap();
+    ir.model.pmi.push(cadmpeg_ir::PmiAnnotation::new(
+        pmi.clone(),
+        Vec::new(),
+        cadmpeg_ir::PmiDefinition::Presentation {
+            text: None,
+            placement: None,
+            semantics: Vec::new(),
+        },
+    ));
+    let mesh = cadmpeg_ir::tessellation::Tessellation::new(
+        "test:model:tessellation#note".try_into().unwrap(),
+        cadmpeg_ir::tessellation::TessellationMesh::List {
+            vertices: vec![
+                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0),
+                cadmpeg_ir::math::Point3::new(0.0, 1.0, 0.0),
+            ],
+            triangles: vec![[0, 1, 2]],
+        },
+        Vec::new(),
+    )
+    .unwrap()
+    .with_of(cadmpeg_ir::tessellation::Meshed::Pmi { pmi });
+    ir.model.tessellations.push(mesh);
+    let plan = RhinoCodec
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
+                RhinoArchiveVersion::V8.descriptor().id.as_str(),
+            )),
+        )
+        .unwrap();
+    assert!(plan.report().losses.iter().any(|loss| loss.code
+        == crate::loss::RhinoLossCode::WriterPmiMeshWithheld.kind()
+        && loss.message.contains("test:model:tessellation#note")));
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let decoded = RhinoCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    assert!(decoded.ir().model.tessellations.is_empty());
+}

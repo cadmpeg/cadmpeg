@@ -67,10 +67,10 @@ pub(crate) fn plan(
     let written = super::write(&recovered.document, version, &unjoined, ctx, &mut bytes)?;
     let withheld_meshes = super::withheld_body_meshes(ir);
     let written_meshes = || {
-        ir.model
-            .tessellations
-            .iter()
-            .filter(|mesh| !withheld_meshes.contains(mesh.id.as_str()))
+        ir.model.tessellations.iter().filter(|mesh| {
+            !withheld_meshes.contains(mesh.id.as_str())
+                && !matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Pmi { .. })
+        })
     };
     let vertex_quantization = !version.stores_mesh_vertices_as_f64()
         && written_meshes()
@@ -94,6 +94,14 @@ pub(crate) fn plan(
             "the written 3DM archive holds no object: the document states no geometry or mesh \
              this writer encodes",
         ));
+    }
+    for mesh in &ir.model.tessellations {
+        if matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Pmi { .. }) {
+            losses.push(
+                RhinoLossCode::WriterPmiMeshWithheld
+                    .note(format!("PMI mesh '{}' was not written", mesh.id)),
+            );
+        }
     }
     if !withheld_meshes.is_empty() {
         losses.push(RhinoLossCode::WriterBodyMeshWithheld.note(format!(

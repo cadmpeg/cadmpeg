@@ -497,6 +497,9 @@ fn decode_exchange_mode(
         &mut session.ir,
         session.ctx,
     )?;
+    tessellation
+        .value
+        .link(&mut session.ir, &mut tessellation.losses);
     session.charge_pending_ir_entities("step_presentation_decode")?;
     let mut presentation = presentation::decode(
         exchange,

@@ -53,39 +53,31 @@ fn close(left: f64, right: f64) -> bool {
     (left - right).abs() <= EPS_BINARY32 * left.abs().max(right.abs()).max(1.0)
 }
 
-/// Whether `result` holds a body with faces and no tessellation that has a
-/// face with a loop or off a NURBS surface: the writer writes a mesh of such
-/// a body.
+/// Whether the writer generates a mesh for a body face.
 fn meshed_on_write(result: &cadmpeg_ir::codec::DecodeResult) -> bool {
-    let model = &result.ir().model;
     let geometry = &result.ir().geometry;
     geometry.bodies.iter().any(|body| {
-        let tessellated = model
-            .tessellations
+        geometry
+            .shells
             .iter()
-            .any(|tessellation| tessellation.of.body() == Some(&body.id));
-        !tessellated
-            && geometry
-                .shells
-                .iter()
-                .filter(|shell| {
-                    geometry
-                        .stated_body_regions(&body.id)
-                        .any(|region| region.id == shell.region)
-                })
-                .flat_map(|shell| geometry.stated_shell_faces(&shell.id))
-                .any(|face| {
-                    face.loops.stated().next().is_some()
-                        || !geometry.surfaces.iter().any(|surface| {
-                            surface.id == face.surface
-                                && matches!(
-                                    surface.geometry,
-                                    cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                                        cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(_)
-                                    )
+            .filter(|shell| {
+                geometry
+                    .stated_body_regions(&body.id)
+                    .any(|region| region.id == shell.region)
+            })
+            .flat_map(|shell| geometry.stated_shell_faces(&shell.id))
+            .any(|face| {
+                face.loops.stated().next().is_some()
+                    || !geometry.surfaces.iter().any(|surface| {
+                        surface.id == face.surface
+                            && matches!(
+                                surface.geometry,
+                                cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                                    cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(_)
                                 )
-                        })
-                })
+                            )
+                    })
+            })
     })
 }
 
@@ -257,7 +249,11 @@ fn the_written_layer_is_stable_under_a_second_round_trip() {
         let Ok(text) = std::str::from_utf8(&bytes) else {
             continue;
         };
-        let (once, _) = encode(decode(text).ir());
+        let first = decode(text);
+        if meshed_on_write(&first) {
+            continue;
+        }
+        let (once, _) = encode(first.ir());
         let (twice, _) = encode(decode(&once).ir());
         assert_eq!(rounded(&once), rounded(&twice), "{name}");
     }

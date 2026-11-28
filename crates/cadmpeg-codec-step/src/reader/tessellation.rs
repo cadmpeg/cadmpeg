@@ -23,6 +23,63 @@ use super::topology::TopologyData;
 use super::StageOutcome;
 use super::{RecordExt, ValueExt};
 
+pub(super) struct AnnotationMeshes {
+    annotation_items: BTreeMap<u64, BTreeSet<u64>>,
+    undeclared: BTreeSet<u64>,
+}
+
+impl AnnotationMeshes {
+    pub(super) fn link(
+        &mut self,
+        ir: &mut CadIr,
+        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    ) {
+        let presentations = ir
+            .model
+            .pmi
+            .iter()
+            .filter(|annotation| {
+                matches!(
+                    annotation.definition,
+                    cadmpeg_ir::pmi::PmiDefinition::Presentation { .. }
+                )
+            })
+            .map(|annotation| annotation.id.clone())
+            .collect::<BTreeSet<_>>();
+        let meshes = ir
+            .model
+            .tessellations
+            .iter()
+            .enumerate()
+            .map(|(index, mesh)| (mesh.id.to_string(), index))
+            .collect::<BTreeMap<_, _>>();
+        for (&item, occurrences) in &self.annotation_items {
+            if occurrences.len() != 1 {
+                continue;
+            }
+            let Some(&occurrence) = occurrences.first() else {
+                continue;
+            };
+            let pmi = cadmpeg_ir::ids::PmiId::from(ids::presentation(kind!("pmi"), occurrence));
+            if !presentations.contains(&pmi) {
+                continue;
+            }
+            let mesh_id = ids::tessellation(kind!("mesh"), item);
+            let Some(&index) = meshes.get(mesh_id.as_str()) else {
+                continue;
+            };
+            let mesh = &mut ir.model.tessellations[index];
+            if matches!(mesh.of, Meshed::Unresolved) {
+                mesh.of = Meshed::Pmi { pmi };
+                self.undeclared.remove(&item);
+            }
+        }
+        for id in &self.undeclared {
+            losses.push(StepLossCode::TessellationItemUndeclared.note(format!("tessellation item #{id} is not declared by an exact body container; mesh retained as detached")));
+        }
+    }
+}
+
 pub(super) fn decode(
     exchange: &Exchange,
     geometry: &GeometryData,
@@ -30,7 +87,7 @@ pub(super) fn decode(
     definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
-) -> Result<StageOutcome<()>, CodecError> {
+) -> Result<StageOutcome<AnnotationMeshes>, CodecError> {
     let mut admitted_meshes = u64_from_index(ir.model.tessellations.len());
     let item_owners = definition_items(exchange, definitions_by_shape);
     let mut coordinates = BTreeMap::new();
@@ -139,6 +196,7 @@ pub(super) fn decode(
     drop(product_representation_items);
     drop(product_representations);
     drop(representation_cache);
+    let mut annotation_items = BTreeMap::<u64, BTreeSet<u64>>::new();
     for (&id, record) in exchange.records() {
         if !has_entity(record, "TESSELLATED_ANNOTATION_OCCURRENCE") {
             continue;
@@ -166,7 +224,11 @@ pub(super) fn decode(
             ctx,
         };
         associator.visit(item, None)?;
+        for &item in associator.walk.followed.keys() {
+            annotation_items.entry(item).or_default().insert(id);
+        }
     }
+    let mut undeclared = BTreeSet::new();
     for id in unresolved_placements {
         losses.push(StepLossCode::TessellationPlacementUnresolved.note(format!(
             "repositioned tessellated item #{id} has no valid AXIS2_PLACEMENT_3D; unresolved placement is not applied"
@@ -504,9 +566,7 @@ pub(super) fn decode(
             (None, None) => Meshed::Unresolved,
         };
         if !declared_items.contains(&id) && matches!(of, Meshed::Body { .. } | Meshed::Unresolved) {
-            losses.push(StepLossCode::TessellationItemUndeclared.note(format!(
-                "tessellation item #{id} is not declared by an exact body container; mesh retained as detached"
-            )));
+            undeclared.insert(id);
         }
         let source_object = if !declared_items.contains(&id)
             || item_bodies.get(&id).is_some_and(BTreeSet::is_empty)
@@ -534,7 +594,10 @@ pub(super) fn decode(
         }
     }
     Ok(StageOutcome {
-        value: (),
+        value: AnnotationMeshes {
+            annotation_items,
+            undeclared,
+        },
         claims: typed,
         losses,
         notes: Vec::new(),
@@ -657,7 +720,9 @@ impl TessellationItemAssociator<'_, '_, '_> {
             if self.mode != AssociationMode::DetachedAnnotation {
                 self.body_context_items.insert(id);
             }
-            self.declared_items.insert(id);
+            if self.mode != AssociationMode::DetachedAnnotation {
+                self.declared_items.insert(id);
+            }
             associate_bodies(self.item_bodies, id, self.bodies);
             if let Some(placement) = placement {
                 self.placements.entry(id).or_default().push(placement);

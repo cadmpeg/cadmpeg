@@ -381,7 +381,7 @@ fn export_losses_are_emitted() {
     let (_, report) = encode(&ir);
     assert!(emitted(
         &report.losses,
-        UsdLossCode::ExportTopologyTessellated
+        UsdLossCode::ExportDisplayMeshNotWritten
     ));
 
     let meshed = decode(&mesh(TRIANGLE));
@@ -400,11 +400,9 @@ fn export_losses_are_emitted() {
     ));
 }
 
-/// A body keeps its exact B-rep, and its tessellation has a triangle group
-/// that names a face of the body. No `GeomSubset` property states that
-/// face, so the export reports it.
+/// A stored body display mesh and its triangle groups are omitted.
 #[test]
-fn a_triangle_group_face_is_reported_as_not_written() {
+fn a_body_display_mesh_with_triangle_groups_is_omitted() {
     let meshed = decode(&mesh(TRIANGLE));
     let (mesh_ir, _, _) = meshed.into_parts();
     let patch = decode(&format!(
@@ -424,25 +422,11 @@ fn a_triangle_group_face_is_reported_as_not_written() {
         .unwrap();
     ir.model.tessellations.push(tessellation);
     let (text, report) = encode(&ir);
-    assert!(text.contains("def GeomSubset \"S\""), "{text}");
-    assert!(
-        !emitted(&report.losses, UsdLossCode::ExportTopologyTessellated),
-        "{:#?}",
-        report.losses
-    );
-    let notes: Vec<_> = report
-        .losses
-        .iter()
-        .filter(|loss| loss.code == UsdLossCode::ExportGroupFaceNotWritten.kind())
-        .collect();
-    assert_eq!(notes.len(), 1, "{:#?}", report.losses);
-    assert!(
-        notes[0]
-            .message
-            .contains("1 triangle group faces were not written"),
-        "{}",
-        notes[0].message
-    );
+    assert!(!text.contains("def GeomSubset \"S\""));
+    assert!(emitted(
+        &report.losses,
+        UsdLossCode::ExportDisplayMeshNotWritten
+    ));
 }
 
 #[test]
@@ -839,4 +823,83 @@ fn a_brep_array_that_does_not_decode_gives_up_each_brep_it_counts() {
             .any(|message| message.contains("brep1 given up")),
         "{given_up:#?}"
     );
+}
+
+#[test]
+fn display_mesh_is_omitted_and_unresolved_mesh_is_written() {
+    use cadmpeg_ir::tessellation::Meshed;
+
+    let source = decode(&mesh(TRIANGLE));
+    let mut ir = source.ir().clone();
+    let definition = match &ir.model.tessellations[0].of {
+        Meshed::Definition { definition, .. } => definition.clone(),
+        other => panic!("expected mesh body, got {other:?}"),
+    };
+    let id = ir.model.tessellations[0].id.to_string();
+    ir.model.tessellations[0].of = Meshed::Display { definition };
+    let (text, report) = encode(&ir);
+    assert!(decode(&text).ir().model.tessellations.is_empty());
+    assert!(report.losses.iter().any(|loss| loss.code
+        == UsdLossCode::ExportDisplayMeshNotWritten.kind()
+        && loss.message.contains(&id)));
+
+    ir.model.tessellations[0].of = Meshed::Unresolved;
+    let (text, report) = encode(&ir);
+    let decoded = decode(&text);
+    assert_eq!(decoded.ir().model.tessellations.len(), 1);
+    for (actual, expected) in decoded.ir().model.tessellations[0]
+        .vertices()
+        .iter()
+        .zip(ir.model.tessellations[0].vertices())
+    {
+        assert!((actual.x - expected.x).abs() < 1e-5);
+        assert!((actual.y - expected.y).abs() < 1e-5);
+        assert!((actual.z - expected.z).abs() < 1e-5);
+    }
+    assert!(report.losses.iter().any(|loss| loss.code
+        == UsdLossCode::ExportMeshRoleUnresolved.kind()
+        && loss.message.contains(&id)));
+}
+
+#[test]
+fn body_display_mesh_does_not_replace_the_body_geometry() {
+    use cadmpeg_ir::tessellation::Meshed;
+    let source = decode(&format!("#usda 1.0\ndef NurbsPatch \"Sheet\" {{\n{PATCH}\n}}\ndef Mesh \"Marker\" {{\n{TRIANGLE}\n}}\n"));
+    let mut ir = source.ir().clone();
+    let body = ir.geometry.bodies[0].id.clone();
+    let mesh_id = ir.model.tessellations[0].id.to_string();
+    ir.model.tessellations[0].of = Meshed::Body {
+        body,
+        faces: Vec::new(),
+    };
+    let (text, report) = encode(&ir);
+    let written = decode(&text);
+    assert!(!written.ir().geometry.faces.is_empty());
+    assert!(written.ir().model.tessellations.is_empty());
+    assert!(report.losses.iter().any(|loss| loss.code
+        == UsdLossCode::ExportDisplayMeshNotWritten.kind()
+        && loss.message.contains(&mesh_id)));
+}
+
+#[test]
+fn pmi_mesh_is_not_written_as_geometry() {
+    let source = decode(&mesh(TRIANGLE));
+    let mut ir = source.ir().clone();
+    let pmi = cadmpeg_ir::ids::PmiId::mint("synthetic:test:pmi#note").unwrap();
+    ir.model.pmi.push(cadmpeg_ir::PmiAnnotation::new(
+        pmi.clone(),
+        Vec::new(),
+        cadmpeg_ir::PmiDefinition::Presentation {
+            text: None,
+            placement: None,
+            semantics: Vec::new(),
+        },
+    ));
+    ir.model.tessellations[0].of = cadmpeg_ir::tessellation::Meshed::Pmi { pmi };
+    let (text, report) = encode(&ir);
+    assert!(decode(&text).ir().model.tessellations.is_empty());
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.code == UsdLossCode::ExportDisplayMeshNotWritten.kind()));
 }

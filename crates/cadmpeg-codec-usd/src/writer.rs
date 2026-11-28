@@ -361,7 +361,6 @@ impl Default for Placement<'_> {
 enum Geometry<'ir> {
     /// The exact B-rep of a body.
     Brep(Box<brep_array::BrepPrim>),
-    Mesh(&'ir Tessellation),
     /// The mesh of faces of a body with no tessellation, and the triangles
     /// of each face.
     Meshed(Box<Tessellation>, Vec<brep::FaceTriangles>),
@@ -442,8 +441,6 @@ struct Writer<'ir> {
     index: cadmpeg_ir::index::ModelIndex<'ir>,
     /// The arena position of each region, shell, face, and edge.
     positions: BTreeMap<&'ir str, usize>,
-    /// The tessellations of each body, in arena order.
-    body_tessellations: BTreeMap<&'ir BodyId, Vec<&'ir Tessellation>>,
     /// The mesh bodies of each definition that states product structure, in
     /// arena order.
     definition_meshes: BTreeMap<&'ir ProductDefinitionId, Vec<&'ir Tessellation>>,
@@ -593,15 +590,6 @@ impl<'ir> Writer<'ir> {
             physics: physics::Plan::new(ir, millimetres_per_unit),
             index: cadmpeg_ir::index::ModelIndex::new_model_only(ir),
             positions: positions(ir),
-            body_tessellations: {
-                let mut out: BTreeMap<&'ir BodyId, Vec<&'ir Tessellation>> = BTreeMap::new();
-                for tessellation in &ir.model.tessellations {
-                    if let Some(body) = tessellation.of.body() {
-                        out.entry(body).or_default().push(tessellation);
-                    }
-                }
-                out
-            },
             definition_meshes,
             tessellator: cadmpeg_tessellate::Tessellator::new(
                 ir,
@@ -1050,7 +1038,8 @@ impl<'ir> Writer<'ir> {
             Meshed::Definition { definition, .. } => {
                 !self.definition_meshes.contains_key(definition)
             }
-            Meshed::Display { .. } | Meshed::Pmi { .. } | Meshed::Unresolved => true,
+            Meshed::Display { .. } | Meshed::Pmi { .. } => false,
+            Meshed::Unresolved => true,
         }
     }
 
@@ -1201,19 +1190,8 @@ impl<'ir> Writer<'ir> {
         text::identifier(body.and_then(|body| body.name.as_deref()).unwrap_or("Body"))
     }
 
-    /// The tessellations of a body.
-    fn tessellations(&self, body: &BodyId) -> Vec<&'ir Tessellation> {
-        self.body_tessellations
-            .get(body)
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    /// The geometry prims of a body. Records no prim carries are counted
-    /// here, once per written body.
     fn geometry(&mut self, body: &'ir Body) -> Vec<Geometry<'ir>> {
         let mut prims = Vec::new();
-        let tessellations = self.tessellations(&body.id);
         let faces = self.body_faces(body);
         let mut meshed_faces = brep::FaceMeshes::new();
         if !faces.is_empty() && self.exact_brep {
@@ -1224,12 +1202,7 @@ impl<'ir> Writer<'ir> {
             }
         }
         let exact = !prims.is_empty();
-        if !tessellations.is_empty() {
-            if !faces.is_empty() && !exact {
-                self.unwritten.tessellated_bodies += 1;
-            }
-            prims.extend(tessellations.into_iter().map(Geometry::Mesh));
-        } else if !faces.is_empty() {
+        if !faces.is_empty() {
             let mut meshed = Vec::new();
             for (face, surface) in faces {
                 match surface.and_then(nurbs_surface) {
@@ -1398,7 +1371,7 @@ impl<'ir> Writer<'ir> {
                     self.geometry_prim(prim, &name, body, &inner, &collider);
                     continue;
                 }
-                Geometry::Mesh(_) | Geometry::Meshed(..) => "Mesh",
+                Geometry::Meshed(..) => "Mesh",
                 Geometry::Patch(..) => "Patch",
                 Geometry::Wires(_) => "Curves",
             };
@@ -1427,12 +1400,6 @@ impl<'ir> Writer<'ir> {
     ) {
         match prim {
             Geometry::Brep(brep) => self.brep_array_prim(&brep, name, body, placement),
-            Geometry::Mesh(tessellation) => {
-                let mut placement = placement.clone();
-                placement.metadata.extend(collider.0.iter().cloned());
-                placement.properties.extend(collider.1.iter().cloned());
-                self.mesh(tessellation, name, Some(body), &placement, &[]);
-            }
             Geometry::Meshed(tessellation, faces) => {
                 let mut placement = placement.clone();
                 placement.metadata.extend(collider.0.iter().cloned());
@@ -2086,6 +2053,20 @@ impl<'ir> Writer<'ir> {
                 self.unwritten.body_physics.len(),
                 self.unwritten.body_physics.join(", ")
             )));
+        }
+        for mesh in &self.ir.model.tessellations {
+            match mesh.of {
+                Meshed::Body { .. } | Meshed::Display { .. } | Meshed::Pmi { .. } => {
+                    losses.push(
+                        UsdLossCode::ExportDisplayMeshNotWritten
+                            .note(format!("display mesh '{}' was not written", mesh.id)),
+                    );
+                }
+                Meshed::Unresolved => losses.push(UsdLossCode::ExportMeshRoleUnresolved.note(
+                    format!("mesh '{}' was written with an unresolved role", mesh.id),
+                )),
+                Meshed::Definition { .. } => {}
+            }
         }
         let unwritten = &self.unwritten;
         let model = &self.ir.model;
