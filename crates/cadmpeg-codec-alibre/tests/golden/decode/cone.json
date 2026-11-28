@@ -442,8 +442,6 @@
           }
         }
       ],
-      "programs": [],
-      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -2032,23 +2030,9 @@
         "wire_topologies": []
       }
     },
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {
@@ -2498,7 +2482,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "e616beb0bedb25c490af43dc3b388dc06d15bfb7763e6925a727d028e46ea5a7",
+    "content_digest": "46779c0d67f6ca4dc6d36b0617bafb51105898556d00e64035a1d5fb54c15406",
     "decode_digest": "280a3641d93431b621ae25c16ef4e3354dcdcc805991e68874cd75f46497eadd",
     "file_digests": {},
     "retained_records": {},

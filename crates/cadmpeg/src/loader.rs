@@ -209,7 +209,7 @@ mod tests {
         assert_eq!(
             super::scope_note(ContentScope::geometry()).as_deref(),
             Some(
-                "the document's scope excludes design, process; the arenas of an excluded class \
+                "the document's scope excludes design; the arenas of an excluded class \
                  state nothing about the source"
             )
         );

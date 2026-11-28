@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Two decodes of one part compared whole: every record of every arena of the
-//! geometry, model, design and process homes, the units, the tolerances and
+//! geometry, model and design homes, the units, the tolerances and
 //! the source attributes.
 //!
 //! A write re-lays the file, and the decoder's ids embed block and lane
@@ -27,7 +27,7 @@ use cadmpeg_ir::document::CadIr;
 use serde_json::Value;
 
 /// The homes whose arenas are compared.
-const HOMES: [&str; 4] = ["geometry", "model", "design", "process"];
+const HOMES: [&str; 3] = ["geometry", "model", "design"];
 
 /// The arena of the document-level records: units, tolerances and source
 /// attributes.

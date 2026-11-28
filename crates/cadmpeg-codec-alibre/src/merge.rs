@@ -197,7 +197,7 @@ pub(crate) fn merge_component(
         body,
         source_fidelity,
     } = child;
-    let design_left_out = child_ir.design.entity_count() > 0 || child_ir.process.entity_count() > 0;
+    let design_left_out = child_ir.design.entity_count() > 0;
     let tolerances_left_out =
         (child_ir.tolerances != parent.tolerances).then_some(child_ir.tolerances);
     let source = child_ir.source.clone();
