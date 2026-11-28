@@ -43,6 +43,7 @@ mod intersection;
 mod mesh;
 mod offset;
 pub(crate) mod read_ledger;
+pub(crate) mod replay_solves;
 mod sp_curve;
 pub(crate) mod spline;
 mod subset;
