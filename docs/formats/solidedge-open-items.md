@@ -96,7 +96,7 @@
 
 **Need.** A flange with each offset type, the dimension side, the corner relief option, and a flange of each kind created by the Flange command.
 
-### DR-1043. Member record fields and activation in larger families
+### DR-1102. Member record fields and activation in larger families
 
 **Question.** What do the 12 bytes after the first list, the class identifiers of the two blocks, the bytes after the second list before the state word, and the last 3 bytes of a second-list entry state (§9.5)? Which member is active in a family of three or more members, and what do the bits of the state word other than bit 1 state?
 
