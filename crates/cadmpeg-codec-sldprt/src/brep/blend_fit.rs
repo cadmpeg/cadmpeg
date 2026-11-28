@@ -259,7 +259,7 @@ impl<'a, 'ctx> Side<'a, 'ctx> {
         match self {
             Self::Surface(surface) => {
                 key.add([0].into_iter())?;
-                key.surface(surface.solved()?)
+                key.surface_geometry(surface)
             }
             Self::Blend(blend) => {
                 key.add([1].into_iter())?;
@@ -268,7 +268,7 @@ impl<'a, 'ctx> Side<'a, 'ctx> {
             Self::Wedge(wedge) => {
                 key.add([2].into_iter())?;
                 for member in wedge.members {
-                    key.surface(member.solved()?)?;
+                    key.surface_geometry(member)?;
                 }
                 key.numbers(&wedge.outside)
             }

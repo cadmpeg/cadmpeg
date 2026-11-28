@@ -10,7 +10,9 @@ use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, WeightedPole3,
 };
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::{
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::OrthonormalFrame3;
 
@@ -257,7 +259,10 @@ impl InputKey {
     }
 
     pub(super) fn curve(&mut self, curve: &CurveGeometry) -> Option<()> {
-        match curve.solved()? {
+        let CurveGeometry::Solved(curve) = curve else {
+            return None;
+        };
+        match curve {
             SolvedCurveGeometry::Nurbs(curve) => {
                 self.add([0].into_iter())?;
                 self.nurbs_curve(curve)
@@ -279,6 +284,13 @@ impl InputKey {
             }
             _ => None,
         }
+    }
+
+    pub(super) fn surface_geometry(&mut self, surface: &SurfaceGeometry) -> Option<()> {
+        let SurfaceGeometry::Solved(surface) = surface else {
+            return None;
+        };
+        self.surface(surface)
     }
 
     pub(super) fn surface(&mut self, surface: &SolvedSurfaceGeometry) -> Option<()> {
@@ -392,7 +404,7 @@ impl InputKey {
             match support {
                 Support::Analytic(surface) => {
                     self.add([0].into_iter())?;
-                    self.surface(surface.solved()?)?;
+                    self.surface_geometry(surface)?;
                 }
                 Support::Pipe(blend) => {
                     self.add([1].into_iter())?;

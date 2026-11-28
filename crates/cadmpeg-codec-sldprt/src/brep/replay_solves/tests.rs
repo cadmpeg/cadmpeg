@@ -57,6 +57,25 @@ fn a_signed_zero_in_a_spine_knot_changes_the_fit_key() {
 }
 
 #[test]
+fn procedural_carriers_do_not_share_solved_carrier_keys() {
+    let CurveGeometry::Solved(curve) = line() else {
+        unreachable!()
+    };
+    let procedural = CurveGeometry::Procedural {
+        construction: cadmpeg_ir::ids::ProceduralCurveId::mint("test:model:curve#construction")
+            .unwrap(),
+        cache: Some(curve),
+    };
+    assert!(InputKey::default().curve(&procedural).is_none());
+    let procedural = SurfaceGeometry::Procedural {
+        construction: cadmpeg_ir::ids::ProceduralSurfaceId::mint("test:model:surface#construction")
+            .unwrap(),
+        cache: Some(plane()),
+    };
+    assert!(InputKey::default().surface_geometry(&procedural).is_none());
+}
+
+#[test]
 fn chart_key_records_shared_support_state_independently_of_allocation() {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Full);
