@@ -41,6 +41,31 @@ fn each_root_occurrence_is_a_root_prim() {
 }
 
 #[test]
+fn suppressed_occurrence_is_an_inactive_prim() {
+    let source = decode(&format!(
+        "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Mesh \"B\"\n{{\n        {MESH}\n}}\n"
+    ));
+    let mut ir = source.ir().clone();
+    ir.model.occurrences[0].suppressed = Some(true);
+    ir.model.occurrences[1].suppressed = Some(false);
+    let (text, report) = encode(&ir);
+    assert!(
+        text.contains("def Mesh \"A\" (\n    active = false\n)"),
+        "{text}"
+    );
+    assert_eq!(text.matches("active = false").count(), 1, "{text}");
+    assert!(text.contains("def Mesh \"B\""), "{text}");
+    assert!(
+        report
+            .losses
+            .iter()
+            .all(|loss| !loss.message.contains("suppressed")),
+        "{:?}",
+        report.losses
+    );
+}
+
+#[test]
 fn every_arc_of_a_prim_is_one_reference_list() {
     let source = decode("#usda 1.0\ndef Xform \"A\" (\n    references = @a.usd@\n    payload = @b.usd@</B>\n)\n{\n}\n");
     let (text, _) = encode(source.ir());

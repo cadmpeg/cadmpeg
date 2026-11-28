@@ -852,6 +852,9 @@ impl<'ir> Writer<'ir> {
             metadata: schemas,
             properties,
         };
+        if occurrence.suppressed == Some(true) {
+            placement.metadata.push("active = false".to_owned());
+        }
         if occurrence
             .name
             .as_deref()
@@ -1117,7 +1120,8 @@ impl<'ir> Writer<'ir> {
         let path = document.path.as_ref()?;
         let placed = child.transform.is_some_and(|transform| {
             transform.affine_rows() != Transform::identity().affine_rows()
-        }) || child.visible.is_some();
+        }) || child.visible.is_some()
+            || child.suppressed == Some(true);
         if placed || !self.children(child).is_empty() {
             return None;
         }
