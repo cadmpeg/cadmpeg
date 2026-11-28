@@ -8,7 +8,10 @@ pub(super) fn validate_xref_placement_sources(
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     for reference in &ctx.native.xref_references {
-        if !crate::xref::placement_source_matches(reference)? {
+        if !crate::xref::placement_source_matches_in_design(
+            reference,
+            &ctx.native.design_parameter_scopes,
+        )? {
             push_constant_finding(
                 findings,
                 Check::NativeLinks,

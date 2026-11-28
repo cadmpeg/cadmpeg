@@ -1592,20 +1592,58 @@ struct RepeatedTargetPlacementDetails {
     transform: Option<(usize, [[f64; 4]; 4])>,
 }
 
+#[cfg(test)]
 pub(crate) fn placement_source_matches(reference: &XrefReference) -> Result<bool, CodecError> {
+    placement_source_matches_with(reference, &[])
+}
+
+/// [`placement_source_matches`] in a design whose Component Insert scopes are
+/// `scopes`: a legacy external carrier that a Component Insert construction of
+/// its stream and role supersedes holds that construction's transform, which
+/// the decoder reports as a placement override, rather than its own frame's.
+pub(crate) fn placement_source_matches_in_design(
+    reference: &XrefReference,
+    scopes: &[crate::records::feature::scope::DesignParameterScope],
+) -> Result<bool, CodecError> {
+    let Some(source) = &reference.placement_source else {
+        return Ok(true);
+    };
+    let direct = select_component_insert_transforms(
+        scopes.iter().filter_map(|scope| {
+            let stream = crate::ids::native_stream(&scope.id)?;
+            let construction = scope.component_insert_construction()?;
+            Some((stream, construction))
+        }),
+        &source.stream,
+        reference.neutron_role.as_str(),
+    );
+    placement_source_matches_with(reference, &direct)
+}
+
+fn placement_source_matches_with(
+    reference: &XrefReference,
+    direct: &[(u64, [[f64; 4]; 4])],
+) -> Result<bool, CodecError> {
     let Some(source) = &reference.placement_source else {
         return Ok(true);
     };
     if let Some(details) = legacy_external_placement_details(&source.frame_bytes) {
+        let transform = reference.transform.map_or_else(
+            || cadmpeg_ir::transform::Transform::identity().rows(),
+            crate::records::xref::XrefPlacementTransform::rows,
+        );
+        let overriding = direct
+            .iter()
+            .find(|(carrier, _)| *carrier == source.carrier_record_index)
+            .map(|(_, rows)| *rows);
         return Ok(
             source.occurrence_guid.as_ref() == Some(&details.occurrence_guid)
                 && details.role.eq_str(reference.neutron_role.as_str())
-                && reference.transform.map_or_else(
-                    || cadmpeg_ir::transform::Transform::identity().rows(),
-                    crate::records::xref::XrefPlacementTransform::rows,
-                ) == details
-                    .transform
-                    .unwrap_or_else(|| cadmpeg_ir::transform::Transform::identity().rows())
+                && overriding.unwrap_or_else(|| {
+                    details
+                        .transform
+                        .unwrap_or_else(|| cadmpeg_ir::transform::Transform::identity().rows())
+                }) == transform
                 && source.carrier_record_index == details.carrier_record_index
                 && source.owner.as_ref().is_some_and(|owner| {
                     owner.target == details.owner && owner.type_guid.is_none()

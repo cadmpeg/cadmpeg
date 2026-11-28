@@ -49,3 +49,54 @@ fn source_placement_carriers_with_gating_attributes_place_each_screw() {
         }
     }
 }
+
+/// The plate's carrier is superseded by its Component Insert: the occurrence
+/// holds the construction's transform, the decoder charges the override, and
+/// native validation accepts the carrier with that transform.
+#[test]
+fn the_plate_carrier_holds_its_component_insert_transform() {
+    use cadmpeg_ir::codec::CodecBackend;
+    let result = decode(
+        include_bytes!("../../../../corpus/f3d/occurrence_carriers_gating_attributes.f3z").to_vec(),
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::XrefPlacementSuperseded.kind()));
+    let ir = result.ir();
+    let native = f3d_native(ir);
+    let plate = native
+        .xref_references
+        .iter()
+        .find(|reference| reference.id == "f3d:xref:reference#1-occurrence-0")
+        .expect("the plate's occurrence carrier");
+    let source = plate.placement_source.as_ref().expect("a placement source");
+    let construction = native
+        .design_parameter_scopes
+        .iter()
+        .filter_map(|scope| scope.component_insert_construction())
+        .find(|construction| {
+            u64::from(construction.carrier_record_index) == source.carrier_record_index
+                && construction.neutron_role == plate.neutron_role.as_str()
+        })
+        .expect("the Component Insert construction superseding the carrier");
+    assert_eq!(
+        plate
+            .transform
+            .map(crate::records::xref::XrefPlacementTransform::rows),
+        Some(construction.transform().rows())
+    );
+    let findings = <crate::F3dCodec as CodecBackend>::validate_native(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        ir,
+        None,
+    )
+    .unwrap();
+    assert!(
+        findings
+            .iter()
+            .all(|finding| finding.entity.as_deref() != Some(plate.id.as_str())),
+        "{findings:#?}"
+    );
+}
