@@ -3,8 +3,7 @@
   "fragment": false,
   "scope": {
     "model": true,
-    "design": true,
-    "process": true
+    "design": true
   },
   "units": {
     "length": "millimeter",
@@ -23,10 +22,10 @@
     "faces": [],
     "loops": [],
     "coedges": [],
-    "edges": [],
+  ÿÿÿÿdges": [],
     "vertices": [],
     "points": [],
- ÿÿÿÿsurfaces": [],
+    "surfaces": [],
     "curves": [],
     "subds": [],
     "pcurves": [],
@@ -70,25 +69,10 @@
     "parameters": [],
     "spreadsheets": [],
     "sheet_metal_rules": [],
-    "programs": [],
     "configurations": [],
     "arrangements": [],
-    "publications": [],
     "evaluations": [],
     "names": []
-  },
-  "process": {
-    "setups": [],
-    "operations": [],
-    "features": [],
-    "groups": [],
-    "tools": [],
-    "presets": [],
-    "machines": [],
-    "programs": [],
-    "parameters": [],
-    "toolpaths": [],
-    "states": []
   },
   "native": {}
 }
