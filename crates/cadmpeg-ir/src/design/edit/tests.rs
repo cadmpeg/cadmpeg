@@ -1967,6 +1967,108 @@ fn switching_configurations_exchanges_instance_body_entries() {
 }
 
 #[test]
+fn switching_configurations_retargets_model_objects_and_tessellations() {
+    use crate::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+    use crate::design::refs::StateRef;
+    use crate::references::InstanceTarget;
+    use crate::tessellation::{Meshed, Tessellation, TessellationMesh};
+
+    let mut document = configured();
+    document
+        .design
+        .evaluations
+        .retain(|evaluation| evaluation.id != id("evaluation", 6));
+    let incoming = StateRef {
+        configuration: Some(configuration(2)),
+        of: Evaluated::State(after(3)),
+    };
+    let outgoing = StateRef {
+        configuration: Some(configuration(1)),
+        of: Evaluated::State(after(3)),
+    };
+    let appearance: Appearance =
+        json::from_value(json!({"id": "test:edit:appearance#1", "properties": {}, "textures": []}))
+            .unwrap();
+    document.model.appearances.push(appearance);
+    for (key, state) in [(1, None), (2, Some(incoming.clone()))] {
+        document.model.appearance_bindings.push(AppearanceBinding {
+            id: id("appearance-binding", key),
+            target: InstanceTarget {
+                entity: AppearanceTarget::Body(id("body", key)),
+                path: None,
+                state,
+            },
+            appearance: id("appearance", 1),
+            precedence: None,
+            source_entity_id: None,
+            object_type: None,
+            visible: None,
+            channels: BTreeMap::new(),
+            native_ref: None,
+        });
+    }
+    for (key, state) in [(1, None), (2, Some(incoming.clone()))] {
+        let mut mesh = Tessellation::new(
+            id("tessellation", key),
+            TessellationMesh::List {
+                vertices: Vec::new(),
+                triangles: Vec::new(),
+            },
+            Vec::new(),
+        )
+        .unwrap()
+        .with_of(Meshed::Body {
+            body: id("body", key),
+            faces: Vec::new(),
+        });
+        mesh.state = state;
+        document.model.tessellations.push(mesh);
+    }
+    document.model.tessellations.push(
+        Tessellation::new(
+            id("tessellation", 3),
+            TessellationMesh::List {
+                vertices: Vec::new(),
+                triangles: Vec::new(),
+            },
+            Vec::new(),
+        )
+        .unwrap()
+        .with_of(Meshed::definition(definition())),
+    );
+
+    document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap()
+        .set_active_configuration(&definition(), &configuration(2))
+        .unwrap();
+    assert_eq!(
+        document.model.appearance_bindings[0].target.state,
+        Some(outgoing.clone())
+    );
+    assert_eq!(document.model.appearance_bindings[1].target.state, None);
+    assert_eq!(
+        document.model.tessellations[0].state,
+        Some(outgoing.clone())
+    );
+    assert_eq!(document.model.tessellations[1].state, None);
+    assert_eq!(document.model.tessellations[2].state, Some(outgoing));
+    document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap()
+        .set_active_configuration(&definition(), &configuration(1))
+        .unwrap();
+    assert_eq!(document.model.appearance_bindings[0].target.state, None);
+    assert_eq!(
+        document.model.appearance_bindings[1].target.state,
+        Some(incoming.clone())
+    );
+    assert_eq!(document.model.tessellations[0].state, None);
+    assert_eq!(document.model.tessellations[1].state, Some(incoming));
+    assert_eq!(document.model.tessellations[2].state, None);
+}
+
+#[test]
 fn switching_exchanges_every_current_state_of_the_scope() {
     let mut document = configured();
     document

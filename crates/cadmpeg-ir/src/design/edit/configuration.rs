@@ -22,7 +22,7 @@ use crate::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use crate::design::ids::EvaluationId;
-use crate::design::refs::{Evaluated, Member, Position};
+use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::document::Process;
 use crate::features::ConfigurationId;
 use crate::ids::{BodyId, ProductDefinitionId};
@@ -41,6 +41,12 @@ struct Exchange {
     /// Whether the state is at an unstated rollback, where its outgoing state
     /// has no spelling as an evaluation.
     unspelled: bool,
+}
+
+struct StateMove {
+    outgoing: StateRef,
+    incoming: StateRef,
+    ids: BTreeSet<String>,
 }
 
 /// The key part of an id: the text after its `#`.
@@ -221,6 +227,8 @@ impl CadIr {
             .filter(|body| !leaving.contains(body))
             .collect();
         let kept = reached(&self.geometry, &staying)?;
+        let moves = self.prepare_model_moves(scope, &outgoing, &exchanges);
+        self.retarget_outgoing_model(&moves)?;
         let scope_at = self
             .design
             .scopes
@@ -243,10 +251,137 @@ impl CadIr {
         }
         self.exchange_scope_constructions(scope, &outgoing, configuration)?;
         self.design.scopes[scope_at].active_configuration = Some(configuration.clone());
+        self.retarget_incoming_model(&moves);
         self.refresh_process_for_configuration(scope)?;
         self.geometry.finalize();
         self.design.finalize();
         Ok(switch)
+    }
+
+    fn prepare_model_moves(
+        &self,
+        scope: &ProductDefinitionId,
+        outgoing: &ConfigurationId,
+        exchanges: &[Exchange],
+    ) -> Vec<StateMove> {
+        let spanned = self.spanned_definitions(scope);
+        let mut moves = Vec::new();
+        for exchange in exchanges.iter().filter(|exchange| !exchange.unspelled) {
+            let Some((incoming_id, _)) = &exchange.incoming else {
+                continue;
+            };
+            let Some(incoming) = self
+                .design
+                .evaluations
+                .iter()
+                .find(|evaluation| &evaluation.id == incoming_id)
+            else {
+                continue;
+            };
+            let Some(current) = self
+                .design
+                .design_scope(scope)
+                .and_then(|scope| scope.current.get(exchange.index))
+            else {
+                continue;
+            };
+            let mut ids = super::states::ids(&exchange.outgoing.records);
+            for mesh in &self.model.tessellations {
+                if mesh.state.is_some() {
+                    continue;
+                }
+                let belongs = match &mesh.of {
+                    crate::tessellation::Meshed::Body { body, .. } => ids.contains(body.as_str()),
+                    crate::tessellation::Meshed::Definition { definition, .. } => {
+                        spanned.contains(definition.as_str())
+                    }
+                    _ => false,
+                };
+                if belongs {
+                    ids.insert(mesh.id.as_str().to_owned());
+                }
+            }
+            moves.push(StateMove {
+                outgoing: StateRef {
+                    configuration: Some(outgoing.clone()),
+                    of: Evaluated::State(current.at.clone()),
+                },
+                incoming: StateRef {
+                    configuration: incoming.configuration.clone(),
+                    of: incoming.of.clone(),
+                },
+                ids,
+            });
+        }
+        moves
+    }
+
+    fn retarget_outgoing_model(&mut self, moves: &[StateMove]) -> Result<(), EditError> {
+        let states = crate::design::normalize::states::States::new(&self.design);
+        let reach = crate::design::normalize::states::Reach::new(&states, self);
+        let mut reached = Vec::new();
+        crate::design::normalize::states::each_target(&self.model, |_, path, state| {
+            reached.push(
+                moves
+                    .iter()
+                    .map(|movement| state.is_none() && reach.reached(path, &movement.outgoing))
+                    .collect::<Vec<_>>(),
+            );
+        });
+        let mut reached = reached.into_iter();
+        crate::design::normalize::states::each_target_entity_mut(
+            &mut self.model,
+            |_, entity, _, state| {
+                let flags = reached.next().unwrap_or_default();
+                let ids = super::wire::entity_ids(entity);
+                if let Some(movement) = moves.iter().zip(flags).find_map(|(movement, reached)| {
+                    (reached && !ids.is_empty() && ids.iter().all(|id| movement.ids.contains(id)))
+                        .then_some(movement)
+                }) {
+                    *state = Some(movement.outgoing.clone());
+                }
+            },
+        )
+        .map_err(malformed)?;
+        for mesh in &mut self.model.tessellations {
+            if mesh.state.is_none() {
+                if let Some(movement) = moves
+                    .iter()
+                    .find(|movement| movement.ids.contains(mesh.id.as_str()))
+                {
+                    mesh.state = Some(movement.outgoing.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn retarget_incoming_model(&mut self, moves: &[StateMove]) {
+        let states = crate::design::normalize::states::States::new(&self.design);
+        let reach = crate::design::normalize::states::Reach::new(&states, self);
+        let mut reached = Vec::new();
+        crate::design::normalize::states::each_target(&self.model, |_, path, state| {
+            reached.push(state.as_ref().is_some_and(|state| {
+                moves
+                    .iter()
+                    .any(|movement| &movement.incoming == state && reach.reached(path, state))
+            }));
+        });
+        let mut reached = reached.into_iter();
+        crate::design::normalize::states::each_target_state_mut(&mut self.model, |_, _, state| {
+            if reached.next() == Some(true) {
+                *state = None;
+            }
+        });
+        for mesh in &mut self.model.tessellations {
+            if mesh
+                .state
+                .as_ref()
+                .is_some_and(|state| moves.iter().any(|movement| &movement.incoming == state))
+            {
+                mesh.state = None;
+            }
+        }
     }
 
     /// Writes one current state's outgoing extent into an evaluation of the
