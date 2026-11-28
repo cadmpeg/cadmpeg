@@ -46,6 +46,7 @@ use crate::topology::{Body, BodyKind, Region};
 use crate::CadIr;
 
 mod configurations;
+mod contract;
 mod held_errors;
 mod rollback;
 
