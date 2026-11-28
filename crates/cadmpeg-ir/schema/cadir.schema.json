@@ -50116,14 +50116,14 @@
           "description": "The column widths that differ from the default, each named by its\ncolumn letters.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/SpreadsheetSize"
+            "$ref": "#/$defs/SpreadsheetDimension"
           }
         },
         "row_heights": {
           "description": "The row heights that differ from the default, each named by its row\nnumber.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/SpreadsheetSize"
+            "$ref": "#/$defs/SpreadsheetDimension"
           }
         },
         "merged_ranges": {
@@ -50166,6 +50166,25 @@
         "parameter"
       ]
     },
+    "SpreadsheetDimension": {
+      "description": "The wire form of a row height or column width: the row number or column\nletters, and the size.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "pixels": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "pixels"
+      ]
+    },
     "SpreadsheetId": {
       "description": "Stable spreadsheet identity.",
       "$ref": "#/$defs/Identity"
@@ -50187,25 +50206,6 @@
       "required": [
         "start",
         "end"
-      ]
-    },
-    "SpreadsheetSize": {
-      "description": "The wire form of a row height or column width: the row number or column\nletters, and the size.",
-      "type": "object",
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "pixels": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "name",
-        "pixels"
       ]
     },
     "SpringLayout": {
