@@ -15,6 +15,7 @@ use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{FeatureContent, FeatureId};
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use super::*;
 
@@ -397,7 +398,7 @@ fn mirror_keeps_unresolved_disposition_native() {
     );
     assert_eq!(
         ir.design.features[0].definition.operation,
-        retained(&operation).expect("native")
+        super::super::operation(&operation).expect("family")
     );
 }
 
@@ -485,13 +486,44 @@ fn project_part(ir: &mut CadIr) -> Vec<LossNote> {
     super::super::project_history(&ctx, ir, &BTreeMap::default(), false).expect("history");
     let original = ir.model.clone();
     let mut losses = Vec::new();
-    project(&ctx, ir, &mut losses).expect("operations");
+    project(&ctx, ir, &[], &[], &mut losses).expect("operations");
     assert_eq!(ir.model, original);
     losses
 }
 
 #[test]
-fn unsupported_operands_keep_the_full_native_operation_and_pin_loss() {
+fn extrusion_sides_bind_their_source_parameter_slots() {
+    use cadmpeg_ir::features::parameters::ParameterValue;
+    let record = crate::feature::tests::test_feature(100, 28, &[(4, 70), (27, 71)]);
+    let (first, first_value) =
+        crate::feature::fillet::tests::parameter(70, ParameterValue::Length(length(8.0)));
+    let (second, second_value) =
+        crate::feature::fillet::tests::parameter(71, ParameterValue::Length(length(3.0)));
+    let mut ir = part(extrude());
+    ir.model.features[0].native_ref = Some(record.id());
+    ir.model.parameters = vec![first_value.clone(), second_value.clone()];
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    super::super::project_history(&ctx, &mut ir, &BTreeMap::default(), false).expect("history");
+    let mut losses = Vec::new();
+    project(&ctx, &mut ir, &[record], &[first, second], &mut losses).expect("operations");
+    assert!(losses.is_empty());
+    let FeatureOperation::Extrude(value) = &ir.design.features[0].definition.operation else {
+        panic!("extrude")
+    };
+    let Some(Span::Between { start, end }) = &value.span else {
+        panic!("span")
+    };
+    assert_eq!(
+        **start,
+        Limit::Amount(Dimension::Parameter(second_value.id))
+    );
+    assert_eq!(**end, Limit::Amount(Dimension::Parameter(first_value.id)));
+}
+
+#[test]
+fn unsupported_operands_keep_the_family_and_pin_loss() {
     let cases = [
         legacy(
             "sheet_metal_contour_flange",
@@ -522,19 +554,9 @@ fn unsupported_operands_keep_the_full_native_operation_and_pin_loss() {
             losses[0].code,
             InventorLossCode::FeatureDesignOperationNative.kind()
         );
-        let FeatureOperation::Native { native_options, .. } =
-            &ir.design.features[0].definition.operation
-        else {
-            panic!("native");
-        };
-        let NativeOption::Text(Dimension::Literal(text)) =
-            &native_options["inventor:legacy_operation"]
-        else {
-            panic!("retained");
-        };
         assert_eq!(
-            serde_json::from_str::<LegacyOperation>(text.as_str()).expect("legacy operands"),
-            operation
+            ir.design.features[0].definition.operation,
+            super::super::operation(&operation).expect("family")
         );
     }
 }
@@ -603,7 +625,9 @@ fn attached_plate_and_bend_keep_native_attachment_and_controls() {
         );
         assert!(matches!(
             ir.design.features[0].definition.operation,
-            FeatureOperation::Native { .. }
+            FeatureOperation::Unresolved {
+                family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal
+            }
         ));
     }
 }
@@ -892,7 +916,9 @@ fn next_material_exit_stays_native_when_v11_has_a_first_face_limit() {
     assert_eq!(project_part(&mut ir).len(), 1);
     assert!(matches!(
         ir.design.features[0].definition.operation,
-        FeatureOperation::Native { .. }
+        FeatureOperation::Unresolved {
+            family: cadmpeg_ir::design::feature::OperationFamily::Extrude
+        }
     ));
 }
 
@@ -940,7 +966,9 @@ fn unsupported_symmetric_indices_stay_native() {
     assert_eq!(project_part(&mut ir).len(), 1);
     assert!(matches!(
         ir.design.features[0].definition.operation,
-        FeatureOperation::Native { .. }
+        FeatureOperation::Unresolved {
+            family: cadmpeg_ir::design::feature::OperationFamily::Pattern
+        }
     ));
 }
 
@@ -1044,7 +1072,7 @@ fn trimmed_profile_intervals_keep_native_operation_and_loss() {
     assert_eq!(project_part(&mut ir).len(), 1);
     assert_eq!(
         ir.design.features[0].definition.operation,
-        retained(&operation).expect("native operands")
+        super::super::operation(&operation).expect("family")
     );
 }
 
