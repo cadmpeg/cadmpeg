@@ -289,7 +289,7 @@ fn the_design_root_writes_every_arena_in_order() {
     );
     refuses::<Design>(r#"{"scopes": []}"#);
     let mut extra = to_value(&Design::default());
-    extra["process"] = json!([]);
+    extra["unknown"] = json!([]);
     refuses::<Design>(&extra.to_string());
 }
 

@@ -239,7 +239,7 @@ pub(super) fn sketch_constraint_bindings(index: &DesignRecords<'_>) -> BTreeSet<
     found
 }
 
-/// The design parameters a PMI annotation or a process record binds, which
+/// The design parameters a PMI annotation binds, which
 /// count as dimensions that bind a driven parameter.
 fn other_bindings(index: &DesignRecords<'_>) -> Vec<String> {
     let ir = index.ir;

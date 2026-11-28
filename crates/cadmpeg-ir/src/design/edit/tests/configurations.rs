@@ -171,9 +171,8 @@ fn a_measured_cache_holds_only_where_nothing_differs() {
 
 /// In a configuration that states something, a parameter's own value holds
 /// unless what it rests on can differ there (§5.13): a `Source` expression
-/// or program does not let it hold, an `Assigned` parameter reads what its
-/// `Neutral` program reads, and an `External` reference stops it only where
-/// an occurrence override is stated.
+/// does not let it hold, and an `External` reference stops it only where an
+/// occurrence override is stated.
 #[test]
 fn an_own_value_holds_where_nothing_it_rests_on_differs() {
     use cadmpeg_core::text::NonBlankString;

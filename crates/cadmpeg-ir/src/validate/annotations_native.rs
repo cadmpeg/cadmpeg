@@ -70,7 +70,7 @@ struct Unindexed<'ir> {
 }
 
 impl<'ir> Unindexed<'ir> {
-    /// Indexes the design and process records of `ir` where a key of
+    /// Indexes the design records of `ir` where a key of
     /// `annotations` names an entity outside `all_ids`, and the deltas of
     /// `ir` where a key names a delta record.
     fn of(
@@ -127,8 +127,8 @@ impl<'ir> Unindexed<'ir> {
         Ok(unindexed)
     }
 
-    /// Whether `key` names a top-level entity of `all_ids`, a design or
-    /// process record, or a record of a delta.
+    /// Whether `key` names a top-level entity of `all_ids`, a design
+    /// record, or a record of a delta.
     fn resolves(&self, key: &AnnotationKey, all_ids: &dyn IdentitySet) -> bool {
         match key.target() {
             AnnotationTarget::Entity(id) => all_ids.contains(id) || self.records.contains(id),
