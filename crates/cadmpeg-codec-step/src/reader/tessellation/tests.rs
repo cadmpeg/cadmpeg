@@ -69,7 +69,7 @@ fn decode_tessellation_stage(
         .value;
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(source.as_bytes(), &arena, &policy)?;
-    let outcome = super::decode(
+    let mut outcome = super::decode(
         &exchange,
         &geometry,
         &topology,
@@ -77,6 +77,7 @@ fn decode_tessellation_stage(
         &mut ir,
         &ctx,
     )?;
+    outcome.value.link(&mut ir, &mut outcome.losses);
     Ok((ir, outcome.losses))
 }
 
@@ -633,7 +634,7 @@ fn repositioned_annotation_mesh_rejects_conflicting_placements() {
         loss.code == StepLossCode::TessellationPlacementAmbiguous.kind()
             && loss.message.contains("tessellation item #7")
     }));
-    assert!(!decoded.report().losses.iter().any(|loss| {
+    assert!(decoded.report().losses.iter().any(|loss| {
         loss.code == StepLossCode::TessellationItemUndeclared.kind()
             && loss.message.contains("tessellation item #7")
     }));
@@ -1066,4 +1067,49 @@ fn complex_tessellated_face_keeps_exact_support_surface_reachable() {
         finding.check == cadmpeg_ir::report::check::Check::CarrierReachability
             && finding.entity.as_deref() == Some("step:data:surface#79")
     }));
+}
+
+#[test]
+fn annotation_mesh_links_only_one_occurrence() {
+    let records = "#1=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));
+#2=TRIANGULATED_SURFACE_SET('',#1,3,$,(),((1,2,3)));
+#3=TESSELLATED_GEOMETRIC_SET('',(#2));
+#4=TESSELLATED_ANNOTATION_OCCURRENCE('note',(),#3);";
+    let decoded = decode_inline(records);
+    let mesh = &decoded.ir().model.tessellations[0];
+    let cadmpeg_ir::tessellation::Meshed::Pmi { pmi } = &mesh.of else {
+        panic!("annotation mesh must name its presentation")
+    };
+    let annotation = decoded
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find(|row| &row.id == pmi)
+        .expect("presentation");
+    assert!(matches!(
+        annotation.definition,
+        cadmpeg_ir::pmi::PmiDefinition::Presentation {
+            placement: None,
+            ..
+        }
+    ));
+    assert_point3_close(mesh.vertices()[1].get(), Point3::new(1.0, 0.0, 0.0));
+    assert!(!decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::TessellationItemUndeclared.kind()));
+    let shared = decode_inline(&format!(
+        "{records}#5=TESSELLATED_ANNOTATION_OCCURRENCE('other',(),#3);"
+    ));
+    assert!(matches!(
+        shared.ir().model.tessellations[0].of,
+        cadmpeg_ir::tessellation::Meshed::Unresolved
+    ));
+    assert!(shared
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::TessellationItemUndeclared.kind()));
 }

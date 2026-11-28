@@ -1777,3 +1777,44 @@ fn disconnected_wire_edges_export_in_separate_connected_sets() {
         .expect("validation")
         .is_ok());
 }
+
+#[test]
+fn ap242_annotation_mesh_round_trips_as_presentation() {
+    let decoded = crate::test_support::exchange::decode_inline(
+        "#1=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));\n\
+         #2=TRIANGULATED_SURFACE_SET('',#1,3,$,(),((1,2,3)));\n\
+         #3=TESSELLATED_ANNOTATION_OCCURRENCE('note',(),#2);",
+    );
+    let mut ir = unit_cube().unwrap();
+    ir.model.pmi = decoded.ir().model.pmi.clone();
+    ir.model.tessellations = decoded.ir().model.tessellations.clone();
+    let mut bytes = Vec::new();
+    let report = write_step(
+        &ir,
+        &mut bytes,
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .unwrap();
+    assert!(!report
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::TessellationPmiUnwritable.kind()));
+    let text = std::str::from_utf8(&bytes).unwrap();
+    assert!(text.contains("TESSELLATED_ANNOTATION_OCCURRENCE("));
+    assert!(!text.contains("TESSELLATED_SHAPE_REPRESENTATION("));
+    let round = StepCodec::default()
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let mesh = &round.ir().model.tessellations[0];
+    let cadmpeg_ir::tessellation::Meshed::Pmi { pmi } = &mesh.of else {
+        panic!("mesh must name its annotation")
+    };
+    assert!(round
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .any(|annotation| &annotation.id == pmi));
+    assert_eq!(mesh.triangles(), [[0, 1, 2]]);
+}

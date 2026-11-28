@@ -807,6 +807,18 @@ impl<'a> Builder<'a> {
         self.emit_presentation(context);
         self.emit_appearance_visibility();
         self.emit_pmi(context);
+        for mesh in &self.ir.model.tessellations {
+            if let cadmpeg_ir::tessellation::Meshed::Pmi { pmi } = &mesh.of {
+                if !self.pmi_step_refs.contains_key(pmi.as_str())
+                    || !self.tessellation_step_refs.contains_key(mesh.id.as_str())
+                {
+                    self.loss(
+                        StepLossCode::TessellationPmiUnwritable,
+                        format!("PMI mesh '{}' was not written as an annotation", mesh.id),
+                    );
+                }
+            }
+        }
         self.emit_layers();
         self.emit_layer_visibility();
     }
@@ -3306,7 +3318,9 @@ impl<'a> Builder<'a> {
             };
             self.tessellation_step_refs
                 .insert(mesh.id.to_string(), item);
-            representation_items.push(item);
+            if !matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Pmi { .. }) {
+                representation_items.push(item);
+            }
         }
         self.emitter.write_for(None);
         if !representation_items.is_empty() {
@@ -5898,31 +5912,9 @@ impl<'a> Builder<'a> {
             else {
                 continue;
             };
-            let (Some(text), Some(placement)) = (text.as_deref(), placement.as_ref()) else {
-                continue;
-            };
             if !annotation.targets.is_empty() {
                 continue;
             }
-            let Some(frame) = placement.proper_rigid_frame() else {
-                continue;
-            };
-            let rows = placement.rows();
-            let placement = geometry::placement(
-                &mut self.emitter,
-                cadmpeg_ir::math::Point3::new(rows[0][3], rows[1][3], rows[2][3]),
-                *frame.axis(),
-                *frame.reference(),
-            );
-            let font_source = self.emitter.emit("EXTERNAL_SOURCE", "'ISO 3098'");
-            let font = self.emitter.emit(
-                "EXTERNALLY_DEFINED_TEXT_FONT",
-                &format!("IDENTIFIER('ISO 3098'),{font_source}"),
-            );
-            let literal = self.emitter.emit(
-                "TEXT_LITERAL",
-                &format!("{},{placement},'left',.RIGHT.,{font}", string(text)),
-            );
             let semantic_refs = semantics
                 .iter()
                 .filter_map(|semantic| annotation_refs.get(semantic).copied())
@@ -5930,17 +5922,78 @@ impl<'a> Builder<'a> {
             if semantic_refs.len() != semantics.len() {
                 continue;
             }
-            let style = self
-                .emitter
-                .emit("PRESENTATION_STYLE_ASSIGNMENT", "(.NULL.)");
-            let occurrence = self.emitter.emit(
-                "ANNOTATION_TEXT_OCCURRENCE",
-                &format!(
-                    "{},{},{literal}",
-                    string(annotation.name.as_deref().unwrap_or("")),
-                    refs(&[style])
-                ),
-            );
+            let meshes = self
+                .ir
+                .model
+                .tessellations
+                .iter()
+                .filter_map(|mesh| match &mesh.of {
+                    cadmpeg_ir::tessellation::Meshed::Pmi { pmi } if pmi == &annotation.id => {
+                        self.tessellation_step_refs.get(mesh.id.as_str()).copied()
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let occurrence = if meshes.is_empty() {
+                let (Some(text), Some(placement)) = (text.as_deref(), placement.as_ref()) else {
+                    continue;
+                };
+                let Some(frame) = placement.proper_rigid_frame() else {
+                    continue;
+                };
+                let rows = placement.rows();
+                let placement = geometry::placement(
+                    &mut self.emitter,
+                    cadmpeg_ir::math::Point3::new(rows[0][3], rows[1][3], rows[2][3]),
+                    *frame.axis(),
+                    *frame.reference(),
+                );
+                let font_source = self.emitter.emit("EXTERNAL_SOURCE", "'ISO 3098'");
+                let font = self.emitter.emit(
+                    "EXTERNALLY_DEFINED_TEXT_FONT",
+                    &format!("IDENTIFIER('ISO 3098'),{font_source}"),
+                );
+                let literal = self.emitter.emit(
+                    "TEXT_LITERAL",
+                    &format!("{},{placement},'left',.RIGHT.,{font}", string(text)),
+                );
+                let style = self
+                    .emitter
+                    .emit("PRESENTATION_STYLE_ASSIGNMENT", "(.NULL.)");
+                self.emitter.emit(
+                    "ANNOTATION_TEXT_OCCURRENCE",
+                    &format!(
+                        "{},{},{literal}",
+                        string(annotation.name.as_deref().unwrap_or("")),
+                        refs(&[style])
+                    ),
+                )
+            } else {
+                if text.is_some() {
+                    self.loss(
+                        StepLossCode::TessellationPmiTextOmitted,
+                        format!(
+                            "text of PMI annotation '{}' was not written with its mesh",
+                            annotation.id
+                        ),
+                    );
+                }
+                let item = if meshes.len() == 1 {
+                    meshes[0]
+                } else {
+                    self.emitter.emit(
+                        "TESSELLATED_GEOMETRIC_SET",
+                        &format!("'',{}", refs(&meshes)),
+                    )
+                };
+                self.emitter.emit(
+                    "TESSELLATED_ANNOTATION_OCCURRENCE",
+                    &format!(
+                        "{},(),{item}",
+                        string(annotation.name.as_deref().unwrap_or(""))
+                    ),
+                )
+            };
             presentation_items.push(occurrence);
             if annotation.visible == Some(false) {
                 hidden_presentation_items.push(occurrence);
