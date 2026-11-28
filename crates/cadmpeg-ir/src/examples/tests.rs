@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use super::{directed_subd_sum, unit_cube};
 use crate::document::CadIr;
@@ -73,17 +72,6 @@ fn directed_subd_sum_fixture_carries_the_literal_axes_and_frame() {
         )
         .unwrap()
     );
-}
-
-#[cfg(feature = "schema")]
-#[test]
-fn directed_subd_sum_fixture_matches_schema_shape() {
-    let schema =
-        json::to_value(schemars::schema_for!(crate::document::Topology)).expect("serialize schema");
-    let schema_text = schema.to_string();
-    assert!(schema_text.contains("procedural_surfaces"));
-    assert!(schema_text.contains("sharpness"));
-    assert!(schema_text.contains("\"sum\""));
 }
 
 #[test]

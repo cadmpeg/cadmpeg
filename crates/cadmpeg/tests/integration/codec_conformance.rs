@@ -454,14 +454,12 @@ mod sketch_profiles {
 /// Cross-codec product-structure regression tests.
 #[cfg(all(feature = "fcstd", feature = "step"))]
 mod product_roundtrip {
-    #![allow(clippy::unwrap_used)]
 
     use std::collections::{BTreeMap, HashMap, HashSet};
     use std::io::Cursor;
 
     use cadmpeg_codec_freecad::FcstdCodec;
     use cadmpeg_codec_step::StepCodec;
-    use cadmpeg_ir::codec::write::target::TargetRequest;
     use cadmpeg_ir::codec::write::EncodeInput;
     use cadmpeg_ir::codec::write::Encoder;
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -633,7 +631,7 @@ mod product_roundtrip {
 
         let mut step = Vec::new();
         StepCodec::default()
-            .plan(EncodeInput::new(&source, None), TargetRequest::Unnamed)
+            .plan(EncodeInput::new(&source, None))
             .and_then(|plan| plan.write_to(&mut step))
             .expect("write STEP assembly");
         let decoded = StepCodec::default()
@@ -703,7 +701,7 @@ mod product_roundtrip {
 
         let mut step = Vec::new();
         StepCodec::default()
-            .plan(EncodeInput::new(&source, None), TargetRequest::Unnamed)
+            .plan(EncodeInput::new(&source, None))
             .and_then(|plan| plan.write_to(&mut step))
             .expect("write STEP");
         let decoded = StepCodec::default()
@@ -727,7 +725,7 @@ mod product_roundtrip {
             .0;
         let mut step = Vec::new();
         StepCodec::default()
-            .plan(EncodeInput::new(&source, None), TargetRequest::Unnamed)
+            .plan(EncodeInput::new(&source, None))
             .and_then(|plan| plan.write_to(&mut step))
             .expect("write STEP");
         let decoded = StepCodec::default()
@@ -752,13 +750,11 @@ mod product_roundtrip {
 /// vertices, in either sense.
 #[cfg(all(feature = "step", feature = "iges", feature = "f3d"))]
 mod subset_carriers {
-    #![allow(clippy::unwrap_used)]
 
     use std::io::Cursor;
 
     use cadmpeg_codec_iges::IgesCodec;
     use cadmpeg_codec_step::StepCodec;
-    use cadmpeg_ir::codec::write::target::TargetRequest;
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -1041,7 +1037,7 @@ mod subset_carriers {
                 );
                 let mut step = Vec::new();
                 let report = StepCodec::default()
-                    .plan(EncodeInput::new(&ir, None), TargetRequest::Unnamed)
+                    .plan(EncodeInput::new(&ir, None))
                     .and_then(|plan| plan.write_to(&mut step))
                     .unwrap();
                 let losses = report
@@ -1073,7 +1069,7 @@ mod subset_carriers {
                 let ir = cube(basis, sense);
                 let mut iges = Vec::new();
                 IgesCodec
-                    .plan(EncodeInput::new(&ir, None), TargetRequest::Unnamed)
+                    .plan(EncodeInput::new(&ir, None))
                     .and_then(|plan| plan.write_to(&mut iges))
                     .unwrap_or_else(|error| panic!("{basis:?} {sense}: {error}"));
                 assert!(!iges.is_empty());
@@ -1090,7 +1086,7 @@ mod subset_carriers {
                 assert_valid(&ir, &label);
                 let mut iges = Vec::new();
                 IgesCodec
-                    .plan(EncodeInput::new(&ir, None), TargetRequest::Unnamed)
+                    .plan(EncodeInput::new(&ir, None))
                     .and_then(|plan| plan.write_to(&mut iges))
                     .unwrap_or_else(|error| panic!("{label}: {error}"));
                 let decoded = IgesCodec
@@ -1119,7 +1115,7 @@ mod subset_carriers {
             assert_valid(&ir, &label);
             let mut f3d = Vec::new();
             cadmpeg_codec_f3d::F3dCodec
-                .plan(EncodeInput::new(&ir, None), TargetRequest::Unnamed)
+                .plan(EncodeInput::new(&ir, None))
                 .and_then(|plan| plan.write_to(&mut f3d))
                 .unwrap_or_else(|error| panic!("{label}: {error}"));
             let decoded = cadmpeg_codec_f3d::F3dCodec

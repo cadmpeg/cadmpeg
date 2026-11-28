@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter, equation, and configuration-local scalar decode tests.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
@@ -893,7 +892,6 @@ fn inconsistent_configuration_local_edits_are_refused_and_consistent_ones_writte
     let report = cadmpeg_ir::codec::write::Encoder::plan(
         &SldprtCodec,
         cadmpeg_ir::codec::write::EncodeInput::new(&edited, Some(&unavailable_fidelity)),
-        cadmpeg_ir::codec::write::target::TargetRequest::Unnamed,
     )
     .unwrap()
     .write_to(&mut Vec::new())

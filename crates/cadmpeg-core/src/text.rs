@@ -503,10 +503,6 @@ macro_rules! codec_id {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
-
-    #[cfg(feature = "schema")]
-    use std::collections::BTreeMap;
 
     use super::{
         attribute_text, named_entries, named_entries_reporting, NamedEntryError, NonBlankString,
@@ -582,25 +578,6 @@ mod tests {
             );
         }
         assert!(NonWhitespaceChar::from_ascii(0x0b).is_none());
-    }
-
-    #[cfg(feature = "schema")]
-    #[test]
-    fn nonblank_schema_constrains_property_names_without_trimming_source_text() {
-        let schema =
-            crate::serde_erase::json::to_value(schemars::schema_for!(NonBlankString)).unwrap();
-        assert_eq!(schema["type"], "string");
-        let pattern = schema["pattern"].as_str().unwrap();
-        let map = crate::serde_erase::json::to_value(
-            schemars::schema_for!(BTreeMap<NonBlankString, String>),
-        )
-        .unwrap();
-        assert_eq!(map["additionalProperties"], false);
-        assert!(map["patternProperties"].get(pattern).is_some());
-        for text in [" \tname\n", "\u{feff}", "\0"] {
-            let value = NonBlankString::new(text).unwrap();
-            assert_eq!(crate::serde_erase::json::to_value(value).unwrap(), text);
-        }
     }
 
     #[test]

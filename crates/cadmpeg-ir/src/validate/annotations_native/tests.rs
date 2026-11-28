@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use super::check_annotations;
 use crate::report::check::Check;
@@ -630,7 +629,7 @@ fn a_field_path_of_a_design_record_is_checked_against_that_record() {
 /// CADIR wire carries the design record alone: a field path names a field of
 /// the design record.
 #[test]
-fn a_design_record_takes_its_field_paths_from_the_model_record_it_restates() {
+fn a_design_record_takes_no_field_path_from_the_model_record_it_restates() {
     use crate::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
     let (mut ir, _) = design_with_process_state();
     ir.model.features.push(Feature {
@@ -661,6 +660,27 @@ fn a_design_record_takes_its_field_paths_from_the_model_record_it_restates() {
             if finding.severity == crate::report::Severity::Warning
                 && finding.entity.as_deref() == Some("test:design:feature#fillet")
                 && finding.message.contains("`ordinal`")),
+        "{findings:?}"
+    );
+}
+
+/// A design scope has the id of its product definition, and the CADIR wire
+/// carries both: a field path at that id names a field of either record.
+#[test]
+fn a_field_path_at_a_definition_id_names_a_field_of_the_definition_or_its_scope() {
+    let (ir, _) = design_with_process_state();
+    let definition = "test:design:definition#part";
+    let mut annotations = crate::AnnotationBuilder::new();
+    for field in ["active_arrangements", "kind", "not_a_serialized_field"] {
+        annotations.derived(definition, field).unwrap();
+    }
+    let findings = annotation_findings(&ir, annotations.build());
+    assert!(
+        matches!(findings.as_slice(), [finding]
+            if finding.severity == crate::report::Severity::Warning
+                && finding.entity.as_deref() == Some(definition)
+                && finding.rule.as_str() == "annotations_native.exactness-field-path-does-not-resolve"
+                && finding.message.contains("`not_a_serialized_field`")),
         "{findings:?}"
     );
 }

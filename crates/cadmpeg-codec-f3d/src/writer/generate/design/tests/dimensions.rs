@@ -224,7 +224,7 @@ fn dimensioned(plane: PrincipalEntity, x: [f64; 3], y: [f64; 3]) -> CadIr {
 }
 
 /// The fixture on `XY`.
-fn on_xy() -> CadIr {
+pub(super) fn on_xy() -> CadIr {
     dimensioned(PrincipalEntity::XyPlane, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
 }
 
@@ -356,6 +356,34 @@ fn a_dimension_parameter_is_owned_by_its_sketch() {
             .unwrap_or_else(|| panic!("{name}: {:#?}", decoded.model.parameters));
         assert_eq!(parameter.owner.as_ref(), Some(&sketch.id), "{name}");
     }
+    let hole = decoded
+        .model
+        .parameters
+        .iter()
+        .find(|parameter| parameter.name == "Hole")
+        .expect("Hole");
+    assert_eq!(
+        hole.display,
+        Some(cadmpeg_ir::features::parameters::DimensionDisplay::Diameter)
+    );
+    let design_hole = decoded
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| parameter.id == hole.id)
+        .expect("Hole in the design");
+    assert_eq!(design_hole.display, None);
+    assert!(decoded.design.sketch_constraints.iter().any(|constraint| {
+        matches!(
+            &constraint.relation,
+            SketchRelation::Radial {
+                measure: RadialMeasure::Diameter,
+                value: Dimension::Parameter(parameter),
+                ..
+            } if parameter == &hole.id
+        )
+    }));
+    assert_cadir_carries_parameter_field(&decoded, hole.id.as_str(), "display");
     let tilt = decoded
         .model
         .parameters
@@ -1024,6 +1052,38 @@ fn a_driven_parameter_keeps_the_literal_its_source_record_stores() {
             .cloned(),
         Some(literal())
     );
+    assert_cadir_carries_parameter_field(&decoded, gap.id.as_str(), "value");
+}
+
+fn assert_cadir_carries_parameter_field(decoded: &CadIr, id: &str, field: &str) {
+    use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
+
+    let export = CadirEncoder
+        .plan(EncodeInput::new(decoded, None))
+        .expect("CADIR write plan");
+    for loss in &export.report().losses {
+        if loss.code.local_code() != "arena.omitted"
+            || !loss.message.contains("model arena `parameters`")
+        {
+            continue;
+        }
+        let (omitted, partial) = loss
+            .message
+            .split_once(" stated in part: ")
+            .unwrap_or((loss.message.as_str(), ""));
+        assert!(
+            !omitted.split([' ', ',']).any(|token| token == id),
+            "{}",
+            loss.message
+        );
+        if let Some((_, fields)) = partial.split_once(&format!("{id} (")) {
+            let (fields, _) = fields.split_once(')').expect("field list");
+            assert!(
+                !fields.split(", ").any(|found| found == field),
+                "{id}: {fields}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1069,7 +1129,7 @@ fn a_driven_parameter_keeps_its_comment_and_its_rename_is_reported() {
         )),
         "{renamed}"
     );
-    assert!(crate::test_support::native_test::f3d_native(&decoded)
+    assert!(crate::test_support::native_fixture::f3d_native(&decoded)
         .design_parameters
         .iter()
         .any(
@@ -1083,7 +1143,7 @@ fn a_claimed_driving_parameter_keeps_its_comment() {
     let mut ir = on_xy();
     parameter_mut(&mut ir, "up").comment = Some("rise".into());
     let (_, decoded) = write(&ir);
-    assert!(crate::test_support::native_test::f3d_native(&decoded)
+    assert!(crate::test_support::native_fixture::f3d_native(&decoded)
         .design_parameters
         .iter()
         .any(|parameter| parameter.name() == "Up" && parameter.comment() == Some("rise")));
@@ -1154,4 +1214,71 @@ fn a_failure_in_one_dimension_drops_that_dimension_alone() {
         .parameters
         .iter()
         .any(|parameter| parameter.name == "Gap" && parameter.owner.is_none()));
+}
+
+#[test]
+fn a_driven_parameter_patch_retains_the_dimension_measurement() {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use cadmpeg_ir::design::parameter::ParameterValue as DesignValue;
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    let mut source = on_xy();
+    drive(&mut source, "gap");
+    let (_, _, original_bytes) = write_bytes(&source);
+    let decode = |bytes: Vec<u8>| {
+        crate::F3dCodec
+            .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+            .unwrap()
+    };
+    let original = decode(original_bytes);
+    let mut requested = CadIr::from_json(&original.ir().to_canonical_json().unwrap()).unwrap();
+    let gap = requested
+        .design
+        .parameters
+        .iter_mut()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "Gap")
+        })
+        .unwrap();
+    assert!(matches!(gap.definition, ParameterDefinition::Driven));
+    assert_eq!(
+        gap.value,
+        Some(DesignValue::Number(FiniteReal::new(20.0).unwrap()))
+    );
+    gap.value = Some(DesignValue::Number(FiniteReal::new(21.0).unwrap()));
+    let id = gap.id.clone();
+    let (report, bytes) = crate::test_support::configuration_table::written_on(
+        &requested,
+        Some(original.source_fidelity()),
+        &["patched"],
+    );
+    let output = decode(bytes);
+    let gap = output
+        .ir()
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| parameter.id == id)
+        .unwrap();
+    assert!(matches!(gap.definition, ParameterDefinition::Driven));
+    assert_eq!(
+        gap.value,
+        Some(DesignValue::Number(FiniteReal::new(20.0).unwrap()))
+    );
+    let native = crate::test_support::native_fixture::f3d_native(output.ir());
+    let record = native
+        .design_parameters
+        .iter()
+        .find(|record| crate::ids::neutral_parameter_id(record) == id)
+        .unwrap();
+    assert_eq!(record.evaluated_value().get(), 2.1);
+    let charges = loss(&report, "export/value.unwritable");
+    assert!(
+        charges.iter().any(|loss| loss.contains(id.as_str())),
+        "{:#?}",
+        report.losses
+    );
 }

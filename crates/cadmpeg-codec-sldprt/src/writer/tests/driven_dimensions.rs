@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A driven (reference) dimension through a full write that generates the
 //! sketch lanes, read back.
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -274,6 +273,7 @@ fn a_kept_history_writes_a_reader_of_a_driven_parameter_with_its_value() {
                 scope: cadmpeg_ir::ids::ProductDefinitionId::mint("synthetic:test:id#part")
                     .unwrap(),
                 owner: None,
+                position: None,
                 name: Some(cadmpeg_core::nonblank_literal!("Input")),
                 kind: cadmpeg_ir::design::units::ValueKind::Integer,
                 unit: None,

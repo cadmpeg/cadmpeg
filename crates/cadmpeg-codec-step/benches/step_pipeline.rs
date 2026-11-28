@@ -1,5 +1,7 @@
 //! Release-mode scaling benchmark for the STEP pipeline.
 
+#![allow(clippy::expect_used)]
+
 use std::fmt::Write as _;
 use std::hint::black_box;
 use std::io::Cursor;
@@ -115,8 +117,9 @@ fn main() {
         black_box(
             codec
                 .plan(
-                    EncodeInput::new(black_box(&ir), None),
-                    TargetRequest::Explicit(StepSchema::Ap214.descriptor().id.as_str()),
+                    EncodeInput::new(black_box(&ir), None).with_target(TargetRequest::Explicit(
+                        StepSchema::Ap214.descriptor().id.as_str(),
+                    )),
                 )
                 .and_then(|plan| plan.write_to(&mut output))
                 .expect("required invariant"),

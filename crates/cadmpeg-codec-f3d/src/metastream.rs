@@ -6,7 +6,7 @@ use cadmpeg_core::decode::{bounded_len, u64_from_index};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-use crate::bytes::{is_guid_hyphenated, lp_ascii_strict, lp_utf16_bounded};
+use crate::bytes::{is_guid_hyphenated, lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded};
 use crate::records::entity_header::SegmentTypeData;
 
 /// Serializer magic that selects the modern `MetaStream` header group.
@@ -42,6 +42,21 @@ pub(crate) struct PrimaryRecordFrame {
     pub(crate) member_end: usize,
     /// End of the complete top-level primary record.
     pub(crate) end: usize,
+}
+
+/// Whether the indexed header that starts `header` selects type-table row
+/// `ordinal` through its three-digit class tag and stores `entity_id` as its
+/// u32 record index.
+pub(crate) fn indexed_header_selects(header: &[u8], ordinal: usize, entity_id: u64) -> bool {
+    let Some((tag, after_tag)) = lp_ascii_filtered_view(header, 0, 3..=3, u8::is_ascii_digit)
+    else {
+        return false;
+    };
+    tag.parse::<usize>()
+        .ok()
+        .and_then(|tag| tag.checked_sub(256))
+        == Some(ordinal)
+        && View::u32_le_at(header, after_tag).map(u64::from) == Some(entity_id)
 }
 
 /// Resolve the primary index to nonempty, strictly ordered sibling-BulkStream
@@ -369,7 +384,7 @@ pub(crate) fn serializer_magic(bytes: &[u8], stream: &str) -> Result<u32, CodecE
         .map_err(|failure| parse_error(failure, stream))
 }
 
-fn parse_inner(bytes: &[u8]) -> Result<MetaStream, ParseFailure> {
+fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
     // Header: short segment type name, segment id, asset GUID, serializer
     // magic and its magic-gated integer group, full segment type name, add-in
     // name, and the segment type code.
@@ -523,22 +538,52 @@ fn parse_inner(bytes: &[u8]) -> Result<MetaStream, ParseFailure> {
             offset: at,
         });
     }
-    Ok(MetaStream {
-        types,
-        records,
-        secondary_records,
-    })
+    Ok((
+        MetaStream {
+            types,
+            records,
+            secondary_records,
+        },
+        [primary_index_at, secondary_index_at],
+    ))
 }
 
 /// Parse one complete `MetaStream` segment and reject any unframed remainder.
 pub(crate) fn parse(bytes: &[u8], stream: &str) -> Result<MetaStream, CodecError> {
-    parse_inner(bytes).map_err(|failure| parse_error(failure, stream))
+    parse_inner(bytes)
+        .map(|(meta, _)| meta)
+        .map_err(|failure| parse_error(failure, stream))
+}
+
+/// Change only the `BulkStream` offset of every indexed record.
+pub(crate) fn relocate_records(
+    bytes: &[u8],
+    stream: &str,
+    bulk_len: usize,
+    relocate: impl Fn(u64) -> Option<u64>,
+) -> Result<Vec<u8>, CodecError> {
+    let (meta, offsets) = parse_inner(bytes).map_err(|failure| parse_error(failure, stream))?;
+    primary_record_frames(&meta, bulk_len)?;
+    let mut out = bytes.to_vec();
+    for (index, records) in offsets
+        .into_iter()
+        .zip([meta.records, meta.secondary_records])
+    {
+        let lanes = out[index + 4..].chunks_exact_mut(16);
+        for (entry, lane) in records.into_iter().zip(lanes) {
+            let offset = relocate(entry.bulk_offset).ok_or_else(|| {
+                CodecError::malformed("F3D Design record offset cannot be relocated")
+            })?;
+            lane[8..].copy_from_slice(&offset.to_le_bytes());
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{MetaStream, RecordIndexEntry};
-    use crate::test_support::streams_test::design_metastream;
+    use crate::test_support::streams_fixture::design_metastream;
     use crate::test_support::{lp_ascii, lp_utf16};
 
     use super::primary_record_frames;

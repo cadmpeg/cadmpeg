@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Custom-property projection tests.
-#![allow(clippy::unwrap_used)]
 
 use super::{custom_property_attributes, project_features};
 use crate::history::tests::feature;
@@ -50,7 +49,10 @@ fn custom_properties_are_document_attributes_not_model_features() {
         &[],
         &[],
         &mut native,
-        &mut crate::history::write::edits::SourceEdits::without_source(&cadmpeg_ir::CadIr::empty()),
+        &mut crate::history::write::edits::SourceEdits::without_source(
+            &cadmpeg_ir::CadIr::empty(),
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+        ),
     )
     .expect("required invariant");
     assert_eq!(

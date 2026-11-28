@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP writer loss, schema, and strict-mode tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use cadmpeg_test_support::edit;
@@ -173,7 +172,9 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
                     "test:model:semantic#note",
                 )
                 .expect("identity grammar"),
-                "note".into(),
+                "test:source:object#note"
+                    .try_into()
+                    .expect("identity grammar"),
                 cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Text,
                 "TextNote".into(),
                 0,

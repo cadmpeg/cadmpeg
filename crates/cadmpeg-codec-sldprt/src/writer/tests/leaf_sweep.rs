@@ -3,7 +3,6 @@
 //! two public NIST parts, edited alone and written: the full decoder reads the
 //! edit back, or a loss names it and the feature reads back as stored, and no
 //! other feature or parameter changes.
-#![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -203,8 +202,11 @@ fn run(
     let written = match read_back {
         Some(written) => written,
         None => std::sync::Arc::new(
-            crate::decode::decode_for_read_back(&output)
-                .map_err(|error| format!("{label}: output does not decode: {error}"))?,
+            crate::decode::decode_for_read_back(
+                &output,
+                cadmpeg_core::decode::ResourceLimits::desktop(),
+            )
+            .map_err(|error| format!("{label}: output does not decode: {error}"))?,
         ),
     };
     let read = named(&written.ir().model.features, &job.feature);

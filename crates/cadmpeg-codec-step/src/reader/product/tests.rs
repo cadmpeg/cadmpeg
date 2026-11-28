@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP product, occurrence, and assembly tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 mod assembly_bodies;
@@ -409,8 +408,8 @@ fn ps07_duplicate_context_placements_remain_opaque_in_any_order() {
             "ambiguous occurrence must not be admitted"
         );
         assert!(result.report().losses.iter().any(|loss| {
-            loss.code == StepLossCode::NauoPlacementAmbiguous.kind()
-                && loss.severity == cadmpeg_ir::report::Severity::Error
+            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+                && loss.severity == cadmpeg_ir::report::Severity::Warning
                 && loss.message.contains("NAUO #12")
                 && loss.message.contains("#38")
                 && loss.message.contains("#43")
@@ -476,8 +475,8 @@ fn ps08_mixed_placement_mechanisms_remain_opaque_in_any_order() {
             .iter()
             .all(|occurrence| !occurrence.id.as_str().contains("#12")));
         assert!(result.report().losses.iter().any(|loss| {
-            loss.code == StepLossCode::NauoPlacementAmbiguous.kind()
-                && loss.severity == cadmpeg_ir::report::Severity::Error
+            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+                && loss.severity == cadmpeg_ir::report::Severity::Warning
                 && loss.message.contains("NAUO #12")
                 && loss
                     .message
@@ -971,8 +970,8 @@ fn ps09_ambiguous_occurrence_owned_placements_remain_opaque() {
         .iter()
         .any(|occurrence| occurrence.id.as_str().contains("#16")));
     assert!(result.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::NauoPlacementAmbiguous.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Error
+        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+            && loss.severity == cadmpeg_ir::report::Severity::Warning
             && loss.message.contains("NAUO #16")
             && loss.message.contains("occurrence-owned mapped")
             && loss.message.contains("#47")

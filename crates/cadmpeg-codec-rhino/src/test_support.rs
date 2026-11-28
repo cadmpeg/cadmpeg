@@ -2,7 +2,6 @@
 //! Shared synthetic 3DM byte-fixture builders for `#[cfg(test)]` suites.
 //!
 //! Helpers hand-build archive bytes only; owner suites own the assertions.
-#![allow(clippy::unwrap_used)]
 
 pub(crate) mod test_archive;
 pub(crate) mod test_dump;
@@ -146,8 +145,8 @@ pub(crate) fn plan_at(
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 
     crate::RhinoCodec.plan(
-        EncodeInput::new(ir, None),
-        TargetRequest::Explicit(version.descriptor().id.as_str()),
+        EncodeInput::new(ir, None)
+            .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
     )
 }
 
