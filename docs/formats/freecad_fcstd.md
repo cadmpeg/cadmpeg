@@ -794,9 +794,9 @@ has the built-in default one. Both original carriers remain independently persis
 `VisibilityList` is an `App::PropertyBoolList` with one `BoolList` root and a `value` bit string.
 Its characters are ordered most-significant bit first: for a string of length
 `n`, character `n - 1 - i` is `1` when `ElementList` element `i` is visible and `0` when it is
-hidden. The typed native property record retains the complete bit string. CADIR decision:
-`VisibilityList` remains a native product carrier and does not populate `Occurrence.visible`; that
-neutral field remains unset for product occurrences. `PlacementList` and
+hidden. The typed native property record retains the complete bit string. For an array, the decoder
+sets `Occurrence.visible` to false for each hidden element. A missing bit leaves the field unset.
+The element object's GUI visibility does not replace the array bit. `PlacementList` and
 `ScaleList` are respectively `App::PropertyPlacementList` and `App::PropertyVectorList`, each
 with one `PlacementList` or `VectorList` root and at most one named side entry. For an array
 with hidden element objects, each list contributes a matrix only at indices it stores.
@@ -1311,6 +1311,15 @@ retains its name, optional application-object link, expansion state, order, and 
 property retains its owner, runtime type, status, ordered value elements, referenced side entries,
 exact XML, and byte range. GUI-only providers remain valid named records rather than being attached
 to an unrelated application object.
+
+The decoder sets an occurrence's visibility to false when its view provider stores a false
+`Visibility`. A hidden container hides its descendants along that occurrence path. A link uses its
+own visibility, and a linked container uses its children's visibility. When a hidden object has its
+own occurrence and a link occurrence, the body leaves visibility unset and the object's occurrence
+states the hidden value. Placed mesh copies carry the visibility of their paths. The decoder leaves
+shown occurrences and meshes unset. FreeCAD's [link view implementation](https://github.com/FreeCAD/FreeCAD/blob/1.0.2/src/Gui/ViewProviderLink.cpp)
+distinguishes a linked root from child snapshots. The authored `product_assembly.FCStd` fixture
+stores link arrays and their visibility lists.
 
 Core GUI properties use the application property grammar. `App::PropertyBool` contains `Bool`.
 Enumeration, integer, integer-constraint, and percent properties contain `Integer`. Angle,
