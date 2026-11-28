@@ -405,3 +405,49 @@ fn native_records_are_charged_by_id_and_given_up_stubs_are_not() {
         report.losses
     );
 }
+
+#[test]
+fn occurrence_material_and_strength_round_trip() {
+    use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget};
+    let source = decode(&format!(
+        r#"#usda 1.0
+def Mesh "Part" {{
+    {MESH}
+    rel material:binding = </Red> (bindMaterialAs = "strongerThanDescendants")
+}}
+def Material "Red" {{
+    token outputs:surface.connect = </Red/S.outputs:surface>
+    def Shader "S" {{
+        uniform token info:id = "UsdPreviewSurface"
+    }}
+}}
+"#
+    ));
+    let (text, report) = encode(source.ir());
+    assert!(
+        text.contains("bindMaterialAs = \"strongerThanDescendants\""),
+        "{text}"
+    );
+    assert!(!has_loss(&report, UsdLossCode::ExportAppearanceReduced));
+    let round = decode(&text);
+    let binding = round
+        .ir()
+        .model
+        .appearance_bindings
+        .iter()
+        .find(|binding| matches!(binding.target.entity, AppearanceTarget::Occurrence(_)))
+        .unwrap();
+    assert_eq!(binding.precedence, Some(AppearancePrecedence::Outer));
+    assert_eq!(
+        round
+            .ir()
+            .model
+            .appearances
+            .iter()
+            .find(|appearance| appearance.id == binding.appearance)
+            .unwrap()
+            .name
+            .as_deref(),
+        Some("Red")
+    );
+}

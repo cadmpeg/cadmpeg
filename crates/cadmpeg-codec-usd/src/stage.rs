@@ -362,9 +362,44 @@ impl<'l> Prim<'l> {
         Vec::new()
     }
 
-    /// The targets of relationship `name`, as stage paths: the strongest
-    /// explicit list, or the prepended and appended targets of the sites.
+    /// The strongest string metadata value on relationship `name`.
+    pub(crate) fn relationship_metadata_text(&self, name: &str, key: &str) -> Option<&'l str> {
+        self.sites.iter().find_map(|site| {
+            site.body.properties.iter().rev().find_map(|property| {
+                let PropertySpec::Relationship(relationship) = property else {
+                    return None;
+                };
+                if relationship.name != name {
+                    return None;
+                }
+                relationship.metadata.iter().rev().find_map(|item| {
+                    if item.key != key {
+                        return None;
+                    }
+                    match &item.value {
+                        MetaValue::Value(Value::String(text)) => Some(text.as_str()),
+                        _ => None,
+                    }
+                })
+            })
+        })
+    }
+
+    /// The authored target paths, composed before mapping into the stage.
+    pub(crate) fn authored_relationship_targets(&self, name: &str) -> Vec<String> {
+        self.composed_relationship_targets(name, |_, path| Some(path.to_owned()))
+    }
+
+    /// The targets of relationship `name`, mapped into the stage.
     pub(crate) fn relationship_targets(&self, name: &str) -> Vec<String> {
+        self.composed_relationship_targets(name, Site::map_path)
+    }
+
+    fn composed_relationship_targets(
+        &self,
+        name: &str,
+        map: impl Fn(&Site<'l>, &str) -> Option<String>,
+    ) -> Vec<String> {
         let mut prepended = Vec::new();
         let mut appended = Vec::new();
         for site in &self.sites {
@@ -381,10 +416,8 @@ impl<'l> Prim<'l> {
                         if matches!(relationship.field, RelationshipField::Declared) {
                             continue;
                         }
-                        let explicit: Vec<String> = paths
-                            .iter()
-                            .filter_map(|path| site.map_path(path))
-                            .collect();
+                        let explicit: Vec<String> =
+                            paths.iter().filter_map(|path| map(site, path)).collect();
                         if prepended.is_empty() && appended.is_empty() {
                             return explicit;
                         }
@@ -392,10 +425,10 @@ impl<'l> Prim<'l> {
                         return prepended.into_iter().chain(appended).collect();
                     }
                     Some(ListOp::Prepend) => {
-                        prepended.extend(paths.iter().filter_map(|path| site.map_path(path)));
+                        prepended.extend(paths.iter().filter_map(|path| map(site, path)));
                     }
                     Some(ListOp::Append | ListOp::Add) => {
-                        appended.extend(paths.iter().filter_map(|path| site.map_path(path)));
+                        appended.extend(paths.iter().filter_map(|path| map(site, path)));
                     }
                     Some(ListOp::Delete | ListOp::Reorder) => {}
                 }
