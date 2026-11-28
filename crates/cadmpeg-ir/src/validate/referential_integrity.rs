@@ -148,6 +148,8 @@ pub(super) fn check_typed_references_with(
             }
         }
     }
+    let mut seen = std::collections::HashSet::new();
+    state_targets.retain(|target| seen.insert(target.clone()));
     let mut resolved: std::collections::HashMap<String, std::collections::HashSet<String>> =
         std::collections::HashMap::new();
     if !state_targets.is_empty() {
@@ -299,6 +301,7 @@ mod tests {
             Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
         };
         use crate::design::refs::{Evaluated, StateRef};
+        use crate::pmi::{PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiTarget};
         use crate::references::InstanceTarget;
 
         let mut ir = unit_cube().unwrap();
@@ -365,6 +368,31 @@ mod tests {
             .iter()
             .any(|finding| finding.entity.as_deref() == Some(owner.as_str())
                 && finding.message.contains(body.as_str())));
+
+        let target = InstanceTarget {
+            entity: PmiTarget::Body { body: body.clone() },
+            path: None,
+            state: ir.model.appearance_bindings[0].target.state.clone(),
+        };
+        let annotation = PmiAnnotation::new(
+            "test:state:pmi#1".try_into().unwrap(),
+            vec![target.clone(), target],
+            PmiDefinition::Dimension(PmiDimension::new(PmiDimensionKind::Size)),
+        );
+        let annotation_id = annotation.id.to_string();
+        ir.model.pmi.push(annotation);
+        findings.clear();
+        check_typed_references(&ctx, &ir, &ModelIndex::build(&ir), &mut findings).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|finding| {
+                    finding.entity.as_deref() == Some(annotation_id.as_str())
+                        && finding.message.contains(body.as_str())
+                })
+                .count(),
+            1
+        );
     }
 
     #[test]
