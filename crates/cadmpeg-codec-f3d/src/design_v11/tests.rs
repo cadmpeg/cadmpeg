@@ -359,9 +359,11 @@ fn projected_components_are_settled_before_operation_projection() {
             ProductDefinitionId::mint(owner).unwrap(),
             None,
         ));
-    let mut projected = crate::design_v11::timeline::Projected::default();
-    projected.features = std::mem::take(&mut ir.design.features);
-    projected.containers = std::mem::take(&mut ir.design.containers);
+    let mut projected = crate::design_v11::timeline::Projected {
+        features: std::mem::take(&mut ir.design.features),
+        containers: std::mem::take(&mut ir.design.containers),
+        ..Default::default()
+    };
     for feature in &mut projected.features {
         feature.component = None;
     }
