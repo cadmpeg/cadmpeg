@@ -1052,6 +1052,9 @@ impl DesignMeshPlacement {
     pub(crate) fn transform(&self) -> MeshAffineTransform {
         self.transform
     }
+    pub(crate) fn body_name(&self) -> Option<&str> {
+        self.body_name.as_deref()
+    }
     fn offset(&self, field: impl Fn(MeshBodyLayout) -> usize) -> u64 {
         self.record.byte_offset() + u64_from_index(field(MeshBodyLayout::of(self.flagged)))
     }

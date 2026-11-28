@@ -1247,6 +1247,8 @@ pub(crate) enum F3dLossCode {
     MeshContainerUndecoded,
     /// A Design mesh body names a container that did not uniquely join.
     MeshContainerMissing,
+    /// A mesh body has no established current or historical state.
+    MeshStateUnresolved,
     /// Mesh attribute channels have no settled stored-element layout.
     MeshAttributeNotTransferred,
     MeshGuidBytesUninterpreted,
@@ -2629,6 +2631,7 @@ impl F3dLossCode {
             Self::MeshContainerUnjoined => "mesh.container-unjoined",
             Self::MeshContainerUndecoded => "mesh.container-undecoded",
             Self::MeshContainerMissing => "mesh.container-missing",
+            Self::MeshStateUnresolved => "mesh.state-unresolved",
             Self::MeshAttributeNotTransferred => "mesh.attribute-not-transferred",
             Self::MeshGuidBytesUninterpreted => "mesh.guid-bytes-uninterpreted",
             Self::MeshComponentFlagUninterpreted => "mesh.component-flag-uninterpreted",
@@ -3550,6 +3553,7 @@ impl F3dLossCode {
             | Self::BrepBlobUndecoded
             | Self::MeshContainerUnjoined
             | Self::MeshContainerMissing
+            | Self::MeshStateUnresolved
             | Self::MeshAttributeNotTransferred
             | Self::MeshComponentFlagUninterpreted
             | Self::MeshOperationRecordsNative
@@ -4436,6 +4440,7 @@ impl F3dLossCode {
             Self::MeshContainerUnjoined | Self::MeshContainerMissing => {
                 LossTaxonomy::AssetNotTransferred
             }
+            Self::MeshStateUnresolved => LossTaxonomy::GeometryNotTransferred,
             Self::MeshContainerUndecoded
             | Self::MeshBodyIdentityAssumed
             | Self::DialectLayerCollision
@@ -5293,6 +5298,7 @@ mod tests {
                 "mesh.container-unjoined",
                 "mesh.container-undecoded",
                 "mesh.container-missing",
+                "mesh.state-unresolved",
                 "mesh.attribute-not-transferred",
                 "mesh.guid-bytes-uninterpreted",
                 "mesh.component-flag-uninterpreted",

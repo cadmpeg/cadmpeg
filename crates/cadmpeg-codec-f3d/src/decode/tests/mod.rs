@@ -12,6 +12,7 @@ mod design_attach;
 mod extrude_assumptions;
 mod face_materials;
 mod header_recovery;
+mod mesh_projection;
 mod pcurves;
 mod procedural;
 mod procedural_blends;

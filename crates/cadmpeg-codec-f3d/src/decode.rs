@@ -4942,6 +4942,70 @@ fn collect_mesh_outcome(
     Ok(())
 }
 
+fn mesh_operation_is_output(operation: &crate::records::mesh::DesignMeshOperationBody) -> bool {
+    mesh_group_is_output(
+        operation.scope.bytes.as_ref(),
+        operation.group.record.record_index(),
+    )
+}
+
+fn mesh_group_is_output(bytes: &[u8], group: u32) -> bool {
+    use crate::design::decode::mesh_operations::plane_cut::{read_scope, PlaneCutReference};
+    let scope = read_scope(cadmpeg_core::decode::View::over_retained(bytes));
+    let target = |reference| match reference {
+        Some(PlaneCutReference::Local(target) | PlaneCutReference::TypedLocal { target, .. }) => {
+            Some(target)
+        }
+        _ => None,
+    };
+    let output = target(scope.references[1]);
+    scope.framing.is_none()
+        && scope.mode == Some(1)
+        && output == Some(group)
+        && output != target(scope.references[0])
+}
+
+fn mesh_assignment(
+    id: &str,
+    name: Option<&str>,
+    current: bool,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<
+    (
+        cadmpeg_ir::tessellation::Meshed,
+        Option<cadmpeg_ir::SourceObjectAssociation>,
+    ),
+    CodecError,
+> {
+    if current {
+        return Ok((
+            cadmpeg_ir::tessellation::Meshed::Definition {
+                definition: crate::tree::file_root_id(),
+                name: name
+                    .and_then(|name| cadmpeg_core::text::NonBlankString::new(name.to_owned())),
+                color: None,
+                visible: None,
+            },
+            None,
+        ));
+    }
+    let object_id = cadmpeg_core::text::NonBlankString::new(id.to_owned())
+        .ok_or_else(|| CodecError::Malformed("F3D mesh body id is blank".into()))?;
+    losses.push(
+        F3dLossCode::MeshStateUnresolved
+            .note(format!("mesh body {id} has no established geometry state")),
+    );
+    Ok((
+        cadmpeg_ir::tessellation::Meshed::Unresolved,
+        Some(cadmpeg_ir::SourceObjectAssociation {
+            format: cadmpeg_ir::codec_id!("f3d"),
+            geometry_role: None,
+            object_id,
+            instance_path: Vec::new(),
+        }),
+    ))
+}
+
 fn insert_mesh_texture_table(
     tables: &mut std::collections::HashMap<String, Vec<(String, cadmpeg_ir::assets::AssetId)>>,
     tessellation_id: &str,
@@ -5144,6 +5208,7 @@ fn project_mesh_bodies(
     }
     extend_unique_assets(&mut ir.model.assets, texture_assets)?;
     let mut texture_tables = std::collections::HashMap::new();
+    let mut body_roles = std::collections::HashMap::new();
     for feature in &native.design_mesh_features {
         let mut texture_table = Vec::new();
         for texture in feature.texture_table.resources_in_flags_order() {
@@ -5151,9 +5216,18 @@ fn project_mesh_bodies(
             let asset = texture.asset.clone();
             texture_table.push((source_id, asset));
         }
-        for body in feature.all_bodies() {
+        let listed = feature.bodies().iter().map(|body| (body, true));
+        let operations = feature
+            .operation_bodies
+            .iter()
+            .map(|operation| (&operation.body, mesh_operation_is_output(operation)));
+        for (body, current) in listed.chain(operations) {
             if let Some(tessellation_id) = &body.tessellation_id {
                 insert_mesh_texture_table(&mut texture_tables, tessellation_id, &texture_table)?;
+                body_roles.insert(
+                    tessellation_id.clone(),
+                    (body.placement.body_name(), current),
+                );
             }
         }
     }
@@ -5178,11 +5252,18 @@ fn project_mesh_bodies(
     }
     let mut unresolved = std::collections::BTreeMap::new();
     let mut projection = MeshProjection {
-        count: bodies.len(),
+        count: 0,
         unjoined,
         tessellations_by_scope: std::collections::HashMap::new(),
     };
     for mut body in bodies {
+        let (name, current) = body_roles
+            .remove(&body.id)
+            .ok_or_else(|| CodecError::Malformed("F3D joined mesh body has no role".into()))?;
+        if current {
+            projection.count += 1;
+        }
+        let (of, source_object) = mesh_assignment(&body.id, name, current, &mut report.losses)?;
         let texture_table = texture_tables.remove(&body.id).ok_or_else(|| {
             CodecError::Malformed("F3D joined mesh body has no owning texture table".into())
         })?;
@@ -5236,9 +5317,8 @@ fn project_mesh_bodies(
         .and_then(|mesh| mesh.with_triangle_groups(triangle_groups))
         .and_then(|mesh| mesh.with_texture_assignments(texture_assignments))
         .map_err(|err| CodecError::Malformed(err.to_string()))?
-        .with_of(cadmpeg_ir::tessellation::Meshed::definition(
-            crate::tree::file_root_id(),
-        ));
+        .with_of(of)
+        .with_source_object(source_object);
         ir.model.tessellations.push(tessellation);
     }
     if !texture_tables.is_empty() {
