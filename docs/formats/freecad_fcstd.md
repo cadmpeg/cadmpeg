@@ -1315,8 +1315,8 @@ to an unrelated application object.
 The decoder sets an occurrence's visibility to false when its view provider stores a false
 `Visibility`. A hidden container hides its descendants along that occurrence path. A link uses its
 own visibility, and a linked container uses its children's visibility. When a hidden object has its
-own occurrence and a link occurrence, the body leaves visibility unset and the object's occurrence
-states the hidden value. Placed mesh copies carry the visibility of their paths. The decoder leaves
+own occurrence and a link occurrence that is not hidden, the body leaves visibility unset and the
+object's occurrence states the hidden value. Placed mesh copies carry the visibility of their paths. The decoder leaves
 shown occurrences and meshes unset. FreeCAD's [link view implementation](https://github.com/FreeCAD/FreeCAD/blob/1.0.2/src/Gui/ViewProviderLink.cpp)
 distinguishes a linked root from child snapshots. The authored `product_assembly.FCStd` fixture
 stores link arrays and their visibility lists.

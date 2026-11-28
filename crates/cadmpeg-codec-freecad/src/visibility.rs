@@ -53,7 +53,7 @@ pub(crate) fn project(ir: &mut CadIr, gui: &Graph, parents: &HashMap<OccurrenceI
         .map(|definition| (definition.id.as_str(), definition))
         .collect::<HashMap<_, _>>();
     let mut own_definitions = HashSet::new();
-    let mut linked_definitions = HashSet::new();
+    let mut shown_by_link = HashSet::new();
     let mut own = HashMap::new();
     for occurrence in &ir.model.occurrences {
         let Some(definition) = definitions.get(occurrence.prototype.as_str()) else {
@@ -65,12 +65,12 @@ pub(crate) fn project(ir: &mut CadIr, gui: &Graph, parents: &HashMap<OccurrenceI
         if occurrence.native_ref.as_deref() == Some(object) {
             own_definitions.insert(definition.id.as_str());
             own.entry(object).or_insert(occurrence.id.as_str());
-        } else {
-            linked_definitions.insert(definition.id.as_str());
+        } else if occurrence.visible != Some(false) {
+            shown_by_link.insert(definition.id.as_str());
         }
     }
     let shared_bodies = own_definitions
-        .intersection(&linked_definitions)
+        .intersection(&shown_by_link)
         .filter_map(|id| {
             let definition = definitions[id];
             (definition
