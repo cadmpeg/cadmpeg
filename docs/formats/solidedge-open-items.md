@@ -88,7 +88,7 @@
 
 **Need.** A circular pattern of three instances 30 degrees apart, and a mirror of two features.
 
-### DR-1067. Mirror plane of an assembly mirror
+### DR-1100. Mirror plane of an assembly mirror
 
 **Question.** Where does an assembly mirror store its plane, its seed and the reversal that makes the copy an occurrence rather than a reflection?
 
@@ -96,7 +96,7 @@
 
 **Need.** Mirrors of one part about planes along each coordinate axis, and a mirror of a part that has no symmetry about the plane.
 
-### DR-1068. Declaration link word
+### DR-1101. Declaration link word
 
 **Question.** What does the `u16` at offset 22 of a type table declaration state?
 
