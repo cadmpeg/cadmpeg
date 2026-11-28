@@ -43,7 +43,7 @@ impl Admission {
     }
 
     /// Whether `finding` counts toward this route: its rule is listed, and
-    /// it is no finding of the design or process layer, which gives up no
+    /// it is no finding of the design layer, which gives up no
     /// content (§3.3) though it reports a listed rule inside a stored state.
     #[must_use]
     pub fn admits(&self, finding: &Finding) -> bool {
@@ -639,8 +639,8 @@ mod tests {
         assert!(!DRAFT_CORE.admits(&finding));
     }
 
-    /// The routes list model-class rules of the validator only: no design or
-    /// process rule (§3.3) and no codec's own rule.
+    /// The routes list model-class rules of the validator only: no design
+    /// rule (§3.3) and no codec's own rule.
     #[test]
     fn routes_list_only_model_class_validator_rules() {
         for allowed in [DRAFT_CORE, RHINO_DRAFT, RHINO_INSTANCE, CATIA_ADMISSION] {
@@ -649,7 +649,6 @@ mod tests {
                 assert!(
                     !name.contains('/')
                         && !name.starts_with("design.")
-                        && !name.starts_with("process.")
                         && !name.starts_with("test."),
                     "{name}"
                 );

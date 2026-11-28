@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Expressions and parameter references (§5.12, §5.13): every expression the
-//! design root states, a program's statements, a sheet-metal rule's bend
-//! allowances, and a process parameter's references.
+//! design root states and a sheet-metal rule's bend allowances.
 //!
 //! A `Neutral` tree reads only after its canonical text parses and prints
 //! back to itself, and a design expression's references are design
