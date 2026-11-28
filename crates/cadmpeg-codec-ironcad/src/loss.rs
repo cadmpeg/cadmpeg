@@ -6,6 +6,7 @@ use cadmpeg_ir::report::Severity;
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("ironcad");
 
+cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IronCadLossCode {
     ContainerNoncanonical,
@@ -24,12 +25,15 @@ pub(crate) enum IronCadLossCode {
     SurfaceUntyped,
     PlacementBoundByOrder,
     PlacementUnbound,
+    PlacementMatrixSearched,
+    PlacementRecordVersionUnrecognized,
     AssemblyFlattened,
     AssemblyBoundByOrder,
     PropertyUnread,
     UnitsUnrecognized,
     UnitsScaleConflict,
     SceneStreamsPending,
+}
 }
 
 impl IronCadLossCode {
@@ -81,6 +85,13 @@ impl IronCadLossCode {
             Self::PlacementUnbound => (
                 "placement.unbound",
                 LossTaxonomy::AssemblyPlacementsNotTransferred,
+            ),
+            Self::PlacementMatrixSearched => {
+                ("placement.matrix-searched", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::PlacementRecordVersionUnrecognized => (
+                "placement.record-version-unrecognized",
+                LossTaxonomy::DecodeDiagnostic,
             ),
             Self::AssemblyFlattened => (
                 "assembly.flattened",

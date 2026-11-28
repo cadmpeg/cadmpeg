@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A Fixed ASCII file with no Terminate card decodes every complete record.
 
-#![allow(clippy::unwrap_used)]
-
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
@@ -321,7 +319,9 @@ fn assert_dialect(decoded: &DecodeResult, global_complete: bool) {
     assert_eq!(
         matched.admission(),
         &Admission::Unverified {
-            using: cadmpeg_core::dialect::Grammar::of(&crate::dialect::IGES_5_3_FIXED_ASCII),
+            using: cadmpeg_core::dialect::Grammar::of(
+                &crate::dialect::registry_ids::IGES_5_3_FIXED_ASCII
+            ),
         }
     );
     assert_eq!(declared["representation"], "fixed-ascii");
