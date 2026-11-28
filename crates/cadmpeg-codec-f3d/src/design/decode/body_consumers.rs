@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bodies that a `Combine`, Remove, or join `Extrude` scope names as consumed.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
@@ -24,21 +24,22 @@ pub(crate) const EXTRUDE_TYPE_GUID: &str = "DD405BC2-D673-44F0-8833-5CB2A1C186C7
 const EXTRUDE_TYPE_VERSION: u32 = 8;
 const LOCAL_REFERENCE_LEN: usize = 11;
 
-/// Design entity suffixes of the bodies whose hidden browser nodes a consuming
-/// scope selects.
+/// The Design entity suffix of each body whose hidden browser node a
+/// consuming scope selects, with the entity ids of the scopes that select it.
 pub(super) fn consumed_body_entities(
     root: View<'_>,
     meta: &MetaStream,
     listed: impl Fn(u64) -> bool,
-) -> Result<HashSet<u64>, CodecError> {
-    Ok(consumed_nodes(root, meta, listed)?
-        .into_iter()
-        .map(|consumed| consumed.entity)
-        .collect())
+) -> Result<HashMap<u64, BTreeSet<u64>>, CodecError> {
+    let mut consumed = HashMap::<u64, BTreeSet<u64>>::new();
+    for node in consumed_nodes(root, meta, listed)? {
+        consumed.entry(node.entity).or_default().insert(node.scope);
+    }
+    Ok(consumed)
 }
 
 /// Record on each join `Extrude` scope the participant bodies whose hidden
-/// browser nodes it selects and whose body-map pairs leave the current model.
+/// browser nodes it selects and whose body-map pairs name it as a consumer.
 pub(crate) fn mark_join_consumed_bodies(
     scan: &ContainerScan,
     bindings: &[DesignBodyBinding],
@@ -56,13 +57,10 @@ pub(crate) fn mark_join_consumed_bodies(
             continue;
         };
         let stream = crate::ids::native_scope(&entry.name);
-        let history_only: HashSet<u64> = bindings
+        let consumers: HashMap<u64, &[u64]> = bindings
             .iter()
-            .filter(|binding| {
-                binding.history_only
-                    && crate::ids::native_stream(binding.id()) == Some(stream.as_str())
-            })
-            .map(|binding| binding.entity_suffix)
+            .filter(|binding| crate::ids::native_stream(binding.id()) == Some(stream.as_str()))
+            .map(|binding| (binding.entity_suffix, binding.consumers.as_slice()))
             .collect();
         let mut by_scope = HashMap::<u64, Vec<DesignCombineBodyNode>>::new();
         let listed = |entity: u64| {
@@ -76,7 +74,10 @@ pub(crate) fn mark_join_consumed_bodies(
             let (true, Some(node)) = (consumed.join, consumed.node) else {
                 continue;
             };
-            if !history_only.contains(&consumed.entity) {
+            if !consumers
+                .get(&consumed.entity)
+                .is_some_and(|scopes| scopes.contains(&consumed.scope))
+            {
                 continue;
             }
             let nodes = by_scope.entry(consumed.scope).or_default();
@@ -166,7 +167,7 @@ fn consumed_nodes(
     });
     let mut named = Vec::new();
     super::body_reference_tails::for_each_selection(root, meta, &frames, |frame, selected| {
-        let Some(scope) = owner(bytes, frame).filter(|owner| consumers.contains(owner)) else {
+        let Some(scope) = owner(bytes, frame, &consumers) else {
             return;
         };
         for node in selected {
@@ -253,11 +254,14 @@ fn entities_of(meta: &MetaStream, selected: impl Fn(&str) -> bool) -> HashSet<u6
         .collect()
 }
 
-/// A selection record ends with a local reference to the scope that owns it.
-fn owner(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<u64> {
+/// The scope among `owners` that owns a selection record: the record ends
+/// with a local reference to it.
+fn owner(bytes: &[u8], frame: PrimaryRecordFrame, owners: &HashSet<u64>) -> Option<u64> {
     let mut cursor = frame.member_end.checked_sub(LOCAL_REFERENCE_LEN)?;
-    let (owner, _) = take_reference(bytes, &mut cursor)?.into_local()?;
-    (cursor == frame.member_end).then_some(owner)
+    take_reference(bytes, &mut cursor)
+        .and_then(crate::bytes::Reference::into_local)
+        .map(|(owner, _)| owner)
+        .filter(|owner| owners.contains(owner) && cursor == frame.member_end)
 }
 
 /// The references of a browser node: its hidden flag, its body entity, and
