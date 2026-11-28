@@ -366,7 +366,6 @@ fn bind_cut(both: bool, surviving: u32) -> (ProfileRef, Vec<LossNote>, Vec<Sketc
             "Extrude",
             usize::try_from(draft.paired_byte_offset - draft.feature_ordinal_offset).unwrap(),
             false,
-            false,
         )
         .unwrap();
     draft.previous_history_state_id_offset =

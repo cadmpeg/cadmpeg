@@ -2809,8 +2809,8 @@ The history-state word is at offset 30; the u32, f64, u32, and next local
 reference are at offsets 34, 38, 46, and 50. The variable-width field is at
 offset 61, the final reference at 63, and the two zero bytes at 74.
 A three-byte field moves the final reference and zero tail one byte later and gives a
-77-byte tail. The 88-byte tail has the additional local reference at offset
-30 and a three-byte field. The history-state word is at offset 41; the u32, f64,
+77-byte tail. The 88-byte tail has an eleven-byte reference in the slot at
+offset 30 and a three-byte field. The history-state word is at offset 41; the u32, f64,
 u32, and next local reference are at offsets 45, 49, 57, and 61. The field
 is at offset 72, the final reference at 75, and the two zero bytes at 86.
 A two-byte field moves the final reference and zero tail one byte earlier

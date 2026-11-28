@@ -1209,6 +1209,8 @@ fn ordinary_rigid_group_tail_takes_a_null_slot_and_a_flagged_two_byte_field() {
             null::PREVIOUS_HISTORY_STATE_ID,
         ),
         (Slot::Null, &[1, 0, 0], 78, null::PREVIOUS_HISTORY_STATE_ID),
+        (Slot::Absent, &[1, 0, 0], 77, 30),
+        (Slot::Present, &[1, 0, 0], 88, 41),
         (Slot::Absent, &[1, 1], 76, 30),
         (Slot::Present, &[1, 1], 87, 41),
     ] {
@@ -1269,6 +1271,14 @@ fn ordinary_rigid_group_tail_takes_a_null_slot_and_a_flagged_two_byte_field() {
                 "tail length {tail_length}, mutation {at}"
             );
         }
+        if field.len() == 3 {
+            let mut bad = bytes.clone();
+            bad[tail_at + field_at] = 0;
+            assert!(
+                parse(&bad).is_none(),
+                "tail length {tail_length}, tag 0 with three bytes"
+            );
+        }
     }
 }
 
@@ -1281,6 +1291,7 @@ fn unadmitted_rigid_group_frames_emit_a_loss() {
     for (frame, tail, prologue_mutation, nonempty_properties) in [
         (257, 76, None, false),
         (258, 77, None, false),
+        (259, 78, None, false),
         (268, 87, None, false),
         (269, 88, None, false),
         (273, 88, Some(prefix::LEADING_BLOCK_PRESENCE), false),
@@ -1317,8 +1328,18 @@ fn unadmitted_rigid_group_frames_emit_a_loss() {
             }
         } else {
             let mut replacement = Vec::new();
-            push_ordinary_tail(&mut replacement, tail >= 87, tail == 77 || tail == 88);
-            replacement[if tail < 80 { 61 } else { 72 }] = 2;
+            push_ordinary_tail(&mut replacement, tail >= 87, tail != 76 && tail != 87);
+            if tail == 78 {
+                replacement.insert(
+                    crate::layout::ordinary_rigid_group_null_tail_77::NULL_REFERENCE,
+                    0,
+                );
+            }
+            replacement[match tail {
+                76 | 77 => 61,
+                78 => 62,
+                _ => 72,
+            }] = 2;
             bytes.splice(181..257, replacement);
         }
         assert_eq!(

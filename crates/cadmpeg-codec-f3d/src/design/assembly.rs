@@ -364,6 +364,11 @@ impl OrdinaryRigidGroupTail {
         })
     }
 
+    /// The length of each form.
+    pub(crate) fn lengths() -> impl Iterator<Item = usize> {
+        Self::forms().map(|form| form.end)
+    }
+
     /// The previous-history offset of each form that closes at `length`.
     pub(crate) fn previous_history_offsets(length: usize) -> impl Iterator<Item = usize> {
         Self::forms()
