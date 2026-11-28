@@ -506,38 +506,40 @@ pub struct RollingBallThirdSide<V = Vector3> {
     pub flag: bool,
 }
 
-crate::schema::schema_mirror! {
-    [
-        /// Native optional-radius selector in a rolling-ball construction.
-        #[derive(
-            Debug,
-            Clone,
-            PartialEq,
-            Serialize,
-            cadmpeg_derive::DeserializeTagged,
-            cadmpeg_derive::StructuralOrd,
-        )]
-        #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-        pub enum RollingBallRadiusSelector<T = f64>
-    ]
-    [
-        #[cfg(feature = "schema")]
-        #[allow(dead_code)]
-        /// Native optional-radius selector in a rolling-ball construction.
-        #[derive(JsonSchema)]
-        #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+/// Native optional-radius selector in a rolling-ball construction.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RollingBallRadiusSelector<T = f64> {
+    /// The construction states no radius.
+    None {},
+    /// Explicit native selector scalar.
+    Value {
+        /// Stored scalar value.
+        value: T,
+    },
+}
 
-        enum RollingBallRadiusSelectorSchema<T = f64>
-    ]
-    {
-        /// The construction states no radius.
-        None {},
-        /// Explicit native selector scalar.
-        Value {
-            /// Stored scalar value.
-            value: T,
-        },
-    }
+#[cfg(feature = "schema")]
+#[doc(hidden)]
+/// Native optional-radius selector in a rolling-ball construction.
+#[derive(JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+
+pub enum RollingBallRadiusSelectorSchema<T = f64> {
+    /// The construction states no radius.
+    None {},
+    /// Explicit native selector scalar.
+    Value {
+        /// Stored scalar value.
+        value: T,
+    },
 }
 
 #[cfg(feature = "schema")]

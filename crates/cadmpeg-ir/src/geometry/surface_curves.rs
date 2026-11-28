@@ -294,28 +294,27 @@ impl SurfaceCurveTail {
     }
 }
 
-crate::schema::schema_mirror! {
-    [
-        /// Cache-first surface-curve tail paired with its family-specific flags.
-        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
-        #[serde(deny_unknown_fields)]
-        pub struct SurfaceCurveCacheFirst<F>
-    ]
-    [
-        #[cfg(feature = "schema")]
-        #[allow(dead_code)]
-        /// Cache-first surface-curve tail paired with its family-specific flags.
-        #[derive(JsonSchema)]
-        #[serde(deny_unknown_fields)]
+/// Cache-first surface-curve tail paired with its family-specific flags.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[serde(deny_unknown_fields)]
+pub struct SurfaceCurveCacheFirst<F> {
+    /// Family-independent cache-first fields.
+    pub form: SurfaceCurveTail,
+    /// Flags admitted by the selected surface-curve family.
+    pub flags: F,
+}
 
-        struct SurfaceCurveCacheFirstSchema<F>
-    ]
-    {
-        /// Family-independent cache-first fields.
-        pub form: SurfaceCurveTail,
-        /// Flags admitted by the selected surface-curve family.
-        pub flags: F,
-    }
+#[cfg(feature = "schema")]
+#[doc(hidden)]
+/// Cache-first surface-curve tail paired with its family-specific flags.
+#[derive(JsonSchema)]
+#[serde(deny_unknown_fields)]
+
+pub struct SurfaceCurveCacheFirstSchema<F> {
+    /// Family-independent cache-first fields.
+    pub form: SurfaceCurveTail,
+    /// Flags admitted by the selected surface-curve family.
+    pub flags: F,
 }
 
 #[cfg(feature = "schema")]

@@ -3,14 +3,6 @@
 
 use serde::Serialize;
 
-macro_rules! schema_mirror {
-    ([$($actual:tt)*] [$($schema:tt)*] { $($body:tt)* }) => {
-        $($actual)* { $($body)* }
-        $($schema)* { $($body)* }
-    };
-}
-pub(crate) use schema_mirror;
-
 pub mod rewrite;
 /// Caller-accounted structural JSON projection.
 pub mod structural;

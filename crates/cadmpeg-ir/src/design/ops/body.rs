@@ -465,80 +465,111 @@ pub enum SplitMethod {
     Project(Box<ProjectionDirection>),
 }
 
-crate::schema::schema_mirror! {
-    [
-        /// The pieces a split keeps. `S` is the side flag of the tools, or one per
-        /// element.
-        #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+/// The pieces a split keeps. `S` is the side flag of the tools, or one per
+/// element.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields,
+    bound(
+        serialize = "S: Serialize",
+        deserialize = "S: ::serde::de::DeserializeOwned"
+    )
+)]
+pub enum Kept<S> {
+    /// Every piece.
+    All {
+        /// The form of the pieces. `None` means not read.
         #[serde(
-            tag = "kind",
-            content = "value",
-            rename_all = "snake_case",
-            deny_unknown_fields,
-            bound(
-                serialize = "S: Serialize",
-                deserialize = "S: ::serde::de::DeserializeOwned"
-            )
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_form"
         )]
-        pub enum Kept<S>
-    ]
-    [
-        #[cfg(feature = "schema")]
-        #[allow(dead_code)]
-        /// The pieces a split keeps. `S` is the side flag of the tools, or one per
-        /// element.
-        #[derive(JsonSchema)]
+        form: Option<PieceForm>,
+    },
+    /// For each side-defining tool or element, the side its oriented normal
+    /// points to, or the other side where the flag is true.
+    Side {
+        /// The flags.
+        side: S,
+    },
+    /// The kept or removed pieces. A piece pick targets the input face or
+    /// body that the split cuts and locates the piece by its domain.
+    Pieces {
+        /// The kept pieces.
         #[serde(
-            tag = "kind",
-            content = "value",
-            rename_all = "snake_case",
-            deny_unknown_fields,
-            bound(
-                serialize = "S: Serialize",
-                deserialize = "S: ::serde::de::DeserializeOwned"
-            )
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_keep"
         )]
+        keep: Option<Box<SetSelection>>,
+        /// The removed pieces.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_remove"
+        )]
+        remove: Option<Box<SetSelection>>,
+    },
+    /// A source choice whose meaning is not established.
+    Native(NonBlankString),
+}
 
-        enum KeptSchema<S>
-    ]
-    {
-        /// Every piece.
-        All {
-            /// The form of the pieces. `None` means not read.
-            #[serde(
-                default,
-                skip_serializing_if = "Option::is_none",
-                deserialize_with = "deserialize_form"
-            )]
-            form: Option<PieceForm>,
-        },
-        /// For each side-defining tool or element, the side its oriented normal
-        /// points to, or the other side where the flag is true.
-        Side {
-            /// The flags.
-            side: S,
-        },
-        /// The kept or removed pieces. A piece pick targets the input face or
-        /// body that the split cuts and locates the piece by its domain.
-        Pieces {
-            /// The kept pieces.
-            #[serde(
-                default,
-                skip_serializing_if = "Option::is_none",
-                deserialize_with = "deserialize_keep"
-            )]
-            keep: Option<Box<SetSelection>>,
-            /// The removed pieces.
-            #[serde(
-                default,
-                skip_serializing_if = "Option::is_none",
-                deserialize_with = "deserialize_remove"
-            )]
-            remove: Option<Box<SetSelection>>,
-        },
-        /// A source choice whose meaning is not established.
-        Native(NonBlankString),
-    }
+#[cfg(feature = "schema")]
+#[doc(hidden)]
+/// The pieces a split keeps. `S` is the side flag of the tools, or one per
+/// element.
+#[derive(JsonSchema)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields,
+    bound(
+        serialize = "S: Serialize",
+        deserialize = "S: ::serde::de::DeserializeOwned"
+    )
+)]
+
+pub enum KeptSchema<S> {
+    /// Every piece.
+    All {
+        /// The form of the pieces. `None` means not read.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_form"
+        )]
+        form: Option<PieceForm>,
+    },
+    /// For each side-defining tool or element, the side its oriented normal
+    /// points to, or the other side where the flag is true.
+    Side {
+        /// The flags.
+        side: S,
+    },
+    /// The kept or removed pieces. A piece pick targets the input face or
+    /// body that the split cuts and locates the piece by its domain.
+    Pieces {
+        /// The kept pieces.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_keep"
+        )]
+        keep: Option<Box<SetSelection>>,
+        /// The removed pieces.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_remove"
+        )]
+        remove: Option<Box<SetSelection>>,
+    },
+    /// A source choice whose meaning is not established.
+    Native(NonBlankString),
 }
 
 #[cfg(feature = "schema")]

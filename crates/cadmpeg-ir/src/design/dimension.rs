@@ -11,47 +11,50 @@ use super::selection::OccurrencePath;
 use crate::features::ParameterId;
 use crate::ids::ProductDefinitionId;
 
-crate::schema::schema_mirror! {
-    [
-        /// A value that a parameter can drive: a literal, or a binding to a
-        /// parameter. A bound dimension stores no value.
-        #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
-        #[serde(
-            tag = "kind",
-            content = "value",
-            rename_all = "snake_case",
-            deny_unknown_fields,
-            bound(
-                serialize = "T: Serialize, P: Serialize",
-                deserialize = "T: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
-            )
-        )]
-        pub enum Dimension<T, P = ParameterId>
-    ]
-    [
-        /// A value that a parameter can drive: a literal, or a binding to a
-        /// parameter. A bound dimension stores no value.
-        #[cfg(feature = "schema")]
-        #[allow(dead_code)]
-        #[derive(JsonSchema)]
-        #[schemars(
-            tag = "kind",
-            content = "value",
-            rename_all = "snake_case",
-            deny_unknown_fields
-        )]
-        enum DimensionSchema<T, P>
-    ]
-    {
-        /// The value itself.
-        Literal(T),
-        /// A binding to a parameter of the scope that holds the dimension.
-        Parameter(P),
-        /// A binding to a parameter with the opposite sign, or the complement
-        /// where `T` is `bool`. It occurs only where `T` is a signed quantity or
-        /// `bool`.
-        Negated(P),
-    }
+/// A value that a parameter can drive: a literal, or a binding to a
+/// parameter. A bound dimension stores no value.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields,
+    bound(
+        serialize = "T: Serialize, P: Serialize",
+        deserialize = "T: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
+    )
+)]
+pub enum Dimension<T, P = ParameterId> {
+    /// The value itself.
+    Literal(T),
+    /// A binding to a parameter of the scope that holds the dimension.
+    Parameter(P),
+    /// A binding to a parameter with the opposite sign, or the complement
+    /// where `T` is `bool`. It occurs only where `T` is a signed quantity or
+    /// `bool`.
+    Negated(P),
+}
+
+/// A value that a parameter can drive: a literal, or a binding to a
+/// parameter. A bound dimension stores no value.
+#[cfg(feature = "schema")]
+#[doc(hidden)]
+#[derive(JsonSchema)]
+#[schemars(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum DimensionSchema<T, P> {
+    /// The value itself.
+    Literal(T),
+    /// A binding to a parameter of the scope that holds the dimension.
+    Parameter(P),
+    /// A binding to a parameter with the opposite sign, or the complement
+    /// where `T` is `bool`. It occurs only where `T` is a signed quantity or
+    /// `bool`.
+    Negated(P),
 }
 
 #[cfg(feature = "schema")]
