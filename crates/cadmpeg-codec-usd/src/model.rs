@@ -602,6 +602,7 @@ impl Builder<'_, '_, '_, '_> {
             .relationship_targets("material:binding")
             .into_iter()
             .next()
+            .filter(|_| role != Role::Mesh || self.meshed.contains(&definition))
         {
             match crate::schema::shading::material(self.stage, &target, &mut self.issues) {
                 Bound::Surface(surface) => {

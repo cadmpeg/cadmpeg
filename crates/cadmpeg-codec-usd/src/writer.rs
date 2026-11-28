@@ -964,7 +964,7 @@ impl<'ir> Writer<'ir> {
         } else {
             self.definition_meshes(&occurrence.prototype)
         };
-        if root.is_none() && children.is_empty() && !shared && occurrence_binding.is_none() {
+        if root.is_none() && children.is_empty() && !shared {
             match (bodies.as_slice(), meshes.as_slice()) {
                 ([body], []) => {
                     if named_as(body, occurrence.name.as_deref().unwrap_or("Occurrence")) {
