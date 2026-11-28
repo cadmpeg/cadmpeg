@@ -218,9 +218,12 @@ pub(super) fn spline(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
     let mut at = 0;
     compact_int(bytes, &mut at)?;
     let mut view = View::over_retained(bytes.get(at..)?);
-    let inline = |view: &mut View<'_>| {
-        let token = view.u8()?;
-        (token % 4 == 1).then_some(u32::from(token / 4))
+    let compact_uint = |view: &mut View<'_>| {
+        let unread = view.unread();
+        let mut offset = 0;
+        let value = compact_int(unread, &mut offset)?;
+        view.skip(offset)?;
+        Some(value)
     };
     let kind = view.u8()?;
     if kind == 0x0e {
@@ -228,7 +231,7 @@ pub(super) fn spline(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
     }
     let spans = match kind {
         0x1e | 0x3e | 0x7e => 1,
-        0x1a | 0x3a => usize::try_from(inline(&mut view)?).ok()?,
+        0x1a | 0x3a => usize::try_from(compact_uint(&mut view)?).ok()?,
         0x16 => {
             let center = view.f64_le()?;
             if !center.is_finite() || center <= 0.0 {
@@ -239,20 +242,22 @@ pub(super) fn spline(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
         _ => return None,
     };
     let stored_span = view.f64_le()?;
-    let degree = inline(&mut view)?;
-    let count = inline(&mut view)?;
+    let degree = compact_uint(&mut view)?;
+    let count = usize::try_from(compact_uint(&mut view)?).ok()?;
     if !matches!(
         (kind, degree),
-        (0x1e, 1 | 4 | 5) | (0x1a | 0x3a | 0x3e | 0x7e, 5) | (0x16, 11)
+        (0x1e, 1..=5) | (0x1a | 0x3a | 0x3e | 0x7e, 5) | (0x16, 11)
     ) || count < 2
         || spans == 0
     {
         return None;
     }
     let extended = matches!(kind, 0x3a | 0x3e | 0x7e);
-    let leading = match (extended, view.u8()?) {
-        (true, 0x08) => usize::try_from(inline(&mut view)?).ok()?,
-        (_, 0x0c) => 0,
+    let (leading, explicit_mults) = match (extended, view.u8()?) {
+        (true, 0x08) => (usize::try_from(compact_uint(&mut view)?).ok()?, false),
+        (_, 0x0c) => (0, false),
+        (_, 0x04) if matches!(kind, 0x1a | 0x3a) => (0, true),
+        (true, 0x00) if kind == 0x3a => (usize::try_from(compact_uint(&mut view)?).ok()?, true),
         _ => return None,
     };
     let distinct = (0..count)
@@ -261,17 +266,42 @@ pub(super) fn spline(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
     if !cadmpeg_ir::geometry::nurbs::knots_strictly_increasing(&distinct) {
         return None;
     }
-
-    let points = (0..degree + 1 + 3 * (count - 2))
+    let multiplicities: Vec<u32> = if explicit_mults {
+        let mults = (0..count)
+            .map(|_| compact_uint(&mut view))
+            .collect::<Option<Vec<_>>>()?;
+        if *mults.first()? != degree + 1
+            || *mults.last()? != degree + 1
+            || mults[1..count - 1].iter().any(|&m| m == 0 || m > degree)
+        {
+            return None;
+        }
+        mults
+    } else {
+        (0..count)
+            .map(|i| {
+                if i == 0 || i + 1 == count {
+                    degree + 1
+                } else {
+                    3
+                }
+            })
+            .collect()
+    };
+    let knot_sum: usize = multiplicities
+        .iter()
+        .try_fold(0usize, |acc, &m| acc.checked_add(usize::try_from(m).ok()?))?;
+    let pole_count = knot_sum.checked_sub(usize::try_from(degree.checked_add(1)?).ok()?)?;
+    let points = (0..pole_count)
         .map(|_| Some(Point2::new(view.f64_le()?, view.f64_le()?)))
         .collect::<Option<Vec<_>>>()?;
     let last = distinct.len() - 1;
     let trailing = if extended {
-        usize::try_from(inline(&mut view)?).ok()?
+        usize::try_from(compact_uint(&mut view)?).ok()?
     } else {
         0
     };
-    if kind == 0x7e && inline(&mut view)? != 1 {
+    if kind == 0x7e && compact_uint(&mut view)? != 1 {
         return None;
     }
     let stop = leading.checked_add(spans)?;
@@ -284,11 +314,8 @@ pub(super) fn spline(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
     let range = [distinct[leading], distinct[stop]];
     let knots: Vec<_> = distinct
         .into_iter()
-        .enumerate()
-        .flat_map(|(i, t)| {
-            let multiplicity = if i == 0 || i == last { degree + 1 } else { 3 };
-            (0..multiplicity).map(move |_| t)
-        })
+        .zip(multiplicities)
+        .flat_map(|(t, m)| (0..m).map(move |_| t))
         .collect();
     let nurbs = PcurveNurbs::from_lanes(degree, knots, points, None, false).ok()?;
     Some((PcurveGeometry::Nurbs { nurbs }, range))
@@ -730,5 +757,86 @@ mod tests {
         }
         let (_, range) = spline(&bytes).expect("valid fixture trim");
         assert_eq!(range, [-1.0, 2.0]);
+    }
+
+    #[test]
+    fn single_span_cubic_spline_decodes_exact_bezier_pcurve() {
+        let mut bytes = vec![0x05, 0x1e];
+        bytes.extend(2.0_f64.to_le_bytes());
+        bytes.extend([0x0d, 0x09, 0x0c]); // degree 3, 2 distinct knots, uniform marker
+        for value in [1.0_f64, 3.0, 0.0, 2.0, 1.0, 2.0, 2.0, 2.0, 3.0, 2.0] {
+            bytes.extend(value.to_le_bytes());
+        }
+        let (curve, range) = spline(&bytes).expect("cubic single-span pcurve");
+        assert_eq!(range, [1.0, 3.0]);
+        let mid = pcurve_uv(EvaluationAdmission::Standard, &curve, 2.0)
+            .expect("midpoint")
+            .get();
+        assert!((mid.u - 1.5).abs() < CHART_FIT_ERROR);
+        assert!((mid.v - 2.0).abs() < CHART_FIT_ERROR);
+    }
+
+    #[test]
+    fn explicit_multiplicity_spline_decodes_0x1a_and_extended_0x3a() {
+        // Form 0x1a: 2 spans, degree 5, 3 distinct knots, explicit multiplicities [6, 2, 6] => 8 poles.
+        let mut bytes = vec![0x05, 0x1a, 0x09];
+        bytes.extend(1.5_f64.to_le_bytes());
+        bytes.extend([0x15, 0x0d, 0x04]);
+        for knot in [0.0_f64, 1.0, 2.5] {
+            bytes.extend(knot.to_le_bytes());
+        }
+        bytes.extend([0x19, 0x09, 0x19]);
+        for i in 0..8_u32 {
+            bytes.extend(f64::from(i).to_le_bytes());
+            bytes.extend(2.0_f64.to_le_bytes());
+        }
+        let (curve, range) = spline(&bytes).expect("explicit multiplicity 0x1a");
+        assert_eq!(range, [0.0, 2.5]);
+        let mid = pcurve_uv(EvaluationAdmission::Standard, &curve, 1.0)
+            .expect("interior evaluation")
+            .get();
+        assert!((mid.v - 2.0).abs() < CHART_FIT_ERROR);
+
+        // Reject invalid interior multiplicity (> degree).
+        let mut bad = bytes.clone();
+        bad[14 + 24 + 1] = 0x19;
+        assert!(spline(&bad).is_none());
+
+        // Extended 0x3a with marker 0x00 (leading=1) and explicit multiplicities [6, 2, 3, 6] => 11 poles.
+        let mut ext = vec![0x05, 0x3a, 0x05];
+        ext.extend(2.0_f64.to_le_bytes());
+        ext.extend([0x15, 0x11, 0x00, 0x05]);
+        for knot in [-1.0_f64, 0.0, 2.0, 4.0] {
+            ext.extend(knot.to_le_bytes());
+        }
+        ext.extend([0x19, 0x09, 0x0d, 0x19]);
+        for i in 0..11_u32 {
+            ext.extend(f64::from(i).to_le_bytes());
+            ext.extend((-1.0_f64).to_le_bytes());
+        }
+        ext.push(0x05); // trailing = 1
+        let (_, ext_range) = spline(&ext).expect("extended explicit multiplicity 0x3a");
+        assert_eq!(ext_range, [0.0, 2.0]);
+    }
+
+    #[test]
+    fn spline_decodes_multibyte_compact_int_counts() {
+        let count = 65_usize;
+        let spans = count - 1;
+        let mut bytes = vec![0x05, 0x1a, 0x04, u8::try_from(spans).expect("span count")];
+        bytes.extend(1.0_f64.to_le_bytes());
+        bytes.extend([0x15, 0x04, u8::try_from(count).expect("knot count"), 0x0c]);
+        for i in 0..count {
+            let knot = f64::from(u32::try_from(i).expect("knot index"));
+            bytes.extend(knot.to_le_bytes());
+        }
+        let pole_count = 6 + 3 * (count - 2);
+        for i in 0..pole_count {
+            let coord = f64::from(u32::try_from(i).expect("pole index"));
+            bytes.extend(coord.to_le_bytes());
+            bytes.extend(0.0_f64.to_le_bytes());
+        }
+        let (_, range) = spline(&bytes).expect("multibyte compact_int spline");
+        assert_eq!(range, [0.0, 64.0]);
     }
 }
