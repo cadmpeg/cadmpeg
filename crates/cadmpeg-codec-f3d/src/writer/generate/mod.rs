@@ -192,7 +192,7 @@ fn unwritten_sketch_edits(
                 return false;
             };
             planar_curve(&stored.geometry).is_some_and(|geometry| {
-                curve != &geometry || (entity.construction == Some(true)) != stored.construction
+                curve != &geometry || entity.construction != stored.construction.then_some(true)
             })
         })
         .collect::<Vec<_>>();

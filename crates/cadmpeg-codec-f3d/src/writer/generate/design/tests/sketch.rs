@@ -637,6 +637,35 @@ fn unwritten_sidecarless_sketch_edit_is_reported() {
 }
 
 #[test]
+fn an_explicit_false_construction_edit_is_reported() {
+    let mut ir = timeline_less_sketches();
+    let entity = ir
+        .design
+        .sketch_entities
+        .iter_mut()
+        .find(|entity| {
+            matches!(
+                entity.definition,
+                EntityDefinition::Free(PlanarCurve::Circle { .. })
+            ) && entity.construction.is_none()
+        })
+        .expect("a circle with an unstated construction flag");
+    entity.construction = Some(false);
+    let id = entity.id.clone();
+    let sketch = entity.sketch.clone();
+    let (report, _) = write(&ir);
+    for id in [id.as_str(), sketch.as_str()] {
+        assert!(
+            report.losses.iter().any(|loss| {
+                loss.code.local_code() == "edit.dropped" && loss.message.contains(id)
+            }),
+            "{id}: {:#?}",
+            report.losses
+        );
+    }
+}
+
+#[test]
 fn sketches_on_origin_planes_decode_back() {
     let (ir, frames) = scoped_sketches();
     let (_, decoded) = write(&ir);
