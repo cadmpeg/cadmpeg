@@ -372,7 +372,12 @@ fn operation(feature: &LegacyFeature) -> Result<FeatureOperation, CodecError> {
             }
             OperationFamily::Extrude
         }
-        LegacyOperation::Revolve { .. } => OperationFamily::Revolve,
+        value @ LegacyOperation::Revolve { .. } => {
+            if let Some(operation) = swept::revolve(value) {
+                return Ok(operation);
+            }
+            OperationFamily::Revolve
+        }
         LegacyOperation::Sweep { .. } => OperationFamily::Sweep,
         LegacyOperation::Loft { .. } => OperationFamily::Loft,
         LegacyOperation::Rib { .. } => OperationFamily::Rib,
