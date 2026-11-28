@@ -76,9 +76,10 @@ pub(crate) fn prepare_configurations_for_write(
         crate::codec_digests::baseline(digests, "sldprt_neutral_configuration_local_sha256");
     let neutral_changed = baseline.is_none_or(|hash| hash != neutral_hash);
     let mut regenerate = neutral_changed && projected.len() != ir.model.configurations.len()
-        || native
-            .as_ref()
-            .is_some_and(|native| native.feature_histories.is_empty());
+        || baseline.is_none()
+            && native
+                .as_ref()
+                .is_some_and(|native| native.feature_histories.is_empty());
     for desired in &ir.model.configurations {
         let Some(current) = projected.iter().find(|current| {
             desired.native_ref.is_some() && current.native_ref == desired.native_ref

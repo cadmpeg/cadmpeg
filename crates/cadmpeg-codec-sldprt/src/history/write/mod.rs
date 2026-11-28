@@ -148,33 +148,79 @@ pub(crate) fn prepare_features_for_write(
             (None, Some(_)) => true,
             (None, None) => false,
         };
-    if baseline_neutral.is_none() && baseline_native.is_none() {
-        validate_selection_edits(&ir.model.features, native.as_ref(), edits)?;
-        return sync_neutral_features(ir, &ir.model.parameters, &ir.geometry.bodies, native, edits);
+    let metadata_differs = native.as_ref().is_some_and(|native| {
+        ir.model.features.iter().any(|feature| {
+            native
+                .feature_histories
+                .iter()
+                .flat_map(|history| &history.features)
+                .find(|record| feature.native_ref.as_deref() == Some(record.id.as_str()))
+                .is_some_and(|record| {
+                    feature.name.as_deref().unwrap_or_default() != record.name
+                        || feature
+                            .suppressed
+                            .is_some_and(|suppressed| suppressed != record.suppressed)
+                })
+        })
+    });
+    if !neutral_changed && !metadata_differs {
+        return Ok(features::PreparedFeatures::default());
     }
-    match (neutral_changed, native_changed) {
-        (false, _) => Ok(features::PreparedFeatures::default()),
-        (true, true) => {
-            let projected_model = native
-                .as_ref()
-                .map(|native| project_feature_model_with_native_inputs(native, hash_ctx))
-                .transpose()?
-                .map(|projection| Ok::<_, CodecError>(projection.into_model()?.0))
-                .transpose()?
-                .unwrap_or_default();
-            if feature_hash(hash_ctx, &projected_model)? == neutral_hash {
-                Ok(features::PreparedFeatures::default())
-            } else {
-                Err(CodecError::Malformed(
-                    "conflicting neutral and native SLDPRT feature edits".into(),
-                ))
-            }
-        }
-        (true, false) => {
-            validate_selection_edits(&ir.model.features, native.as_ref(), edits)?;
-            sync_neutral_features(ir, &ir.model.parameters, &ir.geometry.bodies, native, edits)
+    if neutral_changed
+        && native_changed
+        && !metadata_differs
+        && (baseline_neutral.is_some() || baseline_native.is_some())
+    {
+        let projected_model = native
+            .as_ref()
+            .map(|native| project_feature_model_with_native_inputs(native, hash_ctx))
+            .transpose()?
+            .map(|projection| Ok::<_, CodecError>(projection.into_model()?.0))
+            .transpose()?
+            .unwrap_or_default();
+        if feature_hash(hash_ctx, &projected_model)? == neutral_hash {
+            return Ok(features::PreparedFeatures::default());
         }
     }
+    let before = native
+        .iter()
+        .flat_map(|native| &native.feature_histories)
+        .flat_map(|history| &history.features)
+        .map(|feature| (feature.id.clone(), feature.clone()))
+        .collect::<HashMap<_, _>>();
+    validate_selection_edits(&ir.model.features, native.as_ref(), edits)?;
+    let mut prepared =
+        sync_neutral_features(ir, &ir.model.parameters, &ir.geometry.bodies, native, edits)?;
+    let after = native
+        .iter()
+        .flat_map(|native| &native.feature_histories)
+        .flat_map(|history| &history.features)
+        .map(|feature| (feature.id.as_str(), feature))
+        .collect::<HashMap<_, _>>();
+    let counterparts = ir
+        .model
+        .features
+        .iter()
+        .filter_map(|feature| feature.native_ref.as_deref())
+        .collect::<HashSet<_>>();
+    let overwritten = before
+        .iter()
+        .filter(|(id, feature)| {
+            counterparts.contains(id.as_str())
+                && after
+                    .get(id.as_str())
+                    .is_none_or(|current| *current != *feature)
+        })
+        .map(|(id, _)| id.as_str());
+    prepared
+        .losses
+        .extend(cadmpeg_ir::codec::write::edit_dropped(
+            cadmpeg_ir::schema::EntityKind::Feature,
+            "SLDPRT",
+            "writes these native feature records from their neutral counterparts",
+            overwritten,
+        ));
+    Ok(prepared)
 }
 
 /// The writer keeps each compact selection, sweep path and embedded helix in

@@ -130,6 +130,19 @@ fn assert_regenerated(written: &Written) {
     assert!(!gives_up_history(&written.reread));
 }
 
+fn assert_feature_displaced(written: &Written, source: &[u8], index: usize) {
+    let source = decoded(source);
+    let id = &sldprt_native(source.ir()).feature_histories[0].features[index].id;
+    assert!(
+        written
+            .losses
+            .iter()
+            .any(|loss| { loss.code.local_code() == "edit.dropped" && loss.message.contains(id) }),
+        "{:?}",
+        written.losses
+    );
+}
+
 fn key(name: &str) -> NonBlankString {
     NonBlankString::new(name).unwrap()
 }
@@ -247,9 +260,11 @@ fn a_feature_tag_xml_cannot_hold_or_another_record_owns_is_written_as_feature() 
 fn characters_xml_cannot_hold_are_replaced_and_tabs_and_returns_are_kept() {
     let mut written = write_edited(KEYWORDS.as_bytes(), |native| {
         let history = &mut native.feature_histories[0];
-        let boss = &mut history.features[1];
-        boss.name = "Bo\u{1}ss\u{ffff}".into();
-        boss.properties.insert(key("Note"), "a\tb\r\nc".into());
+        history.features[1].name = "Edited".into();
+        history
+            .properties
+            .insert(key("Broken"), "Bo\u{1}ss\u{ffff}".into());
+        history.properties.insert(key("Note"), "a\tb\r\nc".into());
         child(application(history), 0).content =
             vec![HistoryElementContent::Text("Sta\r\ntic\tx".into())];
     });
@@ -264,10 +279,12 @@ fn characters_xml_cannot_hold_are_replaced_and_tabs_and_returns_are_kept() {
         "{}",
         characters[0]
     );
+    assert_feature_displaced(&written, KEYWORDS.as_bytes(), 1);
     let history = &mut written.history;
     let boss = &history.features[1];
-    assert_eq!(boss.name, "Bo\u{fffd}ss\u{fffd}");
-    assert_eq!(boss.properties["Note"], "a\tb\r\nc");
+    assert_eq!(boss.name, "Boss");
+    assert_eq!(history.properties["Broken"], "Bo\u{fffd}ss\u{fffd}");
+    assert_eq!(history.properties["Note"], "a\tb\r\nc");
     assert_eq!(
         child(application(history), 0).content,
         [HistoryElementContent::Text("Sta\r\ntic\tx".into())]
@@ -350,8 +367,9 @@ fn an_edited_write_of_a_cut_element_writes_the_kept_levels_and_text_runs() {
     });
     assert_regenerated(&written);
     assert!(history_charges(&written.losses).is_empty());
+    assert_feature_displaced(&written, keywords.as_bytes(), 0);
     let mut history = written.history;
-    assert_eq!(history.features[0].name, "Edited");
+    assert_eq!(history.features[0].name, "Boss");
     assert_eq!(*application(&mut history), stored);
     let mut deepest = &stored;
     for _ in 1..16 {
@@ -386,12 +404,14 @@ fn a_regenerated_member_keeps_the_lead_byte_and_declaration_of_its_source() {
         &written.keywords[prefix.len()..prefix.len() + 9],
         b"<Keywords"
     );
-    assert_eq!(written.history.features[1].name, "Edited");
+    assert_eq!(written.history.features[1].name, "Boss");
+    assert_feature_displaced(&written, &source, 1);
 
     let written = write_edited(KEYWORDS.as_bytes(), |native| {
         native.feature_histories[0].features[1].name = "Edited".into();
     });
     assert!(written.keywords.starts_with(b"<Keywords"));
+    assert_feature_displaced(&written, KEYWORDS.as_bytes(), 1);
 }
 
 /// `write_edited_under` of [`KEYWORDS`] with `elements` more empty elements

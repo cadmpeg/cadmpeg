@@ -1481,6 +1481,83 @@ fn semantic_writer_writes_unchanged_neutral_feature_over_native_edit() {
 }
 
 #[test]
+fn semantic_writer_writes_neutral_suppression_over_native_edit() {
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_body_and_history(&triangle_body())),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
+    let expected = decoded.ir().model.features[0].suppressed;
+    update_sldprt_native(&mut decoded.ir_mut(), |native| {
+        native.feature_histories[0].features[0].suppressed = !expected.unwrap_or(false);
+    });
+    let native_id = sldprt_native(decoded.ir()).feature_histories[0].features[0]
+        .id
+        .clone();
+    let mut output = Vec::new();
+    let report = crate::test_support::plan_fixture_with_native_envelope(
+        cadmpeg_ir::codec::write::EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity())),
+        cadmpeg_ir::codec::write::target::TargetRequest::Unnamed,
+    )
+    .unwrap()
+    .write_to(&mut output)
+    .unwrap();
+    let written = SldprtCodec
+        .decode(&mut Cursor::new(output), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(written.ir().model.features[0].suppressed, expected);
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(&native_id)
+        }),
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
+fn semantic_writer_keeps_matching_suppression_without_a_loss() {
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_body_and_history(&triangle_body())),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
+    {
+        let mut ir = decoded.ir_mut();
+        ir.model.features[0].suppressed = Some(true);
+        update_sldprt_native(&mut ir, |native| {
+            native.feature_histories[0].features[0].suppressed = true;
+        });
+    }
+    let native_id = sldprt_native(decoded.ir()).feature_histories[0].features[0]
+        .id
+        .clone();
+    let mut output = Vec::new();
+    let report = crate::test_support::plan_fixture_with_native_envelope(
+        cadmpeg_ir::codec::write::EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity())),
+        cadmpeg_ir::codec::write::target::TargetRequest::Unnamed,
+    )
+    .unwrap()
+    .write_to(&mut output)
+    .unwrap();
+    let written = SldprtCodec
+        .decode(&mut Cursor::new(output), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(written.ir().model.features[0].suppressed, Some(true));
+    assert!(
+        !report.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(&native_id)
+        }),
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
 fn semantic_writer_accepts_matching_resolved_feature_edits() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(

@@ -678,7 +678,7 @@ fn a_parameter_edit_of_ftc_08_keeps_every_other_record() {
 /// parameter.
 fn a_rename_keeps_every_other_record(source_part: &DecodeResult, selected: fn(&Feature) -> bool) {
     let mut decoded = EditableDecodeResult::from(source_part.clone());
-    let (old, new) = {
+    let (old, new, native_id) = {
         let mut ir = decoded.ir_mut();
         let feature = ir
             .model
@@ -689,12 +689,14 @@ fn a_rename_keeps_every_other_record(source_part: &DecodeResult, selected: fn(&F
         let old = feature.name.clone().unwrap();
         let new = format!("{old}_r");
         feature.name = Some(new.clone());
-        (old, new)
+        (old, new, feature.native_ref.clone().unwrap())
     };
 
     let (report, output, read_back) = write(&decoded);
 
-    assert_eq!(unwritten(&report), Vec::<&str>::new());
+    let losses = unwritten(&report);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0].contains(&native_id), "{}", losses[0]);
     assert_eq!(stale(&report), Vec::<&str>::new());
     let written = written(read_back, &output);
     let source = source(&decoded);
@@ -910,7 +912,7 @@ fn a_kept_fillet_names_its_source_property_edit_beside_the_selection() {
 fn a_fillet_radius_definition_edit_is_written() {
     const RADIUS: &str = "/value/value/groups/0/radius";
     let mut decoded = EditableDecodeResult::from(ftc_08().clone());
-    let (name, radius) = {
+    let (name, radius, native_id) = {
         let mut ir = decoded.ir_mut();
         let fillet = ir
             .model
@@ -925,12 +927,15 @@ fn a_fillet_radius_definition_edit_is_written() {
         (
             fillet.name.clone().unwrap(),
             wire.pointer(RADIUS).unwrap().clone(),
+            fillet.native_ref.clone().unwrap(),
         )
     };
 
     let (report, output, read_back) = write(&decoded);
 
-    assert_eq!(unwritten(&report), Vec::<&str>::new());
+    let losses = unwritten(&report);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0].contains(&native_id), "{}", losses[0]);
     assert_eq!(stale(&report).len(), 1, "{:?}", report.losses);
     let written = written(read_back, &output);
     let fillet = written

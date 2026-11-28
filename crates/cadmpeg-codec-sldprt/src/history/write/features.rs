@@ -410,10 +410,11 @@ pub(in crate::history) fn sync_neutral_features(
         let original = existing
             .as_deref()
             .and_then(|_| edits.source_feature(&feature.id));
-        if let (Some(record), Some(original)) = (existing.as_deref_mut(), original) {
+        if let (Some(record), Some(_)) = (existing.as_deref_mut(), original) {
             if edits.feature_unedited(ir, feature) {
-                if feature.name != original.name {
-                    record.name = feature.name.clone().unwrap_or_default();
+                record.name = feature.name.clone().unwrap_or_default();
+                if let Some(suppressed) = feature.suppressed {
+                    record.suppressed = suppressed;
                 }
                 content_kept.insert(feature.id.clone());
                 continue;
@@ -648,11 +649,9 @@ pub(in crate::history) fn sync_neutral_features(
             if moved(|original, feature| original.ordinal == feature.ordinal) {
                 existing.ordinal = ordinal;
             }
-            if moved(|original, feature| original.name == feature.name) {
-                existing.name = feature.name.clone().unwrap_or_default();
-            }
+            existing.name = feature.name.clone().unwrap_or_default();
             existing.kind = kind;
-            if moved(|original, feature| original.suppressed == feature.suppressed) {
+            if feature.suppressed.is_some() {
                 existing.suppressed = suppressed;
             }
             if parent_moved {
