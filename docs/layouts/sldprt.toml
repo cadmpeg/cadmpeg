@@ -10975,7 +10975,7 @@ name = "weldment_feature_own_bytes"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
 kind = "byte"
 section = "2.3"
-anchor = "A `moWeldmentFeature_c` weldment feature writes little-endian u32 `0` and u32 `1` of its own."
+anchor = "A `moWeldmentFeature_c` weldment feature writes little-endian u32 `0` and u32 `1` of its own"
 size = 8
 endianness = "little"
 note = "The bytes a weldment feature writes after its feature-object block."
@@ -10985,7 +10985,7 @@ name = "zero"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "little-endian u32 `0` and u32 `1` of its own"
+anchor = "writes little-endian u32 `0`"
 value = 0
 
 [[record.field]]
@@ -10993,7 +10993,7 @@ name = "one"
 offset = 4
 type = "u32"
 source = "spec"
-anchor = "u32 `0` and u32 `1` of its own"
+anchor = "u32 `1` of its own"
 value = 1
 
 [[record]]

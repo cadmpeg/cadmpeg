@@ -922,20 +922,23 @@ pub(crate) fn zero12(r: &mut Reader<'_>, _c: Option<&str>) -> Res<V> {
     Ok(n)
 }
 
-/// `moWeldmentFeature_c`: the feature, then u32 `0` and u32 `1`.
+/// `moWeldmentFeature_c`: the feature, then u32 `0` and u32 `1`, and the next object
+/// or the stream end.
 pub(crate) fn weldment(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moWeldmentFeature_c")?;
     let at = r.p;
+    let end = at + weldment_own::LEN;
     if !(r.eq(
         at + weldment_own::ZERO,
         &weldment_own::ZERO_VALUE.to_le_bytes(),
     ) && r.eq(
         at + weldment_own::ONE,
         &weldment_own::ONE_VALUE.to_le_bytes(),
-    )) {
-        return Err(bad("weldment feature: u32 0 and u32 1"));
+    ) && (end == r.len() || objat(r, end)))
+    {
+        return Err(bad("weldment feature: u32 0, u32 1 and the next object"));
     }
-    r.skip(weldment_own::LEN);
+    r.p = end;
     Ok(n)
 }
 

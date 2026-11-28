@@ -2853,8 +2853,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `zero` | `u32` | little | spec | little-endian u32 `0` and u32 `1` of its own · value `0` |
-| 4 | 4 | `one` | `u32` | little | spec | u32 `0` and u32 `1` of its own · value `1` |
+| 0 | 4 | `zero` | `u32` | little | spec | writes little-endian u32 `0` · value `0` |
+| 4 | 4 | `one` | `u32` | little | spec | u32 `1` of its own · value `1` |
 
 ## `revolution_turn_block`
 

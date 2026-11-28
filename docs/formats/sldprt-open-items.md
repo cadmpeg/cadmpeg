@@ -1271,7 +1271,7 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Question.** Does the u32 `1` that a weldment feature writes of its own change with a weldment option?
 
-**Known.** A `moWeldmentFeature_c` writes, after its feature-object block, u32 `0` and u32 `1` (`sldprt.md` §2.3). The decoder reads the feature only when both words have these values.
+**Known.** A `moWeldmentFeature_c` writes, after its feature-object block, u32 `0` and u32 `1`, and the next object follows them (`sldprt.md` §2.3). The decoder reads the feature only when both words have these values.
 
 **Need.** Save a weldment part. Save it again after each change of one weldment-feature option. Compare the two u32 after the feature-object block.
 

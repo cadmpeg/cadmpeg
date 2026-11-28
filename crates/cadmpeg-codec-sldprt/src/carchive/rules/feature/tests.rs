@@ -367,3 +367,15 @@ fn a_weldment_feature_cut_short_by_the_stream_end_is_refused() {
     bytes.truncate(bytes.len() - 3);
     assert!(read_weldment(&bytes).is_err());
 }
+
+#[test]
+fn a_weldment_feature_ends_where_the_next_object_starts() {
+    let mut bytes = weldment_feature(0, 1);
+    let end = bytes.len();
+    bytes.extend(LIST);
+    assert_eq!(read_weldment(&bytes), Ok(end));
+    let mut bytes = weldment_feature(0, 1);
+    bytes.extend(2u32.to_le_bytes());
+    bytes.extend(LIST);
+    assert!(read_weldment(&bytes).is_err());
+}
