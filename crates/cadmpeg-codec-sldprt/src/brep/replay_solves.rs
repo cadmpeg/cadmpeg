@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Exact geometry solves shared by states of one replayed partition site.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::geometry::nurbs::{
+    NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, WeightedPole3,
+};
+use cadmpeg_ir::geometry::{
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::units::OrthonormalFrame3;
+
+use super::blend_fit::{self, BlendFit, FitFailure, KeyAliases, Side};
+use super::blend_surface::{self, BlendInputs, SolvedBlend};
+use super::chart_refine::{self, RefinedChart, Support};
+use super::spline::nurbs_surface_bytes;
+
+const CACHE_BYTES: u64 = 16 * 1024 * 1024;
+const CACHE_ENTRIES: usize = 4096;
+const KEY_WORDS: usize = 32 * 1024;
+
+#[derive(Default)]
+pub(crate) struct ReplaySolves {
+    sections: RefCell<Memo<Option<SolvedBlend>>>,
+    rolling: RefCell<Memo<Result<BlendFit, FitFailure>>>,
+    charts: RefCell<Memo<Option<RefinedChart>>>,
+    bytes: Cell<u64>,
+    entries: Cell<usize>,
+}
+
+struct Memo<T>(HashMap<InputKey, (T, DecodeTrace)>);
+
+impl<T> Default for Memo<T> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+impl ReplaySolves {
+    pub(super) fn fit_sections(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        inputs: &BlendInputs<'_>,
+    ) -> Result<Option<SolvedBlend>, CodecError> {
+        let run = || blend_surface::solve(ctx, inputs);
+        let Some(solves) = solves else {
+            return run();
+        };
+        solves.solve(ctx, &solves.sections, InputKey::new(inputs), run, |fit| {
+            surface_bytes(fit.as_ref().map(|fit| &fit.cache.surface))
+        })
+    }
+
+    pub(super) fn fit_rolling(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        spine: &CurveGeometry,
+        sides: [Side<'_, '_>; 2],
+        signed_radius: f64,
+        vertices: &[Point3],
+    ) -> Result<Result<BlendFit, FitFailure>, CodecError> {
+        let Some(solves) = solves else {
+            return blend_fit::fit(ctx, spine, sides, signed_radius, vertices);
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            let mut aliases = KeyAliases::new();
+            key.curve(spine)?;
+            for side in &sides {
+                side.write_key(&mut key, &mut aliases)?;
+            }
+            key.numbers(&[signed_radius])?;
+            key.points(vertices)?;
+            Some(key)
+        })();
+        solves.solve(
+            ctx,
+            &solves.rolling,
+            key,
+            || blend_fit::fit(ctx, spine, sides, signed_radius, vertices),
+            |fit| surface_bytes(fit.as_ref().ok().map(|fit| &fit.surface)),
+        )
+    }
+
+    pub(super) fn refine_chart(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        chart: &CurveGeometry,
+        supports: [Support<'_, '_, '_>; 2],
+    ) -> Result<Option<RefinedChart>, CodecError> {
+        let run = || chart_refine::refine(chart, supports);
+        let Some(solves) = solves else {
+            return run();
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.add([0].into_iter())?;
+            key.curve(chart)?;
+            key.chart_supports(supports)?;
+            Some(key)
+        })();
+        solves.solve(ctx, &solves.charts, key, run, |chart| {
+            chart_bytes(chart.as_ref())
+        })
+    }
+
+    pub(super) fn trace_chart(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        ends: [Point3; 2],
+        supports: [Support<'_, '_, '_>; 2],
+    ) -> Result<Option<RefinedChart>, CodecError> {
+        let run = || chart_refine::trace(supports, ends);
+        let Some(solves) = solves else {
+            return run();
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.add([1].into_iter())?;
+            key.points(&ends)?;
+            key.chart_supports(supports)?;
+            Some(key)
+        })();
+        solves.solve(ctx, &solves.charts, key, run, |chart| {
+            chart_bytes(chart.as_ref())
+        })
+    }
+
+    fn solve<T: Clone>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        memo: &RefCell<Memo<T>>,
+        key: Option<InputKey>,
+        run: impl FnOnce() -> Result<T, CodecError>,
+        heap_bytes: impl FnOnce(&T) -> Option<u64>,
+    ) -> Result<T, CodecError> {
+        let Some(key) = key else {
+            return run();
+        };
+        if let Some((result, trace)) = memo.borrow().0.get(&key) {
+            if ctx.accept_trace(trace) {
+                return Ok(result.clone());
+            }
+            return run();
+        }
+        if self.entries.get() == CACHE_ENTRIES || self.bytes.get() == CACHE_BYTES {
+            return run();
+        }
+        let (result, trace) = ctx.record_trace(run);
+        let result = result?;
+        if ctx.resource_refusal().is_none() {
+            let bytes = (|| {
+                self.bytes
+                    .get()
+                    .checked_add(key.bytes())?
+                    .checked_add(trace.retained_bytes_estimate())?
+                    .checked_add(heap_bytes(&result)?)
+            })();
+            if let Some(bytes) = bytes.filter(|bytes| *bytes <= CACHE_BYTES) {
+                let mut memo = memo.borrow_mut();
+                if memo.0.try_reserve(1).is_ok() {
+                    memo.0.insert(key, (result.clone(), trace));
+                    self.bytes.set(bytes);
+                    self.entries.set(self.entries.get() + 1);
+                }
+            }
+        }
+        Ok(result)
+    }
+}
+
+fn surface_bytes(surface: Option<&NurbsSurface>) -> Option<u64> {
+    let Some(surface) = surface else {
+        return Some(0);
+    };
+    let knots = surface
+        .u_knots()
+        .len()
+        .checked_add(surface.v_knots().len())?;
+    nurbs_surface_bytes(surface.u_count(), surface.v_count(), knots)
+}
+
+fn chart_bytes(chart: Option<&RefinedChart>) -> Option<u64> {
+    let Some(chart) = chart else {
+        return Some(0);
+    };
+    let poles = chart
+        .curve
+        .pole_count()
+        .checked_mul(std::mem::size_of::<WeightedPole3<FinitePoint3>>())?;
+    poles
+        .checked_add(std::mem::size_of_val(chart.curve.knots().as_slice()))
+        .map(u64_from_index)
+}
+
+/// Exact solve inputs, including the sign of zero on every floating lane.
+#[derive(Default, PartialEq, Eq, Hash)]
+pub(super) struct InputKey(Vec<u64>);
+
+impl InputKey {
+    fn new(inputs: &BlendInputs<'_>) -> Option<Self> {
+        let BlendInputs {
+            spine,
+            supports: [first, second],
+            radius,
+            boundary,
+            vertices,
+            tolerance,
+        } = *inputs;
+        let mut key = Self::default();
+        key.curve(spine)?;
+        key.surface(first)?;
+        key.surface(second)?;
+        key.numbers(&[radius, tolerance])?;
+        key.points(boundary)?;
+        key.points(vertices)?;
+        Some(key)
+    }
+
+    fn bytes(&self) -> u64 {
+        u64_from_index(self.0.capacity()) * u64_from_index(std::mem::size_of::<u64>())
+    }
+
+    pub(super) fn add(&mut self, words: impl ExactSizeIterator<Item = u64>) -> Option<()> {
+        if self.0.len().checked_add(words.len())? > KEY_WORDS {
+            return None;
+        }
+        self.0.extend(words);
+        Some(())
+    }
+
+    pub(super) fn numbers(&mut self, values: &[f64]) -> Option<()> {
+        self.add(values.iter().map(|value| value.to_bits()))
+    }
+
+    fn list(&mut self, values: &[f64]) -> Option<()> {
+        self.add([u64_from_index(values.len())].into_iter())?;
+        self.numbers(values)
+    }
+
+    pub(super) fn points(&mut self, points: &[Point3]) -> Option<()> {
+        self.add([u64_from_index(points.len())].into_iter())?;
+        for &point in points {
+            self.numbers(&<[f64; 3]>::from(point))?;
+        }
+        Some(())
+    }
+
+    fn frame(&mut self, origin: Point3, frame: &OrthonormalFrame3) -> Option<()> {
+        self.numbers(&<[f64; 3]>::from(origin))?;
+        self.numbers(&<[f64; 3]>::from(*frame.axis().as_raw()))?;
+        self.numbers(&<[f64; 3]>::from(*frame.reference().as_raw()))
+    }
+
+    pub(super) fn curve(&mut self, curve: &CurveGeometry) -> Option<()> {
+        let CurveGeometry::Solved(curve) = curve else {
+            return None;
+        };
+        match curve {
+            SolvedCurveGeometry::Nurbs(curve) => {
+                self.add([0].into_iter())?;
+                self.nurbs_curve(curve)
+            }
+            SolvedCurveGeometry::Line(line) => {
+                self.add([1].into_iter())?;
+                self.numbers(&<[f64; 3]>::from(line.origin().get()))?;
+                self.numbers(&<[f64; 3]>::from(*line.direction().as_raw()))
+            }
+            SolvedCurveGeometry::Circle(circle) => {
+                self.add([2].into_iter())?;
+                self.frame(circle.center().get(), circle.frame())?;
+                self.numbers(&[circle.radius().get()])
+            }
+            SolvedCurveGeometry::Ellipse(ellipse) => {
+                self.add([3].into_iter())?;
+                self.frame(ellipse.center().get(), ellipse.frame())?;
+                self.numbers(&[ellipse.major_radius().get(), ellipse.minor_radius().get()])
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn surface_geometry(&mut self, surface: &SurfaceGeometry) -> Option<()> {
+        let SurfaceGeometry::Solved(surface) = surface else {
+            return None;
+        };
+        self.surface(surface)
+    }
+
+    pub(super) fn surface(&mut self, surface: &SolvedSurfaceGeometry) -> Option<()> {
+        match surface {
+            SolvedSurfaceGeometry::Nurbs(surface) => {
+                self.add([0].into_iter())?;
+                self.nurbs_surface(surface)
+            }
+            SolvedSurfaceGeometry::Plane(plane) => {
+                self.add([1].into_iter())?;
+                self.frame(plane.origin().get(), plane.frame())
+            }
+            SolvedSurfaceGeometry::Cylinder(cylinder) => {
+                self.add([2].into_iter())?;
+                self.frame(cylinder.origin().get(), cylinder.frame())?;
+                self.numbers(&[cylinder.radius().get()])
+            }
+            SolvedSurfaceGeometry::Cone(cone) => {
+                self.add([3].into_iter())?;
+                self.frame(cone.origin().get(), cone.frame())?;
+                self.numbers(&[
+                    cone.radius().get(),
+                    cone.ratio().get(),
+                    cone.half_angle().get(),
+                ])
+            }
+            SolvedSurfaceGeometry::Sphere(sphere) => {
+                self.add([4].into_iter())?;
+                self.frame(sphere.center().get(), sphere.frame())?;
+                self.numbers(&[sphere.radius().get()])
+            }
+            SolvedSurfaceGeometry::Torus(torus) => {
+                self.add([5].into_iter())?;
+                self.frame(torus.center().get(), torus.frame())?;
+                self.numbers(&[torus.major_radius().get(), torus.minor_radius().get()])
+            }
+            _ => None,
+        }
+    }
+
+    fn nurbs_curve(&mut self, curve: &NurbsCurve) -> Option<()> {
+        self.add([u64::from(curve.degree()), u64::from(curve.periodic())].into_iter())?;
+        self.list(curve.knots().as_slice())?;
+        match curve.pole_rows() {
+            NurbsPoles3::Polynomial { points } => {
+                self.add([0, u64_from_index(points.len())].into_iter())?;
+                for point in points {
+                    self.numbers(&<[f64; 3]>::from(point.get()))?;
+                }
+            }
+            NurbsPoles3::Rational { points } => {
+                self.add([1, u64_from_index(points.len())].into_iter())?;
+                for pole in points {
+                    self.numbers(&<[f64; 3]>::from(pole.point.get()))?;
+                    self.numbers(&[pole.weight.get()])?;
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn nurbs_surface(&mut self, surface: &NurbsSurface) -> Option<()> {
+        self.add(
+            [
+                u64::from(surface.u_degree()),
+                u64::from(surface.v_degree()),
+                u64::from(surface.u_periodic()),
+                u64::from(surface.v_periodic()),
+                u64::from(surface.normal_reversed()),
+            ]
+            .into_iter(),
+        )?;
+        let tolerance = surface
+            .cache_fit_tolerance()
+            .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
+        self.add([u64::from(tolerance.is_some())].into_iter())?;
+        if let Some(tolerance) = tolerance {
+            self.numbers(&[tolerance])?;
+        }
+        self.list(surface.u_knots().as_slice())?;
+        self.list(surface.v_knots().as_slice())?;
+        match surface.pole_grid() {
+            NurbsPoleGrid::Polynomial { rows } => {
+                self.add([0, u64_from_index(rows.len())].into_iter())?;
+                for row in rows {
+                    self.add([u64_from_index(row.len())].into_iter())?;
+                    for point in row {
+                        self.numbers(&<[f64; 3]>::from(point.get()))?;
+                    }
+                }
+            }
+            NurbsPoleGrid::Rational { rows } => {
+                self.add([1, u64_from_index(rows.len())].into_iter())?;
+                for row in rows {
+                    self.add([u64_from_index(row.len())].into_iter())?;
+                    for pole in row {
+                        self.numbers(&<[f64; 3]>::from(pole.point.get()))?;
+                        self.numbers(&[pole.weight.get()])?;
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+}
+
+impl InputKey {
+    fn chart_supports(&mut self, supports: [Support<'_, '_, '_>; 2]) -> Option<()> {
+        let mut aliases = KeyAliases::new();
+        for support in supports {
+            match support {
+                Support::Analytic(surface) => {
+                    self.add([0].into_iter())?;
+                    self.surface_geometry(surface)?;
+                }
+                Support::Pipe(blend) => {
+                    self.add([1].into_iter())?;
+                    blend.write_key(self, &mut aliases)?;
+                }
+                Support::Track(blend, side) => {
+                    self.add([2, u64_from_index(side)].into_iter())?;
+                    blend.write_key(self, &mut aliases)?;
+                }
+            }
+        }
+        Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests;
