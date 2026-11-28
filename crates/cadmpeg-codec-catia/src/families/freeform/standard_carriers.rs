@@ -57,6 +57,8 @@ const TERMINAL_SPAN_DOMAIN_TOLERANCE: f64 = 1.0e-6;
 const IDENTITY_AFFINE_SCALE_TOLERANCE: f64 = 1.0e-12;
 const MIN_REVOLUTION_SPAN_RAD: f64 = 1.0e-9;
 const REVOLUTION_FULL_TURN_TOLERANCE_RAD: f64 = 1.0e-6;
+const MIN_RULED_V_SPAN: f64 = 1.0e-6;
+const ISO_DOMAIN_TOLERANCE: f64 = 1.0e-9;
 // resource-cap: MAX_ALIAS_DEPTH = 2
 const MAX_ALIAS_DEPTH: usize = 8;
 // resource-cap: MAX_BSPLINE_PCURVE_KNOTS = 2
@@ -1491,11 +1493,11 @@ impl<'a> CarrierResolver<'a> {
                 }
             }
             (ConsolidatedFamily::B, 0x18) => {
-                let Some(payload) = record.payload().and_then(|range| self.data.get(range)) else {
+                let Some(payload) = record.payload_bytes(self.data, self.sources) else {
                     return Ok(None);
                 };
                 let mut at = 0;
-                let Some(support_ref) = allocation_reference(payload, &mut at) else {
+                let Some(support_ref) = allocation_reference(&payload, &mut at) else {
                     return Ok(None);
                 };
                 let Some(support_record) = resolve_ref(self.journal, curve_index, support_ref)
@@ -1520,6 +1522,11 @@ impl<'a> CarrierResolver<'a> {
                 let Some([uv0, uv1]) = param_pt.axis_line() else {
                     return Ok(None);
                 };
+                if let SolvedSurfaceGeometry::Nurbs(ref surface) = support_geom {
+                    if let Some(iso) = extract_isoparametric_nurbs_curve(surface, uv0, uv1) {
+                        return Ok(Some((iso, None)));
+                    }
+                }
                 let Ok(line) = cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
                     Point2::new(uv0[0], uv0[1]),
                     Point2::new(uv1[0] - uv0[0], uv1[1] - uv0[1]),
@@ -1549,7 +1556,13 @@ fn parse_24_range(dslice: &[u8]) -> Parsed24Range {
     let mut dview = View::over_retained(dslice);
     match dview.u8() {
         Some(0x0f) => {
-            if dview.remaining() == 9 {
+            if dview.remaining() == 1 {
+                if dview.u8() == Some(0x87) {
+                    Parsed24Range::Absent
+                } else {
+                    Parsed24Range::Invalid
+                }
+            } else if dview.remaining() == 9 {
                 if dview.u8() != Some(0x85) {
                     return Parsed24Range::Invalid;
                 }
@@ -1619,6 +1632,271 @@ fn apply_explicit_range_to_3d_curve(
         DIRECTRIX_FIT_TOLERANCE_MM,
     )?;
     Some((trimmed, Some(DIRECTRIX_FIT_TOLERANCE_MM)))
+}
+
+/// Evaluate a 1D homogeneous B-spline curve at parameter `t` via de Boor's algorithm.
+fn de_boor_eval_homog(degree: usize, knots: &[f64], poles: &[[f64; 4]], t: f64) -> Option<[f64; 4]> {
+    let n = poles.len();
+    if n <= degree || knots.len() != n.checked_add(degree)?.checked_add(1)? || !t.is_finite() {
+        return None;
+    }
+    let dom_lo = knots[degree];
+    let dom_hi = knots[n];
+    if dom_lo >= dom_hi {
+        return None;
+    }
+    let scale = 1.0_f64.max(dom_lo.abs()).max(dom_hi.abs());
+    let tol = ISO_DOMAIN_TOLERANCE * scale;
+    if t < dom_lo - tol || t > dom_hi + tol {
+        return None;
+    }
+    let t = t.clamp(dom_lo, dom_hi);
+    if t == dom_lo && knots[0] == dom_lo {
+        return Some(poles[0]);
+    }
+    if t == dom_hi && knots[n + degree] == dom_hi {
+        return Some(poles[n - 1]);
+    }
+    let mut k = (degree..n).find(|&idx| knots[idx] <= t && t < knots[idx + 1])?;
+    if k < degree {
+        k = degree;
+    }
+    let mut d: Vec<[f64; 4]> = poles[k - degree..=k].to_vec();
+    for r in 1..=degree {
+        for j in (r..=degree).rev() {
+            let i = k - degree + j;
+            let denom = knots[i + degree + 1 - r] - knots[i];
+            let alpha = if denom.abs() > 0.0 {
+                (t - knots[i]) / denom
+            } else {
+                0.0
+            };
+            for c in 0..4 {
+                d[j][c] = (1.0 - alpha) * d[j - 1][c] + alpha * d[j][c];
+            }
+        }
+    }
+    Some(d[degree])
+}
+
+/// Insert one copy of knot `t` into a clamped homogeneous B-spline curve (Boehm's algorithm).
+fn insert_knot_homog(
+    degree: usize,
+    knots: &mut Vec<f64>,
+    poles: &mut Vec<[f64; 4]>,
+    t: f64,
+) -> Option<()> {
+    let n = poles.len();
+    if n <= degree || knots.len() != n.checked_add(degree)?.checked_add(1)? {
+        return None;
+    }
+    let k = (degree..n).rfind(|&idx| knots[idx] <= t && t < knots[idx + 1])?;
+    let mut new_poles = Vec::with_capacity(n + 1);
+    for i in 0..=n {
+        if i <= k - degree {
+            new_poles.push(poles[i]);
+        } else if i <= k {
+            let denom = knots[i + degree] - knots[i];
+            if denom <= 0.0 || !denom.is_finite() {
+                return None;
+            }
+            let alpha = (t - knots[i]) / denom;
+            let mut blended = [0.0_f64; 4];
+            for c in 0..4 {
+                blended[c] = (1.0 - alpha) * poles[i - 1][c] + alpha * poles[i][c];
+            }
+            new_poles.push(blended);
+        } else {
+            new_poles.push(poles[i - 1]);
+        }
+    }
+    knots.insert(k + 1, t);
+    *poles = new_poles;
+    Some(())
+}
+
+/// Exactly trim a clamped homogeneous B-spline curve to `[t_lo, t_hi]` via knot insertion.
+fn trim_homog_bspline(
+    degree: usize,
+    mut knots: Vec<f64>,
+    mut poles: Vec<[f64; 4]>,
+    t_lo: f64,
+    t_hi: f64,
+) -> Option<(Vec<f64>, Vec<[f64; 4]>)> {
+    let n = poles.len();
+    if n <= degree
+        || knots.len() != n.checked_add(degree)?.checked_add(1)?
+        || !t_lo.is_finite()
+        || !t_hi.is_finite()
+        || t_lo >= t_hi
+    {
+        return None;
+    }
+    let dom_lo = knots[degree];
+    let dom_hi = knots[n];
+    if knots[0] != dom_lo || knots[n + degree] != dom_hi || dom_lo >= dom_hi {
+        return None;
+    }
+    let scale = 1.0_f64.max(dom_lo.abs()).max(dom_hi.abs());
+    let tol = ISO_DOMAIN_TOLERANCE * scale;
+    if t_lo < dom_lo - tol || t_hi > dom_hi + tol {
+        return None;
+    }
+    let mut t_lo = if (t_lo - dom_lo).abs() <= tol {
+        dom_lo
+    } else {
+        t_lo
+    };
+    let mut t_hi = if (t_hi - dom_hi).abs() <= tol {
+        dom_hi
+    } else {
+        t_hi
+    };
+    if t_lo >= t_hi {
+        return None;
+    }
+
+    if t_lo > dom_lo {
+        if let Some(&existing) = knots.iter().find(|&&k| (k - t_lo).abs() <= tol) {
+            t_lo = existing;
+        }
+        if t_lo > dom_lo {
+            let mut mult = knots.iter().filter(|&&k| k == t_lo).count();
+            while mult < degree {
+                insert_knot_homog(degree, &mut knots, &mut poles, t_lo)?;
+                mult += 1;
+            }
+            let k_first = knots.iter().position(|&k| k == t_lo)?;
+            let k_last = knots.iter().rposition(|&k| k == t_lo)?;
+            if k_first == 0 || k_first - 1 >= poles.len() {
+                return None;
+            }
+            let mut new_knots = vec![t_lo; degree + 1];
+            new_knots.extend_from_slice(&knots[k_last + 1..]);
+            let new_poles = poles[k_first - 1..].to_vec();
+            knots = new_knots;
+            poles = new_poles;
+        }
+    }
+
+    let cur_dom_hi = *knots.last()?;
+    if t_hi < cur_dom_hi {
+        if let Some(&existing) = knots.iter().find(|&&k| (k - t_hi).abs() <= tol) {
+            t_hi = existing;
+        }
+        if t_hi < cur_dom_hi {
+            let mut mult = knots.iter().filter(|&&k| k == t_hi).count();
+            while mult < degree {
+                insert_knot_homog(degree, &mut knots, &mut poles, t_hi)?;
+                mult += 1;
+            }
+            let k_first = knots.iter().position(|&k| k == t_hi)?;
+            if k_first <= degree || k_first > poles.len() {
+                return None;
+            }
+            let mut new_knots = knots[..k_first].to_vec();
+            new_knots.extend(std::iter::repeat_n(t_hi, degree + 1));
+            let new_poles = poles[..k_first].to_vec();
+            knots = new_knots;
+            poles = new_poles;
+        }
+    }
+
+    if poles.len() <= degree || knots.len() != poles.len() + degree + 1 {
+        return None;
+    }
+    Some((knots, poles))
+}
+
+/// Extract an exact isoparametric `NurbsCurve` along an axis-aligned UV line
+/// segment `[uv0, uv1]` on a tensor-product `NurbsSurface`.
+fn extract_isoparametric_nurbs_curve(
+    surface: &NurbsSurface,
+    uv0: [f64; 2],
+    uv1: [f64; 2],
+) -> Option<NurbsCurve> {
+    let constant_u = uv0[0].to_bits() == uv1[0].to_bits() && uv0[1] != uv1[1];
+    let constant_v = uv0[1].to_bits() == uv1[1].to_bits() && uv0[0] != uv1[0];
+    if !constant_u && !constant_v {
+        return None;
+    }
+    let u_deg = usize::try_from(surface.u_degree()).ok()?;
+    let v_deg = usize::try_from(surface.v_degree()).ok()?;
+    let u_count = surface.u_count();
+    let v_count = surface.v_count();
+    let rational = matches!(surface.pole_grid(), NurbsPoleGrid::Rational { .. });
+
+    let homog_at = |u: usize, v: usize| -> Option<[f64; 4]> {
+        let p = surface.pole(u, v)?.get();
+        let w = surface.weight(u, v).map_or(1.0, |weight| weight.get());
+        Some([p.x * w, p.y * w, p.z * w, w])
+    };
+
+    let (curve_degree, active_knots, raw_poles, a, b) = if constant_v {
+        let v_fixed = uv0[1];
+        let v_knots = surface.v_knots().as_slice();
+        let mut iso_poles = Vec::with_capacity(u_count);
+        for u in 0..u_count {
+            let mut row = Vec::with_capacity(v_count);
+            for v in 0..v_count {
+                row.push(homog_at(u, v)?);
+            }
+            iso_poles.push(de_boor_eval_homog(v_deg, v_knots, &row, v_fixed)?);
+        }
+        (
+            surface.u_degree(),
+            surface.u_knots().as_slice().to_vec(),
+            iso_poles,
+            uv0[0],
+            uv1[0],
+        )
+    } else {
+        let u_fixed = uv0[0];
+        let u_knots = surface.u_knots().as_slice();
+        let mut iso_poles = Vec::with_capacity(v_count);
+        for v in 0..v_count {
+            let mut col = Vec::with_capacity(u_count);
+            for u in 0..u_count {
+                col.push(homog_at(u, v)?);
+            }
+            iso_poles.push(de_boor_eval_homog(u_deg, u_knots, &col, u_fixed)?);
+        }
+        (
+            surface.v_degree(),
+            surface.v_knots().as_slice().to_vec(),
+            iso_poles,
+            uv0[1],
+            uv1[1],
+        )
+    };
+
+    let curve_deg_usize = usize::try_from(curve_degree).ok()?;
+    let (t_lo, t_hi, reversed) = if a < b { (a, b, false) } else { (b, a, true) };
+    let (trimmed_knots, trimmed_poles) =
+        trim_homog_bspline(curve_deg_usize, active_knots, raw_poles, t_lo, t_hi)?;
+
+    let mut points = Vec::with_capacity(trimmed_poles.len());
+    let mut weights = rational.then(|| Vec::with_capacity(trimmed_poles.len()));
+    for [wx, wy, wz, w] in trimmed_poles {
+        if !w.is_finite() || w <= 0.0 {
+            return None;
+        }
+        let x = wx / w;
+        let y = wy / w;
+        let z = wz / w;
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+            return None;
+        }
+        points.push(Point3::new(x, y, z));
+        if let Some(ref mut w_lane) = weights {
+            w_lane.push(w);
+        }
+    }
+    let mut curve = NurbsCurve::from_lanes(curve_degree, trimmed_knots, points, weights, false).ok()?;
+    if reversed {
+        curve.reverse_parameterization();
+    }
+    Some(curve)
 }
 
 /// Lift any 2D `PcurveGeometry` through a solved 3D surface into a 3D `NurbsCurve`.
@@ -4841,5 +5119,92 @@ mod tests {
         )
         .expect("no resource error")
         .is_none());
+    }
+
+    #[test]
+    fn extract_isoparametric_nurbs_curve_matches_bicubic_rational_patch_exactly() {
+        use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
+        use cadmpeg_ir::geometry::nurbs::{
+            NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole3,
+        };
+        use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+        use cadmpeg_ir::scalar::NonZeroReal;
+
+        const TOL: f64 = 1.0e-11;
+        // 4x4 bicubic rational Bezier patch on [0, 10] x [-6, 6]
+        let u_knots = vec![0.0, 0.0, 0.0, 0.0, 10.0, 10.0, 10.0, 10.0];
+        let v_knots = vec![-6.0, -6.0, -6.0, -6.0, 6.0, 6.0, 6.0, 6.0];
+        let mut rows = Vec::new();
+        for i in 0..4 {
+            let mut row = Vec::new();
+            let u_val = f64::from(i) * (10.0 / 3.0);
+            for j in 0..4 {
+                let v_val = -6.0 + f64::from(j) * 4.0;
+                let z = 0.05 * u_val * u_val - 0.1 * v_val * v_val + 0.02 * u_val * v_val;
+                let w = 1.0 + 0.15 * f64::from((i + j) % 3);
+                row.push(WeightedPole3 {
+                    point: Point3::new(u_val, v_val, z),
+                    weight: NonZeroReal::new(w).expect("positive weight"),
+                });
+            }
+            rows.push(row);
+        }
+        let surface = NurbsSurface::new(
+            NurbsSurfaceAxis::new(3, u_knots, false),
+            NurbsSurfaceAxis::new(3, v_knots, false),
+            NurbsPoleGrid::Rational { rows },
+            false,
+        )
+        .expect("bicubic rational patch");
+
+        // Constant-v trimmed isoparametric curve: v = -2.5, u in [2.0, 8.5]
+        let iso_u = super::extract_isoparametric_nurbs_curve(&surface, [2.0, -2.5], [8.5, -2.5])
+            .expect("trimmed u iso-curve");
+        assert_eq!(iso_u.degree(), 3);
+        let iso_u_geom = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(iso_u));
+        for step in 0..=8 {
+            let u = 2.0 + (8.5 - 2.0) * (f64::from(step) / 8.0);
+            let p_curve = eval::decode::curve_point(EvaluationAdmission::Standard, &iso_u_geom, u)
+                .expect("iso u point")
+                .get();
+            let p_surf = eval::decode::nurbs_surface_point(
+                EvaluationAdmission::Standard,
+                &surface,
+                u,
+                -2.5,
+            )
+            .expect("surface point")
+            .get();
+            assert!(
+                p_curve.distance(p_surf) < TOL,
+                "constant-v iso mismatch at u={u}: {}",
+                p_curve.distance(p_surf)
+            );
+        }
+
+        // Constant-u trimmed isoparametric curve: u = 6.0, v in [-4.0, 3.0]
+        let iso_v = super::extract_isoparametric_nurbs_curve(&surface, [6.0, -4.0], [6.0, 3.0])
+            .expect("trimmed v iso-curve");
+        assert_eq!(iso_v.degree(), 3);
+        let iso_v_geom = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(iso_v));
+        for step in 0..=8 {
+            let v = -4.0 + 7.0 * (f64::from(step) / 8.0);
+            let p_curve = eval::decode::curve_point(EvaluationAdmission::Standard, &iso_v_geom, v)
+                .expect("iso v point")
+                .get();
+            let p_surf = eval::decode::nurbs_surface_point(
+                EvaluationAdmission::Standard,
+                &surface,
+                6.0,
+                v,
+            )
+            .expect("surface point")
+            .get();
+            assert!(
+                p_curve.distance(p_surf) < TOL,
+                "constant-u iso mismatch at v={v}: {}",
+                p_curve.distance(p_surf)
+            );
+        }
     }
 }
