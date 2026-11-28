@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic configuration-table documents and Design configuration root records.
-#![allow(clippy::unwrap_used)]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -289,6 +288,7 @@ pub(crate) fn project(
             scopes: &native.design_parameter_scopes,
             neutral_parameters: &ir.model.parameters,
             neutral_features: &ir.model.features,
+            bindings: None,
         },
     )
     .expect("configuration projection")
@@ -456,6 +456,7 @@ impl Natives {
             scopes: &self.scopes,
             neutral_parameters: &self.neutral_parameters,
             neutral_features: &self.neutral_features,
+            bindings: None,
         }
     }
 }
