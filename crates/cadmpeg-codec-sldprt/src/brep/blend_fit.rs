@@ -46,6 +46,7 @@ const SPINE_SECTION_STEPS: usize = 40;
 const LOCAL_SPINE_SAMPLES: usize = 16;
 
 /// The fitted cache of one blend.
+#[derive(Clone)]
 pub(super) struct BlendFit {
     pub(super) surface: NurbsSurface,
     /// Largest departure from the exact sections the fit accepted, and no
@@ -244,6 +245,35 @@ pub(super) enum Side<'a, 'ctx> {
     Surface(&'a SurfaceGeometry),
     Blend(std::rc::Rc<BlendGeometry<'a, 'ctx>>),
     Wedge(Wedge<'a>),
+}
+
+pub(super) type KeyAliases<'a, 'ctx> =
+    std::collections::HashMap<*const BlendGeometry<'a, 'ctx>, usize>;
+
+impl<'a, 'ctx> Side<'a, 'ctx> {
+    pub(super) fn write_key(
+        &self,
+        key: &mut super::replay_solves::InputKey,
+        aliases: &mut KeyAliases<'a, 'ctx>,
+    ) -> Option<()> {
+        match self {
+            Self::Surface(surface) => {
+                key.add([0].into_iter())?;
+                key.surface(surface.solved()?)
+            }
+            Self::Blend(blend) => {
+                key.add([1].into_iter())?;
+                blend.write_key(key, aliases)
+            }
+            Self::Wedge(wedge) => {
+                key.add([2].into_iter())?;
+                for member in wedge.members {
+                    key.surface(member.solved()?)?;
+                }
+                key.numbers(&wedge.outside)
+            }
+        }
+    }
 }
 
 /// The material bounded by two analytic surfaces that meet at a convex edge
@@ -459,6 +489,54 @@ pub(super) fn pair_member(
 }
 
 impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
+    pub(super) fn write_key(
+        &self,
+        key: &mut super::replay_solves::InputKey,
+        aliases: &mut KeyAliases<'a, 'ctx>,
+    ) -> Option<()> {
+        let Self {
+            ctx: _,
+            spine,
+            sides,
+            radius,
+            refusal,
+            center_solves,
+            last_parameter,
+            exact_spines,
+            polyline: _,
+            failure,
+            foot_miss,
+        } = self;
+        if center_solves.get() != 0
+            || last_parameter.borrow().is_some()
+            || !exact_spines.borrow().is_empty()
+            || refusal.borrow().is_some()
+            || failure.get().is_some()
+            || foot_miss.get().is_some()
+        {
+            return None;
+        }
+        let next = aliases.len();
+        match aliases.entry(std::ptr::from_ref(self)) {
+            std::collections::hash_map::Entry::Occupied(entry) => {
+                key.add([0, cadmpeg_core::decode::u64_from_index(*entry.get())].into_iter())?;
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(next);
+                key.add([1].into_iter())?;
+                key.curve(spine)?;
+                key.numbers(&[*radius])?;
+                for sides in sides {
+                    key.add([cadmpeg_core::decode::u64_from_index(sides.len())].into_iter())?;
+                    for side in sides {
+                        side.write_key(key, aliases)?;
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+
     /// The rolling ball of `spine` between the candidate surfaces of each
     /// side, or `None` when a candidate is not analytic.
     pub(super) fn new(

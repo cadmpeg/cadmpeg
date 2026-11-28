@@ -51,6 +51,8 @@ use super::index::{
     index_carriers_with_nodes, scan_carriers_for_role, CarrierIndex, IndexedCurve, NodeCarriers,
 };
 use super::offset::OffsetCarrier;
+use super::replay_solves::ReplaySolves;
+use super::spline::nurbs_surface_bytes;
 use super::sweep::{self, SweepKind};
 use super::topology;
 use super::typed;
@@ -2737,6 +2739,15 @@ pub(crate) fn decode_bodies(
     bodies: &[(&[u8], &StreamHeader)],
     stream: &cadmpeg_ir::StreamName,
 ) -> Result<Brep, cadmpeg_core::CodecError> {
+    decode_bodies_with_solves(ctx, bodies, stream, None)
+}
+
+pub(crate) fn decode_bodies_with_solves(
+    ctx: &DecodeContext<'_>,
+    bodies: &[(&[u8], &StreamHeader)],
+    stream: &cadmpeg_ir::StreamName,
+    solves: Option<&ReplaySolves>,
+) -> Result<Brep, cadmpeg_core::CodecError> {
     let mut site = scan_site(ctx, bodies, &mut |_| {})?;
     let mut decoded = decode_graph(
         ctx,
@@ -2745,6 +2756,7 @@ pub(crate) fn decode_bodies(
         site.facts,
         &site.typed_facts,
         stream,
+        solves,
     )?;
     if !site.mesh_bodies.is_empty() {
         decoded.losses.push(crate::loss::SldprtLossCode::GeometryMeshBodyNotTransferred.note(
@@ -3369,30 +3381,20 @@ fn decode_body(
     let typed_face_offsets = typed_facts.selected_face_offsets(typed_face_attrs.as_ref());
     let t = topology::scan_with_owner_attrs(body, &curve_attrs, &typed_face_offsets, &owner_attrs);
     let entity_facts = entity::scan_metadata(body, false);
-    decode_graph(ctx, &mut carriers, &t, entity_facts, &typed_facts, stream)
+    decode_graph(
+        ctx,
+        &mut carriers,
+        &t,
+        entity_facts,
+        &typed_facts,
+        stream,
+        None,
+    )
 }
 
 fn admit_brep_entity(ctx: &DecodeContext<'_>) -> Result<(), cadmpeg_core::CodecError> {
     ctx.charge_entities(1, "admit SLDPRT B-rep entity")?;
     Ok(())
-}
-
-/// Bytes one NURBS surface keeps for `rows` × `columns` poles and `knots`
-/// knot values, or `None` past `u64`. Rational poles are the larger form, so
-/// the count bounds either form.
-fn nurbs_surface_bytes(rows: usize, columns: usize, knots: usize) -> Option<u64> {
-    type Pole = cadmpeg_ir::geometry::nurbs::WeightedPole3<FinitePoint3>;
-    let poles = rows
-        .checked_mul(columns)
-        .and_then(|count| count.checked_mul(std::mem::size_of::<Pole>()));
-    let headers = rows.checked_mul(std::mem::size_of::<Vec<Pole>>());
-    let knots = knots.checked_mul(std::mem::size_of::<f64>());
-    poles
-        .zip(headers)
-        .and_then(|(poles, headers)| poles.checked_add(headers))
-        .zip(knots)
-        .and_then(|(bytes, knots)| bytes.checked_add(knots))
-        .map(u64_from_index)
 }
 
 /// Heap bytes a copy of solved surface geometry allocates, or `None` past
@@ -3667,9 +3669,10 @@ fn decode_graph(
     mut entity_facts: entity::Facts,
     typed_facts: &typed::Facts,
     stream: &cadmpeg_ir::StreamName,
+    solves: Option<&ReplaySolves>,
 ) -> Result<Brep, cadmpeg_core::CodecError> {
     let body_payloads = std::mem::take(&mut entity_facts.body_payloads);
-    let mut out = decode_graph_inner(ctx, carriers, t, entity_facts, typed_facts, stream)?;
+    let mut out = decode_graph_inner(ctx, carriers, t, entity_facts, typed_facts, stream, solves)?;
     out.losses.extend(out.approximations.take_notes());
     let typed_face_unstated = report_withheld_ownership(ctx, &mut out, typed_facts, stream)?;
     mark_derived_shells(&mut out, typed_face_unstated);
@@ -3686,8 +3689,9 @@ fn decode_graph_inner(
     entity_facts: entity::Facts,
     typed_facts: &typed::Facts,
     stream: &cadmpeg_ir::StreamName,
+    solves: Option<&ReplaySolves>,
 ) -> Result<Brep, cadmpeg_core::CodecError> {
-    carriers.refine_intersections(ctx)?;
+    carriers.refine_intersections(ctx, solves)?;
     let lane_refusals = std::mem::take(&mut carriers.lane_refusals);
     let carriers: &CarrierIndex = carriers;
     let typed_records = typed_body_records(typed_facts, t);
@@ -4994,7 +4998,8 @@ fn decode_graph_inner(
                             sections = BlendStep::NoCache(
                                 "no sections fit over the face's spine stretch".into(),
                             );
-                            blend_surface::solve(
+                            ReplaySolves::fit_sections(
+                                solves,
                                 ctx,
                                 &blend_surface::BlendInputs {
                                     spine: &spine_carrier.carrier().geometry,
@@ -5058,7 +5063,8 @@ fn decode_graph_inner(
                                 };
                             }
                             let fitted = match sides {
-                                [Some(first), Some(second)] => match super::blend_fit::fit(
+                                [Some(first), Some(second)] => match ReplaySolves::fit_rolling(
+                                    solves,
                                     ctx,
                                     &spine.carrier().geometry,
                                     [first, second],
@@ -10023,7 +10029,7 @@ mod tests {
         .unwrap();
         let swept = swept_nurbs(&profile, axis, 0.0, 1.0, false, &"sweep", &mut refusal).unwrap();
         assert_eq!(
-            super::nurbs_surface_bytes(
+            crate::brep::spline::nurbs_surface_bytes(
                 profile.pole_count(),
                 SPUN_RING_POLES,
                 knots + SPUN_RING_KNOTS
@@ -10031,14 +10037,17 @@ mod tests {
             super::solved_surface_bytes(&SolvedSurfaceGeometry::Nurbs(spun))
         );
         assert_eq!(
-            super::nurbs_surface_bytes(
+            crate::brep::spline::nurbs_surface_bytes(
                 profile.pole_count(),
                 SWEPT_RULING_POLES,
                 knots + SWEPT_RULING_KNOTS
             ),
             super::solved_surface_bytes(&SolvedSurfaceGeometry::Nurbs(swept))
         );
-        assert_eq!(super::nurbs_surface_bytes(usize::MAX, 2, 0), None);
+        assert_eq!(
+            crate::brep::spline::nurbs_surface_bytes(usize::MAX, 2, 0),
+            None
+        );
     }
 
     use super::sphere_latitude;
