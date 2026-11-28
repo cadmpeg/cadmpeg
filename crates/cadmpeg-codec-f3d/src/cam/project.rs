@@ -1,28 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Transfer source CAM definitions to the process arenas.
+//! Retain source CAM definitions and derived native values.
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::ids::SetupId;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::Identity as NativeId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::F3dLossCode;
 use cadmpeg_core::json;
 use cadmpeg_ir::native::NativeConvertError;
-use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::records::{Manufacturing, ManufacturingParameter};
 
 fn native_error(error: NativeConvertError) -> CodecError {
     CodecError::from(error)
-}
-
-fn model<T: DeserializeOwned>(value: Value) -> Result<T, CodecError> {
-    cadmpeg_core::serde_erase::json::from_value(value).map_err(CodecError::malformed)
 }
 
 fn native_name(value: &str) -> Value {
@@ -112,46 +107,57 @@ pub(crate) fn collect(
         return Ok(());
     }
     let result = admit(ctx, ir, &cam, losses);
-    recover(result, losses, "process projection")
+    recover(result, losses, "native projection")
 }
 
-/// Projects the read definitions onto the process arenas and retains their
-/// native records. A definition set that does not project is a loss and
-/// leaves the process arenas as they were.
 fn admit(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     cam: &Manufacturing,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    losses.extend(crate::tree::state_root_definition(ctx, ir)?);
-    let admitted = ir.entity_count();
-    let lengths = (
-        ir.process.setups.len(),
-        ir.process.operations.len(),
-        ir.process.tools.len(),
-        ir.process.parameters.len(),
+    store(ctx, ir, cam)?;
+    let mut projection = Projection::default();
+    project(ctx, &mut projection, cam, losses)?;
+    projection.store(ctx, ir)?;
+    losses.push(
+        F3dLossCode::CamNativeOnly
+            .note("Manufacture data stays in native.f3d and has no CADIR model record"),
     );
-    let mut projected_losses = Vec::new();
-    match project(ctx, ir, cam, &mut projected_losses) {
-        Ok(()) => losses.append(&mut projected_losses),
-        Err(CodecError::Malformed(error)) => {
-            ir.process.setups.truncate(lengths.0);
-            ir.process.operations.truncate(lengths.1);
-            ir.process.tools.truncate(lengths.2);
-            ir.process.parameters.truncate(lengths.3);
-            losses.push(F3dLossCode::CamDocumentUnreadable.note(format!(
-                "CAM definitions did not project onto process records: {error}"
-            )));
-            return Ok(());
+    Ok(())
+}
+
+#[derive(Default)]
+pub(crate) struct Projection {
+    pub(crate) setups: Vec<Value>,
+    pub(crate) operations: Vec<Value>,
+    pub(crate) tools: Vec<Value>,
+    pub(crate) parameters: Vec<Value>,
+}
+impl Projection {
+    fn store(&self, ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError> {
+        let ns = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+        for (name, records) in [
+            ("cam_setup_definitions", &self.setups),
+            ("cam_operation_definitions", &self.operations),
+            ("cam_tool_definitions", &self.tools),
+            ("cam_parameters", &self.parameters),
+        ] {
+            ns.set_arena_from(ctx, name, records)
+                .map_err(native_error)?;
         }
-        Err(error) => return Err(error),
+        Ok(())
     }
-    ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(ir.entity_count() - admitted),
-        "admit CAM process entities",
-    )?;
-    store(ctx, ir, cam)
+}
+#[cfg(test)]
+pub(crate) fn projection(ir: &CadIr) -> Projection {
+    let ns = ir.native.namespace("f3d").unwrap();
+    Projection {
+        setups: ns.arena_as("cam_setup_definitions").unwrap(),
+        operations: ns.arena_as("cam_operation_definitions").unwrap(),
+        tools: ns.arena_as("cam_tool_definitions").unwrap(),
+        parameters: ns.arena_as("cam_parameters").unwrap(),
+    }
 }
 
 pub(crate) fn scope(
@@ -174,15 +180,13 @@ fn scope_inner(
         return Ok(());
     }
     super::scope_member(&mut cam, member)?;
-    ir.process.setups.clear();
-    ir.process.operations.clear();
-    ir.process.tools.clear();
-    ir.process.parameters.clear();
-    project(ctx, ir, &cam, losses)?;
+    let mut projection = Projection::default();
+    project(ctx, &mut projection, &cam, losses)?;
+    projection.store(ctx, ir)?;
     store(ctx, ir, &cam)
 }
 
-/// A process dimension or process value of a source parameter.
+/// A native dimension or native value of a source parameter.
 type Dim = (i32, i32, i32);
 const LENGTH: Dim = (1, 0, 0);
 const FEED: Dim = (1, 0, -1);
@@ -208,13 +212,13 @@ fn measure(parameter: &ManufacturingParameter) -> Option<(f64, Dim)> {
     (number.is_finite() && converted.is_finite()).then_some((converted, quantity))
 }
 
-/// The process parameter ids of one owner, by source name. The first
+/// The native parameter ids of one owner, by source name. The first
 /// parameter of a name owns it.
 type Ids = BTreeMap<String, String>;
 
 fn parameters(
     ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
+    ir: &mut Projection,
     owner: &Value,
     id: &str,
     source: &[ManufacturingParameter],
@@ -252,7 +256,7 @@ fn parameters(
             record["kind"] = json!({"kind":"text"});
             record["value"] = json!({"kind":"text","value":parameter.value});
         }
-        ir.process.parameters.push(model(record)?);
+        ir.parameters.push(record);
     }
     Ok(ids)
 }
@@ -299,13 +303,13 @@ impl Named<'_> {
             .collect()
     }
 
-    /// A dimension bound to the process parameter `name`, where that
+    /// A dimension bound to the native parameter `name`, where that
     /// parameter states a number in the quantity `want` by its unit.
     fn dimension(&self, name: &str, want: Dim) -> Option<Value> {
         let (_, quantity) = measure(self.parameter(name)?)?;
         let id = self.ids.get(name)?;
         (quantity == want)
-            .then(|| json!({"kind":"parameter", "value":{"kind":"process", "value":id}}))
+            .then(|| json!({"kind":"parameter", "value":{"kind":"native", "value":id}}))
     }
 }
 
@@ -393,7 +397,7 @@ fn wcs(named: &Named<'_>) -> Value {
     wcs
 }
 
-fn process_id(id: &str) -> String {
+fn definition_id(id: &str) -> String {
     id.replace(":cam_setup#", ":setup#")
         .replace(":cam_operation#", ":operation#")
         .replace(":cam_tool#", ":tool#")
@@ -401,31 +405,22 @@ fn process_id(id: &str) -> String {
 
 fn project(
     ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
+    ir: &mut Projection,
     cam: &Manufacturing,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let scope = ir
-        .model
-        .product_definitions
-        .iter()
-        .find(|definition| definition.is_root())
-        .or_else(|| ir.model.product_definitions.first())
-        .ok_or_else(|| CodecError::malformed("CAM setup requires a document definition"))?
-        .id
-        .clone();
-    let mut steps: BTreeMap<&SetupId, Vec<Value>> = BTreeMap::new();
+    let mut steps: BTreeMap<&NativeId, Vec<Value>> = BTreeMap::new();
     for operation in &cam.operations {
         steps
             .entry(&operation.setup)
             .or_default()
-            .push(json!({"kind":"operation","value":process_id(operation.id.as_str())}));
+            .push(json!({"kind":"operation","value":definition_id(operation.id.as_str())}));
     }
     for setup in &cam.setups {
         let ids = parameters(
             ctx,
             ir,
-            &json!({"kind":"setup","value":process_id(setup.id.as_str())}),
+            &json!({"kind":"setup","value":definition_id(setup.id.as_str())}),
             setup.id.as_str(),
             &setup.parameters,
         )?;
@@ -433,7 +428,7 @@ fn project(
             source: &setup.parameters,
             ids: &ids,
         };
-        let mut record = json!({"id":process_id(setup.id.as_str()),"scope":scope,"steps":[],"workpieces":[],"wcs":{},"work_offsets":[],"native_ref":setup.id});
+        let mut record = json!({"id":definition_id(setup.id.as_str()),"steps":[],"workpieces":[],"wcs":{},"work_offsets":[],"native_ref":setup.id});
         if let Some(name) = &setup.name {
             record["name"] = json!(name);
         }
@@ -442,10 +437,10 @@ fn project(
         }
         record["wcs"] = wcs(&named);
         record["steps"] = json!(steps.get(&setup.id).map_or(&[][..], Vec::as_slice));
-        ir.process.setups.push(model(record)?);
+        ir.setups.push(record);
     }
     for tool in &cam.tools {
-        let mut record = json!({"id":process_id(tool.id.as_str()),"class":"unclassified","native_kind":native_name(tool.tool_type.as_deref().unwrap_or("unknown")),"nc":{},"cutter":{},"native_ref":tool.id});
+        let mut record = json!({"id":definition_id(tool.id.as_str()),"class":"unclassified","native_kind":native_name(tool.tool_type.as_deref().unwrap_or("unknown")),"nc":{},"cutter":{},"native_ref":tool.id});
         if let Some(number) = tool
             .number
             .as_ref()
@@ -517,16 +512,16 @@ fn project(
         {
             record["catalog"] = catalog;
         }
-        ir.process.tools.push(model(record)?);
+        ir.tools.push(record);
         parameters(
             ctx,
             ir,
-            &json!({"kind":"tool","value":process_id(tool.id.as_str())}),
+            &json!({"kind":"tool","value":definition_id(tool.id.as_str())}),
             tool.id.as_str(),
             &tool.parameters,
         )?;
     }
-    let setups: std::collections::BTreeSet<&SetupId> =
+    let setups: std::collections::BTreeSet<&NativeId> =
         cam.setups.iter().map(|setup| &setup.id).collect();
     for operation in &cam.operations {
         use super::records::ManufacturingStrategy;
@@ -549,17 +544,17 @@ fn project(
             | ManufacturingStrategy::Scallop => json!({"kind":"milling","value":"freeform"}),
             ManufacturingStrategy::Other => json!({"kind":"unclassified"}),
         };
-        let mut record = json!({"id":process_id(operation.id.as_str()),"kind":{"kind":"machining","class":class},"native_kind":native_name(&operation.strategy),"features":[],"groups":[],"geometry":[],"heights":{},"radii":{},"axial":{},"technology":{"feeds":[]},"configuration_states":{},"native_ref":operation.id});
+        let mut record = json!({"id":definition_id(operation.id.as_str()),"kind":{"kind":"machining","class":class},"native_kind":native_name(&operation.strategy),"features":[],"groups":[],"geometry":[],"heights":{},"radii":{},"axial":{},"technology":{"feeds":[]},"configuration_states":{},"native_ref":operation.id});
         if let Some(name) = &operation.name {
             record["name"] = json!(name);
         }
         if let Some(tool) = &operation.tool {
-            record["tooling"] = json!({"kind":"tool","value":process_id(tool.as_str())});
+            record["tooling"] = json!({"kind":"tool","value":definition_id(tool.as_str())});
         }
         let ids = parameters(
             ctx,
             ir,
-            &json!({"kind":"operation","value":process_id(operation.id.as_str())}),
+            &json!({"kind":"operation","value":definition_id(operation.id.as_str())}),
             operation.id.as_str(),
             &operation.parameters,
         )?;
@@ -567,7 +562,7 @@ fn project(
             source: &operation.parameters,
             ids: &ids,
         });
-        ir.process.operations.push(model(record)?);
+        ir.operations.push(record);
     }
     Ok(())
 }
@@ -578,7 +573,15 @@ pub(crate) fn merge_native(
 ) {
     let source = source.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
     let target = target.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
-    for name in ["cam_setups", "cam_operations", "cam_tools"] {
+    for name in [
+        "cam_setups",
+        "cam_operations",
+        "cam_tools",
+        "cam_setup_definitions",
+        "cam_operation_definitions",
+        "cam_tool_definitions",
+        "cam_parameters",
+    ] {
         if let Some((key, mut records)) = source.arenas_mut().remove_entry(name) {
             target
                 .arenas_mut()
@@ -587,96 +590,6 @@ pub(crate) fn merge_native(
                 .append(&mut records);
         }
     }
-}
-
-pub(crate) fn ensure_scopes(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
-    let fallback = ir
-        .model
-        .product_definitions
-        .iter()
-        .find(|definition| definition.is_root())
-        .or_else(|| ir.model.product_definitions.first())
-        .map(|definition| definition.id.clone());
-    ir.process.setups.retain_mut(|setup| {
-        if ir.model.product_definitions.iter().any(|definition| definition.id == setup.scope) {
-            return true;
-        }
-        losses.push(F3dLossCode::CamSetupScopeUnresolved.note(format!(
-            "CAM setup {} scope {} names no product definition; document scope is assumed when available",
-            setup.id, setup.scope
-        )));
-        if let Some(scope) = &fallback {
-            setup.scope = scope.clone();
-            true
-        } else {
-            false
-        }
-    });
-    ir.process
-        .parameters
-        .retain(|parameter| match &parameter.owner {
-            cadmpeg_ir::process::groups::ProcessOwner::Setup(id) => {
-                ir.process.setups.iter().any(|setup| setup.id == *id)
-            }
-            _ => true,
-        });
-    let scopes: std::collections::BTreeSet<_> = ir
-        .process
-        .setups
-        .iter()
-        .map(|setup| setup.scope.clone())
-        .collect();
-    for scope in scopes {
-        if ir
-            .design
-            .scopes
-            .iter()
-            .any(|design| design.definition == scope)
-        {
-            continue;
-        }
-        let Some(definition) = ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.id == scope)
-        else {
-            continue;
-        };
-        let occurrences = definition
-            .occurrences
-            .iter()
-            .map(|id| {
-                (
-                    id.clone(),
-                    cadmpeg_ir::design::scope::OccurrenceDesign {
-                        configuration: None,
-                        arrangements: Vec::new(),
-                        grounded: None,
-                        flexible: None,
-                        parameters: std::collections::BTreeMap::new(),
-                    },
-                )
-            })
-            .collect();
-        ctx.charge_entities(1, "admit CAM design scope")?;
-        ir.design
-            .scopes
-            .push(cadmpeg_ir::design::scope::DesignScope {
-                definition: scope,
-                roots: Vec::new(),
-                active_configuration: None,
-                active_arrangements: std::collections::BTreeSet::new(),
-                occurrences,
-                current: Vec::new(),
-                unproduced: definition.bodies.iter().cloned().collect(),
-            });
-    }
-    Ok(())
 }
 
 #[cfg(test)]

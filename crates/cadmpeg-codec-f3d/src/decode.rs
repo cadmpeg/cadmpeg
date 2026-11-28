@@ -4529,7 +4529,6 @@ pub(crate) fn decode_scanned(
                 carried,
                 ctx,
             )?;
-            crate::cam::project::ensure_scopes(ctx, &mut decoded.ir, &mut decoded.body.losses)?;
             decoded.ir.finalize();
             Ok(decoded.into_decoded())
         }

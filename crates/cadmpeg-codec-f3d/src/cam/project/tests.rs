@@ -29,9 +29,9 @@ fn json<T: serde::Serialize>(value: &T) -> Value {
     cadmpeg_core::serde_erase::json::to_value(value).unwrap()
 }
 
-/// The id and cached number of the process parameter `name` of `owner`.
+/// The id and cached number of the native parameter `name` of `owner`.
 fn parameter(ir: &CadIr, owner: &str, name: &str) -> (String, f64) {
-    json(&ir.process.parameters)
+    json(&projection(&ir).parameters)
         .as_array()
         .unwrap()
         .iter()
@@ -46,7 +46,7 @@ fn parameter(ir: &CadIr, owner: &str, name: &str) -> (String, f64) {
 }
 
 fn bound(id: &str) -> Value {
-    cadmpeg_core::json!({"kind":"parameter", "value":{"kind":"process", "value":id}})
+    cadmpeg_core::json!({"kind":"parameter", "value":{"kind":"native", "value":id}})
 }
 
 fn has_loss(losses: &[LossNote], code: F3dLossCode) -> bool {
@@ -58,7 +58,7 @@ fn setup_choices_name_the_parameters_they_are_read_from() {
     let (ir, losses) = decode(&format!(
         r#"<document>{SETUP}<object parent="job" strategy="face"/></document>"#
     ));
-    let setup = json(&ir.process.setups[0]);
+    let setup = json(&projection(&ir).setups[0]);
     let id = |name| parameter(&ir, "setup", name).0;
     assert_eq!(
         setup["stock"]["parameters"],
@@ -91,7 +91,7 @@ fn stock_offsets_apply_only_in_the_simple_offset_mode() {
     let (ir, losses) = decode(
         r#"<document><object id="job" strategy="setup"><Parameters><Parameter name="job_stockMode" value="default"/><Parameter name="job_stockOffsetMode" value="absolute"/><Parameter name="job_stockOffsetSides" value="2" expression="2mm"/></Parameters></object></document>"#,
     );
-    let setup = json(&ir.process.setups[0]);
+    let setup = json(&projection(&ir).setups[0]);
     assert_eq!(
         setup["stock"]["value"],
         cadmpeg_core::json!({"kind":"native","value":"default"})
@@ -105,7 +105,7 @@ fn unstated_stock_modes_keep_their_source_name() {
         r#"<document><object id="job" strategy="setup"><Parameters><Parameter name="job_stockMode" value="fixedbox"/></Parameters></object></document>"#,
     );
     assert_eq!(
-        json(&ir.process.setups[0])["stock"]["value"],
+        json(&projection(&ir).setups[0])["stock"]["value"],
         cadmpeg_core::json!({"kind":"native","value":"fixedbox"})
     );
 }
@@ -114,7 +114,7 @@ fn operation_with(parameters: &str) -> (CadIr, Value, Vec<LossNote>) {
     let (ir, losses) = decode(&format!(
         r#"<document><object id="job" strategy="setup"/><object id="op" parent="job" strategy="face"><Parameters>{parameters}</Parameters></object></document>"#
     ));
-    let operation = json(&ir.process.operations[0]);
+    let operation = json(&projection(&ir).operations[0]);
     (ir, operation, losses)
 }
 
@@ -184,43 +184,24 @@ fn missing_setup_omits_operation_and_keeps_tool() {
         admit(ctx, &mut ir, &cam, &mut losses).unwrap();
     });
     assert!(has_loss(&losses, F3dLossCode::CamOperationUnreadable));
-    assert!(ir.process.setups.is_empty());
-    assert!(ir.process.operations.is_empty());
-    assert_eq!(ir.process.tools.len(), 1);
-    assert_eq!(ir.process.parameters.len(), 1);
-    assert_eq!(ir.process.parameters[0].name.as_str(), "tool.id");
-    assert!(matches!(&ir.process.parameters[0].owner,
-        cadmpeg_ir::process::groups::ProcessOwner::Tool(id) if *id == ir.process.tools[0].id));
+    assert!(projection(&ir).setups.is_empty());
+    assert!(projection(&ir).operations.is_empty());
+    assert_eq!(projection(&ir).tools.len(), 1);
+    assert_eq!(projection(&ir).parameters.len(), 1);
+    assert_eq!(projection(&ir).parameters[0]["name"], "tool.id");
+    assert_eq!(
+        projection(&ir).parameters[0]["owner"]["value"],
+        projection(&ir).tools[0]["id"]
+    );
 }
 
 #[test]
-fn projection_without_a_document_definition_is_malformed() {
-    let mut ir = CadIr::empty();
-    with_decode_context(|ctx| {
-        let error = project(ctx, &mut ir, &Manufacturing::default(), &mut Vec::new()).unwrap_err();
-        assert!(matches!(error, CodecError::Malformed(_)));
-    });
-}
-
-#[test]
-fn cam_unresolved_setup_scope_keeps_document_and_parameters() {
-    let (mut ir, _) = decode(&format!("<document>{SETUP}</document>"));
-    let parameters = ir.process.parameters.clone();
-    let definitions = ir.model.product_definitions.clone();
-    ir.process.setups[0].scope =
-        cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:product_definition#missing").unwrap();
-    let mut losses = Vec::new();
-    with_decode_context(|ctx| ensure_scopes(ctx, &mut ir, &mut losses).unwrap());
-    assert_eq!(ir.model.product_definitions, definitions);
-    assert_eq!(ir.process.parameters, parameters);
-    assert_eq!(ir.process.setups.len(), 1);
-    assert_eq!(ir.process.setups[0].scope, definitions[0].id);
-    assert!(has_loss(&losses, F3dLossCode::CamSetupScopeUnresolved));
-    ir.model.product_definitions.clear();
-    ir.design.scopes.clear();
-    with_decode_context(|ctx| ensure_scopes(ctx, &mut ir, &mut losses).unwrap());
-    assert!(ir.process.setups.is_empty());
-    assert!(ir.process.parameters.is_empty());
+fn native_records_need_no_document_definition() {
+    let (ir, losses) = decode(&format!("<document>{SETUP}</document>"));
+    assert!(has_loss(&losses, F3dLossCode::CamNativeOnly));
+    assert!(ir.model.product_definitions.is_empty());
+    assert_eq!(retained(&ir).unwrap().setups.len(), 1);
+    assert_eq!(projection(&ir).setups.len(), 1);
 }
 
 #[test]
@@ -242,8 +223,8 @@ fn cam_missing_operation_setup_keeps_other_records() {
         cam.setups.clear();
         let mut ir = CadIr::empty();
         crate::tree::state_root_definition(ctx, &mut ir).unwrap();
-        project(ctx, &mut ir, &cam, &mut losses).unwrap();
-        assert!(ir.process.operations.is_empty());
+        admit(ctx, &mut ir, &cam, &mut losses).unwrap();
+        assert!(projection(&ir).operations.is_empty());
         assert!(!ir.model.product_definitions.is_empty());
         assert!(has_loss(&losses, F3dLossCode::CamOperationUnreadable));
     });
@@ -254,7 +235,7 @@ fn tool_canonical_dimensions_match_parameters_in_an_inch_table() {
     let (ir, losses) = decode(
         r#"<document><tool id="t" unit="inches" type="flat end mill"><Parameters><Parameter name="tool_diameter" value="6" expression="6mm"/></Parameters><body diameter="0.2362204724409449" flute-length="1"/></tool></document>"#,
     );
-    let cutter = &json(&ir.process.tools[0])["cutter"];
+    let cutter = &json(&projection(&ir).tools[0])["cutter"];
     let (_, diameter) = parameter(&ir, "tool", "tool_diameter");
     assert_eq!(diameter, 6.0);
     assert_eq!(
@@ -276,7 +257,7 @@ fn descriptor_sibling_orders_bind_toolpath_feed() {
         let (ir, losses) = decode(&format!(
             r#"<document><object id="job" strategy="setup"/><object parent="job" strategy="face">{descriptors}</object></document>"#
         ));
-        let operation = json(&ir.process.operations[0]);
+        let operation = json(&projection(&ir).operations[0]);
         let (feed, value) = parameter(&ir, "operation", "tool_feedCutting");
         assert_eq!(value, 20.0);
         assert_eq!(
@@ -285,7 +266,7 @@ fn descriptor_sibling_orders_bind_toolpath_feed() {
         );
         let (stepover, _) = parameter(&ir, "operation", "stepover");
         assert_eq!(operation["technology"]["stepover"], bound(&stepover));
-        assert_eq!(ir.process.parameters.len(), 2);
+        assert_eq!(projection(&ir).parameters.len(), 2);
         assert!(!has_loss(&losses, F3dLossCode::CamParameterUnitUnread));
     }
 }

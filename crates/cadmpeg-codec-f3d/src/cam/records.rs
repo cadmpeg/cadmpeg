@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source manufacturing definitions with ordered native parameters.
 
-use cadmpeg_ir::design::ids::{OperationId, SetupId, ToolId};
+use cadmpeg_ir::ids::Identity as NativeId;
 
 use serde::{Deserialize, Serialize};
 
@@ -119,7 +119,7 @@ pub(crate) struct ManufacturingWcs {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ManufacturingSetup {
     /// Typed setup identity.
-    pub id: SetupId,
+    pub id: NativeId,
     /// Source name.
     #[serde(
         default,
@@ -169,9 +169,9 @@ pub(crate) enum ManufacturingStrategy {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ManufacturingOperation {
     /// Typed operation identity.
-    pub id: OperationId,
+    pub id: NativeId,
     /// Owning setup.
-    pub setup: SetupId,
+    pub setup: NativeId,
     /// Zero-based order within the setup.
     pub order: u64,
     /// Source name.
@@ -191,7 +191,7 @@ pub(crate) struct ManufacturingOperation {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_tool"
     )]
-    pub tool: Option<ToolId>,
+    pub tool: Option<NativeId>,
     /// All source parameters in order.
     pub parameters: Vec<ManufacturingParameter>,
     /// Native geometry selections.
@@ -214,7 +214,7 @@ pub(crate) struct ManufacturingOperation {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ManufacturingTool {
     /// Typed tool identity.
-    pub id: ToolId,
+    pub id: NativeId,
     /// Source tool number text.
     #[serde(
         default,
@@ -255,7 +255,7 @@ cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_unit, String, "unit");
 cadmpeg_core::named_optional_field!(deserialize_kind, String, "kind");
 cadmpeg_core::named_optional_field!(deserialize_origin_mode, String, "origin_mode");
-cadmpeg_core::named_optional_field!(deserialize_tool, ToolId, "tool");
+cadmpeg_core::named_optional_field!(deserialize_tool, NativeId, "tool");
 cadmpeg_core::named_optional_field!(deserialize_computed_path_valid, bool, "computed_path_valid");
 cadmpeg_core::named_optional_field!(deserialize_number, String, "number");
 cadmpeg_core::named_optional_field!(deserialize_tool_type, String, "tool_type");

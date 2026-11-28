@@ -28,11 +28,11 @@ fn cam_tool_overall_length_comes_from_overall_length_not_body_length() {
     let result = F3dCodec
         .decode(&mut Cursor::new(part), &DecodeOptions::default())
         .unwrap();
-    let process = &result.ir().process;
-    let cutter = cadmpeg_core::serde_erase::json::to_value(&process.tools[0].cutter).unwrap();
+    let projected = crate::cam::project::projection(result.ir());
+    let cutter = cadmpeg_core::serde_erase::json::to_value(&projected.tools[0]["cutter"]).unwrap();
     assert_eq!(cutter["overall_length"]["value"], 50.0);
     assert_eq!(cutter["flute_length"]["value"], 15.0);
-    assert_eq!(process.setups[0].name.as_deref(), Some("Setup11"));
+    assert_eq!(projected.setups[0]["name"], "Setup11");
 }
 
 #[test]
@@ -330,7 +330,7 @@ fn cam_manufacturing_wire_keeps_exact_parameter_text() {
         manufacturing(&decoded).tools[0].parameters[0].value,
         "6.000"
     );
-    assert_eq!(ir.process.tools.len(), 1);
+    assert_eq!(manufacturing(ir).tools.len(), 1);
     assert!(!cadmpeg_ir::diff::diff(&cadmpeg_ir::CadIr::empty(), ir).is_empty());
 }
 
@@ -356,11 +356,16 @@ fn cam_dangling_setup_is_a_reference_finding() {
         .decode(&mut Cursor::new(part), &DecodeOptions::default())
         .unwrap();
     let mut ir = result.into_parts().0;
-    let operation = ir.process.operations[0].id.to_string();
-    ir.process.setups.clear();
-    let report = cadmpeg_ir::validate_neutral(&ir, Vec::new()).unwrap();
-    assert!(report
-        .findings
+    let mut cam = manufacturing(&ir);
+    let operation = cam.operations[0].id.to_string();
+    cam.setups.clear();
+    crate::test_support::with_decode_context(|ctx| {
+        crate::cam::project::store(ctx, &mut ir, &cam).unwrap()
+    });
+    let findings = crate::test_support::with_decode_context(|ctx| {
+        crate::validate::validate_native(ctx, &ir).unwrap()
+    });
+    assert!(findings
         .iter()
         .any(|finding| finding.entity.as_deref() == Some(operation.as_str())));
 }
@@ -372,29 +377,24 @@ fn cam_process_uses_setup_order_tool_references_and_canonical_rates() {
     let result = F3dCodec
         .decode(&mut Cursor::new(part), &DecodeOptions::default())
         .unwrap();
-    let process = &result.ir().process;
-    assert_eq!(process.setups.len(), 1);
-    assert_eq!(process.operations.len(), 1);
-    assert_eq!(process.tools.len(), 1);
+    let projected = crate::cam::project::projection(result.ir());
+    assert_eq!(projected.setups.len(), 1);
+    assert_eq!(projected.operations.len(), 1);
+    assert_eq!(projected.tools.len(), 1);
     assert_eq!(
-        process.setups[0].steps,
-        vec![cadmpeg_ir::process::setup::Step::Operation(
-            process.operations[0].id.clone()
-        )]
+        projected.setups[0]["steps"],
+        cadmpeg_core::json!([{"kind":"operation", "value":projected.operations[0]["id"]}])
     );
     assert_eq!(
-        process.operations[0].tooling,
-        Some(cadmpeg_ir::process::operation::Tooling::Tool(
-            process.tools[0].id.clone()
-        ))
+        projected.operations[0]["tooling"]["value"],
+        projected.tools[0]["id"]
     );
-    let technology =
-        cadmpeg_core::serde_erase::json::to_value(&process.operations[0].technology).unwrap();
+    let technology = &projected.operations[0]["technology"];
     let parameter = |name: &str| {
-        process
+        projected
             .parameters
             .iter()
-            .find(|parameter| parameter.name.as_str() == name)
+            .find(|parameter| parameter["name"] == name)
             .map(|parameter| cadmpeg_core::serde_erase::json::to_value(parameter).unwrap())
             .unwrap()
     };
@@ -432,21 +432,18 @@ fn cam_f3z_keeps_source_operation_order() {
         let result = F3dCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .unwrap();
-        let process = &result.ir().process;
-        let names: Vec<_> = process.setups[0]
-            .steps
+        let projected = crate::cam::project::projection(result.ir());
+        let names: Vec<_> = projected.setups[0]["steps"]
+            .as_array()
+            .unwrap()
             .iter()
             .map(|step| {
-                let cadmpeg_ir::process::setup::Step::Operation(id) = step else {
-                    panic!("expected an operation step")
-                };
-                process
+                projected
                     .operations
                     .iter()
-                    .find(|operation| &operation.id == id)
-                    .unwrap()
-                    .name
-                    .as_deref()
+                    .find(|operation| operation["id"] == step["value"])
+                    .unwrap()["name"]
+                    .as_str()
                     .unwrap()
             })
             .collect();

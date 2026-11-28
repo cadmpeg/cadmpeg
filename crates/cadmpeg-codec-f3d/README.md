@@ -219,7 +219,7 @@ Binding runs after archive composition. Synthetic member roots can share the pla
 
 The reader reads Iron.Document XML under plain and bracketed Toolpath workspace
 paths. Parent-linked object records and nested sections supply setups and ordered
-operations. The process arenas hold setups, operations, tools, and parameters.
+operations. The native definition arenas hold derived setups, operations, tools, and parameters.
 The native `cam_setups`, `cam_operations`, and `cam_tools` arenas retain the ordered
 source definitions, stock and WCS parameters, tool and holder attributes,
 selection XML, record byte ranges, strategy names, and computed-path validity.
@@ -235,7 +235,7 @@ Feeds convert from millimetres per minute to millimetres per second; spindle spe
 convert from revolutions per minute to radians per second. A number with no
 stated unit is neither bound to a feed nor to a length field.
 
-Malformed or oversized XML, and definitions that do not project onto process
+Malformed or oversized XML, and definitions that do not project onto native
 records, produce `cam.document-unreadable`; resource refusals propagate.
 Named losses record assumed section ownership, synthesized setups, repeated tool
 bindings, and tool-number bindings. Native geometry selections produce

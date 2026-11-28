@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ids::{OperationId, SetupId, ToolId};
+use cadmpeg_ir::ids::Identity as NativeId;
 use cadmpeg_ir::report::loss::LossNote;
 use records::{
     Manufacturing, ManufacturingOperation, ManufacturingParameter, ManufacturingSelection,
@@ -48,7 +48,7 @@ fn read(
     if !ctx
         .depth()
         .scope()
-        .holds(cadmpeg_core::decode::ArenaClass::Process)
+        .holds(cadmpeg_core::decode::ArenaClass::Design)
     {
         return Ok(());
     }
@@ -438,9 +438,9 @@ fn family(strategy: &str) -> ManufacturingStrategy {
 fn object_setup<'a>(
     node: XmlNode<'a>,
     objects: &BTreeMap<&'a str, XmlNode<'a>>,
-    setups: &BTreeMap<usize, SetupId>,
-    memo: &mut HashMap<&'a str, Option<SetupId>>,
-) -> Option<SetupId> {
+    setups: &BTreeMap<usize, NativeId>,
+    memo: &mut HashMap<&'a str, Option<NativeId>>,
+) -> Option<NativeId> {
     let mut visited = Vec::new();
     let mut found = None;
     let mut parent = node.attribute("parent");
@@ -508,10 +508,10 @@ fn parse(
         .filter_map(|node| node.attribute("id").map(|id| (id, node)))
         .collect();
     let mut tools = BTreeMap::new();
-    let mut tool_numbers = BTreeMap::<String, Vec<(usize, ToolId)>>::new();
+    let mut tool_numbers = BTreeMap::<String, Vec<(usize, NativeId)>>::new();
     for node in document.descendants().filter(|node| index.is_setup(*node)) {
         let parameters = parameters(ctx, &index, node, losses)?;
-        let id = SetupId::mint(identity(member, node, "cam_setup"))
+        let id = NativeId::new(identity(member, node, "cam_setup"))
             .map_err(|error| CodecError::malformed(format_args!("CAM setup identity: {error}")))?;
         if parameters.iter().any(|parameter| parameter.name.is_empty()) {
             losses.push(
@@ -535,7 +535,7 @@ fn parse(
         .filter(|node| node.has_tag_name("tool"))
     {
         let parameters = tools::parameters(ctx, &index, node, losses)?;
-        let id = ToolId::mint(identity(member, node, "cam_tool"))
+        let id = NativeId::new(identity(member, node, "cam_tool"))
             .map_err(|error| CodecError::malformed(format_args!("CAM tool identity: {error}")))?;
         if parameters.iter().any(|parameter| parameter.name.is_empty()) {
             losses.push(
@@ -591,7 +591,7 @@ fn parse(
             source: source(ctx, node, member, &document)?,
         });
     }
-    let mut orders = BTreeMap::<SetupId, u64>::new();
+    let mut orders = BTreeMap::<NativeId, u64>::new();
     for node in document
         .descendants()
         .filter(|node| index.is_operation(*node))
@@ -608,7 +608,7 @@ fn parse(
             if let Some(setup) = setups.get(&root.range().start) {
                 setup.clone()
             } else {
-                let id = SetupId::mint(identity(member, root, "cam_setup")).map_err(|error| {
+                let id = NativeId::new(identity(member, root, "cam_setup")).map_err(|error| {
                     CodecError::malformed(format_args!("CAM setup identity: {error}"))
                 })?;
                 losses.push(
@@ -698,7 +698,7 @@ fn parse(
         }
         let order = orders.entry(setup.clone()).or_default();
         target.operations.push(ManufacturingOperation {
-            id: OperationId::mint(identity(member, node, "cam_operation")).map_err(|error| {
+            id: NativeId::new(identity(member, node, "cam_operation")).map_err(|error| {
                 CodecError::malformed(format_args!("CAM operation identity: {error}"))
             })?,
             setup,
@@ -729,25 +729,25 @@ pub(crate) fn scope_member(target: &mut Manufacturing, member: &str) -> Result<(
         )
     };
     for setup in &mut target.setups {
-        setup.id = SetupId::mint(rewrite(setup.id.as_str()))
+        setup.id = NativeId::new(rewrite(setup.id.as_str()))
             .map_err(|error| CodecError::malformed(format_args!("CAM setup identity: {error}")))?;
         setup.source.member = format!("{member}/{}", setup.source.member);
     }
     for tool in &mut target.tools {
-        tool.id = ToolId::mint(rewrite(tool.id.as_str()))
+        tool.id = NativeId::new(rewrite(tool.id.as_str()))
             .map_err(|error| CodecError::malformed(format_args!("CAM tool identity: {error}")))?;
         tool.source.member = format!("{member}/{}", tool.source.member);
     }
     for operation in &mut target.operations {
-        operation.id = OperationId::mint(rewrite(operation.id.as_str())).map_err(|error| {
+        operation.id = NativeId::new(rewrite(operation.id.as_str())).map_err(|error| {
             CodecError::malformed(format_args!("CAM operation identity: {error}"))
         })?;
-        operation.setup = SetupId::mint(rewrite(operation.setup.as_str()))
+        operation.setup = NativeId::new(rewrite(operation.setup.as_str()))
             .map_err(|error| CodecError::malformed(format_args!("CAM setup reference: {error}")))?;
         operation.tool = operation
             .tool
             .as_ref()
-            .map(|tool| ToolId::mint(rewrite(tool.as_str())))
+            .map(|tool| NativeId::new(rewrite(tool.as_str())))
             .transpose()
             .map_err(|error| CodecError::malformed(format_args!("CAM tool reference: {error}")))?;
         operation.source.member = format!("{member}/{}", operation.source.member);
