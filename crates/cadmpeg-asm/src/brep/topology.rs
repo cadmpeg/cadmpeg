@@ -186,14 +186,23 @@ pub(super) fn keep_faces_and_carriers(
         // cache. Exact cacheless constructions own their nested surface blocks
         // as supports, not as evaluated face caches.
         if !exact_cacheless_construction && !surface_geo.contains_key(&surf_ref) {
-            if let Some(ns) =
+            let untyped =
+                surf_rec.head() == "spline" && !procedural_surface_defs.contains_key(&surf_ref);
+            let cache = if untyped {
+                nurbs::core::untyped_surface_cache_resolving_refs(
+                    ctx,
+                    &surf_rec.tokens,
+                    token_table,
+                )
+            } else {
                 nurbs::core::surface_cache_resolving_refs(ctx, &surf_rec.tokens, token_table)
-            {
+            };
+            if let Some(ns) = cache {
                 surface_geo.insert(
                     surf_ref,
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(ns?)),
                 );
-                if surf_rec.head() == "spline" && !procedural_surface_defs.contains_key(&surf_ref) {
+                if untyped {
                     cached_unknown_procedural_surfaces.insert(surf_ref);
                     count_kind(
                         &mut out.stats.other_record_kinds,
