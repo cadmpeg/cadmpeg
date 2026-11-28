@@ -272,6 +272,24 @@ fn joined(features: &[Feature], histories: &[FeatureHistory], records: &[MarkRec
     )
 }
 
+#[test]
+fn a_configuration_selects_which_features_hold_states() {
+    let features = timeline_features();
+    let histories = [history(None)];
+    let chain = MarkChain {
+        current: C.identifier,
+        main: vec![C.identifier, B.identifier, A.identifier],
+    };
+    let suppressed = FeatureIndex::new(&features, &histories)
+        .with_stateless(vec![false, true, false])
+        .join_objects(&chain, &records(), NAMES);
+    assert!(suppressed.states.values().all(|id| id != &features[1].id));
+    let active = FeatureIndex::new(&features, &histories)
+        .with_stateless(vec![false, false, false])
+        .join_objects(&chain, &records(), NAMES);
+    assert_eq!(active.states.get(&B.identifier), Some(&features[1].id));
+}
+
 fn state_at(mark: u32, feature: &Feature) -> (u32, FeatureId) {
     (mark, feature.id.clone())
 }
