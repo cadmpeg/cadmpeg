@@ -601,6 +601,7 @@ pub(crate) fn bind_feature_outputs(
         }
     }
     let stored_active = super::stored_bodies::ActiveBodies::new(active_bodies, primary_brep);
+    let merging_patterns = super::output_properties::patterns_merging_seed_copies(features, scopes);
     let mut ordered_indices: Vec<usize> = (0..features.len()).collect();
     ordered_indices.sort_by_key(|&i| features[i].ordinal);
     let mut prev_feature_solid = HashMap::<usize, &BTreeSet<i64>>::new();
@@ -765,6 +766,38 @@ pub(crate) fn bind_feature_outputs(
                     }
                 }
             }
+        }
+        if let (Some(scope), Some(h)) = (feature_scope, bound_history) {
+            newly_absorbed.extend(
+                super::output_properties::join_consumed_participant_slots(
+                    scope,
+                    scopes,
+                    (&*histories, h),
+                    scope_histories,
+                    state_id,
+                )
+                .into_iter()
+                .filter(|slot| !history_absorbed.is_some_and(|absorbed| absorbed.contains(slot))),
+            );
+        }
+        if let (true, Some(h), Some(after)) = (
+            merging_patterns.contains(&idx),
+            bound_history,
+            cur_key.and_then(|k| state_solid_bodies.get(&k)),
+        ) {
+            let before = prev_key
+                .and_then(|k| state_solid_bodies.get(&k))
+                .or(prev_feat_solid);
+            let states = histories[h].states();
+            newly_absorbed.extend(after.iter().copied().filter(|slot| {
+                !before.is_some_and(|before| before.contains(slot))
+                    && !stored_active.contains_in_source(*slot, history_source)
+                    && !states.iter().any(|state| {
+                        state.transition.as_ref().is_some_and(|transition| {
+                            transition.topology.bodies.deleted.contains(slot)
+                        })
+                    })
+            }));
         }
         let split_body_plane = if let FeatureOperation::SplitBody { targets, tool, .. } = op_ref {
             resolve_split_tool_plane(

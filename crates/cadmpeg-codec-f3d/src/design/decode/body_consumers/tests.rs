@@ -79,3 +79,24 @@ fn visible_nodes_and_other_scope_types_supply_no_consumption() {
             .is_empty());
     }
 }
+
+#[test]
+fn a_consumed_node_names_its_body_and_creating_scope() {
+    let (bytes, meta) = source(COMBINE_TYPE_GUID, true, true, false);
+    let consumed = consumed_nodes(View::over_retained(&bytes), &meta).unwrap();
+    let [consumed] = &consumed[..] else {
+        panic!("one consumed node");
+    };
+    assert_eq!(
+        (consumed.scope, consumed.join, consumed.entity),
+        (40, false, 50)
+    );
+    assert_eq!(
+        consumed.node,
+        Some(DesignCombineBodyNode {
+            record_index: 30,
+            body_entity_suffix: 50,
+            creating_scope_record_index: 60,
+        })
+    );
+}

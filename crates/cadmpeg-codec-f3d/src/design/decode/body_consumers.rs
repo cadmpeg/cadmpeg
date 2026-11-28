@@ -3,15 +3,20 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
 use crate::bytes::take_reference;
+use crate::container::ContainerScan;
 use crate::design::decode::text::fixed_guid_end;
 use crate::layout::body_consumer_browser_node_prefix as node_prefix;
 use crate::layout::current_extrude_operation_fields as operation_fields;
 use crate::layout::sketch_extrude_boolean_scope_frame as boolean_frame;
 use crate::metastream::{primary_record_frames, MetaStream, PrimaryRecordFrame};
+use crate::records::bodies::DesignBodyBinding;
+use crate::records::feature::combine::DesignCombineBodyNode;
+use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
 
 pub(crate) const COMBINE_TYPE_GUID: &str = "2A94257F-2020-4B19-9A68-103A2672F1B7";
 pub(crate) const REMOVE_BODY_TYPE_GUID: &str = "4A782808-FBDD-4351-A10A-F7AE5693D330";
@@ -25,6 +30,85 @@ pub(super) fn consumed_body_entities(
     root: View<'_>,
     meta: &MetaStream,
 ) -> Result<HashSet<u64>, CodecError> {
+    Ok(consumed_nodes(root, meta)?
+        .into_iter()
+        .map(|consumed| consumed.entity)
+        .collect())
+}
+
+/// Record on each join `Extrude` scope the participant bodies whose hidden
+/// browser nodes it selects and whose body-map pairs leave the current model.
+pub(crate) fn mark_join_consumed_bodies(
+    scan: &ContainerScan,
+    bindings: &[DesignBodyBinding],
+    scopes: &mut [DesignParameterScope],
+) -> Result<(), CodecError> {
+    for entry in scan
+        .entries
+        .iter()
+        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
+    {
+        let (Some(meta), Some(root)) = (
+            super::meta::metadata_for_bulk_stream(scan, &entry.name)?,
+            scan.entry_view(&entry.name),
+        ) else {
+            continue;
+        };
+        let stream = crate::ids::native_scope(&entry.name);
+        let history_only: HashSet<u64> = bindings
+            .iter()
+            .filter(|binding| {
+                binding.history_only
+                    && crate::ids::native_stream(binding.id()) == Some(stream.as_str())
+            })
+            .map(|binding| binding.entity_suffix)
+            .collect();
+        let mut by_scope = HashMap::<u64, Vec<DesignCombineBodyNode>>::new();
+        for consumed in consumed_nodes(root, &meta)? {
+            let (true, Some(node)) = (consumed.join, consumed.node) else {
+                continue;
+            };
+            if !history_only.contains(&consumed.entity) {
+                continue;
+            }
+            let nodes = by_scope.entry(consumed.scope).or_default();
+            if !nodes.contains(&node) {
+                nodes.push(node);
+            }
+        }
+        if by_scope.is_empty() {
+            continue;
+        }
+        for scope in scopes
+            .iter_mut()
+            .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
+        {
+            let Some(mut nodes) = by_scope.remove(&u64::from(scope.record_index)) else {
+                continue;
+            };
+            if let DesignScopePayloadMut::Extrude(extrude) = scope.payload_mut() {
+                nodes.sort_by_key(|node| node.record_index);
+                extrude
+                    .get_or_insert_with(Default::default)
+                    .join_consumed_bodies = Some(nodes);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One hidden browser node that a consuming scope selects.
+struct ConsumedNode {
+    /// Entity of the consuming scope.
+    scope: u64,
+    /// Whether the consuming scope is a join `Extrude`.
+    join: bool,
+    /// Design entity suffix of the body.
+    entity: u64,
+    node: Option<DesignCombineBodyNode>,
+}
+
+fn consumed_nodes(root: View<'_>, meta: &MetaStream) -> Result<Vec<ConsumedNode>, CodecError> {
     let mut consumers = entities_of(meta, |guid| {
         [COMBINE_TYPE_GUID, REMOVE_BODY_TYPE_GUID]
             .iter()
@@ -43,42 +127,63 @@ pub(super) fn consumed_body_entities(
         .flat_map(|kind| kind.entities.values().copied())
         .collect();
     if consumers.is_empty() && extrudes.is_empty() {
-        return Ok(HashSet::new());
+        return Ok(Vec::new());
     }
     let frames: HashMap<_, _> = primary_record_frames(meta, root.remaining())?
         .into_iter()
         .map(|frame| (frame.entity_id, frame))
         .collect();
     let bytes = root.window();
-    consumers.extend(extrudes.into_iter().filter(|entity| {
-        frames
-            .get(entity)
-            .is_some_and(|frame| is_join_extrude(bytes, *frame))
-    }));
+    let joins: HashSet<u64> = extrudes
+        .into_iter()
+        .filter(|entity| {
+            frames
+                .get(entity)
+                .is_some_and(|frame| is_join_extrude(bytes, *frame))
+        })
+        .collect();
+    consumers.extend(joins.iter().copied());
     if consumers.is_empty() {
-        return Ok(HashSet::new());
+        return Ok(Vec::new());
     }
     let nodes = entities_of(meta, |guid| {
         crate::design::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
     });
-    let mut consumed = HashSet::new();
+    let mut consumed = Vec::new();
     super::body_reference_tails::for_each_selection(root, meta, &frames, |frame, selected| {
-        if !owner_is(bytes, frame, &consumers) {
+        let Some(scope) = owner(bytes, frame).filter(|owner| consumers.contains(owner)) else {
             return;
-        }
+        };
         for node in selected {
             if !nodes.contains(node) {
                 continue;
             }
-            if let Some(entity) = frames
+            if let Some((entity, creating_scope)) = frames
                 .get(node)
-                .and_then(|node| hidden_node_entity(bytes, *node))
+                .and_then(|node| hidden_node_references(bytes, *node))
             {
-                consumed.insert(entity);
+                consumed.push(ConsumedNode {
+                    scope,
+                    join: joins.contains(&scope),
+                    entity,
+                    node: browser_node(*node, entity, creating_scope),
+                });
             }
         }
     });
     Ok(consumed)
+}
+
+fn browser_node(
+    record_index: u64,
+    entity: u64,
+    creating_scope: Option<u64>,
+) -> Option<DesignCombineBodyNode> {
+    Some(DesignCombineBodyNode {
+        record_index: u32::try_from(record_index).ok()?,
+        body_entity_suffix: u32::try_from(entity).ok()?,
+        creating_scope_record_index: u32::try_from(creating_scope?).ok()?,
+    })
 }
 
 /// A join or cut `Extrude` scope prologue whose result operation is join.
@@ -115,23 +220,26 @@ fn entities_of(meta: &MetaStream, selected: impl Fn(&str) -> bool) -> HashSet<u6
 }
 
 /// A selection record ends with a local reference to the scope that owns it.
-fn owner_is(bytes: &[u8], frame: PrimaryRecordFrame, owners: &HashSet<u64>) -> bool {
-    let Some(mut cursor) = frame.member_end.checked_sub(LOCAL_REFERENCE_LEN) else {
-        return false;
-    };
-    take_reference(bytes, &mut cursor)
-        .and_then(crate::bytes::Reference::into_local)
-        .is_some_and(|(owner, _)| owners.contains(&owner) && cursor == frame.member_end)
+fn owner(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<u64> {
+    let mut cursor = frame.member_end.checked_sub(LOCAL_REFERENCE_LEN)?;
+    let (owner, _) = take_reference(bytes, &mut cursor)?.into_local()?;
+    (cursor == frame.member_end).then_some(owner)
 }
 
-fn hidden_node_entity(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<u64> {
+/// The body entity of a hidden browser node, and the creating scope that the
+/// node names next.
+fn hidden_node_references(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<(u64, Option<u64>)> {
     let record = bytes.get(frame.start..frame.member_end)?;
     let guid_end = fixed_guid_end(record, node_prefix::GUID_CODE_UNIT_COUNT)?;
     let mut cursor = guid_end.checked_add(2)?;
     if !matches!(record.get(guid_end..cursor)?, [1, 0 | 1]) {
         return None;
     }
-    Some(take_reference(record, &mut cursor)?.into_local()?.0)
+    let entity = take_reference(record, &mut cursor)?.into_local()?.0;
+    let creating_scope = take_reference(record, &mut cursor)
+        .and_then(crate::bytes::Reference::into_local)
+        .map(|(scope, _)| scope);
+    Some((entity, creating_scope))
 }
 
 #[cfg(test)]

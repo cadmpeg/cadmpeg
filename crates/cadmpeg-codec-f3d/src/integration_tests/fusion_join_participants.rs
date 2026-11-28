@@ -26,6 +26,41 @@ fn bodies(bytes: &[u8]) -> (usize, Vec<bool>) {
     (result.ir().geometry.bodies.len(), history_only)
 }
 
+/// The `body_centers` entry count of each Extrude and Mirror feature, in
+/// timeline order.
+fn state_bodies(bytes: &[u8]) -> Vec<(String, usize)> {
+    let result = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode the corpus file");
+    let mut features = result.ir().model.features.iter().collect::<Vec<_>>();
+    features.sort_by_key(|feature| feature.ordinal);
+    features
+        .into_iter()
+        .filter_map(|feature| {
+            let name = feature.name.clone()?;
+            let ordinal = name
+                .strip_prefix("Extrude")
+                .or_else(|| name.strip_prefix("Mirror"))?;
+            if ordinal.is_empty() || !ordinal.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            let count = feature
+                .source_properties
+                .iter()
+                .find(|(key, _)| key.as_str() == "body_centers")
+                .map_or(0, |(_, centers)| centers.split(';').count());
+            Some((name, count))
+        })
+        .collect()
+}
+
+fn counts(expected: &[(&str, usize)]) -> Vec<(String, usize)> {
+    expected
+        .iter()
+        .map(|(name, count)| ((*name).to_owned(), *count))
+        .collect()
+}
+
 #[test]
 fn a_plate_and_a_touching_block_are_two_bodies() {
     // Fusion: Plate and Block, two New Body extrudes; 2 bodies.
@@ -62,4 +97,36 @@ fn a_feature_mirror_of_the_block_and_the_join_adds_no_body() {
         "../../../../corpus/f3d/join_absorbs_new_body_mirror.f3d"
     ));
     assert_eq!(decoded, (1, vec![false, true]));
+}
+
+#[test]
+fn each_state_lists_the_bodies_that_fusion_reports() {
+    // Fusion: the plate, then the block, are New Body extrudes; the Join merges
+    // the block into the plate unless its participants are the plate alone;
+    // the feature Mirror adds no body.
+    for (bytes, expected) in [
+        (
+            &include_bytes!("../../../../corpus/f3d/join_absorbs_new_body_base.f3d")[..],
+            counts(&[("Extrude1", 1), ("Extrude2", 2)]),
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/join_absorbs_new_body.f3d")[..],
+            counts(&[("Extrude1", 1), ("Extrude2", 2), ("Extrude3", 1)]),
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/join_absorbs_new_body_control.f3d")[..],
+            counts(&[("Extrude1", 1), ("Extrude2", 2), ("Extrude3", 2)]),
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/join_absorbs_new_body_mirror.f3d")[..],
+            counts(&[
+                ("Extrude1", 1),
+                ("Extrude2", 2),
+                ("Extrude3", 1),
+                ("Mirror1", 1),
+            ]),
+        ),
+    ] {
+        assert_eq!(state_bodies(bytes), expected);
+    }
 }

@@ -1909,6 +1909,11 @@ fn extend_related_design_records(
         scan,
         &mut design.design_parameter_scopes,
     )?;
+    crate::design::decode::body_consumers::mark_join_consumed_bodies(
+        scan,
+        &prereqs.design_body_bindings,
+        &mut design.design_parameter_scopes,
+    )?;
     let mut profile_losses =
         crate::design::decode::operands::sketch_profiles::bind_sketch_profiles(
             scan,
