@@ -35,6 +35,7 @@ use crate::scalar::{FiniteReal, NonNegativeReal};
 /// An expression: a neutral typed tree or the source's own text.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "Expression_{R}"))]
 #[serde(
     tag = "kind",
     content = "value",
@@ -131,6 +132,7 @@ impl<R> Neutral<R> {
 /// One token of source expression text.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "ExpressionToken_{R}"))]
 #[serde(
     tag = "kind",
     content = "value",
