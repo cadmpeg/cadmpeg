@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `IronCAD` source identity.
 
-use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
+use cadmpeg_core::dialect::{DialectId, DialectLayers, DialectMatch};
 
 #[path = "dialect/registry_ids.rs"]
 pub(crate) mod registry_ids;
