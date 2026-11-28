@@ -2,6 +2,7 @@
 //! Individual records in written arenas must appear, charge loss, or refuse.
 
 use crate::{loss::SldprtLossCode, SldprtCodec};
+use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::{
     appearance::{Appearance, AppearanceBinding, AppearanceTarget},
@@ -516,4 +517,51 @@ fn a_parameter_without_a_feature_record_is_dropped_with_a_loss() {
         .decode(&mut std::io::Cursor::new(output), &DecodeOptions::default())
         .unwrap();
     assert!(decoded.ir().model.parameters.is_empty());
+}
+
+#[test]
+fn pmi_mesh_is_not_written_to_display_lists() {
+    let mut ir = cube();
+    let pmi = cadmpeg_ir::ids::PmiId::mint("test:model:pmi#note").unwrap();
+    ir.model.pmi.push(cadmpeg_ir::PmiAnnotation::new(
+        pmi.clone(),
+        Vec::new(),
+        cadmpeg_ir::PmiDefinition::Presentation {
+            text: None,
+            placement: None,
+            semantics: Vec::new(),
+        },
+    ));
+    let mesh = cadmpeg_ir::tessellation::Tessellation::new(
+        "test:model:tessellation#note".try_into().unwrap(),
+        cadmpeg_ir::tessellation::TessellationMesh::List {
+            vertices: vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+            ],
+            triangles: vec![[0, 1, 2]],
+        },
+        Vec::new(),
+    )
+    .unwrap()
+    .with_of(cadmpeg_ir::tessellation::Meshed::Pmi { pmi });
+    ir.model.tessellations.push(mesh);
+    let plan = crate::test_support::plan_fixture_with_native_envelope(
+        EncodeInput::new(&ir, None),
+        TargetRequest::Unnamed,
+    )
+    .unwrap();
+    assert!(plan.report().losses.iter().any(|loss| loss.code
+        == SldprtLossCode::WriterPmiMeshOmitted.kind()
+        && loss.message.contains("test:model:tessellation#note")));
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let decoded = SldprtCodec
+        .decode(
+            &mut std::io::Cursor::new(bytes),
+            &cadmpeg_ir::codec::DecodeOptions::default(),
+        )
+        .unwrap();
+    assert!(decoded.ir().model.tessellations.is_empty());
 }

@@ -831,7 +831,20 @@ pub(crate) fn write_semantic_with_records_cached(
         ));
         members.push(&mut sections, &mut unwritten, "Units".into(), units);
     }
-    if !ir.model.tessellations.is_empty() {
+    for mesh in &ir.model.tessellations {
+        if matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Pmi { .. }) {
+            losses.push(
+                crate::loss::SldprtLossCode::WriterPmiMeshOmitted
+                    .note(format!("PMI mesh '{}' was not written", mesh.id)),
+            );
+        }
+    }
+    if ir
+        .model
+        .tessellations
+        .iter()
+        .any(|mesh| !matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Pmi { .. }))
+    {
         let baseline = retained_source_baseline(source_baseline, ctx, source_image)?;
         if let Some(retained) =
             retained_display_sections(ir, baseline.map(|baseline| &baseline.decoded), source_scan)
@@ -1423,8 +1436,7 @@ fn native_skeleton_losses(
 /// withheld records, respectively.
 /// `curves` is `Reported` unless `retained_brep` is true because
 /// `WriterSphereSeamCurvesOmitted` accounts for withheld degenerate sphere-seam curves.
-/// `tessellations` stays `Written`: every mesh is written, and
-/// `WriterTessellationMetadataOmitted` charges only fields of written meshes.
+/// `tessellations` is `Reported`: PMI meshes are omitted and named.
 fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
     use ArenaDisposition::{Dropped, Ignored, Omitted, Reported, Written};
     let brep_carried = if retained_brep { Written } else { Omitted };
@@ -1464,7 +1476,7 @@ fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
         semantic_annotations: Omitted,
         presentation_documents: Omitted,
         view_presentations: Omitted,
-        tessellations: Written,
+        tessellations: Reported,
         point_clouds: Omitted,
         history_bodies: Ignored,
         appearances: Reported,
@@ -3744,6 +3756,14 @@ fn retained_display_sections(
     let (Some(baseline), Some(scan)) = (baseline, scan) else {
         return None;
     };
+    if ir
+        .model
+        .tessellations
+        .iter()
+        .any(|mesh| matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Pmi { .. }))
+    {
+        return None;
+    }
     let mut original = baseline.ir.model.tessellations.iter().collect::<Vec<_>>();
     let mut current = ir.model.tessellations.iter().collect::<Vec<_>>();
     original.sort_by(|left, right| left.id.cmp(&right.id));
@@ -3873,6 +3893,7 @@ fn tessellation_payload(
         .model
         .tessellations
         .iter()
+        .filter(|mesh| !matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Pmi { .. }))
         .map(sequential_tessellation)
         .collect::<Result<Vec<_>, _>>()?;
     let mut omitted = Vec::new();

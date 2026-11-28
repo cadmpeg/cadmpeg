@@ -133,6 +133,9 @@ pub(crate) fn bake(ir: &mut CadIr) -> Result<(), CodecError> {
             _ => None,
         };
         for mesh in &mut ir.model.tessellations {
+            if matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Pmi { .. }) {
+                continue;
+            }
             let owner = mesh.of.body().cloned();
             let transform = match mesh.of.body() {
                 Some(body) => transforms.get(body).copied().ok_or_else(|| {
