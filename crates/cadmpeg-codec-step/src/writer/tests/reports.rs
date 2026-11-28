@@ -1445,7 +1445,7 @@ fn subds_tessellations_and_source_associations_are_reported_as_losses() {
             && loss.severity == cadmpeg_ir::report::Severity::Warning
             && loss
                 .message
-                .contains("1 tessellation(s) require an AP242 target")
+                .contains("tessellation 'test:step:tessellation#0' requires an AP242 target")
     }));
     assert!(report.losses.iter().any(|loss| {
         loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Metadata

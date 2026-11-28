@@ -86,3 +86,138 @@ fn a_mesh_related_to_a_part_shape_belongs_to_the_part() {
 ";
     assert_owned_mesh(&tetrahedron_part(34, extra));
 }
+
+#[test]
+fn writer_places_one_mesh_in_its_product_for_two_occurrences() {
+    use crate::export::write_step;
+    use crate::{StepSchema, StepWriteOptions};
+    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::transform::Transform;
+
+    let source = tetrahedron_part(13, "");
+    let decoded = StepCodec::default()
+        .decode(
+            &mut Cursor::new(source.as_bytes()),
+            &DecodeOptions::default(),
+        )
+        .expect("decode part");
+    let mut ir = decoded.ir().clone();
+    let part = ir.model.product_definitions[0].id.clone();
+    ir.model.product_definitions[0].storage = Storage::Embedded;
+    let mut assembly = ProductDefinition::new(
+        "test:assembly:product-definition#assembly"
+            .try_into()
+            .expect("id"),
+        Storage::File {
+            document: ExternalDocument::default(),
+            source: None,
+        },
+    );
+    for (name, x) in [("first", 10.0), ("second", 20.0)] {
+        let id: cadmpeg_ir::ids::OccurrenceId = format!("test:assembly:occurrence#{name}")
+            .try_into()
+            .expect("id");
+        let transform = Transform::affine([
+            [1.0, 0.0, 0.0, x],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+        .expect("transform");
+        assembly.occurrences.push(id.clone());
+        ir.model
+            .occurrences
+            .push(Occurrence::new(id, part.clone(), Some(transform)));
+    }
+    ir.model.product_definitions.push(assembly);
+    let mut bytes = Vec::new();
+    let report = write_step(
+        &ir,
+        &mut bytes,
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .expect("write");
+    assert!(!report
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::TessellationDisplayOmitted.kind()));
+    let written = StepCodec::default()
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode written file");
+    let model = &written.ir().model;
+    assert_eq!(model.tessellations.len(), 1);
+    let cadmpeg_ir::tessellation::Meshed::Definition { definition, .. } =
+        &model.tessellations[0].of
+    else {
+        panic!("mesh body")
+    };
+    let occurrences: Vec<_> = model
+        .occurrences
+        .iter()
+        .filter(|occurrence| &occurrence.prototype == definition)
+        .collect();
+    assert_eq!(occurrences.len(), 2);
+    let mut translations: Vec<_> = occurrences
+        .iter()
+        .map(|occurrence| occurrence.transform.expect("placement").rows()[0][3])
+        .collect();
+    translations.sort_by(f64::total_cmp);
+    assert_eq!(translations, [10.0, 20.0]);
+}
+
+#[test]
+fn writer_reports_display_and_unresolved_mesh_roles() {
+    use crate::export::write_step;
+    use crate::{StepSchema, StepWriteOptions};
+    use cadmpeg_ir::tessellation::Meshed;
+
+    let source = tetrahedron_part(13, "");
+    let decoded = StepCodec::default()
+        .decode(
+            &mut Cursor::new(source.as_bytes()),
+            &DecodeOptions::default(),
+        )
+        .expect("decode part");
+    let mut ir = decoded.ir().clone();
+    let definition = ir.model.product_definitions[0].id.clone();
+    let id = ir.model.tessellations[0].id.to_string();
+    for unresolved in [false, true] {
+        ir.model.tessellations[0].of = if unresolved {
+            Meshed::Unresolved
+        } else {
+            Meshed::Display {
+                definition: definition.clone(),
+            }
+        };
+        let mut bytes = Vec::new();
+        let report = write_step(
+            &ir,
+            &mut bytes,
+            StepSchema::Ap242Edition3,
+            &StepWriteOptions::default(),
+        )
+        .expect("write");
+        let code = if unresolved {
+            StepLossCode::TessellationRoleUnresolved
+        } else {
+            StepLossCode::TessellationDisplayOmitted
+        };
+        assert!(report
+            .losses
+            .iter()
+            .any(|loss| loss.code == code.kind() && loss.message.contains(&id)));
+        let written = StepCodec::default()
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .expect("decode");
+        assert_eq!(
+            written.ir().model.tessellations.len(),
+            usize::from(unresolved)
+        );
+        if unresolved {
+            assert_eq!(
+                written.ir().model.tessellations[0].vertices(),
+                ir.model.tessellations[0].vertices()
+            );
+        }
+    }
+}
