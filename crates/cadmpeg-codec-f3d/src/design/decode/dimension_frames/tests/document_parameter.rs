@@ -142,6 +142,9 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
         assert_eq!(frame.governing_owner_record_index, OWNER);
         assert_eq!(frame.governing_companion_record_index, 72);
 
+        let mut owned = parameter(Some(OWNER), "Linear Dimension-2", 0);
+        owned.record_index = 5;
+        assert!(decode(&[owned, dimension.clone()]).is_empty());
         assert!(decode(&[dimension]).is_empty());
     });
 }

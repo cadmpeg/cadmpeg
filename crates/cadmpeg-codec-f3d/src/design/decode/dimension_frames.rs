@@ -2105,7 +2105,7 @@ impl<'a> CompanionBounds<'a> {
         }
     }
 
-    /// The bytes from the record after `byte_offset` to the next owner,
+    /// The bytes after `byte_offset` up to the next owner,
     /// parameter, or scope record of `stream`.
     fn after_record(&self, stream: &str, byte_offset: u64) -> Option<(usize, usize)> {
         let offsets = self.record_offsets.get(stream)?;
