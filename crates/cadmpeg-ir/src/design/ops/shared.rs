@@ -21,6 +21,7 @@ use crate::scalar::{
 /// it.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "RadialDimension_{Q}_{P}"))]
 #[serde(
     tag = "kind",
     content = "value",

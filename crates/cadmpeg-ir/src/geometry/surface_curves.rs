@@ -294,15 +294,44 @@ impl SurfaceCurveTail {
     }
 }
 
-/// Cache-first surface-curve tail paired with its family-specific flags.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct SurfaceCurveCacheFirst<F> {
-    /// Family-independent cache-first fields.
-    pub form: SurfaceCurveTail,
-    /// Flags admitted by the selected surface-curve family.
-    pub flags: F,
+crate::schema::schema_mirror! {
+    [
+        /// Cache-first surface-curve tail paired with its family-specific flags.
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+        #[serde(deny_unknown_fields)]
+        pub struct SurfaceCurveCacheFirst<F>
+    ]
+    [
+        #[cfg(feature = "schema")]
+        #[allow(dead_code)]
+        /// Cache-first surface-curve tail paired with its family-specific flags.
+        #[derive(JsonSchema)]
+        #[serde(deny_unknown_fields)]
+
+        struct SurfaceCurveCacheFirstSchema<F>
+    ]
+    {
+        /// Family-independent cache-first fields.
+        pub form: SurfaceCurveTail,
+        /// Flags admitted by the selected surface-curve family.
+        pub flags: F,
+    }
+}
+
+#[cfg(feature = "schema")]
+impl<F: JsonSchema> JsonSchema for SurfaceCurveCacheFirst<F> {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        let flags = F::schema_name();
+        let flags = match flags.as_ref() {
+            "boolean" => "SingleFlag",
+            "ParametricSurfaceCurveFlags" => "ParametricFlags",
+            other => other,
+        };
+        format!("SurfaceCurveCacheFirst_{flags}").into()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        SurfaceCurveCacheFirstSchema::<F>::json_schema(generator)
+    }
 }
 
 /// Two terminating flags carried only by a parametric surface curve.

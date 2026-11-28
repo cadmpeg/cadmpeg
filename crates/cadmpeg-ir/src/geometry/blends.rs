@@ -506,25 +506,54 @@ pub struct RollingBallThirdSide<V = Vector3> {
     pub flag: bool,
 }
 
-/// Native optional-radius selector in a rolling-ball construction.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    cadmpeg_derive::DeserializeTagged,
-    cadmpeg_derive::StructuralOrd,
-)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum RollingBallRadiusSelector<T = f64> {
-    /// The construction states no radius.
-    None {},
-    /// Explicit native selector scalar.
-    Value {
-        /// Stored scalar value.
-        value: T,
-    },
+crate::schema::schema_mirror! {
+    [
+        /// Native optional-radius selector in a rolling-ball construction.
+        #[derive(
+            Debug,
+            Clone,
+            PartialEq,
+            Serialize,
+            cadmpeg_derive::DeserializeTagged,
+            cadmpeg_derive::StructuralOrd,
+        )]
+        #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+        pub enum RollingBallRadiusSelector<T = f64>
+    ]
+    [
+        #[cfg(feature = "schema")]
+        #[allow(dead_code)]
+        /// Native optional-radius selector in a rolling-ball construction.
+        #[derive(JsonSchema)]
+        #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+
+        enum RollingBallRadiusSelectorSchema<T = f64>
+    ]
+    {
+        /// The construction states no radius.
+        None {},
+        /// Explicit native selector scalar.
+        Value {
+            /// Stored scalar value.
+            value: T,
+        },
+    }
+}
+
+#[cfg(feature = "schema")]
+impl<T: JsonSchema> JsonSchema for RollingBallRadiusSelector<T> {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        let scalar = T::schema_name();
+        let scalar = match scalar.as_ref() {
+            "double" => "Real",
+            "PositiveI64" => "PositiveInteger",
+            other => other,
+        };
+        format!("RollingBallRadiusSelector_{scalar}").into()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        RollingBallRadiusSelectorSchema::<T>::json_schema(generator)
+    }
 }
 
 /// Complete byte-backed rolling-ball or three-surface blend context.

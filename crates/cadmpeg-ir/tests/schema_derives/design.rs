@@ -13,7 +13,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     BendVariable, BinaryOp, Constant, Expression, ExpressionDialect, ExpressionToken, Function,
-    Measure, MeasureKind, MeasureTarget, Neutral, NeutralWire, Node, UnaryOp,
+    Measure, MeasureKind, MeasureTarget, Neutral, Node, UnaryOp,
 };
 use cadmpeg_ir::design::ids::{
     ArrangementId, ContainerId, EvaluationId, SheetMetalRuleId, SpatialSketchConstraintId,
@@ -41,7 +41,7 @@ use cadmpeg_ir::design::units::{
     AngularSpeed, Duration, Feed, PositiveArea, Quantity, Unit, UnitFactor, UnitSymbol, UnitSystem,
     ValueKind,
 };
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::Length;
 
 use crate::generates;
 

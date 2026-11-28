@@ -15,42 +15,78 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroI64;
 
-/// Shared fields of a revision-gated spline-surface form: the revision
-/// integer, optional support bounds and reference-curve endpoints, a
-/// carrier-specific boolean run, and the shared tail enum, discontinuity
-/// arrays, tail boolean, and post-tail boolean run.
-// A source states raw scalars; a surface construction holds the admitted
-// form, whose scalars are `FiniteReal` values.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[serde(bound(
-    deserialize = "F: ::serde::de::DeserializeOwned + Default, R: ::serde::de::DeserializeOwned"
-))]
-#[cfg_attr(
-    feature = "schema",
-    schemars(bound = "F: JsonSchema + Default, R: JsonSchema + Serialize")
-)]
-pub struct RevisionSurfaceForm<F: Default = Vec<bool>, R = f64> {
-    /// Positive serializer-revision integer following the subtype name.
-    pub revision: PositiveI64,
-    /// Optional U/V bound fields following the support surface.
-    pub support_bounds: [Option<R>; 4],
-    /// Optional parameter endpoints following the embedded reference curve.
-    pub reference_endpoints: [Option<R>; 2],
-    /// Optional parameter endpoints following a second embedded curve, used
-    /// by two-curve carriers such as `sum_spl_sur`.
-    pub second_endpoints: [Option<R>; 2],
-    /// Carrier-specific boolean run preceding the shared tail.
-    pub flags: F,
-    /// Approximation-cache form selected by the shared tail enum.
-    pub cache: RevisionCacheForm<RevisionSurfaceParameterization<R>>,
-    /// Six ordered discontinuity arrays following the fit tolerance.
-    pub discontinuities: [Vec<R>; 6],
-    /// Boolean terminating the shared tail.
-    pub tail_flag: bool,
-    /// Boolean run following the shared tail.
-    pub trailing_flags: Vec<bool>,
+crate::schema::schema_mirror! {
+    [
+        /// Shared fields of a revision-gated spline-surface form: the revision
+        /// integer, optional support bounds and reference-curve endpoints, a
+        /// carrier-specific boolean run, and the shared tail enum, discontinuity
+        /// arrays, tail boolean, and post-tail boolean run.
+        // A source states raw scalars; a surface construction holds the admitted
+        // form, whose scalars are `FiniteReal` values.
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+        #[serde(deny_unknown_fields)]
+        #[serde(bound(
+            deserialize = "F: ::serde::de::DeserializeOwned + Default, R: ::serde::de::DeserializeOwned"
+        ))]
+        pub struct RevisionSurfaceForm<F: Default = Vec<bool>, R = f64>
+    ]
+    [
+        #[cfg(feature = "schema")]
+        #[allow(dead_code)]
+        /// Shared fields of a revision-gated spline-surface form: the revision
+        /// integer, optional support bounds and reference-curve endpoints, a
+        /// carrier-specific boolean run, and the shared tail enum, discontinuity
+        /// arrays, tail boolean, and post-tail boolean run.
+        #[derive(JsonSchema)]
+        #[serde(deny_unknown_fields)]
+        #[serde(bound(
+            deserialize = "F: ::serde::de::DeserializeOwned + Default, R: ::serde::de::DeserializeOwned"
+        ))]
+        #[schemars(bound = "F: JsonSchema + Default, R: JsonSchema + Serialize")]
+        struct RevisionSurfaceFormSchema<F: Default = Vec<bool>, R = f64>
+    ]
+    {
+        /// Positive serializer-revision integer following the subtype name.
+        pub revision: PositiveI64,
+        /// Optional U/V bound fields following the support surface.
+        pub support_bounds: [Option<R>; 4],
+        /// Optional parameter endpoints following the embedded reference curve.
+        pub reference_endpoints: [Option<R>; 2],
+        /// Optional parameter endpoints following a second embedded curve, used
+        /// by two-curve carriers such as `sum_spl_sur`.
+        pub second_endpoints: [Option<R>; 2],
+        /// Carrier-specific boolean run preceding the shared tail.
+        pub flags: F,
+        /// Approximation-cache form selected by the shared tail enum.
+        pub cache: RevisionCacheForm<RevisionSurfaceParameterization<R>>,
+        /// Six ordered discontinuity arrays following the fit tolerance.
+        pub discontinuities: [Vec<R>; 6],
+        /// Boolean terminating the shared tail.
+        pub tail_flag: bool,
+        /// Boolean run following the shared tail.
+        pub trailing_flags: Vec<bool>,
+    }
+}
+
+#[cfg(feature = "schema")]
+impl<F: JsonSchema + Default, R: JsonSchema + Serialize> JsonSchema for RevisionSurfaceForm<F, R> {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        let flags = F::schema_name();
+        let flags = match flags.as_ref() {
+            "Array_of_boolean" => "VariableFlags",
+            "Array_size_4_of_boolean" => "FourFlags",
+            other => other,
+        };
+        let scalar = R::schema_name();
+        let scalar = match scalar.as_ref() {
+            "double" => "Real",
+            other => other,
+        };
+        format!("RevisionSurfaceForm_{flags}_{scalar}").into()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        RevisionSurfaceFormSchema::<F, R>::json_schema(generator)
+    }
 }
 
 /// Mutually exclusive payloads of a revision-gated approximation cache.
@@ -63,6 +99,7 @@ pub struct RevisionSurfaceForm<F: Default = Vec<bool>, R = f64> {
     cadmpeg_derive::StructuralOrd,
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "RevisionCacheForm_{P}"))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RevisionCacheForm<P = RevisionSurfaceParameterization> {
     /// A solved cache followed by its carrier-specific cache contract.
