@@ -93,9 +93,13 @@ fn increasing_slots(
 }
 
 fn shell_slots(bytes: &[u8]) -> Option<Vec<usize>> {
+    domain_slots(bytes, true)
+}
+
+fn domain_slots(bytes: &[u8], require_zero_start: bool) -> Option<Vec<usize>> {
     let count = bytes.first()?.checked_sub(0x80)?;
     let mut at = 1;
-    let slots = increasing_slots(bytes, usize::from(count), &mut at, true)?;
+    let slots = increasing_slots(bytes, usize::from(count), &mut at, require_zero_start)?;
     bounds_trailer(bytes.get(at..)?, count)?;
     Some(slots)
 }
@@ -131,7 +135,11 @@ fn bounds_trailer(bytes: &[u8], count: u8) -> Option<&[u8]> {
         }
     }
     let trailer = tail.take(tail.remaining())?;
-    (trailer == [3] || (trailer.len() == 3 && trailer[0] == 8)).then_some(trailer)
+    (trailer == [1]
+        || trailer == [3]
+        || (trailer.len() == 2 && trailer[0] & 0x0f == 0x04)
+        || (trailer.len() == 3 && trailer[0] == 8))
+        .then_some(trailer)
 }
 
 fn roster(bytes: &[u8], family: Family) -> Option<(Vec<usize>, &[u8])> {
@@ -237,6 +245,16 @@ impl Allocations {
             return self.ending_before(slot.checked_add(1)?);
         }
         self.starts.binary_search(&slot).ok()
+    }
+
+    fn resolve_or_end(
+        &self,
+        index: usize,
+        reference: AllocationReference,
+        end_anchored: bool,
+    ) -> Option<usize> {
+        self.resolve(index, reference, end_anchored)
+            .or_else(|| (!end_anchored).then(|| self.resolve(index, reference, true))?)
     }
 
     fn backward_target(&self, index: usize, distance: usize) -> Option<usize> {
@@ -486,11 +504,13 @@ pub(super) struct SelectedGroups {
 
 pub(super) struct Sheets {
     pub(super) patches: Vec<Patch>,
+    pub(super) wires: Vec<super::wire_body::WireBody>,
     pub(super) members: SheetMembers,
     pub(super) selection: Option<SelectedGroups>,
     pub(super) roots: BodyRoots,
     pub(super) selected_face_count: usize,
     pub(super) unresolved_selected_groups: usize,
+    pub(super) selected_wire_count: usize,
 }
 
 fn selected_indices(alloc: &Allocations, ends: &[usize]) -> Option<Vec<usize>> {
@@ -624,6 +644,8 @@ pub(super) fn patches(
     let mut excluded_groups = 0;
     let mut selected_face_count = 0usize;
     let mut unresolved_selected_groups = 0usize;
+    let mut selected_wire_count = 0usize;
+    let mut wires = Vec::new();
     for ((source, start), group_position) in groups {
         let extents = &sources[source];
         let bytes = match source_bytes.entry(source) {
@@ -650,7 +672,53 @@ pub(super) fn patches(
         };
         let group = &group;
         if !root(group, bytes) && !backward_root(group, bytes) {
-            unresolved_selected_groups += 1;
+            if selected
+                .as_ref()
+                .is_some_and(|s| s.source == source && s.groups.contains(&start))
+            {
+                let mut decoded_wire = None;
+                if let Some(slots) = payload(bytes, group).and_then(|p| domain_slots(p, false)) {
+                    let run_start = *allocation_starts
+                        .entry((source, group.source_range().start))
+                        .or_insert_with(|| {
+                            allocation_run_start(bytes, records, source, group.source_range().start)
+                                .unwrap_or(group.source_range().start)
+                        });
+                    let alloc =
+                        Rc::clone(run_allocations.entry((source, run_start)).or_insert_with(
+                            || Rc::new(Allocations::read(bytes, run_start, Some(bytes.len()))),
+                        ));
+                    if let Ok(group_index) = alloc
+                        .records
+                        .binary_search_by_key(&group.source_range().start, |r| {
+                            r.source_range().start
+                        })
+                    {
+                        decoded_wire = super::wire_body::decode_body(
+                            bytes,
+                            &alloc.records,
+                            super::wire_body::WireRoot {
+                                group_index,
+                                source,
+                                physical: group_position,
+                            },
+                            &slots,
+                            |idx, reference, end_anchored| {
+                                alloc.resolve(idx, reference, end_anchored)
+                            },
+                            |pos| file_offset(extents, pos),
+                        );
+                    }
+                }
+                if let Some(wire) = decoded_wire {
+                    selected_wire_count += 1;
+                    wires.push(wire);
+                } else {
+                    unresolved_selected_groups += 1;
+                }
+            } else {
+                unresolved_selected_groups += 1;
+            }
             continue;
         }
         let backward = backward_root(group, bytes);
@@ -725,7 +793,7 @@ pub(super) fn patches(
         };
         selected_face_count += members.len();
         let resolve = |index, reference, family, class| {
-            let target = alloc.resolve(index, reference, end_anchored)?;
+            let target = alloc.resolve_or_end(index, reference, end_anchored)?;
             let frame = alloc.records.get(target)?;
             (frame.family() == family && frame.class() == class).then_some(target)
         };
@@ -778,7 +846,7 @@ pub(super) fn patches(
         let trim_source = Source {
             bytes,
             records: &alloc.records,
-            resolve: |index, reference| alloc.resolve(index, reference, end_anchored),
+            resolve: |index, reference| alloc.resolve_or_end(index, reference, end_anchored),
             physical,
             tensors: &tensors,
         };
@@ -949,11 +1017,13 @@ pub(super) fn patches(
     }
     Ok(Sheets {
         patches: output,
+        wires,
         members: sheet_members,
         selection: selected,
         roots,
         selected_face_count,
         unresolved_selected_groups,
+        selected_wire_count,
     })
 }
 
@@ -1249,5 +1319,29 @@ mod tests {
         assert_eq!(alloc.resolve(3, backward, false), Some(1));
         bytes[start + 11] = 0x0b;
         assert!(alloc.faces(&bytes, &slots).is_none());
+    }
+
+    #[test]
+    fn bounds_trailer_accepts_compact_and_width_coded_suffixes_and_resolves_multi_slot_targets() {
+        let mut trailer_1 = vec![0x05, 0x01];
+        for bound in [0.0_f32, 1.0, 0.0, 1.0, 0.0, 1.0] {
+            trailer_1.extend(bound.to_le_bytes());
+        }
+        trailer_1.push(0x01);
+        assert_eq!(bounds_trailer(&trailer_1, 1), Some(&[0x01][..]));
+
+        let mut trailer_2 = trailer_1[..trailer_1.len() - 1].to_vec();
+        trailer_2.extend([0xd4, 0x60]);
+        assert_eq!(bounds_trailer(&trailer_2, 1), Some(&[0xd4, 0x60][..]));
+
+        let mut bytes = vec![0xb2, 0x03, 0x62, 0x01, 0x05, 0x00];
+        bytes.extend([0xb2, 0x03, 0x5e, 0x01, 0x09, 0x00]); // width = 2 (slots 1..3)
+        let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
+        let end_slot_ref = AllocationReference {
+            value: 1,
+            encoding: AllocationReferenceEncoding::OwnedChild,
+        };
+        assert_eq!(alloc.resolve(0, end_slot_ref, false), None);
+        assert_eq!(alloc.resolve_or_end(0, end_slot_ref, false), Some(1));
     }
 }

@@ -314,6 +314,21 @@ fn shared_sheet_omits_reconciliation_for_a_rejected_repair() {
 }
 
 #[test]
+fn shared_sheet_reprojects_within_native_edge_accuracy_without_reconciliation_loss() {
+    let mut patches = two_face_sheet();
+    bow_shared_edge(&mut patches[1], 0.004);
+    patches[0].sides[1].inferred_accuracy = Some(
+        crate::families::freeform::owned_patch::InferredEdgeAccuracy {
+            source: 42,
+            bound_mm: 0.002,
+        },
+    );
+    let (ir, notes) = transfer_with_notes(patches);
+    assert_shared_sheet(&ir);
+    assert_no_reconciliation(&notes);
+}
+
+#[test]
 fn shared_sheet_aggregates_only_emitted_reconciliations() {
     let mut patches = two_face_sheet();
     patches[1].sides[0].vertices[0].1.x += 0.003;

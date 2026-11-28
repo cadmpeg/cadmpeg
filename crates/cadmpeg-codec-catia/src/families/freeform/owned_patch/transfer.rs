@@ -165,6 +165,16 @@ pub(super) struct TransferOutcome {
     pub(super) complete_exact: bool,
 }
 
+pub(super) struct TransferInput<'a> {
+    pub(super) patches: Vec<Patch>,
+    pub(super) wires: Vec<super::wire_body::WireBody>,
+    pub(super) body_roots: &'a BodyRoots,
+    pub(super) selected_face_count: usize,
+    pub(super) selected_wire_count: usize,
+    pub(super) unresolved_selected_groups: usize,
+}
+
+#[cfg(test)]
 pub(super) fn append(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -174,6 +184,37 @@ pub(super) fn append(
     body_roots: &BodyRoots,
     (selected_face_count, unresolved_selected_groups): (usize, usize),
 ) -> Result<TransferOutcome, CodecError> {
+    append_with_wires(
+        ir,
+        annotations,
+        TransferInput {
+            patches,
+            wires: Vec::new(),
+            body_roots,
+            selected_face_count,
+            selected_wire_count: 0,
+            unresolved_selected_groups,
+        },
+        refusal,
+        admission,
+    )
+}
+
+pub(super) fn append_with_wires(
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
+    input: TransferInput<'_>,
+    refusal: &mut LaneRefusals,
+    admission: &mut FamilyEntityAdmission<'_, '_>,
+) -> Result<TransferOutcome, CodecError> {
+    let TransferInput {
+        patches,
+        wires,
+        body_roots,
+        selected_face_count,
+        selected_wire_count,
+        unresolved_selected_groups,
+    } = input;
     let mut by_body = BTreeMap::<_, Vec<_>>::new();
     for patch in patches {
         by_body.entry(patch.body).or_default().push(patch);
@@ -304,10 +345,17 @@ pub(super) fn append(
     if adjusted != 0 {
         refusal.push_rolling_ball_rails_adjusted(adjusted, max_shift_mm);
     }
-    let complete_exact = selected_face_count > 0
+    let mut emitted_wire_count = 0usize;
+    for wire in wires {
+        if append_wire_body(ir, annotations, &wire, admission)? {
+            emitted_wire_count += 1;
+        }
+    }
+    let complete_exact = (selected_face_count > 0 || selected_wire_count > 0)
         && unresolved_selected_groups == 0
         && closed_solids == 0
         && count == selected_face_count
+        && emitted_wire_count == selected_wire_count
         && inferred_senses == 0
         && rolling_ball + offset + ruled + extrusion == 0
         && reconciled == [0; 4]
@@ -468,10 +516,32 @@ fn compatible_patches(
             }) && match edges.get(&side.edge) {
                 Some(&(1, face, side_index)) => {
                     let first = &prior[face].sides[side_index];
+                    let native_bound = first
+                        .inferred_accuracy
+                        .iter()
+                        .chain(&side.inferred_accuracy)
+                        .map(|accuracy| accuracy.bound_mm)
+                        .fold(0.0_f64, f64::max);
                     if matches_edge(first, side).is_some()
                         || edge_alignment::align(first, side, &patch.surface).is_some()
                     {
                         true
+                    } else if native_bound > 0.0
+                        && matches_edge_within(first, side, native_bound + GAP_MM).is_some()
+                    {
+                        if let Some(reprojected) =
+                            edge_alignment::reproject(first, side, &patch.surface)
+                        {
+                            *side = reprojected;
+                            true
+                        } else if let Some(reprojected) =
+                            edge_alignment::reproject(side, first, &prior[face].surface)
+                        {
+                            replacements.push((face, side_index, reprojected, None));
+                            true
+                        } else {
+                            false
+                        }
                     } else if rolling_boundary_retry || repaired_vertices {
                         false
                     } else {
@@ -993,6 +1063,128 @@ fn append_component(
         appended: true,
         closed_solid,
     })
+}
+
+fn append_wire_body(
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
+    wire: &super::wire_body::WireBody,
+    admission: &mut FamilyEntityAdmission<'_, '_>,
+) -> Result<bool, CodecError> {
+    if wire.edges.is_empty() {
+        return Ok(false);
+    }
+    macro_rules! id {
+        ($ty:ident, $kind:literal, $part:expr) => {
+            $ty::mint(format!(
+                concat!("catia:owned-wire:", $kind, "#{}:{}:{}"),
+                wire.source, wire.root, $part
+            ))
+            .map_err(CodecError::malformed)?
+        };
+    }
+    let body_id = id!(BodyId, "body", wire.root);
+    if ir.geometry.bodies.iter().any(|body| body.id == body_id) {
+        return Ok(false);
+    }
+    let region_id = id!(RegionId, "region", wire.root);
+    let shell_id = id!(ShellId, "shell", wire.root);
+    let mut admit = |id: &str, pos: usize, tag: &str| {
+        admission.charge()?;
+        annotate(
+            annotations,
+            id,
+            "owned_wire",
+            u64_from_index(pos),
+            tag,
+            Exactness::ByteExact,
+        )
+    };
+    admit(body_id.as_str(), wire.root, "wire_body")?;
+    admit(region_id.as_str(), wire.root, "wire_region")?;
+    admit(shell_id.as_str(), wire.root, "wire_shell")?;
+    let mut vertices = BTreeMap::<usize, Point3>::new();
+    let mut vertex_gaps = BTreeMap::<usize, f64>::new();
+    for edge in &wire.edges {
+        for &(vid, point) in &edge.vertices {
+            if let Some(&prior) = vertices.get(&vid) {
+                let gap = prior.distance(point);
+                vertex_gaps
+                    .entry(vid)
+                    .and_modify(|max_gap| *max_gap = max_gap.max(gap))
+                    .or_insert(gap);
+            } else {
+                vertices.insert(vid, point);
+                vertex_gaps.insert(vid, 0.0);
+            }
+        }
+    }
+    for (vid, point) in vertices {
+        let point_id = id!(PointId, "point", vid);
+        let vertex_id = id!(VertexId, "vertex", vid);
+        let finite = FinitePoint3::new(point)
+            .ok_or_else(|| CodecError::malformed("CATIA wire vertex is non-finite"))?;
+        admit(point_id.as_str(), vid, "wire_point")?;
+        admit(vertex_id.as_str(), vid, "wire_vertex")?;
+        ir.geometry
+            .points
+            .push(Point::new(point_id.clone(), finite, None));
+        ir.geometry.vertices.push(Vertex {
+            id: vertex_id,
+            point: point_id,
+            tolerance: cadmpeg_ir::scalar::PositiveLength::new(vertex_gaps[&vid].max(GAP_MM)),
+            native_ref: None,
+        });
+    }
+    let mut edge_ids = Vec::new();
+    for edge in &wire.edges {
+        let curve_id = id!(CurveId, "curve", edge.edge);
+        let edge_id = id!(EdgeId, "edge", edge.edge);
+        admit(curve_id.as_str(), edge.edge, "wire_curve")?;
+        admit(edge_id.as_str(), edge.edge, "wire_edge")?;
+        ir.geometry.curves.push(Curve {
+            id: curve_id.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(edge.curve.clone())),
+            parameter_range: None,
+            source_object: None,
+            native_ref: None,
+        });
+        ir.geometry.edges.push(Edge {
+            id: edge_id.clone(),
+            carrier: EdgeCarrier::new(
+                Some(curve_id),
+                Some(edge.curve.full_knot_endpoints().endpoints()),
+            )
+            .map_err(CodecError::malformed)?,
+            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
+                id!(VertexId, "vertex", edge.vertices[0].0),
+                id!(VertexId, "vertex", edge.vertices[1].0),
+            )),
+            tolerance: cadmpeg_ir::scalar::PositiveLength::new(GAP_MM),
+            native_ref: None,
+        });
+        edge_ids.push(edge_id);
+    }
+    ir.geometry.shells.push(Shell::with_members(
+        shell_id.clone(),
+        region_id.clone(),
+        edge_ids,
+        Vec::new(),
+    ));
+    ir.geometry
+        .regions
+        .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
+    ir.geometry.bodies.push(Body {
+        id: body_id,
+        kind: BodyKind::Wire,
+        transform: None,
+        name: None,
+        color: None,
+        visible: None,
+        native_ref: None,
+        unstated: None,
+    });
+    Ok(true)
 }
 
 fn sense(forward: bool) -> Sense {

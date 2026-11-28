@@ -726,6 +726,36 @@ pub(super) fn try_decode_freeform_surfaces(
         let owned_patch_loss = owned_patch_outcome.loss;
         let owned_patch_complete =
             owned_patch_outcome.complete_exact && census_face_object_ids.is_empty();
+        if owned_patch_complete {
+            let referenced_surfaces = ir
+                .geometry
+                .faces
+                .iter()
+                .map(|face| face.surface.clone())
+                .collect::<std::collections::BTreeSet<_>>();
+            ir.geometry.surfaces.retain(|surface| {
+                if referenced_surfaces.contains(&surface.id) {
+                    true
+                } else {
+                    annotations.remove_entity(surface.id.as_str());
+                    false
+                }
+            });
+            let referenced_curves = ir
+                .geometry
+                .edges
+                .iter()
+                .filter_map(|edge| edge.carrier.curve().cloned())
+                .collect::<std::collections::BTreeSet<_>>();
+            ir.geometry.curves.retain(|curve| {
+                if referenced_curves.contains(&curve.id) {
+                    true
+                } else {
+                    annotations.remove_entity(curve.id.as_str());
+                    false
+                }
+            });
+        }
         if planar_two_edge_candidate {
             if let Err(error) = append_planar_two_edge_pool(
                 &mut ir,
@@ -739,24 +769,25 @@ pub(super) fn try_decode_freeform_surfaces(
             }
         }
         let mut standalone_wires = Vec::new();
-        let line_profiles = admitted!(consolidated_line_profiles(
-            &scan.data,
-            &consolidated_records
-        ));
         if !owned_patch_complete {
+            let line_profiles = admitted!(consolidated_line_profiles(
+                &scan.data,
+                &consolidated_records
+            ));
             for profile in &line_profiles {
                 let id = profile.curve.id.clone();
                 standalone_wires.push((id, profile.range, profile.pos));
             }
+            if let Err(error) = append_consolidated_line_profiles(
+                &mut ir,
+                &mut annotations,
+                line_profiles,
+                &mut admission,
+            ) {
+                return Some(Err(error));
+            }
         }
-        if let Err(error) = append_consolidated_line_profiles(
-            &mut ir,
-            &mut annotations,
-            line_profiles,
-            &mut admission,
-        ) {
-            return Some(Err(error));
-        }
+        if !owned_patch_complete {
         for curve in b2_nurbs_curves {
             let id = admitted!(crate::resource::compose_index_id(
                 &cadmpeg_ir::identity_namespace!("catia", "b2", "nurbs-curve"),
@@ -851,6 +882,7 @@ pub(super) fn try_decode_freeform_surfaces(
                 ))),
             });
             standalone_wires.push((id, parameter_range, circle.pos));
+        }
         }
         let wire_topology_transferred = if !topology_transferred
             && ir.geometry.surfaces.is_empty()

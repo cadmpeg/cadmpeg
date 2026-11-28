@@ -212,7 +212,10 @@ impl Carrier<'_> {
     }
 
     pub(super) fn roster_sense_inferred(&self) -> bool {
-        !matches!(self, Self::RollingBall(..) | Self::OwnedRollingBall { .. })
+        matches!(
+            self,
+            Self::OffsetTensor(..) | Self::Ruled(_) | Self::Extrusion(_)
+        )
     }
 
     pub(super) fn reversed(&self) -> bool {
@@ -606,11 +609,24 @@ impl SpatialCylinder {
         let mut interval = || IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?]);
         let u = interval()?.endpoints();
         let v = interval()?.endpoints();
-        let angle_scale = match (view.u8()?, view.f64_le()?) {
-            (3, shift) if near(shift, cylinder_range_origin(radius.get(), u)) => {
+        let angle_scale = match view.u8()? {
+            3 => {
+                let shift = view.f64_le()?;
+                if !near(shift, cylinder_range_origin(radius.get(), u)) {
+                    return None;
+                }
                 radius.get().recip()
             }
-            (6, factor) if factor.is_finite() && factor > 0.0 => factor / radius.get(),
+            6 => {
+                let factor = view.f64_le()?;
+                if !factor.is_finite() || factor <= 0.0 {
+                    return None;
+                }
+                factor / radius.get()
+            }
+            7 if crate::families::b2::records::circle_range_is_full_turn(radius.get(), u) => {
+                radius.get().recip()
+            }
             _ => return None,
         };
         if !view.is_empty()

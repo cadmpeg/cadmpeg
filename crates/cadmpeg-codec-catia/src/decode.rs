@@ -3483,11 +3483,26 @@ fn finish_decode(
             transferred_pmi_dimension_count,
         );
     }
-    let untransferred_line_profile_count = native
-        .consolidated_line_profiles
-        .len()
-        .checked_sub(transferred_line_profile_count)
-        .map_or(0, |count| count);
+    let owned_bodies_complete = !ir.geometry.bodies.is_empty()
+        && ir.geometry.bodies.iter().all(|body| {
+            body.id.as_str().starts_with("catia:owned-patch:")
+                || body.id.as_str().starts_with("catia:owned-wire:")
+        })
+        && !report.losses.iter().any(|loss| {
+            matches!(
+                loss.code.local_code(),
+                "topology.b5-graph-unclosed" | "topology.owned-patch-subset"
+            )
+        });
+    let untransferred_line_profile_count = if owned_bodies_complete {
+        0
+    } else {
+        native
+            .consolidated_line_profiles
+            .len()
+            .checked_sub(transferred_line_profile_count)
+            .map_or(0, |count| count)
+    };
     if untransferred_line_profile_count > 0 {
         report.losses.push(
             (CatiaLossCode::GeometryLineProfileNotTransferred).note(format!(

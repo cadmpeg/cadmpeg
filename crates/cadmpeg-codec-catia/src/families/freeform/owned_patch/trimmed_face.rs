@@ -555,6 +555,20 @@ where
                     owned_parameter_points(self.bytes, records)
                         .next()
                         .and_then(|line| {
+                            if matches!(carrier, Carrier::Cylinder(_)) && line.control == 0x11 {
+                                let B2ParameterPointPayload::TwoScalars { values } = line.payload
+                                else {
+                                    return None;
+                                };
+                                let [first, last] = [values[0], values[1]];
+                                if first == last {
+                                    return None;
+                                }
+                                let [u_lo, u_hi] = carrier.bounds()?[0];
+                                let alt = (u_lo < 0.0 && u_hi > 0.0)
+                                    .then_some([[0.0, first], [0.0, last]]);
+                                return Some(([[u_lo, first], [u_lo, last]], [first, last], alt));
+                            }
                             let [a, b] = line.axis_line().or_else(|| {
                                 if line.control != 0x0e {
                                     return None;
@@ -1857,6 +1871,7 @@ fn fit_ring(
             recover,
         )
     };
+    let mut extended_join_used = false;
     let joints = if trims.len() == 2 {
         two_edge_joints(
             &trims,
@@ -1886,12 +1901,14 @@ fn fit_ring(
                         })
                     })
                     .or_else(|| {
-                        joint_recovery::extended_join(
+                        let pair = joint_recovery::extended_join(
                             [&trims[i], &trims[j]],
                             [ends[i], ends[j]],
                             stations,
                             |uv| native_point(chart(uv)?),
-                        )
+                        )?;
+                        extended_join_used = true;
+                        Some(pair)
                     })
                     .or_else(|| {
                         if !recover {
@@ -2081,6 +2098,15 @@ fn fit_ring(
     if flip {
         sides.reverse();
     }
+    let untransferred_plane_bounds =
+        carrier
+            .untransferred_plane_bounds()
+            .filter(|&[[bu0, bu1], [bv0, bv1]]| {
+                u_min < bu0 - CHART_SLACK
+                    || u_max > bu1 + CHART_SLACK
+                    || v_min < bv0 - CHART_SLACK
+                    || v_max > bv1 + CHART_SLACK
+            });
     Some(Patch {
         face,
         body: member.body,
@@ -2089,6 +2115,7 @@ fn fit_ring(
         surface_fit: carrier.surface_fit(),
         surface: solved,
         priority: u8::from(recover) * 8
+            + u8::from(extended_join_used) * 6
             + match carrier {
                 Carrier::OwnedRollingBall { .. } | Carrier::OffsetTensor(..) => 4,
                 Carrier::CachedTensor(..) => 3,
@@ -2100,7 +2127,7 @@ fn fit_ring(
         sides,
         inner_starts: Vec::new(),
         recovery: super::SheetBoundaryRecovery {
-            untransferred_plane_bounds: carrier.untransferred_plane_bounds(),
+            untransferred_plane_bounds,
             rolling_extension_mm,
             ..super::SheetBoundaryRecovery::default()
         },

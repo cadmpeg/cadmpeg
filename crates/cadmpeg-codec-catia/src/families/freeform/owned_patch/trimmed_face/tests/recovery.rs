@@ -267,7 +267,7 @@ fn spline_trims_share_the_lifted_edges_clamped_chart() {
 }
 
 #[test]
-fn bounded_plane_chart_reports_omitted_bounds_on_emission_and_shell_edge_recovery() {
+fn bounded_plane_chart_omits_loss_when_closed_outer_loop_is_enclosed() {
     let definition = cylinder_section();
     let mut face = sheet(&definition, 0.1);
     let mut bytes = vec![0xd4, 0xa0];
@@ -278,28 +278,68 @@ fn bounded_plane_chart_reports_omitted_bounds_on_emission_and_shell_edge_recover
         super::super::super::sheet_carrier::SpatialPlane::read(&bytes).expect("bounded plane"),
     );
     let patch = face.patch(&CadIr::empty(), None).expect("planar ring");
-    assert_eq!(
-        patch.recovery.untransferred_plane_bounds,
-        Some([[-4.0, 4.0], [-6.0, 6.0]])
-    );
+    assert_eq!(patch.recovery.untransferred_plane_bounds, None);
     let edges = patch.sides.iter().map(|side| (side.edge, side)).collect();
     let reused = face
         .recover_from_shell_edges(&edges)
         .expect("established planar edges");
-    assert_eq!(
-        reused.recovery.untransferred_plane_bounds,
-        patch.recovery.untransferred_plane_bounds
-    );
+    assert_eq!(reused.recovery.untransferred_plane_bounds, None);
     for candidate in [patch, reused] {
         let (ir, notes) = transfer(candidate);
         assert_eq!(ir.geometry.faces.len(), 1);
-        let notes = notes
+        assert!(notes
             .iter()
-            .filter(|note| note.code.local_code() == "geometry.plane-bounds-not-transferred")
-            .collect::<Vec<_>>();
-        assert_eq!(notes.len(), 1);
-        assert!(notes[0].message.contains("[[-4.0, 4.0], [-6.0, 6.0]]"));
+            .all(|note| note.code.local_code() != "geometry.plane-bounds-not-transferred"));
     }
+}
+
+#[test]
+fn full_turn_tag_07_cylinder_and_line_line_extended_join_decode_cleanly() {
+    let radius = 3.0_f64;
+    let half_turn = std::f64::consts::PI * radius;
+    let mut bytes = Vec::new();
+    for value in [0.0_f64, 0.0, 0.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.push(0b10_1110);
+    for value in [1.0_f64, 1.0, radius, -half_turn, half_turn, -10.0, 10.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.push(7);
+    let cylinder =
+        super::super::super::sheet_carrier::SpatialCylinder::read(&bytes).expect("tag-7 cylinder");
+    assert!(cylinder.matches_radius(radius));
+
+    let line_a = super::super::line_geometry([[3.0, -1.0], [3.0, 1.0]]).expect("meridian");
+    let line_b = super::super::line_geometry([[0.0, 1.0006], [2.9994, 1.0006]]).expect("arc");
+    let make_trim = |edge, pcurve| super::super::Trim {
+        edge,
+        source: edge,
+        vertices: [edge, edge + 1],
+        pcurve: PcurveGeometry::Line(pcurve),
+        range: [0.0, 1.0],
+        mapped_range: None,
+        affine_map: false,
+        spline_range: None,
+        stations: [None, None],
+        primary_stations: [None, None],
+        sphere_circle: None,
+        alternate_line: None,
+        inferred_accuracy: None,
+    };
+    let trim_a = make_trim(1, line_a);
+    let trim_b = make_trim(2, line_b);
+    let joined = super::super::joint_recovery::extended_join(
+        [&trim_a, &trim_b],
+        [[[3.0, -1.0], [3.0, 1.0]], [[0.0, 1.0006], [2.9994, 1.0006]]],
+        [None, None],
+        |[u, v]| Some(Point3::new(u, v, 0.0)),
+    )
+    .expect("two-line intersection within gap tolerance");
+    let p_a = trim_a.uv(joined[0]).expect("a uv");
+    let p_b = trim_b.uv(joined[1]).expect("b uv");
+    assert!((p_a[0] - 3.0).abs() < 1.0e-9 && (p_a[1] - 1.0006).abs() < 1.0e-9);
+    assert!((p_b[0] - 3.0).abs() < 1.0e-9 && (p_b[1] - 1.0006).abs() < 1.0e-9);
 }
 
 #[test]
