@@ -2,10 +2,9 @@
 //! Read the document's modelling length unit from the Design `UnitSystems`
 //! collection.
 //!
-//! The collection names six unit systems; five are presets with fixed
-//! `ModelingLength` names and the sixth, `Custom`, holds the document's active
-//! settings. Its `ModelingLength` entry carries the display length unit under
-//! the property name `modelingLengthName`.
+//! The collection names five presets and a `Custom` system. An `AssetSettings`
+//! record can reference a preset. The `Custom` system's `ModelingLength` entry
+//! carries the display length unit under the property name `modelingLengthName`.
 
 use cadmpeg_core::decode::index_from_u32;
 
@@ -141,6 +140,38 @@ fn collection_counts(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
     memchr::memmem::find_iter(bytes, PREFIX).map(|start| start + PREFIX.len())
 }
 
+pub(crate) fn state_document_units(scan: &ContainerScan, ir: &mut cadmpeg_ir::CadIr) {
+    if let Some(root) = ir
+        .model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.is_root())
+    {
+        root.units = document_units(scan);
+    }
+}
+
+/// The authoring units represented in CADIR.
+pub(crate) fn document_units(
+    scan: &ContainerScan,
+) -> Option<cadmpeg_ir::design::units::UnitSystem> {
+    use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
+    let length = match decode_document_length_unit(scan)?.as_str() {
+        "millimeter" => UnitSymbol::Mm,
+        "centimeter" => UnitSymbol::Cm,
+        "meter" => UnitSymbol::M,
+        "inch" => UnitSymbol::In,
+        "foot" => UnitSymbol::Ft,
+        _ => return None,
+    };
+    Some(UnitSystem {
+        length,
+        angle: None,
+        mass: None,
+        time: None,
+    })
+}
+
 /// The `Custom` system's `modelingLengthName` value, when one design
 /// `BulkStream` carries a well-formed `UnitSystems` collection.
 ///
@@ -197,6 +228,58 @@ fn decode_modeling_length_unit_with_offsets(
     None
 }
 
+fn preset_length_unit(bytes: &[u8], offsets: &IndexedRecordOffsets) -> Option<&'static str> {
+    use crate::layout::base_feature_asset_settings as settings;
+    for at in offsets.offsets(0) {
+        let Some(record) = at
+            .checked_add(settings::TEMPLATE.len())
+            .and_then(|end| bytes.get(*at..end))
+        else {
+            continue;
+        };
+        if record.get(settings::KEY..settings::KEY + settings::KEY_VALUE.len())
+            != Some(settings::KEY_VALUE.as_slice())
+        {
+            continue;
+        }
+        let Some(index) = reference_at(record, settings::UNIT_SYSTEM) else {
+            continue;
+        };
+        for system_at in offsets.offsets(index) {
+            let Some(position) = system_at.checked_add(HEADER_LEN + 10) else {
+                continue;
+            };
+            let Some((key, position)) = ascii_at(bytes, position) else {
+                continue;
+            };
+            let Some((_, position)) = ascii_at(bytes, position) else {
+                continue;
+            };
+            if bytes.get(position) != Some(&1) {
+                continue;
+            }
+            let Some((name, position)) = ascii_at(bytes, position + 1) else {
+                continue;
+            };
+            let Some((namespace, _)) = ascii_at(bytes, position) else {
+                continue;
+            };
+            if name.strip_prefix(key) != Some("UnitSystemName") || namespace != SYSTEM_NAMESPACE {
+                continue;
+            }
+            return match key {
+                "CmMKS" => Some("centimeter"),
+                "MmMKS" => Some("millimeter"),
+                "MMKS" => Some("meter"),
+                "InchImperial" => Some("inch"),
+                "Imperial" => Some("foot"),
+                _ => None,
+            };
+        }
+    }
+    None
+}
+
 /// The document's modelling length unit, read from the first design
 /// `BulkStream` that carries it.
 ///
@@ -209,13 +292,13 @@ pub(crate) fn decode_document_length_unit(scan: &ContainerScan) -> Option<String
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
         if let Ok(bytes) = scan.entry_bytes(&entry.name) {
-            let mut counts = collection_counts(bytes).peekable();
-            if counts.peek().is_none() {
-                continue;
-            }
             let Ok(offsets) = scan.design_record_offsets(&entry.name) else {
                 continue;
             };
+            if let Some(unit) = preset_length_unit(bytes, &offsets) {
+                return Some(unit.to_owned());
+            }
+            let counts = collection_counts(bytes);
             if let Some(unit) = decode_modeling_length_unit_with_offsets(bytes, &offsets, counts) {
                 return Some(unit);
             }

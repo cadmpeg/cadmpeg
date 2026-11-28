@@ -4498,6 +4498,7 @@ pub(crate) fn decode_scanned(
             crate::design::owners::release_unbound(&mut decoded.ir.model);
             let root_identity = crate::tree::state_root_definition(ctx, &mut decoded.ir)?;
             decoded.body.losses.extend(root_identity);
+            crate::design::decode::units::state_document_units(scan, &mut decoded.ir);
             let depth = decoded.body.transfer.depth();
             let mut carried = Vec::new();
             let sources = crate::design_v11::StoredStates {
@@ -5876,6 +5877,7 @@ fn decode_result(
         report
             .losses
             .extend(crate::tree::state_root_definition(ctx, &mut ir)?);
+        crate::design::decode::units::state_document_units(scan, &mut ir);
     }
     let source = crate::report::classify_document(
         scan,

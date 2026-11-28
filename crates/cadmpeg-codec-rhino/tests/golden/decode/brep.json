@@ -528,6 +528,9 @@
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "cm"
           }
         }
       ],

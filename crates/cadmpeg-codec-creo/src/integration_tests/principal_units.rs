@@ -26,6 +26,22 @@ fn binary_units_cgs_lengths_scale_exactly_once() {
             &[("BasicData", basic), ("VisibGeom", visible)],
         ));
         assert_valid(&decoded);
+        let units = decoded
+            .ir()
+            .model
+            .product_definitions
+            .iter()
+            .find_map(|d| d.units.as_ref())
+            .expect("root units");
+        assert_eq!(
+            units.length,
+            if selector == 50 {
+                cadmpeg_ir::design::units::UnitSymbol::Cm
+            } else {
+                cadmpeg_ir::design::units::UnitSymbol::Mm
+            }
+        );
+        assert_eq!(units.angle, None);
         let value = json::to_value(decoded.ir()).expect("CADIR serializes");
         let surface = value["geometry"]["surfaces"]
             .as_array()

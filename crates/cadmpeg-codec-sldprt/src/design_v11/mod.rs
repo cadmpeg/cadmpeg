@@ -553,7 +553,7 @@ fn root(
     root.kind = Some(ProductDefinitionKind::Part);
     root.units = length.map(|length| UnitSystem {
         length,
-        angle: UnitSymbol::Deg,
+        angle: None,
         mass: None,
         time: None,
     });
