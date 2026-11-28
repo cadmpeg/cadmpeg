@@ -2854,6 +2854,7 @@ starts at `439 + 51N`.
 A rigid-group member locator has type
 `2E3AC990-483D-4A55-8662-C064B976A957`. Its registered type version and length
 select the frame together. A length that does not match the version is refused.
+The type selects a member locator whatever its per-file class tag.
 In versions 2 and 3, its indexed header is followed by ten zero bytes and a
 construction reference at offset 21. The reference is null or nonzero and local. Version 2 uses a 51-byte typed nonnull reference;
 version 3 uses an eleven-byte nonnull reference. A null reference is one zero byte.
