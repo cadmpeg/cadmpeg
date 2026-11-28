@@ -47,7 +47,7 @@ use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
-    Meshed, Tessellation, TessellationMesh, TextureCoordinateAddressing,
+    ColorAddressing, Meshed, Tessellation, TessellationMesh, TextureCoordinateAddressing,
 };
 use cadmpeg_ir::topology::{Body, Color, FaceBoundary, Sense};
 use cadmpeg_ir::transform::Transform;
@@ -1621,10 +1621,44 @@ impl<'ir> Writer<'ir> {
             self.out.line(")");
         }
         self.out.array("point3f[] points", &points, "");
-        self.color_primvars(body.and_then(|body| body.color).or(match &tessellation.of {
-            Meshed::Definition { color, .. } => *color,
-            _ => None,
-        }));
+        if let Some(colors) = tessellation.colors() {
+            let interpolation = match colors.addressing {
+                ColorAddressing::Vertex => "vertex",
+                ColorAddressing::Corner => "faceVarying",
+                ColorAddressing::Triangle => "uniform",
+            };
+            let rgb: Vec<_> = colors
+                .values
+                .iter()
+                .map(|c| floats(&[c.r(), c.g(), c.b()]))
+                .collect();
+            let alpha: Vec<_> = colors.values.iter().map(|c| float(c.a())).collect();
+            self.out
+                .array("color3f[] primvars:displayColor", &rgb, " (");
+            self.out
+                .line(&format!("    interpolation = {}", quoted(interpolation)));
+            self.out.line(")");
+            self.out
+                .array("float[] primvars:displayOpacity", &alpha, " (");
+            self.out
+                .line(&format!("    interpolation = {}", quoted(interpolation)));
+            self.out.line(")");
+        } else {
+            let mut target = cadmpeg_ir::references::InstanceTarget::new(
+                AppearanceTarget::Tessellation(tessellation.id.clone()),
+            );
+            target.state.clone_from(&tessellation.state);
+            let effective = self.ir.effective_display_color(&target).ok().flatten();
+            let own = match &tessellation.of {
+                Meshed::Definition { color, .. } => *color,
+                _ => None,
+            };
+            let body_color = body.and_then(|body| {
+                target.entity = AppearanceTarget::Body(body.id.clone());
+                self.ir.effective_display_color(&target).ok().flatten()
+            });
+            self.color_primvars(own.or(effective).or(body_color));
+        }
         for set in tessellation.texture_coordinates() {
             let values: Vec<String> = set
                 .values

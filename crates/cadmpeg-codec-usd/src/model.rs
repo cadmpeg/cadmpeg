@@ -34,7 +34,7 @@ use cadmpeg_ir::products::{
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::tessellation::{
-    Meshed, ShadedTriangle, ShadedVertex, Tessellation, TessellationMesh,
+    MeshColors, Meshed, ShadedTriangle, ShadedVertex, Tessellation, TessellationMesh,
     TessellationTriangleGroup, TextureCoordinateAddressing, TextureCoordinates,
 };
 use cadmpeg_ir::topology::{
@@ -222,7 +222,7 @@ struct Tallies {
     /// Patches whose faces have no loop, with the reason.
     boundaries: Vec<String>,
     ranges: usize,
-    display_colors: usize,
+    display_colors: BTreeSet<String>,
     materials: BTreeSet<String>,
     /// Texture paths that name no package member or companion file.
     unlocated_textures: BTreeSet<String>,
@@ -863,11 +863,9 @@ impl Builder<'_, '_, '_, '_> {
     fn display_color(&mut self, prim: &Prim<'_>) -> Option<Color> {
         let (color, dropped) = crate::schema::mesh::display_color(prim, &mut self.issues);
         if dropped {
-            self.tallies.display_colors += 1;
+            self.tallies.display_colors.insert(prim.path.clone());
         }
-        let [r, g, b, a] = color?;
-        let channel = |value: f64| f64::from(crate::text::value::round_f32(value.clamp(0.0, 1.0)));
-        Color::new(channel(r), channel(g), channel(b), channel(a))
+        color.and_then(color_from_values)
     }
 
     fn body(&mut self, prim: &Prim<'_>, key: &str, kind: BodyKind) {
@@ -912,7 +910,11 @@ impl Builder<'_, '_, '_, '_> {
             u64_from_index(
                 mesh.points.len() * MESH_VERTEX_BYTES
                     + mesh.triangles.len() * MESH_TRIANGLE_BYTES
-                    + coordinate_values * MESH_COORDINATE_BYTES,
+                    + coordinate_values * MESH_COORDINATE_BYTES
+                    + mesh
+                        .colors
+                        .as_ref()
+                        .map_or(0, |(_, values)| values.len() * 32),
             ),
             RETAIN_MESH,
         )?;
@@ -936,7 +938,12 @@ impl Builder<'_, '_, '_, '_> {
                 return Ok(None);
             }
         };
-        let color = self.display_color(prim);
+        for name in &mesh.dropped_colors {
+            self.tallies
+                .display_colors
+                .insert(format!("{}:primvars:{name}", prim.path));
+        }
+        let color = mesh.color.and_then(color_from_values);
         self.ir
             .model
             .tessellations
@@ -1088,9 +1095,17 @@ impl Builder<'_, '_, '_, '_> {
                 })
             })
             .collect::<Result<Vec<_>, &str>>()?;
+        let colors = mesh.colors.as_ref().map(|(addressing, values)| MeshColors {
+            addressing: *addressing,
+            values: values
+                .iter()
+                .filter_map(|value| color_from_values(*value))
+                .collect(),
+        });
         Tessellation::from_parts(crate::ids::tessellation(key), lanes, Vec::new())
             .and_then(|tessellation| tessellation.with_triangle_groups(groups))
             .and_then(|tessellation| tessellation.with_texture_coordinates(coordinates))
+            .and_then(|tessellation| tessellation.with_colors(colors))
             .map_err(|error| error.to_string())
     }
 
@@ -2051,10 +2066,10 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
     );
     push(
         UsdLossCode::DisplayColorNotTransferred,
-        tallies.display_colors > 0,
+        !tallies.display_colors.is_empty(),
         format!(
-            "{} display colors or opacities are not constant and were not transferred",
-            tallies.display_colors
+            "Display colors or opacities could not be transferred: {}",
+            joined(tallies.display_colors.iter().cloned())
         ),
     );
     push(
@@ -2108,6 +2123,11 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
     losses.extend(tallies.given_up.iter().cloned().map(GivenUpRecord::loss));
     losses.extend(tallies.dependents.iter().cloned());
     losses
+}
+
+fn color_from_values([r, g, b, a]: [f64; 4]) -> Option<Color> {
+    let channel = |value: f64| f64::from(crate::text::value::round_f32(value.clamp(0.0, 1.0)));
+    Color::new(channel(r), channel(g), channel(b), channel(a))
 }
 
 #[cfg(test)]
