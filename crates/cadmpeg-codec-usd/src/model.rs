@@ -16,7 +16,8 @@ use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{
-    Appearance, AppearanceBinding, AppearanceTarget, BumpMap, TextureMap2d, TextureRef,
+    Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget, BumpMap, TextureMap2d,
+    TextureRef,
 };
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData};
 use cadmpeg_ir::codec::DecodeBody;
@@ -597,6 +598,40 @@ impl Builder<'_, '_, '_, '_> {
         occurrence.visible = visible;
         occurrence.native_ref = Some(prim.path.clone());
         self.ir.model.occurrences.push(occurrence);
+        if let Some(target) = prim
+            .relationship_targets("material:binding")
+            .into_iter()
+            .next()
+        {
+            match crate::schema::shading::material(self.stage, &target, &mut self.issues) {
+                Bound::Surface(surface) => {
+                    let appearance = self.appearance(&surface)?;
+                    let precedence = if prim
+                        .relationship_metadata_text("material:binding", "bindMaterialAs")
+                        == Some("strongerThanDescendants")
+                    {
+                        AppearancePrecedence::Outer
+                    } else {
+                        AppearancePrecedence::Nearest
+                    };
+                    self.ir.model.appearance_bindings.push(AppearanceBinding {
+                        id: crate::ids::appearance_binding(&format!("occurrence:{}", prim.path)),
+                        target: AppearanceTarget::Occurrence(id.clone()).into(),
+                        appearance,
+                        precedence: Some(precedence),
+                        source_entity_id: Some(surface.material),
+                        object_type: None,
+                        visible: None,
+                        channels: BTreeMap::new(),
+                        native_ref: None,
+                    });
+                    self.admit("usd_appearance")?;
+                }
+                Bound::Other(path) => {
+                    self.tallies.materials.insert(path);
+                }
+            }
+        }
         self.owned
             .entry(owner.map(str::to_owned))
             .or_default()
@@ -951,8 +986,6 @@ impl Builder<'_, '_, '_, '_> {
                 visible: None,
             }));
         self.meshed.insert(key.to_owned());
-        let target = AppearanceTarget::Tessellation(crate::ids::tessellation(key));
-        self.material(prim, key, target)?;
         for subset in &mesh.subsets {
             self.subset_material(&subset.path, key)?;
         }
@@ -1667,7 +1700,8 @@ fn places_only(prim: &Prim<'_>) -> bool {
         .flat_map(|site| site.body.properties.iter())
         .all(|property| {
             let name = property.name();
-            name.starts_with("xformOp") || matches!(name, "visibility" | "purpose")
+            name.starts_with("xformOp")
+                || matches!(name, "visibility" | "purpose" | "material:binding")
         })
 }
 

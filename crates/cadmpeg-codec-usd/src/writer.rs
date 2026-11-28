@@ -840,6 +840,14 @@ impl<'ir> Writer<'ir> {
             None => names.unique(occurrence.name.as_deref().unwrap_or("Occurrence")),
         };
         self.stack.push(name.clone());
+        if let Some(root) = root {
+            let mut names = Names::default();
+            for appearance in &self.ir.model.appearances {
+                let name = names.unique(appearance.name.as_deref().unwrap_or("Material"));
+                self.materials
+                    .insert(appearance.id.to_string(), format!("/{root}/{LOOKS}/{name}"));
+            }
+        }
         self.paths
             .insert(occurrence.id.clone(), format!("/{}", self.stack.join("/")));
         let turn = self.turn.filter(|_| self.stack.len() == 1);
@@ -852,6 +860,27 @@ impl<'ir> Writer<'ir> {
             metadata: schemas,
             properties,
         };
+        let occurrence_binding = self.ir.model.appearance_bindings.iter().find(|binding| {
+            binding.target.path.is_none()
+                && binding.target.entity == AppearanceTarget::Occurrence(occurrence.id.clone())
+        });
+        if let Some(binding) = occurrence_binding {
+            if let Some(path) = self.materials.get(&binding.appearance.to_string()) {
+                placement
+                    .metadata
+                    .push("prepend apiSchemas = [\"MaterialBindingAPI\"]".to_owned());
+                let strength = if binding.precedence
+                    == Some(cadmpeg_ir::appearance::AppearancePrecedence::Outer)
+                {
+                    "strongerThanDescendants"
+                } else {
+                    "weakerThanDescendants"
+                };
+                placement.properties.push(format!(
+                    "rel material:binding = <{path}> (\n    bindMaterialAs = \"{strength}\"\n)"
+                ));
+            }
+        }
         if occurrence
             .name
             .as_deref()
@@ -935,7 +964,7 @@ impl<'ir> Writer<'ir> {
         } else {
             self.definition_meshes(&occurrence.prototype)
         };
-        if root.is_none() && children.is_empty() && !shared {
+        if root.is_none() && children.is_empty() && !shared && occurrence_binding.is_none() {
             match (bodies.as_slice(), meshes.as_slice()) {
                 ([body], []) => {
                     if named_as(body, occurrence.name.as_deref().unwrap_or("Occurrence")) {
@@ -2240,6 +2269,7 @@ impl<'ir> Writer<'ir> {
                 AppearanceTarget::Tessellation(_)
                 | AppearanceTarget::Body(_)
                 | AppearanceTarget::TriangleGroup { .. } => false,
+                AppearanceTarget::Occurrence(_) if binding.target.path.is_none() => false,
                 AppearanceTarget::Face(face) => {
                     let key = face.to_string();
                     !self.face_bindings.contains(&key)

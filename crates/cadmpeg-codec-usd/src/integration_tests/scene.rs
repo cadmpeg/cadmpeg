@@ -16,6 +16,52 @@ fn mesh_vertex_colors_round_trip() {
     assert_eq!(result.ir().model.tessellations[0].colors(), Some(&expected));
 }
 
+#[test]
+fn shared_instances_keep_their_own_materials() {
+    use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget};
+    let result = decode("#usda 1.0\ndef Material \"Red\" {\n token outputs:surface.connect = </Red/S.outputs:surface>\n def Shader \"S\" {\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = (1, 0, 0)\n token outputs:surface\n }\n}\ndef Material \"Blue\" {\n token outputs:surface.connect = </Blue/S.outputs:surface>\n def Shader \"S\" {\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = (0, 0, 1)\n token outputs:surface\n }\n}\nclass \"Prototype\" {\n def Mesh \"M\" {\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n uniform token subdivisionScheme = \"none\"\n }\n}\ndef Xform \"A\" (\n instanceable = true\n references = </Prototype>\n) {\n rel material:binding = </Red> (\n bindMaterialAs = \"strongerThanDescendants\"\n )\n}\ndef Xform \"B\" (\n instanceable = true\n references = </Prototype>\n) {\n rel material:binding = </Blue>\n}\n");
+    let model = &result.ir().model;
+    let a = model
+        .occurrences
+        .iter()
+        .find(|o| o.name.as_deref() == Some("A"))
+        .unwrap();
+    let b = model
+        .occurrences
+        .iter()
+        .find(|o| o.name.as_deref() == Some("B"))
+        .unwrap();
+    assert_eq!(a.prototype, b.prototype);
+    let binding = |id: cadmpeg_ir::ids::OccurrenceId| {
+        model
+            .appearance_bindings
+            .iter()
+            .find(|b| b.target.entity == AppearanceTarget::Occurrence(id.clone()))
+            .unwrap()
+    };
+    let red = binding(a.id.clone());
+    let blue = binding(b.id.clone());
+    assert_ne!(red.appearance, blue.appearance);
+    assert_eq!(red.precedence, Some(AppearancePrecedence::Outer));
+    assert_eq!(blue.precedence, Some(AppearancePrecedence::Nearest));
+    let (written, _) = encode(result.ir());
+    let round_trip = decode(&written);
+    let bindings = &round_trip.ir().model.appearance_bindings;
+    assert!(bindings.iter().any(
+        |binding| binding.precedence == Some(AppearancePrecedence::Outer)
+            && binding
+                .source_entity_id
+                .as_deref()
+                .is_some_and(|id| id.ends_with("/Red"))
+    ));
+    assert!(bindings.iter().any(|binding| binding.precedence
+        == Some(AppearancePrecedence::Nearest)
+        && binding
+            .source_entity_id
+            .as_deref()
+            .is_some_and(|id| id.ends_with("/Blue"))));
+}
+
 fn fixture(name: &str) -> String {
     std::fs::read_to_string(format!(
         "{}/tests/golden/fixtures/{name}",
