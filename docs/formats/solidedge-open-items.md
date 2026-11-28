@@ -96,7 +96,7 @@
 
 **Need.** A flange with each offset type, the dimension side, the corner relief option, and a flange of each kind created by the Flange command.
 
-### DR-1054. Helical protrusion constants, taper and start
+### DR-1103. Helical protrusion constants, taper and start
 
 **Question.** Which options set the helical protrusion slots at 352, 408, 436, 464, 492 and 520 (§6.5), and where does a helical protrusion store a taper, a start angle and a start away from the profile?
 
