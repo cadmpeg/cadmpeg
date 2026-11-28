@@ -62,3 +62,65 @@ fn committed_json_schemas_equal_the_derived_schemas() {
         );
     }
 }
+
+#[test]
+fn published_definition_names_identify_their_types() {
+    const NUMERIC_NAMES: &[&str] = &[
+        "CompoundLoftScales_3",
+        "CompoundLoftScales_5",
+        "FiniteCoordinates2",
+        "FiniteCoordinates3",
+        "FinitePoint2",
+        "FinitePoint3",
+        "FiniteVector3",
+        "NonzeroVector3",
+        "NonzeroVector4",
+        "NurbsPoles3",
+        "Point2",
+        "Point3",
+        "PositiveI64",
+        "Transform2",
+        "UnitVector2",
+        "UnitVector3",
+        "Vector3",
+        "WeightedPole2",
+        "WeightedPole3",
+    ];
+    let invalid_name = |name: &str| {
+        !name.starts_with(|c: char| c.is_ascii_uppercase())
+            || name.ends_with("Wire")
+            || (name.ends_with(|c: char| c.is_ascii_digit()) && !NUMERIC_NAMES.contains(&name))
+    };
+    let examples: Vec<_> = [
+        "Dimension2",
+        "ExampleWire",
+        "inline",
+        "Point3",
+        "Expression_ParameterRef",
+    ]
+    .into_iter()
+    .filter(|name| invalid_name(name))
+    .collect();
+    assert_eq!(examples, ["Dimension2", "ExampleWire", "inline"]);
+    let mut invalid = Vec::new();
+    for (file, text) in [
+        ("cadir.schema.json", cadmpeg_ir::CADIR_JSON_SCHEMA),
+        (
+            "decode-sidecar.schema.json",
+            cadmpeg_ir::DECODE_SIDECAR_JSON_SCHEMA,
+        ),
+    ] {
+        let schema: Value = serde_json::from_str(text).expect("schema is valid JSON");
+        let definitions = schema["$defs"].as_object().expect("schema has definitions");
+        for name in definitions.keys() {
+            if invalid_name(name) {
+                invalid.push(format!("{file}: {name}"));
+            }
+        }
+    }
+    assert!(
+        invalid.is_empty(),
+        "invalid schema definitions: {}",
+        invalid.join(", ")
+    );
+}
