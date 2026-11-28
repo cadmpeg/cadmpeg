@@ -532,7 +532,7 @@ fn timeline_less_sketches() -> CadIr {
     let (_, mut ir) = write(&source);
     make_unordered(&mut ir);
     let wire = serde_json::to_vec(&ir).expect("CADIR serializes");
-    serde_json::from_slice(&wire).expect("CADIR deserializes")
+    cadmpeg_core::serde_erase::json::from_slice(&wire).expect("CADIR deserializes")
 }
 
 #[test]
@@ -613,6 +613,7 @@ fn unwritten_sidecarless_sketch_edit_is_reported() {
         *radius = PositiveLength::new(25.0).expect("a radius");
     }
     let id = circle.id.clone();
+    let sketch = circle.sketch.clone();
     let (report, decoded) = write(&ir);
     assert!(!decoded
         .design
@@ -622,6 +623,13 @@ fn unwritten_sidecarless_sketch_edit_is_reported() {
     assert!(
         report.losses.iter().any(|loss| {
             loss.code.local_code() == "edit.dropped" && loss.message.contains(id.as_str())
+        }),
+        "{:#?}",
+        report.losses
+    );
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(sketch.as_str())
         }),
         "{:#?}",
         report.losses

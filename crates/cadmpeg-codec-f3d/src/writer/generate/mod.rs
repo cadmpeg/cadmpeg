@@ -121,7 +121,7 @@ pub(super) fn write_new(
     {
         unwritten_sketch_edits(ctx, target)?
     } else {
-        None
+        Vec::new()
     };
     writer.write_all(staged.get_ref())?;
     let geometry_true = missing_states == MissingStateForm::HistoryTrue
@@ -156,13 +156,13 @@ pub(super) fn write_new(
 fn unwritten_sketch_edits(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     target: &CadIr,
-) -> Result<Option<LossNote>, CodecError> {
+) -> Result<Vec<LossNote>, CodecError> {
     use cadmpeg_ir::design::ops::sketch::EntityDefinition;
     use cadmpeg_ir::design::projection::sketch::planar_curve;
     use cadmpeg_ir::schema::EntityKind;
 
     let Some(native) = f3d_native(ctx, target)? else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let projected = crate::design::sketch_project::project_sketch_design(
         ctx,
@@ -180,21 +180,40 @@ fn unwritten_sketch_edits(
         .iter()
         .map(|entity| (entity.id(), entity))
         .collect::<BTreeMap<_, _>>();
-    let edited = target.design.sketch_entities.iter().filter_map(|entity| {
-        let stored = original.get(&entity.id)?;
-        let EntityDefinition::Free(curve) = &entity.definition else {
-            return None;
-        };
-        let geometry = planar_curve(&stored.geometry)?;
-        (curve != &geometry || (entity.construction == Some(true)) != stored.construction)
-            .then(|| entity.id.to_string())
-    });
-    Ok(cadmpeg_ir::codec::write::edit_dropped(
+    let edited = target
+        .design
+        .sketch_entities
+        .iter()
+        .filter(|entity| {
+            let Some(stored) = original.get(&entity.id) else {
+                return false;
+            };
+            let EntityDefinition::Free(curve) = &entity.definition else {
+                return false;
+            };
+            planar_curve(&stored.geometry).is_some_and(|geometry| {
+                curve != &geometry || (entity.construction == Some(true)) != stored.construction
+            })
+        })
+        .collect::<Vec<_>>();
+    let reason = "cannot write these sketch edits with the native Design records";
+    let mut losses = Vec::new();
+    losses.extend(cadmpeg_ir::codec::write::edit_dropped(
+        EntityKind::DesignSketch,
+        "F3D",
+        reason,
+        edited
+            .iter()
+            .map(|entity| entity.sketch.to_string())
+            .collect::<BTreeSet<_>>(),
+    ));
+    losses.extend(cadmpeg_ir::codec::write::edit_dropped(
         EntityKind::DesignSketchEntity,
         "F3D",
-        "cannot write these sketch edits with the native Design records",
-        edited,
-    ))
+        reason,
+        edited.iter().map(|entity| entity.id.to_string()),
+    ));
+    Ok(losses)
 }
 
 /// Whether `stage` writes `target` (one body of the document, or the

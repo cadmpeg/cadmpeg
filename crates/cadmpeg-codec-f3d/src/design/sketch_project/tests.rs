@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #![allow(clippy::cloned_ref_to_slice_refs)]
-use super::project_spatial_sketch_constraints;
-use super::project_spatial_sketch_design;
-use super::sketch_text_horizontal_alignment;
-use super::sketch_text_vertical_alignment;
-use super::SpatialSketchDesign;
-use super::{project_sketch_design, SketchProjectInputs};
+use super::{
+    project_sketch_design, project_spatial_sketch_constraints, project_spatial_sketch_design,
+    sketch_text_horizontal_alignment, sketch_text_vertical_alignment, SketchProjectInputs,
+    SpatialSketchDesign,
+};
 use crate::design::constraints::project_sketch_constraints;
 use crate::design::dimensions::exact_atomic_constraint;
 use crate::design::dimensions::point_lies_on_sketch_geometry;
@@ -14,19 +13,14 @@ use crate::design::feature_project::{SpatialProfileSearch, SPATIAL_PROFILE_SEARC
 use crate::design::geometry::point_on_sketch_entity;
 use crate::design::geometry::sketch_entity_endpoints;
 use crate::ids::neutral_sketch_curve_id;
-use crate::records::sketch_geometry::SketchCurveGeometry;
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_geometry::SketchPoint;
-use crate::records::sketch_geometry::SketchSurface;
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::sketch_placement::DesignSketchVisibility;
-use crate::records::sketch_relations::SketchConstraintKind;
-use crate::records::sketch_relations::SketchRelation;
-use crate::records::sketch_relations::SketchRelationMember;
-use crate::records::sketch_relations::SketchRelationReturnMember;
-use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::math::Vector3;
+use crate::records::sketch_geometry::{
+    SketchCurveGeometry, SketchCurveIdentity, SketchPoint, SketchSurface,
+};
+use crate::records::sketch_placement::{DesignSketchPlacement, DesignSketchVisibility};
+use crate::records::sketch_relations::{
+    SketchConstraintKind, SketchRelation, SketchRelationMember, SketchRelationReturnMember,
+};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::sketches::SketchConstraintDefinitionInput;
 use cadmpeg_ir::sketches::SketchCoordinateAxis;
 use cadmpeg_ir::sketches::SketchEntity;
