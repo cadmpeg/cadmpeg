@@ -303,7 +303,7 @@ fn component_document(
             placement: None,
             component: Some(owner.clone()),
             driven_by: None,
-            native_ref: None,
+            native_ref: Some(format!("{STREAM}:design-parameter-scope#{key}")),
         });
         ids.insert(id.clone());
         owners.insert(id, owner);
@@ -334,6 +334,61 @@ fn file_definition(id: &str) -> ProductDefinition {
             )),
         },
     )
+}
+
+#[test]
+fn member_stream_owners_are_withheld_and_root_stream_owners_are_retained() {
+    let scope = "f3d:archive:product-definition#0";
+    let owner = "f3d:member.f3d@model:component#child";
+    let member_stream = "f3d:member.f3d@FusionAssetName[Active]/Design1/BulkStream.dat";
+    for (stream, owned) in [(member_stream, false), (STREAM, true)] {
+        let occurrence = cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#child").unwrap();
+        let mut root = file_definition(scope);
+        root.occurrences.push(occurrence.clone());
+        let (mut ir, ids, owners) = component_document(
+            scope,
+            vec![root, definition(owner, Storage::Embedded, &[])],
+            &[("own", scope), ("child", owner)],
+        );
+        ir.model
+            .occurrences
+            .push(cadmpeg_ir::products::Occurrence::new(
+                occurrence,
+                ProductDefinitionId::mint(owner).unwrap(),
+                None,
+            ));
+        for (index, feature) in ir.design.features.iter_mut().enumerate() {
+            feature.native_ref = Some(format!("{stream}:design-parameter-scope#{index}"));
+            if owned {
+                feature.component = None;
+            }
+        }
+        let mut losses = Vec::new();
+        super::settle_components(
+            &mut ir,
+            &[(ProductDefinitionId::mint(scope).unwrap(), ids)],
+            &owners,
+            &BTreeSet::new(),
+            &mut losses,
+        );
+        for (feature, expected) in ir.design.features.iter().zip([scope, owner]) {
+            assert_eq!(
+                feature.component.as_ref().map(ProductDefinitionId::as_str),
+                owned.then_some(expected),
+                "{stream}"
+            );
+        }
+        if owned {
+            assert!(losses.is_empty());
+        } else {
+            assert_eq!(losses.len(), 1);
+            assert_eq!(
+                losses[0].code,
+                crate::loss::F3dLossCode::HistoryMemberComponentUnstated.kind()
+            );
+            assert!(losses[0].message.contains(owner));
+        }
+    }
 }
 
 #[test]

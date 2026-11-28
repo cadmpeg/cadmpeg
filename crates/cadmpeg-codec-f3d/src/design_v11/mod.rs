@@ -632,7 +632,6 @@ impl JointRecords {
 /// it spans.
 const SETTLE_ROUNDS: usize = 4;
 
-#[cfg(test)]
 fn member_component(
     feature: &cadmpeg_ir::design::feature::Feature,
     owner: &ProductDefinitionId,
@@ -714,6 +713,17 @@ fn settle_components(
     unstated: &BTreeSet<&str>,
     losses: &mut Vec<LossNote>,
 ) {
+    for feature in &mut ir.design.features {
+        if scoped
+            .iter()
+            .any(|(_, members)| members.contains(&feature.id))
+        {
+            feature.component = feature
+                .component
+                .as_ref()
+                .and_then(|owner| member_component(feature, owner));
+        }
+    }
     let mut spans = vec![BTreeSet::<String>::new(); scoped.len()];
     let mut unsettled = Vec::new();
     for _ in 0..SETTLE_ROUNDS {
@@ -742,7 +752,7 @@ fn settle_components(
                             && spans[index].len() > 1
                             && spans[index].contains(owner.as_str())
                     })
-                    .cloned();
+                    .and_then(|owner| member_component(feature, owner));
             }
         }
         if unsettled.is_empty() {
