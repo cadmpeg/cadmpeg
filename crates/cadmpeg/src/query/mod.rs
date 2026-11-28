@@ -658,7 +658,7 @@ enum ArtifactKind {
     Sidecar,
 }
 
-/// Decides the artifact kind from top-level keys and gates every artifact
+/// Decides the artifact kind from top-level keys and gates CADIR and sidecars
 /// on this build's `IR_VERSION`.
 ///
 /// The sniff skips every value it does not name, so a view that goes on to
@@ -690,6 +690,9 @@ fn classify_kind(sniff: &KindProbe, path: &Path) -> Result<ArtifactKind> {
         )
     };
     let found = sniff.ir_version.as_ref().and_then(Value::as_str);
+    if kind == ArtifactKind::Report && found.is_some() {
+        return Ok(kind);
+    }
     if found != Some(cadmpeg_ir::IR_VERSION) {
         bail!(
             "{} has ir_version {}; this build reads ir_version {}",

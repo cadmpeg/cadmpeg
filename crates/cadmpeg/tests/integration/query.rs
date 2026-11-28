@@ -93,9 +93,9 @@ fn summary_detects_all_three_artifact_kinds() {
 }
 
 #[test]
-fn query_requires_the_current_version_for_every_artifact_and_writes_it() {
+fn query_requires_the_current_version_for_cadir_and_sidecars_and_writes_it() {
     let dir = tempdir().unwrap();
-    for content in [CHECK_REPORT, CADIR_DOC, SIDECAR] {
+    for content in [CADIR_DOC, SIDECAR] {
         let mut valid: serde_json::Value = serde_json::from_str(content).unwrap();
         valid["ir_version"] = cadmpeg_core::json!(cadmpeg_ir::IR_VERSION);
         let path = write(dir.path(), "artifact.json", &valid.to_string());
@@ -152,6 +152,40 @@ fn query_requires_the_current_version_for_every_artifact_and_writes_it() {
                 .code(2)
                 .stderr(predicate::str::contains("ir_version"));
         }
+    }
+}
+
+#[test]
+fn query_reads_command_reports_from_other_cadir_versions() {
+    let dir = tempdir().unwrap();
+    for version in ["10", "12"] {
+        let mut report: serde_json::Value = serde_json::from_str(CHECK_REPORT).unwrap();
+        report["ir_version"] = cadmpeg_core::json!(version);
+        let path = write(dir.path(), "report.json", &report.to_string());
+        cadmpeg()
+            .args(["query", "summary", path.to_str().unwrap()])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("kind\tcommand report"));
+    }
+    for version in [
+        None,
+        Some(serde_json::Value::Null),
+        Some(cadmpeg_core::json!(0)),
+    ] {
+        let mut report: serde_json::Value = serde_json::from_str(CHECK_REPORT).unwrap();
+        match version {
+            Some(version) => report["ir_version"] = version,
+            None => {
+                report.as_object_mut().unwrap().remove("ir_version");
+            }
+        }
+        let path = write(dir.path(), "report.json", &report.to_string());
+        cadmpeg()
+            .args(["query", "summary", path.to_str().unwrap()])
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains("ir_version"));
     }
 }
 

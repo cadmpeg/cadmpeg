@@ -389,6 +389,8 @@ A `Strictness { pinned: bool, floor: Option<Severity>, codes: BTreeSet<NonBlankS
 
 Readers accept exactly `ir_version: "11"`. Every earlier wire is refused with a message naming its difference from v11; all knowledge of earlier wires lives in `crates/cadmpeg-ir/src/document/legacy.rs`. There is no migration. Maintainers select the version for a release; after a release, any change to a product field's presence, name, type, units, parameterization, or invariant requires a new version. A reader ignores a member it does not know and reports it (§3.3, Reading CADIR).
 
+A command report's `ir_version` names the CADIR version of the writing build. `query` reads a report with any string value for that member; it does not use the value to select the report's shape.
+
 ## 4. Rule D: one fact, one place
 
 **Kinds of duplication.**
