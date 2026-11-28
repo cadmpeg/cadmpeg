@@ -167,16 +167,39 @@ pub(crate) fn decode_fillet_radius_groups(
             continue;
         }
         scope_groups.sort_by_key(|group| group.scope_reference_ordinal);
-        let named_owners = owners
+        let scope_owners = owners
             .iter()
             .filter(|owner| native_stream(owner.id()) == Some(stream) && scope.names_owner(owner))
+            .collect::<Vec<_>>();
+        let named_owners = scope_owners
+            .iter()
             .filter_map(|owner| {
                 Some((
-                    owner,
+                    *owner,
                     *parameter_index.get(&(stream, owner.parameter_record_index()))?,
                 ))
             })
             .collect::<Vec<_>>();
+        if named_owners.len() == scope_owners.len() {
+            if let Some(sets) = reference_order_sets(scope, &scope_groups, &named_owners) {
+                for (ordinal, (group, radius, weight)) in sets.into_iter().enumerate() {
+                    let Ok(group_ordinal) = u32::try_from(ordinal) else {
+                        continue;
+                    };
+                    push_fillet_radius_group(
+                        &mut out,
+                        stream,
+                        group_ordinal,
+                        group,
+                        DesignFilletRadiusLaw::Constant {
+                            radius_parameter_record_index: radius.record_index,
+                        },
+                        weight.map(|parameter| parameter.record_index),
+                    );
+                }
+                continue;
+            }
+        }
         let mut owned_parameters = named_owners
             .iter()
             .map(|(owner, parameter)| (owner.local_ordinal(), *parameter))
@@ -209,24 +232,6 @@ pub(crate) fn decode_fillet_radius_groups(
                         radius_parameter_record_index: radius.record_index,
                     },
                     weights.get(ordinal).map(|parameter| parameter.record_index),
-                );
-            }
-            continue;
-        }
-        if let Some(sets) = reference_order_sets(scope, &scope_groups, &named_owners) {
-            for (ordinal, (group, radius, weight)) in sets.into_iter().enumerate() {
-                let Ok(group_ordinal) = u32::try_from(ordinal) else {
-                    continue;
-                };
-                push_fillet_radius_group(
-                    &mut out,
-                    stream,
-                    group_ordinal,
-                    group,
-                    DesignFilletRadiusLaw::Constant {
-                        radius_parameter_record_index: radius.record_index,
-                    },
-                    weight.map(|parameter| parameter.record_index),
                 );
             }
             continue;

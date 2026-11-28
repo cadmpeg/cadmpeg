@@ -246,3 +246,38 @@ fn a_group_after_the_last_radius_keeps_the_edge_group_pairing() {
         [(0, 100, 21, Some(11)), (1, 102, 41, Some(31))]
     );
 }
+
+#[test]
+fn the_reference_order_of_the_sets_decides_over_the_owner_local_order() {
+    // Owner-local order lists the second set first.
+    let references = [100, 200, 30, 40, 101, 201, 10, 20];
+    let scope = scope_with_references(&references);
+    let groups = [
+        group_at(&references, 100, vec![200], DesignOperandRole::BODIES_B),
+        group_at(&references, 101, vec![201], DesignOperandRole::BODIES_B),
+    ];
+    let (parameters, owners) = set_parameters(&[(10, 0.1), (30, 0.3)]);
+    assert_eq!(
+        assignments_of(&scope, &groups, &owners, &parameters),
+        [(0, 100, 41, Some(31)), (1, 101, 21, Some(11))]
+    );
+}
+
+#[test]
+fn an_owner_without_its_parameter_record_assigns_no_set() {
+    let references = [100, 200, 101, 201, 202, 10, 20, 102, 203, 30, 40];
+    let scope = scope_with_references(&references);
+    let groups = [
+        group_at(&references, 100, vec![200], DesignOperandRole::BODIES_B),
+        group_at(
+            &references,
+            101,
+            vec![201, 202],
+            DesignOperandRole::ROLE_0X10,
+        ),
+        group_at(&references, 102, vec![203], DesignOperandRole::BODIES_B),
+    ];
+    let (mut parameters, owners) = set_parameters(&[(10, 0.1), (30, 0.3)]);
+    parameters.retain(|parameter| parameter.record_index != 11);
+    assert!(assignments_of(&scope, &groups, &owners, &parameters).is_empty());
+}
