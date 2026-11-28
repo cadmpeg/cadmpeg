@@ -393,24 +393,23 @@ impl CadIr {
         {
             return Ok(false);
         }
-        let on_path: Vec<OccurrenceId> = target
-            .path
-            .as_ref()
-            .and_then(occurrence_ids)
-            .unwrap_or_default()
-            .into_iter()
-            .cloned()
-            .collect();
-        let listed = |item: &InstanceTarget<PresentationItem>| match &item.entity {
-            PresentationItem::Occurrence { occurrence } => {
-                item.state.is_none() && on_path.contains(occurrence)
-            }
-            entity => {
-                entities.iter().any(|named| same_record(entity, named))
-                    && item.state == target.state
-                    && (item.path.is_none() || item.path == target.path)
-            }
-        };
+        let listed =
+            |item: &InstanceTarget<PresentationItem>| match &item.entity {
+                PresentationItem::Occurrence { occurrence } => {
+                    item.state.is_none()
+                        && target.path.as_ref().is_some_and(|path| {
+                            path.0.iter().enumerate().any(|(at, step)| {
+                        matches!(&step.occurrence, StepRef::Occurrence(id) if id == occurrence)
+                            && item.path.as_ref().is_none_or(|parent| parent.0 == path.0[..at])
+                    })
+                        })
+                }
+                entity => {
+                    entities.iter().any(|named| same_record(entity, named))
+                        && item.state == target.state
+                        && (item.path.is_none() || item.path == target.path)
+                }
+            };
         let hidden = hidden_layers(&self.model.presentation_layers);
         Ok(!self
             .model

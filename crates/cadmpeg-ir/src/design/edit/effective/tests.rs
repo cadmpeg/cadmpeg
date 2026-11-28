@@ -932,6 +932,41 @@ fn a_hidden_parent_layer_hides_its_sublayers_items() {
 }
 
 #[test]
+fn a_layer_occurrence_gate_respects_the_parent_instance_path() {
+    let mut document = cube();
+    let (owner, record) = placement(1, 4, 2, shift(0.0, 0.0, 0.0));
+    document.model.product_definitions[owner - 1]
+        .occurrences
+        .push(record.id.clone());
+    document.model.occurrences.push(record);
+    let target = InstanceTarget {
+        entity: AppearanceTarget::Body(document.geometry.bodies[0].id.clone()),
+        path: Some(path(&[1, 2])),
+        state: None,
+    };
+    document.model.presentation_layers.push(PresentationLayer {
+        id: id("layer", 1),
+        name: "l".into(),
+        parent: None,
+        description: None,
+        visible: Some(false),
+        items: vec![InstanceTarget {
+            entity: PresentationItem::Occurrence {
+                occurrence: occurrence(2),
+            },
+            path: Some(path(&[4])),
+            state: None,
+        }],
+        native_ref: None,
+    });
+    assert!(document.effective_visibility(&target).unwrap());
+    document.model.presentation_layers[0].items[0].path = Some(path(&[1]));
+    assert!(!document.effective_visibility(&target).unwrap());
+    document.model.presentation_layers[0].items[0].path = None;
+    assert!(!document.effective_visibility(&target).unwrap());
+}
+
+#[test]
 fn a_definition_mesh_visibility_is_a_display_gate() {
     use crate::tessellation::{Meshed, Tessellation, TessellationMesh};
 
