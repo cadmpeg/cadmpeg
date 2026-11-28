@@ -16,7 +16,7 @@ fn bodies(bytes: &[u8]) -> (usize, Vec<bool>) {
     let validation =
         cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
-    let native = crate::test_support::native_test::f3d_native(result.ir());
+    let native = crate::test_support::native_fixture::f3d_native(result.ir());
     let mut history_only = native
         .design_body_bindings
         .iter()
