@@ -6036,6 +6036,13 @@ The named schema prototype is one entry in the first bucket. A bucket is
 complete only when its decoded prototype and positional entry bodies equal its
 declared entry count exactly; missing and extra bodies both make it incomplete.
 
+The `f2 f7 <class>` close of the named entity-entry schema precedes the
+positional bodies in the first bucket. The `f4 04 f7 <table_class> e2` close
+ends that bucket. Bodies between these closes are entries of the first bucket.
+The named vertex entry stores its incident entity identifiers in `ent_ids` and
+its vertex identifier in `vertex_id`. Vertex identifier zero is an incidence
+identity.
+
 `vert_tab` chains bind a solved trim-vertex identifier to its incident `segtab` external identifiers. This vertex namespace is the namespace used by `ent_tab.start_vtx` and `ent_tab.end_vtx`. A trim vertex with exactly two incident carriers can be solved as their intersection evaluated from `var_arr` or the joined saved-section geometry; its identifier differs from a `segtab` point identifier. A neutral sketch line uses its `ent_tab` start and end intersections, not the untrimmed carrier endpoints.
 Both intersections must lie on an independently solved line carrier. A neutral
 sketch arc likewise uses its `ent_tab` intersections as endpoints; both must
