@@ -715,6 +715,34 @@ fn a_failure_of_the_design_module_drops_the_design_not_the_body() {
 }
 
 #[test]
+fn sidecarless_parameter_edit_wins_without_a_timeline() {
+    let (_, mut ir) = write(&scoped_cube());
+    for scope in &mut ir.design.scopes {
+        scope.roots.clear();
+        scope.current.clear();
+    }
+    ir.design.containers.clear();
+    let wire = serde_json::to_vec(&ir).expect("CADIR serializes");
+    let mut ir: CadIr = serde_json::from_slice(&wire).expect("CADIR deserializes");
+    assert!(!ir.model.omitted_arenas_held());
+    let width = ir
+        .design
+        .parameters
+        .iter_mut()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "Width")
+        })
+        .expect("decoded width");
+    width.definition = neutral(number(70.0, Some(UnitSymbol::Mm)));
+    width.value = Some(ParameterValue::Number(crate::test_support::real(70.0)));
+    let (_, decoded_ir) = write(&ir);
+    assert_length(&decoded_ir, "Width", "70 mm", 70.0);
+}
+
+#[test]
 fn edited_design_parameters_replace_the_native_records() {
     let mut ir = scoped_cube();
     ir.design.parameters.retain(|parameter| {
