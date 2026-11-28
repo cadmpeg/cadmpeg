@@ -34,7 +34,6 @@ use crate::geometry::{
 use crate::hash::finite_json::CanonicalJsonError;
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use crate::native::Native;
-use crate::presentation::{PresentationDocument, ViewPresentation};
 use crate::products::{AssemblyJoint, Occurrence, ProductDefinition};
 use crate::semantic_annotations::SemanticAnnotation;
 use crate::sketches::{
@@ -154,8 +153,6 @@ macro_rules! classified_arena_registry {
             assembly_joints: AssemblyJoint, model, model, "Assembly joint arena.", [serde(skip)];
             drawings: Drawing, model, model, "Drawing page, resource, view, and annotation arena.", [];
             semantic_annotations: SemanticAnnotation, model, model, "Semantic dimension, note, symbol, and callout arena.", [];
-            presentation_documents: PresentationDocument, model, model, "Document presentation arena.", [];
-            view_presentations: ViewPresentation, model, model, "View-provider presentation arena.", [];
             tessellations: Tessellation, model, model, "Tessellation arena.", [];
             appearances: Appearance, model, model, "Appearance arena.", [];
             appearance_bindings: AppearanceBinding, model, model, "Appearance binding arena.", [];

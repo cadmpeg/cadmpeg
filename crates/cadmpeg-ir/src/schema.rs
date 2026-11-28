@@ -77,10 +77,6 @@ pub enum EntityKind {
     Drawing,
     /// Semantic annotation.
     SemanticAnnotation,
-    /// Presentation document.
-    PresentationDocument,
-    /// View presentation.
-    ViewPresentation,
     /// Tessellation.
     Tessellation,
     /// Appearance asset.
@@ -208,57 +204,55 @@ impl EntityKind {
             Self::AssemblyJoint => 30,
             Self::Drawing => 31,
             Self::SemanticAnnotation => 32,
-            Self::PresentationDocument => 33,
-            Self::ViewPresentation => 34,
-            Self::Tessellation => 35,
-            Self::Appearance => 36,
-            Self::AppearanceBinding => 37,
-            Self::SourceAttribute => 38,
-            Self::PmiAnnotation => 39,
-            Self::PresentationLayer => 40,
-            Self::PhysicalMaterial => 41,
-            Self::MassProperties => 42,
-            Self::RigidBody => 43,
-            Self::Collider => 44,
-            Self::Articulation => 45,
-            Self::PhysicsScene => 46,
-            Self::SolverSettings => 47,
-            Self::DeclaredMeasure => 48,
-            Self::PointCloud => 49,
-            Self::HistoryBody => 50,
-            Self::DesignScope => 51,
-            Self::DesignContainer => 52,
-            Self::DesignFeature => 53,
-            Self::DesignSketch => 54,
-            Self::DesignSketchEntity => 55,
-            Self::DesignSketchConstraint => 56,
-            Self::DesignSpatialSketch => 57,
-            Self::DesignSpatialSketchEntity => 58,
-            Self::DesignSpatialSketchConstraint => 59,
-            Self::DesignParameter => 60,
-            Self::DesignSpreadsheet => 61,
-            Self::DesignSheetMetalRule => 62,
-            Self::DesignProgram => 63,
-            Self::DesignConfiguration => 64,
-            Self::DesignArrangement => 65,
-            Self::DesignPublication => 66,
-            Self::DesignEvaluation => 67,
-            Self::ProcessSetup => 68,
-            Self::ProcessOperation => 69,
-            Self::ProcessFeature => 70,
-            Self::ProcessGroup => 71,
-            Self::ProcessTool => 72,
-            Self::ProcessPreset => 73,
-            Self::ProcessMachine => 74,
-            Self::ProcessProgram => 75,
-            Self::ProcessParameter => 76,
-            Self::ProcessToolpath => 77,
-            Self::ProcessState => 78,
+            Self::Tessellation => 33,
+            Self::Appearance => 34,
+            Self::AppearanceBinding => 35,
+            Self::SourceAttribute => 36,
+            Self::PmiAnnotation => 37,
+            Self::PresentationLayer => 38,
+            Self::PhysicalMaterial => 39,
+            Self::MassProperties => 40,
+            Self::RigidBody => 41,
+            Self::Collider => 42,
+            Self::Articulation => 43,
+            Self::PhysicsScene => 44,
+            Self::SolverSettings => 45,
+            Self::DeclaredMeasure => 46,
+            Self::PointCloud => 47,
+            Self::HistoryBody => 48,
+            Self::DesignScope => 49,
+            Self::DesignContainer => 50,
+            Self::DesignFeature => 51,
+            Self::DesignSketch => 52,
+            Self::DesignSketchEntity => 53,
+            Self::DesignSketchConstraint => 54,
+            Self::DesignSpatialSketch => 55,
+            Self::DesignSpatialSketchEntity => 56,
+            Self::DesignSpatialSketchConstraint => 57,
+            Self::DesignParameter => 58,
+            Self::DesignSpreadsheet => 59,
+            Self::DesignSheetMetalRule => 60,
+            Self::DesignProgram => 61,
+            Self::DesignConfiguration => 62,
+            Self::DesignArrangement => 63,
+            Self::DesignPublication => 64,
+            Self::DesignEvaluation => 65,
+            Self::ProcessSetup => 66,
+            Self::ProcessOperation => 67,
+            Self::ProcessFeature => 68,
+            Self::ProcessGroup => 69,
+            Self::ProcessTool => 70,
+            Self::ProcessPreset => 71,
+            Self::ProcessMachine => 72,
+            Self::ProcessProgram => 73,
+            Self::ProcessParameter => 74,
+            Self::ProcessToolpath => 75,
+            Self::ProcessState => 76,
         }
     }
 
     /// Every registered entity kind in canonical arena order.
-    pub const ALL: [Self; 79] = [
+    pub const ALL: [Self; 77] = [
         Self::Body,
         Self::Region,
         Self::Shell,
@@ -292,8 +286,6 @@ impl EntityKind {
         Self::AssemblyJoint,
         Self::Drawing,
         Self::SemanticAnnotation,
-        Self::PresentationDocument,
-        Self::ViewPresentation,
         Self::Tessellation,
         Self::Appearance,
         Self::AppearanceBinding,
@@ -595,20 +587,6 @@ impl_entity_schema!(
     id, object, kind, runtime_type, order, text, references, value, format, number_format, position,
     reference_anchors, text_style, dimension_kind, text_override, upper_tolerance, lower_tolerance,
     measured_on, basic, reflex, negated, line_directions, parameters, assets, native_ref
-);
-impl EntitySchema for crate::presentation::PresentationDocument {
-    const KIND: EntityKind = EntityKind::PresentationDocument;
-
-    fn identity(&self) -> &str {
-        self.id.as_str()
-    }
-}
-impl_entity_schema!(
-    crate::presentation::ViewPresentation,
-    ViewPresentation,
-    id;
-    id, object, order, expanded, visible, display_mode, selection_style, line_width,
-    point_size, properties, native_ref
 );
 impl EntitySchema for crate::tessellation::Tessellation {
     const KIND: EntityKind = EntityKind::Tessellation;

@@ -13,7 +13,6 @@ use crate::ids::{
     AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, OccurrenceId, PmiId, PointId,
     ProductDefinitionId, RegionId, ShellId, SurfaceId, VertexId,
 };
-use crate::presentation::PresentationId;
 use crate::references::InstanceTarget;
 use crate::scalar::FiniteReal;
 use crate::semantic_annotations::SemanticAnnotationId;
@@ -71,8 +70,6 @@ pub enum AttributeTarget {
     SemanticAnnotation(SemanticAnnotationId),
     /// Attribute is owned by a drawing record.
     Drawing(DrawingId),
-    /// Attribute is owned by a view presentation.
-    ViewPresentation(PresentationId),
     /// A configuration's own value of the like-named attribute of its
     /// scope's definition.
     Configuration(ConfigurationId),

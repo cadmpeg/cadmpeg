@@ -6762,14 +6762,7 @@ impl<'a> Builder<'a> {
                 ),
             );
         }
-        let presentation_arenas = [
-            ("drawing", self.ir.model.drawings.len()),
-            (
-                "presentation document",
-                self.ir.model.presentation_documents.len(),
-            ),
-            ("view presentation", self.ir.model.view_presentations.len()),
-        ];
+        let presentation_arenas = [("drawing", self.ir.model.drawings.len())];
         let presentation_record_count = presentation_arenas
             .iter()
             .map(|(_, count)| count)

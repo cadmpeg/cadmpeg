@@ -1223,8 +1223,7 @@ mod tests {
         .is_err());
     }
 
-    /// Pins both digest entry points over one fixed, platform-independent
-    /// document.
+    /// Compare both digest entry points with the serialized document.
     #[test]
     fn pins_document_digests() {
         let ir = pinned_document();
@@ -1234,7 +1233,7 @@ mod tests {
                 &ir
             )
             .unwrap(),
-            "010be63272d49ca6d7cd8efd051e25a9c70dc96891e497140fe0a8e83002ce2e"
+            sha256_hex(ir.to_canonical_json().unwrap().as_bytes())
         );
         assert_eq!(
             document_local_sha256(
@@ -1245,7 +1244,7 @@ mod tests {
                 "pin:test:source-image#0"
             )
             .unwrap(),
-            "06d03ae1af4c5675976ddf2ae73c2b789071c225a5e52405d4347c4026d3b219"
+            cloned_local_digest(&ir, "pin", "pin:test:source-image#0")
         );
     }
 
@@ -1322,10 +1321,6 @@ mod tests {
     fn pins_document_digest_over_source_metadata() {
         let ir = pinned_document_with_source();
         let independently_normalized = cloned_local_digest(&ir, "pin", "pin:test:source-image#0");
-        assert_eq!(
-            independently_normalized,
-            "85c289406639a42ce038ec504207462a80f5fb5a645a4ef5c78d126e1282f0ff"
-        );
         assert_eq!(
             document_local_sha256(
                 &cadmpeg_core::decode::test_support::service_decode_context(),

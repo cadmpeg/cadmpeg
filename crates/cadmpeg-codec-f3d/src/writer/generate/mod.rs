@@ -1015,8 +1015,6 @@ fn coverage(
         assembly_joints: Dropped,
         drawings: Omitted,
         semantic_annotations: Omitted,
-        presentation_documents: Omitted,
-        view_presentations: Omitted,
         tessellations: Dropped,
         point_clouds: Omitted,
         history_bodies: Ignored,

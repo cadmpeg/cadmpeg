@@ -117,10 +117,6 @@ pub use pmi::{
     GeometricToleranceKind, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension,
     PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
 };
-pub use presentation::{
-    CameraState, PresentationDocument, PresentationId, PresentationState, PresentationStateKind,
-    ViewPresentation,
-};
 pub use presentation::{PresentationItem, PresentationLayer};
 pub use products::{
     AssemblyJoint, ExternalDocument, InstanceBodies, JointConnector, JointId, JointLimits,
