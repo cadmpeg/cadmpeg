@@ -43,6 +43,7 @@ mod parameters;
 mod results;
 mod sketches;
 pub(super) mod states;
+mod swept;
 
 /// The root definition of an NX part that states no assembly root.
 pub(super) const PART_ROOT: &str = "nx:document:product-definition#root";
@@ -339,10 +340,6 @@ fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
     })
 }
 
-/// The v11 operation of a decoded feature. The decoder resolves no operand
-/// of an NX feature into a neutral selection yet, so a feature of a known
-/// family is `Unresolved`; a feature whose family is not established keeps
-/// its NX kind.
 fn operation(feature: &LegacyFeature) -> Result<FeatureOperation, CodecError> {
     let kind = feature.source_tag.as_deref();
     let family = match feature.evaluation.definition().operation() {
@@ -369,7 +366,12 @@ fn operation(feature: &LegacyFeature) -> Result<FeatureOperation, CodecError> {
         LegacyOperation::Block { .. } | LegacyOperation::Sphere { .. } => {
             OperationFamily::Primitive
         }
-        LegacyOperation::Extrude { .. } => OperationFamily::Extrude,
+        value @ LegacyOperation::Extrude { .. } => {
+            if let Some(operation) = swept::extrude(value) {
+                return Ok(operation);
+            }
+            OperationFamily::Extrude
+        }
         LegacyOperation::Revolve { .. } => OperationFamily::Revolve,
         LegacyOperation::Sweep { .. } => OperationFamily::Sweep,
         LegacyOperation::Loft { .. } => OperationFamily::Loft,

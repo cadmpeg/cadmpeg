@@ -38,6 +38,51 @@ fn sketch() -> LegacyOperation {
     }
 }
 
+#[test]
+fn extrude_preserves_native_profile_and_output() {
+    use cadmpeg_ir::design::options::{BodyForm, Boolean};
+    use cadmpeg_ir::design::selection::Picks;
+    use cadmpeg_ir::features::extents::{
+        ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
+    };
+    use cadmpeg_ir::features::operation_settings::BooleanOp;
+    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
+
+    let source = feature(
+        "extrude",
+        1,
+        LegacyOperation::Extrude {
+            profile: ProfileRef::Planar(PlanarProfileRef::Native("nx:profile#1".to_owned())),
+            direction: ExtrudeDirection::Unresolved {},
+            start: ExtrudeStart::Unresolved {},
+            extent: ExtrudeExtent::OneSided {
+                side: ExtrudeSide {
+                    termination: LinearTermination::Unresolved {},
+                    draft: None,
+                },
+            },
+            op: BooleanOp::NewBody,
+            solid: Some(true),
+            face_maker: None,
+            inner_wire_taper: None,
+            length_along_profile_normal: None,
+            allow_multi_profile_faces: None,
+        },
+    );
+    let FeatureOperation::Extrude(projected) = operation(&source).unwrap() else {
+        panic!("extrude")
+    };
+    assert!(matches!(projected.profile.picks, Picks::Unread));
+    assert_eq!(
+        projected.profile.native.unwrap().as_slice()[0].as_str(),
+        "nx:profile#1"
+    );
+    assert_eq!(projected.output.body, Some(BodyForm::Solid));
+    assert_eq!(projected.output.boolean, Some(Boolean::NewBody));
+    assert!(projected.direction.is_none());
+    assert!(projected.span.is_none());
+}
+
 fn equations() -> LegacyOperation {
     LegacyOperation::TreeNode {
         role: FeatureTreeNodeRole::Equations,
