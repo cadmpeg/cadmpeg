@@ -779,6 +779,34 @@ fn studio_in(
                 }
             },
             Err(reason) => {
+                if feature.get("featureType").and_then(Value::as_str) == Some("assignVariable")
+                    && suppression(feature) == Ok(false)
+                {
+                    if let Some(name) =
+                        features::value(feature, "name").filter(|name| !name.trim().is_empty())
+                    {
+                        unresolved_variables.insert(name.to_owned());
+                    } else {
+                        unresolved_variables.extend(
+                            model
+                                .ir
+                                .model
+                                .parameters
+                                .iter()
+                                .filter(|p| p.owner.is_none())
+                                .map(|p| p.name.clone()),
+                        );
+                    }
+                    let source = design::Source::read(
+                        feature,
+                        ordinal,
+                        None,
+                        parameter_usage::ParameterUsage::new(feature),
+                        &model.ir.model,
+                        &unresolved_variables,
+                    );
+                    sources.insert(format!("\0{ordinal}"), source);
+                }
                 report.give_up_as(
                     &format!("{history_path}#/features/{ordinal}"),
                     &format!("feature #{ordinal}"),
