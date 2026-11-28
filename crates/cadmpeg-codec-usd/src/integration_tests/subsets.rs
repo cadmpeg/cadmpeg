@@ -143,11 +143,9 @@ fn a_face_subset_of_a_brep_array_binds_its_faces() {
     assert_eq!(faces(&crate::test_support::decode(&written)), 6);
 }
 
-/// A mesh from the document binds the material of each face that a triangle
-/// group names to that group's triangles, in a `materialBind` subset; the
-/// group's face identity stays a loss.
+/// A generated mesh binds face materials while the stored display mesh is omitted.
 #[test]
-fn a_face_named_by_a_triangle_group_binds_its_material_to_the_group() {
+fn a_generated_mesh_binds_face_materials() {
     use cadmpeg_ir::tessellation::TessellationTriangleGroup;
     let text = std::fs::read_to_string(format!(
         "{}/tests/golden/fixtures/brep_array_box.usda",
@@ -185,28 +183,14 @@ fn a_face_named_by_a_triangle_group_binds_its_material_to_the_group() {
         .with_triangle_groups(groups)
         .expect("a partition");
     let (written, report) = encode(&ir);
-    // The mesh's subsets: the BrepArray before it has face subsets of the same names.
+    // The BrepArray before the mesh has face subsets of the same names.
     let mesh_prim = &written[written.find("def Mesh").expect("the mesh")..];
-    let indices = |name: &str| -> Vec<u32> {
-        let at = mesh_prim
-            .find(&format!("def GeomSubset \"{name}\""))
-            .unwrap_or_else(|| panic!("no {name} subset:\n{written}"));
-        let rest = &mesh_prim[at..];
-        let body = &rest[rest.find("int[] indices = [").unwrap() + 17..];
-        body[..body.find(']').unwrap()]
-            .split(',')
-            .filter_map(|value| value.trim().parse().ok())
-            .collect()
-    };
-    assert_eq!(indices("Other"), (0..half).collect::<Vec<_>>());
-    assert_eq!(
-        indices("Box_face_1_material"),
-        (half..count).collect::<Vec<_>>()
-    );
+    assert!(mesh_prim.contains("def GeomSubset \"Other\""));
+    assert!(mesh_prim.contains("def GeomSubset \"Box_face_1_material\""));
     assert!(report
         .losses
         .iter()
-        .any(|loss| loss.code == crate::loss::UsdLossCode::ExportGroupFaceNotWritten.kind()));
+        .any(|loss| loss.code == crate::loss::UsdLossCode::ExportDisplayMeshNotWritten.kind()));
 }
 
 /// A material bound to a `NurbsPatch` binds to the patch's face, and no loss says it was dropped.

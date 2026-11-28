@@ -538,6 +538,7 @@ mod tests {
                 "mesh.normal-precision-reduced",
                 "writer.support-geometry-withheld",
                 "writer.body-mesh-withheld",
+                "writer.pmi-mesh-withheld",
                 "writer.source-association-omitted",
                 "writer.record-omitted",
                 "writer.mesh-data-omitted",

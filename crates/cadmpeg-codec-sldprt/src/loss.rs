@@ -1827,6 +1827,7 @@ mod tests {
                 "writer.unbound-appearances-omitted",
                 "writer.materials-omitted",
                 "writer.tessellation-metadata-omitted",
+                "writer.pmi-mesh-omitted",
                 "writer.native-envelope-auxiliary-omitted",
                 "writer.units-member-generated",
                 "writer.native-history-summary",

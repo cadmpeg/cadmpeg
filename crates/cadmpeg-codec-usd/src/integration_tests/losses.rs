@@ -381,7 +381,7 @@ fn export_losses_are_emitted() {
     let (_, report) = encode(&ir);
     assert!(emitted(
         &report.losses,
-        UsdLossCode::ExportTopologyTessellated
+        UsdLossCode::ExportDisplayMeshNotWritten
     ));
 
     let meshed = decode(&mesh(TRIANGLE));
@@ -400,11 +400,9 @@ fn export_losses_are_emitted() {
     ));
 }
 
-/// A body keeps its exact B-rep, and its tessellation has a triangle group
-/// that names a face of the body. No `GeomSubset` property states that
-/// face, so the export reports it.
+/// A stored body display mesh and its triangle groups are omitted.
 #[test]
-fn a_triangle_group_face_is_reported_as_not_written() {
+fn a_body_display_mesh_with_triangle_groups_is_omitted() {
     let meshed = decode(&mesh(TRIANGLE));
     let (mesh_ir, _, _) = meshed.into_parts();
     let patch = decode(&format!(
@@ -424,25 +422,11 @@ fn a_triangle_group_face_is_reported_as_not_written() {
         .unwrap();
     ir.model.tessellations.push(tessellation);
     let (text, report) = encode(&ir);
-    assert!(text.contains("def GeomSubset \"S\""), "{text}");
-    assert!(
-        !emitted(&report.losses, UsdLossCode::ExportTopologyTessellated),
-        "{:#?}",
-        report.losses
-    );
-    let notes: Vec<_> = report
-        .losses
-        .iter()
-        .filter(|loss| loss.code == UsdLossCode::ExportGroupFaceNotWritten.kind())
-        .collect();
-    assert_eq!(notes.len(), 1, "{:#?}", report.losses);
-    assert!(
-        notes[0]
-            .message
-            .contains("1 triangle group faces were not written"),
-        "{}",
-        notes[0].message
-    );
+    assert!(!text.contains("def GeomSubset \"S\""));
+    assert!(emitted(
+        &report.losses,
+        UsdLossCode::ExportDisplayMeshNotWritten
+    ));
 }
 
 #[test]
