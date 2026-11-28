@@ -1383,6 +1383,13 @@ impl<'a> CarrierResolver<'a> {
                     _ => Ok(None),
                 }
             }
+            (ConsolidatedFamily::B, 0x0f) => {
+                let Some(payload) = record.payload_bytes(self.data, self.sources) else {
+                    return Ok(None);
+                };
+                Ok(decode_b2_spatial_circle_arc(&payload, explicit_range)
+                    .map(|curve| (curve, None)))
+            }
             (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x16) => {
                 let curve = if let Some(cached) = self.b2_nurbs_curves.get(&record.byte_offset()) {
                     Some(cached.clone())
@@ -1632,6 +1639,95 @@ fn apply_explicit_range_to_3d_curve(
         DIRECTRIX_FIT_TOLERANCE_MM,
     )?;
     Some((trimmed, Some(DIRECTRIX_FIT_TOLERANCE_MM)))
+}
+
+/// Decode a 112-byte `(Family::B, 0x0f)` spatial circular arc carrier into an
+/// exact rational degree-2 `NurbsCurve` over its arc-length interval.
+fn decode_b2_spatial_circle_arc(
+    payload: &[u8],
+    explicit_range: Option<[f64; 2]>,
+) -> Option<NurbsCurve> {
+    if payload.len() != 14 * std::mem::size_of::<f64>() {
+        return None;
+    }
+    let values = crate::wire::bytes::read_f64_array::<14>(payload, 0)?;
+    let center = Point3::new(values[0].get(), values[1].get(), values[2].get());
+    let raw = values.map(cadmpeg_ir::scalar::FiniteReal::get);
+    if raw[12].to_bits() != 1.0_f64.to_bits() {
+        return None;
+    }
+    let dir_x = UnitVector3::from(ExactUnitVector3::new([raw[3], raw[4], raw[5]])?);
+    let dir_y = UnitVector3::from(ExactUnitVector3::new([raw[6], raw[7], raw[8]])?);
+    let frame = OrthonormalFrame3::completing(dir_x, dir_y)?;
+    let radius = cadmpeg_ir::scalar::PositiveLength::new(raw[9])?.get();
+    let stored_range = IncreasingParameterInterval::new([raw[10], raw[11]])?.endpoints();
+    let [t0, t1] = explicit_range.unwrap_or(stored_range);
+    let [t0, t1] = IncreasingParameterInterval::new([t0, t1])?.endpoints();
+    let theta0 = t0 / radius;
+    let theta1 = t1 / radius;
+    let span = theta1 - theta0;
+    if !theta0.is_finite()
+        || !theta1.is_finite()
+        || !span.is_finite()
+        || span <= MIN_REVOLUTION_SPAN_RAD
+        || span > std::f64::consts::TAU + REVOLUTION_FULL_TURN_TOLERANCE_RAD
+    {
+        return None;
+    }
+    let segments = if span <= std::f64::consts::FRAC_PI_2 {
+        1usize
+    } else if span <= std::f64::consts::PI {
+        2usize
+    } else if span <= 1.5 * std::f64::consts::PI {
+        3usize
+    } else {
+        4usize
+    };
+    let seg_count_f = match segments {
+        1 => 1.0,
+        2 => 2.0,
+        3 => 3.0,
+        _ => 4.0,
+    };
+    let seg_angle = span / seg_count_f;
+    let half = 0.5 * seg_angle;
+    let cos_half = half.cos();
+    if !cos_half.is_finite() || cos_half <= 0.1 {
+        return None;
+    }
+    let inv_cos = 1.0 / cos_half;
+
+    let seg_param = (t1 - t0) / seg_count_f;
+    let mut knots = Vec::with_capacity(2 * segments + 4);
+    knots.extend_from_slice(&[t0, t0, t0]);
+    for seg in 1..segments {
+        let seg_f = match seg {
+            1 => 1.0,
+            2 => 2.0,
+            _ => 3.0,
+        };
+        let knot = t0 + seg_f * seg_param;
+        knots.push(knot);
+        knots.push(knot);
+    }
+    knots.extend_from_slice(&[t1, t1, t1]);
+
+    let ux = *frame.reference().as_raw();
+    let uy = *frame.binormal().as_raw();
+    let count = 2 * segments + 1;
+    let mut control_points = Vec::with_capacity(count);
+    let mut weights = Vec::with_capacity(count);
+    for col in 0..count {
+        let half_steps = cadmpeg_core::convert::f64_from_index(col)?;
+        let theta = theta0 + half_steps * half;
+        let (s, c) = theta.sin_cos();
+        let radial = ux.scale(c) + uy.scale(s);
+        let is_mid = col % 2 == 1;
+        let scale = if is_mid { radius * inv_cos } else { radius };
+        control_points.push(center.translated(radial, scale));
+        weights.push(if is_mid { cos_half } else { 1.0 });
+    }
+    NurbsCurve::from_lanes(2, knots, control_points, Some(weights), false).ok()
 }
 
 /// Evaluate a 1D homogeneous B-spline curve at parameter `t` via de Boor's algorithm.
@@ -5206,5 +5302,65 @@ mod tests {
                 p_curve.distance(p_surf)
             );
         }
+    }
+
+    #[test]
+    fn decode_b2_spatial_circle_arc_and_revolve_into_hemisphere() {
+        use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
+        use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+
+        const TOL: f64 = 1.0e-11;
+        let radius = 6.0_f64;
+        let center = Point3::new(10.0, -4.0, 2.0);
+        // Semicircle in XZ plane from +Z through +X to -Z (arc-length [0, pi*R])
+        let mut payload = Vec::with_capacity(112);
+        for v in [
+            center.x,
+            center.y,
+            center.z,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            radius,
+            0.0,
+            std::f64::consts::PI * radius,
+            1.0,
+            -std::f64::consts::FRAC_PI_2 * radius,
+        ] {
+            payload.extend_from_slice(&v.to_le_bytes());
+        }
+        let arc = super::decode_b2_spatial_circle_arc(&payload, None).expect("decoded B_0f arc");
+        assert_eq!(arc.degree(), 2);
+        assert_eq!(arc.control_points().len(), 5);
+
+        let arc_geom = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(arc.clone()));
+        let mid_arc = eval::decode::curve_point(
+            EvaluationAdmission::Standard,
+            &arc_geom,
+            std::f64::consts::FRAC_PI_2 * radius,
+        )
+        .expect("arc midpoint")
+        .get();
+        assert!(mid_arc.distance(Point3::new(center.x + radius, center.y, center.z)) < TOL);
+
+        let hemi = super::revolve_nurbs_curve(
+            &arc,
+            center,
+            UnitVector3::Z_AXIS,
+            [std::f64::consts::PI, std::f64::consts::TAU],
+        )
+        .expect("revolved hemisphere");
+        let apex = eval::decode::nurbs_surface_point(
+            EvaluationAdmission::Standard,
+            &hemi,
+            std::f64::consts::FRAC_PI_2 * radius,
+            1.5 * std::f64::consts::PI,
+        )
+        .expect("hemisphere apex")
+        .get();
+        assert!(apex.distance(Point3::new(center.x, center.y - radius, center.z)) < TOL);
     }
 }
