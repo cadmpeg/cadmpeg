@@ -480,7 +480,14 @@ fn mesh_precision_is_target_specific_and_reported() {
         )
         .and_then(|plan| plan.write_to(&mut v5))
         .expect("required invariant");
-    assert_eq!(v5_report.losses.len(), 1);
+    assert!(v5_report
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::RhinoLossCode::MeshVertexPrecisionReduced.kind()));
+    assert!(v5_report
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::RhinoLossCode::WriterUnresolvedMesh.kind()));
     let decoded_v5 = RhinoCodec
         .decode(&mut Cursor::new(v5), &DecodeOptions::default())
         .expect("required invariant");
@@ -494,7 +501,14 @@ fn mesh_precision_is_target_specific_and_reported() {
         )
         .and_then(|plan| plan.write_to(&mut v8))
         .expect("required invariant");
-    assert!(v8_report.losses.is_empty());
+    assert!(v8_report
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::RhinoLossCode::WriterUnresolvedMesh.kind()));
+    assert!(!v8_report
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::RhinoLossCode::MeshVertexPrecisionReduced.kind()));
     let decoded = RhinoCodec
         .decode(&mut Cursor::new(v8), &DecodeOptions::default())
         .expect("required invariant");

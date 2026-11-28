@@ -128,12 +128,16 @@ pub(crate) enum UsdLossCode {
     PhysicsPropertyNotTransferred,
     /// The writer wrote coordinates as binary32 values.
     ExportVertexPrecision,
-    /// A face with no tessellation and no NURBS surface was not written.
+    /// A face with no writable NURBS surface did not mesh and was not written.
     ExportFaceNotWritten,
     /// A curve with no NURBS form was not written.
     ExportCurveNotWritten,
     /// Tessellation channels and texture assignments were not written.
     ExportChannelNotWritten,
+    /// A display mesh was omitted.
+    ExportDisplayMeshNotWritten,
+    /// A mesh of unresolved role was written.
+    ExportMeshRoleUnresolved,
     /// A material property with no `UsdPreviewSurface` input was not written.
     ExportAppearanceReduced,
     /// A texture image was written as a path that the output does not hold.
@@ -364,6 +368,16 @@ impl UsdLossCode {
                 "export.channel-not-written",
                 Info,
                 T::AttributesNotTransferred,
+            ),
+            Self::ExportDisplayMeshNotWritten => (
+                "export.display-mesh-not-written",
+                Warning,
+                T::TessellationOmitted,
+            ),
+            Self::ExportMeshRoleUnresolved => (
+                "export.mesh-role-unresolved",
+                Warning,
+                T::ReferenceGraphNotClosed,
             ),
             Self::ExportTextureExternal => {
                 ("export.texture-external", Info, T::ReferenceGraphNotClosed)
