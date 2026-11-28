@@ -235,8 +235,7 @@ impl Bound {
 /// arena, and the record's position in the arena as written.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Place {
-    /// `home.arena[index]`, `home` being `geometry`, `model`, `design` or
-    /// `process`.
+    /// `home.arena[index]`, `home` being `geometry`, `model` or `design`.
     Home {
         home: String,
         arena: String,
@@ -269,7 +268,7 @@ pub(crate) struct Measured {
     pub(crate) outside: BTreeMap<Outside, Bound>,
 }
 
-const HOMES: [&str; 4] = ["geometry", "model", "design", "process"];
+const HOMES: [&str; 3] = ["geometry", "model", "design"];
 
 /// One container of the first levels of a document, down to a record's
 /// arena: an object with the key of its member being written, or an array
