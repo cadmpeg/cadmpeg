@@ -205,6 +205,205 @@ fn semantic_writer_applies_line_sketch_edits() {
 }
 
 #[test]
+fn semantic_writer_writes_neutral_sketch_over_conflicting_native_lane() {
+    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_nested_sketch_profile(&triangle_body())),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut edited = EditableDecodeResult::from(decoded);
+    let point_ref = edited.ir().model.sketch_entities[0].endpoint_refs[0].clone();
+    for entity in &mut edited.ir_mut().model.sketch_entities {
+        edit::replace(&mut entity.geometry, |previous| {
+            let mut definition = previous.definition().to_raw();
+            let SketchGeometryDefinition::Line { start, end } = &mut definition else {
+                panic!("line sketch entity");
+            };
+            if entity.endpoint_refs[0] == point_ref {
+                start.u += 1.0;
+            }
+            if entity.endpoint_refs[1] == point_ref {
+                end.u += 1.0;
+            }
+            definition.try_into()
+        })
+        .unwrap();
+    }
+
+    let lane_id = set_native_sketch_point(&mut edited, 0.002);
+
+    let mut output = Vec::new();
+    let report = crate::test_support::plan_fixture_with_native_envelope(
+        EncodeInput::new(edited.ir(), Some(edited.source_fidelity())),
+        cadmpeg_ir::codec::write::target::TargetRequest::Unnamed,
+    )
+    .unwrap()
+    .write_to(&mut output)
+    .unwrap();
+    let written = SldprtCodec
+        .decode(&mut Cursor::new(output), &DecodeOptions::default())
+        .unwrap();
+    let positions = written
+        .ir()
+        .model
+        .sketch_entities
+        .iter()
+        .flat_map(|entity| match entity.geometry.definition() {
+            SketchGeometryDefinition::Line { start, end } => [start.u, end.u],
+            _ => panic!("line sketch entity"),
+        });
+    assert_eq!(
+        positions
+            .filter(|value| (*value - 1.0).abs() < 1.0e-12)
+            .count(),
+        2
+    );
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(&lane_id)
+        }),
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
+fn semantic_writer_writes_unchanged_neutral_sketch_over_native_lane_edit() {
+    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_nested_sketch_profile(&triangle_body())),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut edited = EditableDecodeResult::from(decoded);
+    let lane_id = set_native_sketch_point(&mut edited, 0.002);
+
+    let mut output = Vec::new();
+    let report = crate::test_support::plan_fixture_with_native_envelope(
+        EncodeInput::new(edited.ir(), Some(edited.source_fidelity())),
+        cadmpeg_ir::codec::write::target::TargetRequest::Unnamed,
+    )
+    .unwrap()
+    .write_to(&mut output)
+    .unwrap();
+    let written = SldprtCodec
+        .decode(&mut Cursor::new(output), &DecodeOptions::default())
+        .unwrap();
+    let positions = written
+        .ir()
+        .model
+        .sketch_entities
+        .iter()
+        .flat_map(|entity| match entity.geometry.definition() {
+            SketchGeometryDefinition::Line { start, end } => [start.u, end.u],
+            _ => panic!("line sketch entity"),
+        });
+    assert_eq!(positions.filter(|value| value.abs() < 1.0e-12).count(), 4);
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(&lane_id)
+        }),
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
+fn semantic_writer_keeps_matching_neutral_and_native_sketch_without_a_loss() {
+    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_nested_sketch_profile(&triangle_body())),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut edited = EditableDecodeResult::from(decoded);
+    let point_ref = edited.ir().model.sketch_entities[0].endpoint_refs[0].clone();
+    for entity in &mut edited.ir_mut().model.sketch_entities {
+        edit::replace(&mut entity.geometry, |previous| {
+            let mut definition = previous.definition().to_raw();
+            let SketchGeometryDefinition::Line { start, end } = &mut definition else {
+                panic!("line sketch entity");
+            };
+            if entity.endpoint_refs[0] == point_ref {
+                start.u += 1.0;
+            }
+            if entity.endpoint_refs[1] == point_ref {
+                end.u += 1.0;
+            }
+            definition.try_into()
+        })
+        .unwrap();
+    }
+    let lane_id = set_native_sketch_point(&mut edited, 0.001);
+    let mut output = Vec::new();
+    let report = crate::test_support::plan_fixture_with_native_envelope(
+        EncodeInput::new(edited.ir(), Some(edited.source_fidelity())),
+        cadmpeg_ir::codec::write::target::TargetRequest::Unnamed,
+    )
+    .unwrap()
+    .write_to(&mut output)
+    .unwrap();
+    let written = SldprtCodec
+        .decode(&mut Cursor::new(output), &DecodeOptions::default())
+        .unwrap();
+    let positions = written
+        .ir()
+        .model
+        .sketch_entities
+        .iter()
+        .flat_map(|entity| match entity.geometry.definition() {
+            SketchGeometryDefinition::Line { start, end } => [start.u, end.u],
+            _ => panic!("line sketch entity"),
+        });
+    assert_eq!(
+        positions
+            .filter(|value| (*value - 1.0).abs() < 1.0e-12)
+            .count(),
+        2
+    );
+    assert!(
+        !report.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(&lane_id)
+        }),
+        "{:#?}",
+        report.losses
+    );
+}
+
+fn set_native_sketch_point(edited: &mut EditableDecodeResult, x: f64) -> String {
+    let mut native_body = triangle_body();
+    crate::brep::topology::patch_points(&mut native_body, &[(60, [x, 0.0, 0.0])]).unwrap();
+    let mut alternate = sldprt_with_body(&triangle_body());
+    let mut payload = crate::test_support::history::resolved_features_payload(&[0, 1, 1, 1]);
+    payload.extend(crate::test_support::parasolid::parasolid_with_body(
+        "feature input sketch",
+        "SCH_SW_33103_11000",
+        &native_body,
+    ));
+    alternate.extend(make_block(
+        0x45,
+        "Contents/Config-0-ResolvedFeatures",
+        &payload,
+    ));
+    let alternate = SldprtCodec
+        .decode(&mut Cursor::new(alternate), &DecodeOptions::default())
+        .unwrap();
+    let lane = sldprt_native(alternate.ir()).feature_input_lanes[0].clone();
+    let id = lane.id.clone();
+    update_sldprt_native(&mut edited.ir_mut(), |native| {
+        native.feature_input_lanes[0] = lane;
+    });
+    id
+}
+
+#[test]
 fn semantic_writer_applies_compressed_line_sketch_edits() {
     use cadmpeg_ir::sketches::SketchGeometryDefinition;
 

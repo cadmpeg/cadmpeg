@@ -1,7 +1,7 @@
 //! Sketch write preparation and write-back validation.
 
 use super::bindings::bind_scalar_operands;
-use super::hashes::{constraint_hash, lane_hash, sketch_hash};
+use super::hashes::{constraint_hash, sketch_hash};
 use super::markers::{
     admit_sketch_input_entities, marker_spatial_coordinate_offset, reference_cells,
     relation_bindings, spatial_relation_marker_coordinates, spatial_sketches,
@@ -9,7 +9,9 @@ use super::markers::{
 };
 use super::names::{class_declarations, object_names};
 use super::scalars::{feature_object_name, named_scalars, FeatureObjectNames, FeatureObjectStarts};
-use super::sketch_write::{patch_line_profiles, same_sketch_point, sketch_brep};
+use super::sketch_write::{
+    line_points_differ, patch_line_profiles, same_sketch_point, sketch_brep,
+};
 use super::transforms::{locus_entity, sketch_entity_locus_points};
 use super::typed_relations::{sketch_entity_contains_point, symmetric_loci_match_axis};
 use super::write_generate::{
@@ -52,30 +54,32 @@ pub(crate) fn prepare_sketches_for_write(
     edits: &crate::history::write::edits::SourceEdits<'_>,
     cut: &mut Vec<String>,
     source: Option<&crate::container::ContainerScan<'_>>,
-) -> Result<(), cadmpeg_core::CodecError> {
+) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
     let hash_ctx = edits.ctx();
 
     let (baseline_neutral, baseline_native) = sketch_baselines(digests);
     let baseline_constraints =
         crate::codec_digests::baseline(digests, "sldprt_neutral_sketch_constraint_local_sha256");
     let current_neutral = sketch_hash(hash_ctx, ir)?;
-    let current_native = native
-        .as_ref()
-        .map(|native| lane_hash(hash_ctx, &native.feature_input_lanes))
-        .transpose()?;
     if baseline_neutral.is_none() && baseline_native.is_none() {
         if !holds_sketches(ir) {
-            return Ok(());
+            return Ok(Vec::new());
         }
         validate_source_less_constraints(ir)?;
         let native = native.get_or_insert_with(crate::native::SldprtNative::default);
         let generated = source_less_lanes(ir, native, cut, hash_ctx)?;
         native.feature_input_lanes.extend(generated);
-        return Ok(());
+        return Ok(Vec::new());
     }
     let neutral_changed = baseline_neutral.is_none_or(|hash| hash != current_neutral);
-    if !neutral_changed {
-        return Ok(());
+    if !neutral_changed
+        && !native
+            .as_ref()
+            .map(|native| line_points_differ(ir, native, hash_ctx))
+            .transpose()?
+            .unwrap_or(false)
+    {
+        return Ok(Vec::new());
     }
     let current_constraints = constraint_hash(hash_ctx, ir)?;
     if baseline_constraints.is_none_or(|hash| hash != current_constraints) {
@@ -83,24 +87,35 @@ pub(crate) fn prepare_sketches_for_write(
             "SLDPRT native sketch relation editing is not implemented".into(),
         ));
     }
-    let native_changed = !edits.native_unedited()
-        && match (&current_native, baseline_native) {
-            (Some(current), Some(baseline)) => current != baseline,
-            (Some(_), None) | (None, Some(_)) => true,
-            (None, None) => false,
-        };
-    if native_changed {
-        return Err(cadmpeg_core::CodecError::Malformed(
-            "conflicting neutral and native SLDPRT sketch edits".into(),
-        ));
-    }
     let retained = native.as_mut().ok_or_else(|| {
         cadmpeg_core::CodecError::NotImplemented(
             "SLDPRT sketch write-back requires retained feature-input lanes".into(),
         )
     })?;
+    let before = retained
+        .feature_input_lanes
+        .iter()
+        .map(|lane| (lane.id.clone(), lane.native_payload.clone()))
+        .collect::<HashMap<_, _>>();
     patch_spatial_sketches(ir, retained)?;
-    patch_line_profiles(ir, retained, hash_ctx, source)
+    patch_line_profiles(ir, retained, hash_ctx, source)?;
+    let overwritten = retained
+        .feature_input_lanes
+        .iter()
+        .filter(|lane| {
+            before
+                .get(&lane.id)
+                .is_some_and(|payload| payload != &lane.native_payload)
+        })
+        .map(|lane| lane.id.as_str());
+    Ok(cadmpeg_ir::codec::write::edit_dropped(
+        cadmpeg_ir::schema::EntityKind::Sketch,
+        "SLDPRT",
+        "writes these native sketch lanes from their neutral counterparts",
+        overwritten,
+    )
+    .into_iter()
+    .collect())
 }
 
 /// The source's neutral and native sketch digests, where the decoder recorded

@@ -2949,14 +2949,16 @@ fn prepare_history(
     let mut prepared =
         crate::history::write::prepare_features_for_write(ir, digests, native, edits)?;
     fit_feature_input_renames(&mut prepared.renames, cut);
-    crate::resolved_features::write_prepare::prepare_sketches_for_write(
-        ir,
-        digests,
-        native,
-        edits,
-        cut,
-        source_scan,
-    )?;
+    prepared.losses.extend(
+        crate::resolved_features::write_prepare::prepare_sketches_for_write(
+            ir,
+            digests,
+            native,
+            edits,
+            cut,
+            source_scan,
+        )?,
+    );
     crate::history::write::parameters::prepare_parameters_for_write(
         ir,
         digests,

@@ -644,6 +644,84 @@ pub(super) fn same_sketch_point(left: Point2, right: Point2) -> bool {
         && (left.v - right.v).abs() <= SKETCH_POINT_TOLERANCE
 }
 
+pub(super) fn line_points_differ(
+    ir: &cadmpeg_ir::CadIr,
+    native: &crate::native::SldprtNative,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<bool, cadmpeg_core::CodecError> {
+    use cadmpeg_core::decode::View;
+
+    for sketch in &ir.model.sketches {
+        let Some(lane_id) = sketch.native_ref.as_deref() else {
+            continue;
+        };
+        let Some(lane) = native
+            .feature_input_lanes
+            .iter()
+            .find(|lane| lane.id == lane_id)
+        else {
+            continue;
+        };
+        let Some((origin, normal, u_axis)) = sketch.resolved_placement() else {
+            continue;
+        };
+        let streams = crate::parasolid::extract_streams_with_offsets(&lane.native_payload, ctx)?;
+        let tables = streams
+            .streams
+            .iter()
+            .map(|stream| {
+                let body = stream
+                    .payload
+                    .get(stream.header.body_offset..)
+                    .unwrap_or_default();
+                (body, crate::brep::topology::scan(body))
+            })
+            .collect::<Vec<_>>();
+        let v_axis = normal.get().cross(u_axis.get());
+        for entity in ir
+            .model
+            .sketch_entities
+            .iter()
+            .filter(|entity| entity.sketch == sketch.id)
+        {
+            let points = match entity.geometry.definition() {
+                SketchGeometryDefinition::Point { position } => [Some(*position), None],
+                SketchGeometryDefinition::Line { start, end } => [Some(*start), Some(*end)],
+                _ => continue,
+            };
+            for (reference, point) in entity
+                .endpoint_refs
+                .iter()
+                .zip(points.into_iter().flatten())
+            {
+                let Ok((ordinal, attr)) = parse_point_ref(reference) else {
+                    continue;
+                };
+                let Some((body, tables)) = tables.get(ordinal) else {
+                    continue;
+                };
+                let Some(point_record) = tables.points().get(&attr) else {
+                    continue;
+                };
+                let at = point_record.xyz_offset;
+                let (Some(x), Some(y), Some(z)) = (
+                    View::f64_be_at(body, at),
+                    View::f64_be_at(body, at + 8),
+                    View::f64_be_at(body, at + 16),
+                ) else {
+                    continue;
+                };
+                let desired = lift_point(point.get(), origin.get(), u_axis.get(), v_axis);
+                let current = Point3::new(x * 1000.0, y * 1000.0, z * 1000.0);
+                if Point3::distance(current, desired) > EPS_SKETCH_WRITE_GEOMETRY {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn patch_line_profiles(
     ir: &cadmpeg_ir::CadIr,
     native: &mut crate::native::SldprtNative,
