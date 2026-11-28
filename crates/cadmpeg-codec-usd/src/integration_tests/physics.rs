@@ -1002,28 +1002,50 @@ fn a_generic_joint_free_about_or_along_z_is_a_revolute_or_slider_joint() {
     );
 }
 
-/// A generic joint that leaves another axis free stays a native joint: its
-/// degrees of freedom and the limit it keeps no record of are reported lost.
 #[test]
-fn another_generic_joint_stays_native_and_reports_its_freedoms() {
+fn generic_native_joint_preserves_freedoms_and_limits() {
     let limits = [
         ("transX", 1.0, -1.0),
         ("transY", 0.0, 5.0),
         ("rotX", 1.0, -1.0),
         ("rotY", 1.0, -1.0),
     ];
-    let (kind, losses) = joint_kind(&generic_joint(&limits));
-    assert!(matches!(kind, PairedJointKind::Native { .. }), "{kind:?}");
-    for lost in [
-        "degrees of freedom",
-        "limit:transY:physics:low",
-        "limit:transY:physics:high",
-    ] {
-        assert!(
-            losses.iter().any(|loss| loss.contains(lost)),
-            "{lost}: {losses:#?}"
-        );
-    }
+    let result = decode(&generic_joint(&limits));
+    let mut ir = result.ir().clone();
+    let joint = joint_feature(&mut ir, "/A/Joint");
+    assert!(matches!(
+        &joint.kind,
+        JointKind::Motion {
+            motion: JointMotion::Native(_),
+            ..
+        }
+    ));
+    let (text, _) = encode(result.ir());
+    let after = decode(&text);
+    let written = after
+        .ir()
+        .design
+        .features
+        .iter()
+        .find_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Joint(joint) => Some(&joint.kind),
+            _ => None,
+        })
+        .expect("written joint feature");
+    let JointKind::Motion {
+        motion: JointMotion::Native(_),
+        limits,
+        ..
+    } = written
+    else {
+        panic!("native motion")
+    };
+    assert_eq!(limits.len(), 4);
+    assert!(limits
+        .iter()
+        .any(|limit| matches!(limit, AxisLimits::Translation {
+        axis: DesignAxis::Y, limits: Some(Bounds { max: Some(Dimension::Literal(value)), .. }), ..
+    } if close(value.get(), 50.0))));
 }
 
 /// A distance limit has no place on a cylindrical joint: the joint stays
@@ -1199,4 +1221,138 @@ fn a_mass_past_the_binary32_range_is_left_out_and_its_body_stays() {
         .mass_properties
         .iter()
         .all(|mass| mass.mass.is_none()));
+}
+
+#[test]
+fn reversed_joint_bounds_and_spherical_axis_are_reported() {
+    let source = LAYER
+        .replace("physics:lowerLimit = -90", "physics:lowerLimit = 90")
+        .replace("physics:upperLimit = 90", "physics:upperLimit = -90");
+    let (_, losses) = joint_kind(&source);
+    assert!(
+        losses.iter().any(|loss| loss.contains("reversed")),
+        "{losses:?}"
+    );
+
+    let source = LAYER.replace("PhysicsRevoluteJoint", "PhysicsSphericalJoint");
+    let (_, losses) = joint_kind(&source);
+    assert!(
+        losses.iter().any(|loss| loss.contains("physics:axis")),
+        "{losses:?}"
+    );
+}
+
+#[test]
+fn generic_motion_forms_survive_a_write() {
+    let cases: &[(&[&str], JointMotion)] = &[
+        (&[], JointMotion::Rigid),
+        (
+            &["rotX"],
+            JointMotion::Revolute {
+                axis: DesignAxis::X,
+            },
+        ),
+        (
+            &["transY"],
+            JointMotion::Slider {
+                axis: DesignAxis::Y,
+            },
+        ),
+        (
+            &["transX", "rotX"],
+            JointMotion::Cylindrical {
+                axis: DesignAxis::X,
+            },
+        ),
+        (
+            &["transX", "transY", "rotZ"],
+            JointMotion::Planar {
+                axis: DesignAxis::Z,
+            },
+        ),
+        (
+            &["transX", "rotY"],
+            JointMotion::PinSlot {
+                axis: DesignAxis::Y,
+                slide: DesignAxis::X,
+            },
+        ),
+        (&["rotX", "rotY", "rotZ"], JointMotion::Ball),
+    ];
+    for (free, expected) in cases {
+        let limits: Vec<_> = ["transX", "transY", "transZ", "rotX", "rotY", "rotZ"]
+            .into_iter()
+            .map(|axis| {
+                if free.contains(&axis) {
+                    (axis, -10.0, 20.0)
+                } else {
+                    (axis, 1.0, -1.0)
+                }
+            })
+            .collect();
+        let decoded = decode(&generic_joint(&limits));
+        let (text, report) = encode(decoded.ir());
+        assert!(report.losses.is_empty(), "{report:?}");
+        let written = decode(&text);
+        for ir in [decoded.ir(), written.ir()] {
+            let kind = ir
+                .design
+                .features
+                .iter()
+                .find_map(|feature| match &feature.definition.operation {
+                    FeatureOperation::Joint(joint) => Some(&joint.kind),
+                    _ => None,
+                })
+                .expect("joint feature");
+            let JointKind::Motion { motion, limits, .. } = kind else {
+                panic!("motion")
+            };
+            assert_eq!(motion, expected);
+            assert_eq!(limits.len(), free.len());
+        }
+    }
+}
+
+#[test]
+fn spherical_options_survive_a_write() {
+    let source = LAYER.replace("PhysicsRevoluteJoint", "PhysicsSphericalJoint")
+        .replace("        uniform token physics:axis = \"X\"\n", "        float physics:coneAngle0Limit = 30\n        float physics:coneAngle1Limit = 60\n        float physics:breakForce = 4\n        float physics:breakTorque = 5\n        bool physics:collisionEnabled = 1\n        bool physics:excludeFromArticulation = 1\n");
+    let first = decode(&source);
+    let (text, _) = encode(first.ir());
+    for property in [
+        "coneAngle0Limit",
+        "coneAngle1Limit",
+        "breakForce",
+        "breakTorque",
+        "collisionEnabled",
+        "excludeFromArticulation",
+    ] {
+        assert!(text.contains(property), "missing {property}: {text}");
+    }
+    let second = decode(&text);
+    let options = |ir: &cadmpeg_ir::CadIr| {
+        ir.design
+            .features
+            .iter()
+            .find_map(|feature| match &feature.definition.operation {
+                FeatureOperation::Joint(joint) => Some(joint.native_options.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let before = options(first.ir());
+    let after = options(second.ir());
+    for (key, value) in before {
+        match (value, after.get(&key).unwrap()) {
+            (
+                cadmpeg_ir::design::options::NativeOption::Real(Dimension::Literal(a)),
+                cadmpeg_ir::design::options::NativeOption::Real(Dimension::Literal(b)),
+            ) => assert!(close(a.get(), b.get())),
+            (
+                cadmpeg_ir::design::options::NativeOption::Angle(Dimension::Literal(a)),
+                cadmpeg_ir::design::options::NativeOption::Angle(Dimension::Literal(b)),
+            ) => assert!(close(a.get(), b.get())),
+            (a, b) => assert_eq!(&a, b),
+        }
+    }
 }

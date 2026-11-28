@@ -669,11 +669,42 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
             }
             let mut dropped = data.dropped.clone();
+            if matches!(data.kind, JointType::Revolute | JointType::Prismatic)
+                && matches!((data.lower, data.upper), (Some(lower), Some(upper)) if lower > upper)
+            {
+                dropped.push("physics:lowerLimit and physics:upperLimit (reversed)".to_owned());
+            }
             if data.kind == JointType::Distance && data.min_distance.is_some() {
                 dropped.push("physics:minDistance".to_owned());
             }
-            if generic.is_some() {
-                // The kind states the locked axes, and its limits the free ones.
+            let design = self.ctx.depth() >= DecodeDepth::Design;
+            let feature = if design {
+                let feature = self.joint_feature(&path, &data, &joint);
+                if feature.is_none() {
+                    self.tallies
+                        .joint_properties
+                        .push(format!("{path}: the design joint feature"));
+                }
+                feature
+            } else {
+                self.joints_beyond_depth = true;
+                None
+            };
+            if feature.is_some() {
+                dropped.retain(|name| {
+                    !data.real_options.iter().any(|(option, value)| {
+                        let factor = if option.contains("coneAngle") {
+                            std::f64::consts::PI / 180.0
+                        } else if option == "physics:breakForce" {
+                            self.kilograms_per_unit * self.scale
+                        } else {
+                            self.kilograms_per_unit * self.scale * self.scale
+                        };
+                        option == name && (value * factor).is_finite()
+                    }) && !data.bool_options.iter().any(|(option, _)| option == name)
+                });
+            }
+            if generic.is_some() || (data.kind == JointType::Generic && feature.is_some()) {
                 dropped.retain(|name| {
                     !["transX", "transY", "transZ", "rotX", "rotY", "rotZ"]
                         .into_iter()
@@ -690,19 +721,6 @@ impl super::Builder<'_, '_, '_, '_> {
                     .joint_properties
                     .push(format!("{path}: {property}"));
             }
-            let design = self.ctx.depth() >= DecodeDepth::Design;
-            let feature = if design {
-                let feature = self.joint_feature(&path, &data, &joint);
-                if feature.is_none() {
-                    self.tallies
-                        .joint_properties
-                        .push(format!("{path}: the design joint feature"));
-                }
-                feature
-            } else {
-                self.joints_beyond_depth = true;
-                None
-            };
             let joint_id = joint.id.clone();
             self.ir.model.assembly_joints.push(joint);
             self.admit("usd_joint")?;
@@ -747,7 +765,52 @@ impl super::Builder<'_, '_, '_, '_> {
         }
         let sides: [crate::joint::Side; 2] = sides.try_into().ok()?;
         let features = &self.joint_features;
-        let design = crate::joint::design(joint, axis, sides, &|id| features.get(id).cloned())?;
+        let mut design = crate::joint::design(joint, axis, sides, &|id| features.get(id).cloned())?;
+        if data.kind == JointType::Generic {
+            design.native_options.insert(
+                cadmpeg_ir::codec_name!("usd:jointType"),
+                cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(
+                    cadmpeg_core::text::NonBlankString::new("PhysicsJoint".to_owned())?,
+                )),
+            );
+            if let cadmpeg_ir::design::ops::shared::JointKind::Motion { drives, .. } =
+                &mut design.kind
+            {
+                design.kind =
+                    crate::joint::generic_motion(&data.limits, self.scale, std::mem::take(drives));
+            }
+        }
+        for (name, value) in &data.real_options {
+            use cadmpeg_ir::design::options::NativeOption;
+            let option = if name.contains("coneAngle") {
+                cadmpeg_ir::scalar::Angle::new(value.to_radians())
+                    .map(|value| NativeOption::Angle(Dimension::Literal(value)))
+            } else {
+                let factor = if name == "physics:breakForce" {
+                    self.kilograms_per_unit * self.scale
+                } else {
+                    self.kilograms_per_unit * self.scale * self.scale
+                };
+                FiniteReal::new(value * factor)
+                    .map(|value| NativeOption::Real(Dimension::Literal(value)))
+            };
+            if let (Some(key), Some(option)) = (
+                cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("usd"), name),
+                option,
+            ) {
+                design.native_options.insert(key, option);
+            }
+        }
+        for (name, value) in &data.bool_options {
+            if let Some(key) =
+                cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("usd"), name)
+            {
+                design.native_options.insert(
+                    key,
+                    cadmpeg_ir::design::options::NativeOption::Bool(Dimension::Literal(*value)),
+                );
+            }
+        }
         let id = crate::ids::joint_feature(path);
         let name = self.stage.find(path).map(|prim| prim.name.clone());
         self.ir.design.features.push(Feature {

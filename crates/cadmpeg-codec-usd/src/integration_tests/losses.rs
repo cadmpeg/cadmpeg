@@ -460,7 +460,7 @@ fn unknown_schema_losses_are_emitted() {
 #[test]
 fn physics_losses_are_emitted() {
     assert_decode_emits(
-        "#usda 1.0\ndef Xform \"B\"\n{\n}\ndef PhysicsFixedJoint \"J\"\n{\n    rel physics:body1 = </B>\n    float physics:breakForce = 10\n}\n",
+        "#usda 1.0\ndef Xform \"B\"\n{\n}\ndef PhysicsSphericalJoint \"J\"\n{\n    rel physics:body1 = </B>\n    uniform token physics:axis = \"X\"\n}\n",
         UsdLossCode::JointPropertyNotTransferred,
     );
     let source = decode("#usda 1.0\ndef Xform \"A\"\n{\n}\ndef Xform \"B\"\n{\n}\ndef PhysicsFixedJoint \"J\"\n{\n    rel physics:body0 = </A>\n    rel physics:body1 = </B>\n}\n");
