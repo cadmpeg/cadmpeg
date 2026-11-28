@@ -1820,17 +1820,20 @@ fn ap242_annotation_mesh_round_trips_as_presentation() {
 }
 
 #[test]
-fn tessellated_presentation_reports_omitted_placement() {
+fn tessellated_presentation_reports_omitted_text_and_placement() {
     let decoded = crate::test_support::exchange::decode_inline(
         "#1=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));\n#2=TRIANGULATED_SURFACE_SET('',#1,3,$,(),((1,2,3)));\n#3=TESSELLATED_ANNOTATION_OCCURRENCE('note',(),#2);",
     );
     let mut ir = unit_cube().unwrap();
     ir.model.pmi = decoded.ir().model.pmi.clone();
     ir.model.tessellations = decoded.ir().model.tessellations.clone();
-    let cadmpeg_ir::PmiDefinition::Presentation { placement, .. } = &mut ir.model.pmi[0].definition
+    let cadmpeg_ir::PmiDefinition::Presentation {
+        text, placement, ..
+    } = &mut ir.model.pmi[0].definition
     else {
         panic!("presentation")
     };
+    *text = Some("note".into());
     *placement = Some(Transform::default());
     let mut bytes = Vec::new();
     let report = write_step(
@@ -1844,4 +1847,8 @@ fn tessellated_presentation_reports_omitted_placement() {
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::TessellationPmiPlacementOmitted.kind()));
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::TessellationPmiTextOmitted.kind()));
 }
