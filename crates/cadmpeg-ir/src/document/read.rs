@@ -156,6 +156,8 @@ pub enum ReadFailure {
         report: Vec<LossNote>,
         /// The index of the first entry the strictness refuses.
         entry: usize,
+        /// The depth delivered by the read.
+        depth: cadmpeg_core::decode::DecodeDepth,
     },
 }
 
@@ -191,7 +193,11 @@ impl CadIr {
             report, removed, ..
         } = reader;
         match options.strictness.first_refused(&report, false) {
-            Some(entry) => Err(ReadFailure::StrictRejected { report, entry }),
+            Some(entry) => Err(ReadFailure::StrictRejected {
+                report,
+                entry,
+                depth: document.scope().depth(),
+            }),
             None => Ok(CadirRead {
                 document,
                 report,
