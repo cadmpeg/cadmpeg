@@ -491,8 +491,14 @@ pub(super) fn try_decode_freeform_surfaces(
             );
         let typed_vertex_incidence_roster_member_count =
             typed_vertex_incidence_rosters.values().map(Vec::len).sum();
+        let mut scoped_carrier_refusals = ScopedCarrierRefusals::default();
         let mut fallback_surfaces = if b5_graph.is_none() {
-            match freeform_surface_carriers(&scan.data, &sources, &consolidated_records, refusal) {
+            match freeform_surface_carriers_scoped(
+                &scan.data,
+                &sources,
+                &consolidated_records,
+                &mut scoped_carrier_refusals,
+            ) {
                 Ok(surfaces) => Some(surfaces),
                 Err(error) => return Some(Err(error)),
             }
@@ -565,6 +571,10 @@ pub(super) fn try_decode_freeform_surfaces(
             && !planar_two_edge_candidate
             && !owned_patch::has_sheet_group_root(&scan.data, &consolidated_records)
         {
+            refusal.extend(scoped_carrier_refusals.unscoped);
+            for notes in scoped_carrier_refusals.by_a5_offset.into_values() {
+                refusal.extend(notes);
+            }
             return None;
         }
         let mut ir = CadIr::empty();
@@ -644,11 +654,11 @@ pub(super) fn try_decode_freeform_surfaces(
             let surfaces = match fallback_surfaces.take() {
                 Some(surfaces) => surfaces,
                 None => {
-                    match freeform_surface_carriers(
+                    match freeform_surface_carriers_scoped(
                         &scan.data,
                         &sources,
                         &consolidated_records,
-                        refusal,
+                        &mut scoped_carrier_refusals,
                     ) {
                         Ok(surfaces) => surfaces,
                         Err(error) => return Some(Err(error)),
@@ -706,6 +716,8 @@ pub(super) fn try_decode_freeform_surfaces(
             owned_patch::OwnedPatchOutcome {
                 loss: None,
                 complete_exact: false,
+                selection_resolved: false,
+                referenced_tensors: std::collections::BTreeSet::new(),
             }
         } else {
             admitted!(owned_patch::append(
@@ -725,6 +737,13 @@ pub(super) fn try_decode_freeform_surfaces(
         let owned_patch_loss = owned_patch_outcome.loss;
         let owned_patch_complete =
             owned_patch_outcome.complete_exact && census_face_object_ids.is_empty();
+        refusal.extend(scoped_carrier_refusals.unscoped);
+        let scope_a5_refusals = owned_patch_outcome.selection_resolved || owned_patch_complete;
+        for (pos, notes) in scoped_carrier_refusals.by_a5_offset {
+            if !scope_a5_refusals || owned_patch_outcome.referenced_tensors.contains(&pos) {
+                refusal.extend(notes);
+            }
+        }
         if owned_patch_complete {
             let referenced_surfaces = ir
                 .geometry
@@ -1398,14 +1417,58 @@ fn attach_standalone_wires(
     Ok(true)
 }
 
+#[derive(Default)]
+struct ScopedCarrierRefusals {
+    unscoped: Vec<cadmpeg_ir::report::loss::LossNote>,
+    by_a5_offset: BTreeMap<usize, Vec<cadmpeg_ir::report::loss::LossNote>>,
+}
+
+#[cfg(test)]
 fn freeform_surface_carriers(
     data: &[u8],
     sources: &[Vec<crate::wire::records::SourceExtent>],
     records: &[crate::wire::records::ConsolidatedRecord],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<FreeformSurfaceCarrier>, cadmpeg_core::CodecError> {
-    let resolved = crate::families::a5a8::records::a8_surfaces_in_sources(data, sources, refusal)?;
-    let a5 = crate::families::a5a8::records::a5_surfaces_from_records(data, records, refusal)?;
+    let mut scoped = ScopedCarrierRefusals::default();
+    let surfaces = freeform_surface_carriers_scoped(data, sources, records, &mut scoped)?;
+    refusal.extend(scoped.unscoped);
+    for notes in scoped.by_a5_offset.into_values() {
+        refusal.extend(notes);
+    }
+    Ok(surfaces)
+}
+
+fn freeform_surface_carriers_scoped(
+    data: &[u8],
+    sources: &[Vec<crate::wire::records::SourceExtent>],
+    records: &[crate::wire::records::ConsolidatedRecord],
+    scoped: &mut ScopedCarrierRefusals,
+) -> Result<Vec<FreeformSurfaceCarrier>, cadmpeg_core::CodecError> {
+    let mut a8_refusal = crate::nurbs::LaneRefusals::new();
+    let resolved =
+        crate::families::a5a8::records::a8_surfaces_in_sources(data, sources, &mut a8_refusal)?;
+    scoped.unscoped.extend(a8_refusal.take_notes());
+    let mut a5 = Vec::new();
+    for record in records.iter().filter(|record| {
+        record.family() == crate::wire::records::ConsolidatedFamily::A && record.class() == 0x34
+    }) {
+        let mut local = crate::nurbs::LaneRefusals::new();
+        let decoded = crate::families::a5a8::records::a5_surfaces_from_records(
+            data,
+            std::slice::from_ref(record),
+            &mut local,
+        )?;
+        let notes = local.take_notes();
+        if !notes.is_empty() {
+            scoped
+                .by_a5_offset
+                .entry(record.byte_offset())
+                .or_default()
+                .extend(notes);
+        }
+        a5.extend(decoded);
+    }
     let mut surfaces = Vec::new();
     for surface in resolved.into_iter().chain(a5) {
         let (source_object, source_tag) = freeform_surface_source(&surface)?;

@@ -666,6 +666,7 @@ pub(super) struct Sheets {
     pub(super) selected_face_count: usize,
     pub(super) unresolved_selected_groups: usize,
     pub(super) selected_wire_count: usize,
+    pub(super) referenced_tensors: BTreeSet<usize>,
 }
 
 fn selected_indices(alloc: &Allocations, ends: &[usize]) -> Option<Vec<usize>> {
@@ -789,6 +790,9 @@ pub(super) fn patches(
     let mut source_bytes = BTreeMap::new();
     let mut run_allocations = BTreeMap::new();
     let mut run_tensors: BTreeMap<(usize, usize), Rc<BTreeMap<usize, _>>> = BTreeMap::new();
+    let mut tensor_refusals: BTreeMap<usize, Vec<cadmpeg_ir::report::loss::LossNote>> =
+        BTreeMap::new();
+    let mut referenced_tensors = BTreeSet::new();
     let mut groups = records
         .iter()
         .filter(|frame| {
@@ -978,6 +982,31 @@ pub(super) fn patches(
             (frame.family() == family && frame.class() == class).then_some(target)
         };
         let physical = |position| file_offset(extents, position);
+        let decode_uncached = |uncached: &[ConsolidatedRecord],
+                               tensor_refusals: &mut BTreeMap<
+            usize,
+            Vec<cadmpeg_ir::report::loss::LossNote>,
+        >|
+         -> Result<BTreeMap<usize, _>, cadmpeg_core::CodecError> {
+            let mut decoded = BTreeMap::new();
+            for frame in uncached {
+                let mut local = crate::nurbs::LaneRefusals::new();
+                for surface in crate::families::a5a8::records::a5_owned_surfaces_from_records(
+                    bytes,
+                    std::slice::from_ref(frame),
+                    &mut local,
+                )? {
+                    decoded.insert(surface.pos, surface.geometry);
+                }
+                let notes = local.take_notes();
+                if !notes.is_empty() {
+                    if let Some(pos) = physical(frame.byte_offset()) {
+                        tensor_refusals.entry(pos).or_default().extend(notes);
+                    }
+                }
+            }
+            Ok(decoded)
+        };
         let tensors = if let Some(key) = run_key {
             match run_tensors.entry(key) {
                 Entry::Occupied(entry) => Rc::clone(entry.get()),
@@ -993,13 +1022,7 @@ pub(super) fn patches(
                         })
                         .cloned()
                         .collect::<Vec<_>>();
-                    let mut decoded: BTreeMap<usize, _> =
-                        crate::families::a5a8::records::a5_owned_surfaces_from_records(
-                            bytes, &uncached, refusal,
-                        )?
-                        .into_iter()
-                        .map(|surface| (surface.pos, surface.geometry))
-                        .collect();
+                    let mut decoded = decode_uncached(&uncached, &mut tensor_refusals)?;
                     for frame in &uncached {
                         if let Entry::Vacant(slot) = decoded.entry(frame.byte_offset()) {
                             if let Some(surface) = payload(bytes, frame)
@@ -1024,14 +1047,7 @@ pub(super) fn patches(
                 })
                 .cloned()
                 .collect::<Vec<_>>();
-            Rc::new(
-                crate::families::a5a8::records::a5_owned_surfaces_from_records(
-                    bytes, &uncached, refusal,
-                )?
-                .into_iter()
-                .map(|surface| (surface.pos, surface.geometry))
-                .collect(),
-            )
+            Rc::new(decode_uncached(&uncached, &mut tensor_refusals)?)
         };
         let trim_source = Source {
             bytes,
@@ -1085,6 +1101,7 @@ pub(super) fn patches(
                 output.push(patch);
                 continue;
             }
+            trim_source.record_referenced_tensors(face, &mut referenced_tensors);
             let Some(decoded) = trim_source.decode(ir, face, member, carriers, refusal) else {
                 continue;
             };
@@ -1209,6 +1226,12 @@ pub(super) fn patches(
         );
         endpoints.resolve(&mut output[start..]);
     }
+    let scope_tensor_refusals = selected.as_ref().is_some_and(|s| !s.all_hidden);
+    for (pos, notes) in tensor_refusals {
+        if !scope_tensor_refusals || referenced_tensors.contains(&pos) {
+            refusal.extend(notes);
+        }
+    }
     if excluded_groups != 0 {
         refusal.push_body_selection(true, excluded_groups);
     }
@@ -1222,6 +1245,7 @@ pub(super) fn patches(
         selected_face_count,
         unresolved_selected_groups,
         selected_wire_count,
+        referenced_tensors,
     })
 }
 
