@@ -284,12 +284,7 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
         .into_iter()
         .map(|offset| (offset.pos, offset))
         .collect();
-    let mut compact_jets = HashMap::new();
-    for family in [ConsolidatedFamily::A, ConsolidatedFamily::B] {
-        for jet in crate::wire::records::family_pcurves_from_records(data, records, family) {
-            compact_jets.insert(jet.pos, jet);
-        }
-    }
+    let compact_jets = collect_compact_jets(data, records);
 
     let resolver = CarrierResolver {
         ctx,
@@ -529,6 +524,28 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
         refusal.push_allocation_backward_delta_inferred(journal.backward_delta_count());
     }
     Ok(bound)
+}
+
+fn collect_compact_jets(
+    data: &[u8],
+    records: &[ConsolidatedRecord],
+) -> HashMap<usize, crate::wire::records::ConsolidatedPcurve> {
+    let mut compact_jets = HashMap::new();
+    for family in [ConsolidatedFamily::A, ConsolidatedFamily::B] {
+        for jet in crate::wire::records::family_pcurves_from_records(data, records, family) {
+            compact_jets.insert(jet.pos, jet);
+        }
+    }
+    for record in records {
+        if record.class() == 0x20 && !compact_jets.contains_key(&record.byte_offset()) {
+            if let Some(jet) = crate::wire::records::owned_pcurve_from_record(data, record) {
+                if jet.tail.starts_with(&[0x07]) {
+                    compact_jets.insert(jet.pos, jet);
+                }
+            }
+        }
+    }
+    compact_jets
 }
 
 struct CarrierResolver<'a> {
@@ -1932,10 +1949,14 @@ fn decode_compact_bspline_pcurve_payload(
     at += 1;
     let implicit_mults = match form {
         0x1a => {
-            if span_count != nknots - 1 || marker != 0x0c {
+            if span_count != nknots - 1 {
                 return None;
             }
-            true
+            match marker {
+                0x0c => true,
+                0x04 => false,
+                _ => return None,
+            }
         }
         0x3a => {
             if span_count == 0 || span_count >= nknots {
@@ -2382,11 +2403,12 @@ pub(super) fn decode_b2_plane_in_sources(
 
 /// Decode a compact-header class-`0x16` 3D NURBS curve (`A_16` or `B_16`).
 ///
-/// Handles single-span curves of degrees `1..=64` and multi-span curves of
-/// degrees `1`, `3`, and `5` (with interior knot multiplicity `3` for degree 5
-/// and `1` for degrees `1` and `3`), polynomial (`0x01`) or rational weights,
-/// and tails carrying either the full knot domain, zero-origin full span, or
-/// terminal-span local domain alongside the identity affine map `[1.0, 0.0]`.
+/// Handles single-span curves of degrees `1..=64`, multi-span curves with
+/// implicit multiplicities (`0x0c`) for degrees `1`, `3`, and `5`, and
+/// explicit knot multiplicities (`0x04`) for any clamped degree `1..=64`,
+/// polynomial (`0x01`) control points, and tails carrying either the full knot
+/// domain, zero-origin full span, or terminal-span local domain alongside the
+/// identity affine map `[1.0, 0.0]`.
 fn decode_compact_nurbs_curve(
     data: &[u8],
     sources: &[Vec<SourceExtent>],
@@ -2401,26 +2423,16 @@ fn decode_compact_nurbs_curve(
     let mut at = 0usize;
     let degree = crate::wire::bytes::compact_int(payload, &mut at)?;
     let knot_count = usize::try_from(crate::wire::bytes::compact_int(payload, &mut at)?).ok()?;
-    if !(1..=64).contains(&degree) || knot_count < 2 || payload.get(at) != Some(&0x0c) {
+    if !(1..=64).contains(&degree) || !(2..=MAX_BSPLINE_PCURVE_KNOTS).contains(&knot_count) {
+        return None;
+    }
+    let marker = *payload.get(at)?;
+    if !matches!(marker, 0x0c | 0x04) {
         return None;
     }
     at += 1;
-    let interior_mult = match degree {
-        _ if knot_count == 2 => 1usize,
-        1 | 3 => 1usize,
-        5 => 3usize,
-        _ => return None,
-    };
     let deg_usize = usize::try_from(degree).ok()?;
-    let control_count = deg_usize
-        .checked_add(1)?
-        .checked_add(interior_mult.checked_mul(knot_count.checked_sub(2)?)?)?;
-    if knot_count
-        .checked_mul(8)?
-        .checked_add(control_count.checked_mul(24)?)?
-        .checked_add(at)?
-        > payload.len()
-    {
+    if knot_count.checked_mul(8)?.checked_add(at)? > payload.len() {
         return None;
     }
     let mut distinct = Vec::with_capacity(knot_count);
@@ -2431,11 +2443,53 @@ fn decode_compact_nurbs_curve(
     if !cadmpeg_ir::geometry::nurbs::knots_strictly_increasing(&distinct) {
         return None;
     }
+    let multiplicities: Vec<usize> = if marker == 0x0c {
+        let interior_mult = match degree {
+            _ if knot_count == 2 => 1usize,
+            1 | 3 => 1usize,
+            5 => 3usize,
+            _ => return None,
+        };
+        (0..knot_count)
+            .map(|index| {
+                if index == 0 || index + 1 == knot_count {
+                    deg_usize + 1
+                } else {
+                    interior_mult
+                }
+            })
+            .collect()
+    } else {
+        let mut mults = Vec::with_capacity(knot_count);
+        for index in 0..knot_count {
+            let mult = usize::try_from(crate::wire::bytes::compact_int(payload, &mut at)?).ok()?;
+            let valid = if index == 0 || index + 1 == knot_count {
+                mult == deg_usize + 1
+            } else {
+                mult >= 1 && mult <= deg_usize
+            };
+            if !valid {
+                return None;
+            }
+            mults.push(mult);
+        }
+        mults
+    };
+    let total_knots = multiplicities
+        .iter()
+        .try_fold(0usize, |acc, &m| acc.checked_add(m))?;
+    let control_count = total_knots.checked_sub(deg_usize.checked_add(1)?)?;
+    if control_count <= deg_usize {
+        return None;
+    }
     let mode = *payload.get(at)?;
     if mode != 0x01 {
         return None;
     }
     at += 1;
+    if control_count.checked_mul(24)?.checked_add(at)? > payload.len() {
+        return None;
+    }
     let mut control_points = Vec::with_capacity(control_count);
     for _ in 0..control_count {
         control_points.push(crate::wire::bytes::f64_point(payload, at)?.get());
@@ -2470,13 +2524,8 @@ fn decode_compact_nurbs_curve(
     if !domain_ok {
         return None;
     }
-    let mut knots = Vec::with_capacity(control_count + deg_usize + 1);
-    for (index, &knot) in distinct.iter().enumerate() {
-        let mult = if index == 0 || index + 1 == knot_count {
-            deg_usize + 1
-        } else {
-            interior_mult
-        };
+    let mut knots = Vec::with_capacity(total_knots);
+    for (&knot, &mult) in distinct.iter().zip(&multiplicities) {
         knots.extend(std::iter::repeat_n(knot, mult));
     }
     crate::nurbs::note_refusal(
@@ -4261,6 +4310,71 @@ mod tests {
         assert_eq!(nurbs3a.degree(), 1);
         assert_eq!(nurbs3a.control_points().len(), 3);
         assert!((range3a[1] - 2.0).abs() < 1.0e-12);
+
+        // 0x1a form with explicit multiplicities (0x04): degree 5, 4 knots, mults [6, 2, 3, 6] -> 11 poles
+        let mut p1a_explicit = vec![0x05, 0x1a, 0x0d];
+        p1a_explicit.extend_from_slice(&3.0_f64.to_le_bytes());
+        p1a_explicit.extend_from_slice(&[0x15, 0x11, 0x04]);
+        for k in [0.0_f64, 1.0, 2.0, 3.0] {
+            p1a_explicit.extend_from_slice(&k.to_le_bytes());
+        }
+        // Multiplicities [6, 2, 3, 6] encoded as compact_uint (4n+1): 0x19, 0x09, 0x0d, 0x19
+        p1a_explicit.extend_from_slice(&[0x19, 0x09, 0x0d, 0x19]);
+        for i in 0..11 {
+            p1a_explicit.extend_from_slice(&(f64::from(i)).to_le_bytes());
+            p1a_explicit.extend_from_slice(&(f64::from(i) * 0.25).to_le_bytes());
+        }
+        let (_, nurbs1a_exp, range1a_exp) =
+            super::decode_compact_bspline_pcurve_payload(&p1a_explicit)
+                .expect("0x1a explicit pcurve");
+        assert_eq!(nurbs1a_exp.degree(), 5);
+        assert_eq!(nurbs1a_exp.control_points().len(), 11);
+        assert_eq!(nurbs1a_exp.knots().len(), 17);
+        assert!((range1a_exp[1] - 3.0).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn compact_0x16_explicit_multiplicities_and_owned_0x20_jets() {
+        // Degree-5 A_16 with marker 0x04, 4 knots [10, 20, 35, 43], mults [6, 2, 3, 6] -> 11 poles
+        let mut payload = vec![0x15, 0x11, 0x04];
+        for k in [10.0_f64, 20.0, 35.0, 43.0] {
+            payload.extend_from_slice(&k.to_le_bytes());
+        }
+        payload.extend_from_slice(&[0x19, 0x09, 0x0d, 0x19]);
+        payload.push(0x01);
+        for i in 0..11 {
+            payload.extend_from_slice(&(f64::from(i) * 2.0).to_le_bytes());
+            payload.extend_from_slice(&(f64::from(i)).to_le_bytes());
+            payload.extend_from_slice(&0.0_f64.to_le_bytes());
+        }
+        payload.extend_from_slice(&[0x05, 0x0d]);
+        for v in [0.0_f64, 8.0, 1.0, 0.0] {
+            payload.extend_from_slice(&v.to_le_bytes());
+        }
+        payload.extend_from_slice(&[0x00, 0x07]);
+        let mut frame = vec![0xa5, 0x03, 0x16];
+        frame.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
+        frame.push(0x05);
+        frame.extend_from_slice(&payload);
+        let records = crate::wire::records::consolidated_records(&frame);
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let curve = super::decode_compact_nurbs_curve(&frame, &[], &records[0], &mut refusal)
+            .expect("decoded explicit-multiplicity A_16 curve");
+        assert_eq!(curve.degree(), 5);
+        assert_eq!(curve.control_points().len(), 11);
+        assert_eq!(curve.knots().len(), 17);
+        assert!(refusal.take_notes().is_empty());
+
+        // Owned A_20 jet with 4-byte [0x07, 0x01, 0x01, 0x00] trailer
+        let mut owned_jet = crate::test_support::test_a5a8::a5_pcurve_stream();
+        owned_jet.extend([0x01, 0x01, 0x00]);
+        let length = u32::try_from(owned_jet.len() - 8).expect("small frame");
+        owned_jet[3..7].copy_from_slice(&length.to_le_bytes());
+        let jet_records = crate::wire::records::consolidated_records(&owned_jet);
+        let collected = super::collect_compact_jets(&owned_jet, &jet_records);
+        assert_eq!(collected.len(), 1);
+        let jet = collected.get(&0).expect("owned A_20 jet collected");
+        assert_eq!(jet.tail, vec![0x07, 0x01, 0x01, 0x00]);
     }
 
     fn b2_frame(class: u8, token: u8, payload: &[u8]) -> Vec<u8> {
