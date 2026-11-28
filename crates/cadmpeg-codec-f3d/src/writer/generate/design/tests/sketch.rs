@@ -7,7 +7,7 @@ use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, FrameValue, InputReference, InputRole, Relation,
     Subject,
 };
-use cadmpeg_ir::design::container::Container;
+use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
@@ -510,6 +510,41 @@ pub(super) fn decoded_points(decoded: &CadIr) -> Vec<[f64; 3]> {
 
 pub(super) fn near(a: [f64; 3], b: [f64; 3]) -> bool {
     (0..3).all(|axis| (a[axis] - b[axis]).abs() <= TOLERANCE)
+}
+
+#[test]
+fn sidecarless_sketch_edit_wins_without_a_timeline() {
+    let (source, _) = scoped_sketches();
+    let (_, mut ir) = write(&source);
+    for container in &mut ir.design.containers {
+        if let Container::Ordered { id, members, .. } = container {
+            *container = Container::Unordered {
+                id: id.clone(),
+                kind: UnorderedKind::Group,
+                members: members.iter().cloned().collect(),
+            };
+        }
+    }
+    for scope in &mut ir.design.scopes {
+        scope.current.clear();
+    }
+    let wire = serde_json::to_vec(&ir).expect("CADIR serializes");
+    let mut ir: CadIr = serde_json::from_slice(&wire).expect("CADIR deserializes");
+    let circle = ir
+        .design
+        .sketch_entities
+        .iter_mut()
+        .find(|entity| matches!(&entity.definition, EntityDefinition::Free(PlanarCurve::Circle { radius, .. }) if (radius.get() - 20.0).abs() < TOLERANCE))
+        .expect("decoded circle");
+    if let EntityDefinition::Free(PlanarCurve::Circle { radius, .. }) = &mut circle.definition {
+        *radius = PositiveLength::new(25.0).expect("a radius");
+    }
+    let (_, decoded) = write(&ir);
+    assert!(decoded.model.sketch_entities.iter().any(|entity| matches!(
+        entity.geometry.definition(),
+        cadmpeg_ir::sketches::SketchGeometryDefinition::Circle { radius, .. }
+            if (radius.get() - 25.0).abs() < TOLERANCE
+    )));
 }
 
 #[test]
