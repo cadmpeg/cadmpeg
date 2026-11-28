@@ -5257,195 +5257,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `CacheContract`
-
-```json
-{
-  "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
-  "oneOf": [
-    {
-      "description": "Legacy layout, which states its own solved-cache tolerance.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "legacy"
-        },
-        "cache": {
-          "description": "Solved-cache fit contract, absent when the record stated none.",
-          "$ref": "#/$defs/LegacyCache"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind"
-      ]
-    },
-    {
-      "description": "Revision-gated layout, which states the tolerance in its cache form.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "revision"
-        },
-        "form": {
-          "description": "Revision-gated form.",
-          "$ref": "#/$defs/RevisionSurfaceForm"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "form"
-      ]
-    }
-  ]
-}
-```
-
-### `CacheContract2`
-
-```json
-{
-  "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
-  "oneOf": [
-    {
-      "description": "Legacy layout, which states its own solved-cache tolerance.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "legacy"
-        },
-        "cache": {
-          "description": "Solved-cache fit contract, absent when the record stated none.",
-          "$ref": "#/$defs/LegacyCache"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind"
-      ]
-    },
-    {
-      "description": "Revision-gated layout, which states the tolerance in its cache form.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "revision"
-        },
-        "form": {
-          "description": "Revision-gated form.",
-          "$ref": "#/$defs/LoftRevisionForm"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "form"
-      ]
-    }
-  ]
-}
-```
-
-### `CacheContract3`
-
-```json
-{
-  "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
-  "oneOf": [
-    {
-      "description": "Legacy layout, which states its own solved-cache tolerance.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "legacy"
-        },
-        "cache": {
-          "description": "Solved-cache fit contract, absent when the record stated none.",
-          "$ref": "#/$defs/LegacyCache"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind"
-      ]
-    },
-    {
-      "description": "Revision-gated layout, which states the tolerance in its cache form.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "revision"
-        },
-        "form": {
-          "description": "Revision-gated form.",
-          "$ref": "#/$defs/SweepRevisionForm"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "form"
-      ]
-    }
-  ]
-}
-```
-
-### `CacheContract4`
-
-```json
-{
-  "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
-  "oneOf": [
-    {
-      "description": "Legacy layout, which states its own solved-cache tolerance.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "legacy"
-        },
-        "cache": {
-          "description": "Solved-cache fit contract, absent when the record stated none.",
-          "$ref": "#/$defs/LegacyCache"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind"
-      ]
-    },
-    {
-      "description": "Revision-gated layout, which states the tolerance in its cache form.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "revision"
-        },
-        "form": {
-          "description": "Revision-gated form.",
-          "$ref": "#/$defs/RollingBallConstruction"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "form"
-      ]
-    }
-  ]
-}
-```
-
-### `CacheContract5`
+### `CacheContract_CacheFirstCurveForm`
 
 ```json
 {
@@ -5492,6 +5304,194 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
+### `CacheContract_LoftRevisionForm`
+
+```json
+{
+  "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
+  "oneOf": [
+    {
+      "description": "Legacy layout, which states its own solved-cache tolerance.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "legacy"
+        },
+        "cache": {
+          "description": "Solved-cache fit contract, absent when the record stated none.",
+          "$ref": "#/$defs/LegacyCache"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "description": "Revision-gated layout, which states the tolerance in its cache form.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "revision"
+        },
+        "form": {
+          "description": "Revision-gated form.",
+          "$ref": "#/$defs/LoftRevisionForm"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "form"
+      ]
+    }
+  ]
+}
+```
+
+### `CacheContract_RevisionSurfaceForm_VariableFlags_Real`
+
+```json
+{
+  "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
+  "oneOf": [
+    {
+      "description": "Legacy layout, which states its own solved-cache tolerance.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "legacy"
+        },
+        "cache": {
+          "description": "Solved-cache fit contract, absent when the record stated none.",
+          "$ref": "#/$defs/LegacyCache"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "description": "Revision-gated layout, which states the tolerance in its cache form.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "revision"
+        },
+        "form": {
+          "description": "Revision-gated form.",
+          "$ref": "#/$defs/RevisionSurfaceForm_VariableFlags_Real"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "form"
+      ]
+    }
+  ]
+}
+```
+
+### `CacheContract_RollingBallConstruction`
+
+```json
+{
+  "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
+  "oneOf": [
+    {
+      "description": "Legacy layout, which states its own solved-cache tolerance.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "legacy"
+        },
+        "cache": {
+          "description": "Solved-cache fit contract, absent when the record stated none.",
+          "$ref": "#/$defs/LegacyCache"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "description": "Revision-gated layout, which states the tolerance in its cache form.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "revision"
+        },
+        "form": {
+          "description": "Revision-gated form.",
+          "$ref": "#/$defs/RollingBallConstruction"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "form"
+      ]
+    }
+  ]
+}
+```
+
+### `CacheContract_SweepRevisionForm`
+
+```json
+{
+  "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
+  "oneOf": [
+    {
+      "description": "Legacy layout, which states its own solved-cache tolerance.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "legacy"
+        },
+        "cache": {
+          "description": "Solved-cache fit contract, absent when the record stated none.",
+          "$ref": "#/$defs/LegacyCache"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "description": "Revision-gated layout, which states the tolerance in its cache form.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "revision"
+        },
+        "form": {
+          "description": "Revision-gated form.",
+          "$ref": "#/$defs/SweepRevisionForm"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "form"
+      ]
+    }
+  ]
+}
+```
+
 ### `CacheFirstCurveForm`
 
 ```json
@@ -5505,7 +5505,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Approximation-cache form selected by the shared context enum.",
-      "$ref": "#/$defs/RevisionCacheForm2"
+      "$ref": "#/$defs/RevisionCacheForm_CacheFirstCurveParameterization"
     },
     "support_bounds": {
       "description": "Optional U/V bound fields following each ordered support surface.",
@@ -5622,56 +5622,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "type": "string",
       "const": "cont_same_gradient_same_curvature"
     }
-  ]
-}
-```
-
-### `CompoundComponent`
-
-```json
-{
-  "description": "One component and its native construction scalar.",
-  "type": "object",
-  "properties": {
-    "parameter": {
-      "description": "Scalar paired with this component.",
-      "type": "number",
-      "format": "double"
-    },
-    "component": {
-      "description": "Component geometry or its resolved identity.",
-      "$ref": "#/$defs/SurfaceId"
-    }
-  },
-  "additionalProperties": false,
-  "required": [
-    "parameter",
-    "component"
-  ]
-}
-```
-
-### `CompoundComponent2`
-
-```json
-{
-  "description": "One component and its native construction scalar.",
-  "type": "object",
-  "properties": {
-    "parameter": {
-      "description": "Scalar paired with this component.",
-      "type": "number",
-      "format": "double"
-    },
-    "component": {
-      "description": "Component geometry or its resolved identity.",
-      "$ref": "#/$defs/CurveId"
-    }
-  },
-  "additionalProperties": false,
-  "required": [
-    "parameter",
-    "component"
   ]
 }
 ```
@@ -6420,7 +6370,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Cache contract: the revision-gated fields surrounding the support and\nshared surface tail, or the legacy solved-cache tolerance this\nconstruction states instead.",
-      "$ref": "#/$defs/CacheContract"
+      "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
     },
     "discontinuities": {
       "description": "Six ordered solved-surface discontinuity arrays.",
@@ -7062,7 +7012,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "form": {
           "description": "Required revision-gated form.",
-          "$ref": "#/$defs/RevisionSurfaceForm"
+          "$ref": "#/$defs/RevisionSurfaceForm_VariableFlags_Real"
         }
       },
       "additionalProperties": false,
@@ -7528,6 +7478,45 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 {
   "type": "string",
   "pattern": "^[a-z0-9]+:[^:#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+:[^:#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+#[^#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+(?![\\s\\S])"
+}
+```
+
+### `InlineTSplineSubtransform`
+
+```json
+{
+  "description": "An inline T-spline program and its non-empty companion values.",
+  "oneOf": [
+    {
+      "description": "Inline line-oriented T-spline program and companion values.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "inline"
+        },
+        "program": {
+          "description": "Line-oriented topology and geometry program.",
+          "type": "string"
+        },
+        "separator": {
+          "description": "Optional native separator boolean.",
+          "type": "boolean",
+          "default": null
+        },
+        "values": {
+          "description": "Companion values program.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "program",
+        "values"
+      ]
+    }
+  ]
 }
 ```
 
@@ -8679,7 +8668,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Approximation-cache form selected by the shared tail enum.",
-      "$ref": "#/$defs/RevisionCacheForm"
+      "$ref": "#/$defs/RevisionCacheForm_RevisionSurfaceParameterization"
     },
     "discontinuities": {
       "description": "Six ordered discontinuity arrays following the fit tolerance.",
@@ -8969,32 +8958,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `NonEmptyMembers`
-
-```json
-{
-  "description": "A nonempty sequence of members in source order.\n\nThe members stay contiguous: the sequence is read through slice patterns\nand slice methods. The mint refuses an empty list, `push` only grows, and\n`DerefMut` hands out `&mut [T]`, which cannot shorten the sequence, so no\nreader has to ask whether a member is there.",
-  "type": "array",
-  "items": {
-    "$ref": "#/$defs/Point3"
-  },
-  "minItems": 1
-}
-```
-
-### `NonEmptyMembers2`
-
-```json
-{
-  "description": "A nonempty sequence of members in source order.\n\nThe members stay contiguous: the sequence is read through slice patterns\nand slice methods. The mint refuses an empty list, `push` only grows, and\n`DerefMut` hands out `&mut [T]`, which cannot shorten the sequence, so no\nreader has to ask whether a member is there.",
-  "type": "array",
-  "items": {
-    "$ref": "#/$defs/PolylineVertex"
-  },
-  "minItems": 1
-}
-```
-
 ### `NurbsCurve`
 
 ```json
@@ -9256,7 +9219,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "form": {
           "description": "Revision-gated form whose carrier run is exactly four booleans.",
-          "$ref": "#/$defs/RevisionSurfaceForm2"
+          "$ref": "#/$defs/RevisionSurfaceForm_FourFlags_Real"
         }
       },
       "additionalProperties": false,
@@ -9976,6 +9939,19 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
+### `Point3NonEmptyMembers`
+
+```json
+{
+  "description": "A nonempty sequence of members in source order.\n\nThe members stay contiguous: the sequence is read through slice patterns\nand slice methods. The mint refuses an empty list, `push` only grows, and\n`DerefMut` hands out `&mut [T]`, which cannot shorten the sequence, so no\nreader has to ask whether a member is there.",
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/Point3"
+  },
+  "minItems": 1
+}
+```
+
 ### `PolarNurbsPole`
 
 ```json
@@ -10110,7 +10086,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "points": {
           "description": "Ordered model-space samples.",
-          "$ref": "#/$defs/NonEmptyMembers"
+          "$ref": "#/$defs/Point3NonEmptyMembers"
         }
       },
       "additionalProperties": false,
@@ -10129,7 +10105,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "vertices": {
           "description": "Ordered samples, each with its source parameter.",
-          "$ref": "#/$defs/NonEmptyMembers2"
+          "$ref": "#/$defs/PolylineVertexNonEmptyMembers"
         }
       },
       "additionalProperties": false,
@@ -10164,6 +10140,19 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     "parameter",
     "point"
   ]
+}
+```
+
+### `PolylineVertexNonEmptyMembers`
+
+```json
+{
+  "description": "A nonempty sequence of members in source order.\n\nThe members stay contiguous: the sequence is read through slice patterns\nand slice methods. The mint refuses an empty list, `push` only grows, and\n`DerefMut` hands out `&mut [T]`, which cannot shorten the sequence, so no\nreader has to ask whether a member is there.",
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/PolylineVertex"
+  },
+  "minItems": 1
 }
 ```
 
@@ -10265,7 +10254,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "description": "Component curves in construction order.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/CompoundComponent2"
+            "$ref": "#/$defs/CompoundComponent_CurveId"
           }
         },
         "cache": {
@@ -10541,7 +10530,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "cache": {
           "description": "Cache contract: the cache-first shared-context fields, or the legacy\nsolved-cache tolerance the context-first layout states instead.",
-          "$ref": "#/$defs/CacheContract5"
+          "$ref": "#/$defs/CacheContract_CacheFirstCurveForm"
         },
         "distance": {
           "description": "Signed model-space offset distance.",
@@ -10982,7 +10971,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "description": "Component surfaces in construction order.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/CompoundComponent"
+            "$ref": "#/$defs/CompoundComponent_SurfaceId"
           }
         },
         "cache": {
@@ -11063,7 +11052,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "cache": {
           "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.",
-          "$ref": "#/$defs/CacheContract"
+          "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
         }
       },
       "additionalProperties": false,
@@ -11131,7 +11120,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "cache": {
           "description": "Cache contract: the revision-gated loft form, or the legacy solved-cache tolerance this construction states instead.",
-          "$ref": "#/$defs/CacheContract2"
+          "$ref": "#/$defs/CacheContract_LoftRevisionForm"
         }
       },
       "additionalProperties": false,
@@ -11391,7 +11380,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "cache": {
           "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.\nThe directrix parameter interval is `parameter_interval`.",
-          "$ref": "#/$defs/CacheContract"
+          "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
         }
       },
       "additionalProperties": false,
@@ -11482,7 +11471,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "cache": {
           "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.\nThe profile curve's optional endpoints are `reference_endpoints`.",
-          "$ref": "#/$defs/CacheContract"
+          "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
         }
       },
       "additionalProperties": false,
@@ -11547,7 +11536,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "cache": {
           "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.",
-          "$ref": "#/$defs/CacheContract"
+          "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
         }
       },
       "additionalProperties": false,
@@ -11910,7 +11899,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "cache": {
           "description": "Cache contract: the native rolling-ball construction, which states its\nown cache form, or the legacy solved-cache tolerance stated instead.",
-          "$ref": "#/$defs/CacheContract4"
+          "$ref": "#/$defs/CacheContract_RollingBallConstruction"
         }
       },
       "additionalProperties": false,
@@ -12060,7 +12049,70 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `RevisionCacheForm`
+### `RevisionCacheForm_CacheFirstCurveParameterization`
+
+```json
+{
+  "description": "Mutually exclusive payloads of a revision-gated approximation cache.",
+  "oneOf": [
+    {
+      "description": "A solved cache followed by its carrier-specific cache contract.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "solved_cache"
+        },
+        "fit_tolerance": {
+          "description": "Carrier-specific solved-cache contract.",
+          "$ref": "#/$defs/FitTolerance"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "fit_tolerance"
+      ]
+    },
+    {
+      "description": "Parameterization stored in place of a solved cache.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "parameterization"
+        },
+        "interval": {
+          "description": "Curve interval, an ordered `[lo, hi]` pair of optional bounds. `None` is\na false bound-presence flag.",
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "closed_form": {
+          "description": "Closed-form enum following the interval.",
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "interval",
+        "closed_form"
+      ]
+    }
+  ]
+}
+```
+
+### `RevisionCacheForm_RevisionSurfaceParameterization`
 
 ```json
 {
@@ -12155,69 +12207,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `RevisionCacheForm2`
-
-```json
-{
-  "description": "Mutually exclusive payloads of a revision-gated approximation cache.",
-  "oneOf": [
-    {
-      "description": "A solved cache followed by its carrier-specific cache contract.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "solved_cache"
-        },
-        "fit_tolerance": {
-          "description": "Carrier-specific solved-cache contract.",
-          "$ref": "#/$defs/FitTolerance"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "fit_tolerance"
-      ]
-    },
-    {
-      "description": "Parameterization stored in place of a solved cache.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "parameterization"
-        },
-        "interval": {
-          "description": "Curve interval, an ordered `[lo, hi]` pair of optional bounds. `None` is\na false bound-presence flag.",
-          "type": "array",
-          "items": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "closed_form": {
-          "description": "Closed-form enum following the interval.",
-          "type": "integer",
-          "format": "int64"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "interval",
-        "closed_form"
-      ]
-    }
-  ]
-}
-```
-
 ### `RevisionCompoundLoftConstruction`
 
 ```json
@@ -12231,7 +12220,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Approximation-cache form selected by the shared tail enum.",
-      "$ref": "#/$defs/RevisionCacheForm"
+      "$ref": "#/$defs/RevisionCacheForm_RevisionSurfaceParameterization"
     },
     "discontinuities": {
       "description": "Six ordered discontinuity arrays following the fit tolerance.",
@@ -12465,7 +12454,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "radius_selector": {
       "description": "Integer-valued optional-radius selector following the radii.",
-      "$ref": "#/$defs/RollingBallRadiusSelector"
+      "$ref": "#/$defs/RollingBallRadiusSelector_PositiveInteger"
     },
     "u_range": {
       "description": "Native optional U interval endpoints.",
@@ -12515,7 +12504,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Approximation-cache form selected by the shared tail enum.",
-      "$ref": "#/$defs/RevisionCacheForm"
+      "$ref": "#/$defs/RevisionCacheForm_RevisionSurfaceParameterization"
     },
     "discontinuities": {
       "description": "Six ordered discontinuity arrays following the fit tolerance.",
@@ -12568,7 +12557,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `RevisionSurfaceForm`
+### `RevisionSurfaceForm_FourFlags_Real`
 
 ```json
 {
@@ -12623,11 +12612,13 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "type": "array",
       "items": {
         "type": "boolean"
-      }
+      },
+      "minItems": 4,
+      "maxItems": 4
     },
     "cache": {
       "description": "Approximation-cache form selected by the shared tail enum.",
-      "$ref": "#/$defs/RevisionCacheForm"
+      "$ref": "#/$defs/RevisionCacheForm_RevisionSurfaceParameterization"
     },
     "discontinuities": {
       "description": "Six ordered discontinuity arrays following the fit tolerance.",
@@ -12669,7 +12660,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `RevisionSurfaceForm2`
+### `RevisionSurfaceForm_VariableFlags_Real`
 
 ```json
 {
@@ -12724,13 +12715,11 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "type": "array",
       "items": {
         "type": "boolean"
-      },
-      "minItems": 4,
-      "maxItems": 4
+      }
     },
     "cache": {
       "description": "Approximation-cache form selected by the shared tail enum.",
-      "$ref": "#/$defs/RevisionCacheForm"
+      "$ref": "#/$defs/RevisionCacheForm_RevisionSurfaceParameterization"
     },
     "discontinuities": {
       "description": "Six ordered discontinuity arrays following the fit tolerance.",
@@ -12887,7 +12876,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "radius_selector": {
       "description": "Optional-radius selector field.",
-      "$ref": "#/$defs/RollingBallRadiusSelector2"
+      "$ref": "#/$defs/RollingBallRadiusSelector_Real"
     },
     "u_range": {
       "description": "Native optional U interval endpoints.",
@@ -12937,7 +12926,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Approximation-cache form selected by the shared tail enum.",
-      "$ref": "#/$defs/RevisionCacheForm"
+      "$ref": "#/$defs/RevisionCacheForm_RevisionSurfaceParameterization"
     },
     "discontinuities": {
       "description": "Six ordered ASM discontinuity arrays closing the shared tail.",
@@ -13104,7 +13093,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `RollingBallRadiusSelector`
+### `RollingBallRadiusSelector_PositiveInteger`
 
 ```json
 {
@@ -13147,7 +13136,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `RollingBallRadiusSelector2`
+### `RollingBallRadiusSelector_Real`
 
 ```json
 {
@@ -14827,31 +14816,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `SurfaceCurveCacheFirst`
-
-```json
-{
-  "description": "Cache-first surface-curve tail paired with its family-specific flags.",
-  "type": "object",
-  "properties": {
-    "form": {
-      "description": "Family-independent cache-first fields.",
-      "$ref": "#/$defs/SurfaceCurveTail"
-    },
-    "flags": {
-      "description": "Flags admitted by the selected surface-curve family.",
-      "type": "boolean"
-    }
-  },
-  "additionalProperties": false,
-  "required": [
-    "form",
-    "flags"
-  ]
-}
-```
-
-### `SurfaceCurveCacheFirst2`
+### `SurfaceCurveCacheFirst_ParametricFlags`
 
 ```json
 {
@@ -14865,6 +14830,30 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     "flags": {
       "description": "Flags admitted by the selected surface-curve family.",
       "$ref": "#/$defs/ParametricSurfaceCurveFlags"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "form",
+    "flags"
+  ]
+}
+```
+
+### `SurfaceCurveCacheFirst_SingleFlag`
+
+```json
+{
+  "description": "Cache-first surface-curve tail paired with its family-specific flags.",
+  "type": "object",
+  "properties": {
+    "form": {
+      "description": "Family-independent cache-first fields.",
+      "$ref": "#/$defs/SurfaceCurveTail"
+    },
+    "flags": {
+      "description": "Flags admitted by the selected surface-curve family.",
+      "type": "boolean"
     }
   },
   "additionalProperties": false,
@@ -14895,7 +14884,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "tail": {
           "description": "Cache-first fields, when this is not the prefix-first layout.",
-          "$ref": "#/$defs/SurfaceCurveCacheFirst"
+          "$ref": "#/$defs/SurfaceCurveCacheFirst_SingleFlag"
         }
       },
       "additionalProperties": false,
@@ -14918,7 +14907,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "tail": {
           "description": "Cache-first fields, when this is not the prefix-first layout.",
-          "$ref": "#/$defs/SurfaceCurveCacheFirst"
+          "$ref": "#/$defs/SurfaceCurveCacheFirst_SingleFlag"
         }
       },
       "additionalProperties": false,
@@ -14941,7 +14930,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "tail": {
           "description": "Cache-first fields with the parametric-only second flag.",
-          "$ref": "#/$defs/SurfaceCurveCacheFirst2"
+          "$ref": "#/$defs/SurfaceCurveCacheFirst_ParametricFlags"
         }
       },
       "additionalProperties": false,
@@ -14964,7 +14953,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "tail": {
           "description": "Cache-first fields, when this is not the prefix-first layout.",
-          "$ref": "#/$defs/SurfaceCurveCacheFirst"
+          "$ref": "#/$defs/SurfaceCurveCacheFirst_SingleFlag"
         }
       },
       "additionalProperties": false,
@@ -14995,7 +14984,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Approximation-cache form selected by the shared context enum.",
-      "$ref": "#/$defs/RevisionCacheForm2"
+      "$ref": "#/$defs/RevisionCacheForm_CacheFirstCurveParameterization"
     },
     "support_bounds": {
       "description": "Optional U/V bound fields following each ordered support surface.",
@@ -15083,7 +15072,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Approximation-cache form selected by the shared tail enum.",
-      "$ref": "#/$defs/RevisionCacheForm"
+      "$ref": "#/$defs/RevisionCacheForm_RevisionSurfaceParameterization"
     }
   },
   "additionalProperties": false,
@@ -15111,7 +15100,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Cache contract: the revision-gated form, or the legacy solved-cache\ntolerance this construction states instead.",
-      "$ref": "#/$defs/CacheContract3"
+      "$ref": "#/$defs/CacheContract_SweepRevisionForm"
     },
     "layout": {
       "description": "Structurally selected sweep layout.",
@@ -15745,7 +15734,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "resolved": {
           "description": "Resolved shared program.",
-          "$ref": "#/$defs/inline"
+          "$ref": "#/$defs/InlineTSplineSubtransform"
         }
       },
       "additionalProperties": false,
@@ -15814,7 +15803,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Cache contract: the revision-gated form, or the legacy solved-cache\ntolerance this construction states instead. The revision layout stores\nthe shared tail first, then four optional parameter values\n(`support_bounds`), the type code as an enum, the nested subtransform\nscope, and the trailing integer.",
-      "$ref": "#/$defs/CacheContract"
+      "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
     }
   },
   "additionalProperties": false,
@@ -17536,45 +17525,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "required": [
     "point",
     "weight"
-  ]
-}
-```
-
-### `inline`
-
-```json
-{
-  "description": "An inline T-spline program and its non-empty companion values.",
-  "oneOf": [
-    {
-      "description": "Inline line-oriented T-spline program and companion values.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "inline"
-        },
-        "program": {
-          "description": "Line-oriented topology and geometry program.",
-          "type": "string"
-        },
-        "separator": {
-          "description": "Optional native separator boolean.",
-          "type": "boolean",
-          "default": null
-        },
-        "values": {
-          "description": "Companion values program.",
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "program",
-        "values"
-      ]
-    }
   ]
 }
 ```
