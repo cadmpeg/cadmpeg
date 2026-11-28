@@ -1578,7 +1578,7 @@ fn consolidated_line_profiles(
             cadmpeg_ir::geometry::analytic::LineCurve::new(line.origin, line.direction.into());
         profiles.push(ConsolidatedLineProfile {
             curve: Curve {
-                parameter_range: None,
+                parameter_range: Some(line.range),
                 id,
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(payload)),
                 source_object: Some(cgm_source_key(

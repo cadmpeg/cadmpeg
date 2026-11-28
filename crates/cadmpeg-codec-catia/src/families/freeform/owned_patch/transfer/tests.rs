@@ -731,3 +731,161 @@ fn unresolved_selected_group_withholds_complete_exact() {
         "topology.owned-patch-subset"
     );
 }
+
+#[test]
+fn hidden_inverted_and_multi_lump_closed_solids_validate_cleanly() {
+    let make_box = |offset_x: f64, face_base: usize, body_slot: usize, forward: bool| {
+        let corners = [
+            Point3::new(offset_x, 0.0, 0.0),
+            Point3::new(offset_x + 2.0, 0.0, 0.0),
+            Point3::new(offset_x + 2.0, 2.0, 0.0),
+            Point3::new(offset_x, 2.0, 0.0),
+            Point3::new(offset_x, 0.0, 2.0),
+            Point3::new(offset_x + 2.0, 0.0, 2.0),
+            Point3::new(offset_x + 2.0, 2.0, 2.0),
+            Point3::new(offset_x, 2.0, 2.0),
+        ];
+        let edge_defs = [
+            (0, 1),
+            (1, 2),
+            (2, 3),
+            (3, 0),
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 4),
+            (0, 4),
+            (1, 5),
+            (2, 6),
+            (3, 7),
+        ];
+        let make_face = |face_id,
+                         origin: Point3,
+                         normal: Vector3,
+                         u_axis: Vector3,
+                         edges: [(usize, bool); 4]| {
+            let plane = PlaneSurface::try_new(origin, normal, u_axis).expect("box plane");
+            let v_axis = normal.cross(u_axis);
+            let sides = edges
+                .into_iter()
+                .map(|(edge_idx, edge_fwd)| {
+                    let (a, b) = edge_defs[edge_idx];
+                    let pts = [corners[a], corners[b]];
+                    let uv = pts.map(|p| {
+                        let d = p.vector_from(origin);
+                        [d.dot(u_axis), d.dot(v_axis)]
+                    });
+                    Use {
+                        edge: face_base + edge_idx,
+                        vertices: [(face_base + a, pts[0]), (face_base + b, pts[1])],
+                        curve: NurbsCurve::from_lanes(
+                            1,
+                            vec![0.0, 0.0, 1.0, 1.0],
+                            pts.to_vec(),
+                            None,
+                            false,
+                        )
+                        .expect("box edge"),
+                        pcurve: line_pcurve([0.0, 1.0], uv).expect("box pcurve"),
+                        forward: edge_fwd,
+                        inferred_accuracy: None,
+                        lift_error_mm: 0.0,
+                    }
+                })
+                .collect();
+            Patch {
+                face: face_base + face_id,
+                body: (0, body_slot),
+                forward,
+                sense_inferred: false,
+                surface_fit: None,
+                surface: SolvedSurfaceGeometry::Plane(plane),
+                priority: 0,
+                sides,
+                inner_starts: Vec::new(),
+                recovery: SheetBoundaryRecovery::default(),
+            }
+        };
+        vec![
+            make_face(
+                1,
+                corners[0],
+                Vector3::new(0.0, 0.0, -1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                [(3, false), (2, false), (1, false), (0, false)],
+            ),
+            make_face(
+                2,
+                corners[4],
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                [(4, true), (5, true), (6, true), (7, true)],
+            ),
+            make_face(
+                3,
+                corners[0],
+                Vector3::new(0.0, -1.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                [(0, true), (9, true), (4, false), (8, false)],
+            ),
+            make_face(
+                4,
+                corners[3],
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(-1.0, 0.0, 0.0),
+                [(2, true), (11, true), (6, false), (10, false)],
+            ),
+            make_face(
+                5,
+                corners[0],
+                Vector3::new(-1.0, 0.0, 0.0),
+                Vector3::new(0.0, -1.0, 0.0),
+                [(3, true), (8, true), (7, false), (11, false)],
+            ),
+            make_face(
+                6,
+                corners[1],
+                Vector3::new(1.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                [(1, true), (10, true), (5, false), (9, false)],
+            ),
+        ]
+    };
+    let mut patches = make_box(0.0, 100, 10, false);
+    patches.extend(make_box(10.0, 200, 20, true));
+    let mut roots = BodyRoots::new();
+    roots.insert((0, 10), [1].into());
+    roots.insert((0, 20), [1].into());
+    let mut ir = CadIr::empty();
+    let mut annotations = AnnotationBuilder::new();
+    let mut refusal = LaneRefusals::new();
+    let outcome = crate::test_support::with_service_context(|ctx| {
+        append_with_wires(
+            &mut ir,
+            &mut annotations,
+            TransferInput {
+                patches,
+                wires: Vec::new(),
+                body_roots: &roots,
+                selected_face_count: 12,
+                selected_wire_count: 0,
+                unresolved_selected_groups: 0,
+                hidden_source: Some(0),
+            },
+            &mut refusal,
+            &mut FamilyEntityAdmission::new(ctx),
+        )
+    })
+    .expect("hidden multi-lump solid transfer");
+    assert!(outcome.complete_exact);
+    assert!(outcome.loss.is_none());
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
+    assert_eq!(ir.geometry.bodies[0].visible, Some(false));
+    assert_eq!(ir.geometry.regions.len(), 2);
+    assert_eq!(ir.geometry.shells.len(), 2);
+    ir.finalize();
+    cadmpeg_ir::examples::add_document_root(&mut ir);
+    let report = cadmpeg_ir::validate_neutral(&ir, vec![]).expect("validate multi-lump solid");
+    assert!(report.is_ok(), "{:?}", report.findings);
+}

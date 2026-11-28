@@ -93,8 +93,8 @@ pub(super) fn sheet_references_with_flags(
     flags: u8,
 ) -> Option<(Vec<crate::wire::bytes::AllocationReference>, &[u8])> {
     let (count, mut at) = match (*bytes.first()?, family) {
-        (0x18, Family::A) => (usize::from(View::u16_le_at(bytes, 1)?), 3),
-        (0x08, Family::A) => (usize::from(*bytes.get(1)?), 2),
+        (0x18, Family::A | Family::B) => (usize::from(View::u16_le_at(bytes, 1)?), 3),
+        (0x08, Family::A | Family::B) => (usize::from(*bytes.get(1)?), 2),
         (lead, _) => (usize::from(lead.checked_sub(0x80)?), 1),
     };
     if count == 0 {
@@ -110,20 +110,34 @@ pub(super) fn sheet_references_with_flags(
     ))
 }
 
-fn roster_bits(mut view: View<'_>, count: usize, flags: u8) -> Option<&[u8]> {
-    if view.u8()? != 0 {
-        return None;
-    }
-    let bits = view.take((count + 4).div_ceil(8))?;
+fn roster_bits(view: View<'_>, count: usize, flags: u8) -> Option<&[u8]> {
+    let bit_bytes = (count + 4).div_ceil(8);
     let used = (count + 4) % 8;
-    if bits[0] & 0x0f != flags
-        || (used != 0 && bits.last()? >> used != 0)
-        || view.u8()? != 0x03
-        || view.remaining() != 0
-    {
-        return None;
+    let mut standard = view;
+    if standard.u8() == Some(0) {
+        if let Some(bits) = standard.take(bit_bytes) {
+            if bits[0] & 0x0f == flags
+                && (used == 0 || bits.last()? >> used == 0)
+                && standard.u8() == Some(0x03)
+                && standard.remaining() == 0
+            {
+                return Some(bits);
+            }
+        }
     }
-    Some(bits)
+    let mut uncompressed = view;
+    if uncompressed.remaining() == bit_bytes + 2 {
+        let bits = uncompressed.take(bit_bytes)?;
+        let trailer = uncompressed.take(2)?;
+        if bits[0] & 0x0f == flags
+            && (used == 0 || bits.last()? >> used == 0)
+            && matches!(trailer, [0xff, 0xff] | [0x00, 0x00])
+            && uncompressed.remaining() == 0
+        {
+            return Some(bits);
+        }
+    }
+    None
 }
 
 pub(super) fn allocation_width(bytes: &[u8], frame: &ConsolidatedRecord) -> Option<usize> {

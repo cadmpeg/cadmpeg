@@ -46,10 +46,19 @@ pub(super) fn root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
     else {
         return false;
     };
+    if next.class() == 0x65
+        && next.flag() == Flag::Flag03
+        && payload(bytes, &next).and_then(uncompressed_lump).is_some()
+    {
+        return true;
+    }
     next.class() == 0x61
         && next.flag() == Flag::Flag03
         && payload(bytes, &next)
-            .and_then(|p| sheet_references(p, next.family()))
+            .and_then(|p| {
+                sheet_references_with_flags(p, next.family(), 3)
+                    .or_else(|| sheet_references_with_flags(p, next.family(), 1))
+            })
             .is_some()
 }
 
@@ -80,6 +89,7 @@ fn increasing_slots(
             AllocationReferenceEncoding::OwnedChild
                 | AllocationReferenceEncoding::TaggedU8
                 | AllocationReferenceEncoding::TaggedU16
+                | AllocationReferenceEncoding::TaggedU24
         ) {
             return None;
         }
@@ -97,11 +107,89 @@ fn shell_slots(bytes: &[u8]) -> Option<Vec<usize>> {
 }
 
 fn domain_slots(bytes: &[u8], require_zero_start: bool) -> Option<Vec<usize>> {
-    let count = bytes.first()?.checked_sub(0x80)?;
-    let mut at = 1;
+    let (count, mut at) = match *bytes.first()? {
+        0x08 => (*bytes.get(1)?, 2),
+        lead => (lead.checked_sub(0x80)?, 1),
+    };
     let slots = increasing_slots(bytes, usize::from(count), &mut at, require_zero_start)?;
-    bounds_trailer(bytes.get(at..)?, count)?;
+    let tail = bytes.get(at..)?;
+    bounds_trailer(tail, count).or_else(|| uncompressed_bounds_trailer(tail, count))?;
     Some(slots)
+}
+
+fn is_uncompressed_group(bytes: &[u8]) -> bool {
+    let Some((count, mut at)) = (match bytes.first().copied() {
+        Some(0x08) => bytes.get(1).copied().map(|c| (c, 2)),
+        Some(lead) => lead.checked_sub(0x80).map(|c| (c, 1)),
+        None => None,
+    }) else {
+        return false;
+    };
+    if increasing_slots(bytes, usize::from(count), &mut at, true).is_none() {
+        return false;
+    }
+    bytes
+        .get(at..)
+        .and_then(|tail| uncompressed_bounds_trailer(tail, count))
+        .is_some()
+}
+
+fn uncompressed_bounds_trailer(bytes: &[u8], count: u8) -> Option<&[u8]> {
+    let mut tail = View::over_retained(bytes);
+    if tail.u32_le()? != u32::from(count) {
+        return None;
+    }
+    match tail.u8()? {
+        0 => {}
+        1 => {
+            for _ in 0..3 {
+                let lo = tail.f32_le()?;
+                let hi = tail.f32_le()?;
+                if !lo.is_finite() || !hi.is_finite() || lo > hi {
+                    return None;
+                }
+            }
+        }
+        _ => return None,
+    }
+    let trailer = tail.take(tail.remaining())?;
+    matches!(
+        trailer,
+        [0xea, 0x0f] | [0xff, 0xff] | [0x00, 0x00] | [0xc1, 0x10]
+    )
+    .then_some(trailer)
+}
+
+fn uncompressed_lump(bytes: &[u8]) -> Option<Vec<AllocationReference>> {
+    let (count, mut at) = match *bytes.first()? {
+        0x08 => (usize::from(*bytes.get(1)?), 2),
+        lead => (usize::from(lead.checked_sub(0x80)?), 1),
+    };
+    if count == 0 {
+        return None;
+    }
+    let refs = (0..count)
+        .map(|_| allocation_reference(bytes, &mut at))
+        .collect::<Option<Vec<_>>>()?;
+    let mut tail = View::over_retained(bytes.get(at..)?);
+    if tail.u32_le()? != u32::try_from(count).ok()? || tail.take(2)? != [0x03, 0x00] {
+        return None;
+    }
+    tail.is_empty().then_some(refs)
+}
+
+fn shell_container(bytes: &[u8]) -> Option<Vec<AllocationReference>> {
+    let (count, mut at) = match *bytes.first()? {
+        0x08 => (usize::from(*bytes.get(1)?), 2),
+        lead => (usize::from(lead.checked_sub(0x80)?), 1),
+    };
+    if count == 0 {
+        return None;
+    }
+    let refs = (0..count)
+        .map(|_| allocation_reference(bytes, &mut at))
+        .collect::<Option<Vec<_>>>()?;
+    (at == bytes.len()).then_some(refs)
 }
 
 fn backward_shell_distance(bytes: &[u8]) -> Option<usize> {
@@ -145,19 +233,31 @@ fn bounds_trailer(bytes: &[u8], count: u8) -> Option<&[u8]> {
 fn roster(bytes: &[u8], family: Family) -> Option<(Vec<usize>, &[u8])> {
     let (count, mut at) = match (*bytes.first()?, family) {
         (0x18, Family::A) => return wide_roster(bytes, 3),
-        (0x08, Family::A) => (usize::from(*bytes.get(1)?), 2),
+        (0x08, Family::A | Family::B) => (usize::from(*bytes.get(1)?), 2),
         (lead, _) => (usize::from(lead.checked_sub(0x80)?), 1),
     };
     let slots = increasing_slots(bytes, count, &mut at, false)?;
-    let bits = bytes.get(at..)?.strip_prefix(&[0])?.strip_suffix(&[3])?;
+    let tail = bytes.get(at..)?;
+    let bit_bytes = (count + 4).div_ceil(8);
     let used = (count + 4) % 8;
-    if bits.len() != (count + 4).div_ceil(8)
-        || bits.first()? & 0x0f != 3
-        || (used != 0 && bits.last()? >> used != 0)
-    {
-        return None;
+    if let Some(bits) = tail.strip_prefix(&[0]).and_then(|t| t.strip_suffix(&[3])) {
+        if bits.len() == bit_bytes
+            && bits.first()? & 0x0f == 3
+            && (used == 0 || bits.last()? >> used == 0)
+        {
+            return Some((slots, bits));
+        }
     }
-    Some((slots, bits))
+    if tail.len() == bit_bytes + 2 {
+        let (bits, trailer) = tail.split_at(bit_bytes);
+        if matches!(bits.first()? & 0x0f, 1 | 3)
+            && (used == 0 || bits.last()? >> used == 0)
+            && matches!(trailer, [0xff, 0xff] | [0x00, 0x00])
+        {
+            return Some((slots, bits));
+        }
+    }
+    None
 }
 
 fn allocation_run_start(
@@ -298,7 +398,8 @@ impl Allocations {
                 (frame.family() == Family::B
                     && frame.flag() == Flag::Flag13
                     && frame.class() == 0x5b)
-                    || frame.class() == 0x65
+                    || (frame.class() == 0x65
+                        && payload(bytes, frame) == Some(&[0x81, 0x03, 0x05, 0x0d]))
             })
             .map_or(self.limit, |(index, _)| self.starts[index]);
         self.faces_in_range(bytes, &shells, base, group_limit)
@@ -316,6 +417,44 @@ impl Allocations {
             let slot = base.checked_add(rel_slot)?;
             let shell = self.starts.binary_search(&slot).ok()?;
             let frame = &self.records[shell];
+            if frame.class() == 0x65 && frame.flag() == Flag::Flag03 {
+                let lump_refs = uncompressed_lump(payload(bytes, frame)?)?;
+                let mut seen = BTreeSet::new();
+                for lump_ref in lump_refs {
+                    let container = self.resolve(shell, lump_ref, false)?;
+                    let cframe = &self.records[container];
+                    if cframe.class() != 0x60 || cframe.flag() != Flag::Flag03 {
+                        return None;
+                    }
+                    let shell_refs = shell_container(payload(bytes, cframe)?)?;
+                    for shell_ref in shell_refs {
+                        let roster_idx = self.resolve(container, shell_ref, false)?;
+                        let rframe = &self.records[roster_idx];
+                        if rframe.class() != 0x61 || rframe.flag() != Flag::Flag03 {
+                            return None;
+                        }
+                        let rpayload = payload(bytes, rframe)?;
+                        let (references, bits) =
+                            sheet_references_with_flags(rpayload, rframe.family(), 1).or_else(
+                                || sheet_references_with_flags(rpayload, rframe.family(), 3),
+                            )?;
+                        for (index, reference) in references.into_iter().enumerate() {
+                            let face = self.resolve(roster_idx, reference, true)?;
+                            let f = &self.records[face];
+                            if f.class() != 0x5f
+                                || f.family() != Family::B
+                                || f.flag() != Flag::Flag03
+                                || !seen.insert(face)
+                            {
+                                return None;
+                            }
+                            let bit = index + 4;
+                            output.push((roster_idx, face, bits[bit / 8] & (1 << (bit % 8)) != 0));
+                        }
+                    }
+                }
+                continue;
+            }
             if frame.class() != 0x61 || frame.flag() != Flag::Flag03 {
                 return None;
             }
@@ -500,6 +639,7 @@ pub(super) struct SelectedGroups {
     groups: BTreeSet<usize>,
     pub(super) legacy_bodies: BTreeSet<super::roster::RecordKey>,
     legacy_roots: BodyRoots,
+    pub(super) all_hidden: bool,
 }
 
 pub(super) struct Sheets {
@@ -548,10 +688,23 @@ fn selected_groups(
         let Some(indices) = selected_indices(&alloc, &selection.allocation_ends) else {
             continue;
         };
-        let groups = indices
-            .iter()
-            .map(|&index| alloc.records[index].source_range().start)
-            .collect::<BTreeSet<_>>();
+        let groups = if selection.allocation_ends.is_empty() {
+            alloc
+                .records
+                .iter()
+                .filter(|frame| {
+                    frame.family() == Family::B
+                        && frame.class() == 0x5b
+                        && frame.flag() == Flag::Flag13
+                })
+                .map(|frame| frame.source_range().start)
+                .collect::<BTreeSet<_>>()
+        } else {
+            indices
+                .iter()
+                .map(|&index| alloc.records[index].source_range().start)
+                .collect::<BTreeSet<_>>()
+        };
         let mut legacy_bodies = BTreeSet::new();
         let mut legacy_roots = BodyRoots::new();
         for index in indices {
@@ -584,6 +737,7 @@ fn selected_groups(
             groups,
             legacy_bodies,
             legacy_roots,
+            all_hidden: selection.allocation_ends.is_empty(),
         });
     }
     Ok(selected)
@@ -653,10 +807,9 @@ pub(super) fn patches(
             Entry::Vacant(entry) => entry.insert(logical_bytes(ctx, data, extents)?),
         };
         let bytes = bytes.as_ref();
-        if selected
-            .as_ref()
-            .is_some_and(|selected| selected.source == source && !selected.groups.contains(&start))
-        {
+        if selected.as_ref().is_some_and(|selected| {
+            !selected.all_hidden && selected.source == source && !selected.groups.contains(&start)
+        }) {
             let Some(group) = parse_consolidated_allocation_record(bytes, start, bytes.len())
             else {
                 continue;
@@ -756,6 +909,9 @@ pub(super) fn patches(
             ));
             let members = alloc.faces_from_group(bytes, group);
             if members.is_some() {
+                if payload(bytes, group).is_some_and(is_uncompressed_group) {
+                    end_anchored = true;
+                }
                 (Some((source, run_start)), alloc, members)
             } else {
                 let group_index = alloc
@@ -813,12 +969,22 @@ pub(super) fn patches(
                         })
                         .cloned()
                         .collect::<Vec<_>>();
-                    let decoded = crate::families::a5a8::records::a5_owned_surfaces_from_records(
-                        bytes, &uncached, refusal,
-                    )?
-                    .into_iter()
-                    .map(|surface| (surface.pos, surface.geometry))
-                    .collect();
+                    let mut decoded: BTreeMap<usize, _> =
+                        crate::families::a5a8::records::a5_owned_surfaces_from_records(
+                            bytes, &uncached, refusal,
+                        )?
+                        .into_iter()
+                        .map(|surface| (surface.pos, surface.geometry))
+                        .collect();
+                    for frame in &uncached {
+                        if let Entry::Vacant(slot) = decoded.entry(frame.byte_offset()) {
+                            if let Some(surface) = payload(bytes, frame)
+                                .and_then(super::sheet_carrier::uncompressed_nurbs_surface)
+                            {
+                                slot.insert(surface);
+                            }
+                        }
+                    }
                     Rc::clone(entry.insert(Rc::new(decoded)))
                 }
             }
@@ -1343,5 +1509,33 @@ mod tests {
         };
         assert_eq!(alloc.resolve(0, end_slot_ref, false), None);
         assert_eq!(alloc.resolve_or_end(0, end_slot_ref, false), Some(1));
+    }
+
+    #[test]
+    fn uncompressed_group_traverses_lump_container_roster_and_end_anchored_faces() {
+        let mut bytes = vec![0xb2, 0x13, 0x5b, 33, 5, 0x81, 0x03];
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.push(1);
+        bytes.extend([0_u8; 24]);
+        bytes.extend([0xff, 0xff]);
+        let group = parse_consolidated_record(&bytes, 0, bytes.len()).expect("group");
+        let start = bytes.len();
+        // 0x65 lump -> 0x60 container -> 0x61 roster (uncompressed ff ff trailer) -> 0x5f face
+        let mut lump = vec![0xb2, 3, 0x65, 8, 5, 0x81, 0x03];
+        lump.extend(1_u32.to_le_bytes());
+        lump.extend([0x03, 0x00]);
+        let container = [0xb2, 3, 0x60, 2, 5, 0x81, 0x03];
+        let roster_frame = [0xb2, 3, 0x61, 5, 5, 0x81, 0x03, 0x11, 0xff, 0xff];
+        let face = [0xb2, 3, 0x5f, 4, 5, 0x82, 0x07, 0x03, 0x05];
+        for frame in [lump.as_slice(), &container, &roster_frame, &face] {
+            bytes.extend(frame);
+        }
+        assert!(root(&group, &bytes));
+        assert!(is_uncompressed_group(
+            payload(&bytes, &group).expect("payload")
+        ));
+        let slots = shell_slots(payload(&bytes, &group).expect("payload")).expect("slots");
+        let alloc = Allocations::read(&bytes, start, Some(bytes.len()));
+        assert_eq!(alloc.faces(&bytes, &slots), Some(vec![(2, 3, true)]));
     }
 }

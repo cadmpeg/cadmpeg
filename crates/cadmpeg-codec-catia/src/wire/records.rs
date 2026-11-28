@@ -168,7 +168,13 @@ fn parse_consolidated_pcurve(
     owned: bool,
 ) -> Option<ConsolidatedPcurve> {
     let (support_id, count, extrapolation_sites, lanes, range, tail_at) =
-        pcurve_layout(data, payload, end, owned)?;
+        pcurve_layout(data, payload, end, owned).or_else(|| {
+            if owned {
+                uncompressed_pcurve_layout(data, payload, end)
+            } else {
+                None
+            }
+        })?;
 
     let mut sites = Vec::new();
 
@@ -306,6 +312,71 @@ fn pcurve_layout(
         [0x07, 0x01, terminal, 0x00] if owned && terminal % 2 == 1 => {}
         _ => return None,
     }
+    Some((support_id, count, extrapolation_sites, lanes, range, at))
+}
+
+fn uncompressed_pcurve_layout(
+    data: &[u8],
+    payload: usize,
+    end: usize,
+) -> Option<(
+    u32,
+    usize,
+    u32,
+    [usize; 7],
+    IncreasingParameterInterval,
+    usize,
+)> {
+    let mut at = payload;
+    let support_id = compact_int(data, &mut at)?;
+    let degree = View::u32_le_at(data, at)?;
+    let count = usize::try_from(View::u32_le_at(data, at.checked_add(4)?)?).ok()?;
+    at = at.checked_add(8)?;
+    if degree != 5 || count < 2 {
+        return None;
+    }
+    let extrapolation_sites = match *data.get(at)? {
+        0x04 => {
+            at += 1;
+            0
+        }
+        0x00 => {
+            let extrap = View::u32_le_at(data, at.checked_add(1)?)?;
+            at = at.checked_add(5)?;
+            extrap
+        }
+        _ => return None,
+    };
+    let knot_bytes = count.checked_mul(8)?;
+    let knot_at = at;
+    at = at.checked_add(knot_bytes)?;
+    if data.get(at) != Some(&0x01)
+        || usize::try_from(View::u32_le_at(data, at.checked_add(1)?)?).ok()? != count
+    {
+        return None;
+    }
+    at = at.checked_add(5)?;
+    let u_at = at;
+    let v_at = u_at.checked_add(knot_bytes)?;
+    let du_at = v_at.checked_add(knot_bytes)?;
+    let dv_at = du_at.checked_add(knot_bytes)?;
+    at = dv_at.checked_add(knot_bytes)?;
+    if data.get(at..at.checked_add(2)?)? != [0x01, 0x00] {
+        return None;
+    }
+    at = at.checked_add(2)?;
+    let ddu_at = at;
+    let ddv_at = ddu_at.checked_add(knot_bytes)?;
+    at = ddv_at.checked_add(knot_bytes)?;
+    let range = IncreasingParameterInterval::new([
+        f64_le(data, at)?.get(),
+        f64_le(data, at.checked_add(8)?)?.get(),
+    ])?;
+    at = at.checked_add(16)?;
+    if data.get(at..end)? != [0xfe, 0xff] {
+        return None;
+    }
+    let lanes = [knot_at, u_at, v_at, du_at, dv_at, ddu_at, ddv_at];
     Some((support_id, count, extrapolation_sites, lanes, range, at))
 }
 
@@ -1541,6 +1612,49 @@ mod tests {
             (lanes.0.len(), lanes.1.len(), lanes.2.len(), lanes.3.len()),
             (2, 2, 2, 2)
         );
+    }
+
+    #[test]
+    fn uncompressed_pcurve_reads_u32_header_and_extrapolation_forms() {
+        for extrap in [None, Some(3_u32)] {
+            let mut payload = vec![0x05];
+            payload.extend(5_u32.to_le_bytes());
+            payload.extend(2_u32.to_le_bytes());
+            if let Some(count) = extrap {
+                payload.push(0x00);
+                payload.extend(count.to_le_bytes());
+            } else {
+                payload.push(0x04);
+            }
+            for knot in [0.0_f64, 1.0] {
+                payload.extend(knot.to_le_bytes());
+            }
+            payload.push(0x01);
+            payload.extend(2_u32.to_le_bytes());
+            for value in [0.0_f64, 1.0, 2.0, 3.0, 1.0, 1.0, 1.0, 1.0] {
+                payload.extend(value.to_le_bytes());
+            }
+            payload.extend([0x01, 0x00]);
+            for value in [0.0_f64, 0.0, 0.0, 0.0, 0.0, 1.0] {
+                payload.extend(value.to_le_bytes());
+            }
+            payload.extend([0xfe, 0xff]);
+            let mut frame = vec![0xa5, 0x03, 0x20];
+            frame.extend(
+                u32::try_from(payload.len())
+                    .expect("small frame")
+                    .to_le_bytes(),
+            );
+            frame.push(0x05);
+            frame.extend_from_slice(&payload);
+            let records = consolidated_records(&frame);
+            let parsed =
+                super::owned_pcurve_from_record(&frame, &records[0]).expect("uncompressed pcurve");
+            assert_eq!(parsed.sites.len(), 2);
+            assert_eq!(parsed.extrapolation_sites, extrap.unwrap_or(0));
+            assert_eq!(parsed.range.endpoints(), [0.0, 1.0]);
+            assert_eq!(parsed.tail, [0xfe, 0xff]);
+        }
     }
 }
 
