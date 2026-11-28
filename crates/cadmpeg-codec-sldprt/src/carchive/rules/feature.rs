@@ -10,6 +10,7 @@ use crate::layout::cut_list_folder_tail as cut_tail;
 use crate::layout::cut_list_sort_head as sort_head;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 use crate::layout::revolution_turn_block as turn;
+use crate::layout::weldment_feature_own_bytes as weldment_own;
 
 const FFFEFF: [u8; 3] = [0xff, 0xfe, 0xff];
 
@@ -918,6 +919,23 @@ pub(crate) fn nonefolder(r: &mut Reader<'_>, c: &str) -> Res<V> {
 pub(crate) fn zero12(r: &mut Reader<'_>, _c: Option<&str>) -> Res<V> {
     let n = feature(r, "moSurfaceBodyFolder_c")?;
     r.expect_zeros(12, "twelve zero bytes")?;
+    Ok(n)
+}
+
+/// `moWeldmentFeature_c`: the feature, then u32 `0` and u32 `1`.
+pub(crate) fn weldment(r: &mut Reader<'_>) -> Res<V> {
+    let n = feature(r, "moWeldmentFeature_c")?;
+    let at = r.p;
+    if !(r.eq(
+        at + weldment_own::ZERO,
+        &weldment_own::ZERO_VALUE.to_le_bytes(),
+    ) && r.eq(
+        at + weldment_own::ONE,
+        &weldment_own::ONE_VALUE.to_le_bytes(),
+    )) {
+        return Err(bad("weldment feature: u32 0 and u32 1"));
+    }
+    r.skip(weldment_own::LEN);
     Ok(n)
 }
 
