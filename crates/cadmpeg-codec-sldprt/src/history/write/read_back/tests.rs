@@ -401,7 +401,7 @@ fn with_string(ir: &CadIr, matches: fn(&str) -> bool, edit: fn(&str) -> String) 
             _ => false,
         }
     }
-    let homes = ["geometry", "model", "design", "process"];
+    let homes = ["geometry", "model", "design"];
     let mut edited = false;
     let ir = crate::test_support::readback::edited_json(
         ir,

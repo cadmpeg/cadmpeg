@@ -8,7 +8,7 @@ const WIRE_10_CHANGES: &str = "wire 11 writes each enum value's variant under `k
      under `value`, omits a `None` option and refuses `null`, writes every list, map, and set and every \
      default value, writes `units` with `length`, `angle`, `mass`, and `time`, always writes `fragment`, \
      holds the topology arenas under `geometry` instead of `model`, records `scope` instead of \
-     `decode_depth`, and writes `design` and `process`";
+     `decode_depth`, and writes `design`";
 
 /// The refusal of a `model` member that names an arena the wire omits,
 /// given the reader's refusal `message`. Earlier builds of wire 11 wrote these
@@ -254,7 +254,7 @@ mod tests {
             "`fragment`",
             "`geometry`",
             "`scope`",
-            "`design` and `process`",
+            "`design`",
         ] {
             assert!(error.contains(change), "{error}");
         }
