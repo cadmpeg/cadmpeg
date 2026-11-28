@@ -11,7 +11,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::report::loss::LossNote;
 
-use cadmpeg_core::decode::{index_from_u32, View};
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
 
 use super::{CurveCarrier, SurfaceCarrier};
 
@@ -1881,6 +1881,24 @@ fn surface_knot_records(
 }
 
 pub(super) mod nodes;
+
+/// Bytes one NURBS surface keeps for `rows` × `columns` poles and `knots`
+/// knot values, or `None` past `u64`. Rational poles are the larger form, so
+/// the count bounds either form.
+pub(super) fn nurbs_surface_bytes(rows: usize, columns: usize, knots: usize) -> Option<u64> {
+    type Pole = cadmpeg_ir::geometry::nurbs::WeightedPole3<FinitePoint3>;
+    let poles = rows
+        .checked_mul(columns)
+        .and_then(|count| count.checked_mul(std::mem::size_of::<Pole>()));
+    let headers = rows.checked_mul(std::mem::size_of::<Vec<Pole>>());
+    let knots = knots.checked_mul(std::mem::size_of::<f64>());
+    poles
+        .zip(headers)
+        .and_then(|(poles, headers)| poles.checked_add(headers))
+        .zip(knots)
+        .and_then(|(bytes, knots)| bytes.checked_add(knots))
+        .map(u64_from_index)
+}
 
 #[cfg(test)]
 mod tests {
