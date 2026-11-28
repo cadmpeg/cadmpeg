@@ -1948,18 +1948,30 @@ fn a5_surface_with_offset(
         control_points.push(point);
         at += 24;
     }
-    let (weights, inferred_weights) = match mode {
-        0x01 => (None, false),
-        0x05 => {
-            let Some(weights) = a5_weights(data, &mut at, u_count, v_count, end) else {
+    let (weights, inferred_weights, tail) = match mode {
+        0x01 => {
+            let Some(tail) = surface_tail(data, at, end, owned) else {
                 return Ok(None);
             };
-            (Some(weights.values), weights.inferred)
+            (None, false, tail)
+        }
+        0x05 => {
+            let start = at;
+            let decoded = a5_weights_rows(data, &mut at, u_count, v_count, end)
+                .and_then(|weights| Some((weights, surface_tail(data, at, end, owned)?)))
+                .or_else(|| {
+                    let mut flat_at = start;
+                    let weights = a5_weights_flat(data, &mut flat_at, u_count, v_count, end)?;
+                    let tail = surface_tail(data, flat_at, end, owned)?;
+                    at = flat_at;
+                    Some((weights, tail))
+                });
+            let Some((weights, tail)) = decoded else {
+                return Ok(None);
+            };
+            (Some(weights.values), weights.inferred, tail)
         }
         _ => return Ok(None),
-    };
-    let Some(tail) = surface_tail(data, at, end, owned) else {
-        return Ok(None);
     };
     let parameters = tail.parameters;
     let full_limits = [
@@ -2459,7 +2471,49 @@ struct WeightProgram {
     inferred: bool,
 }
 
+#[cfg(test)]
 fn a5_weights(
+    bytes: &[u8],
+    at: &mut usize,
+    rows: usize,
+    cols: usize,
+    end: usize,
+) -> Option<WeightProgram> {
+    let start = *at;
+    if let Some(program) = a5_weights_rows(bytes, at, rows, cols, end) {
+        return Some(program);
+    }
+    *at = start;
+    a5_weights_flat(bytes, at, rows, cols, end)
+}
+
+fn a5_weights_flat(
+    bytes: &[u8],
+    at: &mut usize,
+    rows: usize,
+    cols: usize,
+    end: usize,
+) -> Option<WeightProgram> {
+    let count = rows.checked_mul(cols)?;
+    let mut view = View::over_retained(bytes.get(*at..end)?);
+    if view.u8()? != 0x00 {
+        return None;
+    }
+    if count.checked_mul(8)? > view.remaining() {
+        return None;
+    }
+    let mut weights = Vec::new();
+    for _ in 0..count {
+        weights.push(NonZeroReal::new(view.f64_le()?)?);
+    }
+    *at = end.checked_sub(view.remaining())?;
+    Some(WeightProgram {
+        values: weights,
+        inferred: false,
+    })
+}
+
+fn a5_weights_rows(
     bytes: &[u8],
     at: &mut usize,
     rows: usize,
@@ -2472,84 +2526,98 @@ fn a5_weights(
         surface_weight_symmetric_07_prefix as symmetric_07,
     };
 
-    let count = rows.checked_mul(cols)?;
+    let _count = rows.checked_mul(cols)?;
     let mut view = View::over_retained(bytes.get(*at..end)?);
-    let mut peek = view;
-    let first = peek.u8()?;
     let mut weights = Vec::new();
-    let mut inferred = false;
-    if first == 0x00 {
-        view.u8()?;
-        if count.checked_mul(8)? > view.remaining() {
+    let mut row_buf = Vec::new();
+    for _ in 0..rows {
+        let mut prefix = View::over_retained(view.unread());
+        prefix.seek(row_prefix::COMMAND)?;
+        let command = prefix.u8()?;
+        let row_start = weights.len();
+        if command == 0x00 {
+            view.u8()?;
+            if cols.checked_mul(8)? > view.remaining() {
+                return None;
+            }
+            for _ in 0..cols {
+                weights.push(NonZeroReal::new(view.f64_le()?)?);
+            }
+            continue;
+        }
+        if command == 0x02 {
+            view.u8()?;
+            let previous_start = row_start.checked_sub(cols)?;
+            for column in 0..cols {
+                weights.push(weights[previous_start + column]);
+            }
+            continue;
+        }
+        if !matches!(
+            command,
+            symmetric_03::COMMAND_VALUE | repeat_row::COMMAND_VALUE
+        ) {
             return None;
         }
-        for _ in 0..count {
-            weights.push(NonZeroReal::new(view.f64_le()?)?);
+        prefix.seek(row_prefix::MIRROR)?;
+        let mirror = prefix.u16_le()?;
+        let repeat = if command == repeat_row::COMMAND_VALUE {
+            prefix.seek(repeat_row::LEADING_REPEATS)?;
+            let repeat = usize::from(prefix.u16_le()?);
+            view.take(repeat_row::LEN)?;
+            repeat
+        } else {
+            view.take(row_prefix::LEN)?;
+            0
+        };
+        if repeat >= cols {
+            return None;
         }
-    } else {
-        for _ in 0..rows {
-            let mut prefix = View::over_retained(view.unread());
-            prefix.seek(row_prefix::COMMAND)?;
-            let command = prefix.u8()?;
-            let row_start = weights.len();
-            if command == 0x02 {
-                view.u8()?;
-                let previous_start = row_start.checked_sub(cols)?;
-                for column in 0..cols {
-                    weights.push(weights[previous_start + column]);
-                }
-                continue;
-            }
-            if !matches!(
-                command,
-                symmetric_03::COMMAND_VALUE | repeat_row::COMMAND_VALUE
-            ) {
-                return None;
-            }
-            prefix.seek(row_prefix::MIRROR)?;
-            let mirror = prefix.u16_le()?;
-            let repeat = if command == repeat_row::COMMAND_VALUE {
-                prefix.seek(repeat_row::LEADING_REPEATS)?;
-                let repeat = usize::from(prefix.u16_le()?);
-                view.take(repeat_row::LEN)?;
-                repeat
+        let symmetric = command == symmetric_03::COMMAND_VALUE
+            && matches!(
+                mirror,
+                symmetric_03::CONTROL_VALUE | symmetric_07::CONTROL_VALUE
+            );
+        let half = cols / 2;
+        row_buf.clear();
+        for _ in 0..cols {
+            row_buf.push(NonZeroReal::ONE);
+        }
+        for k in 0..half {
+            let left = if k > 0 && k <= repeat {
+                row_buf[0]
             } else {
-                view.take(row_prefix::LEN)?;
-                0
+                NonZeroReal::new(view.f64_le()?)?
             };
-            if repeat >= cols {
-                return None;
-            }
-            let symmetric = command == symmetric_03::COMMAND_VALUE
-                && matches!(
-                    mirror,
-                    symmetric_03::CONTROL_VALUE | symmetric_07::CONTROL_VALUE
-                );
-            inferred |= !symmetric;
-            for column in 0..cols {
-                let reflected = cols - 1 - column;
-                let mirrored = reflected < column
-                    && (symmetric
-                        || mirror
-                            .checked_shr(u32::try_from(reflected).ok()?)
-                            .unwrap_or(0)
-                            & 1
-                            != 0);
-                let value = if column > 0 && column <= repeat {
-                    weights[row_start]
-                } else if mirrored {
-                    weights[row_start + reflected]
-                } else {
-                    NonZeroReal::new(view.f64_le()?)?
-                };
-                weights.push(value);
-            }
+            row_buf[k] = left;
+            let mirrored = symmetric
+                || u32::try_from(k)
+                    .ok()
+                    .and_then(|shift| mirror.checked_shr(shift))
+                    .is_some_and(|bits| bits & 1 != 0);
+            let right_col = cols - 1 - k;
+            let right = if mirrored {
+                left
+            } else if right_col <= repeat {
+                row_buf[0]
+            } else {
+                NonZeroReal::new(view.f64_le()?)?
+            };
+            row_buf[right_col] = right;
         }
+        if cols % 2 == 1 {
+            row_buf[half] = if half > 0 && half <= repeat {
+                row_buf[0]
+            } else {
+                NonZeroReal::new(view.f64_le()?)?
+            };
+        }
+        weights.extend_from_slice(&row_buf);
     }
     *at = end.checked_sub(view.remaining())?;
     Some(WeightProgram {
         values: weights,
-        inferred,
+        inferred: false,
     })
 }
 
