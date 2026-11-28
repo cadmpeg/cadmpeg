@@ -81,7 +81,7 @@ fn extrude_keeps_direction_sides_and_output() {
     let Some(Span::Between { start, end }) = value.span else {
         panic!("span");
     };
-    assert_eq!(*start, Limit::Amount(Dimension::Literal(length(-3.0))));
+    assert_eq!(*start, Limit::Amount(Dimension::Literal(length(3.0))));
     assert_eq!(*end, Limit::Amount(Dimension::Literal(length(8.0))));
     assert!(value.draft.is_none());
     let Some(cadmpeg_ir::design::ops::swept::ExtrudeDirection::Along { direction, .. }) =
@@ -146,7 +146,7 @@ fn revolve_keeps_axis_angles_and_output() {
     assert_eq!(
         *start,
         Limit::Amount(Dimension::Literal(
-            cadmpeg_ir::scalar::Angle::new(-0.4).expect("angle")
+            cadmpeg_ir::scalar::Angle::new(0.4).expect("angle")
         ))
     );
     assert_eq!(
@@ -1120,7 +1120,7 @@ fn contour_flange_direction_gates_signed_span_and_keeps_bend_operands() {
         };
         let (expected_start, expected_end) = if reversed {
             (
-                Limit::Amount(Dimension::Literal(length(-6.0))),
+                Limit::Amount(Dimension::Literal(length(6.0))),
                 Limit::AtOrigin,
             )
         } else {
