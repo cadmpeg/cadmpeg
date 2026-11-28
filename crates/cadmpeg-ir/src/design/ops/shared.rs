@@ -42,6 +42,7 @@ pub enum RadialDimension<Q, P = ParameterId> {
 /// operation's origin.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{Q}Span"))]
 #[serde(
     tag = "kind",
     rename_all = "snake_case",
@@ -77,6 +78,7 @@ pub enum Span<Q> {
 /// One end of a span.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{Q}Limit"))]
 #[serde(
     tag = "kind",
     content = "value",
@@ -140,6 +142,7 @@ pub enum Limit<Q> {
 /// A function of a quantity along a path parameter from 0 to 1.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{Q}Law"))]
 #[serde(
     tag = "kind",
     content = "value",
@@ -461,6 +464,7 @@ pub struct LinearRun {
 /// The instances along one run of a pattern.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{Q}PatternRun"))]
 #[serde(
     deny_unknown_fields,
     bound(
@@ -495,6 +499,7 @@ pub struct PatternRun<Q> {
 /// Where a run places its instances.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{Q}RunSides"))]
 #[serde(
     tag = "kind",
     content = "value",
@@ -538,6 +543,7 @@ pub enum RunSides<Q> {
 /// The spacing of a run. Every count includes the seed.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{Q}Spacing"))]
 #[serde(
     tag = "kind",
     content = "value",
@@ -606,6 +612,7 @@ pub enum Spacing<Q> {
 /// How an `UpTo` run fills its extent.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{Q}UpToFill"))]
 #[serde(
     tag = "kind",
     content = "value",
@@ -1157,6 +1164,7 @@ pub enum AxisLimits {
 /// A range; it holds at least one bound.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{Q}Bounds"))]
 #[serde(
     deny_unknown_fields,
     bound(

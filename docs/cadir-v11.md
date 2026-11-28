@@ -8978,32 +8978,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `NonEmptyMembers`
-
-```json
-{
-  "description": "A nonempty sequence of members in source order.\n\nThe members stay contiguous: the sequence is read through slice patterns\nand slice methods. The mint refuses an empty list, `push` only grows, and\n`DerefMut` hands out `&mut [T]`, which cannot shorten the sequence, so no\nreader has to ask whether a member is there.",
-  "type": "array",
-  "items": {
-    "$ref": "#/$defs/Point3"
-  },
-  "minItems": 1
-}
-```
-
-### `NonEmptyMembers2`
-
-```json
-{
-  "description": "A nonempty sequence of members in source order.\n\nThe members stay contiguous: the sequence is read through slice patterns\nand slice methods. The mint refuses an empty list, `push` only grows, and\n`DerefMut` hands out `&mut [T]`, which cannot shorten the sequence, so no\nreader has to ask whether a member is there.",
-  "type": "array",
-  "items": {
-    "$ref": "#/$defs/PolylineVertex"
-  },
-  "minItems": 1
-}
-```
-
 ### `NurbsCurve`
 
 ```json
@@ -9985,6 +9959,19 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
+### `Point3NonEmptyMembers`
+
+```json
+{
+  "description": "A nonempty sequence of members in source order.\n\nThe members stay contiguous: the sequence is read through slice patterns\nand slice methods. The mint refuses an empty list, `push` only grows, and\n`DerefMut` hands out `&mut [T]`, which cannot shorten the sequence, so no\nreader has to ask whether a member is there.",
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/Point3"
+  },
+  "minItems": 1
+}
+```
+
 ### `PolarNurbsPole`
 
 ```json
@@ -10119,7 +10106,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "points": {
           "description": "Ordered model-space samples.",
-          "$ref": "#/$defs/NonEmptyMembers"
+          "$ref": "#/$defs/Point3NonEmptyMembers"
         }
       },
       "additionalProperties": false,
@@ -10138,7 +10125,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "vertices": {
           "description": "Ordered samples, each with its source parameter.",
-          "$ref": "#/$defs/NonEmptyMembers2"
+          "$ref": "#/$defs/PolylineVertexNonEmptyMembers"
         }
       },
       "additionalProperties": false,
@@ -10173,6 +10160,19 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     "parameter",
     "point"
   ]
+}
+```
+
+### `PolylineVertexNonEmptyMembers`
+
+```json
+{
+  "description": "A nonempty sequence of members in source order.\n\nThe members stay contiguous: the sequence is read through slice patterns\nand slice methods. The mint refuses an empty list, `push` only grows, and\n`DerefMut` hands out `&mut [T]`, which cannot shorten the sequence, so no\nreader has to ask whether a member is there.",
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/PolylineVertex"
+  },
+  "minItems": 1
 }
 ```
 
