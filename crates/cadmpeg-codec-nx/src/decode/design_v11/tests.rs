@@ -84,50 +84,51 @@ fn extrude_preserves_native_profile_and_output() {
 }
 
 #[test]
-fn revolve_preserves_two_sided_angles() {
-    use cadmpeg_ir::design::ops::shared::{Limit, Span};
-    use cadmpeg_ir::features::extents::AngularTermination;
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::revolve::{
-        PartialRevolveConstruction, RevolveConstruction, RevolveExtent,
-    };
-    use cadmpeg_ir::scalar::PositiveAngle;
+fn combine_preserves_operation_and_input_local_selections() {
+    use cadmpeg_ir::design::options::BooleanOp;
+    use cadmpeg_ir::design::selection::Picks;
+    use cadmpeg_ir::features::operation_settings::{BooleanKind, CombineDestination};
+    use cadmpeg_ir::features::CombineOperands;
 
-    let side = |value| AngularTermination::Angle {
-        angle: PositiveAngle::new(value).unwrap(),
-    };
-    let source = feature(
-        "revolve",
-        1,
-        LegacyOperation::Revolve {
-            construction: RevolveConstruction::Unresolved(PartialRevolveConstruction::Profile {
-                axis: None,
-                extent: Some(RevolveExtent::TwoSided {
-                    first: side(1.0),
-                    second: side(0.5),
-                }),
-                solid: None,
-                face_maker: None,
-                fuse_order: None,
-                allow_multi_profile_faces: None,
-            }),
-            op: BooleanOp::Unresolved,
-        },
-    );
+    let target = BodySelection::Native("nx:target#1".to_owned());
+    let tools = BodySelection::local(
+        vec!["nx:body#2".to_owned(), "nx:body#3".to_owned()],
+        "nx:tools#1".to_owned(),
+    )
+    .unwrap();
     let mut ir = CadIr::empty();
-    ir.model.features.push(source);
+    ir.model.features.push(feature(
+        "combine",
+        1,
+        LegacyOperation::Combine {
+            operands: CombineOperands::new(target, tools).unwrap(),
+            op: BooleanKind::Cut,
+            keep_tools: false,
+            destination: CombineDestination::TargetComponent,
+        },
+    ));
     project_ir(&mut ir);
-    let FeatureOperation::Revolve(projected) = &ir.design.features[0].definition.operation else {
-        panic!("revolve")
+    let FeatureOperation::Combine(combine) = &ir.design.features[0].definition.operation else {
+        panic!("combine")
     };
-    let Some(Span::Between { start, end }) = &projected.span else {
-        panic!("two-sided span")
-    };
-    assert!(
-        matches!(start.as_ref(), Limit::Amount(Dimension::Literal(angle)) if angle.get() == 0.5)
+    assert_eq!(combine.op, Some(BooleanOp::Cut));
+    assert_eq!(
+        combine
+            .target
+            .as_ref()
+            .unwrap()
+            .native
+            .as_ref()
+            .unwrap()
+            .as_slice(),
+        ["nx:target#1"]
     );
-    assert!(matches!(end.as_ref(), Limit::Amount(Dimension::Literal(angle)) if angle.get() == 1.0));
-    assert!(projected.axis.is_none());
+    assert!(matches!(&combine.tools.picks, Picks::Named(members) if members.as_slice().len() == 2));
+    assert_eq!(
+        combine.tools.native.as_ref().unwrap().as_slice(),
+        ["nx:tools#1"]
+    );
+    assert!(combine.tools_after.is_none());
     assert_eq!(design_findings(&ir), Vec::<String>::new());
 }
 

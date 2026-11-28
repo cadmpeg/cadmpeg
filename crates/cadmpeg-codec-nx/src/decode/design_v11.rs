@@ -39,7 +39,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::NxLossCode;
 
-mod dressup;
+mod combine;
 mod parameters;
 mod results;
 mod sketches;
@@ -373,27 +373,14 @@ fn operation(feature: &LegacyFeature) -> Result<FeatureOperation, CodecError> {
             }
             OperationFamily::Extrude
         }
-        value @ LegacyOperation::Revolve { .. } => {
-            if let Some(operation) = swept::revolve(value) {
-                return Ok(operation);
-            }
-            OperationFamily::Revolve
-        }
+        LegacyOperation::Revolve { .. } => OperationFamily::Revolve,
         LegacyOperation::Sweep { .. } => OperationFamily::Sweep,
         LegacyOperation::Loft { .. } => OperationFamily::Loft,
         LegacyOperation::Rib { .. } => OperationFamily::Rib,
-        value @ (LegacyOperation::Fillet { .. } | LegacyOperation::FaceBlend { .. }) => {
-            if let Some(operation) = dressup::operation(value) {
-                return Ok(operation);
-            }
+        LegacyOperation::Fillet { .. } | LegacyOperation::FaceBlend { .. } => {
             OperationFamily::Fillet
         }
-        value @ LegacyOperation::Chamfer { .. } => {
-            if let Some(operation) = dressup::operation(value) {
-                return Ok(operation);
-            }
-            OperationFamily::Chamfer
-        }
+        LegacyOperation::Chamfer { .. } => OperationFamily::Chamfer,
         LegacyOperation::Shell { .. } => OperationFamily::Shell,
         LegacyOperation::Draft { .. } => OperationFamily::Draft,
         LegacyOperation::Thicken { .. } => OperationFamily::Thicken,
@@ -401,7 +388,12 @@ fn operation(feature: &LegacyFeature) -> Result<FeatureOperation, CodecError> {
         LegacyOperation::Hole { .. } => OperationFamily::Hole,
         LegacyOperation::CosmeticThread { .. } => OperationFamily::Thread,
         LegacyOperation::Pattern { .. } => OperationFamily::Pattern,
-        LegacyOperation::Combine { .. } => OperationFamily::Combine,
+        value @ LegacyOperation::Combine { .. } => {
+            if let Some(operation) = combine::operation(value) {
+                return Ok(operation);
+            }
+            OperationFamily::Combine
+        }
         LegacyOperation::TrimBodies { .. } | LegacyOperation::TrimSurface { .. } => {
             OperationFamily::Split
         }
