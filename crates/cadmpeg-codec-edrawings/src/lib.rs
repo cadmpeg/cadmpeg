@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
 //! Inspect and decode eDrawings `.eprt` and `.easm` packages.
 //!
 //! A package is a ZIP archive. Its `eModel` member holds a HOOPS Stream
@@ -64,7 +63,7 @@ use cadmpeg_ir::ContainerSummary;
 pub struct EdrawingsCodec;
 
 impl CodecBackend for EdrawingsCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::FORMAT);
+    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
 
     fn detect_impl(
         &self,

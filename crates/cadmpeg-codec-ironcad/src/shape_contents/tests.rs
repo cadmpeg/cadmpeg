@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use super::{objects, ObjectKind, SceneObject, BODY_ITEM, MEMBER_ITEM};
 use crate::layout::{shape_object_header as header, shape_object_item as item};
