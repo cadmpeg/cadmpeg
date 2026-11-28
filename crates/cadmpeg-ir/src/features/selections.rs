@@ -218,6 +218,7 @@ pub enum FaceSelection {
 /// reader has to ask whether a member is there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{T}NonEmptyMembers"))]
 #[serde(transparent)]
 #[cfg_attr(feature = "schema", schemars(extend("minItems" = 1)))]
 pub struct NonEmptyMembers<T>(pub(super) Vec<T>);
