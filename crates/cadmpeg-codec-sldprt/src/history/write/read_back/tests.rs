@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::source_fidelity::CodecDigests;
@@ -402,7 +401,7 @@ fn with_string(ir: &CadIr, matches: fn(&str) -> bool, edit: fn(&str) -> String) 
             _ => false,
         }
     }
-    let homes = ["geometry", "model", "design", "process"];
+    let homes = ["geometry", "model", "design"];
     let mut edited = false;
     let ir = crate::test_support::readback::edited_json(
         ir,

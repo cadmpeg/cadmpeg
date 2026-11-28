@@ -477,19 +477,16 @@ struct CadirProbe {
     #[serde(default)]
     design: BTreeMap<String, ArenaLen>,
     #[serde(default)]
-    process: BTreeMap<String, ArenaLen>,
-    #[serde(default)]
     native: BTreeMap<String, BTreeMap<String, ArenaLen>>,
 }
 
 impl CadirProbe {
     /// The arena homes in wire order, each with its arenas.
-    fn homes(&self) -> [(&'static str, &BTreeMap<String, ArenaLen>); 4] {
+    fn homes(&self) -> [(&'static str, &BTreeMap<String, ArenaLen>); 3] {
         [
             ("geometry", &self.geometry),
             ("model", &self.model),
             ("design", &self.design),
-            ("process", &self.process),
         ]
     }
 }
@@ -594,7 +591,9 @@ fn run_aggregate(view: &AggregateView) -> Result<()> {
     }
 }
 
+// resource-cap: MAX_QUERY_INPUT_BYTES = N
 const MAX_QUERY_INPUT_BYTES: u64 = 256 * 1024 * 1024;
+// resource-cap: MAX_COUNTS_INPUT_BYTES = N
 const MAX_COUNTS_INPUT_BYTES: u64 = 1024 * 1024 * 1024;
 
 fn counts_large_file(args: &QueryArgs) -> Result<()> {

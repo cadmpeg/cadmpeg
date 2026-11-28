@@ -192,7 +192,7 @@ fn names_decode_sidecar(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-#[allow(clippy::default_trait_access, clippy::unwrap_used)]
+#[allow(clippy::default_trait_access)]
 mod tests {
     use super::load_artifact;
     use crate::application::document::LoadOrigin;
@@ -209,7 +209,7 @@ mod tests {
         assert_eq!(
             super::scope_note(ContentScope::geometry()).as_deref(),
             Some(
-                "the document's scope excludes design, process; the arenas of an excluded class \
+                "the document's scope excludes design; the arenas of an excluded class \
                  state nothing about the source"
             )
         );

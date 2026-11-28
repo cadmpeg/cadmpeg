@@ -5780,6 +5780,7 @@ impl SketchRelationClass {
 
 /// Largest plausible counted run inside a sketch relation; a larger count is a
 /// misparse rather than a record that owns that many members.
+// resource-cap: MAX_RELATION_RUN = 1
 const MAX_RELATION_RUN: usize = 4096;
 
 /// Serialized width selected by a sketch relation's leading-block member.
@@ -6202,10 +6203,7 @@ pub(super) fn indexed_record_header_at(bytes: &[u8], at: usize) -> Option<Indexe
     })
 }
 
-pub(in crate::design) fn next_indexed_record_offset(
-    bytes: &[u8],
-    position: usize,
-) -> Option<usize> {
+pub(crate) fn next_indexed_record_offset(bytes: &[u8], position: usize) -> Option<usize> {
     indexed_record_offsets(bytes.get(position..)?)
         .next()
         .map(|header| position + header.offset)

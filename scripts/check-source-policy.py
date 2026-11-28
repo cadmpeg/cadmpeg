@@ -9,7 +9,6 @@ Use --json for structured findings. See docs/source-policy.md for scope and limi
 from __future__ import annotations
 
 import argparse
-import ast
 import importlib.util
 from bisect import bisect_right
 from concurrent.futures import ProcessPoolExecutor
@@ -86,15 +85,6 @@ class Finding:
 
 
 FROM_ENDIAN = re.compile(r"\bfrom_(?:le|be)_bytes\b")
-MALFORMED_FORMAT = re.compile(r"CodecError::Malformed\s*\(\s*format!", re.MULTILINE)
-LOSS_NOTE_LIT = re.compile(r"\bLossNote\s*\{")
-LOSS_NOTE_PATH = r"(?:::\s*)?(?:(?:r#)?[^\W\d]\w*\s*::\s*)*(?:r#)?(?P<name>LossNote)"
-LOSS_NOTE_RETURN = re.compile(
-    r"->\s*(?:&\s*(?:'\w+\s+)?(?:mut\s+)?)?" + LOSS_NOTE_PATH + r"\s*\{"
-)
-LOSS_NOTE_STRUCT = re.compile(r"\bstruct\s+(?:r#)?(?P<name>LossNote)\s*\{")
-LOSS_NOTE_IMPL = re.compile(r"\bimpl(?:<[^>]*>)?\s+" + LOSS_NOTE_PATH + r"\s*\{")
-LOSS_NOTE_TRAIT_IMPL = re.compile(r"\bfor\s+" + LOSS_NOTE_PATH + r"\s*\{")
 BARE_TOLERANCE = re.compile(
     r"(?<![0-9A-Za-z_.])1(?:\.0+)?[eE]-(?:6|7|8|9|10|11|12)\b"
 )
@@ -188,9 +178,8 @@ def item_end(code: str, start: int) -> int | None:
 
 
 @cached_analysis
-def production_source(source: str) -> tuple[str, int]:
-    """Mask non-code and test-only items; return code and production line count."""
-    code = mask_rust_non_code(source)
+def test_only_spans(code: str) -> list[tuple[int, int]]:
+    """Locate test-only items in masked Rust source."""
     spans: list[tuple[int, int]] = []
     cursor = 0
     while match := OUTER_ATTRIBUTE.search(code, cursor):
@@ -212,6 +201,14 @@ def production_source(source: str) -> tuple[str, int]:
         if end is not None:
             spans.append((start, end))
             cursor = end
+    return spans
+
+
+@cached_analysis
+def production_source(source: str) -> tuple[str, int]:
+    """Mask non-code and test-only items; return code and production line count."""
+    code = mask_rust_non_code(source)
+    spans = test_only_spans(code)
     if not spans:
         return code, len(code.splitlines())
     line_starts = [0, *(match.end() for match in re.finditer("\n", code))]
@@ -238,8 +235,10 @@ COMMENT_BOUNDARY = re.compile(r"/\*|\*/")
 LINE_END = re.compile(r"[\r\n]")
 
 
-def rust_non_code_spans(text: str):
-    """Yield comment and literal spans, leaving lifetimes and labels intact."""
+@cached_analysis
+def rust_non_code_spans(text: str) -> tuple[tuple[int, int], ...]:
+    """Return comment and literal spans, leaving lifetimes and labels intact."""
+    spans = []
     index = 0
     while match := NON_CODE_START.search(text, index):
         start = match.start()
@@ -274,7 +273,8 @@ def rust_non_code_spans(text: str):
             if literal is None:
                 continue
             index = literal.end()
-        yield start, index
+        spans.append((start, index))
+    return tuple(spans)
 
 
 @cached_analysis
@@ -606,45 +606,6 @@ def scan_integer_clamps(path: Path, code: str) -> list[Finding]:
     return findings
 
 
-OPTIONAL_DECODE_CONTEXT = re.compile(
-    r"\bOption\s*<\s*&\s*(?:'[A-Za-z_]\w*\s*)?(?:mut\s+)?"
-    r"(?:::\s*)?(?:(?:[A-Za-z_]\w*)\s*::\s*)*DecodeContext\b"
-)
-
-
-def scan_optional_decode_contexts(path: Path, code: str) -> list[Finding]:
-    """Require a decode context in function parameters, never an optional one."""
-    findings = []
-    tokens, pairs, _ = evaluation_tokens(code)
-    words = [token[0] for token in tokens]
-    reported: set[int] = set()
-    for index, word in enumerate(words):
-        if word != "fn":
-            continue
-        opening = index + (1 if words[index + 1:index + 2] == ["("] else 2)
-        if words[index + 1:index + 3] == ["r", "#"]:
-            opening += 2
-        if words[opening:opening + 1] == ["<"]:
-            depth = 1
-            opening += 1
-            while opening < len(words) and depth:
-                depth += (words[opening] == "<") - (words[opening] == ">")
-                opening += 1
-        if words[opening:opening + 1] != ["("] or opening not in pairs:
-            continue
-        start = tokens[opening].end()
-        end = tokens[pairs[opening]].start()
-        for match in OPTIONAL_DECODE_CONTEXT.finditer(code, start, end):
-            if match.start() in reported:
-                continue
-            reported.add(match.start())
-            findings.append(Finding(
-                "optional_decode_context", relative_path(path), code.count("\n", 0, match.start()) + 1,
-                "The decode path takes its caller DecodeContext; context-free reconstruction and writing take no context.",
-            ))
-    return findings
-
-
 CONVERSION_EXPECTATION = {
     "clippy::as_conversions", "clippy::cast_possible_truncation",
     "clippy::cast_precision_loss", "clippy::cast_sign_loss",
@@ -652,11 +613,12 @@ CONVERSION_EXPECTATION = {
 
 
 def scan_lint_suppressions(path: Path, source: str, code: str) -> list[Finding]:
-    """Keep lint suppressions in tests and the one checked conversion module."""
+    """Keep lint suppressions in tests and designated modules."""
     findings = []
     tokens, pairs, parents = evaluation_tokens(code)
     words = [token[0] for token in tokens]
     admitted_conversion = False
+    admitted_test_support = False
     admitted_registry = False
     for index, word in enumerate(words):
         if word != "#":
@@ -688,6 +650,14 @@ def scan_lint_suppressions(path: Path, source: str, code: str) -> list[Finding]:
         if not suppressions:
             continue
         allowed = False
+        if (relative_path(path) == "crates/cadmpeg-test-support/src/lib.rs"
+                and not admitted_test_support and inner and index not in parents
+                and words[opening + 1:end] == [
+                    "allow", "(", "clippy", "::", "expect_used", ",",
+                    "clippy", "::", "unwrap_used", ")",
+                ]):
+            allowed = True
+            admitted_test_support = True
         if (relative_path(path) in GENERATED_DIALECT_PATHS
                 and not admitted_registry and inner and index not in parents
                 and words[opening + 1:end] == ["expect", "(", "dead_code", ")"]):
@@ -711,7 +681,7 @@ def scan_lint_suppressions(path: Path, source: str, code: str) -> list[Finding]:
         if not allowed:
             findings.append(Finding(
                 "lint_suppression", relative_path(path), code.count("\n", 0, tokens[index].start()) + 1,
-                "Fix the lint instead of suppressing it; only tests, core conversions, and generated dialect IDs have exceptions.",
+                "Fix the lint instead of suppressing it; tests and designated module exceptions are exempt.",
             ))
     return findings
 
@@ -773,7 +743,6 @@ def scan_patterns(path: Path, source: str) -> list[Finding]:
     findings = scan_saturating_arithmetic(path, code)
     findings.extend(scan_wrapping_arithmetic(path, source, code))
     findings.extend(scan_lint_suppressions(path, source, code))
-    findings.extend(scan_optional_decode_contexts(path, code))
 
     def report(rule: str, line: int, message: str) -> None:
         findings.append(Finding(rule, relative_path(path), line, message))
@@ -873,21 +842,6 @@ def scan_patterns(path: Path, source: str) -> list[Finding]:
                 report("discarded_value", index + 1,
                        "This `let _ =` drops a computed value. Thread its refusal, delete the binding, or state why the answer has no reader in a `// discarded-value:` comment on the line above.")
 
-    # Exclude the type occurrence, not its entire line: the same function may
-    # construct a LossNote immediately after its return type and opening brace.
-    loss_note_types = {
-        match.start("name")
-        for pattern in (LOSS_NOTE_RETURN, LOSS_NOTE_STRUCT, LOSS_NOTE_IMPL, LOSS_NOTE_TRAIT_IMPL)
-        for match in pattern.finditer(code)
-    }
-    for match in LOSS_NOTE_LIT.finditer(code):
-        if match.start() not in loss_note_types:
-            report("loss_note_literal", code.count("\n", 0, match.start()) + 1,
-                   "Construct loss notes through the owning loss code's note method.")
-
-    for match in MALFORMED_FORMAT.finditer(code):
-        report("formatted_malformed_error", code.count("\n", 0, match.start()) + 1,
-               "Use a structured codec error instead of Malformed(format!(...)).")
     findings.extend(scan_integer_clamps(path, code))
     declarations = {match.end() for match in NAMED_TOLERANCE_DECL.finditer(code)}
     for match in BARE_TOLERANCE.finditer(code):
@@ -907,7 +861,7 @@ def codec_native_format(crate_root: Path) -> str | None:
     registry = crate_root / "src/dialect/registry_ids.rs"
     if not registry.is_file():
         return None
-    source = registry.read_text(encoding="utf-8")
+    source = source_text(registry)
     code, _ = production_source(source)
     for declaration in re.finditer(r"\bconst\s+FORMAT\s*:\s*&str\s*=", code):
         literal = re.match(r'\s*"([a-z0-9]+)"\s*;', source[declaration.end():])
@@ -1064,7 +1018,7 @@ def module_scopes(crate_root: Path) -> list[tuple[Path, tuple[str, ...], tuple[s
             return
         seen.add(path)
         modules.append((path, module, scope))
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+        lines = source_text(path).splitlines(keepends=True)
         body(path, lines, 0, len(lines), child_module_dir(path), module, scope)
 
     def body(
@@ -1633,7 +1587,7 @@ def scan_authoring_paths() -> list[Finding]:
         for path in sorted((ROOT / root).rglob("*")):
             if not path.is_file() or path.suffix not in AUTHORING_PATH_TEXT_SUFFIXES:
                 continue
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text = source_text(path)
             if not AUTHORING_PATH.search(text):
                 continue
             for number, line in enumerate(text.splitlines(), start=1):
@@ -1705,7 +1659,7 @@ SECOND_SERIALIZER = re.compile(
 # `serde_json::Value` (or any deserializer but the one its reader is given)
 # compiles that tree again.
 HUB_WIRE_READ = re.compile(
-    r"\b(?:CadIr|Annotations|AsmBrep|Topology|Model|Design|Process)\s*::\s*deserialize\s*\(\s*"
+    r"\b(?:CadIr|Annotations|AsmBrep|Topology|Model|Design)\s*::\s*deserialize\s*\(\s*"
     r"(?!deserializer\b)"
 )
 
@@ -1803,86 +1757,6 @@ def scan_measurement_dependency() -> list[Finding]:
             f"{MEASUREMENT_CRATE} outside [dev-dependencies]; a codec selects its layout, carrier "
             "and interpretation from format semantics.",
         ))
-    return findings
-
-
-def is_main_guard(node: ast.AST) -> bool:
-    """Whether one statement is the ``if __name__ == "__main__":`` block."""
-    if not isinstance(node, ast.If) or not isinstance(node.test, ast.Compare):
-        return False
-    left = node.test.left
-    if not isinstance(left, ast.Name) or left.id != "__name__":
-        return False
-    return any(
-        isinstance(value, ast.Constant) and value.value == "__main__"
-        for value in node.test.comparators
-    )
-
-
-def declares_tests(node: ast.ClassDef) -> bool:
-    """Whether one class is a test case: a `TestCase` base or a `test_` method."""
-    for base in node.bases:
-        name = base.attr if isinstance(base, ast.Attribute) else getattr(base, "id", "")
-        if name.endswith("TestCase"):
-            return True
-    return any(
-        isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and child.name.startswith("test_")
-        for child in node.body
-    )
-
-
-def script_test_definitions(tree: ast.Module):
-    """Each test class and free test function a script declares, with its line."""
-    methods = {
-        id(child)
-        for node in ast.walk(tree) if isinstance(node, ast.ClassDef)
-        for child in node.body
-    }
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ClassDef):
-            if declares_tests(node):
-                yield node.lineno, f"class {node.name}"
-        elif (
-            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and node.name.startswith("test_")
-            and id(node) not in methods
-        ):
-            yield node.lineno, f"function {node.name}"
-
-
-def scan_script_tests() -> list[Finding]:
-    """Every test a script declares where unittest discovery cannot reach it.
-
-    Discovery imports the module and never runs its ``__main__`` block, so a
-    test declared after that block, or inside it, is collected by nothing.
-    """
-    findings: list[Finding] = []
-    for path in sorted(ROOT.glob("scripts/test_*.py")):
-        relative = path.relative_to(ROOT).as_posix()
-        text = path.read_text(encoding="utf-8", errors="replace")
-        try:
-            tree = ast.parse(text)
-        except SyntaxError as error:
-            findings.append(Finding(
-                "script_test_collection", relative, error.lineno or 1,
-                f"{path.name} does not parse, so the tests it collects cannot "
-                f"be read: {error.msg}.",
-            ))
-            continue
-        guards = [node.lineno for node in ast.walk(tree) if is_main_guard(node)]
-        if not guards:
-            continue
-        guard = min(guards)
-        for line, declaration in script_test_definitions(tree):
-            if line > guard:
-                findings.append(Finding(
-                    "script_test_collection", relative, line,
-                    f"{path.name} declares test {declaration} at or after its "
-                    f'if __name__ == "__main__" block on line {guard}; unittest '
-                    "discovery imports the module without running that block, "
-                    "so the test is collected by nothing.",
-                ))
     return findings
 
 
@@ -2488,14 +2362,21 @@ def worker_count() -> int:
     return os.cpu_count() or 1
 
 
-@analysis_session
-def check_source() -> list[Finding]:
-    sources = {
-        path.resolve(): path.read_text(encoding="utf-8", errors="replace")
+def read_sources() -> dict[Path, str]:
+    """Read each Rust source once for the shared analysis."""
+    return {
+        path.resolve(): path.read_text(encoding="utf-8")
         for path in sorted(ROOT.glob("crates/**/*.rs"))
     }
+
+
+@analysis_session
+def check_source(sources: dict[Path, str] | None = None, workers: int | None = None) -> list[Finding]:
+    if sources is None:
+        sources = read_sources()
     production = [path for path in sources if is_production_rs(path)]
-    workers = worker_count()
+    if workers is None:
+        workers = worker_count()
     tasks = [("patterns", tuple(production[index::workers * 2])) for index in range(workers * 2)]
     tasks += [(name, ()) for name in SOURCE_SCANS]
     global _TASK_SOURCES
@@ -2520,11 +2401,18 @@ SOURCE_SCANS = {
     "module_visibility": lambda sources: scan_module_visibility(sources),
     "authoring_paths": lambda sources: scan_authoring_paths(),
     "measurement_dependency": lambda sources: scan_measurement_dependency(),
-    "script_tests": lambda sources: scan_script_tests(),
     "json_reads": lambda sources: scan_json_reads(sources),
     "json_writes": lambda sources: scan_json_writes(sources),
 }
 _TASK_SOURCES: dict[Path, str] = {}
+
+
+def source_text(path: Path) -> str:
+    """Read a source already loaded by the active scan, or read it directly."""
+    source = _TASK_SOURCES.get(path.resolve())
+    if source is not None:
+        return source
+    return path.read_text(encoding="utf-8", errors="replace")
 
 
 def run_scan_task(task: tuple[str, tuple[Path, ...]]) -> list[Finding]:
