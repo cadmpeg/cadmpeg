@@ -306,9 +306,6 @@ fn loop_metadata_counts<'a>(
     })
 }
 
-/// Object-stream class code of a `b5 03 5f` face record.
-const B5_FACE_CLASS: u8 = 0x5f;
-
 pub(super) fn try_decode_freeform_surfaces(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -596,7 +593,7 @@ pub(super) fn try_decode_freeform_surfaces(
         .collect::<Vec<_>>();
         let census_face_object_ids = (census_object_records
             .iter()
-            .filter(|record| record.class == B5_FACE_CLASS)
+            .filter(|record| crate::families::b5::graph::is_valid_face_record(record))
             .map(|record| record.object_id))
         .collect::<Vec<_>>();
         let mut topology_ir = CadIr::empty();
@@ -4320,6 +4317,34 @@ mod tests {
         assert_eq!(selection.run_count(), 2);
         assert!(selection.selected());
         assert_eq!(selection.source(), topology);
+    }
+
+    #[test]
+    fn incidental_face_header_bytes_in_float_stream_are_not_valid_face_roots() {
+        let topology = crate::test_support::test_b5::b5_closed_triangle_stream();
+        // Two IEEE-754 f32 values whose byte representation starts with `b5 03 5f`,
+        // followed by arbitrary float coordinates of the implied byte length.
+        let mut float_stream = vec![0xb5, 0x03, 0x5f, 0x10];
+        float_stream.extend_from_slice(&(-123.456_f32).to_le_bytes());
+        for value in [1.25_f32, -2.5_f32, 3.75_f32, -4.125_f32] {
+            float_stream.extend_from_slice(&value.to_le_bytes());
+        }
+
+        let selection = crate::families::b5::graph::select_object_stream_population(
+            &[float_stream.clone(), topology.clone()],
+            None,
+        );
+        assert!(selection.selected());
+        assert_eq!(selection.source(), topology);
+
+        let raw = crate::families::b5::graph::B5Record {
+            offset: 0,
+            family: 0xb5,
+            class: 0x5f,
+            object_id: u32::from_le_bytes((-123.456_f32).to_le_bytes()),
+            payload: float_stream[8..].to_vec(),
+        };
+        assert!(!crate::families::b5::graph::is_valid_face_record(&raw));
     }
 
     #[test]
