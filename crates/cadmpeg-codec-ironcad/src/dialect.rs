@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `IronCAD` source identity.
 
-use cadmpeg_core::dialect::{DialectId, DialectLayers, DialectMatch};
+use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
 
-include!("dialect/registry_ids.rs");
+#[path = "dialect/registry_ids.rs"]
+pub(crate) mod registry_ids;
+use self::registry_ids::IRONCAD_CFB;
 
 impl crate::IronCadCodec {
     /// Parasolid dialect grammars this host verifies under their own identities.

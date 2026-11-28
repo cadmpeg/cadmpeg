@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use super::{
     records, PropertyValue, BODY_SET_CLASS, CLASS_TAIL, COPY_VERSION, EMPTY_PROPERTY, FEATURE,

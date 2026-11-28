@@ -36,9 +36,11 @@ const PATH_LEAD: usize = 12;
 const PATH_OPEN: u32 = 1;
 
 /// Most copy paths kept for one record.
+// resource-cap: MAX_PATHS = 1
 const MAX_PATHS: usize = 4;
 
 /// Most identifiers in one copy path.
+// resource-cap: MAX_PATH_DEPTH = 1
 const MAX_PATH_DEPTH: usize = 32;
 
 /// Versions of a part or assembly record.
@@ -76,6 +78,7 @@ const ORTHONORMAL_TOLERANCE: f64 = 1.0e-9;
 const UNSET_REAL: f64 = -1.0e300;
 
 /// The longest property name, in bytes.
+// resource-cap: MAX_PROPERTY_NAME = 1
 const MAX_PROPERTY_NAME: u32 = 256;
 
 /// Metres to millimetres.
