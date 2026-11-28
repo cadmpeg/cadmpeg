@@ -26,7 +26,7 @@
 //! whose decoded axis carries that sense and whose solid depends on it, a
 //! partial turn on one side or a two-sided turn, is named with a warning,
 //! typed or not. A partial turn whose sense the decoder does not read, a
-//! two-sided turn, a revolution whose axis lies outside its sketch's plane
+//! two-sided turn without a stored sense, a revolution whose axis lies outside its sketch's plane
 //! (open item DI-85), and one whose sketch holds no profile curve stay
 //! `Unresolved`.
 
@@ -215,7 +215,7 @@ fn revolve(
     let span = span(
         extent,
         sensed,
-        |angle| angle_dimension(&feature.id, context, angle),
+        |angle, second| angle_dimension(&feature.id, context, angle, second),
         bound,
     )?;
     let sketch = sketch
@@ -331,15 +331,15 @@ fn boolean(op: DecodedOp, adds: bool, body_before: bool) -> Option<Boolean> {
 fn span(
     extent: &RevolveExtent,
     sensed: bool,
-    dimension: impl Fn(f64) -> Option<ParameterId>,
+    dimension: impl Fn(f64, bool) -> Option<ParameterId>,
     bound: &mut HashMap<ParameterId, Quantity>,
 ) -> Result<Span<Angle>, &'static str> {
-    let mut amount = |termination: &AngularTermination| {
+    let mut amount = |termination: &AngularTermination, second| {
         let AngularTermination::Angle { angle } = termination else {
             return Err("the revolve's limit is no angle");
         };
         let angle = angle.get();
-        let amount = match dimension(angle) {
+        let amount = match dimension(angle, second) {
             Some(parameter) => {
                 bound.insert(parameter.clone(), Quantity::ANGLE);
                 Dimension::Parameter(parameter)
@@ -352,7 +352,7 @@ fn span(
     };
     match extent {
         RevolveExtent::OneSided { termination } => {
-            let (angle, amount) = amount(termination)?;
+            let (angle, amount) = amount(termination, false)?;
             if (angle - std::f64::consts::TAU).abs() > EPS_REVOLVE_ANGLE_RAD && !sensed {
                 return Err("the revolve turns less than a full turn on one side, and its sense is not read");
             }
@@ -362,28 +362,42 @@ fn span(
             })
         }
         RevolveExtent::Symmetric { termination } => Ok(Span::Symmetric {
-            amount: amount(termination)?.1,
+            amount: amount(termination, false)?.1,
             measure: Some(SymmetricMeasure::Total),
         }),
-        RevolveExtent::TwoSided { .. } => {
-            Err("the revolve is two-sided, and its sense is not read")
+        RevolveExtent::TwoSided { first, second } => {
+            if !sensed {
+                return Err("the revolve is two-sided, and its sense is not read");
+            }
+            Ok(Span::Between {
+                start: Box::new(Limit::Amount(amount(second, true)?.1)),
+                end: Box::new(Limit::Amount(amount(first, false)?.1)),
+            })
         }
     }
 }
 
-/// The dimension the decoder read a revolve's first angle from (sldprt.md
-/// §2): `Angle`, else `D1`, else the feature's first dimension whose value is
-/// a positive angle; `None` where its value is not `angle`.
-fn angle_dimension(feature: &FeatureId, context: &Context<'_>, angle: f64) -> Option<ParameterId> {
+/// The dimension the decoder read a revolve angle from (sldprt.md §2).
+fn angle_dimension(
+    feature: &FeatureId,
+    context: &Context<'_>,
+    angle: f64,
+    second: bool,
+) -> Option<ParameterId> {
     let value = |parameter: &v10::parameters::DesignParameter| match &parameter.value {
         Some(ParameterValue::Angle(value)) => Some(value.get()),
         _ => None,
     };
-    let named = ["Angle", "D1"]
+    let names = if second {
+        ["Angle2", "D2"]
+    } else {
+        ["Angle", "D1"]
+    };
+    let named = names
         .iter()
         .find_map(|name| context.entries.owned(feature, name));
-    let first = || {
-        context
+    let ordered = || {
+        let mut parameters = context
             .model
             .parameters
             .iter()
@@ -392,10 +406,13 @@ fn angle_dimension(feature: &FeatureId, context: &Context<'_>, angle: f64) -> Op
                     && value(parameter).is_some_and(|value| value > 0.0)
                     && context.entries.contains(&parameter.id)
             })
-            .min_by_key(|parameter| parameter.ordinal)
+            .collect::<Vec<_>>();
+        parameters.sort_by_key(|parameter| parameter.ordinal);
+        parameters
+            .get(usize::from(second))
             .map(|parameter| &parameter.id)
     };
-    let parameter = named.or_else(first)?;
+    let parameter = named.or_else(ordered)?;
     context
         .model
         .parameters
