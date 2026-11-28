@@ -52,7 +52,7 @@ use crate::design::container::Container;
 use crate::design::dimension::ParameterRef;
 use crate::design::feature::FeatureDefinition;
 use crate::design::ids::{ContainerId, ParameterProgramId};
-use crate::design::refs::{Member, Position};
+use crate::design::refs::Member;
 use crate::document::Design;
 use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::ProductDefinitionId;
@@ -181,20 +181,6 @@ pub enum Literal {
     Boolean(bool),
     /// A text.
     Text(String),
-}
-
-/// What [`Editor::set_active_configuration`] left out (§4).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ConfigurationSwitch {
-    /// The positions of the scope's current states at an unstated rollback
-    /// (§5.2): `After(Container(c))`, which no evaluation may name (part
-    /// 10). The switch reads each as built through `c`'s end, so the incoming
-    /// state is the incoming configuration's evaluation after `c`'s last
-    /// feature; the outgoing configuration's state there is not written as an
-    /// evaluation, and the evaluations and process states based on it are
-    /// rebased so that their resolved states are unchanged. Where an incoming
-    /// state replaces it, the outgoing state leaves the document.
-    pub unspelled: Vec<Position>,
 }
 
 /// An editing session over a document, holding the findings validation
@@ -451,10 +437,8 @@ impl Editor<'_> {
     /// configuration, and takes the incoming configuration's entry. Other
     /// scopes, and the scope's other records, are untouched.
     ///
-    /// A current state at an unstated rollback is read as built through its
-    /// container's end, and its outgoing state, which has no spelling as an
-    /// evaluation, is not written: the returned [`ConfigurationSwitch`]
-    /// lists each such state's position.
+    /// At an unstated rollback, the incoming evaluation at the container's
+    /// end is used when there is no evaluation at the rollback position.
     ///
     /// # Errors
     ///
@@ -466,7 +450,7 @@ impl Editor<'_> {
         &mut self,
         scope: &ProductDefinitionId,
         configuration: &ConfigurationId,
-    ) -> Result<ConfigurationSwitch, EditError> {
+    ) -> Result<(), EditError> {
         self.apply(|document| document.set_active_configuration(scope, configuration))
     }
 }

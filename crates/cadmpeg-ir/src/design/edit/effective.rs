@@ -181,8 +181,10 @@ impl CadIr {
                 }
             }
         }
+        let mut resolved_target = target.clone();
+        resolved_target.state = self.display_state(target)?;
         Ok(self
-            .target_definition(target)?
+            .target_definition(&resolved_target)?
             .as_ref()
             .is_some_and(|owner| self.definition_inactive(owner)))
     }
@@ -343,7 +345,8 @@ impl CadIr {
                 }
             }
         }
-        let topology = self.state_topology(target.state.as_ref())?;
+        let state = self.display_state(target)?;
+        let topology = self.state_topology(state.as_ref())?;
         let body = holding_body(&topology, &target.entity);
         let own = body.as_ref().and_then(|body| {
             topology
@@ -427,7 +430,8 @@ impl CadIr {
         &self,
         target: &InstanceTarget<AppearanceTarget>,
     ) -> Result<Option<Color>, EditError> {
-        let topology = self.state_topology(target.state.as_ref())?;
+        let state = self.display_state(target)?;
+        let topology = self.state_topology(state.as_ref())?;
         let own = |entity: &AppearanceTarget| match entity {
             AppearanceTarget::Body(id) => topology
                 .bodies
@@ -488,7 +492,9 @@ impl CadIr {
             .path
             .as_ref()
             .map_or(&[][..], |path| path.0.as_slice());
-        let owner = self.target_definition(target)?;
+        let mut resolved_target = target.clone();
+        resolved_target.state = state;
+        let owner = self.target_definition(&resolved_target)?;
         let color_of = |id: &crate::ids::AppearanceId| {
             self.model
                 .appearances
@@ -650,6 +656,82 @@ impl CadIr {
             }
         }
         Ok(held.and_then(|statement| statement.color))
+    }
+
+    /// The held state that supplies an instance target's geometry.
+    fn display_state(
+        &self,
+        target: &InstanceTarget<AppearanceTarget>,
+    ) -> Result<Option<StateRef>, EditError> {
+        if target.state.is_some() {
+            return Ok(target.state.clone());
+        }
+        let Some(path) = &target.path else {
+            return Ok(None);
+        };
+        let resolver = PathResolver::of(self);
+        let Some((levels, _)) = resolver.levels(path)? else {
+            return Ok(None);
+        };
+        let Some(last) = levels.last() else {
+            return Ok(None);
+        };
+        let Some(scope) = self.design.design_scope(last.prototype).or(last.scope) else {
+            return Ok(None);
+        };
+        let configuration = resolver.applies_below(
+            last,
+            path.0.last().and_then(|step| step.configuration.as_ref()),
+            Some(scope),
+        )?;
+        if resolver.passed_over.get() || configuration == scope.active_configuration {
+            return Ok(None);
+        }
+        let entity = match &target.entity {
+            AppearanceTarget::Tessellation(id) => self
+                .model
+                .tessellations
+                .iter()
+                .find_map(|mesh| {
+                    if &mesh.id != id {
+                        return None;
+                    }
+                    match &mesh.of {
+                        crate::tessellation::Meshed::Body { body, .. } => {
+                            Some(AppearanceTarget::Body(body.clone()))
+                        }
+                        _ => None,
+                    }
+                })
+                .unwrap_or_else(|| target.entity.clone()),
+            _ => target.entity.clone(),
+        };
+        let current_body = holding_body(&self.geometry, &entity);
+        for current in &scope.current {
+            let of = crate::design::refs::Evaluated::State(current.at.clone());
+            let Some(evaluation) = self.design.evaluations.iter().find(|evaluation| {
+                evaluation.scope == scope.definition
+                    && evaluation.configuration == configuration
+                    && evaluation.of == of
+                    && evaluation.content.is_some()
+            }) else {
+                continue;
+            };
+            let records = self.resolved(&evaluation.id)?.records;
+            let held = holding_body(&records, &entity)
+                .is_some_and(|body| records.bodies.iter().any(|record| record.id == body));
+            if held
+                || current_body
+                    .as_ref()
+                    .is_some_and(|body| current.bodies.contains(body))
+            {
+                return Ok(Some(StateRef {
+                    configuration: configuration.clone(),
+                    of,
+                }));
+            }
+        }
+        Ok(None)
     }
 
     /// The topology of a state: the current geometry for `None`, else the

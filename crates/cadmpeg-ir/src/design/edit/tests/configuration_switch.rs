@@ -4,6 +4,113 @@
 use super::*;
 
 #[test]
+fn switching_at_an_unstated_rollback_uses_the_end_when_no_exact_state_is_held() {
+    let mut document = configured();
+    let Container::Ordered { rollback, .. } = &mut document.design.containers[0] else {
+        panic!("ordered");
+    };
+    *rollback = None;
+    document.design.scopes[0].current[0].at =
+        Position::After(Member::Container(id("container", 1)));
+    document
+        .design
+        .evaluations
+        .retain(|evaluation| evaluation.id != id("evaluation", 6));
+    document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap()
+        .set_active_configuration(&definition(), &configuration(2))
+        .unwrap();
+    assert_eq!(
+        document.design.scopes[0].current[0].bodies,
+        vec![id::<BodyId>("body", 2)]
+    );
+    document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap()
+        .set_active_configuration(&definition(), &configuration(1))
+        .unwrap();
+    assert_eq!(
+        document.design.scopes[0].current[0].bodies,
+        vec![id::<BodyId>("body", 1)]
+    );
+}
+
+#[test]
+fn switching_at_an_unstated_rollback_preserves_both_states() {
+    let mut document = configured();
+    let at = Position::After(Member::Container(id("container", 1)));
+    let Container::Ordered { rollback, .. } = &mut document.design.containers[0] else {
+        panic!("ordered");
+    };
+    *rollback = None;
+    document.design.scopes[0].current[0].at = at.clone();
+    document
+        .design
+        .evaluations
+        .retain(|evaluation| evaluation.id != id("evaluation", 6));
+    // Keep the end evaluation before the exact one to check lookup precedence.
+    document.design.evaluations.push(evaluation(
+        7,
+        Evaluated::State(at.clone()),
+        Some(configuration(2)),
+        Some(with_bodies(&[3])),
+    ));
+    document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap()
+        .set_active_configuration(&definition(), &configuration(2))
+        .unwrap();
+    assert_eq!(
+        document.design.scopes[0].current[0].bodies,
+        vec![id::<BodyId>("body", 3)]
+    );
+    let saved = document
+        .design
+        .evaluations
+        .iter()
+        .find(|evaluation| {
+            evaluation.configuration == Some(configuration(1))
+                && evaluation.of == Evaluated::State(at.clone())
+        })
+        .unwrap();
+    assert_eq!(
+        document.resolved(&saved.id).unwrap().records.bodies[0].id,
+        id::<BodyId>("body", 1)
+    );
+    assert!(!document
+        .design
+        .evaluations
+        .iter()
+        .any(
+            |evaluation| evaluation.configuration == Some(configuration(2))
+                && evaluation.of == Evaluated::State(at.clone())
+        ));
+    document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap()
+        .set_active_configuration(&definition(), &configuration(1))
+        .unwrap();
+    assert_eq!(
+        document.design.scopes[0].current[0].bodies,
+        vec![id::<BodyId>("body", 1)]
+    );
+    let saved = document
+        .design
+        .evaluations
+        .iter()
+        .find(|evaluation| {
+            evaluation.configuration == Some(configuration(2))
+                && evaluation.of == Evaluated::State(at.clone())
+        })
+        .unwrap();
+    assert_eq!(
+        document.resolved(&saved.id).unwrap().records.bodies[0].id,
+        id::<BodyId>("body", 3)
+    );
+}
+
+#[test]
 fn switching_configurations_exchanges_instance_body_entries() {
     use crate::design::selection::{OccurrencePath, PathStep, StepRef};
     use crate::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};

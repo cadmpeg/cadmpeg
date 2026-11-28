@@ -4,10 +4,7 @@
 //! The current geometry holds each scope's active configuration. Changing it
 //! exchanges, per current state of the scope, that state's extent with the
 //! incoming configuration's evaluation at the same position, and keeps every
-//! state the document holds that has a spelling. A current state at an
-//! unstated rollback is read as built through its container's end; its
-//! outgoing state has no spelling as an evaluation (part 10), so it is left
-//! out and reported.
+//! state the document holds.
 
 use std::collections::BTreeSet;
 
@@ -16,7 +13,7 @@ use serde::Serialize;
 
 use super::states::{reached, remove, upsert, State};
 use super::wire::{exchange_constructions, rewrite};
-use super::{malformed, ConfigurationSwitch, EditError};
+use super::{malformed, EditError};
 use crate::design::container::Container;
 use crate::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -38,9 +35,6 @@ struct Exchange {
     /// The incoming configuration's evaluation at the state's position, and
     /// its resolved state.
     incoming: Option<(EvaluationId, State)>,
-    /// Whether the state is at an unstated rollback, where its outgoing state
-    /// has no spelling as an evaluation.
-    unspelled: bool,
 }
 
 struct StateMove {
@@ -156,7 +150,7 @@ impl CadIr {
         &mut self,
         scope: &ProductDefinitionId,
         configuration: &ConfigurationId,
-    ) -> Result<ConfigurationSwitch, EditError> {
+    ) -> Result<(), EditError> {
         let record = self
             .design
             .design_scope(scope)
@@ -174,7 +168,7 @@ impl CadIr {
             .clone()
             .ok_or_else(|| EditError::UnknownConfiguration(configuration.clone()))?;
         if &outgoing == configuration {
-            return Ok(ConfigurationSwitch::default());
+            return Ok(());
         }
         let mut exchanges = Vec::new();
         for (index, current) in record.current.iter().enumerate() {
@@ -183,15 +177,16 @@ impl CadIr {
                 .design
                 .evaluations
                 .iter()
-                .find(|evaluation| {
+                .filter(|evaluation| {
                     &evaluation.scope == scope
                         && evaluation.configuration.as_ref() == Some(configuration)
+                        && evaluation.content.is_some()
                         && (evaluation.of == Evaluated::State(current.at.clone())
                             || end
                                 .as_ref()
                                 .is_some_and(|end| evaluation.of == Evaluated::State(end.clone())))
-                        && evaluation.content.is_some()
                 })
+                .min_by_key(|evaluation| evaluation.of != Evaluated::State(current.at.clone()))
                 .map(|evaluation| evaluation.id.clone());
             let incoming = match incoming {
                 Some(id) => {
@@ -204,7 +199,6 @@ impl CadIr {
                 index,
                 outgoing: self.extent(scope, current)?,
                 incoming,
-                unspelled: end.is_some(),
             });
         }
         let leaving: BTreeSet<BodyId> = exchanges
@@ -235,14 +229,6 @@ impl CadIr {
             .iter()
             .position(|candidate| &candidate.definition == scope)
             .ok_or_else(|| EditError::UnknownScope(scope.clone()))?;
-        let mut switch = ConfigurationSwitch::default();
-        for exchange in exchanges.iter().filter(|exchange| exchange.unspelled) {
-            let at = self.design.scopes[scope_at].current[exchange.index]
-                .at
-                .clone();
-            self.rebase_off_current(scope, &at)?;
-            switch.unspelled.push(at);
-        }
         for exchange in &exchanges {
             self.retire(scope, scope_at, &outgoing, exchange, &kept)?;
         }
@@ -255,7 +241,7 @@ impl CadIr {
         self.refresh_process_for_configuration(scope)?;
         self.geometry.finalize();
         self.design.finalize();
-        Ok(switch)
+        Ok(())
     }
 
     fn prepare_model_moves(
@@ -266,7 +252,7 @@ impl CadIr {
     ) -> Vec<StateMove> {
         let spanned = self.spanned_definitions(scope);
         let mut moves = Vec::new();
-        for exchange in exchanges.iter().filter(|exchange| !exchange.unspelled) {
+        for exchange in exchanges {
             let Some((incoming_id, _)) = &exchange.incoming else {
                 continue;
             };
@@ -388,8 +374,7 @@ impl CadIr {
     /// outgoing configuration, rebases the evaluations based on that state
     /// onto it, and, where an incoming state replaces it, removes from the
     /// geometry the outgoing records that no staying body reaches, with
-    /// their names and owners. A state at an unstated rollback writes no
-    /// evaluation: the caller has rebased what was based on it.
+    /// their names and owners.
     fn retire(
         &mut self,
         scope: &ProductDefinitionId,
@@ -399,9 +384,7 @@ impl CadIr {
         kept: &BTreeSet<String>,
     ) -> Result<(), EditError> {
         let current = self.design.scopes[scope_at].current[exchange.index].clone();
-        if !exchange.unspelled {
-            self.write_outgoing(scope, outgoing, exchange, &current)?;
-        }
+        self.write_outgoing(scope, outgoing, exchange, &current)?;
         if exchange.incoming.is_none() {
             self.design.scopes[scope_at].current[exchange.index].status = EvaluationStatus::Stale;
             return Ok(());

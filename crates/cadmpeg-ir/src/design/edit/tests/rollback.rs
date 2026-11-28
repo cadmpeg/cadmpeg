@@ -3,6 +3,7 @@
 //! a container member (§4, §5.3).
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use super::{after, feature, id, owning, status, timeline, unresolved, with_bodies};
 use crate::design::container::{Container, OrderedKind, Rollback};
@@ -79,6 +80,28 @@ fn current_at(at: Position) -> CurrentState {
         status: EvaluationStatus::Current,
         native_ref: None,
     }
+}
+
+#[test]
+fn an_unstated_nested_rollback_depends_on_its_members() {
+    let mut document = timeline();
+    let Container::Ordered { members, .. } = &mut document.design.containers[0] else {
+        unreachable!()
+    };
+    members.push(Member::Container(id("container", 2)));
+    document.design.containers.push(Container::Ordered {
+        id: id("container", 2),
+        kind: OrderedKind::Body,
+        members: vec![Member::Feature(feature(4))],
+        folders: Vec::new(),
+        rollback: None,
+        placement: None,
+    });
+    let history = super::super::history::History::new(&document.design);
+    assert!(history.state_depends(
+        &Position::After(Member::Container(id("container", 2))),
+        &BTreeSet::from([feature(4)])
+    ));
 }
 
 #[test]

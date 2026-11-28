@@ -967,6 +967,90 @@ fn a_layer_occurrence_gate_respects_the_parent_instance_path() {
 }
 
 #[test]
+fn display_reads_the_configuration_selected_by_the_instance() {
+    use crate::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
+    use crate::design::refs::Evaluated;
+
+    let mut document = cube();
+    let body = document.geometry.bodies[0].id.clone();
+    let face = document.geometry.faces[0].id.clone();
+    document.model.product_definitions[1]
+        .bodies
+        .push(body.clone());
+    document.geometry.faces[0].color = Some(color(0.5));
+    document.geometry.bodies[0].visible = Some(true);
+    let mut records = document.geometry.clone();
+    records.faces[0].color = Some(color(0.3));
+    records.bodies[0].visible = Some(false);
+    let at = Position::After(Member::Feature(id("feature", 1)));
+    document.design.scopes[1].current.push(CurrentState {
+        at: at.clone(),
+        bodies: vec![body.clone()],
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    });
+    document.design.evaluations.push(Evaluation {
+        id: id("evaluation", 1),
+        scope: definition(2),
+        configuration: Some(configuration(22)),
+        of: Evaluated::State(at),
+        status: EvaluationStatus::Current,
+        content: Some(StateContent {
+            base: StateBase::Empty,
+            delta: StateDelta {
+                records,
+                owners: BTreeMap::from([(body.clone(), Some(definition(3)))]),
+                ..StateDelta::default()
+            },
+        }),
+        native_ref: None,
+    });
+    document.design.scopes[0].occurrences.insert(
+        occurrence(1),
+        OccurrenceDesign {
+            configuration: Some(ConfigurationRef::Local(configuration(22))),
+            arrangements: Vec::new(),
+            grounded: None,
+            flexible: None,
+            parameters: BTreeMap::new(),
+        },
+    );
+    let target = InstanceTarget {
+        entity: AppearanceTarget::Face(face),
+        path: Some(path(&[1])),
+        state: None,
+    };
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.3))
+    );
+    assert!(!document.effective_visibility(&target).unwrap());
+    document.model.product_definitions[2].active = Some(false);
+    assert!(document.effective_suppression(&target).unwrap());
+    let mut stated = target.clone();
+    stated.path.as_mut().unwrap().0[0].configuration =
+        Some(ConfigurationRef::Local(configuration(21)));
+    assert_eq!(
+        document.effective_display_color(&stated).unwrap(),
+        Some(color(0.5))
+    );
+    stated.path.as_mut().unwrap().0[0].configuration =
+        Some(ConfigurationRef::Local(configuration(22)));
+    assert_eq!(
+        document.effective_display_color(&stated).unwrap(),
+        Some(color(0.3))
+    );
+    document.design.evaluations.clear();
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.5))
+    );
+    assert!(document.effective_visibility(&target).unwrap());
+    assert!(!document.effective_suppression(&target).unwrap());
+}
+
+#[test]
 fn a_definition_mesh_visibility_is_a_display_gate() {
     use crate::tessellation::{Meshed, Tessellation, TessellationMesh};
 
