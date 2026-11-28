@@ -107,20 +107,26 @@ fn scan_construction_curve_identities(
 }
 
 pub(crate) fn retain_construction(
-    scan: &crate::container::ContainerScan<'_>,
     points: &[SketchPoint],
     curves: &mut [SketchCurveIdentity],
     relations: &[SketchRelation],
     texts: &[SketchText],
 ) {
-    let construction = scan_construction_curve_identities(
-        scan,
-        curves,
-        &spatial_geometry_owners(points, curves),
-        &text_frame_curve_records(relations, curves, texts),
-    );
+    let spatial = spatial_geometry_owners(points, curves);
+    let text = text_frame_curve_records(relations, curves, texts);
+    let eligible = curves
+        .iter()
+        .filter_map(|curve| {
+            let owner = curve.owner_reference?;
+            let scope = native_stream(&curve.id)?;
+            (!spatial.contains(&(scope, owner)) && !text.contains(&(scope, curve.record_index)))
+                .then_some(curve.id.clone())
+        })
+        .collect::<HashSet<_>>();
     for curve in curves {
-        curve.construction = construction.get(&curve.id).copied();
+        if !eligible.contains(&curve.id) {
+            curve.construction = None;
+        }
     }
 }
 

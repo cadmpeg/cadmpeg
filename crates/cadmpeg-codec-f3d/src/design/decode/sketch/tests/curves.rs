@@ -200,6 +200,28 @@ fn decode_two_curves(
 }
 
 #[test]
+fn a_curve_construction_flag_stays_within_its_primary_frame() {
+    let mut first = curve_record(41);
+    first.push(1);
+    first.extend_from_slice(&10u32.to_le_bytes());
+    first.extend_from_slice(&[0; 6]);
+    first.extend_from_slice(&[0; 9]);
+    first.extend_from_slice(&[1, 0]);
+    let sibling_start = first.len();
+    let mut second = curve_record(42);
+    second.push(1);
+    second.extend_from_slice(&10u32.to_le_bytes());
+    second.extend_from_slice(&[0; 6]);
+    second.extend_from_slice(&[0; 9]);
+    second.extend_from_slice(&1u32.to_le_bytes());
+    second.push(1);
+    first.extend_from_slice(&second);
+    let (curves, _, _) = decode_two_curves(&first, sibling_start, [41, 42]);
+    assert_eq!(curves[0].construction, None);
+    assert_eq!(curves[1].construction, Some(true));
+}
+
+#[test]
 fn a_curve_record_without_a_usable_curve_identity_gives_up_its_frame() {
     let damages: [fn(&mut Vec<u8>); 2] = [|bytes| bytes[29] = b'x', |bytes| bytes[70..78].fill(0)];
     for damage in damages {

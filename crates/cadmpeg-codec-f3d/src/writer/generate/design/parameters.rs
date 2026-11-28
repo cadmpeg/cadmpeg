@@ -641,43 +641,40 @@ pub(in crate::writer::generate) fn native_or_neutral(
     let root = super::root_scope(target);
     let edits = value_edits(neutral, projected, native);
     let design_edits = design_value_edits(ctx, target, native, projected)?;
-    let design_edits =
-        design_edits.or_else(|| unchanged.then(|| (ValueEdits::new(), BTreeSet::new())));
-    let mut parameter_plan =
-        if let (Some(mut edits), Some((design_edits, counterparts))) = (edits, design_edits) {
-            edits.retain(|id, _| !counterparts.contains(id));
-            edits.extend(design_edits);
-            if let Some(configured) = root
-                .filter(|_| {
-                    native
-                        .design_configurations
-                        .iter()
-                        .any(|document| document.kind() == DesignConfigurationKind::Table)
-                })
-                .and_then(|root| configured_parameter_plan(target, &root.definition, projected))
-            {
-                configured
-            } else {
-                let (form, losses) = user_form(native, &edits)?;
-                let records = encode_document_parameters(&form, NATIVE_PARAMETER_COLLECTION)?;
-                return Ok(ParameterSource::Native(NativeParameters {
-                    records,
-                    edits,
-                    losses,
-                }));
-            }
+    let design_edits = design_edits.or_else(|| unchanged.then(ValueEdits::new));
+    let mut parameter_plan = if let (Some(mut edits), Some(design_edits)) = (edits, design_edits) {
+        edits.extend(design_edits);
+        if let Some(configured) = root
+            .filter(|_| {
+                native
+                    .design_configurations
+                    .iter()
+                    .any(|document| document.kind() == DesignConfigurationKind::Table)
+            })
+            .and_then(|root| configured_parameter_plan(target, &root.definition, projected))
+        {
+            configured
         } else {
-            root.map_or_else(
-                || ParameterPlan {
-                    written: Vec::new(),
-                    claimed: Vec::new(),
-                    owned: Vec::new(),
-                    driven: Vec::new(),
-                    losses: Vec::new(),
-                },
-                |scope| plan(target, &scope.definition),
-            )
-        };
+            let (form, losses) = user_form(native, &edits)?;
+            let records = encode_document_parameters(&form, NATIVE_PARAMETER_COLLECTION)?;
+            return Ok(ParameterSource::Native(NativeParameters {
+                records,
+                edits,
+                losses,
+            }));
+        }
+    } else {
+        root.map_or_else(
+            || ParameterPlan {
+                written: Vec::new(),
+                claimed: Vec::new(),
+                owned: Vec::new(),
+                driven: Vec::new(),
+                losses: Vec::new(),
+            },
+            |scope| plan(target, &scope.definition),
+        )
+    };
     let restated = super::restated_parameters(target);
     parameter_plan.losses.extend(named_loss(
         F3dLossCode::WriterParameterOmitted,
@@ -696,13 +693,9 @@ fn design_value_edits(
     target: &CadIr,
     native: &F3dNative,
     projected: &[cadmpeg_ir::features::parameters::DesignParameter],
-) -> Result<Option<(ValueEdits, BTreeSet<String>)>, CodecError> {
+) -> Result<Option<ValueEdits>, CodecError> {
     let Some(root) = super::root_scope(target) else {
-        return Ok(target
-            .design
-            .parameters
-            .is_empty()
-            .then(|| (ValueEdits::new(), BTreeSet::new())));
+        return Ok(target.design.parameters.is_empty().then(ValueEdits::new));
     };
     if target
         .design
@@ -746,7 +739,6 @@ fn design_value_edits(
         .map(|parameter| (&parameter.id, parameter.name.as_str()))
         .collect::<HashMap<_, _>>();
     let mut edits = ValueEdits::new();
-    let mut counterparts = BTreeSet::new();
     for stated in target
         .design
         .parameters
@@ -759,7 +751,6 @@ fn design_value_edits(
         let Some(record) = records.get(&stated.id) else {
             return Ok(None);
         };
-        counterparts.insert(record.id.clone());
         if stated == *original {
             continue;
         }
@@ -781,7 +772,7 @@ fn design_value_edits(
         };
         edits.insert(record.id.clone(), (expression, form.database(value)));
     }
-    Ok(Some((edits, counterparts)))
+    Ok(Some(edits))
 }
 
 /// The neutral plan when it supplies a configured parameter with no native

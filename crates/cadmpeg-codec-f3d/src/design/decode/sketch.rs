@@ -4525,6 +4525,33 @@ fn decode_sketch_curve_identities_with_frames(
             short_tails += 1;
         }
         let tail_marker = planar_tail.map(|tail| tail.marker);
+        let analytic = match geometry.as_ref() {
+            Some(SketchCurveGeometry::Line { .. }) => geometry_offset
+                .checked_add(72)
+                .and_then(|offset| {
+                    View::f64_le_at(payload, offset)
+                        .zip(
+                            offset
+                                .checked_add(8)
+                                .and_then(|at| View::f64_le_at(payload, at)),
+                        )
+                        .zip(
+                            offset
+                                .checked_add(16)
+                                .and_then(|at| View::f64_le_at(payload, at)),
+                        )
+                })
+                .is_some_and(|((x, y), z)| {
+                    cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+                        .is_some()
+                }),
+            Some(SketchCurveGeometry::Arc { .. }) => true,
+            Some(SketchCurveGeometry::Nurbs { .. }) | None => false,
+        };
+        let construction = analytic
+            .then_some(planar_tail)
+            .flatten()
+            .and_then(|tail| tail.construction);
         let backlink = trailing_sketch_owner_reference(payload)
             .and_then(|target| SketchBacklink::resolve(&groups, record_index, target));
         if backlink.is_some_and(|backlink| backlink.unlisted) {
@@ -4550,7 +4577,7 @@ fn decode_sketch_curve_identities_with_frames(
             geometry,
             planar_z_noise,
             tail_marker,
-            construction: None,
+            construction,
         });
     }
     push_unlisted_group_member_loss(losses, stream, "curve", &unlisted);
