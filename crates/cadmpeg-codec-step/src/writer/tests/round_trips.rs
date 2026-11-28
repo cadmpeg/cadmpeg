@@ -1818,3 +1818,30 @@ fn ap242_annotation_mesh_round_trips_as_presentation() {
         .any(|annotation| &annotation.id == pmi));
     assert_eq!(mesh.triangles(), [[0, 1, 2]]);
 }
+
+#[test]
+fn tessellated_presentation_reports_omitted_placement() {
+    let decoded = crate::test_support::exchange::decode_inline(
+        "#1=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));\n#2=TRIANGULATED_SURFACE_SET('',#1,3,$,(),((1,2,3)));\n#3=TESSELLATED_ANNOTATION_OCCURRENCE('note',(),#2);",
+    );
+    let mut ir = unit_cube().unwrap();
+    ir.model.pmi = decoded.ir().model.pmi.clone();
+    ir.model.tessellations = decoded.ir().model.tessellations.clone();
+    let cadmpeg_ir::PmiDefinition::Presentation { placement, .. } = &mut ir.model.pmi[0].definition
+    else {
+        panic!("presentation")
+    };
+    *placement = Some(Transform::default());
+    let mut bytes = Vec::new();
+    let report = write_step(
+        &ir,
+        &mut bytes,
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .unwrap();
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::TessellationPmiPlacementOmitted.kind()));
+}

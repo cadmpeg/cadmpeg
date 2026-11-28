@@ -208,6 +208,8 @@ pub(crate) enum StepLossCode {
     TessellationPmiUnwritable,
     /// Presentation text is not written with the tessellated occurrence.
     TessellationPmiTextOmitted,
+    /// Presentation placement is not written with the tessellated occurrence.
+    TessellationPmiPlacementOmitted,
     /// Tessellation metadata was reduced because STEP cannot represent it.
     TessellationMetadataReduced,
     /// Topology is not reachable from any emitted region shape item.
@@ -536,6 +538,7 @@ impl StepLossCode {
             Self::TessellationBodyLinkUnwritable => "tessellation.body-link-unwritable",
             Self::TessellationPmiUnwritable => "tessellation.pmi-unwritable",
             Self::TessellationPmiTextOmitted => "tessellation.pmi-text-omitted",
+            Self::TessellationPmiPlacementOmitted => "tessellation.pmi-placement-omitted",
             Self::TessellationMetadataReduced => "tessellation.metadata-reduced",
             Self::TopologyUnreachableFromRegion => "topology.unreachable-from-region",
             Self::AnalyticSurfaceNormalized => "geometry.analytic-surface-normalized",
@@ -879,7 +882,8 @@ impl StepLossCode {
             | Self::PmiDimensionModifierUnresolved
             | Self::PmiDimensionKindQuantityMismatch
             | Self::DimensionalLimitsOmitted
-            | Self::TessellationPmiTextOmitted => LossTaxonomy::PmiOmitted,
+            | Self::TessellationPmiTextOmitted
+            | Self::TessellationPmiPlacementOmitted => LossTaxonomy::PmiOmitted,
             Self::DocumentAssetOmitted => LossTaxonomy::AssetNotTransferred,
             Self::OccurrenceExternalProduct => LossTaxonomy::AssemblyComponentsExternal,
             Self::SourceAssociationOmitted => LossTaxonomy::SourceAssociationOmitted,

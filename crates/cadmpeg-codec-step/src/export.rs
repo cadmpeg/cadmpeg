@@ -5978,6 +5978,15 @@ impl<'a> Builder<'a> {
                         ),
                     );
                 }
+                if placement.is_some() {
+                    self.loss(
+                        StepLossCode::TessellationPmiPlacementOmitted,
+                        format!(
+                            "placement of PMI annotation '{}' was not written with its mesh",
+                            annotation.id
+                        ),
+                    );
+                }
                 let item = if meshes.len() == 1 {
                     meshes[0]
                 } else {
