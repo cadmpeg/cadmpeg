@@ -666,6 +666,30 @@ fn an_explicit_false_construction_edit_is_reported() {
 }
 
 #[test]
+fn unwritten_constraint_activity_edit_is_reported() {
+    let mut ir = timeline_less_sketches();
+    let constraint = ir
+        .design
+        .sketch_constraints
+        .iter_mut()
+        .find(|constraint| constraint.active.is_none())
+        .expect("a constraint");
+    constraint.active = Some(Dimension::Literal(false));
+    let constraint_id = constraint.id.clone();
+    let sketch_id = constraint.sketch.clone();
+    let (report, _) = write(&ir);
+    for id in [sketch_id.as_str(), constraint_id.as_str()] {
+        assert!(
+            report.losses.iter().any(|loss| {
+                loss.code.local_code() == "edit.dropped" && loss.message.contains(id)
+            }),
+            "{id}: {:#?}",
+            report.losses
+        );
+    }
+}
+
+#[test]
 fn sketches_on_origin_planes_decode_back() {
     let (ir, frames) = scoped_sketches();
     let (_, decoded) = write(&ir);

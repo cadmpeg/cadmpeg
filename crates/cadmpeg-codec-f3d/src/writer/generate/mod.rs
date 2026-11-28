@@ -117,7 +117,9 @@ pub(super) fn write_new(
         coverage.design = design::DROPPED;
     }
     let sketch_edits = if coverage.design.sketch_entities == ArenaDisposition::Omitted
-        && !target.design.sketch_entities.is_empty()
+        && (!target.design.sketches.is_empty()
+            || !target.design.sketch_entities.is_empty()
+            || !target.design.sketch_constraints.is_empty())
     {
         unwritten_sketch_edits(ctx, target)?
     } else {
@@ -157,6 +159,7 @@ fn unwritten_sketch_edits(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     target: &CadIr,
 ) -> Result<Vec<LossNote>, CodecError> {
+    use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::ops::sketch::EntityDefinition;
     use cadmpeg_ir::design::projection::sketch::planar_curve;
     use cadmpeg_ir::schema::EntityKind;
@@ -196,22 +199,63 @@ fn unwritten_sketch_edits(
             })
         })
         .collect::<Vec<_>>();
+    let mut sketches = edited
+        .iter()
+        .map(|entity| entity.sketch.to_string())
+        .collect::<BTreeSet<_>>();
+    let constraints = crate::design::constraints::project_sketch_constraints(
+        ctx,
+        &native.design_sketch_placements,
+        &native.design_parameters,
+        (
+            &native.sketch_points,
+            &native.sketch_curve_identities,
+            &native.sketch_texts,
+        ),
+        &native.sketch_relations,
+        &projected.entities,
+    )?;
+    let originals = constraints
+        .iter()
+        .map(|constraint| (&constraint.id, constraint))
+        .collect::<BTreeMap<_, _>>();
+    let edited_constraints = target
+        .design
+        .sketch_constraints
+        .iter()
+        .filter(|constraint| {
+            originals.get(&constraint.id).is_some_and(|stored| {
+                constraint.name != stored.name
+                    || constraint.active != stored.active.map(Dimension::Literal)
+            })
+        })
+        .collect::<Vec<_>>();
+    sketches.extend(
+        edited_constraints
+            .iter()
+            .map(|constraint| constraint.sketch.to_string()),
+    );
     let reason = "cannot write these sketch edits with the native Design records";
     let mut losses = Vec::new();
     losses.extend(cadmpeg_ir::codec::write::edit_dropped(
         EntityKind::DesignSketch,
         "F3D",
         reason,
-        edited
-            .iter()
-            .map(|entity| entity.sketch.to_string())
-            .collect::<BTreeSet<_>>(),
+        sketches,
     ));
     losses.extend(cadmpeg_ir::codec::write::edit_dropped(
         EntityKind::DesignSketchEntity,
         "F3D",
         reason,
         edited.iter().map(|entity| entity.id.to_string()),
+    ));
+    losses.extend(cadmpeg_ir::codec::write::edit_dropped(
+        EntityKind::DesignSketchConstraint,
+        "F3D",
+        reason,
+        edited_constraints
+            .iter()
+            .map(|constraint| constraint.id.to_string()),
     ));
     Ok(losses)
 }
