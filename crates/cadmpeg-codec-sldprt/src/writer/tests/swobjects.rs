@@ -952,7 +952,7 @@ fn encoder_writes_authored_with_retained_native_envelope_spatial_point_and_line_
     .and_then(|plan| plan.write_to(&mut encoded))
     .unwrap();
     let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
+        .decode(&mut Cursor::new(&encoded), &DecodeOptions::default())
         .unwrap();
     let mut regenerated = EditableDecodeResult::from(regenerated);
 
@@ -986,6 +986,126 @@ fn encoder_writes_authored_with_retained_native_envelope_spatial_point_and_line_
         regenerated.ir().model.features[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::SpatialSketch { sketch: Some(_) })
     ));
+
+    let native_only = SldprtCodec
+        .decode(&mut Cursor::new(&encoded), &DecodeOptions::default())
+        .unwrap();
+    let mut native_only = EditableDecodeResult::from(native_only);
+    let marker_id = native_only.ir().model.spatial_sketch_entities[0]
+        .native_ref
+        .clone()
+        .expect("spatial point marker");
+    let mut lane_id = String::new();
+    crate::test_support::native::update_sldprt_native(&mut native_only.ir_mut(), |native| {
+        let lane = native
+            .feature_input_lanes
+            .iter_mut()
+            .find(|lane| {
+                lane.sketch_entities
+                    .iter()
+                    .any(|marker| marker.id() == marker_id)
+            })
+            .expect("point marker lane");
+        lane_id.clone_from(&lane.id);
+        let offset = lane
+            .sketch_entities
+            .iter()
+            .find(|marker| marker.id() == marker_id)
+            .map(|marker| usize::try_from(marker.offset()).unwrap())
+            .unwrap();
+        crate::resolved_features::write_prepare::patch_spatial_marker_point(
+            &mut lane.native_payload,
+            offset,
+            Point3::new(10.0, 20.0, 30.0),
+        )
+        .unwrap();
+    });
+    let mut native_only_output = Vec::new();
+    let native_only_report = crate::test_support::plan_fixture_with_native_envelope(
+        EncodeInput::new(native_only.ir(), Some(native_only.source_fidelity())),
+        TargetRequest::Unnamed,
+    )
+    .unwrap()
+    .write_to(&mut native_only_output)
+    .unwrap();
+    let native_only_written = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_only_output),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert!(matches!(
+        *native_only_written.ir().model.spatial_sketch_entities[0].geometry.definition(),
+        SpatialSketchGeometryDefinition::Point { position }
+            if (position.x - point.x).abs() < 1.0e-12
+                && (position.y - point.y).abs() < 1.0e-12
+                && (position.z - point.z).abs() < 1.0e-12
+    ));
+    assert!(
+        native_only_report.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(&lane_id)
+        }),
+        "{:?} {:?} {:?}",
+        native_only_report.write_path(),
+        native_only_report.synthesis_cause(),
+        native_only_report.losses
+    );
+
+    let matching = SldprtCodec
+        .decode(&mut Cursor::new(&encoded), &DecodeOptions::default())
+        .unwrap();
+    let mut matching = EditableDecodeResult::from(matching);
+    let matching_start = Point3::new(2.0, -2.5, 3.75);
+    matching.ir_mut().model.spatial_sketch_entities[1].geometry =
+        SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Line {
+            start: matching_start,
+            end,
+        })
+        .unwrap();
+    let mut matching_lane_id = String::new();
+    crate::test_support::native::update_sldprt_native(&mut matching.ir_mut(), |native| {
+        let lane = native
+            .feature_input_lanes
+            .iter_mut()
+            .find(|lane| {
+                crate::resolved_features::markers::spatial_vertex_offsets(&lane.native_payload)
+                    .len()
+                    == 4
+            })
+            .expect("spatial line lane");
+        matching_lane_id.clone_from(&lane.id);
+        let offset =
+            crate::resolved_features::markers::spatial_vertex_offsets(&lane.native_payload)[0];
+        crate::resolved_features::write_prepare::patch_spatial_vertex(
+            &mut lane.native_payload,
+            offset,
+            matching_start,
+        )
+        .unwrap();
+    });
+    let mut matching_output = Vec::new();
+    let matching_report = crate::test_support::plan_fixture_with_native_envelope(
+        EncodeInput::new(matching.ir(), Some(matching.source_fidelity())),
+        TargetRequest::Unnamed,
+    )
+    .unwrap()
+    .write_to(&mut matching_output)
+    .unwrap();
+    let matching_written = SldprtCodec
+        .decode(&mut Cursor::new(matching_output), &DecodeOptions::default())
+        .unwrap();
+    assert!(matches!(
+        *matching_written.ir().model.spatial_sketch_entities[1].geometry.definition(),
+        SpatialSketchGeometryDefinition::Line { start, end: actual_end }
+            if start == matching_start && actual_end == end
+    ));
+    assert!(
+        !matching_report.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(&matching_lane_id)
+        }),
+        "{:?}",
+        matching_report.losses
+    );
 
     let edited_start = Point3::new(13.0, 14.0, 15.0);
     let edited_end = Point3::new(-16.0, 17.0, 18.0);

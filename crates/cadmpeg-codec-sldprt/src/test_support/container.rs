@@ -26,8 +26,8 @@ fn raw_deflate(data: &[u8]) -> Vec<u8> {
     enc.finish().unwrap()
 }
 
-pub(super) fn zlib(data: &[u8]) -> Vec<u8> {
-    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+pub(super) fn zlib(data: &[u8], compression: flate2::Compression) -> Vec<u8> {
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), compression);
     encoder.write_all(data).unwrap();
     encoder.finish().unwrap()
 }

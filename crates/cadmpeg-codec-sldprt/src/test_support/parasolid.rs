@@ -1774,7 +1774,7 @@ pub(crate) fn untyped_triangle(x: f64) -> Vec<u8> {
     body
 }
 
-pub(super) fn circular_sketch_body() -> Vec<u8> {
+pub(crate) fn circular_sketch_body(center: f64, radius: f64) -> Vec<u8> {
     let mut body = Vec::new();
     body.extend(plane_carrier(
         100,
@@ -1782,13 +1782,18 @@ pub(super) fn circular_sketch_body() -> Vec<u8> {
         [0.0, 0.0, 1.0],
         [1.0, 0.0, 0.0],
     ));
-    body.extend(circle_carrier(70, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0));
+    body.extend(circle_carrier(
+        70,
+        [center, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        radius,
+    ));
     body.extend(bridge(10, 20, 100));
     body.extend(loop_head(20, 30, 10));
     body.extend(coedge(30, 20, 30, 50, 0, 40, false));
     body.extend(edge_use(40, 70));
     body.extend(vertex_use(50, 60));
-    body.extend(world_point(60, [1.0, 0.0, 0.0]));
+    body.extend(world_point(60, [center + radius, 0.0, 0.0]));
     typed_single_face_ownership(&mut body, 900, 901, 902, 10, 100, 1);
     body
 }

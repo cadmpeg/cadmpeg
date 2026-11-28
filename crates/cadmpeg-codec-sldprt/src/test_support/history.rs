@@ -282,18 +282,25 @@ pub(crate) fn sldprt_with_tagged_compact_relation_scalar(
     file
 }
 
-pub(crate) fn sldprt_with_compressed_nested_sketch_profile(body: &[u8]) -> Vec<u8> {
+pub(crate) fn sldprt_with_compressed_nested_sketch_profile(
+    body: &[u8],
+    sketch: &[u8],
+    compression: flate2::Compression,
+) -> Vec<u8> {
     let mut file = sldprt_with_body(body);
     let mut payload = resolved_features_payload(&[0, 1, 1, 1]);
     payload.extend_from_slice(&[
         0x23, 0x1d, 0xd5, 0x71, 0xda, 0x81, 0x48, 0xa2, 0xa8, 0x58, 0x98, 0xb2, 0x1b, 0x89, 0xef,
         0x99, 0, 0, 0, 0,
     ]);
-    payload.extend(zlib(&parasolid_with_body(
-        "feature input compressed sketch",
-        "SCH_SW_33103_11000",
-        &triangle_body(),
-    )));
+    payload.extend(zlib(
+        &parasolid_with_body(
+            "feature input compressed sketch",
+            "SCH_SW_33103_11000",
+            sketch,
+        ),
+        compression,
+    ));
     file.extend(make_block(
         0x45,
         "Contents/Config-0-ResolvedFeatures",
@@ -308,7 +315,7 @@ pub(crate) fn sldprt_with_nested_circular_sketch(body: &[u8]) -> Vec<u8> {
     payload.extend(parasolid_with_body(
         "feature input circular sketch",
         "SCH_SW_33103_11000",
-        &circular_sketch_body(),
+        &circular_sketch_body(0.0, 1.0),
     ));
     file.extend(make_block(
         0x45,
@@ -334,7 +341,7 @@ pub(crate) fn sldprt_with_nested_arc_sketch(body: &[u8]) -> Vec<u8> {
     file
 }
 
-pub(crate) fn sldprt_with_nested_elliptical_sketch(body: &[u8]) -> Vec<u8> {
+pub(crate) fn sldprt_with_nested_elliptical_sketch(body: &[u8], minor_radius: f64) -> Vec<u8> {
     let mut sketch = Vec::new();
     sketch.extend(plane_carrier(
         100,
@@ -348,7 +355,7 @@ pub(crate) fn sldprt_with_nested_elliptical_sketch(body: &[u8]) -> Vec<u8> {
         [0.0, 0.0, 1.0],
         [0.0, 1.0, 0.0],
         2.0,
-        1.0,
+        minor_radius,
     ));
     sketch.extend(bridge(10, 20, 100));
     sketch.extend(loop_head(20, 30, 10));

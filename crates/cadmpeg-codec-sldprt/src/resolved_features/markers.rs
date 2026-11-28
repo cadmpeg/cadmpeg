@@ -731,7 +731,7 @@ pub(super) fn spatial_vertex_coordinates(payload: &[u8]) -> Vec<FinitePoint3> {
     vertices
 }
 
-pub(super) fn spatial_vertex_offsets(payload: &[u8]) -> Vec<usize> {
+pub(crate) fn spatial_vertex_offsets(payload: &[u8]) -> Vec<usize> {
     let mut offsets = Vec::new();
     let finder = memchr::memmem::Finder::new(SPATIAL_VERTEX_PREFIX);
     let mut cursor = 0usize;

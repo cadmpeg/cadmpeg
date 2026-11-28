@@ -426,6 +426,24 @@ pub(crate) fn curve_by_attr(
         .map(|indexed| indexed.carrier().geometry.clone()))
 }
 
+/// Reuses one carrier scan for multiple curve lookups.
+pub(crate) struct CurveLookup(index::CarrierIndex);
+
+impl CurveLookup {
+    pub(crate) fn new(
+        ctx: &DecodeContext<'_>,
+        body: &[u8],
+    ) -> Result<Self, cadmpeg_core::CodecError> {
+        Ok(Self(scan_carriers(ctx, body)?))
+    }
+
+    pub(crate) fn get(&self, attr: u32) -> Option<&CurveGeometry> {
+        self.0
+            .curve(attr)
+            .map(|indexed| &indexed.carrier().geometry)
+    }
+}
+
 /// Replace the scalar run of one compact analytic carrier.
 pub(crate) fn patch_compact_values(
     ctx: &DecodeContext<'_>,

@@ -727,7 +727,7 @@ fn decode_projects_full_ellipse_sketch_geometry() {
 
     let decoded = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_nested_elliptical_sketch(&triangle_body())),
+            &mut Cursor::new(sldprt_with_nested_elliptical_sketch(&triangle_body(), 1.0)),
             &DecodeOptions::default(),
         )
         .unwrap();

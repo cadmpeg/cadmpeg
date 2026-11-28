@@ -403,13 +403,441 @@ fn set_native_sketch_point(edited: &mut EditableDecodeResult, x: f64) -> String 
     id
 }
 
+fn set_native_sketch_circle(edited: &mut EditableDecodeResult, center: f64, radius: f64) -> String {
+    let mut alternate = sldprt_with_body(&triangle_body());
+    let mut payload = crate::test_support::history::resolved_features_payload(&[2]);
+    let body = crate::test_support::parasolid::circular_sketch_body(center, radius);
+    payload.extend(crate::test_support::parasolid::parasolid_with_body(
+        "feature input circular sketch",
+        "SCH_SW_33103_11000",
+        &body,
+    ));
+    alternate.extend(make_block(
+        0x45,
+        "Contents/Config-0-ResolvedFeatures",
+        &payload,
+    ));
+    let alternate = SldprtCodec
+        .decode(&mut Cursor::new(alternate), &DecodeOptions::default())
+        .unwrap();
+    let lane = sldprt_native(alternate.ir()).feature_input_lanes[0].clone();
+    let lane_id = lane.id.clone();
+    update_sldprt_native(&mut edited.ir_mut(), |native| {
+        native.feature_input_lanes[0] = lane;
+    });
+
+    lane_id
+}
+
+#[test]
+fn semantic_writer_writes_neutral_circle_over_native_carrier_edit() {
+    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_nested_circular_sketch(&triangle_body())),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut edited = EditableDecodeResult::from(decoded);
+    let expected = edited.ir().model.sketch_entities[0].geometry.clone();
+    let lane_id = set_native_sketch_circle(&mut edited, 0.5, 0.5);
+    let mut output = Vec::new();
+    let report = crate::test_support::plan_fixture_with_native_envelope(
+        EncodeInput::new(edited.ir(), Some(edited.source_fidelity())),
+        cadmpeg_ir::codec::write::target::TargetRequest::Unnamed,
+    )
+    .unwrap()
+    .write_to(&mut output)
+    .unwrap();
+    let written = SldprtCodec
+        .decode(&mut Cursor::new(output), &DecodeOptions::default())
+        .unwrap();
+    let SketchGeometryDefinition::Circle { center, radius } =
+        written.ir().model.sketch_entities[0].geometry.definition()
+    else {
+        panic!("circle sketch entity");
+    };
+    let SketchGeometryDefinition::Circle {
+        center: expected_center,
+        radius: expected_radius,
+    } = expected.definition()
+    else {
+        panic!("source circle sketch entity");
+    };
+    assert!((center.u - expected_center.u).abs() < 1.0e-9);
+    assert!((center.v - expected_center.v).abs() < 1.0e-9);
+    assert!((radius.get() - expected_radius.get()).abs() < 1.0e-9);
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(&lane_id)
+        }),
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
+fn semantic_writer_keeps_matching_circle_without_a_loss() {
+    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_nested_circular_sketch(&triangle_body())),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut edited = EditableDecodeResult::from(decoded);
+    edit::replace(
+        &mut edited.ir_mut().model.sketch_entities[0].geometry,
+        |previous| {
+            let mut definition = previous.definition().to_raw();
+            let SketchGeometryDefinition::Circle { center, radius } = &mut definition else {
+                panic!("circle sketch entity");
+            };
+            center.u = 500.0;
+            *radius = Length::new(500.0).unwrap();
+            definition.try_into()
+        },
+    )
+    .unwrap();
+    let lane_id = set_native_sketch_circle(&mut edited, 0.5, 0.5);
+    let mut output = Vec::new();
+    let report = crate::test_support::plan_fixture_with_native_envelope(
+        EncodeInput::new(edited.ir(), Some(edited.source_fidelity())),
+        cadmpeg_ir::codec::write::target::TargetRequest::Unnamed,
+    )
+    .unwrap()
+    .write_to(&mut output)
+    .unwrap();
+    let written = SldprtCodec
+        .decode(&mut Cursor::new(output), &DecodeOptions::default())
+        .unwrap();
+    assert!(
+        matches!(written.ir().model.sketch_entities[0].geometry.definition(),
+        SketchGeometryDefinition::Circle { center, radius }
+        if (center.u - 500.0).abs() < 1.0e-9 && (radius.get() - 500.0).abs() < 1.0e-9)
+    );
+    assert!(
+        !report.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(&lane_id)
+        }),
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
+fn semantic_writer_writes_neutral_ellipse_over_native_carrier_edit() {
+    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_nested_elliptical_sketch(&triangle_body(), 1.0)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut edited = EditableDecodeResult::from(decoded);
+    let expected = edited.ir().model.sketch_entities[0].geometry.clone();
+    let lane_id = set_native_sketch_ellipse(&mut edited, 0.5);
+    let mut output = Vec::new();
+    let report = crate::test_support::plan_fixture_with_native_envelope(
+        EncodeInput::new(edited.ir(), Some(edited.source_fidelity())),
+        cadmpeg_ir::codec::write::target::TargetRequest::Unnamed,
+    )
+    .unwrap()
+    .write_to(&mut output)
+    .unwrap();
+    let written = SldprtCodec
+        .decode(&mut Cursor::new(output), &DecodeOptions::default())
+        .unwrap();
+    let SketchGeometryDefinition::Ellipse { radii, .. } =
+        written.ir().model.sketch_entities[0].geometry.definition()
+    else {
+        panic!("ellipse sketch entity");
+    };
+    let SketchGeometryDefinition::Ellipse {
+        radii: expected, ..
+    } = expected.definition()
+    else {
+        panic!("source ellipse sketch entity");
+    };
+    assert!((radii.major().get() - expected.major().get()).abs() < 1.0e-9);
+    assert!((radii.minor().get() - expected.minor().get()).abs() < 1.0e-9);
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(&lane_id)
+        }),
+        "{:#?}",
+        report.losses
+    );
+}
+
+fn set_native_sketch_ellipse(edited: &mut EditableDecodeResult, minor_radius: f64) -> String {
+    let alternate = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_nested_elliptical_sketch(
+                &triangle_body(),
+                minor_radius,
+            )),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let lane = sldprt_native(alternate.ir()).feature_input_lanes[0].clone();
+    let id = lane.id.clone();
+    update_sldprt_native(&mut edited.ir_mut(), |native| {
+        native.feature_input_lanes[0] = lane;
+    });
+    id
+}
+
+#[test]
+fn semantic_writer_keeps_matching_ellipse_without_a_loss() {
+    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_nested_elliptical_sketch(&triangle_body(), 1.0)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut edited = EditableDecodeResult::from(decoded);
+    edit::replace(
+        &mut edited.ir_mut().model.sketch_entities[0].geometry,
+        |previous| {
+            let mut definition = previous.definition().to_raw();
+            let SketchGeometryDefinition::Ellipse { radii, .. } = &mut definition else {
+                panic!("ellipse sketch entity");
+            };
+            radii.minor_radius = Length::new(500.0).unwrap();
+            definition.try_into()
+        },
+    )
+    .unwrap();
+    let lane_id = set_native_sketch_ellipse(&mut edited, 0.5);
+    let mut output = Vec::new();
+    let report = crate::test_support::plan_fixture_with_native_envelope(
+        EncodeInput::new(edited.ir(), Some(edited.source_fidelity())),
+        cadmpeg_ir::codec::write::target::TargetRequest::Unnamed,
+    )
+    .unwrap()
+    .write_to(&mut output)
+    .unwrap();
+    let written = SldprtCodec
+        .decode(&mut Cursor::new(output), &DecodeOptions::default())
+        .unwrap();
+    assert!(matches!(
+        written.ir().model.sketch_entities[0].geometry.definition(),
+        SketchGeometryDefinition::Ellipse { radii, .. }
+            if (radii.minor().get() - 500.0).abs() < 1.0e-9
+    ));
+    assert!(
+        !report.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(&lane_id)
+        }),
+        "{:?}",
+        report.losses
+    );
+}
+
+#[test]
+fn semantic_writer_writes_neutral_nurbs_over_native_carrier_edit() {
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_nested_nurbs_sketches(&triangle_body())),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut edited = EditableDecodeResult::from(decoded);
+    let expected = edited
+        .ir()
+        .model
+        .sketch_entities
+        .iter()
+        .find_map(|entity| match entity.geometry.definition() {
+            SketchGeometryDefinition::Nurbs { curve } if curve.weights().is_none() => {
+                Some(curve.clone())
+            }
+            _ => None,
+        })
+        .expect("polynomial sketch NURBS");
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut body = crate::test_support::parasolid::nurbs_sketch_body(false);
+    let Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(mut curve))) =
+        crate::brep::curve_by_attr(&ctx, &body, 70).unwrap()
+    else {
+        panic!("native NURBS carrier");
+    };
+    curve
+        .try_map_control_points(|index, point| {
+            let mut point = point.get();
+            if index == 1 {
+                point.y += 100.0;
+            }
+            cadmpeg_ir::features::geometry::FinitePoint3::new(point).ok_or("finite point")
+        })
+        .unwrap();
+    assert!(crate::brep::patch_nurbs_by_attr(&ctx, &mut body, 70, &curve).unwrap());
+    let mut alternate = sldprt_with_body(&triangle_body());
+    let mut payload = crate::test_support::history::resolved_features_payload(&[1, 1]);
+    payload.extend(crate::test_support::parasolid::parasolid_with_body(
+        "feature input spline sketch",
+        "SCH_SW_33103_11000",
+        &body,
+    ));
+    payload.extend(crate::test_support::parasolid::parasolid_with_body(
+        "feature input rational spline sketch",
+        "SCH_SW_33103_11000",
+        &crate::test_support::parasolid::nurbs_sketch_body(true),
+    ));
+    alternate.extend(make_block(
+        0x45,
+        "Contents/Config-0-ResolvedFeatures",
+        &payload,
+    ));
+    let alternate = SldprtCodec
+        .decode(&mut Cursor::new(alternate), &DecodeOptions::default())
+        .unwrap();
+    let lane = sldprt_native(alternate.ir()).feature_input_lanes[0].clone();
+    let lane_id = lane.id.clone();
+    update_sldprt_native(&mut edited.ir_mut(), |native| {
+        native.feature_input_lanes[0] = lane;
+    });
+    let mut output = Vec::new();
+    let report = crate::test_support::plan_fixture_with_native_envelope(
+        EncodeInput::new(edited.ir(), Some(edited.source_fidelity())),
+        cadmpeg_ir::codec::write::target::TargetRequest::Unnamed,
+    )
+    .unwrap()
+    .write_to(&mut output)
+    .unwrap();
+    let written = SldprtCodec
+        .decode(&mut Cursor::new(output), &DecodeOptions::default())
+        .unwrap();
+    let actual = written
+        .ir()
+        .model
+        .sketch_entities
+        .iter()
+        .find_map(|entity| match entity.geometry.definition() {
+            SketchGeometryDefinition::Nurbs { curve } if curve.weights().is_none() => Some(curve),
+            _ => None,
+        })
+        .expect("written polynomial sketch NURBS");
+    for (actual, expected) in actual
+        .control_points()
+        .iter()
+        .zip(expected.control_points())
+    {
+        assert!((actual.u - expected.u).abs() < 1.0e-9);
+        assert!((actual.v - expected.v).abs() < 1.0e-9);
+    }
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(&lane_id)
+        }),
+        "{:?}",
+        report.losses
+    );
+}
+
+#[test]
+fn semantic_writer_keeps_matching_compressed_sketch_without_a_loss() {
+    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_compressed_nested_sketch_profile(
+                &triangle_body(),
+                &triangle_body(),
+                flate2::Compression::default(),
+            )),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut edited = EditableDecodeResult::from(decoded);
+    let point_ref = edited.ir().model.sketch_entities[0].endpoint_refs[0].clone();
+    for entity in &mut edited.ir_mut().model.sketch_entities {
+        edit::replace(&mut entity.geometry, |previous| {
+            let mut definition = previous.definition().to_raw();
+            let SketchGeometryDefinition::Line { start, end } = &mut definition else {
+                panic!("line sketch entity");
+            };
+            if entity.endpoint_refs[0] == point_ref {
+                start.u += 1.0;
+            }
+            if entity.endpoint_refs[1] == point_ref {
+                end.u += 1.0;
+            }
+            definition.try_into()
+        })
+        .unwrap();
+    }
+    let mut native_body = triangle_body();
+    crate::brep::topology::patch_points(&mut native_body, &[(60, [0.001, 0.0, 0.0])]).unwrap();
+    let alternate = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_compressed_nested_sketch_profile(
+                &triangle_body(),
+                &native_body,
+                flate2::Compression::fast(),
+            )),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let lane = sldprt_native(alternate.ir()).feature_input_lanes[0].clone();
+    let lane_id = lane.id.clone();
+    update_sldprt_native(&mut edited.ir_mut(), |native| {
+        native.feature_input_lanes[0] = lane;
+    });
+    let mut output = Vec::new();
+    let report = crate::test_support::plan_fixture_with_native_envelope(
+        EncodeInput::new(edited.ir(), Some(edited.source_fidelity())),
+        cadmpeg_ir::codec::write::target::TargetRequest::Unnamed,
+    )
+    .unwrap()
+    .write_to(&mut output)
+    .unwrap();
+    let written = SldprtCodec
+        .decode(&mut Cursor::new(output), &DecodeOptions::default())
+        .unwrap();
+    let count = written
+        .ir()
+        .model
+        .sketch_entities
+        .iter()
+        .flat_map(|entity| match entity.geometry.definition() {
+            SketchGeometryDefinition::Line { start, end } => [start.u, end.u],
+            _ => panic!("line sketch entity"),
+        })
+        .filter(|value| (*value - 1.0).abs() < 1.0e-12)
+        .count();
+    assert_eq!(count, 2);
+    assert!(
+        !report.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(&lane_id)
+        }),
+        "{:#?}",
+        report.losses
+    );
+}
+
 #[test]
 fn semantic_writer_applies_compressed_line_sketch_edits() {
     use cadmpeg_ir::sketches::SketchGeometryDefinition;
 
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
     let image = crate::test_support::container::native_envelope_fixture(
-        &sldprt_with_compressed_nested_sketch_profile(&triangle_body()),
+        &sldprt_with_compressed_nested_sketch_profile(
+            &triangle_body(),
+            &triangle_body(),
+            flate2::Compression::default(),
+        ),
     );
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(&image), &DecodeOptions::default())
@@ -574,7 +1002,7 @@ fn semantic_writer_applies_ellipse_sketch_edits() {
 
     let decoded = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_nested_elliptical_sketch(&triangle_body())),
+            &mut Cursor::new(sldprt_with_nested_elliptical_sketch(&triangle_body(), 1.0)),
             &DecodeOptions::default(),
         )
         .unwrap();

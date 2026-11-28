@@ -10,7 +10,7 @@ use super::markers::{
 use super::names::{class_declarations, object_names};
 use super::scalars::{feature_object_name, named_scalars, FeatureObjectNames, FeatureObjectStarts};
 use super::sketch_write::{
-    line_points_differ, patch_line_profiles, same_sketch_point, sketch_brep,
+    patch_line_profiles, same_sketch_point, sketch_brep, sketch_geometry_differs,
 };
 use super::transforms::{locus_entity, sketch_entity_locus_points};
 use super::typed_relations::{sketch_entity_contains_point, symmetric_loci_match_axis};
@@ -23,6 +23,8 @@ use crate::records::{FeatureInputLane, SketchRelationKind};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
+
+const EPS_SPATIAL_SKETCH_WRITE_MM: f64 = 1.0e-9;
 use cadmpeg_ir::sketches::{
     SketchConstraint, SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchEntity,
     SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId, SketchLocus,
@@ -75,7 +77,17 @@ pub(crate) fn prepare_sketches_for_write(
     if !neutral_changed
         && !native
             .as_ref()
-            .map(|native| line_points_differ(ir, native, hash_ctx))
+            .map(|native| {
+                if sketch_geometry_differs(ir, native, hash_ctx)? {
+                    return Ok::<bool, cadmpeg_core::CodecError>(true);
+                }
+                if ir.model.spatial_sketches.is_empty()
+                    && ir.model.spatial_sketch_entities.is_empty()
+                {
+                    return Ok(false);
+                }
+                Ok(!spatial_sketches_match(ir, native)?)
+            })
             .transpose()?
             .unwrap_or(false)
     {
@@ -297,7 +309,9 @@ fn patch_spatial_sketches(
                         marker_spatial_coordinate_offset(&lane.native_payload, offset);
                     if coordinate_offset.is_none()
                         && !spatial_relation_marker_coordinates(&lane.native_payload, offset)
-                            .is_some_and(|native| native == position)
+                            .is_some_and(|native| {
+                                Point3::distance(native, position) <= EPS_SPATIAL_SKETCH_WRITE_MM
+                            })
                     {
                         return None;
                     }
@@ -310,7 +324,15 @@ fn patch_spatial_sketches(
                     entity.id()
                 )));
             };
-            if coordinate_offset.is_some() {
+            if coordinate_offset.is_some()
+                && !spatial_relation_marker_coordinates(
+                    &native.feature_input_lanes[*lane_index].native_payload,
+                    *offset,
+                )
+                .is_some_and(|current| {
+                    Point3::distance(current, position) <= EPS_SPATIAL_SKETCH_WRITE_MM
+                })
+            {
                 patch_spatial_marker_point(
                     &mut native.feature_input_lanes[*lane_index].native_payload,
                     *offset,
@@ -403,6 +425,18 @@ fn patch_spatial_sketches(
         }
     }
 
+    if !spatial_sketches_match(ir, native)? {
+        return Err(cadmpeg_core::CodecError::NotImplemented(
+            "SLDPRT spatial sketch edit has no complete native lane encoding".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn spatial_sketches_match(
+    ir: &cadmpeg_ir::CadIr,
+    native: &crate::native::SldprtNative,
+) -> Result<bool, cadmpeg_core::CodecError> {
     let mut features = crate::history::project::project_features(&native.feature_histories)?;
     let (projected_sketches, mut projected_entities) = spatial_sketches(
         &mut features,
@@ -418,17 +452,51 @@ fn patch_spatial_sketches(
         &ir.model.parameters,
         &native.feature_input_lanes,
     );
-    if ir.model.spatial_sketches != projected_sketches
-        || ir.model.spatial_sketch_entities != projected_entities
-    {
-        return Err(cadmpeg_core::CodecError::NotImplemented(
-            "SLDPRT spatial sketch edit has no complete native lane encoding".into(),
-        ));
-    }
-    Ok(())
+    let sketches_by_id = projected_sketches
+        .iter()
+        .map(|sketch| (&sketch.id, sketch))
+        .collect::<HashMap<_, _>>();
+    let entities_by_id = projected_entities
+        .iter()
+        .map(|entity| (entity.id(), entity))
+        .collect::<HashMap<_, _>>();
+    Ok(ir.model.spatial_sketches.len() == projected_sketches.len()
+        && ir.model.spatial_sketches.iter().all(|desired| {
+            sketches_by_id
+                .get(&desired.id)
+                .is_some_and(|current| *current == desired)
+        })
+        && ir.model.spatial_sketch_entities.len() == projected_entities.len()
+        && ir.model.spatial_sketch_entities.iter().all(|desired| {
+            let Some(current) = entities_by_id.get(desired.id()) else {
+                return false;
+            };
+            let geometry_matches =
+                match (desired.geometry.definition(), current.geometry.definition()) {
+                    (
+                        SpatialSketchGeometryDefinition::Point { position: a },
+                        SpatialSketchGeometryDefinition::Point { position: b },
+                    ) => Point3::distance(a.get(), b.get()) <= EPS_SPATIAL_SKETCH_WRITE_MM,
+                    (
+                        SpatialSketchGeometryDefinition::Line { start: a, end: b },
+                        SpatialSketchGeometryDefinition::Line { start: c, end: d },
+                    ) => {
+                        Point3::distance(a.get(), c.get()) <= EPS_SPATIAL_SKETCH_WRITE_MM
+                            && Point3::distance(b.get(), d.get()) <= EPS_SPATIAL_SKETCH_WRITE_MM
+                    }
+                    _ => desired.geometry == current.geometry,
+                };
+            geometry_matches
+                && desired.id() == current.id()
+                && desired.sketch == current.sketch
+                && desired.construction == current.construction
+                && desired.native_ref == current.native_ref
+                && desired.geometry_ref == current.geometry_ref
+                && desired.endpoint_refs == current.endpoint_refs
+        }))
 }
 
-fn patch_spatial_marker_point(
+pub(crate) fn patch_spatial_marker_point(
     payload: &mut [u8],
     offset: usize,
     point: Point3,
@@ -452,7 +520,7 @@ fn patch_spatial_marker_point(
     Ok(())
 }
 
-fn patch_spatial_vertex(
+pub(crate) fn patch_spatial_vertex(
     payload: &mut [u8],
     offset: usize,
     point: Point3,

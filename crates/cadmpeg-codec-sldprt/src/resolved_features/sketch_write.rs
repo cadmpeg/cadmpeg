@@ -644,27 +644,32 @@ pub(super) fn same_sketch_point(left: Point2, right: Point2) -> bool {
         && (left.v - right.v).abs() <= SKETCH_POINT_TOLERANCE
 }
 
-pub(super) fn line_points_differ(
+pub(super) fn sketch_geometry_differs(
     ir: &cadmpeg_ir::CadIr,
     native: &crate::native::SldprtNative,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
     use cadmpeg_core::decode::View;
 
+    let mut sketches_by_lane = HashMap::<&str, Vec<_>>::new();
     for sketch in &ir.model.sketches {
-        let Some(lane_id) = sketch.native_ref.as_deref() else {
+        if let (Some(lane_id), Some(placement)) =
+            (sketch.native_ref.as_deref(), sketch.resolved_placement())
+        {
+            sketches_by_lane
+                .entry(lane_id)
+                .or_default()
+                .push((sketch, placement));
+        }
+    }
+    for lane in &native.feature_input_lanes {
+        let Some(sketches) = sketches_by_lane.get(lane.id.as_str()) else {
             continue;
         };
-        let Some(lane) = native
-            .feature_input_lanes
+        let sketch_ids = sketches
             .iter()
-            .find(|lane| lane.id == lane_id)
-        else {
-            continue;
-        };
-        let Some((origin, normal, u_axis)) = sketch.resolved_placement() else {
-            continue;
-        };
+            .map(|(sketch, _)| &sketch.id)
+            .collect::<HashSet<_>>();
         let streams = crate::parasolid::extract_streams_with_offsets(&lane.native_payload, ctx)?;
         let tables = streams
             .streams
@@ -677,44 +682,160 @@ pub(super) fn line_points_differ(
                 (body, crate::brep::topology::scan(body))
             })
             .collect::<Vec<_>>();
-        let v_axis = normal.get().cross(u_axis.get());
+        let mut wanted = HashSet::<usize>::new();
         for entity in ir
             .model
             .sketch_entities
             .iter()
-            .filter(|entity| entity.sketch == sketch.id)
+            .filter(|entity| sketch_ids.contains(&entity.sketch))
         {
-            let points = match entity.geometry.definition() {
-                SketchGeometryDefinition::Point { position } => [Some(*position), None],
-                SketchGeometryDefinition::Line { start, end } => [Some(*start), Some(*end)],
-                _ => continue,
-            };
-            for (reference, point) in entity
-                .endpoint_refs
+            if matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Circle { .. }
+                    | SketchGeometryDefinition::Arc { .. }
+                    | SketchGeometryDefinition::Ellipse { .. }
+                    | SketchGeometryDefinition::Nurbs { .. }
+            ) {
+                if let Some((ordinal, _)) = entity
+                    .geometry_ref
+                    .as_deref()
+                    .and_then(|reference| parse_point_ref(reference).ok())
+                {
+                    wanted.insert(ordinal);
+                }
+            }
+        }
+        let mut carriers = HashMap::new();
+        for ordinal in wanted {
+            if let Some((body, _)) = tables.get(ordinal) {
+                carriers.insert(ordinal, crate::brep::CurveLookup::new(ctx, body)?);
+            }
+        }
+        for (sketch, (origin, normal, u_axis)) in sketches {
+            let v_axis = normal.get().cross(u_axis.get());
+            for entity in ir
+                .model
+                .sketch_entities
                 .iter()
-                .zip(points.into_iter().flatten())
+                .filter(|entity| entity.sketch == sketch.id)
             {
-                let Ok((ordinal, attr)) = parse_point_ref(reference) else {
-                    continue;
+                let carrier = || -> Option<&CurveGeometry> {
+                    let (ordinal, attr) = entity
+                        .geometry_ref
+                        .as_deref()
+                        .and_then(|reference| parse_point_ref(reference).ok())?;
+                    carriers.get(&ordinal)?.get(attr)
                 };
-                let Some((body, tables)) = tables.get(ordinal) else {
-                    continue;
+                let points = match entity.geometry.definition() {
+                    SketchGeometryDefinition::Point { position } => [Some(position.get()), None],
+                    SketchGeometryDefinition::Line { start, end } => {
+                        [Some(start.get()), Some(end.get())]
+                    }
+                    SketchGeometryDefinition::Circle { center, radius }
+                    | SketchGeometryDefinition::Arc { center, radius, .. } => {
+                        let Some(carrier) = carrier() else {
+                            continue;
+                        };
+                        if let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) = carrier
+                        {
+                            let desired =
+                                lift_point(center.get(), origin.get(), u_axis.get(), v_axis);
+                            if Point3::distance(circle.center().get(), desired)
+                                > EPS_SKETCH_WRITE_GEOMETRY
+                                || (circle.radius().get() - radius.get()).abs()
+                                    > EPS_SKETCH_WRITE_GEOMETRY
+                            {
+                                return Ok(true);
+                            }
+                        }
+                        bounded_endpoints(&entity.geometry)
+                            .map_or([None, None], |[start, end]| [Some(start), Some(end)])
+                    }
+                    SketchGeometryDefinition::Ellipse {
+                        center,
+                        major_angle,
+                        radii,
+                        ..
+                    } => {
+                        let Some(carrier) = carrier() else {
+                            continue;
+                        };
+                        if let CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)) =
+                            carrier
+                        {
+                            let desired =
+                                lift_point(center.get(), origin.get(), u_axis.get(), v_axis);
+                            let direction = u_axis.get().scale(major_angle.get().cos())
+                                + v_axis.scale(major_angle.get().sin());
+                            if !ellipse_carrier_matches(ellipse, desired, direction, *radii) {
+                                return Ok(true);
+                            }
+                        }
+                        bounded_endpoints(&entity.geometry)
+                            .map_or([None, None], |[start, end]| [Some(start), Some(end)])
+                    }
+                    SketchGeometryDefinition::Nurbs { curve } => {
+                        let Some(carrier) = carrier() else {
+                            continue;
+                        };
+                        if let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(native_curve)) =
+                            carrier
+                        {
+                            let desired_points = curve.control_points();
+                            let native_points = native_curve.control_points();
+                            if curve.degree() != native_curve.degree()
+                                || curve.knots() != native_curve.knots()
+                                || curve.weights() != native_curve.weights()
+                                || curve.periodic() != native_curve.periodic()
+                                || desired_points.len() != native_points.len()
+                                || desired_points.iter().zip(&native_points).any(
+                                    |(desired, current)| {
+                                        let desired = lift_point(
+                                            desired.get(),
+                                            origin.get(),
+                                            u_axis.get(),
+                                            v_axis,
+                                        );
+                                        Point3::distance(current.get(), desired)
+                                            > EPS_SKETCH_WRITE_GEOMETRY
+                                    },
+                                )
+                            {
+                                return Ok(true);
+                            }
+                        }
+                        bounded_endpoints(&entity.geometry)
+                            .map_or([None, None], |[start, end]| [Some(start), Some(end)])
+                    }
+                    _ => continue,
                 };
-                let Some(point_record) = tables.points().get(&attr) else {
-                    continue;
-                };
-                let at = point_record.xyz_offset;
-                let (Some(x), Some(y), Some(z)) = (
-                    View::f64_be_at(body, at),
-                    View::f64_be_at(body, at + 8),
-                    View::f64_be_at(body, at + 16),
-                ) else {
-                    continue;
-                };
-                let desired = lift_point(point.get(), origin.get(), u_axis.get(), v_axis);
-                let current = Point3::new(x * 1000.0, y * 1000.0, z * 1000.0);
-                if Point3::distance(current, desired) > EPS_SKETCH_WRITE_GEOMETRY {
-                    return Ok(true);
+                for (reference, point) in entity
+                    .endpoint_refs
+                    .iter()
+                    .zip(points.into_iter().flatten())
+                {
+                    let Ok((ordinal, attr)) = parse_point_ref(reference) else {
+                        continue;
+                    };
+                    let Some((body, tables)) = tables.get(ordinal) else {
+                        continue;
+                    };
+                    let Some(point_record) = tables.points().get(&attr) else {
+                        continue;
+                    };
+                    let at = point_record.xyz_offset;
+                    let (Some(x), Some(y), Some(z)) = (
+                        View::f64_be_at(body, at),
+                        View::f64_be_at(body, at + 8),
+                        View::f64_be_at(body, at + 16),
+                    ) else {
+                        continue;
+                    };
+                    let desired = lift_point(point, origin.get(), u_axis.get(), v_axis);
+                    let current = Point3::new(x * 1000.0, y * 1000.0, z * 1000.0);
+                    if Point3::distance(current, desired) > EPS_SKETCH_WRITE_GEOMETRY {
+                        return Ok(true);
+                    }
                 }
             }
         }
@@ -1148,6 +1269,9 @@ fn edit_stream(
     };
     let mut inflated = stream.payload.clone();
     edit_body(&mut inflated[body_offset..])?;
+    if inflated == stream.payload {
+        return Ok(());
+    }
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(&inflated)?;
     let compressed = encoder.finish()?;
@@ -1218,10 +1342,8 @@ fn patch_direct_ellipse(
     request: &CurvePatch,
     ellipse: &PatchEllipse,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let axis = match crate::brep::curve_by_attr(ctx, body, request.carrier_attr)? {
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve))) => {
-            *ellipse_curve.frame().axis()
-        }
+    let existing = match crate::brep::curve_by_attr(ctx, body, request.carrier_attr)? {
+        Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve))) => ellipse_curve,
         Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))) => {
             return Err(cadmpeg_core::CodecError::Malformed(
                 "SLDPRT sketch carrier family changed".into(),
@@ -1252,25 +1374,32 @@ fn patch_direct_ellipse(
         u_axis.y * major_angle_value.cos() + request.v_axis.y * major_angle_value.sin(),
         u_axis.z * major_angle_value.cos() + request.v_axis.z * major_angle_value.sin(),
     );
-    let frame = cadmpeg_ir::units::UnitVector3::new(major_direction)
-        .and_then(|major_direction| {
-            cadmpeg_ir::units::OrthonormalFrame3::from_units(axis, major_direction)
-        })
-        .ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed(
-                "EllipseCurve.axis/major_direction must form an orthonormal frame",
-            )
-        })?;
-    let center_3d = cadmpeg_ir::features::geometry::FinitePoint3::new(center_3d)
-        .ok_or_else(|| cadmpeg_core::CodecError::malformed("EllipseCurve.center must be finite"))?;
-    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-        cadmpeg_ir::geometry::analytic::EllipseCurve::new(center_3d, frame, radii),
-    ));
-    let (_, values) = crate::writer::curve_values(&curve, 0.001)?;
-    if !crate::brep::patch_compact_values(ctx, body, request.carrier_attr, &values)? {
-        return Err(cadmpeg_core::CodecError::Malformed(
-            "SLDPRT sketch ellipse carrier cannot be patched".into(),
+    if !ellipse_carrier_matches(&existing, center_3d, major_direction, radii) {
+        let frame = cadmpeg_ir::units::UnitVector3::new(major_direction)
+            .and_then(|major_direction| {
+                cadmpeg_ir::units::OrthonormalFrame3::from_units(
+                    *existing.frame().axis(),
+                    major_direction,
+                )
+            })
+            .ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed(
+                    "EllipseCurve.axis/major_direction must form an orthonormal frame",
+                )
+            })?;
+        let center_3d =
+            cadmpeg_ir::features::geometry::FinitePoint3::new(center_3d).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("EllipseCurve.center must be finite")
+            })?;
+        let curve = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
+            cadmpeg_ir::geometry::analytic::EllipseCurve::new(center_3d, frame, radii),
         ));
+        let (_, values) = crate::writer::curve_values(&curve, 0.001)?;
+        if !crate::brep::patch_compact_values(ctx, body, request.carrier_attr, &values)? {
+            return Err(cadmpeg_core::CodecError::Malformed(
+                "SLDPRT sketch ellipse carrier cannot be patched".into(),
+            ));
+        }
     }
     let parameters = bounds.map_or([0.0, 0.0], |bounds| bounds.map(Angle::get));
     let center = center.get();
@@ -1293,17 +1422,52 @@ fn patch_direct_ellipse(
             request.u_axis.get(),
             request.v_axis,
         );
-        if !crate::brep::topology::patch_point(
-            body,
-            attr,
-            [point.x * 0.001, point.y * 0.001, point.z * 0.001],
-        ) {
+        if !patch_sketch_point(body, attr, point) {
             return Err(cadmpeg_core::CodecError::Malformed(
                 "SLDPRT sketch ellipse endpoint is missing".into(),
             ));
         }
     }
     Ok(())
+}
+
+fn ellipse_carrier_matches(
+    ellipse: &cadmpeg_ir::geometry::analytic::EllipseCurve,
+    center: Point3,
+    direction: Vector3,
+    radii: cadmpeg_ir::sketches::OrderedMajorRadius,
+) -> bool {
+    let axis = *ellipse.frame().reference().as_raw();
+    Point3::distance(ellipse.center().get(), center) <= EPS_SKETCH_WRITE_GEOMETRY
+        && (ellipse.major_radius().get() - radii.major().get()).abs() <= EPS_SKETCH_WRITE_GEOMETRY
+        && (ellipse.minor_radius().get() - radii.minor().get()).abs() <= EPS_SKETCH_WRITE_GEOMETRY
+        && ((radii.major().get() - radii.minor().get()).abs() <= EPS_SKETCH_WRITE_GEOMETRY
+            || 1.0 - direction.dot(axis).abs() <= EPS_SKETCH_WRITE_GEOMETRY)
+}
+
+fn patch_sketch_point(body: &mut [u8], attr: u32, point: Point3) -> bool {
+    use cadmpeg_core::decode::View;
+
+    let tables = crate::brep::topology::scan(body);
+    let Some(record) = tables.points().get(&attr) else {
+        return false;
+    };
+    let at = record.xyz_offset;
+    let (Some(x), Some(y), Some(z)) = (
+        View::f64_be_at(body, at),
+        View::f64_be_at(body, at + 8),
+        View::f64_be_at(body, at + 16),
+    ) else {
+        return false;
+    };
+    let current = Point3::new(x * 1000.0, y * 1000.0, z * 1000.0);
+    Point3::distance(current, point) <= EPS_SKETCH_WRITE_GEOMETRY
+        || crate::brep::topology::patch_point_values(
+            body,
+            at,
+            [x, y, z],
+            [point.x * 0.001, point.y * 0.001, point.z * 0.001],
+        )
 }
 
 fn polar(radius: f64, angle: f64) -> Point2 {
