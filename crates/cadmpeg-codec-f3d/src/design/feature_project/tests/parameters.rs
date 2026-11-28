@@ -429,23 +429,7 @@ fn owned_parameter_projects_under_its_real_scope_feature() {
     });
     assert_eq!(features.len(), 1);
     assert_eq!(features[0].name.as_deref(), Some("Extrude1"));
-    assert_eq!(features[0].suppressed, Some(true));
-    for family in [
-        crate::design::DesignFeatureFamily::Extrude,
-        crate::design::DesignFeatureFamily::Fillet,
-        crate::design::DesignFeatureFamily::Chamfer,
-        crate::design::DesignFeatureFamily::Hole,
-        crate::design::DesignFeatureFamily::Thread,
-        crate::design::DesignFeatureFamily::Combine,
-    ] {
-        assert!(super::super::stateless_scope_is_suppressed(family));
-    }
-    for family in [
-        crate::design::DesignFeatureFamily::Sketch,
-        crate::design::DesignFeatureFamily::Mirror,
-    ] {
-        assert!(!super::super::stateless_scope_is_suppressed(family));
-    }
+    assert_eq!(features[0].suppressed, None);
     assert!(matches!(
         features[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::Native {
@@ -479,16 +463,13 @@ fn owned_parameter_projects_under_its_real_scope_feature() {
 }
 
 #[test]
-fn stateless_combine_is_suppressed_and_sketch_is_not() {
+fn scopes_without_suppression_state_leave_it_unstated() {
     use crate::design::feature_project::{
         project_parameter_design_with_edge_identities, ProjectInputs,
     };
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
-    for (kind, suppressed) in [
-        (DesignFeatureKind::Combine, true),
-        (DesignFeatureKind::Sketch, false),
-    ] {
+    for kind in [DesignFeatureKind::Combine, DesignFeatureKind::Sketch] {
         let scope = DesignParameterScope::empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#10",
             kind,
@@ -507,7 +488,7 @@ fn stateless_combine_is_suppressed_and_sketch_is_not() {
             )
             .unwrap()
         });
-        assert_eq!(projected.features[0].suppressed, Some(suppressed));
+        assert_eq!(projected.features[0].suppressed, None);
     }
 }
 

@@ -134,9 +134,9 @@ fn a_current_tail_is_an_active_feature_whatever_its_history_states() {
 }
 
 #[test]
-fn a_scope_without_tail_flags_is_suppressed_by_its_null_history_states() {
-    assert_eq!(suppressed(false, None).0, Some(true));
-    assert_eq!(suppressed(true, None).0, Some(false));
+fn a_scope_without_tail_flags_leaves_suppression_unstated() {
+    assert_eq!(suppressed(false, None).0, None);
+    assert_eq!(suppressed(true, None).0, None);
 }
 
 /// A state byte above `1` is read as set, with a loss that names it.
