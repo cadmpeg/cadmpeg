@@ -939,6 +939,79 @@ where
         })
     }
 
+    pub(super) fn record_referenced_tensors(&self, face: usize, out: &mut BTreeSet<usize>) {
+        let Some(record) = self.records.get(face) else {
+            return;
+        };
+        let Some(bytes) = payload(self.bytes, record) else {
+            return;
+        };
+        let mut at = match bytes.first().copied() {
+            Some(0x08) => 2,
+            Some(lead) if lead >= 0x81 => 1,
+            _ => return,
+        };
+        let Some(support_ref) = allocation_reference(bytes, &mut at) else {
+            return;
+        };
+        let Some(support) = (self.resolve)(face, support_ref) else {
+            return;
+        };
+        self.record_support_tensors(support, out, 0);
+    }
+
+    fn record_support_tensors(&self, support: usize, out: &mut BTreeSet<usize>, depth: u8) {
+        if depth > 4 {
+            return;
+        }
+        let Some(record) = self.records.get(support) else {
+            return;
+        };
+        let Some(bytes) = payload(self.bytes, record) else {
+            return;
+        };
+        match (record.family(), record.class()) {
+            (Family::A, 0x34) => {
+                if let Some(pos) = (self.physical)(record.byte_offset()) {
+                    out.insert(pos);
+                }
+            }
+            (Family::B, 0x2e) => {
+                let mut at = 0;
+                if let Some(reference) = allocation_reference(bytes, &mut at) {
+                    if at == bytes.len() {
+                        if let Some(target) = (self.resolve)(support, reference) {
+                            self.record_support_tensors(target, out, depth + 1);
+                        }
+                    }
+                }
+            }
+            (Family::B, 0x30) => {
+                if let Some(bridge) = offset_bridge(bytes) {
+                    if let Some(index) = (self.resolve)(support, bridge.result) {
+                        if bridge.kind == 0x01 {
+                            if let Some(target) = self.records.get(index) {
+                                if target.family() == Family::B && target.class() == 0x31 {
+                                    if let Some((base_ref, _)) = payload(self.bytes, target)
+                                        .and_then(|b| offset_cache(b, bridge.bounds))
+                                    {
+                                        if let Some(base_idx) = (self.resolve)(index, base_ref) {
+                                            self.record_support_tensors(base_idx, out, depth + 1);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(base_support) = (self.resolve)(support, bridge.support) {
+                        self.record_support_tensors(base_support, out, depth + 1);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn decode<'a>(
         &'a self,
         ir: &'a CadIr,
