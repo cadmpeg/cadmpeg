@@ -150,6 +150,10 @@ fn child(element: &mut HistoryElement, index: usize) -> &mut HistoryElement {
 
 #[test]
 fn names_xml_cannot_hold_are_left_out_and_the_history_reads_back() {
+    let source = decoded(KEYWORDS.as_bytes());
+    let configuration_id = sldprt_native(source.ir()).feature_histories[0].configurations[0]
+        .id
+        .clone();
     let mut written = write_edited(KEYWORDS.as_bytes(), |native| {
         let history = &mut native.feature_histories[0];
         history.properties.insert(key("xmlns"), "urn:x".into());
@@ -175,14 +179,20 @@ fn names_xml_cannot_hold_are_left_out_and_the_history_reads_back() {
     let fields = charged(&written.losses, SldprtLossCode::WriterFeatureFieldsOmitted);
     assert_eq!(fields.len(), 1, "{fields:?}");
     for name in [
-        "4 record(s)",
+        "3 record(s)",
         "(xmlns)",
-        "(1st)",
         "(Suppressed, bad key)",
         r#"> Application "Simulation" (Na me)"#,
     ] {
         assert!(fields[0].contains(name), "{name}: {}", fields[0]);
     }
+    assert!(
+        written.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(&configuration_id)
+        }),
+        "{:?}",
+        written.losses
+    );
     let history = &mut written.history;
     assert!(!history.properties.contains_key("xmlns"));
     assert!(!history.configurations[0].properties.contains_key("1st"));
