@@ -80,18 +80,18 @@ pub(super) fn project(
             .and_then(|id| records.get(id))
             .and_then(Option::as_ref)
         {
+            let binding = |slot: usize| {
+                let ordinal = record.properties.references().get(slot)?.record_ordinal()?;
+                let parameter = parameters
+                    .get(&(record.identity.segment_token.as_str(), ordinal))?
+                    .as_ref()?;
+                values
+                    .get(parameter.id().as_str())?
+                    .as_ref()
+                    .copied()
+                    .cloned()
+            };
             if let FeatureOperation::Extrude(extrude) = &mut definition.operation {
-                let binding = |slot: usize| {
-                    let ordinal = record.properties.references().get(slot)?.record_ordinal()?;
-                    let parameter = parameters
-                        .get(&(record.identity.segment_token.as_str(), ordinal))?
-                        .as_ref()?;
-                    values
-                        .get(parameter.id().as_str())?
-                        .as_ref()
-                        .copied()
-                        .cloned()
-                };
                 if let Some(span) = &mut extrude.span {
                     use cadmpeg_ir::design::ops::shared::{Limit, Span};
                     let bind = |limit: &mut Limit<_>, slot| {
@@ -112,6 +112,11 @@ pub(super) fn project(
                     }
                 }
             }
+            bind_operands(
+                &mut definition.operation,
+                source.source_tag.as_deref(),
+                &binding,
+            );
         }
         target.definition = definition;
         if let Some(reason) = reason {
@@ -122,6 +127,72 @@ pub(super) fn project(
         }
     }
     Ok(())
+}
+
+fn bind_operands(
+    operation: &mut FeatureOperation,
+    tag: Option<&str>,
+    binding: &impl Fn(usize) -> Option<cadmpeg_ir::features::ParameterId>,
+) {
+    use cadmpeg_ir::design::ops::dressup::{HoleBottom, HoleHead, HoleShape};
+    use cadmpeg_ir::design::ops::shared::Limit;
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+    use cadmpeg_ir::design::options::Thickness;
+
+    fn set<T>(dimension: &mut Option<Dimension<T>>, id: Option<cadmpeg_ir::features::ParameterId>) {
+        if let (Some(dimension), Some(id)) = (dimension, id) {
+            *dimension = Dimension::Parameter(id);
+        }
+    }
+
+    match (tag, operation) {
+        (Some("hole"), FeatureOperation::Hole(hole)) => {
+            if let Some(Limit::Amount(amount)) = &mut hole.extent {
+                if let Some(id) = binding(2) {
+                    *amount = Dimension::Parameter(id);
+                }
+            }
+            if let HoleShape::Bore(bore) = &mut hole.shape {
+                set(&mut bore.diameter, binding(1));
+                match &mut bore.head {
+                    Some(HoleHead::Counterbore { diameter, depth }) => {
+                        set(diameter, binding(3));
+                        set(depth, binding(4));
+                    }
+                    Some(HoleHead::Countersink(cone)) => {
+                        set(&mut cone.diameter, binding(3));
+                        set(&mut cone.angle, binding(5));
+                    }
+                    _ => {}
+                }
+                if let Some(HoleBottom::DrillPoint { angle, .. }) = &mut bore.bottom {
+                    set(angle, binding(6));
+                }
+            }
+        }
+        (Some("shell"), FeatureOperation::Shell(shell)) => {
+            if let Some(Thickness::OneSide { value, .. }) = &mut shell.thickness {
+                if let Some(id) = binding(3) {
+                    *value = Dimension::Parameter(id);
+                }
+            }
+        }
+        (Some("thicken"), FeatureOperation::Thicken(thicken)) => {
+            if let Some(Thickness::OneSide { value, .. } | Thickness::Symmetric(value)) =
+                &mut thicken.thickness
+            {
+                if let Some(id) = binding(6) {
+                    *value = Dimension::Parameter(id);
+                }
+            }
+        }
+        (Some("sheet_metal_face"), FeatureOperation::SheetMetal(sheet)) => {
+            if let SheetMetalKind::Wall { thickness, .. } = &mut sheet.kind {
+                set(thickness, binding(3));
+            }
+        }
+        _ => {}
+    }
 }
 
 fn projects(operation: &LegacyOperation) -> bool {
