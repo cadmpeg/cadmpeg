@@ -507,7 +507,7 @@
         },
         "value": {
           "description": "An expression of the bend's own angle, inside radius, and thickness.",
-          "$ref": "#/$defs/Expression"
+          "$ref": "#/$defs/Expression_ParameterRef"
         }
       },
       "additionalProperties": false,
@@ -15022,65 +15022,6 @@
         }
       ]
     },
-    "Expression": {
-      "description": "An expression: a neutral typed tree or the source's own text.",
-      "oneOf": [
-        {
-          "description": "A tree that translates every construct of the source text exactly.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "neutral"
-            },
-            "value": {
-              "$ref": "#/$defs/Neutral_ParameterRef"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "The source's own text, kept where the tree cannot state it.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "source"
-            },
-            "value": {
-              "type": "object",
-              "properties": {
-                "dialect": {
-                  "description": "The source's expression language.",
-                  "$ref": "#/$defs/ExpressionDialect"
-                },
-                "tokens": {
-                  "description": "The text, with each reference the decoder resolves as a\n`Reference` token.",
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/$defs/ExpressionToken"
-                  }
-                }
-              },
-              "additionalProperties": false,
-              "required": [
-                "dialect",
-                "tokens"
-              ]
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
     "ExpressionDialect": {
       "description": "A source expression language.",
       "oneOf": [
@@ -15216,7 +15157,7 @@
         }
       ]
     },
-    "ExpressionToken": {
+    "ExpressionToken_ParameterRef": {
       "description": "One token of source expression text.",
       "oneOf": [
         {
@@ -15247,6 +15188,65 @@
             },
             "value": {
               "$ref": "#/$defs/ParameterRef"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Expression_ParameterRef": {
+      "description": "An expression: a neutral typed tree or the source's own text.",
+      "oneOf": [
+        {
+          "description": "A tree that translates every construct of the source text exactly.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "neutral"
+            },
+            "value": {
+              "$ref": "#/$defs/Neutral_ParameterRef"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The source's own text, kept where the tree cannot state it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "source"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "dialect": {
+                  "description": "The source's expression language.",
+                  "$ref": "#/$defs/ExpressionDialect"
+                },
+                "tokens": {
+                  "description": "The text, with each reference the decoder resolves as a\n`Reference` token.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/ExpressionToken_ParameterRef"
+                  }
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "dialect",
+                "tokens"
+              ]
             }
           },
           "required": [
@@ -21675,7 +21675,7 @@
               "additionalProperties": false,
               "patternProperties": {
                 "^[a-z0-9]+:[^:#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+:[^:#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+#[^#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+(?![\\s\\S])": {
-                  "$ref": "#/$defs/Expression"
+                  "$ref": "#/$defs/Expression_ParameterRef"
                 }
               }
             }
@@ -23584,7 +23584,7 @@
               "const": "expression"
             },
             "value": {
-              "$ref": "#/$defs/Expression"
+              "$ref": "#/$defs/Expression_ParameterRef"
             }
           },
           "required": [
@@ -23694,7 +23694,7 @@
               "const": "expression"
             },
             "value": {
-              "$ref": "#/$defs/Expression"
+              "$ref": "#/$defs/Expression_ParameterRef"
             }
           },
           "required": [
@@ -23804,7 +23804,7 @@
               "const": "expression"
             },
             "value": {
-              "$ref": "#/$defs/Expression"
+              "$ref": "#/$defs/Expression_ParameterRef"
             }
           },
           "required": [
@@ -23914,7 +23914,7 @@
               "const": "expression"
             },
             "value": {
-              "$ref": "#/$defs/Expression"
+              "$ref": "#/$defs/Expression_ParameterRef"
             }
           },
           "required": [
@@ -30092,7 +30092,7 @@
               "const": "expression"
             },
             "value": {
-              "$ref": "#/$defs/Expression"
+              "$ref": "#/$defs/Expression_ParameterRef"
             }
           },
           "required": [
@@ -30151,7 +30151,7 @@
       "properties": {
         "expression": {
           "description": "The expression that replaces the parameter's expression in this\nconfiguration.",
-          "$ref": "#/$defs/Expression"
+          "$ref": "#/$defs/Expression_ParameterRef"
         },
         "value": {
           "description": "The value the source caches for this configuration.",
