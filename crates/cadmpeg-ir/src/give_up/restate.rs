@@ -266,11 +266,9 @@ pub(super) const NAME_TABLE: &str = "NameTable";
 pub(super) const UNORDERED_PICKS: &str = "UnorderedMembers_Picked";
 
 /// The family of a schema definition: its name without the type argument
-/// after `_` and without the digits that tell apart instances of one
-/// generic type.
+/// after `_`.
 pub(super) fn family(name: &str) -> &str {
-    let base = name.split('_').next().unwrap_or(name);
-    base.trim_end_matches(|c: char| c.is_ascii_digit())
+    name.split('_').next().unwrap_or(name)
 }
 
 /// What a rewrite left of a value.
