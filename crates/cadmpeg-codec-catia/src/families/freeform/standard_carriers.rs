@@ -742,7 +742,7 @@ impl<'a> CarrierResolver<'a> {
                     }));
                 }
                 let decoded =
-                    match crate::families::a5a8::records::a5_owned_surface_from_record_in_sources(
+                    match crate::families::a5a8::records::a5_surface_from_record_in_sources(
                         self.data,
                         self.sources,
                         carrier,
