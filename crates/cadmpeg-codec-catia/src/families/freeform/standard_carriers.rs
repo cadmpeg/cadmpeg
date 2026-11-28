@@ -540,14 +540,107 @@ fn collect_compact_jets(
     }
     for record in records {
         if record.class() == 0x20 && !compact_jets.contains_key(&record.byte_offset()) {
-            if let Some(jet) = crate::wire::records::owned_pcurve_from_record(data, record) {
-                if jet.tail.starts_with(&[0x07]) {
-                    compact_jets.insert(jet.pos, jet);
-                }
+            if let Some(jet) = crate::wire::records::owned_pcurve_from_record(data, record)
+                .filter(|jet| jet.tail.starts_with(&[0x07]))
+                .or_else(|| decode_wide_extrap_compact_jet(data, record))
+            {
+                compact_jets.insert(jet.pos, jet);
             }
         }
     }
     compact_jets
+}
+
+/// Decode a compact class-`0x20` owned quintic UV jet whose post-knot channel
+/// header encodes a `>= 256` site count in the 2-byte `(hi_nibble << 4) | 0x04, lo`
+/// packed form followed by the repeated `0x08` extrapolation marker byte.
+fn decode_wide_extrap_compact_jet(
+    data: &[u8],
+    record: &ConsolidatedRecord,
+) -> Option<crate::wire::records::ConsolidatedPcurve> {
+    if record.class() != 0x20 {
+        return None;
+    }
+    let payload_range = record.payload()?;
+    let end = record.range()?.end;
+    let mut at = payload_range.start;
+    let support_id = crate::wire::bytes::compact_int(data, &mut at)?;
+    let degree = crate::wire::bytes::compact_int(data, &mut at)?;
+    let count = usize::try_from(crate::wire::bytes::compact_int(data, &mut at)?).ok()?;
+    if degree != 5 || !(256..=MAX_BSPLINE_PCURVE_KNOTS).contains(&count) {
+        return None;
+    }
+    if *data.get(at)? != 0x08 {
+        return None;
+    }
+    let extrap_code = *data.get(at.checked_add(1)?)?;
+    if !matches!(extrap_code % 4, 1 | 3) {
+        return None;
+    }
+    let extrapolation_sites = u32::from((extrap_code - 1) / 4);
+    at = at.checked_add(2)?;
+    let knot_bytes = count.checked_mul(8)?;
+    let knot_at = at;
+    at = at.checked_add(knot_bytes)?;
+    let chan_hi = *data.get(at)?;
+    let chan_lo = *data.get(at.checked_add(1)?)?;
+    let chan_extrap = *data.get(at.checked_add(2)?)?;
+    if (chan_hi & 0x0f) != 0x04 || chan_extrap != extrap_code {
+        return None;
+    }
+    let chan_count = (usize::from(chan_hi >> 4) << 8) | usize::from(chan_lo);
+    if chan_count != count {
+        return None;
+    }
+    at = at.checked_add(3)?;
+    let u_at = at;
+    let v_at = u_at.checked_add(knot_bytes)?;
+    let du_at = v_at.checked_add(knot_bytes)?;
+    let dv_at = du_at.checked_add(knot_bytes)?;
+    at = dv_at.checked_add(knot_bytes)?;
+    if data.get(at) != Some(&0x05) {
+        return None;
+    }
+    at = at.checked_add(1)?;
+    let ddu_at = at;
+    let ddv_at = ddu_at.checked_add(knot_bytes)?;
+    at = ddv_at.checked_add(knot_bytes)?;
+    let range = IncreasingParameterInterval::new([
+        crate::wire::bytes::f64_le(data, at)?.get(),
+        crate::wire::bytes::f64_le(data, at.checked_add(8)?)?.get(),
+    ])?;
+    at = at.checked_add(16)?;
+    let tail = data.get(at..end)?;
+    match tail {
+        [0x07] | [0x07, 0x00] => {}
+        [0x07, 0x01, terminal, 0x00] if terminal % 2 == 1 => {}
+        _ => return None,
+    }
+    let lanes = [knot_at, u_at, v_at, du_at, dv_at, ddu_at, ddv_at];
+    let mut sites = Vec::with_capacity(count);
+    for index in 0..count {
+        let offset = index.checked_mul(8)?;
+        let values = lanes.map(|lane| crate::wire::bytes::f64_le(data, lane + offset));
+        let [Some(knot), Some(u), Some(v), Some(du), Some(dv), Some(ddu), Some(ddv)] = values
+        else {
+            return None;
+        };
+        sites.push(crate::wire::records::ConsolidatedPcurveSite {
+            knot,
+            point: [u, v].into(),
+            first_derivatives: [du, dv].into(),
+            second_derivatives: [ddu, ddv].into(),
+        });
+    }
+    let sites = crate::wire::records::OrderedPcurveSites::try_from(sites).ok()?;
+    Some(crate::wire::records::ConsolidatedPcurve {
+        pos: record.byte_offset(),
+        support_id,
+        extrapolation_sites,
+        sites,
+        range,
+        tail: tail.to_vec(),
+    })
 }
 
 struct CarrierResolver<'a> {
@@ -1730,49 +1823,59 @@ fn decode_b2_spatial_circle_arc(
     NurbsCurve::from_lanes(2, knots, control_points, Some(weights), false).ok()
 }
 
-/// Evaluate a 1D homogeneous B-spline curve at parameter `t` via de Boor's algorithm.
-fn de_boor_eval_homog(degree: usize, knots: &[f64], poles: &[[f64; 4]], t: f64) -> Option<[f64; 4]> {
-    let n = poles.len();
-    if n <= degree || knots.len() != n.checked_add(degree)?.checked_add(1)? || !t.is_finite() {
+/// Evaluate a 1D homogeneous B-spline curve at parameter `param` via de Boor's algorithm.
+fn de_boor_eval_homog(
+    degree: usize,
+    knots: &[f64],
+    poles: &[[f64; 4]],
+    param: f64,
+) -> Option<[f64; 4]> {
+    let pole_count = poles.len();
+    if pole_count <= degree
+        || knots.len() != pole_count.checked_add(degree)?.checked_add(1)?
+        || !param.is_finite()
+    {
         return None;
     }
     let dom_lo = knots[degree];
-    let dom_hi = knots[n];
+    let dom_hi = knots[pole_count];
     if dom_lo >= dom_hi {
         return None;
     }
     let scale = 1.0_f64.max(dom_lo.abs()).max(dom_hi.abs());
     let tol = ISO_DOMAIN_TOLERANCE * scale;
-    if t < dom_lo - tol || t > dom_hi + tol {
+    if param < dom_lo - tol || param > dom_hi + tol {
         return None;
     }
-    let t = t.clamp(dom_lo, dom_hi);
-    if t == dom_lo && knots[0] == dom_lo {
+    let clamped = param.clamp(dom_lo, dom_hi);
+    if clamped == dom_lo && knots[0] == dom_lo {
         return Some(poles[0]);
     }
-    if t == dom_hi && knots[n + degree] == dom_hi {
-        return Some(poles[n - 1]);
+    if clamped == dom_hi && knots[pole_count + degree] == dom_hi {
+        return Some(poles[pole_count - 1]);
     }
-    let mut k = (degree..n).find(|&idx| knots[idx] <= t && t < knots[idx + 1])?;
-    if k < degree {
-        k = degree;
+    let mut span =
+        (degree..pole_count).find(|&idx| knots[idx] <= clamped && clamped < knots[idx + 1])?;
+    if span < degree {
+        span = degree;
     }
-    let mut d: Vec<[f64; 4]> = poles[k - degree..=k].to_vec();
-    for r in 1..=degree {
-        for j in (r..=degree).rev() {
-            let i = k - degree + j;
-            let denom = knots[i + degree + 1 - r] - knots[i];
+    let mut work: Vec<[f64; 4]> = poles[span - degree..=span].to_vec();
+    for level in 1..=degree {
+        for idx in (level..=degree).rev() {
+            let knot_idx = span - degree + idx;
+            let denom = knots[knot_idx + degree + 1 - level] - knots[knot_idx];
             let alpha = if denom.abs() > 0.0 {
-                (t - knots[i]) / denom
+                (clamped - knots[knot_idx]) / denom
             } else {
                 0.0
             };
-            for c in 0..4 {
-                d[j][c] = (1.0 - alpha) * d[j - 1][c] + alpha * d[j][c];
+            let prev = work[idx - 1];
+            for (dst, src) in work[idx].iter_mut().zip(prev) {
+                *dst = (1.0 - alpha) * src + alpha * *dst;
             }
         }
     }
-    Some(d[degree])
+    Some(work[degree])
 }
 
 /// Insert one copy of knot `t` into a clamped homogeneous B-spline curve (Boehm's algorithm).
@@ -1864,10 +1967,15 @@ fn trim_homog_bspline(
             }
             let k_first = knots.iter().position(|&k| k == t_lo)?;
             let k_last = knots.iter().rposition(|&k| k == t_lo)?;
-            if k_first == 0 || k_first - 1 >= poles.len() {
+            if k_first == 0 || k_first > poles.len() {
                 return None;
             }
-            let mut new_knots = vec![t_lo; degree + 1];
+            let mut new_knots = Vec::with_capacity(
+                degree
+                    .checked_add(1)?
+                    .checked_add(knots.len().checked_sub(k_last + 1)?)?,
+            );
+            new_knots.extend(std::iter::repeat_n(t_lo, degree + 1));
             new_knots.extend_from_slice(&knots[k_last + 1..]);
             let new_poles = poles[k_first - 1..].to_vec();
             knots = new_knots;
@@ -1923,12 +2031,14 @@ fn extract_isoparametric_nurbs_curve(
     let rational = matches!(surface.pole_grid(), NurbsPoleGrid::Rational { .. });
 
     let homog_at = |u: usize, v: usize| -> Option<[f64; 4]> {
-        let p = surface.pole(u, v)?.get();
-        let w = surface.weight(u, v).map_or(1.0, |weight| weight.get());
-        Some([p.x * w, p.y * w, p.z * w, w])
+        let pole = surface.pole(u, v)?.get();
+        let weight = surface
+            .weight(u, v)
+            .map_or(1.0, cadmpeg_ir::scalar::NonZeroReal::get);
+        Some([pole.x * weight, pole.y * weight, pole.z * weight, weight])
     };
 
-    let (curve_degree, active_knots, raw_poles, a, b) = if constant_v {
+    let (curve_degree, active_knots, raw_poles, start_param, end_param) = if constant_v {
         let v_fixed = uv0[1];
         let v_knots = surface.v_knots().as_slice();
         let mut iso_poles = Vec::with_capacity(u_count);
@@ -1967,28 +2077,33 @@ fn extract_isoparametric_nurbs_curve(
     };
 
     let curve_deg_usize = usize::try_from(curve_degree).ok()?;
-    let (t_lo, t_hi, reversed) = if a < b { (a, b, false) } else { (b, a, true) };
+    let (t_lo, t_hi, reversed) = if start_param < end_param {
+        (start_param, end_param, false)
+    } else {
+        (end_param, start_param, true)
+    };
     let (trimmed_knots, trimmed_poles) =
         trim_homog_bspline(curve_deg_usize, active_knots, raw_poles, t_lo, t_hi)?;
 
     let mut points = Vec::with_capacity(trimmed_poles.len());
     let mut weights = rational.then(|| Vec::with_capacity(trimmed_poles.len()));
-    for [wx, wy, wz, w] in trimmed_poles {
-        if !w.is_finite() || w <= 0.0 {
+    for [wx, wy, wz, weight] in trimmed_poles {
+        if !weight.is_finite() || weight <= 0.0 {
             return None;
         }
-        let x = wx / w;
-        let y = wy / w;
-        let z = wz / w;
-        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+        let px = wx / weight;
+        let py = wy / weight;
+        let pz = wz / weight;
+        if !px.is_finite() || !py.is_finite() || !pz.is_finite() {
             return None;
         }
-        points.push(Point3::new(x, y, z));
+        points.push(Point3::new(px, py, pz));
         if let Some(ref mut w_lane) = weights {
-            w_lane.push(w);
+            w_lane.push(weight);
         }
     }
-    let mut curve = NurbsCurve::from_lanes(curve_degree, trimmed_knots, points, weights, false).ok()?;
+    let mut curve =
+        NurbsCurve::from_lanes(curve_degree, trimmed_knots, points, weights, false).ok()?;
     if reversed {
         curve.reverse_parameterization();
     }
@@ -2195,7 +2310,8 @@ pub(in crate::families) fn revolve_nurbs_curve(
     .ok()
 }
 
-/// Decode a `u32le`-header class-`0x21` 2D B-spline pcurve (`A_21` or `B_21`).
+/// Decode a class-`0x21` 2D B-spline pcurve (`A_21` or `B_21`), supporting both
+/// `u32le`-header and compact (`0x1a`, `0x3a`, `0x1e`, `0x3e`) forms.
 pub(super) fn decode_u32_bspline_pcurve_in_sources(
     data: &[u8],
     sources: &[Vec<SourceExtent>],
@@ -2206,6 +2322,7 @@ pub(super) fn decode_u32_bspline_pcurve_in_sources(
     }
     let payload = record.payload_bytes(data, sources)?;
     decode_u32_bspline_pcurve_payload(&payload)
+        .or_else(|| decode_compact_bspline_pcurve_payload(&payload))
 }
 
 fn decode_u32_bspline_pcurve_payload(
@@ -2297,18 +2414,22 @@ fn decode_u32_bspline_pcurve_payload(
 }
 
 /// Decode a compact-header class-`0x21` 2D B-spline pcurve (`A_21` or `B_21`)
-/// storing `<support_ref> <0x1a|0x3a> <span_count> <chord_len:f64> <degree> <nknots> <marker> <knots> <2D poles> [tail]`.
+/// storing `<support_ref> <0x1a|0x3a|0x1e|0x3e> [span_count] <chord_len:f64> <degree> <nknots> <marker> <knots> [mults] <2D poles> [tail]`.
 fn decode_compact_bspline_pcurve_payload(
     payload: &[u8],
 ) -> Option<(AllocationReference, PcurveNurbs, [f64; 2])> {
     let mut at = 0;
     let support_ref = allocation_reference(payload, &mut at)?;
     let form = *payload.get(at)?;
-    if !matches!(form, 0x1a | 0x3a) {
+    if !matches!(form, 0x1a | 0x3a | 0x1e | 0x3e) {
         return None;
     }
     at += 1;
-    let span_count = usize::try_from(crate::wire::bytes::compact_int(payload, &mut at)?).ok()?;
+    let span_count = if matches!(form, 0x1e | 0x3e) {
+        1usize
+    } else {
+        usize::try_from(crate::wire::bytes::compact_int(payload, &mut at)?).ok()?
+    };
     let chord_len = crate::wire::bytes::f64_le(payload, at)?.get();
     if !chord_len.is_finite() || chord_len < 0.0 {
         return None;
@@ -2316,45 +2437,29 @@ fn decode_compact_bspline_pcurve_payload(
     at = at.checked_add(8)?;
     let degree = crate::wire::bytes::compact_int(payload, &mut at)?;
     let nknots = usize::try_from(crate::wire::bytes::compact_int(payload, &mut at)?).ok()?;
-    if !matches!(degree, 1 | 3 | 5) || !(2..=MAX_BSPLINE_PCURVE_KNOTS).contains(&nknots) {
+    if !matches!(degree, 1..=5) || !(2..=MAX_BSPLINE_PCURVE_KNOTS).contains(&nknots) {
+        return None;
+    }
+    if span_count == 0 || span_count >= nknots {
         return None;
     }
     let marker = *payload.get(at)?;
     at += 1;
-    let implicit_mults = match form {
-        0x1a => {
-            if span_count != nknots - 1 {
-                return None;
-            }
-            match marker {
-                0x0c => true,
-                0x04 => false,
-                _ => return None,
-            }
+    let extended = matches!(form, 0x3a | 0x3e);
+    let implicit_mults = match (extended, marker) {
+        (_, 0x0c) => true,
+        (_, 0x04) => false,
+        (true, 0x08) => {
+            let _extra = crate::wire::bytes::compact_int(payload, &mut at)?;
+            true
         }
-        0x3a => {
-            if span_count == 0 || span_count >= nknots {
-                return None;
-            }
-            match marker {
-                0x0c => true,
-                0x08 => {
-                    let _extra = *payload.get(at)?;
-                    at += 1;
-                    true
-                }
-                0x04 => false,
-                0x00 => {
-                    let _extra = *payload.get(at)?;
-                    at += 1;
-                    false
-                }
-                _ => return None,
-            }
+        (true, 0x00) => {
+            let _extra = crate::wire::bytes::compact_int(payload, &mut at)?;
+            false
         }
         _ => return None,
     };
-    let expect_trailing_byte = form == 0x3a;
+    let expect_trailing_byte = extended;
     let deg_usize = usize::try_from(degree).ok()?;
     let knot_bytes = nknots.checked_mul(8)?;
     if at.checked_add(knot_bytes)? > payload.len() {
@@ -2428,7 +2533,8 @@ fn decode_compact_bspline_pcurve_payload(
     Some((support_ref, nurbs, range))
 }
 
-/// Decode a `u32le`-header class-`0x20` quintic UV jet pcurve (`A_20` or `B_20`).
+/// Decode a class-`0x20` quintic UV jet pcurve (`A_20` or `B_20`), supporting
+/// `u32le`-header payloads as well as compact owned and wide-extrapolation jets.
 pub(super) fn decode_u32_jet_pcurve_in_sources(
     data: &[u8],
     sources: &[Vec<SourceExtent>],
@@ -2439,7 +2545,15 @@ pub(super) fn decode_u32_jet_pcurve_in_sources(
         return None;
     }
     let payload = record.payload_bytes(data, sources)?;
-    decode_u32_jet_pcurve_payload(&payload, refusal)
+    decode_u32_jet_pcurve_payload(&payload, refusal).or_else(|| {
+        let jet = crate::wire::records::owned_pcurve_from_record(data, record)
+            .filter(|jet| jet.tail.starts_with(&[0x07]))
+            .or_else(|| decode_wide_extrap_compact_jet(data, record))?;
+        let mut at = 0;
+        let support_ref = allocation_reference(&payload, &mut at)?;
+        let pcurve = consolidated_jet_pcurve(&jet, &ConsolidatedCarrierChart::Identity, refusal)?;
+        Some((support_ref, pcurve, jet.range.endpoints()))
+    })
 }
 
 fn decode_u32_jet_pcurve_payload(
@@ -3038,6 +3152,16 @@ fn decode_rolling_ball_surface(
     .next()
     .and_then(|jet| jet.definition())
     .or_else(|| {
+        let jet = crate::families::a5a8::records::a5_owned_rolling_curves(
+            data,
+            std::slice::from_ref(record),
+        )
+        .next()?;
+        let first = &jet.sites.first()?.site;
+        let radius = first.limit1.distance(first.center.get());
+        jet.definition_at_radius(radius).map(|(def, _)| def)
+    })
+    .or_else(|| {
         let payload = record.payload_bytes(data, sources)?;
         decode_u32_rolling_ball_definition(&payload)
     })?;
@@ -3054,10 +3178,284 @@ fn decode_rolling_ball_surface(
     if !u_bounds[0].is_finite() || !u_bounds[1].is_finite() || u_bounds[0] >= u_bounds[1] {
         return None;
     }
-    super::owned_patch::surface_fit::rolling(&definition, [u_bounds, [0.0, 1.0]]).or_else(|| {
-        super::rolling_ball_patch::fit_rectangular_patch(&definition, u_bounds)
-            .map(|fit| fit.surface)
-    })
+    super::owned_patch::surface_fit::rolling(&definition, [u_bounds, [0.0, 1.0]])
+        .or_else(|| {
+            super::rolling_ball_patch::fit_rectangular_patch(&definition, u_bounds)
+                .map(|fit| fit.surface)
+        })
+        .or_else(|| fit_adaptive_rolling_ball_surface(&definition, u_bounds))
+}
+
+/// Adaptive degree-(3, 5) local Bézier cell fitter for high-station-count
+/// rolling-ball jets that exceed the fixed cell/station budgets of the
+/// primary fitters.
+fn fit_adaptive_rolling_ball_surface(
+    definition: &cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition,
+    u_bounds: [f64; 2],
+) -> Option<NurbsSurface> {
+    use std::collections::BTreeSet;
+
+    const U_DEG: usize = 3;
+    const V_DEG: usize = 5;
+    const FIT_ERROR_MM: f64 = 0.0002;
+    // resource-cap: MAX_CELLS = 4
+    const MAX_CELLS: usize = 16_384;
+    // resource-cap: MAX_REFINEMENTS = 4
+    const MAX_REFINEMENTS: usize = 12;
+    const INITIAL_MAX_U_SPANS: usize = 32;
+    const HOLDOUTS: [f64; 3] = [0.2, 0.5, 0.8];
+
+    let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::RollingBallJet(jet) =
+        definition
+    else {
+        return None;
+    };
+    let station_knots: Vec<f64> = jet
+        .stations()
+        .iter()
+        .map(|s| s.knot.get())
+        .filter(|&k| k > u_bounds[0] && k < u_bounds[1])
+        .collect();
+
+    let mut u_points = Vec::with_capacity(INITIAL_MAX_U_SPANS + 2);
+    u_points.push(u_bounds[0]);
+    if !station_knots.is_empty() {
+        let step = station_knots.len().div_ceil(INITIAL_MAX_U_SPANS).max(1);
+        for &k in station_knots.iter().step_by(step) {
+            if u_points.last() != Some(&k) {
+                u_points.push(k);
+            }
+        }
+    }
+    if u_points.last() != Some(&u_bounds[1]) {
+        u_points.push(u_bounds[1]);
+    }
+    let mut v_points = vec![0.0_f64, 1.0_f64];
+
+    let eval_pt = |u: f64, v: f64| -> Option<Point3> {
+        eval::rolling_ball_jet_point(definition, u, v)
+            .ok()
+            .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+    };
+    let param = |[a, b]: [f64; 2], f: f64| -> f64 {
+        if f == 0.0 {
+            a
+        } else if f == 1.0 {
+            b
+        } else {
+            (b - a).mul_add(f, a)
+        }
+    };
+    let cubic_row = |[a, b, c, d]: [Point3; 4]| -> [Point3; 4] {
+        let bc = |a: f64, b: f64, c: f64, d: f64| {
+            let r1 = 27.0 * (b - a) - (d - a);
+            let r2 = 27.0 * (c - a) - 8.0 * (d - a);
+            [a + (2.0 * r1 - r2) / 18.0, a + (2.0 * r2 - r1) / 18.0]
+        };
+        let [x1, x2] = bc(a.x, b.x, c.x, d.x);
+        let [y1, y2] = bc(a.y, b.y, c.y, d.y);
+        let [z1, z2] = bc(a.z, b.z, c.z, d.z);
+        [a, Point3::new(x1, y1, z1), Point3::new(x2, y2, z2), d]
+    };
+    let quintic_row = |p: [Point3; 6]| -> [Point3; 6] {
+        // Exact inverse of the degree-5 Bernstein matrix at t = i/5 (i = 0..=5).
+        const INV: [[f64; 6]; 4] = [
+            [-77.0 / 60.0, 5.0, -5.0, 10.0 / 3.0, -5.0 / 4.0, 1.0 / 5.0],
+            [
+                269.0 / 240.0,
+                -145.0 / 24.0,
+                295.0 / 24.0,
+                -115.0 / 12.0,
+                185.0 / 48.0,
+                -77.0 / 120.0,
+            ],
+            [
+                -77.0 / 120.0,
+                185.0 / 48.0,
+                -115.0 / 12.0,
+                295.0 / 24.0,
+                -145.0 / 24.0,
+                269.0 / 240.0,
+            ],
+            [1.0 / 5.0, -5.0 / 4.0, 10.0 / 3.0, -5.0, 5.0, -77.0 / 60.0],
+        ];
+        let blend = |weights: [f64; 6]| -> Point3 {
+            let mut x = 0.0;
+            let mut y = 0.0;
+            let mut z = 0.0;
+            for (pt, w) in p.iter().zip(weights) {
+                x += w * pt.x;
+                y += w * pt.y;
+                z += w * pt.z;
+            }
+            Point3::new(x, y, z)
+        };
+        [
+            p[0],
+            blend(INV[0]),
+            blend(INV[1]),
+            blend(INV[2]),
+            blend(INV[3]),
+            p[5],
+        ]
+    };
+    let lerp = |a: Point3, b: Point3, t: f64| a.translated(b.vector_from(a), t);
+    let eval_cubic = |[a, b, c, d]: [Point3; 4], t: f64| -> Point3 {
+        let [ab, bc, cd] = [lerp(a, b, t), lerp(b, c, t), lerp(c, d, t)];
+        lerp(lerp(ab, bc, t), lerp(bc, cd, t), t)
+    };
+    let eval_quintic = |mut q: [Point3; 6], t: f64| -> Point3 {
+        for r in 1..=5 {
+            for i in 0..=(5 - r) {
+                q[i] = lerp(q[i], q[i + 1], t);
+            }
+        }
+        q[0]
+    };
+    let eval_cell = |poles: &[[Point3; 6]; 4], s: f64, t: f64| -> Point3 {
+        eval_cubic(poles.map(|row| eval_quintic(row, t)), s)
+    };
+    let build_cell = |u: [f64; 2], v: [f64; 2]| -> Option<[[Point3; 6]; 4]> {
+        const U_SITES: [f64; 4] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
+        const V_SITES: [f64; 6] = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0];
+        let mut grid = [[Point3::new(0.0, 0.0, 0.0); 6]; 4];
+        for (row, f) in grid.iter_mut().zip(U_SITES) {
+            for (sample, g) in row.iter_mut().zip(V_SITES) {
+                *sample = eval_pt(param(u, f), param(v, g))?;
+            }
+            *row = quintic_row(*row);
+        }
+        for j in 0..6 {
+            let col = cubic_row(grid.map(|row| row[j]));
+            for (row, pole) in grid.iter_mut().zip(col) {
+                row[j] = pole;
+            }
+        }
+        Some(grid)
+    };
+    let split_knot_for_u = |u0: f64, u1: f64| -> Option<f64> {
+        let mid = u0.midpoint(u1);
+        let lo = station_knots.partition_point(|&k| k <= u0);
+        let hi = station_knots.partition_point(|&k| k < u1);
+        let chosen = if lo < hi {
+            *station_knots[lo..hi]
+                .iter()
+                .min_by(|a, b| (**a - mid).abs().total_cmp(&(**b - mid).abs()))?
+        } else {
+            mid
+        };
+        (chosen > u0 && chosen < u1).then_some(chosen)
+    };
+    let build_axis = |points: &[f64], deg: usize| -> Option<NurbsSurfaceAxis> {
+        let mut knots = Vec::with_capacity(points.len().checked_mul(deg)?.checked_add(2)?);
+        for (i, &t) in points.iter().enumerate() {
+            let mult = deg + usize::from(i == 0 || i + 1 == points.len());
+            knots.extend(std::iter::repeat_n(t, mult));
+        }
+        Some(NurbsSurfaceAxis::new(
+            u32::try_from(deg).ok()?,
+            knots,
+            false,
+        ))
+    };
+
+    for _ in 0..=MAX_REFINEMENTS {
+        let cells = u_points
+            .len()
+            .checked_sub(1)?
+            .checked_mul(v_points.len().checked_sub(1)?)?;
+        if cells == 0 || cells > MAX_CELLS {
+            return None;
+        }
+        let mut u_splits = BTreeSet::new();
+        let mut v_splits = BTreeSet::new();
+        let mut rows = Vec::new();
+        for (i, u_span) in u_points.windows(2).enumerate() {
+            let u = [u_span[0], u_span[1]];
+            let mut strip: [Vec<Point3>; U_DEG + 1] = std::array::from_fn(|_| Vec::new());
+            let station_mid_s = split_knot_for_u(u[0], u[1])
+                .map(|k| (k - u[0]) / (u[1] - u[0]))
+                .filter(|&s| s > 0.0 && s < 1.0);
+            for (j, v_span) in v_points.windows(2).enumerate() {
+                let v = [v_span[0], v_span[1]];
+                let poles = build_cell(u, v)?;
+                let holds = |s: f64, t: f64| -> Option<bool> {
+                    Some(
+                        eval_pt(param(u, s), param(v, t))?.distance(eval_cell(&poles, s, t))
+                            <= FIT_ERROR_MM,
+                    )
+                };
+                let mut split_u = false;
+                let mut split_v = false;
+                for t in HOLDOUTS {
+                    split_u |= !holds(t, 0.0)? || !holds(t, 1.0)?;
+                    split_v |= !holds(0.0, t)? || !holds(1.0, t)?;
+                }
+                if !split_u {
+                    if let Some(s_mid) = station_mid_s {
+                        split_u |=
+                            !holds(s_mid, 0.0)? || !holds(s_mid, 0.5)? || !holds(s_mid, 1.0)?;
+                    }
+                }
+                if !split_u && !split_v {
+                    for s in HOLDOUTS {
+                        for t in HOLDOUTS {
+                            if !holds(s, t)? {
+                                split_u = true;
+                                split_v = true;
+                            }
+                        }
+                    }
+                }
+                if split_u {
+                    u_splits.insert(i);
+                }
+                if split_v {
+                    v_splits.insert(j);
+                }
+                for (row, segment) in strip.iter_mut().zip(poles) {
+                    row.extend(segment.into_iter().skip(usize::from(j != 0)));
+                }
+            }
+            rows.extend(strip.into_iter().skip(usize::from(i != 0)));
+        }
+        if u_splits.is_empty() && v_splits.is_empty() {
+            return NurbsSurface::new(
+                build_axis(&u_points, U_DEG)?,
+                build_axis(&v_points, V_DEG)?,
+                NurbsPoleGrid::Polynomial { rows },
+                false,
+            )
+            .ok();
+        }
+        if !u_splits.is_empty() {
+            let mut next_u = Vec::with_capacity(u_points.len() + u_splits.len());
+            for (i, span) in u_points.windows(2).enumerate() {
+                next_u.push(span[0]);
+                if u_splits.contains(&i) {
+                    next_u.push(split_knot_for_u(span[0], span[1])?);
+                }
+            }
+            next_u.push(*u_points.last()?);
+            u_points = next_u;
+        }
+        if !v_splits.is_empty() {
+            let mut next_v = Vec::with_capacity(v_points.len() + v_splits.len());
+            for (j, span) in v_points.windows(2).enumerate() {
+                next_v.push(span[0]);
+                if v_splits.contains(&j) {
+                    let mid = span[0].midpoint(span[1]);
+                    if mid <= span[0] || mid >= span[1] {
+                        return None;
+                    }
+                    next_v.push(mid);
+                }
+            }
+            next_v.push(*v_points.last()?);
+            v_points = next_v;
+        }
+    }
+    None
 }
 
 fn decode_u32_rolling_ball_definition(
@@ -4705,6 +5103,23 @@ mod tests {
         assert_eq!(nurbs1a_exp.control_points().len(), 11);
         assert_eq!(nurbs1a_exp.knots().len(), 17);
         assert!((range1a_exp[1] - 3.0).abs() < 1.0e-12);
+
+        // 0x1e single-span cubic pcurve (no explicit span_count byte)
+        let mut p1e = vec![0x05, 0x1e];
+        p1e.extend_from_slice(&2.0_f64.to_le_bytes());
+        p1e.extend_from_slice(&[0x0d, 0x09, 0x0c]);
+        for k in [0.0_f64, 2.0] {
+            p1e.extend_from_slice(&k.to_le_bytes());
+        }
+        for i in 0..4 {
+            p1e.extend_from_slice(&(f64::from(i)).to_le_bytes());
+            p1e.extend_from_slice(&(f64::from(i) * 0.5).to_le_bytes());
+        }
+        let (_, nurbs1e, range1e) =
+            super::decode_compact_bspline_pcurve_payload(&p1e).expect("0x1e cubic pcurve");
+        assert_eq!(nurbs1e.degree(), 3);
+        assert_eq!(nurbs1e.control_points().len(), 4);
+        assert!((range1e[1] - 2.0).abs() < 1.0e-12);
     }
 
     #[test]
@@ -4727,7 +5142,11 @@ mod tests {
         }
         payload.extend_from_slice(&[0x00, 0x07]);
         let mut frame = vec![0xa5, 0x03, 0x16];
-        frame.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
+        frame.extend_from_slice(
+            &u32::try_from(payload.len())
+                .expect("payload fits u32")
+                .to_le_bytes(),
+        );
         frame.push(0x05);
         frame.extend_from_slice(&payload);
         let records = crate::wire::records::consolidated_records(&frame);
@@ -4749,6 +5168,50 @@ mod tests {
         assert_eq!(collected.len(), 1);
         let jet = collected.get(&0).expect("owned A_20 jet collected");
         assert_eq!(jet.tail, vec![0x07, 0x01, 0x01, 0x00]);
+
+        // Wide owned A_20 jet with 260 sites (0x0104), extrap 0x08 0x11, channel header [0x14, 0x04, 0x11]
+        let count = 260usize;
+        let mut wide_pl = vec![0x05, 0x15, 0x08, 0x04, 0x01, 0x08, 0x11];
+        for i in 0..count {
+            let knot = f64::from(u32::try_from(i).expect("index fits u32"));
+            wide_pl.extend_from_slice(&knot.to_le_bytes());
+        }
+        wide_pl.extend_from_slice(&[0x14, 0x04, 0x11]);
+        // u, v, du, dv lanes
+        for lane in 0..4 {
+            for i in 0..count {
+                let val = if lane == 0 {
+                    f64::from(u32::try_from(i).expect("index fits u32"))
+                } else if lane == 2 {
+                    1.0
+                } else {
+                    0.0
+                };
+                wide_pl.extend_from_slice(&val.to_le_bytes());
+            }
+        }
+        wide_pl.push(0x05);
+        // ddu, ddv lanes
+        for _ in 0..(2 * count) {
+            wide_pl.extend_from_slice(&0.0_f64.to_le_bytes());
+        }
+        wide_pl.extend_from_slice(&0.0_f64.to_le_bytes());
+        wide_pl.extend_from_slice(&259.0_f64.to_le_bytes());
+        wide_pl.extend_from_slice(&[0x07, 0x01, 0x01, 0x00]);
+        let mut wide_frame = vec![0xa5, 0x03, 0x20];
+        wide_frame.extend_from_slice(
+            &u32::try_from(wide_pl.len())
+                .expect("payload fits u32")
+                .to_le_bytes(),
+        );
+        wide_frame.push(0x05);
+        wide_frame.extend_from_slice(&wide_pl);
+        let wide_records = crate::wire::records::consolidated_records(&wide_frame);
+        let wide_collected = super::collect_compact_jets(&wide_frame, &wide_records);
+        let wide_jet = wide_collected.get(&0).expect("wide extrap A_20 collected");
+        assert_eq!(wide_jet.sites.len(), count);
+        assert_eq!(wide_jet.extrapolation_sites, 4);
+        assert_eq!(wide_jet.tail, vec![0x07, 0x01, 0x01, 0x00]);
     }
 
     fn b2_frame(class: u8, token: u8, payload: &[u8]) -> Vec<u8> {
@@ -5263,14 +5726,10 @@ mod tests {
             let p_curve = eval::decode::curve_point(EvaluationAdmission::Standard, &iso_u_geom, u)
                 .expect("iso u point")
                 .get();
-            let p_surf = eval::decode::nurbs_surface_point(
-                EvaluationAdmission::Standard,
-                &surface,
-                u,
-                -2.5,
-            )
-            .expect("surface point")
-            .get();
+            let p_surf =
+                eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &surface, u, -2.5)
+                    .expect("surface point")
+                    .get();
             assert!(
                 p_curve.distance(p_surf) < TOL,
                 "constant-v iso mismatch at u={u}: {}",
@@ -5288,14 +5747,10 @@ mod tests {
             let p_curve = eval::decode::curve_point(EvaluationAdmission::Standard, &iso_v_geom, v)
                 .expect("iso v point")
                 .get();
-            let p_surf = eval::decode::nurbs_surface_point(
-                EvaluationAdmission::Standard,
-                &surface,
-                6.0,
-                v,
-            )
-            .expect("surface point")
-            .get();
+            let p_surf =
+                eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &surface, 6.0, v)
+                    .expect("surface point")
+                    .get();
             assert!(
                 p_curve.distance(p_surf) < TOL,
                 "constant-u iso mismatch at v={v}: {}",
@@ -5362,5 +5817,102 @@ mod tests {
         .expect("hemisphere apex")
         .get();
         assert!(apex.distance(Point3::new(center.x, center.y - radius, center.z)) < TOL);
+    }
+
+    #[test]
+    fn fit_adaptive_rolling_ball_surface_handles_high_station_count() {
+        use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
+        use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
+        use cadmpeg_ir::geometry::blends::{
+            RollingBallJetDerivative, RollingBallJetSite, RollingBallJetStation,
+            RollingBallJetStations,
+        };
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::scalar::FiniteReal;
+
+        // 120 stations (> MAX_NATIVE_FIT_STATIONS=64) along a winding spine with R=5, theta=1.6 rad
+        let count = 120usize;
+        let radius = 5.0_f64;
+        let theta = 1.6_f64;
+        let half = 0.5 * theta;
+        let mut stations = Vec::with_capacity(count);
+        for idx in 0..count {
+            let u_param = f64::from(u32::try_from(idx).expect("idx")) * 2.5;
+            let freq = 0.02_f64;
+            let sin_val = (freq * u_param).sin();
+            let cos_val = (freq * u_param).cos();
+            let y_pos = 10.0 * sin_val;
+            let dy = 10.0 * freq * cos_val;
+            let ddy = -10.0 * freq * freq * sin_val;
+            let center = Point3::new(u_param, y_pos, radius);
+            let l1 = Point3::new(
+                u_param,
+                y_pos - radius * half.sin(),
+                radius * (1.0 - half.cos()),
+            );
+            let l2 = Point3::new(
+                u_param,
+                y_pos + radius * half.sin(),
+                radius * (1.0 - half.cos()),
+            );
+            let d1 = FiniteVector3::from_components(
+                FiniteReal::new(1.0).expect("1"),
+                FiniteReal::new(dy).expect("dy"),
+                FiniteReal::ZERO,
+            );
+            let d2 = FiniteVector3::from_components(
+                FiniteReal::ZERO,
+                FiniteReal::new(ddy).expect("ddy"),
+                FiniteReal::ZERO,
+            );
+            stations.push(RollingBallJetStation {
+                knot: FiniteReal::new(u_param).expect("knot"),
+                multiplicity: 6,
+                site: RollingBallJetSite {
+                    first_limit: FinitePoint3::new(l1).expect("l1"),
+                    second_limit: FinitePoint3::new(l2).expect("l2"),
+                    center: FinitePoint3::new(center).expect("center"),
+                    angle: FiniteReal::new(theta).expect("theta"),
+                    first_derivative: RollingBallJetDerivative {
+                        first_limit: d1,
+                        second_limit: d1,
+                        center: d1,
+                        angle: FiniteReal::ZERO,
+                    },
+                    second_derivative: RollingBallJetDerivative {
+                        first_limit: d2,
+                        second_limit: d2,
+                        center: d2,
+                        angle: FiniteReal::ZERO,
+                    },
+                },
+            });
+        }
+        let u_hi = stations.last().expect("last").knot.get();
+        let def = ProceduralSurfaceDefinition::RollingBallJet(
+            RollingBallJetStations::from_parts(5, stations).expect("valid rolling-ball stations"),
+        );
+        let fitted = super::fit_adaptive_rolling_ball_surface(&def, [0.0, u_hi])
+            .expect("adaptive rolling-ball surface");
+        assert_eq!(fitted.u_degree(), 3);
+        assert_eq!(fitted.v_degree(), 5);
+        for ui in 0..=20 {
+            let u = u_hi * (f64::from(ui) / 20.0);
+            for vi in 0..=10 {
+                let v = f64::from(vi) / 10.0;
+                let exact = eval::rolling_ball_jet_point(&def, u, v)
+                    .expect("exact point")
+                    .get();
+                let approx =
+                    eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &fitted, u, v)
+                        .expect("fitted point")
+                        .get();
+                assert!(
+                    exact.distance(approx) <= 0.0005,
+                    "fit error at u={u}, v={v}: {}",
+                    exact.distance(approx)
+                );
+            }
+        }
     }
 }
