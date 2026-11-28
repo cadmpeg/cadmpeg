@@ -87,7 +87,6 @@ pub(super) fn project(
             },
             placement: None,
             component: None,
-            driven_by: None,
             native_ref: feature.native_ref.clone(),
         });
     }
@@ -155,7 +154,7 @@ fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
             ModelFeatureField::SourceTag,
         ],
         FeatureField::NativeRef => &[ModelFeatureField::NativeRef],
-        FeatureField::Placement | FeatureField::Component | FeatureField::DrivenBy => &[],
+        FeatureField::Placement | FeatureField::Component => &[],
     }
 }
 

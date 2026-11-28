@@ -160,7 +160,6 @@ impl Walk for Feature {
             definition,
             placement,
             component: _,
-            driven_by: _,
             native_ref: _,
         } = self;
         definition.walk(into)?;
@@ -394,7 +393,6 @@ impl Walk for DesignParameter {
             value: _,
             display: _,
             tolerance: _,
-            decimals: _,
             comment: _,
             native_options,
             source_settings,

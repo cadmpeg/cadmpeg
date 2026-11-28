@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::fixtures::{
-    self, container, entity_refs, feature, id, name_entries, name_tables, native_name,
-    occurrence_path, positive_length, real, record_refs, selections, text,
+    self, container, entity_refs, feature, id, name_entries, name_tables, occurrence_path,
+    positive_length, real, record_refs, selections, text,
 };
 use crate::design::configuration::{
     Arrangement, ArrangementAppearance, ArrangementKind, ArrangementMove, ArrangementRef,
@@ -19,8 +19,8 @@ use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use crate::design::feature::{
-    Driver, Feature, FeatureDefinition, FeatureOperation, FuzzyTolerance, Link, LinkState,
-    OperationFamily, StoredOrigin,
+    Feature, FeatureDefinition, FeatureOperation, FuzzyTolerance, Link, LinkState, OperationFamily,
+    StoredOrigin,
 };
 use crate::design::ops::assembly::{AssemblyContext, ContextEffect};
 use crate::design::ops::body::TransformStep;
@@ -254,10 +254,6 @@ pub(super) fn design_scopes() -> Vec<DesignScope> {
     ]
 }
 
-pub(super) fn drivers() -> Vec<Driver> {
-    vec![Driver::Feature(feature(7)), Driver::Native(native_name())]
-}
-
 pub(super) fn fuzzy_tolerances() -> Vec<FuzzyTolerance> {
     vec![
         FuzzyTolerance::KernelDefault,
@@ -441,7 +437,6 @@ pub(super) fn features() -> Vec<Feature> {
             definition: feature_definitions().remove(1),
             placement: Some(frame()),
             component: Some(id("product-definition", 1)),
-            driven_by: Some(Driver::Feature(feature(9))),
             native_ref: Some("sldprt:feature#1".to_owned()),
         },
         Feature {
@@ -451,7 +446,6 @@ pub(super) fn features() -> Vec<Feature> {
             definition: feature_definitions().remove(0),
             placement: None,
             component: None,
-            driven_by: None,
             native_ref: None,
         },
     ]
@@ -486,14 +480,12 @@ pub(super) fn nested_overrides() -> Vec<NestedOverride> {
             transform: Some(Transform::identity()),
             suppressed: Some(false),
             visible: Some(false),
-            representation: Some(text("Simplified")),
         },
         NestedOverride {
             path: occurrence_path(),
             transform: None,
             suppressed: None,
             visible: None,
-            representation: None,
         },
     ]
 }
@@ -508,7 +500,6 @@ pub(super) fn occurrence_overrides() -> Vec<OccurrenceOverride> {
             prototype: Some(id("product-definition", 3)),
             grounded: Some(true),
             flexible: Some(true),
-            representation: Some(text("Master")),
             nested: nested_overrides(),
         },
         OccurrenceOverride::default(),
@@ -758,7 +749,6 @@ pub(super) fn tolerances() -> Vec<Tolerance> {
             mate: None,
             deviations: None,
         },
-        Tolerance::General,
         Tolerance::Basic,
         Tolerance::SingleLimit(LimitSide::Maximum),
     ]
@@ -778,7 +768,6 @@ pub(super) fn design_parameters() -> Vec<DesignParameter> {
             value: Some(ParameterValue::Number(real(10.0))),
             display: Some(DimensionDisplay::Radius),
             tolerance: Some(Tolerance::Deviations(deviations())),
-            decimals: Some(2),
             comment: Some("Depth".to_owned()),
             native_options: native_options(),
             source_settings: NativeOptions::from([(
@@ -799,7 +788,6 @@ pub(super) fn design_parameters() -> Vec<DesignParameter> {
             value: None,
             display: None,
             tolerance: None,
-            decimals: None,
             comment: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),

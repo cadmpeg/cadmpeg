@@ -6910,14 +6910,12 @@ impl<'a> Builder<'a> {
             .map(|occurrence| {
                 usize::from(occurrence.visible.is_some())
                     + usize::from(occurrence.suppressed.is_some())
-                    + usize::from(occurrence.representation.is_some())
                     + occurrence
                         .overrides
                         .iter()
                         .map(|nested| {
                             usize::from(nested.suppressed.is_some())
                                 + usize::from(nested.visible.is_some())
-                                + usize::from(nested.representation.is_some())
                         })
                         .sum::<usize>()
             })

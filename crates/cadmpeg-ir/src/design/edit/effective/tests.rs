@@ -230,7 +230,6 @@ fn nested(keys: &[u32], transform: Option<Transform>, visible: Option<bool>) -> 
         transform,
         suppressed: None,
         visible,
-        representation: None,
     }
 }
 

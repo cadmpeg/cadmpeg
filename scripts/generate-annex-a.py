@@ -57,7 +57,6 @@ PROSE = {
     "Axis": "§5.6, a construction kind marker",
     "CellAddress": "§5.12",
     "CodecId": "§2.2",
-    "Driver": "§5.10",
     "Frame": "§5.6, a construction kind marker",
     "MemberOrder": "§5.6",
     "Members": "§5.6",
