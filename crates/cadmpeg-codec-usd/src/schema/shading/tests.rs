@@ -45,3 +45,16 @@ fn stronger_ancestor_binding_overrides_a_descendant() {
         assert_eq!(surface.material, "/Looks/M");
     });
 }
+
+#[test]
+fn preview_binding_takes_priority_over_all_purpose() {
+    let text = format!("#usda 1.0\n{LOOKS}def Mesh \"Part\"\n{{\n rel material:binding = </Looks/Mdl>\n rel material:binding:preview = </Looks/M>\n}}\n");
+    with_layer(&text, |stage, issues| {
+        let Some(Bound::Surface(surface)) =
+            bound_material(stage, stage.find("/Part").unwrap(), issues)
+        else {
+            panic!("the preview binding resolves");
+        };
+        assert_eq!(surface.material, "/Looks/M");
+    });
+}

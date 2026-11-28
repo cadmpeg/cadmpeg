@@ -105,6 +105,8 @@ pub(crate) enum UsdLossCode {
     /// A material that is not a constant `UsdPreviewSurface` was not
     /// transferred, or a texture connection of one was not transferred.
     MaterialNotTransferred,
+    /// A purpose or collection material binding was not transferred.
+    MaterialBindingNotTransferred,
     /// A texture path names no package member and no companion file; the
     /// texture keeps the path as written.
     TextureUnlocated,
@@ -309,6 +311,11 @@ impl UsdLossCode {
             ),
             Self::MaterialNotTransferred => (
                 "appearance.material-not-transferred",
+                Info,
+                T::MaterialNotTransferred,
+            ),
+            Self::MaterialBindingNotTransferred => (
+                "appearance.material-binding-not-transferred",
                 Info,
                 T::MaterialNotTransferred,
             ),

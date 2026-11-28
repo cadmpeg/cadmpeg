@@ -8,6 +8,17 @@ use crate::stage::{Prim, Stage};
 
 /// Relationship that binds a material for every purpose.
 const BINDING: &str = "material:binding";
+
+pub(crate) fn preview_binding(prim: &Prim<'_>) -> Option<(&'static str, String)> {
+    ["material:binding:preview", BINDING]
+        .into_iter()
+        .find_map(|name| {
+            prim.relationship_targets(name)
+                .into_iter()
+                .next()
+                .map(|target| (name, target))
+        })
+}
 /// The surface shaders whose inputs the model reads, by `info:id`
 /// (spec §15.3, §15.4).
 pub(crate) const SURFACE_IDS: &[&str] = &[
@@ -189,9 +200,9 @@ pub(crate) fn bound_material(
     let mut cursor = Some(prim);
     let mut selected = None;
     while let Some(current) = cursor {
-        if let Some(target) = current.relationship_targets(BINDING).into_iter().next() {
+        if let Some((name, target)) = preview_binding(current) {
             if selected.is_none()
-                || current.relationship_metadata_text(BINDING, "bindMaterialAs")
+                || current.relationship_metadata_text(name, "bindMaterialAs")
                     == Some("strongerThanDescendants")
             {
                 selected = Some(target);

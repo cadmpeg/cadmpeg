@@ -225,6 +225,7 @@ struct Tallies {
     ranges: usize,
     display_colors: usize,
     materials: BTreeSet<String>,
+    material_bindings: BTreeSet<String>,
     /// Texture paths that name no package member or companion file.
     unlocated_textures: BTreeSet<String>,
     external: usize,
@@ -598,17 +599,38 @@ impl Builder<'_, '_, '_, '_> {
         occurrence.visible = visible;
         occurrence.native_ref = Some(prim.path.clone());
         self.ir.model.occurrences.push(occurrence);
-        if let Some(target) = prim
-            .relationship_targets("material:binding")
+        let selected_binding = crate::schema::shading::preview_binding(prim);
+        if selected_binding
+            .as_ref()
+            .is_some_and(|(name, _)| *name == "material:binding:preview")
+            && !prim.relationship_targets("material:binding").is_empty()
+        {
+            self.tallies
+                .material_bindings
+                .insert(format!("{}.material:binding", prim.path));
+        }
+        for name in prim
+            .property_names()
             .into_iter()
-            .next()
-            .filter(|_| role != Role::Mesh || self.meshed.contains(&definition))
+            .filter(|name| name.starts_with("material:binding:"))
+        {
+            if selected_binding
+                .as_ref()
+                .is_none_or(|(selected, _)| name != *selected)
+            {
+                self.tallies
+                    .material_bindings
+                    .insert(format!("{}.{}", prim.path, name));
+            }
+        }
+        if let Some((binding_name, target)) =
+            selected_binding.filter(|_| role != Role::Mesh || self.meshed.contains(&definition))
         {
             match crate::schema::shading::material(self.stage, &target, &mut self.issues) {
                 Bound::Surface(surface) => {
                     let appearance = self.appearance(&surface)?;
                     let precedence = if prim
-                        .relationship_metadata_text("material:binding", "bindMaterialAs")
+                        .relationship_metadata_text(binding_name, "bindMaterialAs")
                         == Some("strongerThanDescendants")
                     {
                         AppearancePrecedence::Outer
@@ -1702,7 +1724,8 @@ fn places_only(prim: &Prim<'_>) -> bool {
         .all(|property| {
             let name = property.name();
             name.starts_with("xformOp")
-                || matches!(name, "visibility" | "purpose" | "material:binding")
+                || name.starts_with("material:binding")
+                || matches!(name, "visibility" | "purpose")
         })
 }
 
@@ -2125,6 +2148,14 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
              full: {}",
             tallies.materials.len(),
             joined(tallies.materials.iter().cloned())
+        ),
+    );
+    push(
+        UsdLossCode::MaterialBindingNotTransferred,
+        !tallies.material_bindings.is_empty(),
+        format!(
+            "material bindings were not transferred: {}",
+            joined(tallies.material_bindings.iter().cloned())
         ),
     );
     push(
