@@ -40,7 +40,7 @@
 
 **Need.** Mirror and pattern documents that differ in one parameter, and extrude documents that differ only in depth or direction.
 
-### DR-1077. Body role values, construction display state and feature link
+### DR-1097. Body role values, construction display state and feature link
 
 **Question.** Which role numbers other than 86 and 96 occur, which role number does a design sheet or wire body carry, which fields bind the display state of a construction to its body, where is the display state of a design body stored, and which field links a construction body to its `CLSID_JMConstruction` object?
 
