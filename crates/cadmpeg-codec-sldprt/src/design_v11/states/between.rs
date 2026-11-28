@@ -31,6 +31,7 @@ use cadmpeg_parasolid::records::deltas::{EventContent, Metadata};
 use cadmpeg_parasolid::records::PrimaryRecords;
 
 use super::{admit_state, resolved_stateless, stateless, topology_ids, topology_len, Reach, Scope};
+use crate::brep::replay_solves::ReplaySolves;
 use crate::container::{contains_ascii_case_insensitive, ContainerScan, Section};
 use crate::design_v11::names::{Names, Persistent};
 use crate::loss::SldprtLossCode;
@@ -484,8 +485,10 @@ impl Reader<'_, '_> {
         } else {
             end
         };
-        let read =
-            |transmit: &[u8], mark: u32, prefix: &Prefix| self.read(site, transmit, mark, prefix);
+        let solves = (joined.states.len() > 1).then(ReplaySolves::default);
+        let read = |transmit: &[u8], mark: u32, prefix: &Prefix| {
+            self.read(site, transmit, mark, prefix, solves.as_ref())
+        };
         self.replay(end, &line, &primary, &mut joined, read, output)?;
         Ok(joined.unread)
     }
@@ -496,12 +499,14 @@ impl Reader<'_, '_> {
         transmit: &[u8],
         mark: u32,
         prefix: &Prefix,
+        solves: Option<&ReplaySolves>,
     ) -> Result<Result<Read, String>, CodecError> {
         let decoded = match crate::decode::replayed_states::decode_state(
             self.ctx,
             site.section,
             site.qualifier.as_deref(),
             transmit,
+            solves,
         )? {
             Ok(decoded) => decoded,
             Err(reason) => return Ok(Err(reason)),

@@ -63,6 +63,7 @@ const CHECK_FRACTIONS: [f64; 7] = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875];
 
 /// A refined chart and the largest departure of a checked interior point
 /// from the intersection.
+#[derive(Clone)]
 pub(super) struct RefinedChart {
     pub(super) curve: NurbsCurve,
     pub(super) chord_error_mm: f64,
