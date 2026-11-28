@@ -434,6 +434,41 @@ fn a_projected_constraint_carries_its_driving_active_and_orientation_flags() {
     );
 }
 
+#[test]
+fn equivalent_coincident_constraint_carries_its_definition() {
+    use crate::design::ops::sketch::Operand;
+    let mut ir = constraint_fixture(ParameterDefinition::Driven, true, 3);
+    ir.design.sketch_constraints[0].relation = SketchRelation::Coincident {
+        a: Operand::Entity(entity_id(START)),
+        b: Operand::Entity(entity_id(END)),
+    };
+    ir.model.sketch_constraints[0].driving = None;
+    assert_eq!(cuts(&ir)[CONSTRAINT], fields([]));
+    ir.design.sketch_constraints[0].relation = SketchRelation::Coincident {
+        a: Operand::Entity(entity_id(START)),
+        b: Operand::Entity(entity_id(LINE)),
+    };
+    assert_eq!(cuts(&ir)[CONSTRAINT], fields(["definition"]));
+}
+
+#[test]
+fn equivalent_radial_constraint_carries_its_definition() {
+    use crate::design::ops::sketch::RadialMeasure;
+    let mut ir = constraint_fixture(ParameterDefinition::Driven, true, 3);
+    ir.model.sketch_constraints[0].definition =
+        SketchConstraintDefinition::try_from(SketchConstraintDefinitionInput::Radius {
+            entity: entity_id(LINE),
+            parameter: parameter_id("length"),
+        })
+        .unwrap();
+    ir.design.sketch_constraints[0].relation = SketchRelation::Radial {
+        of: entity_id(LINE),
+        measure: RadialMeasure::Radius,
+        value: Dimension::Parameter(parameter_id("length")),
+    };
+    assert_eq!(cuts(&ir)[CONSTRAINT], fields([]));
+}
+
 const SCOPE: &str = "test:design:product-definition#root";
 const COMPONENT: &str = "test:design:product-definition#component";
 
