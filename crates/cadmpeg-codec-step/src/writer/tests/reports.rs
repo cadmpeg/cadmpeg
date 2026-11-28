@@ -796,6 +796,41 @@ fn duplicate_target_style_ir(body_target: bool, reverse: bool, same_color: bool)
 }
 
 #[test]
+fn writer_does_not_apply_another_states_binding_to_current_geometry() {
+    use cadmpeg_ir::design::refs::{Evaluated, Position, StateRef};
+
+    let mut ir = duplicate_target_style_ir(false, false, false);
+    ir.model.appearance_bindings[1].target.state = Some(StateRef {
+        configuration: None,
+        of: Evaluated::State(Position::Start(
+            "test:design:container#other".try_into().unwrap(),
+        )),
+    });
+    let mut actual = Vec::new();
+    let report = write_step(
+        &ir,
+        &mut actual,
+        StepSchema::Ap214,
+        &StepWriteOptions::default(),
+    )
+    .unwrap();
+    ir.model.appearance_bindings.pop();
+    let mut expected = Vec::new();
+    write_step(
+        &ir,
+        &mut expected,
+        StepSchema::Ap214,
+        &StepWriteOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::AppearanceReducedToBaseColor.kind()));
+}
+
+#[test]
 fn writer_rejects_order_dependent_duplicate_target_styles() {
     for (body_target, target_kind) in [(true, "body"), (false, "face")] {
         let mut forward_output = Vec::new();

@@ -492,6 +492,9 @@ impl<'ir> Writer<'ir> {
         };
         let mut bindings = BTreeMap::new();
         for binding in &ir.model.appearance_bindings {
+            if binding.target.state.is_some() || binding.target.path.is_some() {
+                continue;
+            }
             let key = match &binding.target.entity {
                 AppearanceTarget::Tessellation(id) => id.to_string(),
                 AppearanceTarget::Body(id) => id.to_string(),
@@ -2212,16 +2215,20 @@ impl<'ir> Writer<'ir> {
         let unbound = model
             .appearance_bindings
             .iter()
-            .filter(|binding| match &binding.target.entity {
-                AppearanceTarget::Tessellation(_)
-                | AppearanceTarget::Body(_)
-                | AppearanceTarget::TriangleGroup { .. } => false,
-                AppearanceTarget::Face(face) => {
-                    let key = face.to_string();
-                    !self.face_bindings.contains(&key)
-                        || self.bindings.get(&key) != Some(&binding.appearance.to_string())
-                }
-                _ => true,
+            .filter(|binding| {
+                binding.target.state.is_some()
+                    || binding.target.path.is_some()
+                    || match &binding.target.entity {
+                        AppearanceTarget::Tessellation(_)
+                        | AppearanceTarget::Body(_)
+                        | AppearanceTarget::TriangleGroup { .. } => false,
+                        AppearanceTarget::Face(face) => {
+                            let key = face.to_string();
+                            !self.face_bindings.contains(&key)
+                                || self.bindings.get(&key) != Some(&binding.appearance.to_string())
+                        }
+                        _ => true,
+                    }
             })
             .count();
         if unbound > 0 {

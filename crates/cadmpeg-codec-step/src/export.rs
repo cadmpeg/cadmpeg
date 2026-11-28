@@ -871,6 +871,9 @@ impl<'a> Builder<'a> {
         let mut dangling_appearance_bindings = BTreeSet::new();
         let mut colorless_appearance_bindings = BTreeSet::new();
         for binding in &ir.model.appearance_bindings {
+            if binding.target.state.is_some() || binding.target.path.is_some() {
+                continue;
+            }
             let Some(appearance) = appearances.get(binding.appearance.as_str()).copied() else {
                 dangling_appearance_bindings
                     .insert((binding.id.clone(), binding.appearance.as_str().to_owned()));
@@ -1052,6 +1055,9 @@ impl<'a> Builder<'a> {
         }
         let mut direct_unstyled = BTreeSet::new();
         for binding in &ir.model.appearance_bindings {
+            if binding.target.state.is_some() || binding.target.path.is_some() {
+                continue;
+            }
             if self.written_appearance_bindings.contains(&binding.id)
                 || self.conflicted_appearance_bindings.contains(&binding.id)
             {

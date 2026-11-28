@@ -143,6 +143,25 @@ fn transforms_are_written_as_row_vector_matrices() {
 }
 
 #[test]
+fn another_states_binding_does_not_color_the_current_mesh() {
+    use cadmpeg_ir::design::refs::{Evaluated, Position, StateRef};
+
+    let source = decode(&format!(
+        "#usda 1.0\ndef Material \"M\"\n{{\n    token outputs:surface.connect = </M/S.outputs:surface>\n    def Shader \"S\"\n    {{\n        uniform token info:id = \"UsdPreviewSurface\"\n        color3f inputs:diffuseColor = (0.5, 0.25, 1)\n        token outputs:surface\n    }}\n}}\ndef Mesh \"Part\"\n{{\n        {MESH}\n    rel material:binding = </M>\n}}\n"
+    ));
+    let mut ir = source.ir().clone();
+    ir.model.appearance_bindings[0].target.state = Some(StateRef {
+        configuration: None,
+        of: Evaluated::State(Position::Start(
+            "test:design:container#other".try_into().unwrap(),
+        )),
+    });
+    let (text, report) = encode(&ir);
+    assert!(!text.contains("rel material:binding"), "{text}");
+    assert!(has_loss(&report, UsdLossCode::ExportAppearanceReduced));
+}
+
+#[test]
 fn materials_bind_with_the_binding_schema() {
     let source = decode(&format!(
         "#usda 1.0\ndef Material \"M\"\n{{\n    token outputs:surface.connect = </M/S.outputs:surface>\n    def Shader \"S\"\n    {{\n        uniform token info:id = \"UsdPreviewSurface\"\n        color3f inputs:diffuseColor = (0.5, 0.25, 1)\n        float inputs:roughness = 0.5\n        token outputs:surface\n    }}\n}}\ndef Mesh \"Part\"\n{{\n        {MESH}\n    rel material:binding = </M>\n}}\n"
