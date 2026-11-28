@@ -180,20 +180,26 @@ pub(crate) enum Bound {
     Other(String),
 }
 
-/// The material bound to `prim` or its nearest ancestor with a binding.
+/// The material bound to `prim` after inherited binding strength is resolved.
 pub(crate) fn bound_material(
     stage: &Stage<'_>,
     prim: &Prim<'_>,
     issues: &mut Issues,
 ) -> Option<Bound> {
     let mut cursor = Some(prim);
+    let mut selected = None;
     while let Some(current) = cursor {
         if let Some(target) = current.relationship_targets(BINDING).into_iter().next() {
-            return Some(material(stage, &target, issues));
+            if selected.is_none()
+                || current.relationship_metadata_text(BINDING, "bindMaterialAs")
+                    == Some("strongerThanDescendants")
+            {
+                selected = Some(target);
+            }
         }
         cursor = current.parent.and_then(|parent| stage.prims.get(parent));
     }
-    None
+    selected.map(|target| material(stage, &target, issues))
 }
 
 /// The material at `path`.

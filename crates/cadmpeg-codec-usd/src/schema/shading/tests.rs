@@ -33,3 +33,15 @@ fn another_surface_is_reported_by_path() {
         );
     });
 }
+
+#[test]
+fn stronger_ancestor_binding_overrides_a_descendant() {
+    let text = format!("#usda 1.0\n{LOOKS}def Xform \"G\"\n{{\n    rel material:binding = </Looks/M> (\n        bindMaterialAs = \"strongerThanDescendants\"\n    )\n    def Mesh \"Part\"\n    {{\n        rel material:binding = </Looks/Mdl>\n    }}\n}}\n");
+    with_layer(&text, |stage, issues| {
+        let part = stage.find("/G/Part").unwrap();
+        let Some(Bound::Surface(surface)) = bound_material(stage, part, issues) else {
+            panic!("the stronger ancestor binding resolves");
+        };
+        assert_eq!(surface.material, "/Looks/M");
+    });
+}

@@ -404,6 +404,28 @@ impl<'l> Prim<'l> {
         prepended.into_iter().chain(appended).collect()
     }
 
+    pub(crate) fn relationship_metadata_text(&self, name: &str, key: &str) -> Option<&'l str> {
+        self.sites.iter().find_map(|site| {
+            site.body.properties.iter().rev().find_map(|property| {
+                let PropertySpec::Relationship(relationship) = property else {
+                    return None;
+                };
+                if relationship.name != name {
+                    return None;
+                }
+                relationship.metadata.iter().rev().find_map(|item| {
+                    if item.key != key {
+                        return None;
+                    }
+                    match &item.value {
+                        MetaValue::Value(Value::String(text)) => Some(text.as_str()),
+                        _ => None,
+                    }
+                })
+            })
+        })
+    }
+
     /// Names of the properties of this prim, strong site first.
     /// The layer of the strongest spec of attribute `name`.
     pub(crate) fn attribute_layer(&self, name: &str) -> Option<usize> {
