@@ -88,7 +88,7 @@
 
 **Need.** A circular pattern of three instances 30 degrees apart, and a mirror of two features.
 
-### DR-1063. Relation pick objects
+### DR-1098. Relation pick objects
 
 **Question.** Which fields of a `CLSID_JMembassy` pick object state the entity that a relation selects on an operand, and what frame does the entity have in the referenced document?
 
@@ -96,7 +96,7 @@
 
 **Need.** For each of plane, cylinder face and edge selections, a document pair that differs only in the selected entity.
 
-### DR-1064. Relation flags and states
+### DR-1099. Relation flags and states
 
 **Question.** What do the flag bits of axial, tangent and angular relations state, and which field states that a relation is suppressed, driven or locked?
 
