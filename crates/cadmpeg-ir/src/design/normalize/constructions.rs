@@ -52,7 +52,7 @@ pub(super) trait ConstructionFacts {
 }
 
 /// Lazily built index of curve carriers and edge carriers across the current
-/// geometry and stored evaluation/process deltas.
+/// geometry and stored evaluation deltas.
 struct CarrierIndex<'a> {
     curves: HashMap<&'a str, bool>,
     edges: HashMap<&'a str, Vec<Option<&'a str>>>,

@@ -2,8 +2,8 @@
 //! The positions of §5.3 and the instance-target `state` of §8.
 //!
 //! `After(Container(c))` of an ordered container `c` is the state at `c`'s
-//! rollback position, so an evaluation's `of`, a state base (of an
-//! evaluation or of a process state), a current state, and a `StateRef` name
+//! rollback position, so an evaluation's `of`, an evaluation's
+//! state base, a current state, and a `StateRef` name
 //! that state through its member: `After` the nearest feature of `c` before
 //! the rollback, else `Start(c)`. A target into a state that `state: None`
 //! reaches has `state: None` (§8): with no path, a current state of its
