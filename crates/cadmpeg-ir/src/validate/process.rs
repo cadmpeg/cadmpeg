@@ -42,12 +42,19 @@ pub(super) fn check_design_and_process(
     ids: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
-    check_design_and_process_with(ctx, Rc::new(DesignRecords::new(ir)), ids, findings)
+    check_design_and_process_with(
+        ctx,
+        Rc::new(DesignRecords::new(ir)),
+        Rc::new(States::new(ir)),
+        ids,
+        findings,
+    )
 }
 
-pub(super) fn check_design_and_process_with(
+pub(super) fn check_design_and_process_with<'a>(
     ctx: &DecodeContext<'_>,
-    design: Rc<DesignRecords<'_>>,
+    design: Rc<DesignRecords<'a>>,
+    states: Rc<States<'a>>,
     ids: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
@@ -61,7 +68,7 @@ pub(super) fn check_design_and_process_with(
         walked = walk::walk_records(&records);
         Some((&records, walked.as_slice()))
     };
-    let matchers = Matchers::owned(States::new(ir));
+    let matchers = Matchers::shared(states);
     let index = super::design::check_design(ctx, design, ids, &matchers, findings)?;
     let Some((records, walked)) = process else {
         return Ok(());

@@ -162,6 +162,36 @@ struct TargetEntityWriter<F> {
     visit: F,
     error: Option<serde_json::Error>,
 }
+
+struct TargetEntityReader<F> {
+    visit: F,
+    error: Option<serde_json::Error>,
+}
+impl<F: FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &Option<StateRef>)>
+    TargetEntityReader<F>
+{
+    fn visit<E: serde::Serialize>(&mut self, owner: &str, target: &InstanceTarget<E>) {
+        if self.error.is_some() || target.state.is_none() {
+            return;
+        }
+        match crate::hash::finite_json::to_json_value(&target.entity) {
+            Ok(entity) => (self.visit)(owner, &entity, target.path.as_ref(), &target.state),
+            Err(error) => self.error = Some(error),
+        }
+    }
+}
+
+pub(crate) fn each_target_entity(
+    model: &Model,
+    visit: impl FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &Option<StateRef>),
+) -> Result<(), serde_json::Error> {
+    let mut visit = TargetEntityReader { visit, error: None };
+    instance_targets!(model, visit, definition_targets);
+    match visit.error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
 impl<F: FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &mut Option<StateRef>)>
     TargetEntityWriter<F>
 {
