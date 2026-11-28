@@ -61,6 +61,10 @@ fn a_dimension_only_a_pmi_record_states_is_a_parameter_of_its_feature() {
         Some("D1")
     );
     assert_eq!(parameter.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(
+        parameter.tolerance,
+        Some(cadmpeg_ir::design::parameter::Tolerance::Basic)
+    );
     let Some(ParameterValue::Number(value)) = &parameter.value else {
         panic!("a length value: {parameter:#?}");
     };
@@ -87,6 +91,155 @@ fn a_dimension_only_a_pmi_record_states_is_a_parameter_of_its_feature() {
             .find(|written| written.id == legacy.id),
         Some(parameter)
     );
+}
+
+#[test]
+fn semantic_dimension_without_basic_flag_states_no_tolerance() {
+    let mut payload = pmi_semantic_payload();
+    let flag = payload
+        .windows(b"isBasic".len())
+        .position(|part| part == b"isBasic")
+        .unwrap()
+        + b"isBasic".len();
+    assert_eq!(payload[flag], 0xc3);
+    payload[flag] = 0xc2;
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(
+        0x42,
+        "Contents/Keywords",
+        br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
+    ));
+    source.extend(make_block(0x49, "Contents/PMISemanticDataDB", &payload));
+    let ir = SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap()
+        .ir()
+        .clone();
+    assert_eq!(parameter_named(&ir, "D1").tolerance, None);
+}
+
+#[test]
+fn archive_tolerance_agrees_with_or_conflicts_with_semantic_basic() {
+    use crate::carchive::reader::{ParameterRecord, ParameterTolerance, V};
+    use crate::records::{FeatureInputLane, FeatureInputScalar, FeatureInputScalarRole};
+    use crate::resolved_features::parameter_classes::ConfigurationMap;
+    use cadmpeg_ir::design::parameter::Tolerance;
+    use std::collections::{BTreeMap, HashMap};
+
+    let ir = sketch_with_pmi_dimension();
+    let mut model = ir.model.parameters.clone();
+    let source = model.iter_mut().find(|p| p.name == "D1").unwrap();
+    source.native_ref = Some("scalar".into());
+    let id = source.id.clone();
+    let lane = FeatureInputLane {
+        id: "lane".into(),
+        configuration: None,
+        native_payload: Vec::new().into(),
+        classes: vec![],
+        names: vec![],
+        scalars: vec![FeatureInputScalar {
+            id: "scalar".into(),
+            parent: "lane".into(),
+            feature_ref: None,
+            ordinal: 0,
+            offset: 100,
+            object_id: 1,
+            name: "name".into(),
+            value: 0.025.try_into().unwrap(),
+            role: FeatureInputScalarRole::Driving,
+            operands: vec![],
+            archive_class: None,
+            archive_object_id: None,
+        }],
+        relation_bindings: vec![],
+        relation_instances: vec![],
+        body_selections: vec![],
+        edge_selections: vec![],
+        surface_selections: vec![],
+        generated_surface_identities: vec![],
+        references: vec![],
+        sketch_entities: vec![],
+    };
+    for (kind, expected, loss) in [
+        (0, Some(Tolerance::Basic), false),
+        (1, Some(Tolerance::Basic), false),
+        (4, None, true),
+    ] {
+        let mut map = ConfigurationMap::reconciled(0, &BTreeMap::new());
+        map.parameters.push(ParameterRecord {
+            class: "moLengthParameter_c".into(),
+            name: V::Str("D1".into()),
+            value: 0.025,
+            at: 90,
+            value_at: 100,
+            object_id: Some(1),
+            tolerance: Some(ParameterTolerance::Values {
+                kind,
+                limits: [0.001, -0.001],
+            }),
+        });
+        let maps = HashMap::from([("lane".into(), map)]);
+        let mut parameters = ir.design.parameters.clone();
+        parameters
+            .iter_mut()
+            .find(|p| p.id == id)
+            .unwrap()
+            .tolerance = None;
+        let note = super::super::super::tolerances::project(
+            &model,
+            std::slice::from_ref(&lane),
+            &maps,
+            &mut parameters,
+        );
+        let projected = parameters.iter().find(|p| p.id == id).unwrap();
+        assert_eq!(projected.tolerance, expected);
+        assert_eq!(!note.is_empty(), loss);
+        assert_eq!(
+            projected
+                .native_options
+                .contains_key(&cadmpeg_ir::codec_name!("sldprt:tolerance")),
+            loss
+        );
+    }
+    let mut parameters = ir.design.parameters.clone();
+    let parameter = parameters.iter_mut().find(|p| p.id == id).unwrap();
+    parameter.kind = ValueKind::Integer;
+    parameter.tolerance = None;
+    let note =
+        super::super::super::tolerances::project(&model, &[], &HashMap::new(), &mut parameters);
+    assert!(!note.is_empty());
+    assert_eq!(
+        parameters.iter().find(|p| p.id == id).unwrap().tolerance,
+        None
+    );
+}
+
+#[test]
+fn an_unbound_archive_tolerance_is_reported() {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(
+        0x42,
+        "Contents/Keywords",
+        br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
+    ));
+    source.extend(make_block(
+        0x45,
+        "Contents/Config-0",
+        &crate::test_support::carchive::config_object_stream(),
+    ));
+    source.extend(make_block(
+        0x45,
+        "Contents/Config-0-ResolvedFeatures",
+        &crate::test_support::carchive::toleranced_and_integer_parameters_stream(41, 42),
+    ));
+    let result = SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == SldprtLossCode::DesignParameterToleranceUnread.kind()));
 }
 
 /// A dimension that only a `ResolvedFeatures` scalar states keeps the

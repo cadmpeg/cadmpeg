@@ -282,6 +282,36 @@ pub(crate) struct ParameterRecord {
     /// The object identifier after the trailer's zero byte and tolerance
     /// pointer (§2.3); `None` where the rule reads no identifier.
     pub(crate) object_id: Option<u32>,
+    /// The tolerance pointer following the value, if non-null.
+    pub(crate) tolerance: Option<ParameterTolerance>,
+}
+
+/// A parameter's tolerance object, or an unresolved object reference.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ParameterTolerance {
+    Values { kind: u32, limits: [f64; 2] },
+    Reference,
+}
+
+impl ParameterTolerance {
+    pub(crate) fn from_pointer(pointer: &Ptr) -> Option<Self> {
+        match pointer {
+            Ptr::Null => None,
+            Ptr::Ref { .. } => Some(Self::Reference),
+            Ptr::Obj { value, .. } => {
+                let read = || {
+                    let [lower, upper] = value.get("limits").as_list()? else {
+                        return None;
+                    };
+                    Some(Self::Values {
+                        kind: u32::try_from(value.get("kind").as_int()?).ok()?,
+                        limits: [lower.as_f64()?, upper.as_f64()?],
+                    })
+                };
+                Some(read().unwrap_or(Self::Reference))
+            }
+        }
+    }
 }
 
 /// The classes whose object writes a sketch feature's `sgSketch`.
@@ -315,6 +345,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) counter: u32,
     /// Map index to the class of the object read there (`r.objs`).
     pub(crate) objs: HashMap<u32, Arc<str>>,
+    tolerance_objects: HashMap<u32, ParameterTolerance>,
     /// Every object opened, in order (`r.trace`).
     pub(crate) trace: Vec<Trace>,
     /// The file's `swVersion`.
@@ -376,6 +407,7 @@ pub(crate) struct Snapshot {
     p: usize,
     counter: u32,
     objs: HashMap<u32, Arc<str>>,
+    tolerance_objects: HashMap<u32, ParameterTolerance>,
     known: HashMap<u32, Arc<str>>,
     trace: Vec<Trace>,
     parameters: Vec<ParameterRecord>,
@@ -409,6 +441,7 @@ impl<'b> Reader<'b> {
             known,
             counter,
             objs: HashMap::new(),
+            tolerance_objects: HashMap::new(),
             trace: Vec::new(),
             ver,
             st: super::rules::State::default(),
@@ -431,6 +464,7 @@ impl<'b> Reader<'b> {
             p: self.p,
             counter: self.counter,
             objs: self.objs.clone(),
+            tolerance_objects: self.tolerance_objects.clone(),
             known: self.known.clone(),
             trace: self.trace.clone(),
             parameters: self.parameters.clone(),
@@ -452,6 +486,7 @@ impl<'b> Reader<'b> {
         self.p = snapshot.p;
         self.counter = snapshot.counter;
         self.objs = snapshot.objs;
+        self.tolerance_objects = snapshot.tolerance_objects;
         self.known = snapshot.known;
         self.trace = snapshot.trace;
         self.parameters = snapshot.parameters;
@@ -738,6 +773,7 @@ impl<'b> Reader<'b> {
                 "retain SLDPRT archive class name",
             )
             .map_err(stopped)?;
+        let object_index = self.counter;
         self.objs.insert(self.counter, class.clone());
         self.positions.insert(self.counter, at);
         self.bump_counter()?;
@@ -771,6 +807,14 @@ impl<'b> Reader<'b> {
         drop(guard);
         self.depth -= 1;
         let value = value?;
+        if &*class == "moDimTolerance_c" {
+            if let Some(tolerance) = ParameterTolerance::from_pointer(&Ptr::Obj {
+                class: class.clone(),
+                value: value.clone(),
+            }) {
+                self.tolerance_objects.insert(object_index, tolerance);
+            }
+        }
         if PROFILE_FAMILY.contains(&&*class) {
             self.ends.insert(at, self.p);
         }
@@ -779,6 +823,18 @@ impl<'b> Reader<'b> {
             .retain_bytes(retained, "retain SLDPRT CArchive object value")
             .map_err(stopped)?;
         Ok(Ptr::Obj { class, value })
+    }
+
+    pub(crate) fn parameter_tolerance(&self, pointer: &Ptr) -> Option<ParameterTolerance> {
+        match pointer {
+            Ptr::Ref { index, .. } => Some(
+                self.tolerance_objects
+                    .get(index)
+                    .copied()
+                    .unwrap_or(ParameterTolerance::Reference),
+            ),
+            _ => ParameterTolerance::from_pointer(pointer),
+        }
     }
 
     /// A pointer that must be an object read here.

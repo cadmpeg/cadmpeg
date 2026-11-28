@@ -90,15 +90,18 @@ impl Statement {
 /// `Config-N` holds at that index. The map holds the class at each index
 /// below the count at which the walk places one: its parameter class, or
 /// `None` for a class that is no parameter class.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ConfigurationMap(BTreeMap<u16, Option<ArchiveParameterClass>>);
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ConfigurationMap {
+    classes: BTreeMap<u16, Option<ArchiveParameterClass>>,
+    pub(crate) parameters: Vec<crate::carchive::reader::ParameterRecord>,
+}
 
 impl ConfigurationMap {
     /// The classes below the count `end` of `classes`, the map of a walk of
     /// `Config-N` that reconciles with `end`.
     pub(crate) fn reconciled(end: u32, classes: &BTreeMap<u32, String>) -> Self {
-        Self(
-            classes
+        Self {
+            classes: classes
                 .range(..end)
                 .filter_map(|(&index, name)| {
                     Some((
@@ -107,7 +110,8 @@ impl ConfigurationMap {
                     ))
                 })
                 .collect(),
-        )
+            parameters: Vec::new(),
+        }
     }
 }
 
@@ -621,7 +625,7 @@ fn token_classes(
         .collect::<BTreeSet<_>>();
     let walked = configuration
         .into_iter()
-        .flat_map(|configuration| &configuration.0)
+        .flat_map(|configuration| &configuration.classes)
         .filter(|&(&index, _)| used.contains(&index))
         .map(|(&index, &class)| (index, class, false));
     let ordered = declared_token_classes(classes, &own)

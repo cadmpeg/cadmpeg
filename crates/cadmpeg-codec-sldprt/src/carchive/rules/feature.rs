@@ -1338,17 +1338,17 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
     let name = n.get("name").clone();
     let featdim = r.st.core.featdim.last().copied().unwrap_or(false);
     if featdim {
-        let oid = if r.byte(r.p)? == 0 && isclass(r, r.p + 1, &["moDimTolerance_c"])? {
+        let (oid, tolerance) = if r.byte(r.p)? == 0 && isclass(r, r.p + 1, &["moDimTolerance_c"])? {
             r.skip(1);
-            r.ptr(None)?;
-            None
+            let pointer = r.ptr(None)?;
+            (None, r.parameter_tolerance(&pointer))
         } else {
             let q = r.p;
             r.skip(23);
             if r.slice(q, 23).len() < 7 {
                 return Err(Stop::End(r.p));
             }
-            Some(r.pu32(q + 3)?)
+            (Some(r.pu32(q + 3)?), None)
         };
         let Some(j) = r.find(&FFFEFF, r.p, r.p + 2000) else {
             return Err(bad("feature dim placement: no string"));
@@ -1369,7 +1369,7 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
         r.cstring()?;
         r.skip(40);
         r.cstring()?;
-        record(r, entry.as_ref(), &name, &val, value_at, oid);
+        record(r, entry.as_ref(), &name, &val, value_at, oid, tolerance);
         return Ok(V::map([
             ("name", name),
             ("value", val),
@@ -1378,7 +1378,8 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
     }
     let x = usize::from(ver_or(r, 0) >= 18000);
     r.expect_bytes(&[0], "parameter u8 0")?;
-    r.ptr(Some(&["moDimTolerance_c"]))?;
+    let pointer = r.ptr(Some(&["moDimTolerance_c"]))?;
+    let tolerance = r.parameter_tolerance(&pointer);
     let q = r.p;
     r.skip(32 + x);
     let tlen = r.slice(q, 32 + x).len();
@@ -1425,7 +1426,15 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
         }
         ops = ptrs.into_iter().map(V::from).collect();
     }
-    record(r, entry.as_ref(), &name, &val, value_at, Some(oid));
+    record(
+        r,
+        entry.as_ref(),
+        &name,
+        &val,
+        value_at,
+        Some(oid),
+        tolerance,
+    );
     Ok(V::map([
         ("name", name),
         ("value", val),
@@ -1443,6 +1452,7 @@ fn record(
     val: &V,
     value_at: usize,
     object_id: Option<u32>,
+    tolerance: Option<super::super::reader::ParameterTolerance>,
 ) {
     if let Some(t) = entry {
         r.parameters.push(ParameterRecord {
@@ -1452,6 +1462,7 @@ fn record(
             at: t.at,
             value_at,
             object_id,
+            tolerance,
         });
     }
 }

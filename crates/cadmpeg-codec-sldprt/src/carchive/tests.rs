@@ -243,6 +243,14 @@ fn a_parameter_holds_its_identifier_after_its_tolerance() {
         .expect("the walk succeeds")
         .expect("the stream opens with its count");
     assert_eq!(walk.status, Status::End);
+    assert_eq!(walk.parameters[0].tolerance, None);
+    assert_eq!(
+        walk.parameters[1].tolerance,
+        Some(super::reader::ParameterTolerance::Values {
+            kind: 1,
+            limits: [-0.000_1, 0.000_1],
+        })
+    );
     let read = walk
         .parameters
         .iter()
@@ -255,6 +263,32 @@ fn a_parameter_holds_its_identifier_after_its_tolerance() {
             ("moLengthParameter_c", Some(42))
         ]
     );
+}
+
+#[test]
+fn a_parameter_can_reference_a_tolerance_read_before_it() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).unwrap();
+    let mut resolved = toleranced_and_integer_parameters_stream(41, 42);
+    let count = crate::archive::resolved_count(&resolved).unwrap();
+    let tolerance_index = u16::try_from(count + 6).unwrap();
+    resolved.extend_from_slice(&0x8007_u16.to_le_bytes());
+    resolved.extend(crate::test_support::carchive::parameter_prefix());
+    resolved.extend_from_slice(&0.05_f64.to_le_bytes());
+    resolved.push(0);
+    resolved.extend_from_slice(&tolerance_index.to_le_bytes());
+    resolved.extend_from_slice(&43_u32.to_le_bytes());
+    resolved.extend_from_slice(&[0; 28]);
+    let map = crate::archive::class_index_map(&config_object_stream(), count, &ctx)
+        .unwrap()
+        .unwrap();
+    let walk = super::walk_configuration(&ctx, &map, &resolved, Some(17_000))
+        .unwrap()
+        .unwrap();
+    assert_eq!(walk.status, Status::End);
+    assert_eq!(walk.parameters[2].object_id, Some(43));
+    assert_eq!(walk.parameters[2].tolerance, walk.parameters[1].tolerance);
 }
 
 /// A counted string that declares more UTF-16 units than the stream carries

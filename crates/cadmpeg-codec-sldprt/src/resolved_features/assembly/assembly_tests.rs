@@ -49,6 +49,7 @@ fn parameter(class: &str, value_at: usize) -> ParameterRecord {
         at: 0,
         value_at,
         object_id: None,
+        tolerance: None,
     }
 }
 

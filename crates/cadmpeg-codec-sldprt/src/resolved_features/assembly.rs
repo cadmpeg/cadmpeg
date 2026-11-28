@@ -171,7 +171,7 @@ fn type_scalars_from_archive(
     let Some(map) = crate::archive::class_index_map(config, count, ctx)? else {
         return Ok((Vec::new(), None, Vec::new()));
     };
-    let configuration = Some(ConfigurationMap::reconciled(count, &map));
+    let mut configuration = Some(ConfigurationMap::reconciled(count, &map));
     let Some(version) =
         crate::carchive::walk_version(crate::container::declared_sw_version(scan), config)
     else {
@@ -187,6 +187,14 @@ fn type_scalars_from_archive(
         exact.insert(&lane.id, std::mem::take(&mut walk.sketch_profiles));
     }
     let object_ids = scalar_archive_object_ids(&walk);
+    if let Some(configuration) = &mut configuration {
+        configuration.parameters = walk
+            .parameters
+            .iter()
+            .filter(|p| p.tolerance.is_some())
+            .cloned()
+            .collect();
+    }
     for scalar in &mut lane.scalars {
         scalar.archive_object_id = object_ids.get(&scalar.offset).copied();
     }

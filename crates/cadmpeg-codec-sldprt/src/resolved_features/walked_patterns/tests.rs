@@ -22,6 +22,7 @@ fn parameter(class: &str, name: &str, value: f64) -> ParameterRecord {
         at: 0,
         value_at: 0,
         object_id: None,
+        tolerance: None,
     }
 }
 

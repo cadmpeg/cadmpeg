@@ -572,6 +572,8 @@ pub(crate) enum SldprtLossCode {
     /// value: no record types the dimension or binds it to a stored value,
     /// or the part's length unit is not read.
     DesignParameterValueUnread,
+    /// A stored dimension tolerance is not stated on a design parameter.
+    DesignParameterToleranceUnread,
     /// Model parameters whose owner is a feature-tree node outside the
     /// timeline (the annotations node, a detail folder), which no design
     /// feature restates, state no design parameter.
@@ -945,6 +947,7 @@ impl SldprtLossCode {
             Self::DesignStateNameNative => "design.state-name-native",
             Self::DesignParameterDisplayRounded => "design.parameter-display-rounded",
             Self::DesignParameterValueUnread => "design.parameter-value-unread",
+            Self::DesignParameterToleranceUnread => "design.parameter-tolerance-unread",
             Self::DesignParameterOwnerOutsideTimeline => "design.parameter-owner-outside-timeline",
             Self::DesignConfigurationActiveUnread => "design.configuration-active-unread",
             Self::DesignConfigurationStateUnplaced => "design.configuration-state-unplaced",
@@ -1186,6 +1189,7 @@ impl SldprtLossCode {
             | Self::DesignStateNameNative
             | Self::DesignParameterDisplayRounded
             | Self::DesignParameterValueUnread
+            | Self::DesignParameterToleranceUnread
             | Self::DesignParameterOwnerOutsideTimeline
             | Self::DesignConfigurationActiveUnread
             | Self::DesignConfigurationStateUnplaced
@@ -1335,6 +1339,7 @@ impl SldprtLossCode {
             | Self::DesignConfigurationParameterUnread
             | Self::DesignFeatureOutsideTimeline
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
+            Self::DesignParameterToleranceUnread => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignParameterDisplayRounded
             | Self::DesignParameterValueUnread
             | Self::DesignExtrudeDepthAssumed
@@ -1878,6 +1883,7 @@ mod tests {
                 "design.state-name-native",
                 "design.parameter-display-rounded",
                 "design.parameter-value-unread",
+                "design.parameter-tolerance-unread",
                 "design.parameter-owner-outside-timeline",
                 "design.configuration-active-unread",
                 "design.configuration-state-unplaced",

@@ -71,6 +71,9 @@
           },
           "scope": "sldprt:model:product-definition#root",
           "source_settings": {},
+          "tolerance": {
+            "kind": "basic"
+          },
           "value": {
             "kind": "number",
             "value": 25.0

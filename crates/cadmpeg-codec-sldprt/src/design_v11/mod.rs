@@ -32,6 +32,7 @@ pub(crate) mod states;
 mod swept;
 #[cfg(test)]
 pub(crate) mod tests;
+mod tolerances;
 mod tree;
 mod typed;
 mod units;
@@ -202,6 +203,12 @@ pub(crate) fn project(
         && ir.model.spatial_sketches.is_empty()
         && configurations.records.is_empty()
     {
+        losses.extend(tolerances::project(
+            &ir.model.parameters,
+            lanes,
+            configuration_maps,
+            &mut [],
+        ));
         losses.extend(equations::without_design(&managers, active));
         return Ok(Projection::default());
     }
@@ -240,6 +247,12 @@ pub(crate) fn project(
     let mut sketches = typed.sketches;
     let group = group(std::mem::take(&mut sketches.outside));
     if !listed && group.is_none() && configurations.records.is_empty() {
+        losses.extend(tolerances::project(
+            &ir.model.parameters,
+            lanes,
+            configuration_maps,
+            &mut [],
+        ));
         losses.extend(equations::without_design(&managers, active));
         return Ok(Projection::default());
     }
@@ -295,6 +308,12 @@ pub(crate) fn project(
         &mut parameters,
         &design_features,
         &definition,
+    ));
+    losses.extend(tolerances::project(
+        &ir.model.parameters,
+        lanes,
+        configuration_maps,
+        &mut parameters,
     ));
     let (parameter_cuts, parameter_losses) = configurations::values::project(
         &mut configurations,
