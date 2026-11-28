@@ -1840,9 +1840,10 @@ fn unparsed_rigid_group_frame(
     let paired =
         records.first_at_or_after(start.checked_add(ordinary::ZERO_RUN_8)?, record_index)?;
     let stride = ordinary::SECOND_LOCATOR_REFERENCE - ordinary::FIRST_LOCATOR_REFERENCE;
+    let typed_tail = crate::layout::assembly_typed_rigid_group_scope::LEN
+        - crate::layout::assembly_typed_rigid_group_scope::SCOPE_TAIL;
     let known_tail = crate::design::assembly::OrdinaryRigidGroupTail::lengths()
-        .chain([crate::layout::assembly_typed_rigid_group_scope::LEN
-            - crate::layout::assembly_typed_rigid_group_scope::SCOPE_TAIL])
+        .chain([typed_tail])
         .find_map(|tail_length| {
             let kind_end = paired.checked_sub(tail_length)?;
             let kind_at = kind_end.checked_sub(ordinary::SCOPE_TAIL - ordinary::KIND)?;
