@@ -246,7 +246,22 @@ fn definition(
                     _ => (super::operation(operation)?, Some(reason)),
                 }
             } else {
-                (super::operation(operation)?, Some(reason))
+                let removed = match &mut partial {
+                    LegacyOperation::SheetMetalUnfold { construction } => {
+                        construction.neutral_factor.take().is_some()
+                    }
+                    LegacyOperation::SheetMetalRefold { construction } => {
+                        construction.unfold.take().is_some()
+                    }
+                    LegacyOperation::SheetMetalContourFlange { construction } => {
+                        construction.neutral_factor.take().is_some()
+                    }
+                    _ => false,
+                };
+                match (removed, typed(&partial, sketches, inputs)) {
+                    (true, Ok(value)) => (value, Some(reason)),
+                    _ => (super::operation(operation)?, Some(reason)),
+                }
             }
         }
     };

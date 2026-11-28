@@ -634,14 +634,6 @@ fn unsupported_operands_keep_the_family_and_pin_loss() {
             json!({"construction":{"profile":profile(),"direction":[0.0,0.0,1.0],"thickness":2.0,"neutral_factor":0.4}}),
         ),
         legacy(
-            "sheet_metal_unfold",
-            json!({"construction":{"stationary":native_selection(),"all_bends":true,"neutral_factor":0.4}}),
-        ),
-        legacy(
-            "sheet_metal_refold",
-            json!({"construction":{"unfold":"inventor:design:feature#unfold"}}),
-        ),
-        legacy(
             "sheet_metal_corner",
             json!({"bend":"inventor:design:feature#bend","effect":"unchanged"}),
         ),
@@ -662,6 +654,47 @@ fn unsupported_operands_keep_the_family_and_pin_loss() {
             ir.design.features[0].definition.operation,
             super::super::operation(&operation).expect("family")
         );
+    }
+}
+
+#[test]
+fn unfold_and_refold_keep_typed_operands_when_one_field_has_no_home() {
+    for (operation, is_unfold) in [
+        (
+            legacy(
+                "sheet_metal_unfold",
+                json!({"construction":{"stationary":native_selection(),"all_bends":true,"neutral_factor":0.4}}),
+            ),
+            true,
+        ),
+        (
+            legacy(
+                "sheet_metal_refold",
+                json!({"construction":{"unfold":"inventor:design:feature#unfold"}}),
+            ),
+            false,
+        ),
+    ] {
+        let mut ir = part(operation);
+        let losses = project_part(&mut ir);
+        assert_eq!(losses.len(), 1);
+        let FeatureOperation::SheetMetal(sheet) = &ir.design.features[0].definition.operation
+        else {
+            panic!("sheet metal")
+        };
+        if is_unfold {
+            assert!(matches!(
+                sheet.kind,
+                SheetMetalKind::Unfold {
+                    fixed: Some(_),
+                    bends: Some(cadmpeg_ir::design::ops::sheet_metal::BendSet::All)
+                }
+            ));
+            assert!(losses[0].message.contains("neutral factor"));
+        } else {
+            assert!(matches!(sheet.kind, SheetMetalKind::Refold { bends: None }));
+            assert!(losses[0].message.contains("unfold feature"));
+        }
     }
 }
 
@@ -1276,6 +1309,26 @@ fn contour_flange_direction_gates_signed_span_and_keeps_bend_operands() {
             Some(cadmpeg_ir::design::ops::sheet_metal::RadiusSide::Inside)
         );
     }
+}
+
+#[test]
+fn contour_flange_keeps_its_shape_when_neutral_factor_has_no_field() {
+    let (mut operation, sketch) = contour_fixture(true);
+    let LegacyOperation::SheetMetalContourFlange { construction } = &mut operation else {
+        panic!("contour")
+    };
+    construction.neutral_factor = Some(cadmpeg_ir::scalar::FiniteReal::new(0.4).expect("factor"));
+    let mut ir = part(operation);
+    ir.model.sketches.push(sketch);
+    let losses = project_part(&mut ir);
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].message.contains("neutral factor"));
+    let FeatureOperation::SheetMetal(sheet) = &ir.design.features[0].definition.operation else {
+        panic!("sheet metal")
+    };
+    assert!(
+        matches!(&sheet.kind, SheetMetalKind::ContourFlange { extent: Some(Span::Between { start, .. }), .. } if **start == Limit::Amount(Dimension::Literal(length(6.0))))
+    );
 }
 
 #[test]
