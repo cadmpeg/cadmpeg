@@ -794,7 +794,11 @@ impl RevolvedSphere {
         let ref_perp = pdy_vec - axis_vec.scale(dot_y);
         let ref_dir = UnitVector3::normalized_by_largest_component(ref_perp)?;
         let frame = OrthonormalFrame3::from_units(chart.axis, ref_dir)?;
-        let surface = SphereSurface::new(FinitePoint3::new(center)?, frame, NonZeroLength::from(radius));
+        let surface = SphereSurface::new(
+            FinitePoint3::new(center)?,
+            frame,
+            NonZeroLength::from(radius),
+        );
         Some(Self {
             surface,
             bounds: [chart.prof_bounds, chart.ang_bounds],

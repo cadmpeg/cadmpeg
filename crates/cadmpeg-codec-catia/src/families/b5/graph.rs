@@ -5955,7 +5955,11 @@ fn is_topology_root_frame(frame: ObjectFrame) -> bool {
 
 fn is_valid_topology_root_frame(stream: &[u8], frame: ObjectFrame) -> bool {
     if frame.family == 0xb5 && frame.class == 0x5f {
-        let Some(payload) = stream.get(frame.start.saturating_add(8)..frame.end) else {
+        let Some(payload) = frame
+            .start
+            .checked_add(8)
+            .and_then(|start| stream.get(start..frame.end))
+        else {
             return false;
         };
         return parse_face_payload(frame.object_id, payload).is_some();

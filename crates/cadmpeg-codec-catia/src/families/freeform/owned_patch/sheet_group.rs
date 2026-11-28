@@ -982,31 +982,29 @@ pub(super) fn patches(
             (frame.family() == family && frame.class() == class).then_some(target)
         };
         let physical = |position| file_offset(extents, position);
-        let decode_uncached = |uncached: &[ConsolidatedRecord],
-                               tensor_refusals: &mut BTreeMap<
-            usize,
-            Vec<cadmpeg_ir::report::loss::LossNote>,
-        >|
-         -> Result<BTreeMap<usize, _>, cadmpeg_core::CodecError> {
-            let mut decoded = BTreeMap::new();
-            for frame in uncached {
-                let mut local = crate::nurbs::LaneRefusals::new();
-                for surface in crate::families::a5a8::records::a5_owned_surfaces_from_records(
-                    bytes,
-                    std::slice::from_ref(frame),
-                    &mut local,
-                )? {
-                    decoded.insert(surface.pos, surface.geometry);
-                }
-                let notes = local.take_notes();
-                if !notes.is_empty() {
-                    if let Some(pos) = physical(frame.byte_offset()) {
-                        tensor_refusals.entry(pos).or_default().extend(notes);
+        let decode_uncached =
+            |uncached: &[ConsolidatedRecord],
+             tensor_refusals: &mut BTreeMap<usize, Vec<cadmpeg_ir::report::loss::LossNote>>|
+             -> Result<BTreeMap<usize, _>, cadmpeg_core::CodecError> {
+                let mut decoded = BTreeMap::new();
+                for frame in uncached {
+                    let mut local = crate::nurbs::LaneRefusals::new();
+                    for surface in crate::families::a5a8::records::a5_owned_surfaces_from_records(
+                        bytes,
+                        std::slice::from_ref(frame),
+                        &mut local,
+                    )? {
+                        decoded.insert(surface.pos, surface.geometry);
+                    }
+                    let notes = local.take_notes();
+                    if !notes.is_empty() {
+                        if let Some(pos) = physical(frame.byte_offset()) {
+                            tensor_refusals.entry(pos).or_default().extend(notes);
+                        }
                     }
                 }
-            }
-            Ok(decoded)
-        };
+                Ok(decoded)
+            };
         let tensors = if let Some(key) = run_key {
             match run_tensors.entry(key) {
                 Entry::Occupied(entry) => Rc::clone(entry.get()),

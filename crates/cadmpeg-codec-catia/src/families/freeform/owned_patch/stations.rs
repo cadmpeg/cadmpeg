@@ -612,15 +612,91 @@ fn incidence_parameter(
         }
         return Some((if line { t } else { t.clamp(min, max) }, knots.is_some()));
     }
+    let decode_count3_bitfield = |code: u8, lane: usize, tail: &[u8]| -> Option<f64> {
+        let elided_lane0 = code & 0xc0 == 0x80;
+        if !elided_lane0 && (code & 0xc0 != 0) {
+            return None;
+        }
+        let flags = if elided_lane0 {
+            if lane == 0 {
+                return None;
+            }
+            [3u8, (code >> 2) & 3, code & 3]
+        } else {
+            [(code >> 4) & 3, (code >> 2) & 3, code & 3]
+        };
+        let active_start = usize::from(elided_lane0);
+        if flags[active_start..].contains(&3) {
+            return None;
+        }
+        let explicit_count: usize = flags[active_start..]
+            .iter()
+            .map(|&f| usize::from(f == 0))
+            .sum();
+        let flag = flags[lane];
+        match explicit_count {
+            0 => (tail.len() == 1).then_some(if flag == 1 { hi } else { lo }),
+            1 => {
+                if tail.len() == 11 && tail[9] == 0x04 {
+                    return (flag == 0).then(|| scalar(1, true)).flatten();
+                }
+                let valid_len = tail.len() == 9 || (tail.len() == 10 && tail[9] % 4 == 1);
+                if !valid_len {
+                    return None;
+                }
+                match flag {
+                    1 => Some(hi),
+                    2 => Some(lo),
+                    0 => scalar(1, tail.len() > 9),
+                    _ => None,
+                }
+            }
+            2 => {
+                let slot: usize = flags[active_start..lane]
+                    .iter()
+                    .map(|&f| usize::from(f == 0))
+                    .sum();
+                match tail.len() {
+                    17 => match flag {
+                        1 => Some(hi),
+                        2 => Some(lo),
+                        0 => scalar(1 + 8 * slot, false),
+                        _ => None,
+                    },
+                    18 if tail[9] % 4 == 1 && (elided_lane0 || tail[17] % 4 != 1) => match flag {
+                        1 => Some(hi),
+                        2 => Some(lo),
+                        0 => scalar(if slot == 0 { 1 } else { 10 }, slot == 0),
+                        _ => None,
+                    },
+                    18 if tail[17] % 4 == 1 && !elided_lane0 => match flag {
+                        1 => Some(hi),
+                        2 => Some(lo),
+                        0 => scalar(if slot == 0 { 1 } else { 9 }, slot == 1),
+                        _ => None,
+                    },
+                    19 if tail[9] % 4 == 1 && tail[18] % 4 == 1 => match flag {
+                        1 => Some(hi),
+                        2 => Some(lo),
+                        0 => scalar(1 + 9 * slot, true),
+                        _ => None,
+                    },
+                    19 if tail[9] == 0x04 => match flag {
+                        1 => Some(hi),
+                        2 => Some(lo),
+                        0 => scalar(if slot == 0 { 1 } else { 11 }, slot == 0),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    };
     let mut inferred = None;
     let t = match (count, lane, tail) {
         (2, 1, [0x84]) => hi,
         (2, 1, [0x88]) => lo,
-        (3, 1 | 2, [code @ (0x85 | 0x86 | 0x89 | 0x8a)]) => match (code >> (2 * (lane - 1))) & 3 {
-            1 => hi,
-            2 => lo,
-            _ => return None,
-        },
         (2, 1, [0x80, ..]) if tail.len() == 9 => scalar(1, false)?,
         (2, 1, [0x80, ..]) if tail.len() == 10 && tail[9] % 4 == 1 => scalar(1, true)?,
         (2, 1, [0x80, ..]) if tail.len() == 11 && tail[9] == 0x04 => scalar(1, true)?,
@@ -647,9 +723,6 @@ fn incidence_parameter(
         (3, _, [0, ..]) if tail.len() == 29 && tail[9] == 0x04 && tail[27] == 0x04 => {
             scalar([1, 11, 19][lane], lane != 1)?
         }
-        (3, 1 | 2, [0x10, ..]) if tail.len() == 18 && tail[9] % 4 == 1 => {
-            scalar(if lane == 1 { 1 } else { 10 }, lane == 1)?
-        }
         (3, 1 | 2, [0x80, ..]) if tail.len() == 18 => {
             let first_tag = tail[9] % 4 == 1;
             let final_tag = tail[17] % 4 == 1;
@@ -669,23 +742,7 @@ fn incidence_parameter(
             }
             t
         }
-        (3, 1, [0x11 | 0x22, ..]) | (3, 2, [0x05, ..]) if tail.len() == 10 && tail[9] % 4 == 1 => {
-            scalar(1, true)?
-        }
-        (3, 1 | 2, [0x10 | 0x20 | 0x80, ..]) if tail.len() == 17 => {
-            scalar(1 + 8 * (lane - 1), false)?
-        }
-        (3, 1 | 2, [0x80, ..]) if tail.len() == 19 && tail[9] % 4 == 1 && tail[18] % 4 == 1 => {
-            scalar(1 + 9 * (lane - 1), true)?
-        }
-        (3, 1, [0x80, ..]) if tail.len() == 19 && tail[9] == 0x04 => scalar(1, true)?,
-        (3, 2, [0x80, ..]) if tail.len() == 19 && tail[9] == 0x04 => scalar(11, false)?,
-        (3, 2, [0x88, ..]) if line && tail.len() == 9 => scalar(1, false)?,
-        (3, 1, [0x81, ..]) | (3, 2, [0x82, ..]) if tail.len() == 9 => scalar(1, false)?,
-        (3, 1, [0x81, ..]) | (3, 2, [0x82, ..]) if tail.len() == 10 && tail[9] % 4 == 1 => {
-            scalar(1, true)?
-        }
-        (3, 1, [0x81, ..]) if tail.len() == 11 && tail[9] == 0x04 => scalar(1, true)?,
+        (3, _, [code, ..]) if *code != 0 => decode_count3_bitfield(*code, lane, tail)?,
         _ => return None,
     };
     if !valid(t) {
@@ -1037,6 +1094,69 @@ mod tests {
                 &mut LaneRefusals::new(),
             ),
             Some((2.5, true))
+        );
+    }
+
+    #[test]
+    fn three_lane_incidence_bitfield_maps_lanes_msb_to_lsb() {
+        let resolve =
+            |_: usize, reference: AllocationReference| usize::try_from(reference.value).ok();
+        let line_domain = Domain {
+            range: [1.0, 5.0],
+            knots: None,
+            line: true,
+        };
+        // 0x86 (lane 0 elided, lane 1 = hi, lane 2 = lo) and 0x89 (lane 1 = lo, lane 2 = hi).
+        assert_eq!(
+            station_value(&[0x83, 3, 7, 11, 0x86], 0, 1, line_domain, &resolve),
+            Some(5.0)
+        );
+        assert_eq!(
+            station_value(&[0x83, 3, 7, 11, 0x86], 0, 2, line_domain, &resolve),
+            Some(1.0)
+        );
+        assert_eq!(
+            station_value(&[0x83, 3, 7, 11, 0x89], 0, 1, line_domain, &resolve),
+            Some(1.0)
+        );
+        assert_eq!(
+            station_value(&[0x83, 3, 7, 11, 0x89], 0, 2, line_domain, &resolve),
+            Some(5.0)
+        );
+        // 0x82: lane 1 explicit (2.25), lane 2 = lo (1.0).
+        let mut mixed = vec![0x83, 3, 7, 11, 0x82];
+        mixed.extend(2.25_f64.to_le_bytes());
+        mixed.push(0x05);
+        assert_eq!(
+            station_value(&mixed, 0, 1, line_domain, &resolve),
+            Some(2.25)
+        );
+        assert_eq!(
+            station_value(&mixed, 0, 2, line_domain, &resolve),
+            Some(1.0)
+        );
+        // 0x26: all three lanes encoded as endpoints (lane 0 = lo, lane 1 = hi, lane 2 = lo).
+        assert_eq!(
+            station_value(&[0x83, 3, 7, 11, 0x26], 0, 1, line_domain, &resolve),
+            Some(5.0)
+        );
+        assert_eq!(
+            station_value(&[0x83, 3, 7, 11, 0x26], 0, 2, line_domain, &resolve),
+            Some(1.0)
+        );
+        // 0x01: lanes 0 and 1 explicit (3.0, 4.25), lane 2 = hi (5.0).
+        let mut two_explicit = vec![0x83, 3, 7, 11, 0x01];
+        two_explicit.extend(3.0_f64.to_le_bytes());
+        two_explicit.push(0x05);
+        two_explicit.extend(4.25_f64.to_le_bytes());
+        two_explicit.push(0x05);
+        assert_eq!(
+            station_value(&two_explicit, 0, 1, line_domain, &resolve),
+            Some(4.25)
+        );
+        assert_eq!(
+            station_value(&two_explicit, 0, 2, line_domain, &resolve),
+            Some(5.0)
         );
     }
 }
