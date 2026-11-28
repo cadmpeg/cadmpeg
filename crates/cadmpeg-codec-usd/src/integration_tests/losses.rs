@@ -100,7 +100,7 @@ fn mesh_losses_are_emitted() {
         UsdLossCode::MeshSubsetNotTransferred,
     );
     assert_decode_emits(
-        &mesh(&format!("{TRIANGLE}\ncolor3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0), (0, 0, 1)] (\n    interpolation = \"vertex\"\n)")),
+        &mesh(&format!("{TRIANGLE}\ncolor3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)] (\n    interpolation = \"vertex\"\n)")),
         UsdLossCode::DisplayColorNotTransferred,
     );
     assert_decode_emits(

@@ -21,6 +21,30 @@ fn faces_fan_from_their_first_vertex() {
 }
 
 #[test]
+fn mixed_vertex_color_and_uniform_opacity_expand_to_corners() {
+    let body = "int[] faceVertexCounts = [4]\nint[] faceVertexIndices = [0, 1, 2, 3]\ncolor3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 1), (0, 0, 0)] (\n interpolation = \"vertex\"\n)\nfloat[] primvars:displayOpacity = [0.5] (\n interpolation = \"uniform\"\n)";
+    with_layer(&mesh_layer(body), |stage, issues| {
+        let mesh = read(stage, &stage.prims[0], issues).unwrap();
+        let (addressing, colors) = mesh.colors.unwrap();
+        assert_eq!(
+            addressing,
+            cadmpeg_ir::tessellation::ColorAddressing::Corner
+        );
+        assert_eq!(
+            colors,
+            [
+                [1.0, 0.0, 0.0, 0.5],
+                [0.0, 1.0, 0.0, 0.5],
+                [0.0, 0.0, 1.0, 0.5],
+                [1.0, 0.0, 0.0, 0.5],
+                [0.0, 0.0, 1.0, 0.5],
+                [1.0, 1.0, 1.0, 0.5]
+            ]
+        );
+    });
+}
+
+#[test]
 fn a_left_handed_mesh_reverses_each_triangle() {
     with_layer(
         &mesh_layer("int[] faceVertexCounts = [4]\nint[] faceVertexIndices = [0, 1, 2, 3]\nuniform token orientation = \"leftHanded\""),

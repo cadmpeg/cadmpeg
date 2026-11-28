@@ -7,6 +7,15 @@ use cadmpeg_ir::up_axis::UpAxis;
 
 use crate::test_support::{decode, encode, encode_with};
 
+#[test]
+fn mesh_vertex_colors_round_trip() {
+    let source = decode("#usda 1.0\ndef Mesh \"M\" {\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n uniform token subdivisionScheme = \"none\"\n color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0), (0, 0, 1)] (\n interpolation = \"vertex\"\n )\n}\n");
+    let expected = source.ir().model.tessellations[0].colors().unwrap().clone();
+    let (text, _) = encode(source.ir());
+    let result = decode(&text);
+    assert_eq!(result.ir().model.tessellations[0].colors(), Some(&expected));
+}
+
 fn fixture(name: &str) -> String {
     std::fs::read_to_string(format!(
         "{}/tests/golden/fixtures/{name}",

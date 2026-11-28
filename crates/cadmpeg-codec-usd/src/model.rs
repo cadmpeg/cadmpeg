@@ -936,7 +936,11 @@ impl Builder<'_, '_, '_, '_> {
                 return Ok(None);
             }
         };
-        let color = self.display_color(prim);
+        let color = if mesh.colors.is_some() {
+            None
+        } else {
+            self.display_color(prim)
+        };
         self.ir
             .model
             .tessellations
@@ -1088,9 +1092,29 @@ impl Builder<'_, '_, '_, '_> {
                 })
             })
             .collect::<Result<Vec<_>, &str>>()?;
+        let colors = mesh
+            .colors
+            .as_ref()
+            .map(|(addressing, values)| {
+                let channel =
+                    |value: f64| f64::from(crate::text::value::round_f32(value.clamp(0.0, 1.0)));
+                let values = values
+                    .iter()
+                    .map(|[r, g, b, a]| {
+                        Color::new(channel(*r), channel(*g), channel(*b), channel(*a))
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or("a mesh color is not finite")?;
+                Ok::<_, &str>(cadmpeg_ir::tessellation::MeshColors {
+                    addressing: *addressing,
+                    values,
+                })
+            })
+            .transpose()?;
         Tessellation::from_parts(crate::ids::tessellation(key), lanes, Vec::new())
             .and_then(|tessellation| tessellation.with_triangle_groups(groups))
             .and_then(|tessellation| tessellation.with_texture_coordinates(coordinates))
+            .and_then(|tessellation| tessellation.with_colors(colors))
             .map_err(|error| error.to_string())
     }
 

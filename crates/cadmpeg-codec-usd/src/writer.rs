@@ -1622,10 +1622,34 @@ impl<'ir> Writer<'ir> {
             self.out.line(")");
         }
         self.out.array("point3f[] points", &points, "");
-        self.color_primvars(body.and_then(|body| body.color).or(match &tessellation.of {
-            Meshed::Definition { color, .. } => *color,
-            _ => None,
-        }));
+        if let Some(colors) = tessellation.colors() {
+            let interpolation = match colors.addressing {
+                cadmpeg_ir::tessellation::ColorAddressing::Vertex => "vertex",
+                cadmpeg_ir::tessellation::ColorAddressing::Corner => "faceVarying",
+                cadmpeg_ir::tessellation::ColorAddressing::Triangle => "uniform",
+            };
+            let rgb: Vec<String> = colors
+                .values
+                .iter()
+                .map(|color| floats(&[color.r(), color.g(), color.b()]))
+                .collect();
+            let alpha: Vec<String> = colors.values.iter().map(|color| float(color.a())).collect();
+            self.out
+                .array("color3f[] primvars:displayColor", &rgb, " (");
+            self.out
+                .line(&format!("    interpolation = {}", quoted(interpolation)));
+            self.out.line(")");
+            self.out
+                .array("float[] primvars:displayOpacity", &alpha, " (");
+            self.out
+                .line(&format!("    interpolation = {}", quoted(interpolation)));
+            self.out.line(")");
+        } else {
+            self.color_primvars(body.and_then(|body| body.color).or(match &tessellation.of {
+                Meshed::Definition { color, .. } => *color,
+                _ => None,
+            }));
+        }
         for set in tessellation.texture_coordinates() {
             let values: Vec<String> = set
                 .values

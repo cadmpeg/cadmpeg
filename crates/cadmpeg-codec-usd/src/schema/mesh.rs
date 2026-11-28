@@ -12,6 +12,8 @@ use cadmpeg_ir::unknown::part::Cause;
 use crate::schema::{attribute, index, integers, reals, token, vectors3, Issues};
 use crate::stage::{Prim, Stage};
 
+mod colors;
+
 /// Shading normals of a triangle list.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Normals {
@@ -47,6 +49,7 @@ pub(crate) struct MeshData {
     pub(crate) points: Vec<[f64; 3]>,
     pub(crate) triangles: Vec<[u32; 3]>,
     pub(crate) normals: Normals,
+    pub(crate) colors: Option<(cadmpeg_ir::tessellation::ColorAddressing, Vec<[f64; 4]>)>,
     /// The authored subdivision scheme, when it is not `none`.
     pub(crate) subdivision: Option<String>,
     /// Faces that are not part of the surface: below three vertices, or
@@ -178,6 +181,7 @@ pub(crate) fn read(
         });
     }
     let (normals, dropped_normals) = normals(prim, &points, &counts, &corners, issues);
+    let colors = colors::read(prim, &triangles, &corners, points.len(), issues);
     let (subsets, dropped_subsets) = subsets(stage, prim, &face_triangles, issues);
     let mut texture_coordinates = Vec::new();
     let mut dropped_texture_coordinates = Vec::new();
@@ -215,6 +219,7 @@ pub(crate) fn read(
         points,
         triangles,
         normals,
+        colors,
         subdivision,
         rejected_faces,
         subsets,
