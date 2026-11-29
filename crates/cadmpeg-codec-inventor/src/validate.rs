@@ -4094,27 +4094,10 @@ fn validate_assembly(
             None,
         ));
     }
-    if !ir.scope().design {
-        if !ir.model.assembly_joints.is_empty() {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor grounding is outside the document's design scope".into(),
-                None,
-            ));
-        }
+    if !ir.scope().design || !is_assembly_document(ir) {
         return Ok(());
     }
-    if !ir.model.assembly_joints.is_empty() {
-        findings.push(finding(
-            Check::NativeLinks,
-            "Inventor grounding joints remain at design depth".into(),
-            None,
-        ));
-    }
-    if !is_assembly_document(ir) {
-        return Ok(());
-    }
-    findings.extend(assembly_scope_findings(ir, &projected.joints));
+    findings.extend(assembly_scope_findings(ir, &projected.grounded));
     Ok(())
 }
 
@@ -4122,9 +4105,9 @@ fn validate_assembly(
 /// project: the same occurrences, grounding, and unproduced bodies.
 pub(crate) fn assembly_scope_findings(
     ir: &CadIr,
-    joints: &[cadmpeg_ir::products::AssemblyJoint],
+    grounded: &std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
 ) -> Vec<Finding> {
-    let expected = crate::design_v11::assembly::scope(ir, joints);
+    let expected = crate::design_v11::assembly::scope(ir, grounded);
     if expected
         .as_ref()
         .is_ok_and(|expected| ir.design.scopes.as_slice() == expected.as_slice())
