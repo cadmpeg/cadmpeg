@@ -61,7 +61,7 @@ fn two_configuration_part() -> Vec<u8> {
     source.extend(make_block(
         0x42,
         "swXmlContents/KeyWords",
-        br#"<Keywords><Configuration Name="Config 0"/><Configuration Name="Config 1"/></Keywords>"#,
+        br#"<Keywords><Configuration Name="Config 0" SourceIndex="0"/><Configuration Name="Config 1" SourceIndex="1"/></Keywords>"#,
     ));
     source.extend(make_block(
         0x43,
@@ -364,83 +364,57 @@ fn semantic_writer_assumes_the_first_configuration_active_when_none_is() {
         .contains(decoded.ir().model.configurations[0].id.as_str()));
 }
 
-#[test]
-fn semantic_writer_reassigns_a_repeated_configuration_source_index() {
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body_and_history(&triangle_body())),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    let mut duplicate = decoded.ir().model.configurations[0].clone();
-    duplicate.id =
-        cadmpeg_ir::features::ConfigurationId::mint(format!("{}-duplicate", duplicate.id))
-            .expect("identity grammar");
-    duplicate.ordinal += 1;
-    duplicate
-        .name
-        .as_mut()
-        .expect("resolved configuration name")
-        .push_str(" Duplicate");
-    duplicate.native_ref = None;
-    decoded.ir_mut().model.configurations.push(duplicate);
-
-    let report = SldprtCodec
+/// What the write of `decoded` says of the configuration names and indices it
+/// assigned.
+fn assigned_configuration_identities(decoded: &EditableDecodeResult) -> String {
+    SldprtCodec
         .plan(EncodeInput::new(
             decoded.ir(),
             Some(decoded.source_fidelity()),
         ))
         .unwrap()
         .report()
-        .clone();
-    assert!(report.losses.iter().any(|loss| {
-        loss.code.local_code() == "writer.configuration-identity-assigned"
-            && loss.message.contains("-duplicate source index 0 repeats")
-    }));
+        .losses
+        .iter()
+        .find(|loss| loss.code.local_code() == "writer.configuration-identity-assigned")
+        .map(|loss| loss.message.clone())
+        .unwrap()
+}
+
+#[test]
+fn semantic_writer_reassigns_a_repeated_configuration_source_index() {
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(two_configuration_part()),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut decoded = EditableDecodeResult::from(decoded);
+    let repeated = {
+        let mut ir = decoded.ir_mut();
+        ir.model.configurations[1].source_index = Some(0);
+        ir.model.configurations[1].id.clone()
+    };
+    let expected = format!("{} source index 0 repeats", repeated.as_str());
+    assert!(assigned_configuration_identities(&decoded).contains(&expected));
 }
 
 #[test]
 fn semantic_writer_names_empty_and_repeated_configuration_names() {
     let decoded = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_body_and_history(&triangle_body())),
+            &mut Cursor::new(two_configuration_part()),
             &DecodeOptions::default(),
         )
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
-    decoded.ir_mut().model.configurations[0]
-        .name
-        .as_mut()
-        .expect("resolved configuration name")
-        .clear();
-    let assigned = |decoded: &EditableDecodeResult| {
-        SldprtCodec
-            .plan(EncodeInput::new(
-                decoded.ir(),
-                Some(decoded.source_fidelity()),
-            ))
-            .unwrap()
-            .report()
-            .losses
-            .iter()
-            .find(|loss| loss.code.local_code() == "writer.configuration-identity-assigned")
-            .map(|loss| loss.message.clone())
-            .unwrap()
-    };
-    assert!(assigned(&decoded).contains(r#"name "" written as "Configuration 1""#));
+    decoded.ir_mut().model.configurations[0].name = Some(String::new());
+    assert!(assigned_configuration_identities(&decoded)
+        .contains(r#"name "" written as "Configuration 1""#));
 
-    decoded.ir_mut().model.configurations[0].name = Some("Default".to_string());
-    let mut duplicate = decoded.ir().model.configurations[0].clone();
-    duplicate.id =
-        cadmpeg_ir::features::ConfigurationId::mint(format!("{}-duplicate", duplicate.id))
-            .expect("identity grammar");
-    duplicate.ordinal += 1;
-    duplicate.source_index = None;
-    duplicate.native_ref = None;
-    duplicate.active = false;
-    decoded.ir_mut().model.configurations.push(duplicate);
-    assert!(assigned(&decoded).contains(r#"name "Default" written as "Default (2)""#));
+    decoded.ir_mut().model.configurations[0].name = Some("Config 1".to_string());
+    assert!(assigned_configuration_identities(&decoded)
+        .contains(r#"name "Config 1" written as "Config 1 (2)""#));
 }
 
 #[test]

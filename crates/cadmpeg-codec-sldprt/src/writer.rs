@@ -2834,8 +2834,8 @@ fn fit_feature_input_renames(
 
 /// The member a feature-input lane is written to. A lane with provenance goes
 /// to the stream it was decoded from, with the configuration index the write
-/// gave the lane. A lane with no provenance (a write with no decode sidecar)
-/// goes to the member its family names: a config-objects lane is the whole
+/// gave the lane. A lane with no provenance goes to the
+/// member its family names: a config-objects lane is the whole
 /// `Contents/Config-N` member, any other lane of a configuration is its
 /// `Config-N-ResolvedFeatures` member. The family name also serves a lane
 /// whose source stream names no configuration but whose document gives it one.

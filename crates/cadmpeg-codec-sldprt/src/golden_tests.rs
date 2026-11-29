@@ -222,6 +222,27 @@ fn fixtures_survive_the_semantic_write_path() {
             });
             continue;
         }
+        if name == "written_history_summary" {
+            // The part states no active configuration, so its partition is
+            // written from the document.
+            let source = decode_container(&bytes);
+            let fixture = bytes.as_slice();
+            semantic_roundtrip(&SldprtCodec, &name, &bytes, |outcome| match outcome {
+                SemanticOutcome::Written { report, bytes, .. } => {
+                    written_count += 1;
+                    assert_members_carried_or_named(&name, fixture, bytes, &report.losses);
+                    assert!(written_measures_agree(
+                        &name,
+                        &source,
+                        &decode_container(bytes)
+                    ));
+                }
+                SemanticOutcome::Refused { error } => {
+                    panic!("fixture `{name}`: the part writes: {error}")
+                }
+            });
+            continue;
+        }
         if name == "document_envelope" {
             // The part keeps its `SWObjects` member, and with it
             // every metadata record.
