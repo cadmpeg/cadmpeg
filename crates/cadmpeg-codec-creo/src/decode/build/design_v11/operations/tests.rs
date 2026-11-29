@@ -170,7 +170,7 @@ fn a_second_side_is_measured_against_the_travel() {
     assert_eq!(
         extrude.span,
         Some(Span::Between {
-            start: Box::new(Limit::Amount(length(-3.0))),
+            start: Box::new(Limit::Amount(length(3.0))),
             end: Box::new(Limit::Amount(length(8.0))),
         })
     );
@@ -183,7 +183,7 @@ fn a_second_side_is_measured_against_the_travel() {
 }
 
 #[test]
-fn a_two_sided_revolve_negates_its_second_side() {
+fn a_two_sided_revolve_measures_its_second_side_against_the_axis() {
     let operation = legacy(
         "revolve",
         json!({
@@ -210,7 +210,7 @@ fn a_two_sided_revolve_negates_its_second_side() {
         revolve.span,
         Some(Span::Between {
             start: Box::new(Limit::Amount(Dimension::Literal(
-                Angle::new(-1.0).expect("angle")
+                Angle::new(1.0).expect("angle")
             ))),
             end: Box::new(Limit::Amount(Dimension::Literal(
                 Angle::new(2.0).expect("angle")
