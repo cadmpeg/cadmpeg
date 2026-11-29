@@ -13,7 +13,7 @@ use cadmpeg_ir::design::projection::sketch::{self, Loci};
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::sketches::{
     SketchConstraint as LegacyConstraint, SketchConstraintDefinitionInput as Kind,
-    SketchCoordinateAxis, SketchEntityId, SketchLocus,
+    SketchCoordinateAxis, SketchEntity, SketchEntityId, SketchId, SketchLocus,
 };
 
 fn entity(id: &SketchEntityId) -> Operand<Planar> {
@@ -30,6 +30,7 @@ fn locus(value: &SketchLocus) -> Option<Operand<Planar>> {
 pub(super) fn project(
     source: &LegacyConstraint,
     kinds: &BTreeMap<cadmpeg_ir::features::ParameterId, cadmpeg_ir::design::units::ValueKind>,
+    entities: &[SketchEntity],
 ) -> SketchConstraint<Planar> {
     let codec = cadmpeg_core::nonblank_literal!("inventor");
     let kind = source.definition.kind();
@@ -48,7 +49,16 @@ pub(super) fn project(
         .and_then(|(id, quantity)| scalar_parameter(id, quantity))
         .into_iter()
         .collect();
-        sketch::native_relation(&codec, kind, values, &EntityLoci, &Anchor::Input)
+        sketch::native_relation(
+            &codec,
+            kind,
+            values,
+            &EntityLoci {
+                entities,
+                sketch: &source.sketch,
+            },
+            &Anchor::Input,
+        )
     });
     SketchConstraint {
         id: source.id.clone(),
@@ -93,9 +103,12 @@ pub(super) fn loss(
     )
 }
 
-struct EntityLoci;
+struct EntityLoci<'a> {
+    entities: &'a [SketchEntity],
+    sketch: &'a SketchId,
+}
 
-impl Loci for EntityLoci {
+impl Loci for EntityLoci<'_> {
     fn operand(&self, value: &SketchLocus) -> Option<Operand<Planar>> {
         locus(value)
     }
@@ -104,8 +117,18 @@ impl Loci for EntityLoci {
         None
     }
 
-    fn record(&self, _: &cadmpeg_ir::sketches::SketchNativeOperand) -> Option<Operand<Planar>> {
-        None
+    fn record(
+        &self,
+        operand: &cadmpeg_ir::sketches::SketchNativeOperand,
+    ) -> Option<Operand<Planar>> {
+        let native = operand.native_ref.as_deref()?;
+        let mut named = self.entities.iter().filter(|entity| {
+            &entity.sketch == self.sketch && entity.native_ref.as_deref() == Some(native)
+        });
+        match (named.next(), named.next()) {
+            (Some(entity), None) => Some(self.entity(entity.id())),
+            _ => None,
+        }
     }
 }
 
