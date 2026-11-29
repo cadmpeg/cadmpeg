@@ -8,7 +8,7 @@
 //! every other part that breaks its type is given up with an `unknowns`
 //! stub. The read refuses only what §3.3 lists.
 
-mod loss;
+pub(crate) mod loss;
 mod repair;
 mod text;
 

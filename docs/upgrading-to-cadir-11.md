@@ -12,7 +12,7 @@ cadmpeg does not read a CADIR document or a JSON command report of version 10. A
 cadmpeg dump bracket.f3d -o bracket.cadir.json
 ```
 
-Keep the decode sidecar beside its `.cadir.json`. Writers use its retained source and baseline to assess edits. The FreeCAD writer charges `export:edit.unverified` when no baseline is recorded. Where the sidecar does not read or does not match its document, the document loads without it and the load reports `sidecar.stale`.
+Keep the decode sidecar beside its `.cadir.json`. Writers use its retained source and baseline to assess edits. The FreeCAD writer charges `export:edit.unverified` when no baseline is recorded. Where the sidecar cannot be read or its digest differs from its document, the document loads without it and the load reports `sidecar.stale`.
 
 ## What a saved document holds
 
