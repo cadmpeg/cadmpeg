@@ -1426,6 +1426,21 @@ pub struct Coedge {
     pub native_ref: Option<String>,
 }
 
+/// Closes radial rings past the removed coedges whose successors were read.
+pub(crate) fn close_radial_rings(
+    coedges: &mut [Coedge],
+    removed: &std::collections::BTreeMap<String, CoedgeId>,
+) {
+    for coedge in coedges {
+        for _ in 0..removed.len() {
+            let Some(next) = removed.get(coedge.radial_next.as_str()) else {
+                break;
+            };
+            coedge.radial_next = next.clone();
+        }
+    }
+}
+
 /// Next and previous coedge ids from the owning loop ring.
 #[must_use]
 pub fn coedge_ring_neighbors(loops: &[Loop], coedge: &Coedge) -> Option<(CoedgeId, CoedgeId)> {
