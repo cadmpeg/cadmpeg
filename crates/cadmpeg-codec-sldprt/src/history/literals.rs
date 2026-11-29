@@ -64,7 +64,7 @@ pub(super) fn parse_length_mm(value: &str) -> Option<Length> {
         .and_then(Length::new)
 }
 
-pub(super) fn parse_positive_length_mm(value: &str) -> Option<PositiveLength> {
+pub(crate) fn parse_positive_length_mm(value: &str) -> Option<PositiveLength> {
     parse_length_mm(value).and_then(|value| PositiveLength::try_from(value).ok())
 }
 

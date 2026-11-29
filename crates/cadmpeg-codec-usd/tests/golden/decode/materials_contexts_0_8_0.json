@@ -8,8 +8,6 @@
       "features": [],
       "names": [],
       "parameters": [],
-      "programs": [],
-      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -203,7 +201,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -217,7 +214,6 @@
             "usd:stage:occurrence#/Root/Plate",
             "usd:stage:occurrence#/Root/Cover"
           ],
-          "representations": [],
           "source_name": "Root",
           "storage": {
             "kind": "embedded"
@@ -231,7 +227,6 @@
           "kind": "object",
           "native_ref": "/Root/Cover",
           "occurrences": [],
-          "representations": [],
           "source_name": "Cover",
           "storage": {
             "kind": "embedded"
@@ -245,7 +240,6 @@
           "kind": "object",
           "native_ref": "/Root/Plate",
           "occurrences": [],
-          "representations": [],
           "source_name": "Plate",
           "storage": {
             "kind": "embedded"
@@ -259,7 +253,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Root"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -348,27 +341,12 @@
           "texture_coordinates": [],
           "triangle_groups": []
         }
-      ],
-      "view_presentations": []
+      ]
     },
     "native": {},
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {

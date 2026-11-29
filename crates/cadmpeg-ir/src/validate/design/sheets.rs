@@ -113,10 +113,7 @@ pub(super) fn entering<'a>(
     index.entering(feature)?;
     let owner = index.owner_definition(feature)?;
     let definition = index.records.definitions.get(owner.as_str())?;
-    if definition.generated_from.is_some()
-        || !definition.occurrences.is_empty()
-        || !definition.instance_bodies.is_empty()
-    {
+    if !definition.occurrences.is_empty() || !definition.instance_bodies.is_empty() {
         return None;
     }
     let mut thicknesses = Some(Vec::new());
@@ -271,8 +268,7 @@ fn effect<'a>(index: &DesignIndex<'_>, operation: &'a FeatureOperation) -> Effec
         | FeatureOperation::Combine(_)
         | FeatureOperation::Split(_)
         | FeatureOperation::Extract(_)
-        | FeatureOperation::TransformBodies(_)
-        | FeatureOperation::MaterialRemoval => Effect::Reshapes,
+        | FeatureOperation::TransformBodies(_) => Effect::Reshapes,
         FeatureOperation::SheetMetal(sheet) => Effect::Sheet(thicknesses(index, &sheet.kind)),
         _ => Effect::Unknown,
     }

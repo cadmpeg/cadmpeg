@@ -222,11 +222,27 @@ struct ReportProbe {
     #[serde(default)]
     decode_report: Option<DecodeReportProbe>,
     #[serde(default)]
+    read_report: Option<DecodeReportProbe>,
+    #[serde(default)]
+    sidecar_stale: Option<LossProbe>,
+    #[serde(default)]
+    inputs: Vec<LoadReportProbe>,
+    #[serde(default)]
     check_report: Option<CheckReportProbe>,
     #[serde(default)]
     export: Option<ExportReportProbe>,
     #[serde(default)]
     measure: Option<MeasureProbe>,
+}
+
+#[derive(Deserialize)]
+struct LoadReportProbe {
+    #[serde(default)]
+    decode_report: Option<DecodeReportProbe>,
+    #[serde(default)]
+    read_report: Option<DecodeReportProbe>,
+    #[serde(default)]
+    sidecar_stale: Option<LossProbe>,
 }
 
 /// Lenient measure body: rows are counted, not parsed; unavailable counts
@@ -477,19 +493,16 @@ struct CadirProbe {
     #[serde(default)]
     design: BTreeMap<String, ArenaLen>,
     #[serde(default)]
-    process: BTreeMap<String, ArenaLen>,
-    #[serde(default)]
     native: BTreeMap<String, BTreeMap<String, ArenaLen>>,
 }
 
 impl CadirProbe {
     /// The arena homes in wire order, each with its arenas.
-    fn homes(&self) -> [(&'static str, &BTreeMap<String, ArenaLen>); 4] {
+    fn homes(&self) -> [(&'static str, &BTreeMap<String, ArenaLen>); 3] {
         [
             ("geometry", &self.geometry),
             ("model", &self.model),
             ("design", &self.design),
-            ("process", &self.process),
         ]
     }
 }
@@ -714,8 +727,12 @@ fn detect(bytes: &[u8], path: &Path) -> Result<Artifact> {
             Ok(Artifact::Cadir(cadir))
         }
         ArtifactKind::Sidecar => {
-            let sidecar: SidecarProbe = json::from_slice(bytes)
-                .with_context(|| format!("parsing the decode sidecar {}", path.display()))?;
+            let sidecar: SidecarProbe = json::from_slice(bytes).with_context(|| {
+                format!(
+                    "decode sidecar report is unread by this build: {}",
+                    path.display()
+                )
+            })?;
             Ok(Artifact::Sidecar(sidecar))
         }
     }
@@ -1245,38 +1262,58 @@ fn findings(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
 
 fn losses(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
     note_unvalidated_sidecar_fidelity(artifact);
-    let (rows, export_losses, note): (&[LossProbe], &[LossProbe], Option<&str>) = match artifact {
+    let mut rows: Vec<&LossProbe> = Vec::new();
+    let note = match artifact {
         Artifact::Report(report) => {
-            let (rows, note): (&[LossProbe], Option<&str>) =
-                match (&report.check_report, &report.decode_report, &report.summary) {
-                    (Some(validation), _, _) => (&validation.losses, None),
-                    (None, Some(decode), _) => (&decode.losses, None),
-                    (None, None, Some(summary)) => (&summary.losses, None),
-                    (None, None, None) if report.measure.is_some() => (
-                        &[],
-                        Some(
-                            "(this measure report has no decode stage; `query summary` counts \
-                             its unavailable values)",
-                        ),
-                    ),
-                    (None, None, None) => (
-                        &[],
-                        Some("(this report has no inspect, decode, check, or export stage)"),
-                    ),
-                };
-            let export_losses = report
-                .export
-                .as_ref()
-                .map_or(&[][..], |export| export.losses.as_slice());
-            (
-                rows,
-                export_losses,
-                if report.export.is_some() { None } else { note },
-            )
+            let mut has_stage = false;
+            if let Some(check) = &report.check_report {
+                rows.extend(&check.losses);
+                has_stage = true;
+            } else {
+                for (decode, read, stale) in std::iter::once((
+                    &report.decode_report,
+                    &report.read_report,
+                    &report.sidecar_stale,
+                ))
+                .chain(report.inputs.iter().map(|input| {
+                    (
+                        &input.decode_report,
+                        &input.read_report,
+                        &input.sidecar_stale,
+                    )
+                })) {
+                    for section in [decode, read].into_iter().flatten() {
+                        rows.extend(&section.losses);
+                        has_stage = true;
+                    }
+                    if let Some(loss) = stale {
+                        rows.push(loss);
+                        has_stage = true;
+                    }
+                }
+                if let Some(summary) = &report.summary {
+                    rows.extend(&summary.losses);
+                    has_stage = true;
+                }
+            }
+            if let Some(export) = &report.export {
+                rows.extend(&export.losses);
+                has_stage = true;
+            }
+            if has_stage {
+                None
+            } else if report.measure.is_some() {
+                Some("(this measure report has no decode stage; `query summary` counts its unavailable values)")
+            } else {
+                Some("(this report has no inspect, decode, check, or export stage)")
+            }
         }
         Artifact::Sidecar(sidecar) => match &sidecar.report {
-            Some(decode) => (&decode.losses, &[], None),
-            None => (&[], &[], Some("(this sidecar has no decode report)")),
+            Some(decode) => {
+                rows.extend(&decode.losses);
+                None
+            }
+            None => Some("(this sidecar has no decode report)"),
         },
         Artifact::Cadir(_) => bail!(
             "a CADIR document has no loss notes; losses are in the report written \
@@ -1286,7 +1323,6 @@ fn losses(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
     if args.json {
         let payload = rows
             .iter()
-            .chain(export_losses)
             .map(|loss| {
                 cadmpeg_core::json!({
                     "code": loss.code.as_ref().map(LossCodeProbe::display),
@@ -1298,7 +1334,7 @@ fn losses(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
         print_json("losses", serde_json::Value::Array(payload))?;
     } else {
         println!("severity\tcode\tmessage");
-        for loss in rows.iter().chain(export_losses) {
+        for loss in rows {
             println!(
                 "{}\t{}\t{}",
                 opt(loss.severity.as_ref()),

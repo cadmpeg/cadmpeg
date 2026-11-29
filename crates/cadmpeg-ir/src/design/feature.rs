@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::construction::{kinds, Construction};
 use super::dimension::Dimension;
-use super::names::{CodecName, NativeName};
+use super::names::CodecName;
 use super::ops::assembly::{
     AssemblyContext, ComponentPattern, MirrorComponents, Place, PlaceSet, RigidGroup,
 };
@@ -83,14 +83,6 @@ pub struct Feature {
         deserialize_with = "deserialize_component"
     )]
     pub component: Option<ProductDefinitionId>,
-    /// The feature that defines this one, where the source generates a
-    /// feature in one scope from a feature in another.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_driven_by"
-    )]
-    pub driven_by: Option<Driver>,
     /// The feature's native record.
     #[serde(
         default,
@@ -131,22 +123,6 @@ pub struct FeatureDefinition {
         deserialize_with = "deserialize_fuzzy_tolerance"
     )]
     pub fuzzy_tolerance: Option<FuzzyTolerance>,
-}
-
-/// The feature that defines a feature generated in another scope.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
-pub enum Driver {
-    /// A feature of this document.
-    Feature(FeatureId),
-    /// A feature of a document that was not read, by the source's name.
-    Native(NativeName),
 }
 
 /// The Boolean tolerance a feature carries.
@@ -282,10 +258,6 @@ pub enum FeatureOperation {
     ComponentPattern(Box<ComponentPattern>),
     /// Components mirrored across a plane (§6.7).
     MirrorComponents(Box<MirrorComponents>),
-    /// A design feature whose removed volume is the volume a manufacturing
-    /// operation machines.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    MaterialRemoval,
     /// A feature defined by stored geometry.
     Stored {
         /// The bodies the feature contributes, whose records are in the state
@@ -593,8 +565,6 @@ pub enum OperationFamily {
     ComponentPattern,
     /// A mirror of components.
     MirrorComponents,
-    /// A material removal.
-    MaterialRemoval,
 }
 
 cadmpeg_core::named_optional_field!(deserialize_assembly<T>, T, "assembly");
@@ -602,7 +572,6 @@ cadmpeg_core::named_optional_field!(deserialize_associative<T>, T, "associative"
 cadmpeg_core::named_optional_field!(deserialize_bodies<T>, T, "bodies");
 cadmpeg_core::named_optional_field!(deserialize_component<T>, T, "component");
 cadmpeg_core::named_optional_field!(deserialize_document<T>, T, "document");
-cadmpeg_core::named_optional_field!(deserialize_driven_by<T>, T, "driven_by");
 cadmpeg_core::named_optional_field!(deserialize_fuzzy_tolerance<T>, T, "fuzzy_tolerance");
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");

@@ -9,9 +9,7 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::document::{
-    CadIr, SortedDesign, SortedModel, SortedProcess, SortedTopology, SourceMeta,
-};
+use crate::document::{CadIr, SortedDesign, SortedModel, SortedTopology, SourceMeta};
 use crate::native::{Native, NativeConvertError, NativeRecord};
 use crate::units::{CanonicalUnitsWire, Tolerances};
 use crate::up_axis::UpAxis;
@@ -287,7 +285,6 @@ pub fn document_local_sha256_without_carried(
         geometry: ir.geometry.sorted(),
         model: ir.model.sorted(),
         design: ir.design.sorted(),
-        process: ir.process.sorted(),
         native: normalized_native(ctx, &ir.native, format, &unknowns, carried),
         omitted_arenas,
     };
@@ -388,7 +385,6 @@ struct NormalizedDocument<'a, 'input> {
     geometry: SortedTopology<'a>,
     model: SortedModel<'a>,
     design: SortedDesign<'a>,
-    process: SortedProcess<'a>,
     native: BTreeMap<&'a str, BTreeMap<&'a str, DigestNativeArena<'a, 'input>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     omitted_arenas: Option<String>,
@@ -1234,7 +1230,7 @@ mod tests {
                 &ir
             )
             .unwrap(),
-            "010be63272d49ca6d7cd8efd051e25a9c70dc96891e497140fe0a8e83002ce2e"
+            "c92e37e494406f08a743ebc80dbc19fdf46f235f56935833395e5825cade625e"
         );
         assert_eq!(
             document_local_sha256(
@@ -1245,7 +1241,7 @@ mod tests {
                 "pin:test:source-image#0"
             )
             .unwrap(),
-            "06d03ae1af4c5675976ddf2ae73c2b789071c225a5e52405d4347c4026d3b219"
+            "184ce28f8fa99b5699181f71368000555d0b4acaea8cfe3ae6b38612951275e4"
         );
     }
 
@@ -1324,7 +1320,7 @@ mod tests {
         let independently_normalized = cloned_local_digest(&ir, "pin", "pin:test:source-image#0");
         assert_eq!(
             independently_normalized,
-            "85c289406639a42ce038ec504207462a80f5fb5a645a4ef5c78d126e1282f0ff"
+            "9eafe80656ea00a7eb84d69d740f7fe33ba16ab478d6eaf252039cbb59a9a8ff"
         );
         assert_eq!(
             document_local_sha256(

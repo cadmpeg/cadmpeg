@@ -116,8 +116,6 @@ fn coverage(schema: StepSchema) -> ArenaDispositions {
         assembly_joints: Dropped,
         drawings: Dropped,
         semantic_annotations: Dropped,
-        presentation_documents: Dropped,
-        view_presentations: Dropped,
         tessellations: ap242(schema.supports_tessellation()),
         point_clouds: Omitted,
         history_bodies: Ignored,
@@ -135,6 +133,5 @@ fn coverage(schema: StepSchema) -> ArenaDispositions {
         solver_settings: Omitted,
         declared_measures: Omitted,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted),
-        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }
 }

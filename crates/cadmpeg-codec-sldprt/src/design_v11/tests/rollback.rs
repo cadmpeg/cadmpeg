@@ -16,7 +16,6 @@ fn marked_feature(name: &str, suppressed: bool) -> cadmpeg_ir::design::feature::
         },
         placement: None,
         component: None,
-        driven_by: None,
         native_ref: None,
     }
 }

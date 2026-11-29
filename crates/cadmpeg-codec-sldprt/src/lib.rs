@@ -432,6 +432,7 @@ impl SldprtCodec {
             unwritten_edits,
             written,
             claims: _,
+            marked: _,
             source: _,
             losses,
         } = output;

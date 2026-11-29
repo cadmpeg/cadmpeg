@@ -312,6 +312,46 @@ fn decode_trace_rejects_a_refused_optional_decision_that_would_now_fit() {
 }
 
 #[test]
+fn captured_operations_charge_the_original_context_and_its_enclosing_trace() {
+    let policy = DecodePolicy::default();
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let outer_arena = DecodeArena::new();
+    let outer = ctx.checkpoint().resume(&outer_arena);
+    outer.charge_entities(2, "before capture").unwrap();
+    let (value, capture) = outer.record_trace(|| {
+        outer.charge_entities(3, "inside capture").unwrap();
+        19
+    });
+    assert_eq!(value, 19);
+    assert_eq!(outer.budget.state().entities, 5);
+    outer.charge_entities(4, "after capture").unwrap();
+    assert!(ctx.accept_trace(&outer.take_trace()));
+    assert_eq!(ctx.budget.state().entities, 9);
+    assert!(ctx.accept_trace(&capture));
+    assert_eq!(ctx.budget.state().entities, 12);
+}
+
+#[test]
+fn an_unwound_capture_leaves_completed_operations_in_its_enclosing_trace() {
+    let policy = DecodePolicy::default();
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let outer_arena = DecodeArena::new();
+    let outer = ctx.checkpoint().resume(&outer_arena);
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        outer.record_trace(|| {
+            outer.charge_entities(3, "inside capture").unwrap();
+            panic!("interrupt trace capture");
+        });
+    }));
+    assert!(panicked.is_err());
+    outer.charge_entities(4, "after capture").unwrap();
+    assert!(ctx.accept_trace(&outer.take_trace()));
+    assert_eq!(ctx.budget.state().entities, 7);
+}
+
+#[test]
 fn opened_inputs_share_the_session_input_ceiling() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy {

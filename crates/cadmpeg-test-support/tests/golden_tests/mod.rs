@@ -185,10 +185,6 @@ fn every_golden_document_has_one_spelling() {
 /// stops being a free-form map stops reaching its shape here and the sweep
 /// says so.
 fn hand_written_documents() -> Vec<(&'static str, Value)> {
-    use cadmpeg_ir::presentation::{
-        CameraState, PresentationDocument, PresentationState, PresentationStateKind,
-        ViewPresentation,
-    };
     use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
     use cadmpeg_ir::references::{ReferenceSelection, ReferenceTarget};
     use cadmpeg_ir::semantic_annotations::{SemanticAnnotation, SemanticAnnotationKind};
@@ -199,44 +195,6 @@ fn hand_written_documents() -> Vec<(&'static str, Value)> {
             value.to_string(),
         )])
     };
-
-    let mut presentation = CadIr::empty();
-    let mut document = PresentationDocument::new(
-        "test:model:presentation#0"
-            .try_into()
-            .expect("valid identity"),
-    );
-    document
-        .set_states(vec![PresentationState {
-            kind: PresentationStateKind::Camera(CameraState {
-                position: None,
-                orientation: None,
-                properties: named("camera"),
-            }),
-            order: 0,
-            attributes: named("state"),
-            assets: Vec::new(),
-        }])
-        .expect("distinct state orders");
-    presentation.model.presentation_documents.push(document);
-    presentation
-        .model
-        .view_presentations
-        .push(ViewPresentation {
-            id: "test:model:presentation#1"
-                .try_into()
-                .expect("valid identity"),
-            object: None,
-            order: 0,
-            expanded: None,
-            visible: None,
-            display_mode: None,
-            selection_style: None,
-            line_width: None,
-            point_size: None,
-            properties: named("view"),
-            native_ref: None,
-        });
 
     let mut products = CadIr::empty();
     products.model.product_definitions.push(ProductDefinition {
@@ -251,14 +209,10 @@ fn hand_written_documents() -> Vec<(&'static str, Value)> {
         bom_properties: named("bom"),
         bodies: Vec::new(),
         native_ref: None,
-        generated_from: None,
         storage: cadmpeg_ir::products::Storage::Embedded,
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
-        representations: Vec::new(),
         units: None,
-        general_tolerance: None,
-        active: None,
     });
 
     let mut annotations = CadIr::empty();
@@ -283,13 +237,11 @@ fn hand_written_documents() -> Vec<(&'static str, Value)> {
                 "zz:test:object#0".try_into().expect("valid identity"),
                 SemanticAnnotationKind::Text,
                 "zz:runtime".to_string(),
-                0,
-                "zz:native-ref".to_string(),
+                Some("zz:native-ref".to_string()),
             )
         });
 
     [
-        ("presentation", presentation),
         ("product definition", products),
         ("semantic annotation", annotations),
     ]

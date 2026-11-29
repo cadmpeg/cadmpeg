@@ -20,11 +20,10 @@ use crate::topology::EdgeCarrier;
 use super::records::PositionKey;
 use super::resolved::{records, Arena};
 
-/// The nameable entities of one `Topology`, by id.
+/// The records of one `Topology`, by id.
 fn entities(topology: &Topology) -> HashMap<&str, Arena> {
     records(topology)
         .into_iter()
-        .filter(|(arena, ..)| arena.is_entity())
         .map(|(arena, id, _)| (id, arena))
         .collect()
 }
@@ -210,6 +209,82 @@ impl<'a> States<'a> {
                     return Some(
                         extent.records.contains(id) && self.geometry.get(id) == Some(&arena),
                     );
+                }
+            }
+        }
+        None
+    }
+
+    pub(in crate::validate) fn holds_id(
+        &self,
+        evaluation: &str,
+        arena: &str,
+        id: &str,
+    ) -> Option<bool> {
+        let mut at = self.layers.get(evaluation)?;
+        for _ in 0..=self.layers.len() {
+            if at.removed.contains(id) {
+                return Some(false);
+            }
+            if let Some(found) = at.entities.get(id) {
+                return Some(found.label() == arena);
+            }
+            match self.bottom_or_next(at)? {
+                Ok(next) => at = next,
+                Err(Bottom::Empty) => return Some(false),
+                Err(Bottom::Current(extent)) => {
+                    return Some(
+                        extent.records.contains(id)
+                            && self
+                                .geometry
+                                .get(id)
+                                .is_some_and(|found| found.label() == arena),
+                    )
+                }
+            }
+        }
+        None
+    }
+
+    pub(in crate::validate) fn body_of_face(&self, evaluation: &str, id: &str) -> Option<&'a str> {
+        let face = self.record(evaluation, id, |topology, id| {
+            topology.faces.iter().find(|face| face.id.as_str() == id)
+        })?;
+        let shell = self.record(evaluation, face.shell.as_str(), |topology, id| {
+            topology.shells.iter().find(|shell| shell.id.as_str() == id)
+        })?;
+        let region = self.record(evaluation, shell.region.as_str(), |topology, id| {
+            topology
+                .regions
+                .iter()
+                .find(|region| region.id.as_str() == id)
+        })?;
+        Some(region.body.as_str())
+    }
+
+    fn record<T>(
+        &self,
+        evaluation: &str,
+        id: &str,
+        get: impl Fn(&'a Topology, &str) -> Option<&'a T>,
+    ) -> Option<&'a T> {
+        let mut at = self.layers.get(evaluation)?;
+        for _ in 0..=self.layers.len() {
+            if at.removed.contains(id) {
+                return None;
+            }
+            if let Some(record) = get(&at.evaluation.content.as_ref()?.delta.records, id) {
+                return Some(record);
+            }
+            match self.bottom_or_next(at)? {
+                Ok(next) => at = next,
+                Err(Bottom::Empty) => return None,
+                Err(Bottom::Current(extent)) => {
+                    return extent
+                        .records
+                        .contains(id)
+                        .then(|| get(&self.ir.geometry, id))
+                        .flatten()
                 }
             }
         }
