@@ -280,7 +280,7 @@ pub(super) fn world(frame: &FrameValue, u: f64, v: f64) -> [f64; 3] {
 /// each, on Top (`XZ`) with its x axis along +Z; a circle on Front (`XY`);
 /// an arc and a chord on Right (`YZ`); a sketch on a plane tilted 30° about
 /// X; and a line on `XZ` whose normal is −Y.
-fn scoped_sketches() -> (CadIr, Vec<(&'static str, FrameValue)>) {
+pub(super) fn scoped_sketches() -> (CadIr, Vec<(&'static str, FrameValue)>) {
     let mut ir = scoped_cube();
     let mut members = vec![
         datum("front", PrincipalEntity::XyPlane),
@@ -512,7 +512,7 @@ pub(super) fn near(a: [f64; 3], b: [f64; 3]) -> bool {
     (0..3).all(|axis| (a[axis] - b[axis]).abs() <= TOLERANCE)
 }
 
-fn make_unordered(ir: &mut CadIr) {
+pub(super) fn make_unordered(ir: &mut CadIr) {
     for container in &mut ir.design.containers {
         if let Container::Ordered { id, members, .. } = container {
             *container = Container::Unordered {

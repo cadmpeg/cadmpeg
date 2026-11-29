@@ -5,8 +5,29 @@ use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::ops::sketch::SketchPlane;
 use cadmpeg_ir::design::selection::Anchor;
 
-use super::sketch::timeline_less_sketches;
+use super::sketch::{make_unordered, scoped_sketches, timeline_less_sketches};
 use super::write;
+
+#[test]
+fn unwritten_sketches_are_named_when_model_arenas_are_held() {
+    let (source, _) = scoped_sketches();
+    let (_, mut ir) = write(&source);
+    make_unordered(&mut ir);
+    assert!(ir.model.omitted_arenas_held());
+    let (report, decoded) = write(&ir);
+    for sketch in &ir.design.sketches {
+        let written = decoded
+            .design
+            .sketches
+            .iter()
+            .any(|item| item.id == sketch.id);
+        let named = report
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains(sketch.id.as_str()));
+        assert_eq!(named, !written, "{}: {:#?}", sketch.id, report.losses);
+    }
+}
 
 #[test]
 fn unwritten_sketch_anchor_edit_is_reported() {
