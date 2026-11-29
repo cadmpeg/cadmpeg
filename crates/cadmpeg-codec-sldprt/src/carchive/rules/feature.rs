@@ -6,6 +6,8 @@
 use super::super::reader::{bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, V};
 use super::{ctx, sketch};
 use crate::layout::axis_tail_version_15000_prefix as tail_prefix;
+use crate::layout::cut_list_folder_tail as cut_tail;
+use crate::layout::cut_list_sort_head as sort_head;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 use crate::layout::revolution_turn_block as turn;
 
@@ -921,12 +923,11 @@ pub(crate) fn zero12(r: &mut Reader<'_>, _c: Option<&str>) -> Res<V> {
 
 /// `moSolidBodyFolder_c`.
 pub(crate) fn solidfolder(r: &mut Reader<'_>) -> Res<V> {
-    let n = feature(r, "moSolidBodyFolder_c")?;
-    if r.eq(r.p, &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-        && isclass(r, r.p + 10, &["moCutListSortOptions_c"])?
-    {
-        r.skip(10);
+    let mut n = feature(r, "moSolidBodyFolder_c")?;
+    if let Some(word) = cut_list_sort_head(r) {
+        r.skip(sort_head::LEN);
         r.ptr(None)?;
+        n.set("sort_word", V::from(word));
         return Ok(n);
     }
     r.expect_zeros(12, "twelve zero bytes")?;
@@ -935,6 +936,19 @@ pub(crate) fn solidfolder(r: &mut Reader<'_>) -> Res<V> {
         r.u16()?;
     }
     Ok(n)
+}
+
+/// The word of the cut-list sort head at the reader's position, when the head and its
+/// `moCutListSortOptions_c` stand there.
+fn cut_list_sort_head(r: &Reader<'_>) -> Option<u32> {
+    let word = r
+        .pu32(r.p + sort_head::WORD)
+        .ok()
+        .filter(|word| *word <= 1)?;
+    let sort = r.p + sort_head::LEN;
+    (r.eq(r.p + sort_head::ZEROS, &sort_head::ZEROS_VALUE)
+        && matches!(isclass(r, sort, &["moCutListSortOptions_c"]), Ok(true)))
+    .then_some(word)
 }
 
 /// `moInkMarkupFolder_c`.
@@ -3296,11 +3310,11 @@ pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moFtrFolder_c")?;
     r.expect_zeros(12, "cut list 12 zero")?;
     let bodies = r.ptr(Some(SUOBLIST))?;
-    let mut tail = vec![1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 2, 0, 0, 0];
-    tail.extend_from_slice(&[0; 23]);
-    tail.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
     let mut items = Vec::new();
-    while !r.eq(r.p, &tail) {
+    loop {
+        if at_cut_list_tail(r) {
+            break;
+        }
         let mut k = None;
         for q in r.p..r.p + 80 {
             if isclass(r, q, &["moCompFeature_c", "moCompSolidBody_c"])? {
@@ -3318,12 +3332,34 @@ pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
         r.p = k;
         items.push(r.ptr(None)?);
     }
-    r.skip(tail.len());
+    let tail_word = r.pu32(r.p + cut_tail::WORD)?;
+    r.skip(cut_tail::LEN);
     Ok(V::map([
         ("n", n),
         ("bodies", V::from(bodies)),
         ("items", V::from(items)),
+        ("tail_word", V::from(tail_word)),
     ]))
+}
+
+/// Whether the bytes at the reader's position are a cut-list folder's tail.
+fn at_cut_list_tail(r: &Reader<'_>) -> bool {
+    let at = |offset| r.p + offset;
+    r.eq(at(cut_tail::ONE), &cut_tail::ONE_VALUE.to_le_bytes())
+        && r.eq(
+            at(cut_tail::MINUS_ONE),
+            &cut_tail::MINUS_ONE_VALUE.to_le_bytes(),
+        )
+        && matches!(r.pu32(at(cut_tail::WORD)), Ok(2 | 3))
+        && r.eq(at(cut_tail::ZEROS), &cut_tail::ZEROS_VALUE)
+        && r.eq(
+            at(cut_tail::ONE_AFTER_ZEROS),
+            &cut_tail::ONE_AFTER_ZEROS_VALUE.to_le_bytes(),
+        )
+        && r.eq(
+            at(cut_tail::ONE_LAST),
+            &cut_tail::ONE_LAST_VALUE.to_le_bytes(),
+        )
 }
 
 /// `moCutListSortOptions_c`.

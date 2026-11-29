@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::expr::Expression;
-use super::ids::{ContainerId, ParameterProgramId};
+use super::ids::ContainerId;
 use super::options::NativeOptions;
 use super::units::{Unit, ValueKind};
 use crate::features::{FeatureId, ParameterId};
@@ -37,6 +37,15 @@ pub struct DesignParameter {
         deserialize_with = "deserialize_owner"
     )]
     pub owner: Option<ParameterOwner>,
+    /// The parameter's place, from 0, in the one list where the source lists
+    /// the parameters of its owner, or of its scope where `owner` is `None`.
+    /// It orders display only. `None` where the source lists none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_position"
+    )]
+    pub position: Option<u32>,
     /// The source's name without its owner's name. `None` only for a
     /// spreadsheet cell with no alias.
     #[serde(
@@ -147,8 +156,6 @@ pub enum ParameterDefinition {
     /// Geometry determines the value: a reference dimension.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Driven,
-    /// A parameter program sets the value.
-    Assigned(ParameterProgramId),
     /// The source holds the parameter with no value and no definition of it.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Unset,
@@ -289,6 +296,7 @@ cadmpeg_core::named_optional_field!(deserialize_mate<T>, T, "mate");
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_owner<T>, T, "owner");
+cadmpeg_core::named_optional_field!(deserialize_position<T>, T, "position");
 cadmpeg_core::named_optional_field!(deserialize_tolerance<T>, T, "tolerance");
 cadmpeg_core::named_optional_field!(deserialize_unit<T>, T, "unit");
 cadmpeg_core::named_optional_field!(deserialize_value<T>, T, "value");

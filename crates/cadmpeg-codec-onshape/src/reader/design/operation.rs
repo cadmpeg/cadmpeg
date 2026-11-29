@@ -285,7 +285,7 @@ fn bound<Q>(parameter: Option<ParameterId>, value: Q) -> Dimension<Q> {
 fn native(kind: &str) -> FeatureOperation {
     FeatureOperation::Native {
         kind: cadmpeg_ir::design::names::CodecName::new(
-            &cadmpeg_ir::codec_id!(crate::dialect::FORMAT),
+            &cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
             kind,
         )
         .unwrap_or_else(|| cadmpeg_ir::codec_name!("onshape:feature")),
@@ -591,6 +591,9 @@ fn extrude(
             end: Box::new(end),
         },
     };
+    let span_unresolved = (bound == Some("UP_TO_NEXT")
+        && source.peek_flag("hasOffset") != Ok(false))
+        || (second_offset_active && source.peek_flag("hasSecondDirectionOffset") != Ok(false));
     let origin = if source.flag("startOffset")? {
         match source.tag("startOffsetBound") {
             Some("BLIND") => {
@@ -688,11 +691,13 @@ fn extrude(
     Ok(FeatureOperation::Extrude(Box::new(Extrude {
         profile,
         loops: None,
-        direction: Some(ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(reversed)),
-        }),
+        direction: (source.peek_flag("hasExtrudeDirection") == Ok(false)).then_some(
+            ExtrudeDirection::ProfileNormal {
+                reversed: Some(Dimension::Literal(reversed)),
+            },
+        ),
         origin: Some(origin),
-        span: Some(span),
+        span: (!span_unresolved).then_some(span),
         draft,
         fit: None,
         outside: None,
@@ -1170,6 +1175,7 @@ fn sweep_twist(
             id: id.clone(),
             scope: context.scope.clone(),
             owner: Some(ParameterOwner::Feature(feature.id.clone())),
+            position: None,
             name: Some(cadmpeg_core::nonblank_const!("Total twist")),
             kind: ValueKind::Quantity(Quantity::ANGLE),
             unit: None,

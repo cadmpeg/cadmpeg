@@ -9,8 +9,6 @@
         "features": [],
         "names": [],
         "parameters": [],
-        "programs": [],
-        "publications": [],
         "scopes": [],
         "sheet_metal_rules": [],
         "sketch_constraints": [],
@@ -269,23 +267,9 @@
           ]
         }
       },
-      "process": {
-        "features": [],
-        "groups": [],
-        "machines": [],
-        "operations": [],
-        "parameters": [],
-        "presets": [],
-        "programs": [],
-        "setups": [],
-        "states": [],
-        "toolpaths": [],
-        "tools": []
-      },
       "scope": {
         "design": true,
-        "model": true,
-        "process": true
+        "model": true
       },
       "source": {
         "attributes": {},
@@ -529,6 +513,11 @@
             "offset": 231,
             "stream": "nx:parasolid#0:partition",
             "tag": "PLANE"
+          },
+          "nx:s0:surface-curve-record#25": {
+            "offset": 609,
+            "stream": "nx:s0",
+            "tag": "SP_CURVE"
           },
           "nx:s0:vertex#10": {
             "offset": 389,

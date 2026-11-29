@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
 //! Inspect and decode PTC Creo View (`ProductView`) `.pvz` packages.
 //!
 //! A `.pvz` package is a ZIP archive. It holds one `.pvs` structure member
@@ -64,7 +63,7 @@ use cadmpeg_ir::ContainerSummary;
 pub struct PvzCodec;
 
 impl CodecBackend for PvzCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::FORMAT);
+    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
 
     fn detect_impl(
         &self,

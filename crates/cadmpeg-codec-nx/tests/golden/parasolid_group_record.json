@@ -9,8 +9,6 @@
         "features": [],
         "names": [],
         "parameters": [],
-        "programs": [],
-        "publications": [],
         "scopes": [],
         "sheet_metal_rules": [],
         "sketch_constraints": [],
@@ -222,23 +220,9 @@
           ]
         }
       },
-      "process": {
-        "features": [],
-        "groups": [],
-        "machines": [],
-        "operations": [],
-        "parameters": [],
-        "presets": [],
-        "programs": [],
-        "setups": [],
-        "states": [],
-        "toolpaths": [],
-        "tools": []
-      },
       "scope": {
         "design": true,
-        "model": true,
-        "process": true
+        "model": true
       },
       "source": {
         "attributes": {},
@@ -448,6 +432,11 @@
             "offset": 301,
             "stream": "nx:parasolid#0:partition",
             "tag": "LINE"
+          },
+          "nx:s0:parasolid-group#368-10": {
+            "offset": 368,
+            "stream": "nx:s0",
+            "tag": "PARASOLID_GROUP_RECORD"
           },
           "nx:s0:pt#0": {
             "offset": 71,

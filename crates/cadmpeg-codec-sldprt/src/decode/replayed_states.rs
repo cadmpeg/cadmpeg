@@ -12,7 +12,8 @@ use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::brep::attrib::NativeIdentity;
-use crate::brep::graph::{decode_bodies, Brep, DroppedRecord};
+use crate::brep::graph::{decode_bodies_with_solves, Brep, DroppedRecord};
+use crate::brep::replay_solves::ReplaySolves;
 use crate::container::Section;
 use crate::loss::SldprtLossCode;
 
@@ -36,6 +37,7 @@ pub(crate) fn decode_state(
     section: Section<'_>,
     qualifier: Option<&str>,
     transmit: &[u8],
+    solves: Option<&ReplaySolves>,
 ) -> Result<Result<DecodedState, String>, CodecError> {
     let header = match crate::parasolid::stream_header(transmit) {
         Ok(Some(header)) => header,
@@ -43,7 +45,12 @@ pub(crate) fn decode_state(
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(error) => return Ok(Err(error.to_string())),
     };
-    let mut brep = match decode_bodies(ctx, &[(transmit, &header)], section.source_stream()) {
+    let mut brep = match decode_bodies_with_solves(
+        ctx,
+        &[(transmit, &header)],
+        section.source_stream(),
+        solves,
+    ) {
         Ok(brep) => brep,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(error) => return Ok(Err(error.to_string())),

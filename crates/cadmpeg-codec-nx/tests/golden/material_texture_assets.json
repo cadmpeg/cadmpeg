@@ -9,8 +9,6 @@
         "features": [],
         "names": [],
         "parameters": [],
-        "programs": [],
-        "publications": [],
         "scopes": [],
         "sheet_metal_rules": [],
         "sketch_constraints": [],
@@ -226,23 +224,9 @@
           ]
         }
       },
-      "process": {
-        "features": [],
-        "groups": [],
-        "machines": [],
-        "operations": [],
-        "parameters": [],
-        "presets": [],
-        "programs": [],
-        "setups": [],
-        "states": [],
-        "toolpaths": [],
-        "tools": []
-      },
       "scope": {
         "design": true,
-        "model": true,
-        "process": true
+        "model": true
       },
       "source": {
         "attributes": {},
@@ -365,6 +349,14 @@
     "source_fidelity": {
       "annotations": {
         "exactness": {
+          "nx:container:material-texture#0:asset": {
+            "fields": {
+              "id": "derived",
+              "media_type": "derived",
+              "native_ref": "derived"
+            },
+            "kind": "fields"
+          },
           "nx:container:parasolid#0": {
             "entity": "derived",
             "fields": {
@@ -423,6 +415,11 @@
           }
         },
         "provenance": {
+          "nx:container:material-texture#0:asset": {
+            "offset": 400,
+            "stream": "nx:container",
+            "tag": "MATERIAL_TEXTURE_ASSET"
+          },
           "nx:container:parasolid#0": {
             "offset": 178,
             "stream": "nx:container",

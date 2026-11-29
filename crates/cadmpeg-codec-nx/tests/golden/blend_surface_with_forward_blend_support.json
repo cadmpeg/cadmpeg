@@ -9,8 +9,6 @@
         "features": [],
         "names": [],
         "parameters": [],
-        "programs": [],
-        "publications": [],
         "scopes": [],
         "sheet_metal_rules": [],
         "sketch_constraints": [],
@@ -340,23 +338,9 @@
           ]
         }
       },
-      "process": {
-        "features": [],
-        "groups": [],
-        "machines": [],
-        "operations": [],
-        "parameters": [],
-        "presets": [],
-        "programs": [],
-        "setups": [],
-        "states": [],
-        "toolpaths": [],
-        "tools": []
-      },
       "scope": {
         "design": true,
-        "model": true,
-        "process": true
+        "model": true
       },
       "source": {
         "attributes": {},
@@ -582,6 +566,16 @@
           "nx:s0:blend-surf#1": {
             "offset": 539,
             "stream": "nx:parasolid#0:partition",
+            "tag": "BLEND_SURF"
+          },
+          "nx:s0:blend-surface-record#12": {
+            "offset": 473,
+            "stream": "nx:s0",
+            "tag": "BLEND_SURF"
+          },
+          "nx:s0:blend-surface-record#20": {
+            "offset": 539,
+            "stream": "nx:s0",
             "tag": "BLEND_SURF"
           },
           "nx:s0:body#2": {

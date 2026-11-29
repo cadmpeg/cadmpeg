@@ -63,6 +63,7 @@
             "name": "length",
             "native_options": {},
             "native_ref": "nx:om-entry-0:expression#399",
+            "position": 0,
             "scope": "nx:document:product-definition#root",
             "source_settings": {},
             "unit": [
@@ -77,8 +78,6 @@
             }
           }
         ],
-        "programs": [],
-        "publications": [],
         "scopes": [
           {
             "active_arrangements": [],
@@ -485,23 +484,9 @@
           ]
         }
       },
-      "process": {
-        "features": [],
-        "groups": [],
-        "machines": [],
-        "operations": [],
-        "parameters": [],
-        "presets": [],
-        "programs": [],
-        "setups": [],
-        "states": [],
-        "toolpaths": [],
-        "tools": []
-      },
       "scope": {
         "design": true,
-        "model": true,
-        "process": true
+        "model": true
       },
       "source": {
         "attributes": {},
@@ -596,6 +581,7 @@
               "definition": "derived",
               "kind": "derived",
               "native_ref": "derived",
+              "position": "derived",
               "unit": "derived",
               "value": "derived"
             },

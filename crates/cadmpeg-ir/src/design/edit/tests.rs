@@ -40,7 +40,9 @@ use crate::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use crate::features::geometry::FinitePoint3;
 use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::pmi::LimitsAndFits;
+use crate::pmi::{
+    FitZone, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
+};
 use crate::scalar::{FiniteReal, Length};
 use crate::topology::{Body, BodyKind, Region};
 use crate::CadIr;
@@ -159,6 +161,7 @@ fn parameter(
         id: parameter_id(key),
         scope: definition_id(),
         owner: None,
+        position: None,
         name: Some(NonBlankString::new(format!("p{key}")).unwrap()),
         kind,
         unit: None,
@@ -315,6 +318,77 @@ fn timeline() -> CadIr {
     document
 }
 
+#[test]
+fn pmi_fit_cache_is_cleared_only_for_dependent_dimensions() {
+    let mut document = timeline();
+    document.design.parameters[1] = length(2, neutral("5[mm]", &[], &[]), Some(5.0));
+    let deviations = Deviations {
+        upper: real(0.1),
+        lower: real(0.0),
+    };
+    let fit = |cached: FitDeviations| Tolerance::Fit {
+        fit: LimitsAndFits {
+            form_variance: "H".into(),
+            zone: FitZone::Hole,
+            grade: "7".into(),
+            source: None,
+        },
+        mate: None,
+        deviations: Some(cached),
+    };
+    let annotation = |key: u32, nominal: Dimension<_>, tolerance: Tolerance| {
+        let mut dimension = PmiDimension::new(PmiDimensionKind::Diameter);
+        dimension.nominal = Some(nominal);
+        dimension.tolerance = Some(tolerance);
+        PmiAnnotation {
+            id: id("pmi", key),
+            name: None,
+            visible: None,
+            targets: Vec::new(),
+            definition: PmiDefinition::Dimension(dimension),
+            native_ref: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }
+    };
+    document.model.pmi = vec![
+        annotation(
+            1,
+            Dimension::Parameter(parameter_id(1)),
+            fit(FitDeviations::Cell(deviations.clone())),
+        ),
+        annotation(
+            2,
+            Dimension::Parameter(parameter_id(1)),
+            fit(FitDeviations::Own(deviations.clone())),
+        ),
+        annotation(
+            3,
+            Dimension::Parameter(parameter_id(2)),
+            fit(FitDeviations::Unchecked(deviations.clone())),
+        ),
+    ];
+    document
+        .set_dimension(
+            &parameter_id(1),
+            Literal::Number {
+                value: real(20.0),
+                unit: mm(),
+            },
+        )
+        .unwrap();
+    let cached = |key: usize| match &document.model.pmi[key].definition {
+        PmiDefinition::Dimension(dimension) => match &dimension.tolerance {
+            Some(Tolerance::Fit { deviations, .. }) => deviations.clone(),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(cached(0), None);
+    assert_eq!(cached(1), Some(FitDeviations::Own(deviations.clone())));
+    assert_eq!(cached(2), Some(FitDeviations::Unchecked(deviations)));
+}
+
 /// Gives the timeline's scope configuration 9, a base with no overrides,
 /// as its active configuration, and makes every evaluation one of it.
 fn with_base(document: &mut CadIr) {
@@ -322,6 +396,7 @@ fn with_base(document: &mut CadIr) {
         id: configuration(9),
         scope: definition(),
         name: "Base".to_owned(),
+        position: None,
         parent: None,
         comment: None,
         overrides: Overrides::default(),
@@ -461,6 +536,7 @@ fn a_dimension_resolves_through_the_active_configuration() {
         id: configuration(1),
         scope: definition(),
         name: "Long".to_owned(),
+        position: None,
         parent: None,
         comment: None,
         overrides: Overrides {
@@ -534,6 +610,7 @@ fn stateless_features_follow_their_configuration() {
         id: configuration(1),
         scope: definition(),
         name: "Lean".to_owned(),
+        position: None,
         parent: None,
         comment: None,
         overrides: Overrides {
@@ -754,6 +831,7 @@ fn a_resolver_reports_a_configuration_that_is_its_own_ancestor() {
             id: configuration(key),
             scope: definition(),
             name: format!("C{key}"),
+            position: None,
             parent: Some(configuration(parent)),
             comment: None,
             overrides: Overrides::default(),
@@ -799,6 +877,7 @@ fn set_dimension_marks_dependents_and_recomputes_caches() {
         id: configuration(1),
         scope: definition(),
         name: "Other".to_owned(),
+        position: None,
         parent: None,
         comment: None,
         overrides: Overrides {
@@ -973,6 +1052,7 @@ fn an_occurrence_value_resolves_through_the_arrangement_in_force() {
         id: configuration(1),
         scope: definition(),
         name: "Seven".to_owned(),
+        position: None,
         parent: None,
         comment: None,
         overrides: Overrides {
@@ -1289,6 +1369,7 @@ fn removing_a_member_rebases_and_retargets() {
         id: configuration(1),
         scope: definition(),
         name: "Only".to_owned(),
+        position: None,
         parent: None,
         comment: None,
         overrides: Overrides {
@@ -1673,6 +1754,7 @@ fn configured() -> CadIr {
             id: configuration(key),
             scope: definition(),
             name: format!("C{key}"),
+            position: None,
             parent: None,
             comment: None,
             overrides: Overrides::default(),
@@ -1902,5 +1984,6 @@ fn switching_to_a_configuration_with_no_state_keeps_the_geometry() {
 }
 
 mod feature_overrides;
+mod state_delta;
 mod unproduced;
 mod wire_form;

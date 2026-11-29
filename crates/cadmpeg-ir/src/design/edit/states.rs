@@ -384,6 +384,65 @@ pub(super) fn compose(
 }
 
 impl CadIr {
+    /// The ids that the records of `state` reference and that keep `state`
+    /// from closing as the state of an evaluation of this document (§5.4):
+    /// each id that `state` does not hold and that is a `Topology` record of
+    /// the document, no record of it, or one of `own`, the records the state
+    /// holds outside its topology, which the caller compares with the
+    /// document's records of those ids.
+    ///
+    /// # Errors
+    ///
+    /// Returns a codec error where `ctx` refuses the work.
+    pub fn open_references(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        state: &Topology,
+        own: &BTreeSet<&str>,
+    ) -> Result<BTreeSet<String>, cadmpeg_core::CodecError> {
+        use crate::schema::rewrite::typed::RewriteIdentities;
+
+        let mut held = BTreeSet::new();
+        let mut topology = BTreeSet::new();
+        let deltas = self
+            .design
+            .evaluations
+            .iter()
+            .filter_map(|evaluation| evaluation.content.as_ref())
+            .map(|content| &content.delta.records);
+        macro_rules! ids {
+            ($($field:ident $arm:ident),*) => {$(
+                held.extend(state.$field.iter().map(ArenaRecord::record_identity));
+                topology.extend(self.geometry.$field.iter().map(ArenaRecord::record_identity));
+                for records in deltas.clone() {
+                    topology.extend(records.$field.iter().map(ArenaRecord::record_identity));
+                }
+            )*};
+        }
+        topology_arenas!(ids);
+        let index = crate::index::ModelIndex::build(self);
+        let mut open = BTreeSet::new();
+        macro_rules! scan {
+            ($($field:ident $arm:ident),*) => {$(
+                for record in &state.$field {
+                    record.visit_identity_references(ctx, &mut |target| {
+                        let inside = held.contains(target);
+                        if (!inside && own.contains(target))
+                            || crate::validate::design::resolved::leaves_state(
+                                inside, target, &topology, &index,
+                            )
+                        {
+                            open.insert(target.to_owned());
+                        }
+                        Ok(())
+                    })?;
+                }
+            )*};
+        }
+        topology_arenas!(scan);
+        Ok(open)
+    }
+
     /// The definition that lists a body among its bodies.
     pub(super) fn body_owner(&self, body: &BodyId) -> Option<&ProductDefinitionId> {
         self.model
@@ -493,56 +552,6 @@ impl CadIr {
         let content = evaluation.content.as_ref()?;
         let base = self.base_state(&evaluation.scope, &content.base).ok()?;
         Some(base.records)
-    }
-
-    /// The records of the state the delta of the process state `id` applies
-    /// to: its chain of process bases with each delta applied over the
-    /// design state the chain starts from. `None` where a state of the chain
-    /// stores no content, a base does not resolve, or the chain is a cycle.
-    /// A current design state is the one of the scope whose current states
-    /// hold its position.
-    pub(crate) fn process_base_records(&self, id: &str) -> Option<Topology> {
-        use crate::process::state::ProcessBase;
-        let content = |id: &str| {
-            self.process
-                .states
-                .iter()
-                .find(|state| state.id.as_str() == id)
-                .and_then(|state| state.content.as_ref())
-        };
-        let mut deltas = Vec::new();
-        let mut base = &content(id)?.base;
-        let mut state = loop {
-            match base {
-                ProcessBase::State(parent) => {
-                    if deltas.len() >= self.process.states.len() {
-                        return None;
-                    }
-                    let parent = content(parent.as_str())?;
-                    deltas.push(&parent.delta);
-                    base = &parent.base;
-                }
-                ProcessBase::Design(StateBase::Current(at)) => {
-                    let mut holders = self.design.scopes.iter().filter_map(|scope| {
-                        let current = scope.current.iter().find(|current| &current.at == at)?;
-                        Some((scope, current))
-                    });
-                    let (scope, current) = holders.next()?;
-                    if holders.next().is_some() {
-                        return None;
-                    }
-                    break self.extent(&scope.definition, current).ok()?;
-                }
-                ProcessBase::Design(StateBase::Empty) => break State::default(),
-                ProcessBase::Design(StateBase::Evaluation(evaluation)) => {
-                    break self.resolved(evaluation).ok()?;
-                }
-            }
-        };
-        for delta in deltas.into_iter().rev() {
-            state.apply(delta);
-        }
-        Some(state.records)
     }
 
     /// An evaluation's state: its chain of bases with each delta applied.
