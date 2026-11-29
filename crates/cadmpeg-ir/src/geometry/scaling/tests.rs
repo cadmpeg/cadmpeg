@@ -450,7 +450,12 @@ fn a_scaled_polyline_keeps_its_parameters_and_refuses_only_overflow() {
             .collect::<Vec<_>>(),
         vec![Point3::new(25.4, 0.0, 0.0), Point3::new(0.0, 25.4, 0.0)]
     );
-    assert_eq!(scaled.chordal_deflection().get(), 0.0);
+    assert_eq!(
+        scaled
+            .chordal_deflection()
+            .map(crate::scalar::NonNegativeReal::get),
+        Some(0.0)
+    );
 
     let refusal = |message: &str| {
         Err(ScaleRefusal::Samples(GeometryLayoutError::Layout(

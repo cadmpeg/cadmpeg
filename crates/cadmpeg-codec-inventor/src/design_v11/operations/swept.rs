@@ -544,12 +544,19 @@ pub(super) fn operation(
                     cadmpeg_ir::codec_name!("inventor:allow_multi_profile_faces"),
                     *allow_multi_profile_faces,
                 );
+                let mut native_options = BTreeMap::default();
+                if let Some(angle) = twist {
+                    native_options.insert(
+                        cadmpeg_ir::codec_name!("inventor:sweep_twist"),
+                        NativeOption::Angle(Dimension::Literal(*angle)),
+                    );
+                }
                 FeatureOperation::Sweep(Box::new(new::Sweep {
                     section: new::SweepSection::Profile(selections::planar(section, sketches)?),
                     path: selections::path(path.as_ref().ok_or("the sweep path is absent")?)?,
                     controls: new::SweepControls {
                         orientation: orient,
-                        twist: twist.map(|value| new::Twist::Angle(Dimension::Literal(value))),
+                        twist: None,
                         scaling: taper
                             .map(|value| new::ScalingLaw::Taper(Dimension::Literal(value))),
                     },
@@ -582,7 +589,7 @@ pub(super) fn operation(
                         }
                     }),
                     output,
-                    native_options: BTreeMap::default(),
+                    native_options,
                     source_settings: settings,
                 }))
             }

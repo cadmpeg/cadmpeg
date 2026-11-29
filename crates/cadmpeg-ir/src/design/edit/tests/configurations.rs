@@ -27,7 +27,7 @@ fn configuration_with(
     DesignConfiguration {
         id: configuration(key),
         scope: definition(),
-        name: format!("C{key}"),
+        name: cadmpeg_core::text::NonBlankString::new(format!("C{key}")),
         position: None,
         parent: None,
         comment: None,

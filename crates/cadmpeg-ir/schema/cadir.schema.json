@@ -2171,11 +2171,11 @@
           "$ref": "#/$defs/ProductDefinitionId"
         },
         "name": {
-          "description": "The arrangement's name.",
+          "description": "The arrangement's name. Absent when the source states none.",
           "$ref": "#/$defs/NonBlankString"
         },
         "kind": {
-          "description": "What the arrangement overrides.",
+          "description": "What the arrangement overrides. Absent when the source states no kind.",
           "$ref": "#/$defs/ArrangementKind"
         },
         "configuration": {
@@ -2216,8 +2216,6 @@
       "required": [
         "id",
         "scope",
-        "name",
-        "kind",
         "overrides",
         "appearances",
         "moves",
@@ -4602,7 +4600,7 @@
       "type": "object",
       "properties": {
         "normal_map": {
-          "description": "Whether the bitmap stores tangent-space normals instead of heights.",
+          "description": "Whether the bitmap stores tangent-space normals instead of heights.\nAbsent when the source does not state which.",
           "type": "boolean"
         },
         "depth": {
@@ -4616,10 +4614,7 @@
           "format": "double"
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "normal_map"
-      ]
+      "additionalProperties": false
     },
     "CacheContract_CacheFirstCurveForm": {
       "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
@@ -11140,8 +11135,8 @@
           "$ref": "#/$defs/ProductDefinitionId"
         },
         "name": {
-          "description": "The configuration's name, which identifies it.",
-          "type": "string"
+          "description": "The configuration's name. Absent when the source states none.",
+          "$ref": "#/$defs/NonBlankString"
         },
         "position": {
           "description": "The configuration's place, from 0, in the one list where the source\nlists the configurations of its scope. It orders display only. `None`\nwhere the source lists none.",
@@ -11185,7 +11180,6 @@
       "required": [
         "id",
         "scope",
-        "name",
         "overrides",
         "active_arrangements",
         "materials"
@@ -20765,16 +20759,16 @@
               "$ref": "#/$defs/PolylineSamples"
             },
             "chordal_deflection": {
-              "description": "Maximum chordal deviation recorded by the source.",
+              "description": "Maximum chordal deviation recorded by the source. Absent when the\nsource states none.",
               "type": "number",
-              "format": "double"
+              "format": "double",
+              "default": null
             }
           },
           "additionalProperties": false,
           "required": [
             "kind",
-            "samples",
-            "chordal_deflection"
+            "samples"
           ]
         },
         {
@@ -35254,7 +35248,7 @@
       ]
     },
     "PolygonalSurface": {
-      "description": "Source-native polygonal surface with an explicit chordal error bound.",
+      "description": "Source-native polygonal surface. `chordal_deflection` is the source's\nchordal error bound, absent when the source states none.",
       "type": "object",
       "properties": {
         "vertices": {
@@ -35277,14 +35271,14 @@
           }
         },
         "chordal_deflection": {
+          "description": "Maximum chordal deviation recorded by the source. Absent when the\nsource states none.",
           "type": "number",
           "format": "double"
         }
       },
       "required": [
         "vertices",
-        "triangles",
-        "chordal_deflection"
+        "triangles"
       ]
     },
     "PolylineSamples": {
@@ -45571,16 +45565,16 @@
               "$ref": "#/$defs/PolylineSamples"
             },
             "chordal_deflection": {
-              "description": "Maximum chordal deviation recorded by the source.",
+              "description": "Maximum chordal deviation recorded by the source. Absent when the\nsource states none.",
               "type": "number",
-              "format": "double"
+              "format": "double",
+              "default": null
             }
           },
           "additionalProperties": false,
           "required": [
             "kind",
-            "samples",
-            "chordal_deflection"
+            "samples"
           ]
         },
         {
@@ -53515,6 +53509,47 @@
         }
       ]
     },
+    "TextureAssetId": {
+      "description": "The source identity of one texture asset.\n\nA GUID and a document asset id are different facts. The arm says which\none the file stated.",
+      "oneOf": [
+        {
+          "description": "The source texture asset's GUID.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "guid"
+            },
+            "value": {
+              "$ref": "#/$defs/NonBlankString"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The id of the texture's record in the document's assets.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "asset"
+            },
+            "value": {
+              "$ref": "#/$defs/AssetId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "TextureCoordinateAddressing": {
       "description": "The mesh element that each value of a texture-coordinate set belongs to.",
       "oneOf": [
@@ -53647,8 +53682,8 @@
       "type": "object",
       "properties": {
         "asset_guid": {
-          "description": "Source texture asset GUID or the id of its record in the document assets.",
-          "type": "string"
+          "description": "Source texture asset GUID, or the id of its record in the document assets.",
+          "$ref": "#/$defs/TextureAssetId"
         },
         "slot": {
           "description": "Shader property receiving this texture, such as `generic_diffuse`.",

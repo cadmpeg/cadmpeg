@@ -152,8 +152,8 @@ fn restated_document() -> CadIr {
         .push(crate::design::configuration::Arrangement {
             id: crate::design::ids::ArrangementId::mint(OPEN).unwrap(),
             scope: ir.design.scopes[0].definition.clone(),
-            name: cadmpeg_core::nonblank_literal!("Open"),
-            kind: crate::design::configuration::ArrangementKind::Positional,
+            name: Some(cadmpeg_core::nonblank_literal!("Open")),
+            kind: Some(crate::design::configuration::ArrangementKind::Positional),
             configuration: None,
             overrides: crate::design::configuration::Overrides::default(),
             appearances: Vec::new(),

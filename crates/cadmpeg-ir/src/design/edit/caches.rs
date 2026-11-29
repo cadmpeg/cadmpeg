@@ -248,7 +248,7 @@ impl CadIr {
         {
             if !in_force[..own]
                 .iter()
-                .any(|held| held.kind == arrangement.kind)
+                .any(|held| held.replaces(arrangement))
             {
                 in_force.push(arrangement);
             }

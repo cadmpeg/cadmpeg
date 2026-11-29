@@ -59,7 +59,15 @@ impl StaleStates {
             .design
             .configurations
             .iter()
-            .map(|configuration| (&configuration.id, configuration.name.as_str()))
+            .map(|configuration| {
+                (
+                    &configuration.id,
+                    configuration
+                        .name
+                        .as_ref()
+                        .map(cadmpeg_core::text::NonBlankString::as_str),
+                )
+            })
             .collect::<BTreeMap<_, _>>();
         for evaluation in &ir.design.evaluations {
             if evaluation.status == EvaluationStatus::Current {
@@ -68,8 +76,8 @@ impl StaleStates {
             let name = evaluation
                 .configuration
                 .as_ref()
-                .and_then(|id| names.get(id))
-                .map(|name| (*name).to_owned());
+                .and_then(|id| names.get(id).copied().flatten())
+                .map(str::to_owned);
             states.configurations.extend(name.clone());
             states
                 .evaluations
@@ -79,7 +87,7 @@ impl StaleStates {
         }
         for scope in &ir.design.scopes {
             let name = match &scope.active_configuration {
-                Some(id) => names.get(id).map(|name| (*name).to_owned()),
+                Some(id) => names.get(id).copied().flatten().map(str::to_owned),
                 None => Some(super::active_configuration_name(ir)),
             };
             for current in &scope.current {

@@ -1379,7 +1379,10 @@ fn prepare_write(
         records.file.write_all(&record)?;
         written_carriers.insert(curve.id.as_str());
         if let CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)) = &curve.geometry {
-            if polyline.chordal_deflection().get() > 0.0 {
+            if polyline
+                .chordal_deflection()
+                .is_some_and(|value| value.get() > 0.0)
+            {
                 deflected.push(curve.id.as_str().to_owned());
             }
         }

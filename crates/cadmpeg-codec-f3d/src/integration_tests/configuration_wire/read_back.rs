@@ -444,7 +444,7 @@ fn patch_charges_a_blank_literal_part_number_that_reads_as_the_row_name() {
     let (source, _) = wire::fixture(true);
     let mut ir = source.ir().clone();
     let b = wire::named_mut(&mut ir, "B");
-    b.name = "Blue".into();
+    b.name = cadmpeg_core::text::NonBlankString::new("Blue");
     let id = b.id.clone();
     b.overrides
         .definitions

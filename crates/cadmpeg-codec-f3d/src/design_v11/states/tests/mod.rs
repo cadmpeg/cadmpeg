@@ -328,7 +328,7 @@ fn a_scope_with_configurations_and_no_active_one_states_no_evaluation() {
     design.ir.design.configurations.push(DesignConfiguration {
         id: ConfigurationId::mint("test:design:configuration#large").expect("identity grammar"),
         scope: definition.clone(),
-        name: "Large".to_owned(),
+        name: cadmpeg_core::text::NonBlankString::new("Large".to_owned()),
         parent: None,
         position: None,
         comment: None,

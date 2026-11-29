@@ -103,7 +103,7 @@ fn configuration(name: &str) -> DesignConfiguration {
         id: ConfigurationId::mint(format!("test:design:configuration#{name}")).unwrap(),
         scope: root(),
         position: None,
-        name: name.to_owned(),
+        name: cadmpeg_core::text::NonBlankString::new(name.to_owned()),
         parent: None,
         comment: None,
         overrides: Overrides::default(),
@@ -424,7 +424,7 @@ fn configuration_feature_columns_bind_the_emitted_sketch_scope() {
         .design
         .configurations
         .iter()
-        .find(|row| row.name == "B")
+        .find(|row| row.name.as_ref().is_some_and(|name| name == "B"))
         .unwrap();
     assert_eq!(
         b.overrides
