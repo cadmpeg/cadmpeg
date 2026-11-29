@@ -1130,7 +1130,7 @@ macro_rules! declare_design {
             fn read_from(home: &mut read::Home<'_, '_, '_>) -> Self {
                 Self {
                     $($field: home.arena(stringify!($field), <$ty as crate::schema::ArenaRecord>::record_identity),)*
-                    names: home.value("names"),
+                    names: home.names(),
                 }
             }
 

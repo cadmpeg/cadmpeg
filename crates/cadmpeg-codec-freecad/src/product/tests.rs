@@ -1889,12 +1889,17 @@ fn assembly_joints_and_linked_prototypes_are_not_occurrences() {
             "fcstd:model:product_definition#document:root"
         ])
     );
-    let connectors = model.assembly_joints[0].connectors().collect::<Vec<_>>();
-    assert!(matches!(
-        &connectors[0].operand.container,
-        cadmpeg_ir::OperandContainer::Occurrence { occurrence, .. }
-            if occurrence.as_str() == "fcstd:model:occurrence#BlockLink:instance"
-    ));
+    assert!(model.assembly_joints.is_empty());
+    let grounded = result
+        .ir()
+        .design
+        .scopes
+        .iter()
+        .flat_map(|scope| scope.occurrences.iter())
+        .filter(|(_, state)| state.grounded == Some(true))
+        .map(|(id, _)| id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(grounded, ["fcstd:model:occurrence#BlockLink:instance"]);
     assert_valid_document(result.ir());
 }
 #[test]
