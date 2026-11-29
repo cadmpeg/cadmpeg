@@ -4,8 +4,8 @@ use super::{design_stream, push_constant_finding, Ctx};
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::HashSet;
 
-/// Every chamfer set names a reference-table member of its scope as its edge
-/// group, the scope itself, and owners of its scope whose parameters belong to
+/// Every chamfer set names reference-table members of its scope as its edge
+/// and face groups, the scope itself, and owners of its scope whose parameters belong to
 /// the namespace of its specification.
 pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     use crate::design::decode::scopes::chamfer_set::{
@@ -69,11 +69,15 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                         && owned_kind(angle_owner_record_index, ANGLE_KINDS)
                 }
             };
-            spec && groups.insert(set.group_record_index)
-                && scope
-                    .reference_members()
-                    .values()
-                    .any(|member| *member == set.group_record_index)
+            spec && std::iter::once(set.group_record_index)
+                .chain(set.face_group_record_index)
+                .all(|group| {
+                    groups.insert(group)
+                        && scope
+                            .reference_members()
+                            .values()
+                            .any(|member| *member == group)
+                })
         }) && list.sets.iter().all(|set| set.entry_count > 0)
             && list
                 .sets

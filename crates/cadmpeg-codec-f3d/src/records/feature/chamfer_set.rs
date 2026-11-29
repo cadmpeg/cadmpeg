@@ -84,6 +84,13 @@ pub(crate) struct DesignChamferSet {
     pub(crate) frame_length: u64,
     /// Construction-operand group of the scope that this set treats.
     pub(crate) group_record_index: u32,
+    /// Face-role construction-operand group whose faces add to the set's selection.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_face_group_record_index"
+    )]
+    pub(crate) face_group_record_index: Option<u32>,
     /// Parameter owners of the set's dimensional specification.
     pub(crate) spec: DesignChamferSetSpec,
     /// Indexed record referenced after the fixed words.
@@ -96,6 +103,12 @@ pub(crate) struct DesignChamferSet {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) distance_reversed: bool,
 }
+
+cadmpeg_core::named_optional_field!(
+    deserialize_face_group_record_index,
+    u32,
+    "face_group_record_index"
+);
 
 /// Parameter owners of one chamfer set's dimensional specification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]

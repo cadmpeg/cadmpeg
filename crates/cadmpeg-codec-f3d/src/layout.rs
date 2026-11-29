@@ -888,6 +888,34 @@ pub(crate) mod chamfer_set_equal {
     pub(crate) const SCOPE_REFERENCE: usize = 72;
 }
 
+/// Byte offsets for the `chamfer_set_equal_face_group` record.
+///
+/// Spec §3.1. Record length 93 B.
+pub(crate) mod chamfer_set_equal_face_group {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 93;
+    /// Offset of `tangent_chain` (`u8`). Spec §3.1.
+    pub(crate) const TANGENT_CHAIN: usize = 21;
+    /// Offset of `distance_owner_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const DISTANCE_OWNER_REFERENCE: usize = 24;
+    /// Offset of `spec_kind` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SPEC_KIND: usize = 36;
+    /// Stated value of `spec_kind` (`u32`). Spec §3.1.
+    pub(crate) const SPEC_KIND_VALUE: u32 = 0x0000_0001;
+    /// Offset of `edge_group_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const EDGE_GROUP_REFERENCE: usize = 40;
+    /// Offset of `face_group_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const FACE_GROUP_REFERENCE: usize = 51;
+    /// Offset of `set_number` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SET_NUMBER: usize = 63;
+    /// Offset of `fixed_byte` (`u8`). Spec §3.1.
+    pub(crate) const FIXED_BYTE: usize = 67;
+    /// Offset of `auxiliary_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const AUXILIARY_REFERENCE: usize = 70;
+    /// Offset of `scope_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SCOPE_REFERENCE: usize = 82;
+}
+
 /// Byte offsets for the `chamfer_set_two_distances` record.
 ///
 /// Spec §3.1. Record length 93 B.

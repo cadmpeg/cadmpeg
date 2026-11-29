@@ -137,7 +137,9 @@ impl Inputs<'_> {
     fn chamfer_set(&self, edges: &EdgeSelection) -> Option<&DesignChamferSet> {
         let sets = &self.scope?.chamfer_sets()?.sets;
         if let Some(record) = self.group_record(edges) {
-            let mut found = sets.iter().filter(|set| set.group_record_index == record);
+            let mut found = sets.iter().filter(|set| {
+                set.group_record_index == record || set.face_group_record_index == Some(record)
+            });
             return match (found.next(), found.next()) {
                 (Some(set), None) => Some(set),
                 _ => None,

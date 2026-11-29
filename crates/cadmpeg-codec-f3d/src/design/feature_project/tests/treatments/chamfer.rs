@@ -943,3 +943,77 @@ fn reversed_two_distance_set_projects_flip_direction_and_disagreeing_sets_record
     ));
     assert_eq!(loss_count(&mixed_projected, ChamferReferenceFaceAssumed), 3);
 }
+
+#[test]
+fn a_set_applies_its_distance_to_its_edge_group_and_its_face_group() {
+    let sets = (0_u32..2)
+        .map(|ordinal| {
+            cadmpeg_core::json!({
+                "record_index":500+ordinal, "byte_offset":2000+100*u64::from(ordinal),
+                "frame_length":93, "group_record_index":100+2*ordinal,
+                "face_group_record_index":101+2*ordinal,
+                "spec":{"kind":"equal_distance", "distance_owner_record_index":10+10*ordinal},
+                "auxiliary_record_index":600+ordinal, "entry_count":1, "tangent_chain":false
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut scope = localized_chamfer_scope();
+    if let DesignScopePayloadMut::Chamfer(payload) = scope.payload_mut() {
+        payload.sets = Some(
+            json::from_value(cadmpeg_core::json!({
+                "form":"current", "corner_type":"chamfer", "entry_count":2, "sets":sets
+            }))
+            .unwrap(),
+        );
+    }
+    crate::design::test_support::name_scope_references(&mut scope, [102, 103]);
+    let mut parameters = Vec::new();
+    let mut owners = Vec::new();
+    for (ordinal, (owner, value)) in (0_u32..).zip([(10, 0.03), (20, 0.05)]) {
+        parameters.push(localized_fillet_parameter(
+            owner,
+            owner + 1,
+            "Distance",
+            Some("mm"),
+            value,
+        ));
+        let mut wire =
+            DesignParameterOwnerWire::from(localized_fillet_owner(owner, owner + 1, ordinal));
+        wire.evaluated_value = value;
+        owners.push(DesignParameterOwner::try_from(wire).unwrap());
+    }
+    let groups = |face_role: DesignOperandRole| {
+        (0..4)
+            .map(|ordinal| {
+                let role = if ordinal % 2 == 0 {
+                    DesignOperandRole::BODIES_B
+                } else {
+                    face_role
+                };
+                localized_fillet_group_with_role(100 + ordinal, ordinal, vec![200 + ordinal], role)
+            })
+            .collect::<Vec<_>>()
+    };
+    let native = groups(DesignOperandRole::ROLE_0X10);
+    let projected = project_scope(&scope, &parameters, &owners, &native);
+    let actual = projected_groups(&projected);
+    assert_eq!(actual.len(), 4);
+    for ((group, native), expected) in actual.iter().zip(&native).zip([0.3, 0.3, 0.5, 0.5]) {
+        assert!(matches!(&group.edges, EdgeSelection::Native(id) if id == &native.id));
+        assert!(matches!(group.spec, ChamferSpec::Distance { distance }
+            if (distance.get() - expected).abs() < EPS_CHAMFER_DISTANCE_MM));
+    }
+    assert_eq!(loss_count(&projected, ChamferDefinitionUnresolved), 0);
+    assert_eq!(
+        loss_count(&projected, F3dLossCode::ChamferEdgeRoleAssumed),
+        0
+    );
+    let swapped = project_scope(
+        &scope,
+        &parameters,
+        &owners,
+        &groups(DesignOperandRole::BODIES_B),
+    );
+    assert_eq!(projected_groups(&swapped).len(), 4);
+    assert_eq!(loss_count(&swapped, F3dLossCode::ChamferEdgeRoleAssumed), 2);
+}
