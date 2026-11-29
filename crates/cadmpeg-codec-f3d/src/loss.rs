@@ -510,6 +510,10 @@ pub(crate) enum F3dLossCode {
     FeatureRectangularPatternConstructionNative,
     /// A rectangular pattern or an unproved input retains its native record.
     FeatureRectangularPatternDesignNative,
+    /// A decoded swept-operation operand cannot be stated in the design layer.
+    FeatureSweptDesignOperandOmitted,
+    /// A decoded fillet or chamfer operand cannot be stated in the design layer.
+    FeatureTreatmentDesignOperandOmitted,
     /// A single linear rectangular-pattern direction record disagrees with
     /// the generated-instance run; the run direction is kept.
     FeatureRectangularPatternDirectionRecordDisagrees,
@@ -1840,6 +1844,10 @@ impl F3dLossCode {
             Self::FeatureRectangularPatternDesignNative => {
                 "feature.rectangular-pattern-design-native"
             }
+            Self::FeatureSweptDesignOperandOmitted => "feature.swept-design-operand-omitted",
+            Self::FeatureTreatmentDesignOperandOmitted => {
+                "feature.treatment-design-operand-omitted"
+            }
             Self::FeatureRectangularPatternDirectionUnresolved => {
                 "feature.rectangular-pattern-direction-unresolved"
             }
@@ -3055,6 +3063,8 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureRectangularPatternDesignNative
+            | Self::FeatureSweptDesignOperandOmitted
+            | Self::FeatureTreatmentDesignOperandOmitted
             | Self::FeatureRectangularPatternDirectionUnresolved
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureDerivedBaseUnresolved
@@ -3853,6 +3863,8 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureRectangularPatternDesignNative
+            | Self::FeatureSweptDesignOperandOmitted
+            | Self::FeatureTreatmentDesignOperandOmitted
             | Self::FeatureRectangularPatternDirectionUnresolved
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureDerivedBaseUnresolved
@@ -4870,6 +4882,8 @@ mod tests {
                 "feature.rectangular-pattern-direction-links-native",
                 "feature.rectangular-pattern-construction-native",
                 "feature.rectangular-pattern-design-native",
+                "feature.swept-design-operand-omitted",
+                "feature.treatment-design-operand-omitted",
                 "feature.rectangular-pattern-direction-record-disagrees",
                 "feature.output-state-chain-unbound",
                 "feature.output-body-unbound",
