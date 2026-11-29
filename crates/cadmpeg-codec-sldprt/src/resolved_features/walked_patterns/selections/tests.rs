@@ -200,7 +200,7 @@ fn seed_installation_preserves_both_pattern_transforms() {
 }
 
 fn lane(slot: u32) -> FeatureInputLane {
-    serde_json::from_value(serde_json::json!({
+    cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
         "id": format!("sldprt:feature-input:resolved-features#{slot}"),
         "configuration": slot.to_string(), "native_payload": ""
     }))

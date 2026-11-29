@@ -88,7 +88,7 @@ fn resolved<K: cadmpeg_ir::design::construction::ConstructionKind>(
 }
 
 fn linear_run(
-    direction: cadmpeg_ir::features::FeatureDirection3,
+    direction: cadmpeg_ir::features::geometry::FeatureDirection3,
     spacing: cadmpeg_ir::scalar::PositiveLength,
     count: u32,
 ) -> Result<cadmpeg_ir::design::ops::shared::LinearRun, &'static str> {
@@ -178,7 +178,8 @@ fn layout(transform: &PatternTransform) -> Result<PatternLayout, &'static str> {
             } else {
                 Vector3::new(0.0, 1.0, 0.0)
             };
-            let x_axis = UnitVector3::normalized_nonzero(raw.cross(basis))
+            let x_axis = cadmpeg_ir::features::geometry::FiniteVector3::new(raw.cross(basis))
+                .and_then(UnitVector3::normalized_nonzero)
                 .ok_or("degenerate plane frame")?;
             Ok(PatternLayout::Mirror(MirrorLayout {
                 plane: resolved(PlaneValue {
