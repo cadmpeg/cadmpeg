@@ -159,6 +159,39 @@ fn synthesized_body(
     let generated = super::generate::write_new(ctx, input.ir, input.missing_states, &mut bytes)?;
     let geometry_true = generated.geometry_true;
     let mut losses = generated.losses;
+    for (code, field, present) in [
+        (
+            F3dLossCode::WriterParameterToleranceOmitted,
+            "tolerance",
+            input
+                .ir
+                .design
+                .parameters
+                .iter()
+                .filter(|parameter| parameter.tolerance.is_some())
+                .map(|parameter| parameter.id.as_str())
+                .collect::<Vec<_>>(),
+        ),
+        (
+            F3dLossCode::WriterParameterDecimalsOmitted,
+            "decimal key",
+            input
+                .ir
+                .design
+                .parameters
+                .iter()
+                .filter(|parameter| parameter.decimals.is_some())
+                .map(|parameter| parameter.id.as_str())
+                .collect::<Vec<_>>(),
+        ),
+    ] {
+        if !present.is_empty() {
+            losses.push(code.note(format!(
+                "Fusion writes no {field} for these parameters: {}",
+                present.join(" ")
+            )));
+        }
+    }
     for appearance in &input.ir.model.appearances {
         let written: &[&str] = match appearance.schema.as_deref().unwrap_or("GenericSchema") {
             "GenericSchema" => &["reflectivity_at_0deg", "refraction_index"],
