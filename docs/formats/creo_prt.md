@@ -4488,7 +4488,8 @@ does not assign an owner.
 internal sketch-datum chain. A procedural recipe feature
 `F` immediately followed in feature-state order by a non-recipe feature
 `F + 1` owns the unique section definition whose `gsec3d_ptr.sketch_plane`
-entity is `F + 2`. The intermediate feature is the section datum. When more
+entity is `F + 2`. The intermediate feature is the section datum. Its plane frame is the resolved
+section placement frame: origin, section normal, and section u axis. When more
 than one definition within the same complete source-owner range selects the
 same sketch-plane entity, the chain alone does not select one definition.
 Repeated sketch-plane identifiers across distinct physical `AllFeatur` rows
