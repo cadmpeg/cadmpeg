@@ -337,3 +337,135 @@ fn unbounded_plane_rejects_conflicting_carriers() {
         IrFeatureDefinition::Operation(IrFeatureOperation::Native { .. })
     ));
 }
+
+fn section_datum_scan() -> crate::container::ContainerScan<'static> {
+    use crate::feature::definitions::{
+        DefinitionIdentity, FeatureDefinition, FeatureSection3d, FeatureSectionOrientation,
+        ReferencePlanes,
+    };
+    use crate::feature::operations::{
+        FeatureOperation, FeatureRecipe, OperationKind, OperationName, RecipeResolution,
+    };
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features.definitions.push(FeatureDefinition {
+        identity: DefinitionIdentity::Parsed {
+            schema_id: std::num::NonZeroU32::new(917),
+            owner_feature_id: Some(70),
+        },
+        body: Vec::new(),
+        parameter_frames: Vec::new(),
+        outlines: Vec::new(),
+        variables: None,
+        segments: None,
+        trim_entities: None,
+        trim_vertices: None,
+        order_table: None,
+        dimensions: None,
+        relations: None,
+        saved_section: None,
+        section_3d: Some(FeatureSection3d {
+            sketch_plane_entity_id: Some(72),
+            sketch_plane_flip: None,
+            reference_planes: ReferencePlanes::Named(Vec::new()),
+            reference_plane_datum_geometry_id: None,
+            orientation: FeatureSectionOrientation::default(),
+            dimension_ids: Vec::new(),
+            offset: 7,
+        }),
+        offset: 0,
+    });
+    for (feature_id, recipe, offset) in [
+        (70, Some(FeatureRecipe::ProtrudeRevolve), 10),
+        (71, None, 20),
+    ] {
+        scan.features.operations.push(FeatureOperation {
+            feature_id,
+            kind: OperationKind::Stored(String::new()),
+            name: OperationName::Derived,
+            recipe: RecipeResolution::from(recipe),
+            display_state_conflict: false,
+            depdb: None,
+            offset,
+        });
+    }
+    scan.features
+        .entity_tables
+        .push(crate::feature::entity::FeatureEntityTable::new(
+            71,
+            29,
+            vec![crate::feature::entity::FeatureEntityTableEntry {
+                payload: crate::feature::entity::entry_payload(0, None, None, None),
+                entity_id: 72,
+                prefixed: true,
+                offset: 0,
+                end_offset: 0,
+            }],
+            &std::collections::BTreeSet::new(),
+            0,
+        ));
+    scan.features.section_transforms.push(
+        crate::placement::FeatureSectionTransform::new(
+            917,
+            Some(70),
+            [2.0, -4.0, 9.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            7,
+        )
+        .expect("orthonormal section frame"),
+    );
+    scan
+}
+
+#[test]
+fn section_datum_frame_equals_section_placement() {
+    let scan = section_datum_scan();
+    let transform = &scan.features.section_transforms[0];
+    let expected = cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
+        Point3::from(transform.origin()),
+        transform.normal_vector(),
+        transform.u_axis_vector(),
+    )
+    .expect("section frame");
+    assert_eq!(
+        super::section_datum_frame(&scan.features, 71),
+        Some(expected)
+    );
+}
+
+#[test]
+fn section_datum_refuses_competing_definitions_and_nonadjacent_operations() {
+    let mut scan = section_datum_scan();
+    scan.features
+        .definitions
+        .push(scan.features.definitions[0].clone());
+    assert!(super::section_datum_frame(&scan.features, 71).is_none());
+    scan.features.definitions.pop();
+    let mut intervening = scan.features.operations[1].clone();
+    intervening.feature_id = 80;
+    intervening.offset = 15;
+    scan.features.operations.push(intervening);
+    assert!(super::section_datum_frame(&scan.features, 71).is_none());
+}
+
+#[test]
+fn section_datum_refuses_unresolved_placement() {
+    let mut scan = section_datum_scan();
+    scan.features.section_transforms.clear();
+    assert!(super::section_datum_frame(&scan.features, 71).is_none());
+    assert_eq!(
+        crate::decode::with_service_context(|ctx| schema_feature_definition(
+            ctx,
+            &scan,
+            &CadIr::empty(),
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            71,
+            Some(SchemaClass::DatumPlane),
+            "Datum Plane",
+        ))
+        .expect("unresolved placement remains decodable"),
+        IrFeatureDefinition::Operation(IrFeatureOperation::Unresolved {
+            family: UnresolvedFamily::DatumPlane,
+        }),
+    );
+}

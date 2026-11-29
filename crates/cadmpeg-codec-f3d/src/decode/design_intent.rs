@@ -494,6 +494,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 &mut sketch_relations,
                 &mut sketch_losses,
             )?;
+            crate::design::sketch_project::retain_construction(
+                &sketch_points,
+                &mut sketch_curve_identities,
+                &sketch_relations,
+                &sketch_texts,
+            );
             let mut design_body_bounds = crate::design::decode::body::decode_body_bounds(
                 scan,
                 &prereqs.design_entity_headers,
@@ -628,6 +634,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         );
     }
 
+    let foot_origin_placements =
+        crate::design::decode::placement_construction::work_planes::foot_origin_placements(
+            &design.design_sketch_placements,
+            &design.design_parameter_scopes,
+            &design.design_placement_constructions,
+        );
     losses.extend(
         crate::design::decode::placement_construction::work_planes::bind(
             &mut design.design_parameter_scopes,
@@ -787,6 +799,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             face_source_groups: &design.design_face_source_groups,
             body_recipe_operands: &design.design_body_recipe_operands,
             placements: &design.design_sketch_placements,
+            foot_origin: Some(&foot_origin_placements),
             placement_constructions: &design.design_placement_constructions,
             body_bindings: &prereqs.design_body_bindings,
             component_naming_spaces: &prereqs.design_component_naming_spaces,
@@ -959,7 +972,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         geometry.primary_brep,
     )?;
     losses.extend(bound_outputs.losses);
-    let omitted_copies = bound_outputs.omitted_copies;
     let feature_ids = model
         .features
         .iter()
@@ -1084,28 +1096,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut model.feature_result_topologies,
         (tool_results, replaced_tools),
     ));
-    for (producer, state_id, slots) in omitted_copies {
-        if crate::history::feature_outputs::combine_consumes_generated_bodies(
-            &model.features,
-            &producer,
-        ) {
-            continue;
-        }
-        let Some(feature) = model.features.iter().find(|feature| feature.id == producer) else {
-            continue;
-        };
-        let (note, result) =
-            crate::history::feature_outputs::omitted_copy_outputs(feature, state_id, &slots);
-        losses.push(note);
-        if let Some(result) = result.filter(|result| {
-            !model
-                .feature_result_topologies
-                .iter()
-                .any(|known| known.output_of == result.output_of)
-        }) {
-            model.feature_result_topologies.push(result);
-        }
-    }
     // After the body selections: a Split names its input-state bodies there.
     let (history_bodies, remaining_work) = crate::history::history_bodies::fill(
         ctx,
@@ -1193,7 +1183,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &design.sketch_relations,
             &design.sketch_texts,
         )
-        .with_scan(inputs.scan),
+        .with_foot_origin(&foot_origin_placements),
         geometry.tolerances.linear.get(),
     )?;
     model.sketches = planar.sketches;
@@ -1202,7 +1192,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let unprofiled = planar.unprofiled;
     let spatial = crate::design::sketch_project::project_spatial_sketch_design(
         ctx,
-        &design.design_sketch_placements,
+        (&design.design_sketch_placements, &foot_origin_placements),
         &design.sketch_points,
         &design.sketch_curve_identities,
         &design.sketch_surfaces,
@@ -1355,6 +1345,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             parameters: &prereqs.design_parameters,
             placements: &design.design_sketch_placements,
             sketches: &model.sketches,
+            foot_origin: &foot_origin_placements,
         },
         &mut losses,
     )?;
@@ -1930,6 +1921,11 @@ fn extend_related_design_records(
     )?;
     crate::design::decode::derived_base::mark_derived_base_owners(
         scan,
+        &mut design.design_parameter_scopes,
+    )?;
+    crate::design::decode::body_consumers::mark_join_consumed_bodies(
+        scan,
+        &prereqs.design_body_bindings,
         &mut design.design_parameter_scopes,
     )?;
     let mut profile_losses =

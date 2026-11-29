@@ -3578,25 +3578,13 @@ fn assemble_sketch_block_profile(
                 placement,
                 rotation,
             )?;
-            let instance_ref = |source: &str| format!("{}:{source}", instance.feature_id);
-            let native_ref = instance_ref(
-                source_entity
-                    .native_ref
-                    .as_deref()
-                    .unwrap_or(source_entity.id().as_str()),
-            );
             let mut entity = SketchEntity::new(id.clone(), input.sketch_id.clone(), geometry)
                 .with_construction(source_entity.construction)
-                .with_native_ref(Some(native_ref))
+                .with_projection_instance(Some(instance.feature_id.clone()))
+                .with_native_ref(source_entity.native_ref.clone())
                 .with_geometry_ref(source_entity.geometry_ref.clone())
-                .with_endpoint_refs(
-                    source_entity
-                        .endpoint_refs
-                        .iter()
-                        .map(|source| instance_ref(source))
-                        .collect(),
-                )
-                .with_center_ref(source_entity.center_ref.as_deref().map(instance_ref));
+                .with_endpoint_refs(source_entity.endpoint_refs.clone())
+                .with_center_ref(source_entity.center_ref.clone());
             if source_entity.construction_read() {
                 entity.read_construction(source_entity.construction);
             }
@@ -5824,6 +5812,10 @@ mod detached_legacy_sketch_tests {
             sketch_entities: &[first, second, third],
         })
         .unwrap();
+        assert!(assembled
+            .entities
+            .iter()
+            .all(|entity| entity.native_ref.is_none()));
         ir.model.sketches[0].profiles = assembled.sketch.profiles;
         ir.model.sketch_entities = assembled.entities;
         ir.model.sketch_constraints.clear();
@@ -6056,6 +6048,9 @@ mod detached_legacy_sketch_tests {
         assert_eq!(assembled.sketch.profiles.len(), 2);
         assert_eq!(assembled.entities.len(), 6);
         for instance in assembled.entities.chunks_exact(3) {
+            assert_eq!(instance[0].native_ref.as_deref(), Some("circle"));
+            assert_eq!(instance[1].native_ref.as_deref(), Some("line"));
+            assert_eq!(instance[2].native_ref.as_deref(), Some("center"));
             assert_eq!(instance[0].center_ref, instance[2].native_ref);
         }
         assert_eq!(

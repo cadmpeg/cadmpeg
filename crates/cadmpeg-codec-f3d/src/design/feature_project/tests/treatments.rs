@@ -737,7 +737,8 @@ fn fillet_edge_sets_pair_with_radii_and_leave_the_face_group_unassigned() {
             ),
         ]
     );
-    // The face group has no stated radius set, so the feature stays native.
+    // The reference table does not name group 102, so the face group takes no
+    // radius and the feature stays native.
     let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
         crate::test_support::with_decode_context(|ctx| {
             let scopes = std::slice::from_ref(&scope);
@@ -1898,7 +1899,7 @@ fn fillet_unit_conversion_rejects_finite_overflow() {
 
 mod boundary_fill;
 mod chamfer;
-
+mod fillet_set_groups;
 mod lost_group;
 mod tangency_weight;
 mod typed_treatments;

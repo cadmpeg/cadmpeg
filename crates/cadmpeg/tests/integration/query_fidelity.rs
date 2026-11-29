@@ -107,6 +107,58 @@ fn fidelity_extracts_a_contiguous_stream_byte_exactly() {
 }
 
 #[test]
+fn fidelity_extracts_source_when_the_report_is_unread() {
+    let dir = tempdir().unwrap();
+    for report_change in [
+        cadmpeg_core::json!({"losses": [{"code": {"kind": "future_loss"}, "severity": "warning", "message": "future"}]}),
+        cadmpeg_core::json!({"coverage": "future coverage"}),
+    ] {
+        let mut sidecar: serde_json::Value = json::from_slice(FIDELITY_SIDECAR.as_bytes()).unwrap();
+        for (key, value) in report_change.as_object().unwrap() {
+            sidecar["report"][key] = value.clone();
+        }
+        sidecar["future"] = cadmpeg_core::json!(true);
+        let path = write(dir.path(), "unread.fidelity.json", &sidecar.to_string());
+        let output = cadmpeg()
+            .args([
+                "query",
+                "fidelity",
+                path.to_str().unwrap(),
+                "--stream",
+                "Contents/Config-0",
+                "--binary-stdout",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"ABCDEF");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("decode sidecar report is unread"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("decode sidecar member `future` is ignored"),
+            "{stderr}"
+        );
+        for view in ["losses", "coverage"] {
+            let result = cadmpeg()
+                .args(["query", view, path.to_str().unwrap()])
+                .output()
+                .unwrap();
+            assert!(!result.status.success());
+            assert!(
+                String::from_utf8_lossy(&result.stderr).contains("decode sidecar report is unread")
+            );
+        }
+    }
+}
+
+#[test]
 fn fidelity_refuses_to_overwrite_without_force() {
     let dir = tempdir().unwrap();
     let sidecar = write(dir.path(), "m.fidelity.json", FIDELITY_SIDECAR);

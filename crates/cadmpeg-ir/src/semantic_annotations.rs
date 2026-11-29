@@ -47,9 +47,12 @@ pub struct SemanticAnnotation {
     /// Format-neutral semantic role.
     pub kind: SemanticAnnotationKind,
     /// Exact source runtime type.
-    pub runtime_type: String,
-    /// Source order among semantic annotations.
-    pub order: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_runtime_type"
+    )]
+    pub runtime_type: Option<String>,
     /// Ordered visible text fragments.
     pub text: Vec<String>,
     /// Ordered references grouped by exact source-property role.
@@ -59,7 +62,7 @@ pub struct SemanticAnnotation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "deserialize_value")]
     pub value: Option<crate::scalar::FiniteReal>,
-    /// Ordered page-space reference points, empty or one pair, in millimetres.
+    /// At most one page-space point, or two on a dimension with a dimension kind, in millimetres.
     pub reference_anchors: Vec<crate::units::FiniteVector<2>>,
     /// Stored physical text size and family.
     pub text_style: AnnotationTextStyle,
@@ -77,7 +80,7 @@ pub struct SemanticAnnotation {
         deserialize_with = "deserialize_number_format"
     )]
     pub number_format: Option<NumberFormat>,
-    /// Persisted model- or page-space annotation position.
+    /// Persisted annotation position in model space, in millimetres.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "deserialize_position")]
     pub position: Option<crate::units::FiniteVector<3>>,
@@ -95,14 +98,14 @@ pub struct SemanticAnnotation {
         deserialize_with = "deserialize_text_override"
     )]
     pub text_override: Option<String>,
-    /// Upper signed tolerance in the measurement unit; zero means unset.
+    /// Upper signed tolerance in canonical units.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_upper_tolerance"
     )]
     pub upper_tolerance: Option<crate::scalar::FiniteReal>,
-    /// Lower signed tolerance in the measurement unit; zero means unset.
+    /// Lower signed tolerance in canonical units.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -153,8 +156,13 @@ pub struct SemanticAnnotation {
     pub parameters: BTreeMap<NonBlankString, String>,
     /// Symbol, image, font, or other retained assets.
     pub assets: Vec<crate::ids::Identity>,
-    /// Native semantic annotation record supplying this entity.
-    pub native_ref: String,
+    /// Source key of the semantic annotation.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_native_ref"
+    )]
+    pub native_ref: Option<String>,
 }
 
 impl SemanticAnnotation {
@@ -164,16 +172,14 @@ impl SemanticAnnotation {
         id: SemanticAnnotationId,
         object: crate::ids::Identity,
         kind: SemanticAnnotationKind,
-        runtime_type: String,
-        order: u32,
-        native_ref: String,
+        runtime_type: Option<String>,
+        native_ref: Option<String>,
     ) -> Self {
         Self {
             id,
             object,
             kind,
             runtime_type,
-            order,
             native_ref,
             text: Vec::new(),
             references: BTreeMap::new(),
@@ -199,6 +205,8 @@ impl SemanticAnnotation {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_value, crate::scalar::FiniteReal, "value");
+cadmpeg_core::named_optional_field!(deserialize_runtime_type, String, "runtime_type");
+cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 
 cadmpeg_core::named_optional_field!(
     deserialize_position,
@@ -368,8 +376,19 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
 
     #[test]
+    fn annotation_wire_has_no_order_or_required_source_key() {
+        let wire = cadmpeg_core::json!({
+            "id": "test:model:annotation#text", "object": "test:source:object#source",
+            "kind": "text", "text": [], "references": {},
+            "reference_anchors": [], "text_style": {}, "parameters": {}, "assets": []
+        });
+        let annotation: SemanticAnnotation = json::from_value(wire.clone()).unwrap();
+        assert_eq!(json::to_value(annotation).unwrap(), wire);
+    }
+
+    #[test]
     fn physical_text_style_roundtrips_and_names_invalid_height() {
-        let wire = cadmpeg_core::json!({"id":"test:model:annotation#text", "object": "test:source:object#source", "kind":"text", "runtime_type":"Text", "order":0, "native_ref":"native", "text_style":{"height":5.0,"font_family":"osifont"}, "text": [], "references": {}, "reference_anchors": [], "parameters": {}, "assets": []});
+        let wire = cadmpeg_core::json!({"id":"test:model:annotation#text", "object": "test:source:object#source", "kind":"text", "runtime_type":"Text", "native_ref":"native", "text_style":{"height":5.0,"font_family":"osifont"}, "text": [], "references": {}, "reference_anchors": [], "parameters": {}, "assets": []});
         let annotation: SemanticAnnotation = json::from_value(wire.clone()).unwrap();
         assert_eq!(json::to_value(annotation).unwrap(), wire);
         for height in [
@@ -388,7 +407,7 @@ mod tests {
 
     #[test]
     fn dimension_wire_admission_names_optional_fields() {
-        let wire = cadmpeg_core::json!({"id": "synthetic:test:annotation#dimension", "object": "test:source:object#source", "kind": "dimension", "runtime_type": "Dimension", "order": 0, "native_ref": "native",
+        let wire = cadmpeg_core::json!({"id": "synthetic:test:annotation#dimension", "object": "test:source:object#source", "kind": "dimension", "runtime_type": "Dimension", "native_ref": "native",
             "dimension_kind": {"kind": "radius"}, "value": 12.0, "format": "%.2f", "position": [4.0, 5.0, 0.0],
             "text_override": "R12", "upper_tolerance": 0.2, "lower_tolerance": -0.1, "text": [], "references": {}, "reference_anchors": [], "text_style": {}, "parameters": {}, "assets": []});
         let annotation: SemanticAnnotation = json::from_value(wire.clone()).unwrap();
@@ -455,7 +474,7 @@ mod tests {
 
     #[test]
     fn dimension_semantics_round_trip_and_name_their_fields() {
-        let wire = cadmpeg_core::json!({"id": "synthetic:test:annotation#dimension", "object": "test:source:object#source", "kind": "dimension", "runtime_type": "Dimension", "order": 0, "native_ref": "native",
+        let wire = cadmpeg_core::json!({"id": "synthetic:test:annotation#dimension", "object": "test:source:object#source", "kind": "dimension", "runtime_type": "Dimension", "native_ref": "native",
             "dimension_kind": {"kind": "distance"}, "value": 30.0, "format": "%.2w",
             "number_format": {"prefix": "", "suffix": "", "decimals": 2, "trim_zeros": true, "unit_shown": false},
             "measured_on": "view", "basic": true, "reflex": false, "negated": true,

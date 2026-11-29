@@ -209,6 +209,7 @@ pub(crate) struct AssemblyProjection {
     pub(crate) definitions: Vec<ProductDefinition>,
     pub(crate) occurrences: Vec<Occurrence>,
     pub(crate) joints: Vec<AssemblyJoint>,
+    pub(crate) grounding_without_placement: usize,
     /// Hidden occurrences below a root occurrence; they stay in native records.
     pub(crate) nested_hidden: usize,
     pub(crate) unresolved_placements: BTreeMap<UnresolvedCause, NonZeroUsize>,
@@ -269,6 +270,7 @@ pub(crate) fn project_occurrences(
     let mut definitions = BTreeMap::<u32, ProductDefinition>::new();
     let mut occurrences = Vec::new();
     let mut joints = Vec::new();
+    let mut grounding_without_placement = 0;
     let mut unresolved_placements = BTreeMap::new();
     let mut unbuilt_placements = Vec::new();
 
@@ -305,13 +307,9 @@ pub(crate) fn project_occurrences(
 
         let suppressed = reference.state[0] & SUPPRESSED_REFERENCE_STATE != 0;
         let hidden = hidden_keys.contains(&source.occurrence_key);
-        let invisible = suppressed || hidden;
         let occurrence_id = source.occurrence_id;
-        let (transform, visible) = match placements
-            .get(&source.occurrence_id)
-            .and_then(Option::as_ref)
-        {
-            Some(placement) => {
+        let transform = match placements.get(&source.occurrence_id) {
+            Some(Some(placement)) => {
                 let source = placement.transform.checked_rows();
                 let mut rows = [source[0], source[1], source[2]];
                 let Some(transform) = (source[3].map(cadmpeg_ir::scalar::FiniteReal::get)
@@ -332,10 +330,10 @@ pub(crate) fn project_occurrences(
                     unbuilt_placements.push((occurrence_id, DropCause::InvalidTransform));
                     continue;
                 };
-                (transform, invisible.then_some(false))
+                Some(transform)
             }
-            None if suppressed => (Transform::identity(), Some(false)),
-            None => {
+            None if suppressed => None,
+            Some(None) | None => {
                 count_unresolved(&mut unresolved_placements, UnresolvedCause::Placement)?;
                 unbuilt_placements.push((occurrence_id, DropCause::Placement));
                 continue;
@@ -361,12 +359,17 @@ pub(crate) fn project_occurrences(
                 entry.insert(definition).id.clone()
             }
         };
-        let mut occurrence = Occurrence::new(id.clone(), prototype, Some(transform));
+        let mut occurrence = Occurrence::new(id.clone(), prototype, transform);
         occurrence.name = source.title.clone().filter(|title| !title.is_empty());
-        occurrence.visible = visible;
+        occurrence.suppressed = suppressed.then_some(true);
+        occurrence.visible = hidden.then_some(false);
         occurrence.native_ref = Some(source.id.clone());
         occurrences.push(occurrence);
         if let Some(grounding) = grounded_record(occurrence_record, &grounding_records) {
+            let Some(transform) = transform else {
+                grounding_without_placement += 1;
+                continue;
+            };
             ctx.charge_entities(1, "project Inventor grounded joint")?;
             let object = source
                 .component_name
@@ -410,6 +413,7 @@ pub(crate) fn project_occurrences(
         definitions: definitions.into_values().collect(),
         occurrences,
         joints,
+        grounding_without_placement,
         nested_hidden,
         unresolved_placements,
         unbuilt_placements,
@@ -1523,14 +1527,73 @@ mod tests {
         let [projected] = projection.occurrences.as_slice() else {
             panic!("one suppressed occurrence must be projected");
         };
-        assert_eq!(projected.transform, Some(Transform::identity()));
-        assert_eq!(projected.visible, Some(false));
+        assert_eq!(projected.transform, None);
+        assert_eq!(projected.suppressed, Some(true));
+        assert_eq!(projected.visible, None);
         let document = prototype_document(&projection, projected);
         assert_eq!(document.path, None);
         assert_eq!(
             document.document_id.as_ref().map(NonBlankString::as_str),
             Some(expected_document_id.as_str())
         );
+    }
+
+    #[test]
+    fn suppressed_occurrence_keeps_placement_and_independent_visibility() {
+        for (hidden, expected_visibility) in [(false, None), (true, Some(false))] {
+            let representation = design_view_representation_record("Default", 1, &[0x8000_0003]);
+            let visibility = visibility_off_record(2, &[1]);
+            let projection = project_under_service_full(
+                &[ufrx_occurrence(4, 7, 0)],
+                &[external_reference(
+                    4,
+                    "part.ipt",
+                    [SUPPRESSED_REFERENCE_STATE, 0],
+                )],
+                &[assembly_occurrence(7)],
+                &[assembly_placement(7)],
+                super::OccurrenceStates {
+                    active_design_view: Some("Default"),
+                    representations: std::slice::from_ref(&representation),
+                    visibility_off: if hidden {
+                        std::slice::from_ref(&visibility)
+                    } else {
+                        &[]
+                    },
+                    ..Default::default()
+                },
+            );
+            let [occurrence] = projection.occurrences.as_slice() else {
+                panic!("one occurrence must be projected");
+            };
+            assert_eq!(occurrence.suppressed, Some(true));
+            assert_eq!(occurrence.visible, expected_visibility);
+            assert_eq!(occurrence.transform, Some(Transform::identity()));
+        }
+    }
+
+    #[test]
+    fn suppressed_grounded_occurrence_without_placement_has_no_invented_joint() {
+        let mut occurrence = assembly_occurrence(7);
+        occurrence.related_references = vec![0x8000_0009];
+        let projection = project_under_service_full(
+            &[ufrx_occurrence(4, 7, 0)],
+            &[external_reference(
+                4,
+                "part.ipt",
+                [SUPPRESSED_REFERENCE_STATE, 0],
+            )],
+            &[occurrence],
+            &[],
+            super::OccurrenceStates {
+                groundings: &[grounding_record(8, 0x0200_0200)],
+                ..Default::default()
+            },
+        );
+        assert_eq!(projection.occurrences[0].suppressed, Some(true));
+        assert_eq!(projection.occurrences[0].transform, None);
+        assert!(projection.joints.is_empty());
+        assert_eq!(projection.grounding_without_placement, 1);
     }
 
     #[test]

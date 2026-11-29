@@ -794,9 +794,9 @@ has the built-in default one. Both original carriers remain independently persis
 `VisibilityList` is an `App::PropertyBoolList` with one `BoolList` root and a `value` bit string.
 Its characters are ordered most-significant bit first: for a string of length
 `n`, character `n - 1 - i` is `1` when `ElementList` element `i` is visible and `0` when it is
-hidden. The typed native property record retains the complete bit string. CADIR decision:
-`VisibilityList` remains a native product carrier and does not populate `Occurrence.visible`; that
-neutral field remains unset for product occurrences. `PlacementList` and
+hidden. The typed native property record retains the complete bit string. For an array, the decoder
+sets `Occurrence.visible` to false for each hidden element. A missing bit leaves the field unset.
+The element object's GUI visibility does not replace the array bit. `PlacementList` and
 `ScaleList` are respectively `App::PropertyPlacementList` and `App::PropertyVectorList`, each
 with one `PlacementList` or `VectorList` root and at most one named side entry. For an array
 with hidden element objects, each list contributes a matrix only at indices it stores.
@@ -1279,38 +1279,22 @@ does not inherit a format-wide placeholder loss.
 
 ## 11. Presentation and application records
 
-Format-neutral document and view presentation arenas represent GUI state. A GUI archive produces
-one document presentation record; a headless archive produces none. The GUI root accepts the
-canonical `SchemaVersion` attribute only; the lowercase alias is invalid. The neutral document record
-contains the schema version, one camera, ordered document state, and resolved display-asset
-references. GUI schema 1 has exactly one direct `Camera` element. Its required `settings`
-attribute is the serialized camera state. A non-empty state is one Inventor `OrthographicCamera` or
-`PerspectiveCamera` node enclosed by braces. FreeCAD writes `viewportMapping`, one `position`
-field with three scalars, one `orientation` field with four axis-angle scalars in X, Y, Z, angle
-order, `nearDistance`, `farDistance`, `aspectRatio`, `focalDistance`, and the subtype field
-`height` or `heightAngle`. An empty `settings` value represents a GUI archive without a saved
-camera view. The neutral camera projects `position` and source axis-angle `orientation` only from
-this settings carrier and retains the complete settings string by exact source name. Each named
-field occurs at most once for neutral projection; a duplicate `position` or `orientation` field is
-malformed, and an absent field produces no derived neutral value. XML descendants named `Position`
-and a Camera `orientation` attribute are not producer camera carriers; they remain native state and
-do not override settings. GUI schema 1 does not serialize an active view; an `active` root
-attribute or an `ActiveView` element remains source state and does not set the neutral active view.
-Derived position and orientation values must be finite; a zero position is valid, while an all-zero
-axis-angle orientation is invalid. This axis-angle retention is a CADIR decision: no quaternion
-conversion is applied. Each view-provider record contains
-its resolved application object, source order, tree expansion and visibility state, display and
-selection modes, nonnegative line and point sizes, and exact-name fallback properties. References,
-orders, and numeric invariants are validated independently of the FCStd native namespace.
+The native namespace holds document GUI state in `gui_documents`. A `Camera` element stores its serialized state in its `settings` attribute. A non-empty state is an Inventor `OrthographicCamera` or `PerspectiveCamera` node. It can state `viewportMapping`, `position`, axis-angle `orientation`, `nearDistance`, `farDistance`, `aspectRatio`, `focalDistance`, and `height` or `heightAngle`. An empty `settings` value states no saved camera view. An `Expand` element stores document-tree expansion.
 
-GUI records retain view-provider identity separately from application-object identity. Visibility,
-display modes, materials, colors, line and point styles, cameras, view state, tree state, clipping,
-thumbnail references, and display assets remain presentation records linked to their owners.
 The native namespace holds ordered `gui_view_providers` and `gui_properties` arenas. A provider
 retains its name, optional application-object link, expansion state, order, and exact XML. Each GUI
 property retains its owner, runtime type, status, ordered value elements, referenced side entries,
 exact XML, and byte range. GUI-only providers remain valid named records rather than being attached
 to an unrelated application object.
+
+The decoder sets an occurrence's visibility to false when its view provider stores a false
+`Visibility`. A hidden container hides its descendants along that occurrence path. A link uses its
+own visibility, and a linked container uses its children's visibility. When a hidden object has its
+own occurrence and a link occurrence that is not hidden, the body leaves visibility unset and the
+object's occurrence states the hidden value. Placed mesh copies carry the visibility of their paths. The decoder leaves
+shown occurrences and meshes unset. FreeCAD's [link view implementation](https://github.com/FreeCAD/FreeCAD/blob/1.0.2/src/Gui/ViewProviderLink.cpp)
+distinguishes a linked root from child snapshots. The authored `product_assembly.FCStd` fixture
+stores link arrays and their visibility lists.
 
 Core GUI properties use the application property grammar. `App::PropertyBool` contains `Bool`.
 Enumeration, integer, integer-constraint, and percent properties contain `Integer`. Angle,
@@ -1658,7 +1642,7 @@ annotation-object coverage and resolves both annotation and drawing relationship
 
 The format-neutral drawing arena contains pages, templates, model views, projection groups,
 sections, details, dimensions, annotations, balloons, symbols, leaders, images, and registered
-extension drawing records. Records retain runtime classification and source order. Local drawing
+extension drawing records. Records retain runtime classification. Local drawing
 relationships resolve to neutral drawing identities, model sources resolve to their local object
 identities, and external document/object pairs remain explicit without being treated as local
 references. A runtime type outside the registry remains in the native object and property records
@@ -1716,8 +1700,8 @@ objects likewise remain native application records.
 
 `App::Annotation` uses `App::PropertyStringList` `LabelText` and `App::PropertyVector` `Position`.
 `App::AnnotationLabel` uses `App::PropertyStringList` `LabelText` and `App::PropertyVector`
-`TextPosition`. TechDraw text, dimension, balloon, leader, and symbol records use the inherited `X`
-and `Y` pair as their optional position; one coordinate without the other is invalid. TechDraw
+`TextPosition`. TechDraw annotations retain inherited `X` and `Y` in `parameters`. A drawing record
+requires both coordinates when either is present. TechDraw
 annotation text uses `Text`, rich annotation text uses `AnnoText`, balloon text uses `Text`, weld
 symbol text uses `TailText`, and dimension display text and format use `FormatSpec`. A persisted
 TechDraw dimension has no scalar measurement property; its measurement is computed from its
@@ -2033,6 +2017,8 @@ with another runtime type, without exactly one direct value, with an invalid boo
 non-finite offset, or an unsupported enumeration index leaves the binder attributable and native.
 The offset controls are retained even when no offset is active.
 
+In a version 11 native binder, `fcstd:Support` is the ordered support selection and `fcstd:Context` is the context selection. Rule N(a) native options use the source property names `fcstd:TraceSupport`, `fcstd:BindMode`, `fcstd:Relative`, `fcstd:BindCopyOnChange`, `fcstd:ClaimChildren`, `fcstd:Fuse`, `fcstd:MakeFace`, `fcstd:PartialLoad`, `fcstd:Refine`, `fcstd:Offset`, `fcstd:OffsetJoinType`, `fcstd:OffsetFill`, `fcstd:OffsetOpenResult`, and `fcstd:OffsetIntersection` for the construction values not stated by the feature definition. An imported feature uses `fcstd:FileName` and `fcstd:format` for its source path and format. A derived feature uses `fcstd:BaseFeature` for its source selection; refine and reverse use `fcstd:Source`. Other native operation parameters and source properties use `fcstd:<property name>` in the same map.
+
 Part scale operations retain their source-shape selection and model-origin scale center. Uniform
 mode carries one factor; anisotropic mode carries independent x, y, and z factors. Finite nonzero
 negative factors remain valid reflections. Missing sources, zero factors, and non-finite factors
@@ -2313,7 +2299,7 @@ values under `ArbitraryTolerances` true remain native and emit
 `FormatSpecOverTolerance` and `FormatSpecUnderTolerance` strings also remain native
 with this loss. Linear dimension values and
 tolerances use millimetres; angular values and tolerances use degrees. The
-existing `X` and `Y` pair supplies the text position. View and subelement
+existing `X` and `Y` pair stays in `parameters`; it is not a model-space position. View and subelement
 references retain their existing relationship roles.
 
 `SavedGeometry` is a `Part::PropertyTopoShapeList` with ordered `TopoShape` file
@@ -2365,15 +2351,18 @@ and normalize the result to obtain the rightward basis `u`. The upward basis is
 unrotated projected geometry. With `theta = rotation_degrees`, page position is
 `position + scale * R(theta) * (r-c)`, where `R` is a counterclockwise 2D rotation.
 Centring precedes rotation. The final rotated bounds need not be centred at
-`position`. X/Y are page millimetres and scale is dimensionless. `XDirection`
+`position`. For a view placed directly on a page, X/Y are page millimetres. Scale is dimensionless. `XDirection`
 supplies `Drawing.x_direction`, a finite nonzero model-space vector.
 
 `DrawProjGroup` X/Y is a page origin. A `DrawProjGroupItem` X/Y pair is an offset
 from that origin in page millimetres. Add the group position once to obtain the
 child page origin. Its stored Scale is the resolved child scale; it has no second
 factor from the group Scale. The group's ordered `Views` relationship identifies
-its children. Section and Detail X/Y pairs are page positions independent of
-BaseView. Perspective and section/detail construction have additional controls.
+its children. A clip member has coordinates relative to the clip, and a balloon has
+coordinates relative to its source view. These relative X/Y values remain in `parameters`;
+`Drawing.position` is absent. Section and Detail X/Y pairs placed directly on a page
+are page positions independent of BaseView. Perspective and section/detail construction
+have additional controls.
 
 ### Exact saved reference measurements
 
@@ -2407,13 +2396,13 @@ component in the saved XY frame give a 90-degree angle. The annotation uses
 measurements and degrees for angular measurements.
 
 Saved reference coordinates are centred and unscaled, with Y down. At zero
-rotation, page anchors are `(view.X + view.Scale*reference.x,
+rotation, page anchors for a view placed directly on a page are `(view.X + view.Scale*reference.x,
 view.Y - view.Scale*reference.y)`. Position and positive scale are required for
 anchors. A value is independent of anchor placement. Line anchors are trimmed
 endpoints. Radius anchors are the centre and its positive reference-axis point.
 Diameter anchors are opposite points on that axis. Circular anchors require the
 full-circle interval `[0,2*pi]`. Angles have no point anchors. The annotation's
-`reference_anchors` is empty or contains two ordered page-space points. These
+`reference_anchors` contains at most one page-space point, or two ordered points on a dimension with a dimension kind. These
 are reference points, not dimension-line endpoints or a complete presentation.
 
 ### Physical annotation text

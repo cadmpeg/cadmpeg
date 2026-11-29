@@ -63,3 +63,25 @@ fn an_assemble_scope_with_associated_tail_references_projects_its_joint() {
         result.report().losses
     );
 }
+
+#[test]
+fn geometry_depth_charges_omitted_joints() {
+    let bytes = include_bytes!("../../../../corpus/f3d/joint_revolute_limits.f3d");
+    let result = F3dCodec
+        .decode(
+            &mut Cursor::new(&bytes[..]),
+            &DecodeOptions {
+                depth: cadmpeg_core::decode::DecodeDepth::Geometry,
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    assert!(result.ir().model.assembly_joints.is_empty());
+    assert!(result.ir().design.features.is_empty());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "decode/depth.not-delivered"
+            && loss.message.contains("design")));
+}

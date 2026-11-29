@@ -513,6 +513,12 @@ pub(crate) enum F3dLossCode {
     FeatureRectangularPatternConstructionNative,
     /// A rectangular pattern or an unproved input retains its native record.
     FeatureRectangularPatternDesignNative,
+    /// A decoded swept-operation operand cannot be stated in the design layer.
+    FeatureSweptDesignOperandOmitted,
+    /// A native operation value cannot be stated in the design layer.
+    FeatureNativeValueOmitted,
+    /// A decoded fillet or chamfer operand cannot be stated in the design layer.
+    FeatureTreatmentDesignOperandOmitted,
     /// A single linear rectangular-pattern direction record disagrees with
     /// the generated-instance run; the run direction is kept.
     FeatureRectangularPatternDirectionRecordDisagrees,
@@ -520,8 +526,6 @@ pub(crate) enum F3dLossCode {
     FeatureOutputStateChainUnbound,
     /// An affected body slot has no unique active body in the selected BREP.
     FeatureOutputBodyUnbound,
-    /// A pattern result state holds a generated solid body that no model body joins.
-    FeaturePatternCopyBodyOmitted,
     /// A derived base scope stores a copy of a source and frame that the archive does not contain.
     FeatureDerivedBaseUnresolved,
     /// A Pipe section is inferred as a circle from its result faces.
@@ -1433,6 +1437,8 @@ pub(crate) enum F3dLossCode {
     WriterJointOmitted,
     /// A parameter was not written.
     WriterParameterOmitted,
+    /// A parameter's tolerance was not written.
+    WriterParameterToleranceOmitted,
     /// A sketch entity or constraint was not written.
     WriterSketchContentOmitted,
     /// A sketch was written on a plane that stands for its source support.
@@ -1846,6 +1852,11 @@ impl F3dLossCode {
             Self::FeatureRectangularPatternDesignNative => {
                 "feature.rectangular-pattern-design-native"
             }
+            Self::FeatureSweptDesignOperandOmitted => "feature.swept-design-operand-omitted",
+            Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
+            Self::FeatureTreatmentDesignOperandOmitted => {
+                "feature.treatment-design-operand-omitted"
+            }
             Self::FeatureRectangularPatternDirectionUnresolved => {
                 "feature.rectangular-pattern-direction-unresolved"
             }
@@ -1854,7 +1865,6 @@ impl F3dLossCode {
             }
             Self::FeatureOutputStateChainUnbound => "feature.output-state-chain-unbound",
             Self::FeatureOutputBodyUnbound => "feature.output-body-unbound",
-            Self::FeaturePatternCopyBodyOmitted => "feature.pattern-copy-body-omitted",
             Self::FeatureDerivedBaseUnresolved => "feature.derived-base-unresolved",
             Self::FeaturePipeCircularSectionInferred => "feature.pipe-circular-section-inferred",
             Self::FeaturePipeWholePathExtentAssumed => "feature.pipe-whole-path-extent-assumed",
@@ -2735,6 +2745,7 @@ impl F3dLossCode {
             Self::WriterAssetOmitted => "writer.asset-omitted",
             Self::WriterJointOmitted => "writer.joint-omitted",
             Self::WriterParameterOmitted => "writer.parameter-omitted",
+            Self::WriterParameterToleranceOmitted => "writer.parameter-tolerance-omitted",
             Self::WriterSketchContentOmitted => "writer.sketch-content-omitted",
             Self::WriterSketchSupportSubstituted => "writer.sketch-support-substituted",
             Self::WriterConfigurationOmitted => "writer.configuration-omitted",
@@ -2850,6 +2861,7 @@ impl F3dLossCode {
             Self::WriterAssetOmitted => Severity::Warning,
             Self::WriterJointOmitted => Severity::Warning,
             Self::WriterParameterOmitted => Severity::Warning,
+            Self::WriterParameterToleranceOmitted => Severity::Warning,
             Self::WriterSketchContentOmitted => Severity::Warning,
             Self::WriterSketchSupportSubstituted => Severity::Warning,
             Self::WriterConfigurationOmitted => Severity::Warning,
@@ -3029,7 +3041,6 @@ impl F3dLossCode {
             | Self::FeatureHistoryBodyConsumedWithheld
             | Self::FeatureOwnedBodyPairingAssumed
             | Self::FeatureOutputBodyUnbound
-            | Self::FeaturePatternCopyBodyOmitted
             | Self::FeatureOutputStateChainUnbound
             | Self::FeatureStoredBodiesUnbound
             | Self::FeatureDerivedInstanceComponentInsertAssumed
@@ -3063,6 +3074,9 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureRectangularPatternDesignNative
+            | Self::FeatureSweptDesignOperandOmitted
+            | Self::FeatureNativeValueOmitted
+            | Self::FeatureTreatmentDesignOperandOmitted
             | Self::FeatureRectangularPatternDirectionUnresolved
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureDerivedBaseUnresolved
@@ -3712,6 +3726,7 @@ impl F3dLossCode {
             Self::WriterAssetOmitted => LossTaxonomy::AssetNotTransferred,
             Self::WriterJointOmitted => LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::WriterParameterOmitted => LossTaxonomy::ParametricRecordOmitted,
+            Self::WriterParameterToleranceOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterSketchContentOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterSketchSupportSubstituted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterConfigurationOmitted => LossTaxonomy::ParametricRecordOmitted,
@@ -3827,7 +3842,6 @@ impl F3dLossCode {
             | Self::FeatureHistoryBodyConsumedWithheld
             | Self::FeatureOwnedBodyPairingAssumed
             | Self::FeatureOutputBodyUnbound
-            | Self::FeaturePatternCopyBodyOmitted
             | Self::FeatureOutputStateChainUnbound
             | Self::FeatureStoredBodiesUnbound
             | Self::FeatureDerivedInstanceComponentInsertAssumed
@@ -3861,6 +3875,9 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureRectangularPatternDesignNative
+            | Self::FeatureSweptDesignOperandOmitted
+            | Self::FeatureNativeValueOmitted
+            | Self::FeatureTreatmentDesignOperandOmitted
             | Self::FeatureRectangularPatternDirectionUnresolved
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureDerivedBaseUnresolved
@@ -4881,10 +4898,12 @@ mod tests {
                 "feature.rectangular-pattern-direction-links-native",
                 "feature.rectangular-pattern-construction-native",
                 "feature.rectangular-pattern-design-native",
+                "feature.swept-design-operand-omitted",
+                "feature.native-value-omitted",
+                "feature.treatment-design-operand-omitted",
                 "feature.rectangular-pattern-direction-record-disagrees",
                 "feature.output-state-chain-unbound",
                 "feature.output-body-unbound",
-                "feature.pattern-copy-body-omitted",
                 "feature.derived-base-unresolved",
                 "feature.pipe-circular-section-inferred",
                 "feature.pipe-whole-path-extent-assumed",
@@ -5390,6 +5409,7 @@ mod tests {
                 "writer.asset-omitted",
                 "writer.joint-omitted",
                 "writer.parameter-omitted",
+                "writer.parameter-tolerance-omitted",
                 "writer.sketch-content-omitted",
                 "writer.sketch-support-substituted",
                 "writer.configuration-omitted",
