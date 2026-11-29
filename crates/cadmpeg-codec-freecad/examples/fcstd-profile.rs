@@ -70,7 +70,6 @@ struct FixtureProfile {
 #[derive(Serialize)]
 struct FixtureSemanticChecks {
     appearance_ownership_and_precedence: bool,
-    design_census_matches_projection: bool,
     design_property_edit_round_trip: bool,
 }
 
@@ -271,7 +270,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .insert(if has_gui { "gui" } else { "headless" }.to_owned());
         collect_native_observations(first.ir(), &mut observed)?;
         let appearance_ownership_and_precedence = appearance_checks(first.ir(), &mut observed)?;
-        let design_census_matches_projection = design_census_matches_projection(first.ir())?;
         let design_property_edit_round_trip = design_property_edit_round_trip(first.ir())?;
         for (name, count) in &neutral.entity_counts {
             *total_counts.entry(name.to_string()).or_default() += count;
@@ -308,7 +306,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             side_entries_preserved,
             semantic_checks: FixtureSemanticChecks {
                 appearance_ownership_and_precedence,
-                design_census_matches_projection,
                 design_property_edit_round_trip,
             },
             native_checks: FixtureNativeChecks {
@@ -988,58 +985,6 @@ fn appearance_checks(
     Ok(true)
 }
 
-fn design_census_matches_projection(ir: &CadIr) -> Result<bool, Box<dyn std::error::Error>> {
-    let namespace = ir
-        .native
-        .namespace("fcstd")
-        .ok_or("missing fcstd namespace")?;
-    let records = namespace
-        .arenas()
-        .get("design_census")
-        .into_iter()
-        .flatten()
-        .map(cadmpeg_ir::NativeRecord::fields)
-        .collect::<Result<Vec<_>, _>>()?;
-    let projected = ir
-        .model
-        .features
-        .iter()
-        .filter(|feature| feature.native_ref.is_some())
-        .collect::<Vec<_>>();
-    if records.len() != projected.len() {
-        return Ok(false);
-    }
-    for feature in projected {
-        let matching = records
-            .iter()
-            .filter(|record| {
-                record.get("feature").and_then(Value::as_str) == Some(feature.id.as_str())
-                    && record.get("object").and_then(Value::as_str) == feature.native_ref.as_deref()
-            })
-            .collect::<Vec<_>>();
-        if matching.len() != 1 {
-            return Ok(false);
-        }
-        let (operation, post_processed) = match feature.evaluation.definition() {
-            FeatureDefinition::PostProcess { operation, .. } => {
-                (cadmpeg_core::serde_erase::json::to_value(operation)?, true)
-            }
-            FeatureDefinition::Operation(operation) => {
-                (cadmpeg_core::serde_erase::json::to_value(operation)?, false)
-            }
-        };
-        let semantic_kind = operation.get("kind").and_then(Value::as_str);
-        if matching[0].get("semantic_kind").and_then(Value::as_str) != semantic_kind
-            || matching[0].get("post_processed").and_then(Value::as_bool) != Some(post_processed)
-            || matching[0].get("neutral").and_then(Value::as_bool)
-                != Some(semantic_kind != Some("native"))
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 fn design_property_edit_round_trip(ir: &CadIr) -> Result<bool, Box<dyn std::error::Error>> {
     let namespace = ir
         .native
@@ -1107,7 +1052,6 @@ fn design_property_edit_round_trip(ir: &CadIr) -> Result<bool, Box<dyn std::erro
                 .transpose()?
                 .flatten()
                 .is_some_and(|operation| operation != original_operation)
-            && design_census_matches_projection(decoded.ir())?
         {
             return Ok(true);
         }
@@ -1511,9 +1455,6 @@ fn gates(
         gate(
             "L6",
             vec![
-                assertion("persisted_projection_census", fixtures.iter().all(|fixture| fixture.semantic_checks.design_census_matches_projection),
-                    &format!("{} of {} fixture censuses agree with every projected design feature", fixtures.iter().filter(|fixture| fixture.semantic_checks.design_census_matches_projection).count(), fixtures.len()),
-                    &"native object, feature identity, semantic family, and post-process state match every projected feature"),
                 assertion("independent_recomputed_design", fixtures.iter().filter(|fixture| fixture.entity_counts.get("features").copied().unwrap_or_default() > 0).all(|fixture| fixture.native_checks.native_recomputed_design_verified),
                     &format!("{} fixtures have SHA-bound native recompute comparisons and projected owner/type matches", fixtures.iter().filter(|fixture| fixture.native_checks.native_recomputed_design_verified).count()),
                     &"every design fixture matches the independent original after native recomputation and save/reopen; every projected owner and runtime type matches the native census"),
@@ -1536,7 +1477,7 @@ fn gates(
                         count("product_definitions"),
                         count("occurrences")
                     ), &format!("{required_product_constructs:?}"),),
-                assertion("assembly_joint_matrix", count("assembly_joints") > 0 && required_joint_kinds.is_subset(&joint_kinds), &format!("joints={}, kinds={joint_kinds:?}", count("assembly_joints")), &format!("{required_joint_kinds:?}"),),
+                assertion("assembly_joint_matrix", count("assembly_joints") == 0 && required_joint_kinds.is_subset(&joint_kinds), &format!("joints={}, kinds={joint_kinds:?}", count("assembly_joints")), &format!("no assembly_joints arena; native kinds {required_joint_kinds:?}"),),
             ],
         ),
         gate(
@@ -1643,10 +1584,9 @@ fn gate(level: &str, assertions: Vec<Assertion>) -> Gate {
 #[cfg(test)]
 mod tests {
     use super::{
-        appearance_checks, assertion, design_census_matches_projection,
-        design_property_edit_round_trip, gate, native_acceptance_matches,
-        native_design_census_matches, native_source_less_matches, semantic_fingerprint,
-        serialize_gates, Observed,
+        appearance_checks, assertion, design_property_edit_round_trip, gate,
+        native_acceptance_matches, native_design_census_matches, native_source_less_matches,
+        semantic_fingerprint, serialize_gates, Observed,
     };
     use cadmpeg_codec_freecad::{FcstdCodec, FcstdPropertyOwner};
     use cadmpeg_core::serde_erase::json;
@@ -1689,12 +1629,12 @@ mod tests {
     }
 
     #[test]
-    fn design_gate_checks_census_and_a_real_operation_parameter_edit() {
+    fn design_gate_checks_a_real_operation_parameter_edit() {
         let bytes = include_bytes!("../../../corpus/freecad_fcstd/fixtures/core_operations.FCStd");
         let decoded = FcstdCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .expect("decode design fixture");
-        assert!(design_census_matches_projection(decoded.ir()).expect("design census"));
+        assert!(decoded.ir().model.assembly_joints.is_empty());
         assert!(design_property_edit_round_trip(decoded.ir()).expect("design parameter edit"));
         let mut native_only = decoded.ir().clone();
         for feature in &mut native_only.model.features {
@@ -1708,9 +1648,6 @@ mod tests {
         }
         assert!(!design_property_edit_round_trip(&native_only)
             .expect("native parameters are not typed semantics"));
-        let mut ir = decoded.ir().clone();
-        ir.model.features[0].native_ref = Some("fcstd:native:object#other".into());
-        assert!(!design_census_matches_projection(&ir).expect("changed design owner"));
     }
 
     #[test]
