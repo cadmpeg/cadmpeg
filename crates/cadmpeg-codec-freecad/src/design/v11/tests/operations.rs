@@ -156,6 +156,42 @@ fn patterns_preserve_nonuniform_and_composite_runs() {
 }
 
 #[test]
+fn multitransform_stage_keeps_unread_link_and_flip() {
+    use cadmpeg_ir::design::construction::{InputReference, PostStep};
+    use cadmpeg_ir::design::ops::shared::{CompositeStage, PatternLayout};
+    use cadmpeg_ir::design::selection::Picks;
+    let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="5"><Object type="PartDesign::Feature" name="Seed"/><Object type="PartDesign::Plane" name="Plane"/><Object type="PartDesign::LinearPattern" name="Stage"/><Object type="PartDesign::Scaled" name="Scale"/><Object type="PartDesign::MultiTransform" name="Multi"/></Objects><ObjectData Count="5">
+<Object name="Seed"><Properties Count="0"/></Object><Object name="Plane"><Properties Count="1"><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property></Properties></Object>
+<Object name="Stage"><Properties Count="5"><Property name="Direction" type="App::PropertyLinkSub"><LinkSub value="Plane" count="1"><Sub value=""/></LinkSub></Property><Property name="Reversed" type="App::PropertyBool"><Bool value="true"/></Property><Property name="Mode" type="App::PropertyEnumeration"><Integer value="0"/></Property><Property name="Length" type="App::PropertyLength"><Float value="8"/></Property><Property name="Occurrences" type="App::PropertyInteger"><Integer value="3"/></Property></Properties></Object>
+<Object name="Scale"><Properties Count="2"><Property name="Factor" type="App::PropertyFloat"><Float value="2"/></Property><Property name="Occurrences" type="App::PropertyInteger"><Integer value="3"/></Property></Properties></Object>
+<Object name="Multi"><Properties Count="2"><Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property><Property name="Transformations" type="App::PropertyLinkList"><LinkList count="2"><Link value="Stage"/><Link value="Scale"/></LinkList></Property></Properties></Object></ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#Multi"))
+        .unwrap();
+    let FeatureOperation::Pattern(pattern) = &feature.definition.operation else {
+        panic!("pattern")
+    };
+    let PatternLayout::Composite(stages) = &pattern.layout else {
+        panic!("composite")
+    };
+    let CompositeStage::Linear(linear) = &stages[0] else {
+        panic!("linear")
+    };
+    assert!(
+        matches!(&linear.first.direction.inputs[0].reference, Some(InputReference::Picks(selection)) if matches!(selection.picks, Picks::Unread) && selection.native.is_none())
+    );
+    assert!(matches!(
+        linear.first.direction.after.as_slice(),
+        [PostStep::Flip(_)]
+    ));
+    assert!((linear.first.direction.resolved.unwrap().as_raw().z + 1.0).abs() < 1e-9);
+}
+
+#[test]
 fn patterns_state_seeds_runs_and_reference_geometry() {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::ops::body::PatternSeeds;
@@ -221,6 +257,103 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
     );
     let (written, _) = cadir_round_trip(&ir);
     assert_eq!(written.design.features, ir.design.features);
+
+    let periodic = document
+        .replace("<Float value=\"12\"/>", "<Float value=\"10\"/>")
+        .replace("<Float value=\"180\"/>", "<Float value=\"360\"/>");
+    let periodic_ir = decode(&archive(&periodic), DecodeDepth::Design);
+    for name in ["#Linear", "#Polar"] {
+        let feature = periodic_ir
+            .design
+            .features
+            .iter()
+            .find(|f| f.id.as_str().ends_with(name))
+            .unwrap();
+        let FeatureOperation::Pattern(pattern) = &feature.definition.operation else {
+            panic!("pattern")
+        };
+        let span = match &pattern.layout {
+            PatternLayout::Linear(layout) => match &layout.first.run.spacing {
+                Spacing::Span { span, .. } => match span {
+                    Dimension::Parameter(id) => id,
+                    _ => panic!("length binding"),
+                },
+                _ => panic!("linear span"),
+            },
+            PatternLayout::Circular(layout) => match &layout.angular.spacing {
+                Spacing::Span {
+                    span: Dimension::Parameter(id),
+                    ..
+                } => id,
+                _ => panic!("angle binding"),
+            },
+            _ => panic!("pattern layout"),
+        };
+        let parameter = periodic_ir
+            .design
+            .parameters
+            .iter()
+            .find(|p| p.id == *span)
+            .unwrap();
+        assert_eq!(
+            parameter.name.as_ref().unwrap().as_str(),
+            if name == "#Linear" { "Length" } else { "Angle" }
+        );
+    }
+    let linked = document
+        .replace("<Property name=\"Direction\" type=\"App::PropertyVector\"><PropertyVector valueX=\"1\" valueY=\"0\" valueZ=\"0\"/></Property>", "<Property name=\"Direction\" type=\"App::PropertyLinkSub\"><LinkSub value=\"Plane\" count=\"1\"><Sub value=\"\"/></LinkSub></Property><Property name=\"Reversed\" type=\"App::PropertyBool\"><Bool value=\"true\"/></Property>")
+        .replace("<Property name=\"Axis\" type=\"App::PropertyVector\"><PropertyVector valueX=\"0\" valueY=\"0\" valueZ=\"1\"/></Property>", "<Property name=\"Axis\" type=\"App::PropertyLinkSub\"><LinkSub value=\"Plane\" count=\"1\"><Sub value=\"\"/></LinkSub></Property><Property name=\"Reversed\" type=\"App::PropertyBool\"><Bool value=\"true\"/></Property>")
+        .replace("<Object name=\"Linear\"><Properties Count=\"4\">", "<Object name=\"Linear\"><Properties Count=\"5\">")
+        .replace("<Object name=\"Polar\"><Properties Count=\"4\">", "<Object name=\"Polar\"><Properties Count=\"5\">");
+    let linked_ir = decode(&archive(&linked), DecodeDepth::Design);
+    for (name, property) in [("#Linear", ":Direction"), ("#Polar", ":Axis")] {
+        let feature = linked_ir
+            .design
+            .features
+            .iter()
+            .find(|f| f.id.as_str().ends_with(name))
+            .unwrap();
+        let FeatureOperation::Pattern(pattern) = &feature.definition.operation else {
+            panic!("pattern")
+        };
+        let (inputs, after, z) = match &pattern.layout {
+            PatternLayout::Linear(layout) => (
+                &layout.first.direction.inputs,
+                &layout.first.direction.after,
+                layout.first.direction.resolved.unwrap().as_raw().z,
+            ),
+            PatternLayout::Circular(layout) => (
+                &layout.axis.inputs,
+                &layout.axis.after,
+                layout.axis.resolved.as_ref().unwrap().direction.as_raw().z,
+            ),
+            _ => panic!("layout"),
+        };
+        assert!(matches!(
+            after.as_slice(),
+            [cadmpeg_ir::design::construction::PostStep::Flip(_)]
+        ));
+        assert!((z + 1.0).abs() < 1e-9);
+        assert!(
+            matches!(&inputs[0].reference, Some(cadmpeg_ir::design::construction::InputReference::Picks(selection)) if matches!(selection.picks, Picks::Unread) && selection.native.as_ref().unwrap().iter().any(|id| id.ends_with(property)))
+        );
+    }
+    let feature = linked_ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#Mirror"))
+        .unwrap();
+    let FeatureOperation::Pattern(pattern) = &feature.definition.operation else {
+        panic!("pattern")
+    };
+    let PatternLayout::Mirror(mirror) = &pattern.layout else {
+        panic!("mirror")
+    };
+    assert!(
+        matches!(&mirror.plane.inputs[0].reference, Some(cadmpeg_ir::design::construction::InputReference::Picks(selection)) if matches!(selection.picks, Picks::Unread) && selection.native.as_ref().unwrap().iter().any(|id| id.ends_with(":MirrorPlane")))
+    );
+    assert!(mirror.plane.resolved.is_none());
 
     let offset_mode = document.replace(
         "<Object name=\"Linear\"><Properties Count=\"4\">",
@@ -368,7 +501,7 @@ fn hole_states_counterdrill_thread_and_depth() {
 
 #[test]
 fn draft_states_faces_neutral_plane_pull_and_angle() {
-    use cadmpeg_ir::design::construction::{InputReference, Relation};
+    use cadmpeg_ir::design::construction::{InputReference, PostStep, Relation};
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::ops::dressup::DraftAngle;
     let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="4"><Object type="Part::Box" name="Base"/><Object type="PartDesign::Plane" name="Neutral"/><Object type="PartDesign::Line" name="Pull"/><Object type="PartDesign::Draft" name="Draft"/></Objects><ObjectData Count="4">
@@ -396,7 +529,7 @@ fn draft_states_faces_neutral_plane_pull_and_angle() {
         .any(|n| n.ends_with(":Base")));
     assert!(matches!(
         &value.sets[0].angle,
-        Some(DraftAngle::One(Dimension::Negated(_)))
+        Some(DraftAngle::One(Dimension::Parameter(_)))
     ));
     let plane = value.neutral.as_ref().unwrap();
     assert!(
@@ -406,7 +539,29 @@ fn draft_states_faces_neutral_plane_pull_and_angle() {
     assert!(
         matches!(&pull.inputs[0].role, Some(role) if matches!(role.relation, Relation::Parallel))
     );
-    assert!((pull.resolved.unwrap().as_raw().y + 1.0).abs() < 1e-9);
+    assert!((pull.resolved.unwrap().as_raw().y - 1.0).abs() < 1e-9);
+    assert!(matches!(pull.after.as_slice(), [PostStep::Flip(_)]));
+    assert!(!value
+        .native_options
+        .contains_key(&cadmpeg_ir::codec_name!("fcstd:Reversed")));
+    let unread_document = document.replace(
+        "<LinkSub value=\"Pull\" count=\"1\">",
+        "<LinkSub value=\"Missing\" count=\"1\">",
+    );
+    let unread_ir = decode(&archive(&unread_document), DecodeDepth::Design);
+    let unread_feature = unread_ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#Draft"))
+        .unwrap();
+    let FeatureOperation::Draft(unread_draft) = &unread_feature.definition.operation else {
+        panic!("draft")
+    };
+    let unread_pull = unread_draft.pull.as_ref().unwrap();
+    assert!(unread_pull.resolved.is_none());
+    assert!(matches!(unread_pull.after.as_slice(), [PostStep::Flip(_)]));
+    assert!(!unread_pull.inputs.is_empty());
     let (written, _) = cadir_round_trip(&ir);
     assert_eq!(written.design.features, ir.design.features);
 }
@@ -680,6 +835,46 @@ fn part_extrusion_states_both_lengths() {
     assert!(value
         .native_options
         .contains_key(&cadmpeg_ir::codec_name!("fcstd:FaceMakerClass")));
+    for (class, expected) in [
+        (
+            "Part::FaceMakerSimple",
+            cadmpeg_ir::design::options::LoopNesting::Independent,
+        ),
+        (
+            "Part::FaceMakerCheese",
+            cadmpeg_ir::design::options::LoopNesting::OneLevel,
+        ),
+        (
+            "Part::FaceMakerExtrusion",
+            cadmpeg_ir::design::options::LoopNesting::OneLevel,
+        ),
+        (
+            "Part::FaceMakerBullseye",
+            cadmpeg_ir::design::options::LoopNesting::Alternate,
+        ),
+        (
+            "Part::FaceMakerRing",
+            cadmpeg_ir::design::options::LoopNesting::EveryLevel,
+        ),
+    ] {
+        let modified = document.replace("Part::FaceMakerUnified", class);
+        let decoded = decode(&archive(&modified), DecodeDepth::Design);
+        let operation = &decoded
+            .design
+            .features
+            .iter()
+            .find(|f| f.id.as_str().ends_with("#Extrusion"))
+            .unwrap()
+            .definition
+            .operation;
+        let FeatureOperation::Extrude(extrude) = operation else {
+            panic!("extrude")
+        };
+        assert_eq!(extrude.loops, Some(expected));
+        assert!(!extrude
+            .native_options
+            .contains_key(&cadmpeg_ir::codec_name!("fcstd:FaceMakerClass")));
+    }
     for (limit, expected) in [(start.as_ref(), 2.0), (end.as_ref(), 6.0)] {
         let Limit::Amount(amount) = limit else {
             panic!("{limit:?}")
@@ -792,6 +987,48 @@ fn revolution_keeps_axis_and_two_bound_angles() {
 <Property name="Angle" type="App::PropertyAngle"><Float value="90"/></Property>
 <Property name="Angle2" type="App::PropertyAngle"><Float value="45"/></Property>
 </Properties></Object></ObjectData></Document>"#;
+    for (class, expected) in [
+        (
+            "Part::FaceMakerSimple",
+            Some(cadmpeg_ir::design::options::LoopNesting::Independent),
+        ),
+        (
+            "Part::FaceMakerCheese",
+            Some(cadmpeg_ir::design::options::LoopNesting::OneLevel),
+        ),
+        (
+            "Part::FaceMakerExtrusion",
+            Some(cadmpeg_ir::design::options::LoopNesting::OneLevel),
+        ),
+        (
+            "Part::FaceMakerBullseye",
+            Some(cadmpeg_ir::design::options::LoopNesting::Alternate),
+        ),
+        (
+            "Part::FaceMakerRing",
+            Some(cadmpeg_ir::design::options::LoopNesting::EveryLevel),
+        ),
+        ("Part::FaceMakerUnified", None),
+    ] {
+        let part = document.replace("PartDesign::Revolution", "Part::Revolution").replace("<Object name=\"Sweep\"><Properties Count=\"6\">", &format!("<Object name=\"Sweep\"><Properties Count=\"7\"><Property name=\"FaceMakerClass\" type=\"App::PropertyString\"><String value=\"{class}\"/></Property>"));
+        let decoded = decode(&archive(&part), DecodeDepth::Design);
+        let feature = decoded
+            .design
+            .features
+            .iter()
+            .find(|f| f.id.as_str().ends_with("#Sweep"))
+            .unwrap();
+        let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
+            panic!("revolve")
+        };
+        assert_eq!(revolve.loops, expected);
+        assert_eq!(
+            revolve
+                .native_options
+                .contains_key(&cadmpeg_ir::codec_name!("fcstd:FaceMakerClass")),
+            expected.is_none()
+        );
+    }
     let ir = decode(&archive(document), DecodeDepth::Design);
     let feature = ir
         .design

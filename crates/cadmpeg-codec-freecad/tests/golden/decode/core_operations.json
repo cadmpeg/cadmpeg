@@ -7501,15 +7501,7 @@
             "operation": {
               "kind": "draft",
               "value": {
-                "native_options": {
-                  "fcstd:Reversed": {
-                    "kind": "bool",
-                    "value": {
-                      "kind": "literal",
-                      "value": true
-                    }
-                  }
-                },
+                "native_options": {},
                 "neutral": {
                   "after": [],
                   "inputs": [
@@ -7539,7 +7531,15 @@
                   "resolved_in": {}
                 },
                 "pull": {
-                  "after": [],
+                  "after": [
+                    {
+                      "kind": "flip",
+                      "value": {
+                        "kind": "literal",
+                        "value": true
+                      }
+                    }
+                  ],
                   "inputs": [
                     {
                       "reference": {
@@ -7567,7 +7567,7 @@
                   "resolved": {
                     "x": 0.0,
                     "y": 0.0,
-                    "z": 1.0
+                    "z": -1.0
                   },
                   "resolved_in": {}
                 },
@@ -7576,7 +7576,7 @@
                     "angle": {
                       "kind": "one",
                       "value": {
-                        "kind": "negated",
+                        "kind": "parameter",
                         "value": "fcstd:design:parameter#Draft:Angle"
                       }
                     },
@@ -7852,8 +7852,33 @@
                   "value": {
                     "first": {
                       "direction": {
-                        "after": [],
-                        "inputs": [],
+                        "after": [
+                          {
+                            "kind": "flip",
+                            "value": {
+                              "kind": "literal",
+                              "value": true
+                            }
+                          }
+                        ],
+                        "inputs": [
+                          {
+                            "reference": {
+                              "kind": "picks",
+                              "value": {
+                                "at": {
+                                  "kind": "input"
+                                },
+                                "native": [
+                                  "fcstd:native:property#LinearPattern:Direction"
+                                ],
+                                "picks": {
+                                  "kind": "unread"
+                                }
+                              }
+                            }
+                          }
+                        ],
                         "resolved": {
                           "x": 0.0,
                           "y": 0.0,
@@ -8409,15 +8434,8 @@
                     "kind": "with_region"
                   }
                 },
-                "native_options": {
-                  "fcstd:FaceMakerClass": {
-                    "kind": "text",
-                    "value": {
-                      "kind": "literal",
-                      "value": "Part::FaceMakerBullseye"
-                    }
-                  }
-                },
+                "loops": "alternate",
+                "native_options": {},
                 "origin": {
                   "kind": "profile_plane"
                 },
