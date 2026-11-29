@@ -477,3 +477,57 @@ fn switching_to_a_configuration_with_no_state_keeps_the_geometry() {
         Err(EditError::UnknownConfiguration(configuration(7)))
     );
 }
+
+#[test]
+fn switching_through_an_unevaluated_configuration_preserves_nested_body_owner() {
+    use crate::products::{Occurrence, ProductDefinition, Storage};
+    let mut document = configured();
+    document
+        .design
+        .evaluations
+        .retain(|evaluation| evaluation.id != id("evaluation", 5));
+    let child: ProductDefinitionId = id("product-definition", 2);
+    let occurrence: OccurrenceId = id("occurrence", 1);
+    document.model.product_definitions[0].bodies.clear();
+    document.model.product_definitions[0]
+        .occurrences
+        .push(occurrence.clone());
+    let mut nested = ProductDefinition::new(child.clone(), Storage::Embedded);
+    nested.bodies.push(id("body", 1));
+    document.model.product_definitions.push(nested);
+    document
+        .model
+        .occurrences
+        .push(Occurrence::new(occurrence, child, None));
+    for config in [2, 1] {
+        document
+            .edit(&crate::report::strictness::Strictness::default())
+            .unwrap()
+            .set_active_configuration(&definition(), &configuration(config))
+            .unwrap();
+    }
+    assert_eq!(
+        document.model.product_definitions[1].bodies,
+        vec![id::<BodyId>("body", 1)]
+    );
+    assert!(document.model.product_definitions[0].bodies.is_empty());
+}
+
+#[test]
+fn setting_a_configuration_when_none_is_active_installs_its_state() {
+    let mut document = configured();
+    document.design.scopes[0].active_configuration = None;
+    document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap()
+        .set_active_configuration(&definition(), &configuration(2))
+        .unwrap();
+    assert_eq!(
+        document.design.scopes[0].active_configuration,
+        Some(configuration(2))
+    );
+    assert_eq!(
+        document.design.scopes[0].current[0].bodies,
+        vec![id::<BodyId>("body", 2)]
+    );
+}

@@ -145,11 +145,8 @@ impl CadIr {
         {
             return Err(EditError::UnknownConfiguration(configuration.clone()));
         }
-        let outgoing = record
-            .active_configuration
-            .clone()
-            .ok_or_else(|| EditError::UnknownConfiguration(configuration.clone()))?;
-        if &outgoing == configuration {
+        let outgoing = record.active_configuration.clone();
+        if outgoing.as_ref() == Some(configuration) {
             return Ok(());
         }
         let mut exchanges = Vec::new();
@@ -203,7 +200,9 @@ impl CadIr {
             .filter(|body| !leaving.contains(body))
             .collect();
         let kept = reached(&self.geometry, &staying)?;
-        let moves = self.prepare_model_moves(scope, &outgoing, &exchanges);
+        let moves = outgoing.as_ref().map_or_else(Vec::new, |outgoing| {
+            self.prepare_model_moves(scope, outgoing, &exchanges)
+        });
         self.retarget_outgoing_model(&moves)?;
         let scope_at = self
             .design
@@ -212,12 +211,14 @@ impl CadIr {
             .position(|candidate| &candidate.definition == scope)
             .ok_or_else(|| EditError::UnknownScope(scope.clone()))?;
         for exchange in &exchanges {
-            self.retire(scope, scope_at, &outgoing, exchange, &kept)?;
+            self.retire(scope, scope_at, outgoing.as_ref(), exchange, &kept)?;
         }
         for exchange in exchanges {
             self.install(scope, scope_at, exchange);
         }
-        self.exchange_scope_constructions(scope, &outgoing, configuration)?;
+        if let Some(outgoing) = &outgoing {
+            self.exchange_scope_constructions(scope, outgoing, configuration)?;
+        }
         self.design.scopes[scope_at].active_configuration = Some(configuration.clone());
         self.retarget_incoming_model(&moves);
         self.geometry.finalize();
@@ -360,12 +361,14 @@ impl CadIr {
         &mut self,
         scope: &ProductDefinitionId,
         scope_at: usize,
-        outgoing: &ConfigurationId,
+        outgoing: Option<&ConfigurationId>,
         exchange: &Exchange,
         kept: &BTreeSet<String>,
     ) -> Result<(), EditError> {
         let current = self.design.scopes[scope_at].current[exchange.index].clone();
-        self.write_outgoing(scope, outgoing, exchange, &current)?;
+        if let Some(outgoing) = outgoing {
+            self.write_outgoing(scope, outgoing, exchange, &current)?;
+        }
         if exchange.incoming.is_none() {
             self.design.scopes[scope_at].current[exchange.index].status = EvaluationStatus::Stale;
             return Ok(());
@@ -410,12 +413,10 @@ impl CadIr {
         current: &crate::design::evaluation::CurrentState,
     ) -> Result<(), EditError> {
         let id = self.mint_evaluation(outgoing, &current.at)?;
-        let installed = exchange.incoming.is_some();
         let owners = exchange
             .outgoing
             .owners
             .iter()
-            .filter(|_| installed)
             .map(|(body, owner)| (body.clone(), Some(owner.clone())))
             .collect();
         let written = Evaluation {

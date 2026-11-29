@@ -383,9 +383,17 @@ impl CadIr {
                 entities.push(whole);
             }
         }
+        let matches_state = |bound_state: &Option<StateRef>,
+                             bound_path: &Option<OccurrencePath>| {
+            bound_state == &state
+                || (target.state.is_none()
+                    && bound_state.is_none()
+                    && bound_path.is_some()
+                    && bound_path == &target.path)
+        };
         let at_instance = |bound: &InstanceTarget<AppearanceTarget>| {
             entities.contains(&bound.entity)
-                && bound.state == target.state
+                && matches_state(&bound.state, &bound.path)
                 && (bound.path.is_none() || bound.path == target.path)
         };
         if self
@@ -409,7 +417,7 @@ impl CadIr {
                 }
                 entity => {
                     entities.iter().any(|named| same_record(entity, named))
-                        && item.state == target.state
+                        && matches_state(&item.state, &item.path)
                         && (item.path.is_none() || item.path == target.path)
                 }
             };
@@ -494,6 +502,14 @@ impl CadIr {
             .map_or(&[][..], |path| path.0.as_slice());
         let mut resolved_target = target.clone();
         resolved_target.state = state;
+        let matches_state = |bound_state: &Option<StateRef>,
+                             bound_path: &Option<OccurrencePath>| {
+            bound_state == &resolved_target.state
+                || (target.state.is_none()
+                    && bound_state.is_none()
+                    && bound_path.is_some()
+                    && bound_path == &target.path)
+        };
         let owner = self.target_definition(&resolved_target)?;
         let color_of = |id: &crate::ids::AppearanceId| {
             self.model
@@ -538,7 +554,7 @@ impl CadIr {
             {
                 for binding in &self.model.appearance_bindings {
                     if &binding.target.entity == entity
-                        && binding.target.state == target.state
+                        && matches_state(&binding.target.state, &binding.target.path)
                         && binding.target.path.as_ref().map(|path| path.0.as_slice()) == relative
                     {
                         consider(ColorStatement {
@@ -574,7 +590,7 @@ impl CadIr {
                     for binding in &self.model.appearance_bindings {
                         if binding.target.entity == AppearanceTarget::Definition(definition.clone())
                             && binding.target.path.is_none()
-                            && binding.target.state == target.state
+                            && matches_state(&binding.target.state, &binding.target.path)
                         {
                             consider(ColorStatement {
                                 target: 3 + 2 * (steps.len() - at),
@@ -594,7 +610,7 @@ impl CadIr {
                     let relative = (end > at + 1).then_some(&steps[at..end - 1]);
                     for binding in &self.model.appearance_bindings {
                         if binding.target.entity == AppearanceTarget::Occurrence(occurrence.clone())
-                            && binding.target.state == target.state
+                            && matches_state(&binding.target.state, &binding.target.path)
                             && binding.target.path.as_ref().map(|path| path.0.as_slice())
                                 == relative
                         {

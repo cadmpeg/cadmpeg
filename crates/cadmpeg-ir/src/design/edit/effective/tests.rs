@@ -1453,3 +1453,112 @@ fn a_nested_arrangement_is_in_force_for_the_instance_it_names() {
         ArrangementRef::Named(NonBlankString::new("a2".to_owned()).unwrap());
     assert_eq!(transform_at(&document, &[1, 2]), Some([10.0, 3.0, 0.0]));
 }
+
+#[test]
+fn display_statements_follow_the_instance_selected_state() {
+    use crate::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
+    use crate::design::refs::{Evaluated, StateRef};
+    let mut document = cube();
+    let body = document.geometry.bodies[0].id.clone();
+    let face = document.geometry.faces[0].id.clone();
+    document.model.product_definitions[1]
+        .bodies
+        .push(body.clone());
+    document.geometry.bodies[0].color = None;
+    document.geometry.bodies[0].visible = None;
+    for face in &mut document.geometry.faces {
+        face.color = None;
+    }
+    let at = Position::After(Member::Feature(id("feature", 1)));
+    let state = StateRef {
+        configuration: Some(configuration(22)),
+        of: Evaluated::State(at.clone()),
+    };
+    document.design.scopes[1].current.push(CurrentState {
+        at,
+        bodies: vec![body.clone()],
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    });
+    document.design.evaluations.push(Evaluation {
+        id: id("evaluation", 1),
+        scope: definition(2),
+        configuration: Some(configuration(22)),
+        of: state.of.clone(),
+        status: EvaluationStatus::Current,
+        content: Some(StateContent {
+            base: StateBase::Empty,
+            delta: StateDelta {
+                records: document.geometry.clone(),
+                ..StateDelta::default()
+            },
+        }),
+        native_ref: None,
+    });
+    document.design.scopes[0].occurrences.insert(
+        occurrence(1),
+        OccurrenceDesign {
+            configuration: Some(ConfigurationRef::Local(configuration(22))),
+            arrangements: Vec::new(),
+            grounded: None,
+            flexible: None,
+            parameters: BTreeMap::new(),
+        },
+    );
+    let target = InstanceTarget {
+        entity: AppearanceTarget::Face(face),
+        path: Some(path(&[1])),
+        state: None,
+    };
+    document
+        .model
+        .appearances
+        .push(appearance(1, Some(color(0.1))));
+    let mut selected = target.clone();
+    selected.state = Some(state.clone());
+    let mut bound = binding(1, selected, 1);
+    bound.visible = Some(false);
+    document.model.appearance_bindings.push(bound);
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.1))
+    );
+    assert!(!document.effective_visibility(&target).unwrap());
+    document.model.appearance_bindings.clear();
+    document.model.presentation_layers.push(PresentationLayer {
+        id: id("layer", 1),
+        name: "l".into(),
+        parent: None,
+        description: None,
+        visible: Some(false),
+        items: vec![InstanceTarget {
+            entity: PresentationItem::Body { body: body.clone() },
+            path: Some(path(&[1])),
+            state: Some(state),
+        }],
+        native_ref: None,
+    });
+    assert!(!document.effective_visibility(&target).unwrap());
+    document.model.presentation_layers[0].items[0].path = None;
+    document.model.presentation_layers[0].items[0].state = None;
+    assert!(document.effective_visibility(&target).unwrap());
+    document.model.presentation_layers.clear();
+    let mut current = binding(2, InstanceTarget::new(target.entity.clone()), 1);
+    current.visible = Some(false);
+    document.model.appearance_bindings.push(current);
+    assert_eq!(document.effective_display_color(&target).unwrap(), None);
+    assert!(document.effective_visibility(&target).unwrap());
+    let no_path = InstanceTarget::new(target.entity.clone());
+    assert_eq!(
+        document.effective_display_color(&no_path).unwrap(),
+        Some(color(0.1))
+    );
+    assert!(!document.effective_visibility(&no_path).unwrap());
+    document.design.scopes[0].occurrences.clear();
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.1))
+    );
+    assert!(!document.effective_visibility(&target).unwrap());
+}
