@@ -3912,6 +3912,13 @@ schema-defined selected dimension does not define a neutral distance. The more
 specific operand-vector and `verhor` forms below refine that distance to
 horizontal or vertical endpoint loci; incomplete operand vectors do not discard
 the incidence-backed distance.
+A linear endpoint binding is rejected when its resolved parameter value differs
+from the solved operand distance by more than `1e-9 * max(1, abs(value), distance)`.
+An axis distance uses the absolute difference on its selected axis. A two-locus
+distance uses the Euclidean distance. A rejected binding retains the native
+relation and operands without a parameter and charges
+`section.dimension-binding-contradiction`. This test only rejects the selected
+parameter; it does not select a replacement parameter.
 When the selected dimension is schema-defined with stored value zero, the same
 type-zero linear operand vectors instead replay an orientation incidence only
 when the relation joins exactly one active unary type-one or type-two incidence
