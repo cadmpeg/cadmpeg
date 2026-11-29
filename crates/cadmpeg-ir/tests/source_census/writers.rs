@@ -20,6 +20,8 @@ use crate::{
 /// and optional writing variant. The writing type resolves from the reading
 /// type's own module.
 const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
+    // `PolylineCurve` writes through `PolylineCurveWriteWire` in its
+    // hand-written `Serialize`.
     (
         "crates/cadmpeg-ir/src/geometry/sampled.rs",
         "PolylineCurveWire",
@@ -69,6 +71,12 @@ const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
         "crates/cadmpeg-ir/src/features/replace_face.rs",
         "ReplaceFaceOperandsWire",
         "ReplaceFaceOperands",
+        None,
+    ),
+    (
+        "crates/cadmpeg-ir/src/geometry/sampled.rs",
+        "PolygonalSurfaceWire",
+        "PolygonalSurface",
         None,
     ),
     (
