@@ -472,8 +472,7 @@ pub(super) fn curve_form(payload: &[u8], offset: usize) -> Option<CurveForm> {
             counterclockwise: sense == COUNTERCLOCKWISE,
         });
     }
-    (sense & LINE_TYPE_MASK == 0 && start != end)
-    .then_some(CurveForm::Line { start, end })
+    (sense & LINE_TYPE_MASK == 0 && start != end).then_some(CurveForm::Line { start, end })
 }
 
 /// Whether the record at `offset` has locus `05 00 01 00` at +23.
