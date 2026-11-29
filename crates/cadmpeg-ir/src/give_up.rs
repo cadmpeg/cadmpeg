@@ -2045,6 +2045,9 @@ fn keep_feature(ir: &mut CadIr, holder: &Holder) -> bool {
         if names("component") {
             feature.component = None;
         }
+        if names("definition.fuzzy_tolerance") {
+            feature.definition.fuzzy_tolerance = None;
+        }
     }
     true
 }
