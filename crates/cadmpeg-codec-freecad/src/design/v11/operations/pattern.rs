@@ -8,7 +8,7 @@ use super::{
     Dimension, Feature, FeatureOperation, FreecadLossCode, InputReference, Length, LossNote,
     OldOperation, PickTarget, Picked, UnitVector3,
 };
-use cadmpeg_ir::design::construction::PostStep;
+use cadmpeg_ir::design::construction::{PlaneValue, PostStep};
 use cadmpeg_ir::design::ops::shared::{PatternRun, Spacing};
 use cadmpeg_ir::design::parameter::{ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::selection::{Members, Picks, Selection};
@@ -396,13 +396,35 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
                 orientation: Some(InstanceOrientation::Follow),
             }))
         }
-        Old::Mirror { .. } => {
+        Old::Mirror {
+            plane_origin,
+            plane_normal,
+        } => {
+            let resolved =
+                UnitVector3::normalized_nonzero((*plane_normal).into()).and_then(|normal| {
+                    let n = normal.as_raw();
+                    let basis = if n.x.abs() <= n.y.abs() && n.x.abs() <= n.z.abs() {
+                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
+                    } else if n.y.abs() <= n.z.abs() {
+                        cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0)
+                    } else {
+                        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
+                    };
+                    UnitVector3::normalized(n.cross(basis)).map(|x_axis| PlaneValue {
+                        origin: *plane_origin,
+                        normal,
+                        x_axis,
+                    })
+                });
+            if resolved.is_none() {
+                dropped.push("mirror plane frame");
+            }
             let plane = Construction::<kinds::Plane> {
                 inputs: vec![input("MirrorPlane")],
                 after: Vec::new(),
                 solution: None,
                 mode: None,
-                resolved: None,
+                resolved,
                 resolved_in: BTreeMap::new(),
             };
             Some(PatternLayout::Mirror(MirrorLayout {
