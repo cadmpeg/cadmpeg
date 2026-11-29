@@ -7841,9 +7841,66 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "pattern",
               "value": {
-                "family": "pattern"
+                "instances": {
+                  "kind": "implicit",
+                  "value": []
+                },
+                "layout": {
+                  "kind": "linear",
+                  "value": {
+                    "first": {
+                      "direction": {
+                        "after": [],
+                        "inputs": [],
+                        "resolved": {
+                          "x": 0.0,
+                          "y": 0.0,
+                          "z": -1.0
+                        },
+                        "resolved_in": {}
+                      },
+                      "run": {
+                        "increments": [],
+                        "spacing": {
+                          "kind": "span",
+                          "value": {
+                            "count": {
+                              "kind": "parameter",
+                              "value": "fcstd:design:parameter#LinearPattern:Occurrences"
+                            },
+                            "span": {
+                              "kind": "parameter",
+                              "value": "fcstd:design:parameter#LinearPattern:Length"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "native_options": {},
+                "seeds": {
+                  "features": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "picks": {
+                      "kind": "named",
+                      "value": [
+                        {
+                          "target": {
+                            "kind": "feature_result",
+                            "value": "fcstd:design:feature#PatternBase"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "kind": "features"
+                },
+                "source_settings": {}
               }
             },
             "refine": true
@@ -8992,6 +9049,154 @@
           "value": {
             "kind": "number",
             "value": 100.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "source",
+              "value": {
+                "dialect": {
+                  "kind": "free_cad"
+                },
+                "tokens": [
+                  {
+                    "kind": "text",
+                    "value": "4"
+                  }
+                ]
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#LinearPattern:Occurrences",
+          "kind": {
+            "kind": "integer"
+          },
+          "name": "Occurrences",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#LinearPattern:Occurrences",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#LinearPattern"
+          },
+          "position": 10,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "integer",
+            "value": 4
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "source",
+              "value": {
+                "dialect": {
+                  "kind": "free_cad"
+                },
+                "tokens": [
+                  {
+                    "kind": "text",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#LinearPattern:Occurrences2",
+          "kind": {
+            "kind": "integer"
+          },
+          "name": "Occurrences2",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#LinearPattern:Occurrences2",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#LinearPattern"
+          },
+          "position": 11,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "integer",
+            "value": 1
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "8[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#LinearPattern:Offset",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Offset",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#LinearPattern:Offset",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#LinearPattern"
+          },
+          "position": 12,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 8.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "10[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#LinearPattern:Offset2",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Offset2",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#LinearPattern:Offset2",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#LinearPattern"
+          },
+          "position": 13,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 10.0
           }
         },
         {

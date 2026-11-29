@@ -251,6 +251,189 @@ fn pad_and_pocket_state_their_profiles_and_bound_extents() {
 }
 
 #[test]
+fn patterns_preserve_nonuniform_and_composite_runs() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::shared::{CompositeStage, PatternLayout, Spacing};
+    let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="3"><Object type="PartDesign::Feature" name="Seed"/><Object type="PartDesign::LinearPattern" name="Custom"/><Object type="PartDesign::LinearPattern" name="TwoAxis"/></Objects><ObjectData Count="3"><Object name="Seed"><Properties Count="0"/></Object>
+<Object name="Custom"><Properties Count="6"><Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property><Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property><Property name="Mode" type="App::PropertyEnumeration"><Integer value="1"/></Property><Property name="Offset" type="App::PropertyLength"><Float value="5"/></Property><Property name="Occurrences" type="App::PropertyInteger"><Integer value="3"/></Property><Property name="Spacings" type="App::PropertyFloatList"><FloatList file="Spacings"/></Property></Properties></Object>
+<Object name="TwoAxis"><Properties Count="7"><Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property><Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property><Property name="Length" type="App::PropertyLength"><Float value="4"/></Property><Property name="Occurrences" type="App::PropertyInteger"><Integer value="3"/></Property><Property name="Direction2" type="App::PropertyVector"><PropertyVector valueX="0" valueY="1" valueZ="0"/></Property><Property name="Length2" type="App::PropertyLength"><Float value="6"/></Property><Property name="Occurrences2" type="App::PropertyIntegerConstraint"><Integer value="3"/></Property></Properties></Object></ObjectData></Document>"#;
+    let mut spacings = Vec::new();
+    spacings.extend_from_slice(&2_u32.to_le_bytes());
+    for value in [2.0_f64, 7.0] {
+        spacings.extend_from_slice(&value.to_le_bytes());
+    }
+    let ir = decode(
+        &archive_entries(&[
+            ("Document.xml", document.as_bytes()),
+            ("Spacings", &spacings),
+        ]),
+        DecodeDepth::Design,
+    );
+    let operation = |name: &str| {
+        &ir.design
+            .features
+            .iter()
+            .find(|f| f.id.as_str().ends_with(name))
+            .unwrap()
+            .definition
+            .operation
+    };
+    let FeatureOperation::Pattern(pattern) = operation("#Custom") else {
+        panic!("custom")
+    };
+    let PatternLayout::Linear(layout) = &pattern.layout else {
+        panic!("linear")
+    };
+    let Spacing::List(intervals) = &layout.first.run.spacing else {
+        panic!("intervals")
+    };
+    assert!(
+        matches!(intervals.as_slice(), [Dimension::Literal(a), Dimension::Literal(b)] if a.get() == 2.0 && b.get() == 7.0)
+    );
+    let FeatureOperation::Pattern(pattern) = operation("#TwoAxis") else {
+        panic!("two-axis")
+    };
+    assert!(
+        matches!(&pattern.layout, PatternLayout::Composite(stages) if matches!(stages.as_slice(), [CompositeStage::Linear(_), CompositeStage::Linear(_)]))
+    );
+    let (written, _) = cadir_round_trip(&ir);
+    assert_eq!(written.design.features, ir.design.features);
+
+    let mut uniform = Vec::new();
+    uniform.extend_from_slice(&2_u32.to_le_bytes());
+    for value in [5.0_f64, 5.0] {
+        uniform.extend_from_slice(&value.to_le_bytes());
+    }
+    let ir = decode(
+        &archive_entries(&[
+            ("Document.xml", document.as_bytes()),
+            ("Spacings", &uniform),
+        ]),
+        DecodeDepth::Design,
+    );
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#Custom"))
+        .unwrap();
+    let FeatureOperation::Pattern(pattern) = &feature.definition.operation else {
+        panic!("pattern")
+    };
+    let PatternLayout::Linear(layout) = &pattern.layout else {
+        panic!("linear")
+    };
+    assert!(
+        matches!(layout.first.run.spacing, Spacing::Pitch { pitch: Dimension::Literal(value), .. } if value.get() == 5.0)
+    );
+}
+
+#[test]
+fn patterns_state_seeds_runs_and_reference_geometry() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::body::PatternSeeds;
+    use cadmpeg_ir::design::ops::shared::{PatternLayout, Spacing};
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+    let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="6"><Object type="PartDesign::Feature" name="Seed"/><Object type="PartDesign::Plane" name="Plane"/><Object type="PartDesign::LinearPattern" name="Linear"/><Object type="PartDesign::PolarPattern" name="Polar"/><Object type="PartDesign::Mirrored" name="Mirror"/><Object type="PartDesign::Scaled" name="Scale"/></Objects><ObjectData Count="6">
+<Object name="Seed"><Properties Count="0"/></Object><Object name="Plane"><Properties Count="1"><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="2" Q0="0" Q1="0" Q2="0" Q3="1"/></Property></Properties></Object>
+<Object name="Linear"><Properties Count="4"><Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property><Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property><Property name="Length" type="App::PropertyLength"><Float value="12"/></Property><Property name="Occurrences" type="App::PropertyInteger"><Integer value="4"/></Property></Properties></Object>
+<Object name="Polar"><Properties Count="4"><Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property><Property name="Axis" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="1"/></Property><Property name="Angle" type="App::PropertyAngle"><Float value="180"/></Property><Property name="Occurrences" type="App::PropertyInteger"><Integer value="3"/></Property></Properties></Object>
+<Object name="Mirror"><Properties Count="2"><Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property><Property name="MirrorPlane" type="App::PropertyLinkSub"><LinkSub value="Plane" count="1"><Sub value=""/></LinkSub></Property></Properties></Object>
+<Object name="Scale"><Properties Count="3"><Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property><Property name="Factor" type="App::PropertyFloat"><Float value="2"/></Property><Property name="Occurrences" type="App::PropertyInteger"><Integer value="3"/></Property></Properties></Object></ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let operation = |name: &str| {
+        &ir.design
+            .features
+            .iter()
+            .find(|f| f.id.as_str().ends_with(name))
+            .unwrap()
+            .definition
+            .operation
+    };
+    for name in ["#Linear", "#Polar", "#Mirror", "#Scale"] {
+        let FeatureOperation::Pattern(pattern) = operation(name) else {
+            panic!("{name}")
+        };
+        let PatternSeeds::Features { features, .. } = &pattern.seeds else {
+            panic!("seeds")
+        };
+        assert!(
+            matches!(&features.picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].target, PickTarget::FeatureResult(id) if id.as_str().ends_with("#Seed")))
+        );
+    }
+    let FeatureOperation::Pattern(pattern) = operation("#Linear") else {
+        unreachable!()
+    };
+    let PatternLayout::Linear(layout) = &pattern.layout else {
+        panic!("linear")
+    };
+    assert!(matches!(
+        layout.first.run.spacing,
+        Spacing::Span {
+            count: Dimension::Parameter(_),
+            span: Dimension::Parameter(_)
+        }
+    ));
+    let FeatureOperation::Pattern(pattern) = operation("#Polar") else {
+        unreachable!()
+    };
+    assert!(
+        matches!(&pattern.layout, PatternLayout::Circular(layout) if matches!(layout.angular.spacing, Spacing::Span { count: Dimension::Parameter(_), span: Dimension::Parameter(_) }))
+    );
+    let FeatureOperation::Pattern(pattern) = operation("#Mirror") else {
+        unreachable!()
+    };
+    assert!(
+        matches!(&pattern.layout, PatternLayout::Mirror(layout) if !layout.plane.inputs.is_empty())
+    );
+    let FeatureOperation::Pattern(pattern) = operation("#Scale") else {
+        unreachable!()
+    };
+    assert!(
+        matches!(&pattern.layout, PatternLayout::Scale(layout) if matches!(layout.factor, Dimension::Parameter(_)))
+    );
+    let (written, _) = cadir_round_trip(&ir);
+    assert_eq!(written.design.features, ir.design.features);
+
+    let offset_mode = document.replace(
+        "<Object name=\"Linear\"><Properties Count=\"4\">",
+        "<Object name=\"Linear\"><Properties Count=\"6\"><Property name=\"Mode\" type=\"App::PropertyEnumeration\"><Integer value=\"1\"/></Property><Property name=\"Offset\" type=\"App::PropertyLength\"><Float value=\"4\"/></Property>",
+    );
+    let ir = decode(&archive(&offset_mode), DecodeDepth::Design);
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#Linear"))
+        .unwrap();
+    let FeatureOperation::Pattern(pattern) = &feature.definition.operation else {
+        panic!("pattern")
+    };
+    let PatternLayout::Linear(layout) = &pattern.layout else {
+        panic!("linear")
+    };
+    let Spacing::Pitch {
+        pitch: Dimension::Parameter(id),
+        ..
+    } = &layout.first.run.spacing
+    else {
+        panic!("offset pitch")
+    };
+    assert_eq!(
+        ir.design
+            .parameters
+            .iter()
+            .find(|p| p.id == *id)
+            .unwrap()
+            .name
+            .as_ref()
+            .unwrap()
+            .as_str(),
+        "Offset"
+    );
+}
+
+#[test]
 fn hole_states_counterdrill_thread_and_depth() {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::ops::dressup::{

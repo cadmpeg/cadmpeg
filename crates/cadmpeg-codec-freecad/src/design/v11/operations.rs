@@ -2,6 +2,7 @@
 //! Typed design operations projected from decoded `FreeCAD` features.
 
 mod hole;
+mod pattern;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -366,6 +367,9 @@ pub(super) fn project(
     }
     if matches!(value, OldOperation::Hole { .. }) {
         return hole::project(feature, value, context, ordered, losses);
+    }
+    if matches!(value, OldOperation::Pattern { .. }) {
+        return pattern::project(feature, value, context, ordered, losses);
     }
     if matches!(
         value,

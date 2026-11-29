@@ -1559,6 +1559,9 @@ fn append_operation_parameters(
         "X2max",
         "Z2max",
         "MaxDegree",
+        "Occurrences",
+        "Occurrences2",
+        "Factor",
     ];
     let owner = feature_id(object)?;
     for property in properties
@@ -1572,7 +1575,8 @@ fn append_operation_parameters(
         ) && !matches!(
             object.type_name.as_str(),
             "PartDesign::Pad" | "PartDesign::Pocket" | "Part::Extrusion"
-        ) {
+        ) && !is_pattern(&object.type_name)
+        {
             continue;
         }
         if matches!(
@@ -1615,6 +1619,13 @@ fn append_operation_parameters(
         {
             continue;
         }
+        if matches!(
+            property.name.as_str(),
+            "Occurrences" | "Occurrences2" | "Factor"
+        ) && !is_pattern(&object.type_name)
+        {
+            continue;
+        }
         if parameters.iter().any(|parameter| {
             parameter.owner.as_ref() == Some(&owner) && parameter.name == property.name
         }) {
@@ -1640,6 +1651,8 @@ fn append_operation_parameters(
             parameter.value = scalar_text(ctx, property, str::parse::<i64>)?
                 .and_then(Result::ok)
                 .map(ParameterValue::Integer);
+        } else if property.name == "Factor" && is_pattern(&object.type_name) {
+            parameter.value = Some(ParameterValue::Real(value));
         }
         parameters.push(parameter);
     }
