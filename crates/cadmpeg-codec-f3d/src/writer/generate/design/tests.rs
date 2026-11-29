@@ -642,6 +642,58 @@ fn a_reference_cycle_is_written_as_a_cached_value_where_it_is_broken() {
 }
 
 #[test]
+fn unwritten_parameter_tolerances_and_decimals_are_reported() {
+    use cadmpeg_ir::design::parameter::{Deviations, LimitSide};
+    use cadmpeg_ir::scalar::FiniteReal;
+    let mut ir = scoped_cube();
+    for (id, tolerance, decimals) in [
+        (
+            "deviations",
+            Tolerance::Deviations(Deviations {
+                lower: FiniteReal::new(-0.1).unwrap(),
+                upper: FiniteReal::new(0.2).unwrap(),
+            }),
+            Some(2),
+        ),
+        ("basic", Tolerance::Basic, None),
+        ("limit", Tolerance::SingleLimit(LimitSide::Minimum), Some(3)),
+    ] {
+        ir.design.parameters.push(DesignParameter {
+            tolerance: Some(tolerance),
+            decimals,
+            ..parameter(id, id, neutral(number(8.0, None)), Some(8.0))
+        });
+    }
+    ir.design.parameters.push(DesignParameter {
+        tolerance: Some(Tolerance::Basic),
+        decimals: Some(4),
+        ..parameter("unwritten", "Unwritten", ParameterDefinition::Driven, None)
+    });
+    let (report, _) = write(&ir);
+    let tolerance = loss(
+        &report,
+        &F3dLossCode::WriterParameterToleranceOmitted
+            .kind()
+            .to_string(),
+    )
+    .join(" ");
+    let decimals = loss(
+        &report,
+        &F3dLossCode::WriterParameterDecimalsOmitted
+            .kind()
+            .to_string(),
+    )
+    .join(" ");
+    for id in ["deviations", "basic", "limit", "unwritten"] {
+        assert!(tolerance.contains(parameter_id(id).as_str()));
+    }
+    for id in ["deviations", "limit", "unwritten"] {
+        assert!(decimals.contains(parameter_id(id).as_str()));
+    }
+    assert!(!decimals.contains(parameter_id("basic").as_str()));
+}
+
+#[test]
 fn a_fit_and_a_general_tolerance_are_written_as_no_tolerance() {
     let mut ir = scoped_cube();
     ir.design.parameters.extend([
