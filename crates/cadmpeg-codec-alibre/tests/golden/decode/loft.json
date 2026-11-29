@@ -2211,6 +2211,7 @@
           "geometry": {
             "kind": "solved",
             "value": {
+              "cache_fit_tolerance": 0.0004941761660728137,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -2384,6 +2385,7 @@
           "geometry": {
             "kind": "solved",
             "value": {
+              "cache_fit_tolerance": 0.002493735575215311,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -2603,6 +2605,7 @@
           "geometry": {
             "kind": "solved",
             "value": {
+              "cache_fit_tolerance": 0.0024937355752144104,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -2846,6 +2849,7 @@
           "geometry": {
             "kind": "solved",
             "value": {
+              "cache_fit_tolerance": 0.0024937355752159556,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -7108,7 +7112,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "5e30e57c3c6b23bf1b1094b647e0e4fadfff9991eef00b54edeb0d466c6a73d1",
+    "content_digest": "b9870a26594ce69d64f2cc3b14d717f3c7dd1f9926d7bbcae8b35d361732870e",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
     "retained_records": {
