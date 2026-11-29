@@ -2156,8 +2156,8 @@ A `BLOCK` operation projects as a neutral rectangular block. A complete typed
 dimension set supplies its ordered local x, y, and z dimensions. The feature
 depends on every equations feature owning those dimensions, even when no direct
 operation-input binding repeats the expression. Each parameter names the
-dimension-set identity and block feature as a consumer. The dimension
-references do not become block-owned source content. Placement transfers only
+dimension-set identity. The dimension references do not become block-owned
+source content. Placement transfers only
 when the planar extents uniquely map to that ordered dimension set; absent
 placement does not imply the identity transform.
 
