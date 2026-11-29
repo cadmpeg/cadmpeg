@@ -112,7 +112,7 @@ const COVERAGE: ArenaDispositions = {
         spreadsheets: Omitted,
         product_definitions: Written,
         occurrences: Written,
-        assembly_joints: Reported,
+        assembly_joints: Ignored,
         drawings: Omitted,
         semantic_annotations: Omitted,
         tessellations: Reported,
@@ -430,9 +430,7 @@ struct Writer<'ir> {
     /// Names of the prims that enclose the prim being written.
     stack: Vec<String>,
     occurrence_active: Vec<bool>,
-    overridden_world: Vec<bool>,
     ambiguous_occurrences: BTreeSet<OccurrenceId>,
-    unknown_world: BTreeSet<OccurrenceId>,
     /// The prim path of each written occurrence.
     paths: BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
     /// The prim path of each relationship-target placeholder.
@@ -620,9 +618,7 @@ impl<'ir> Writer<'ir> {
             owned,
             stack: Vec::new(),
             occurrence_active: Vec::new(),
-            overridden_world: Vec::new(),
             ambiguous_occurrences,
-            unknown_world: BTreeSet::new(),
             paths: BTreeMap::new(),
             target_paths: BTreeMap::new(),
             physics: physics::Plan::new(ir, millimetres_per_unit),
@@ -809,8 +805,6 @@ impl<'ir> Writer<'ir> {
         self.unwritten.cut_links = cut.links;
         self.unwritten.cut_links.extend(cut.needing.iter().cloned());
         self.unwritten.solver_properties += unresolved + self.physics.unwritten_settings;
-        self.unwritten.joints += self.physics.unwritten_joints;
-        self.unwritten.joint_properties += self.physics.unwritten_joint_properties;
         let mut header = Emitter::default();
         header.line(&format!("#usda {}", self.version));
         header.line("(");
@@ -895,7 +889,6 @@ impl<'ir> Writer<'ir> {
         let mut path = ancestors.to_vec();
         path.push(occurrence);
         let mut expand = !occurrence.overrides.is_empty();
-        let mut overridden = self.overridden_world.last().copied().unwrap_or(false);
         for (at, ancestor) in ancestors.iter().enumerate().rev() {
             for nested in &ancestor.overrides {
                 let ids = nested
@@ -915,7 +908,6 @@ impl<'ir> Writer<'ir> {
                 if ids.len() == below.len() && ids.iter().zip(below).all(|(a, b)| *a == &b.id) {
                     if nested.transform.is_some() {
                         effective.to_mut().transform = nested.transform;
-                        overridden = true;
                     }
                     if nested.suppressed.is_some() {
                         effective.to_mut().suppressed = nested.suppressed;
@@ -927,10 +919,6 @@ impl<'ir> Writer<'ir> {
             }
         }
         let occurrence = effective.as_ref();
-        self.overridden_world.push(overridden);
-        if overridden {
-            self.unknown_world.insert(occurrence.id.clone());
-        }
         let active = self.occurrence_active.last().copied().unwrap_or(true)
             && occurrence.suppressed != Some(true);
         self.occurrence_active.push(active);
@@ -1052,7 +1040,6 @@ impl<'ir> Writer<'ir> {
                     if named_as(body, occurrence.name.as_deref().unwrap_or("Occurrence")) {
                         self.body(body, names, &placement, Some(&name));
                         self.stack.pop();
-                        self.overridden_world.pop();
                         self.occurrence_active.pop();
                         return;
                     }
@@ -1062,7 +1049,6 @@ impl<'ir> Writer<'ir> {
                 {
                     self.mesh(mesh, &name, None, &placement, &[]);
                     self.stack.pop();
-                    self.overridden_world.pop();
                     self.occurrence_active.pop();
                     return;
                 }
@@ -1111,7 +1097,6 @@ impl<'ir> Writer<'ir> {
         }
         self.out.close();
         self.stack.pop();
-        self.overridden_world.pop();
         self.occurrence_active.pop();
     }
 
