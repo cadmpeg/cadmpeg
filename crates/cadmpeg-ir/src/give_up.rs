@@ -22,9 +22,8 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 
 use crate::annotations::Removed;
-use crate::design::container::Container;
 use crate::design::evaluation::StateDelta;
-use crate::design::refs::{EntityRef, Member, RecordRef};
+use crate::design::refs::{EntityRef, RecordRef};
 use crate::document::{ArenaHome, ArenaName, CadIr};
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::report::loss::LossNote;
@@ -929,10 +928,18 @@ impl Cascade {
         for id in gone {
             named.name(id);
         }
+        let references = ir.references_from(named);
+        let mut unreached =
+            crate::validate::carriers_parameterization::unreached_carriers(ctx, ir)?;
+        unreached.extend(
+            unused_topology(ir, &references)
+                .into_iter()
+                .map(|(_, id)| id),
+        );
         Ok(Self {
-            references: ir.references_from(named),
+            references,
             lazy: Lazy::default(),
-            unreached: crate::validate::carriers_parameterization::unreached_carriers(ctx, ir)?,
+            unreached,
         })
     }
 }
@@ -953,6 +960,18 @@ fn remove(
     } = cascade;
     let parents = parents(ir, &seed.arena, &seed.id);
     let owned = owned(ir, &seed.arena, &seed.id);
+    if seed.arena
+        == (Arena::Home {
+            home: "geometry",
+            field: "coedges",
+        })
+    {
+        let removed = records(&ir.geometry.coedges, &seed.id)
+            .iter()
+            .map(|coedge| (coedge.id.as_str().to_owned(), coedge.radial_next.clone()))
+            .collect();
+        crate::topology::close_radial_rings(&mut ir.geometry.coedges, &removed);
+    }
     let copies = take(ir, &seed.arena, &seed.id);
     if copies == 0 {
         return Ok(None);
@@ -1054,7 +1073,7 @@ fn drop_orphans(
     released: &mut Released,
 ) -> Result<(), CodecError> {
     loop {
-        let orphans = orphans(ctx, ir, unreached)?;
+        let orphans = orphans(ctx, ir, references, unreached)?;
         if orphans.is_empty() {
             return Ok(());
         }
@@ -1076,20 +1095,18 @@ fn drop_orphans(
 fn orphans(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
+    references: &References,
     unreached: &BTreeSet<String>,
 ) -> Result<Vec<(Arena, String)>, CodecError> {
     let mut orphans = crate::validate::carriers_parameterization::unreached_carriers(ctx, ir)?;
     orphans.retain(|id| !unreached.contains(id));
-    if orphans.is_empty() {
-        return Ok(Vec::new());
-    }
     for (_, delta) in stored(ir) {
         if let Ok(delta) = crate::hash::finite_json::to_json_value(delta) {
             unname(&delta, &mut orphans);
         }
     }
     let geometry = &ir.geometry;
-    Ok(orphans
+    let mut records: Vec<_> = orphans
         .into_iter()
         .filter_map(|id| {
             let field = if !records(&geometry.surfaces, &id).is_empty() {
@@ -1111,7 +1128,51 @@ fn orphans(
                 id,
             ))
         })
-        .collect())
+        .collect();
+    records.extend(
+        unused_topology(ir, references)
+            .into_iter()
+            .filter(|(_, id)| !unreached.contains(id)),
+    );
+    Ok(records)
+}
+
+fn unused_topology(ir: &CadIr, references: &References) -> Vec<(Arena, String)> {
+    let candidates = ir
+        .geometry
+        .edges
+        .iter()
+        .map(|edge| ("edges", edge.id.as_str()))
+        .chain(
+            ir.geometry
+                .vertices
+                .iter()
+                .map(|vertex| ("vertices", vertex.id.as_str())),
+        );
+    candidates
+        .filter_map(|(field, id)| {
+            let target = BTreeSet::from([id.to_owned()]);
+            let named = references
+                .naming(&target)
+                .into_iter()
+                .any(|(arena, holder)| {
+                    holder != id
+                        && references.holds(holder)
+                        && ir
+                            .holder(references.native_links, arena, holder, &target)
+                            .is_some()
+                });
+            (!named).then(|| {
+                (
+                    Arena::Home {
+                        home: "geometry",
+                        field,
+                    },
+                    id.to_owned(),
+                )
+            })
+        })
+        .collect()
 }
 
 /// The canonical JSON text of the copies of `id` in `arena`, or `None`
@@ -1176,8 +1237,7 @@ fn parents(ir: &CadIr, arena: &Arena, id: &str) -> Vec<String> {
 
 /// The records that the copies of `id` in `arena` own, which the document
 /// states none of without their owner: the procedural construction of a
-/// curve or a surface, each member of a container (§5.2), and each root
-/// container of a scope with each record that names the scope (§5.1).
+/// curve or a surface.
 fn owned(ir: &CadIr, arena: &Arena, id: &str) -> Vec<(Arena, String)> {
     let Arena::Home { home, field } = arena else {
         return Vec::new();
@@ -1205,83 +1265,12 @@ fn owned(ir: &CadIr, arena: &Arena, id: &str) -> Vec<(Arena, String)> {
                 )
             })
             .collect(),
-        ("design", "containers") => records(&ir.design.containers, id)
-            .iter()
-            .flat_map(|container| match container {
-                Container::Ordered { members, .. } => members.iter().collect::<Vec<_>>(),
-                Container::Unordered { members, .. } => members.iter().collect(),
-            })
-            .map(|member| match member {
-                Member::Feature(feature) => ("design", "features", feature.as_str().to_owned()),
-                Member::Container(container) => {
-                    ("design", "containers", container.as_str().to_owned())
-                }
-            })
-            .collect(),
-        ("design", "scopes") => {
-            let design = &ir.design;
-            records(&design.scopes, id)
-                .iter()
-                .flat_map(|scope| &scope.roots)
-                .map(|root| ("design", "containers", root.as_str().to_owned()))
-                .chain(scoped(
-                    "design",
-                    "parameters",
-                    &design.parameters,
-                    id,
-                    |record| record.scope.as_str(),
-                ))
-                .chain(scoped(
-                    "design",
-                    "sheet_metal_rules",
-                    &design.sheet_metal_rules,
-                    id,
-                    |record| record.scope.as_str(),
-                ))
-                .chain(scoped(
-                    "design",
-                    "configurations",
-                    &design.configurations,
-                    id,
-                    |record| record.scope.as_str(),
-                ))
-                .chain(scoped(
-                    "design",
-                    "arrangements",
-                    &design.arrangements,
-                    id,
-                    |record| record.scope.as_str(),
-                ))
-                .chain(scoped(
-                    "design",
-                    "evaluations",
-                    &design.evaluations,
-                    id,
-                    |record| record.scope.as_str(),
-                ))
-                .collect()
-        }
         _ => Vec::new(),
     };
     owned
         .into_iter()
         .filter_map(|(home, field, id)| Some((Arena::home(home, field)?, id)))
         .collect()
-}
-
-/// The identity of each record of `records`, of the arena `field` of `home`,
-/// whose scope, as `of` reads it, is `scope`.
-fn scoped<'a, T: ArenaRecord>(
-    home: &'static str,
-    field: &'static str,
-    records: &'a [T],
-    scope: &'a str,
-    of: fn(&T) -> &str,
-) -> impl Iterator<Item = (&'static str, &'static str, String)> + 'a {
-    records
-        .iter()
-        .filter(move |record| of(record) == scope)
-        .map(move |record| (home, field, record.record_identity().to_owned()))
 }
 
 /// Removes from `ids` each id `value` names, as a value or as a key.
@@ -1325,8 +1314,7 @@ fn mark_parents(ir: &mut CadIr, parents: &[String], marked: &mut BTreeSet<String
 /// and marks each record that holds it in a form that keeps the rest,
 /// recording both in `released`. A stored state loses only what of its
 /// delta needs an id of `gone` that the delta does not hold itself. Then
-/// A scope that loses a root keeps its other roots, and is dropped once it
-/// holds no root and no record names it (§5.1, §5.2). Then
+/// A scope that loses a root keeps its other roots (§5.2). Then
 /// removes every id it dropped from the collections keyed by id and from
 /// the stubs' links, which no record needs, and returns every id that no
 /// record holds after.
@@ -1340,13 +1328,9 @@ fn release(
     released: &mut Released,
 ) -> Result<BTreeSet<String>, CodecError> {
     let mut all_gone = gone.clone();
-    let mut scopes = BTreeSet::new();
     loop {
         if gone.is_empty() && carried.is_empty() {
-            carried = emptied(ir, &mut scopes);
-            if carried.is_empty() {
-                break;
-            }
+            break;
         }
         let mut drops: BTreeMap<Arena, BTreeSet<String>> = BTreeMap::new();
         for (arena, id) in carried.drain(..) {
@@ -1390,12 +1374,7 @@ fn release(
                 }
             }
             let kept = match keep_roots(ir, &holder) {
-                Some(kept) => {
-                    if kept {
-                        scopes.insert(holder.id.clone());
-                    }
-                    kept
-                }
+                Some(kept) => kept,
                 None => {
                     clear_native_refs(ir, &mut holder)
                         || keep_topology(ir, &holder)
@@ -1412,6 +1391,19 @@ fn release(
         let mut next = BTreeSet::new();
         for (arena, ids) in drops {
             let parents: Vec<String> = ids.iter().flat_map(|id| parents(ir, &arena, id)).collect();
+            if arena
+                == (Arena::Home {
+                    home: "geometry",
+                    field: "coedges",
+                })
+            {
+                let removed = ids
+                    .iter()
+                    .flat_map(|id| records(&ir.geometry.coedges, id))
+                    .map(|coedge| (coedge.id.as_str().to_owned(), coedge.radial_next.clone()))
+                    .collect();
+                crate::topology::close_radial_rings(&mut ir.geometry.coedges, &removed);
+            }
             for id in &ids {
                 for (owned_arena, record) in owned(ir, &arena, id) {
                     released
@@ -1774,7 +1766,8 @@ fn release_delta(
     let mut stated = CadIr::empty();
     stated.geometry = std::mem::take(&mut delta.records);
     stated.geometry.finalize();
-    let unreached = crate::validate::carriers_parameterization::unreached_carriers(ctx, &stated)?;
+    let mut unreached =
+        crate::validate::carriers_parameterization::unreached_carriers(ctx, &stated)?;
     let mut assigned = Vec::new();
     for field in [
         "bodies",
@@ -1813,6 +1806,11 @@ fn release_delta(
         }
     }
     let mut local = stated.references_from(local);
+    unreached.extend(
+        unused_topology(&stated, &local)
+            .into_iter()
+            .map(|(_, id)| id),
+    );
     let mut inner = Released::new(String::new());
     let mut all_gone = release(
         ctx,
@@ -1824,7 +1822,7 @@ fn release_delta(
         &mut inner,
     )?;
     loop {
-        let mut orphans = orphans(ctx, &stated, &unreached)?;
+        let mut orphans = orphans(ctx, &stated, &local, &unreached)?;
         orphans.retain(|(_, id)| !references.holds(id) && !elsewhere(id));
         if orphans.is_empty() {
             break;
@@ -2001,7 +1999,6 @@ fn restate(ir: &mut CadIr, holder: &Holder, gone: &BTreeSet<String>) -> bool {
 
 /// Removes from `holder`, a scope that names a lost id only as a root, each
 /// lost root, and keeps its other roots in their order (§5.2). Returns
-/// whether the scope still holds a root or a record names it (§5.1), or
 /// `None` where `holder` is no such scope.
 fn keep_roots(ir: &mut CadIr, holder: &Holder) -> Option<bool> {
     if holder.arena
@@ -2021,49 +2018,43 @@ fn keep_roots(ir: &mut CadIr, holder: &Holder) -> Option<bool> {
     for scope in records_mut(&mut ir.design.scopes, &holder.id) {
         scope.roots.retain(|root| !lost.contains(root.as_str()));
     }
-    Some(!owned(ir, &holder.arena, &holder.id).is_empty())
+    Some(true)
 }
 
-/// Each scope of `kept` that the document holds with no root and no record
-/// that names it, which it removes from `kept`.
-fn emptied(ir: &CadIr, kept: &mut BTreeSet<String>) -> Vec<(Arena, String)> {
-    let arena = Arena::Home {
-        home: "design",
-        field: "scopes",
-    };
-    let empty: Vec<String> = kept
-        .iter()
-        .filter(|id| !records(&ir.design.scopes, id).is_empty() && owned(ir, &arena, id).is_empty())
-        .cloned()
-        .collect();
-    kept.retain(|id| !empty.contains(id));
-    empty.into_iter().map(|id| (arena.clone(), id)).collect()
-}
-
-/// States the operation of `holder`, a design feature that names a lost id
-/// only in its operation, `Unresolved` with its family (§6), and returns
-/// whether it did.
+/// Restates a feature that names a lost id without asserting its lost facts.
 fn keep_unresolved(ir: &mut CadIr, holder: &Holder) -> bool {
     if holder.arena
         != (Arena::Home {
             home: "design",
             field: "features",
         })
-        || !holder.names_only_under(&["definition.operation"])
     {
         return false;
     }
     let features = records_mut(&mut ir.design.features, &holder.id);
-    let families: Vec<_> = features
-        .iter()
-        .map(|feature| feature.definition.operation.family())
-        .collect();
-    let Some(families) = families.into_iter().collect::<Option<Vec<_>>>() else {
-        return false;
-    };
-    for (feature, family) in features.iter_mut().zip(families) {
-        feature.definition.operation =
-            crate::design::feature::FeatureOperation::Unresolved { family };
+    for feature in features {
+        let family = holder
+            .names_only_under(&["definition.operation"])
+            .then(|| feature.definition.operation.family())
+            .flatten();
+        feature.definition.operation = match family {
+            Some(family) => crate::design::feature::FeatureOperation::Unresolved { family },
+            None => crate::design::feature::FeatureOperation::Native {
+                kind: crate::codec_name!("cadir:unread"),
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            },
+        };
+        if !holder.names_only_under(&["definition.operation"]) {
+            feature.name = None;
+            feature.suppressed = None;
+            feature.definition.assembly = None;
+            feature.definition.refine = None;
+            feature.definition.fuzzy_tolerance = None;
+            feature.placement = None;
+            feature.component = None;
+            feature.native_ref = None;
+        }
     }
     true
 }

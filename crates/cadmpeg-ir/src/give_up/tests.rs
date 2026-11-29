@@ -247,16 +247,83 @@ fn a_shell_that_loses_a_wire_edge_states_its_members_unstated() {
 fn a_given_up_face_marks_its_shell_and_a_given_up_region_marks_its_body() {
     let mut ir = crate::examples::unit_cube().unwrap();
     let face = ir.geometry.faces[0].clone();
+    let lost_loops: BTreeSet<_> = ir
+        .geometry
+        .loops
+        .iter()
+        .filter(|item| item.face == face.id)
+        .map(|item| item.id.as_str().to_owned())
+        .collect();
+    let surviving_loops: Vec<_> = ir
+        .geometry
+        .loops
+        .iter()
+        .filter(|item| item.face != face.id)
+        .cloned()
+        .collect();
+    let lost_coedges: BTreeSet<_> = ir
+        .geometry
+        .coedges
+        .iter()
+        .filter(|item| lost_loops.contains(item.owner_loop.as_str()))
+        .map(|item| item.id.as_str().to_owned())
+        .collect();
+    let expected: BTreeSet<_> = lost_loops
+        .iter()
+        .chain(&lost_coedges)
+        .cloned()
+        .chain([face.surface.as_str().to_owned()])
+        .collect();
+    let neighbours: BTreeSet<_> = ir
+        .geometry
+        .coedges
+        .iter()
+        .filter(|item| lost_coedges.contains(item.radial_next.as_str()))
+        .map(|item| item.id.as_str().to_owned())
+        .collect();
     let (outcome, _) = run(&mut ir, seed("geometry", "faces", face.id.as_str()));
-    assert!(outcome.marked.contains(face.shell.as_str()));
+    assert_eq!(outcome.dropped, expected);
+    assert_eq!(
+        outcome.marked,
+        BTreeSet::from([face.shell.as_str().to_owned()])
+    );
+    assert_eq!(ir.geometry.loops, surviving_loops);
+    assert_eq!(neighbours.len(), 4);
+    for coedge in ir
+        .geometry
+        .coedges
+        .iter()
+        .filter(|item| neighbours.contains(item.id.as_str()))
+    {
+        assert_eq!(coedge.radial_next, coedge.id);
+    }
     assert_eq!(ir.geometry.shells[0].unstated, Some(Unstated::Members));
     assert_eq!(ir.geometry.faces.len(), 5);
     assert_closed(&ir, face.id.as_str(), &outcome);
 
     let mut ir = crate::examples::unit_cube().unwrap();
     let region = ir.geometry.regions[0].clone();
+    let expected: BTreeSet<_> = ir
+        .geometry
+        .shells
+        .iter()
+        .map(|x| x.id.as_str())
+        .chain(ir.geometry.faces.iter().map(|x| x.id.as_str()))
+        .chain(ir.geometry.loops.iter().map(|x| x.id.as_str()))
+        .chain(ir.geometry.coedges.iter().map(|x| x.id.as_str()))
+        .chain(ir.geometry.edges.iter().map(|x| x.id.as_str()))
+        .chain(ir.geometry.vertices.iter().map(|x| x.id.as_str()))
+        .chain(ir.geometry.points.iter().map(|x| x.id.as_str()))
+        .chain(ir.geometry.curves.iter().map(|x| x.id.as_str()))
+        .chain(ir.geometry.surfaces.iter().map(|x| x.id.as_str()))
+        .map(str::to_owned)
+        .collect();
     let (outcome, _) = run(&mut ir, seed("geometry", "regions", region.id.as_str()));
-    assert!(outcome.marked.contains(region.body.as_str()));
+    assert_eq!(outcome.dropped, expected);
+    assert_eq!(
+        outcome.marked,
+        BTreeSet::from([region.body.as_str().to_owned()])
+    );
     assert_eq!(ir.geometry.bodies[0].unstated, Some(Unstated::Members));
     assert!(ir.geometry.shells.is_empty());
     assert_closed(&ir, region.id.as_str(), &outcome);
@@ -309,20 +376,71 @@ fn a_feature_whose_operation_names_a_lost_record_states_its_operation_unresolved
             }
         }),
     );
-    ir.design.features = vec![base.clone(), plane.clone()];
+    let mut other = plane.clone();
+    other.id = crate::features::FeatureId::mint("test:design:feature#other").unwrap();
+    ir.design.features = vec![base.clone(), plane.clone(), other.clone()];
+    let container = crate::design::container::Container::Ordered {
+        id: crate::design::ids::ContainerId::mint("test:design:container#timeline").unwrap(),
+        kind: crate::design::container::OrderedKind::Timeline,
+        members: vec![
+            crate::design::refs::Member::Feature(plane.id.clone()),
+            crate::design::refs::Member::Feature(other.id.clone()),
+        ],
+        folders: Vec::new(),
+        rollback: None,
+        placement: None,
+    };
+    ir.design.containers.push(container.clone());
     let (outcome, _) = run(&mut ir, seed("design", "features", base.id.as_str()));
     assert!(outcome.dropped.is_empty());
     assert_eq!(
         outcome.marked,
-        BTreeSet::from([plane.id.as_str().to_owned()])
+        BTreeSet::from([plane.id.as_str().to_owned(), other.id.as_str().to_owned()])
     );
-    assert_eq!(
-        ir.design.features[0].definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Datum
-        }
-    );
+    assert_eq!(ir.design.features.len(), 2);
+    assert_eq!(ir.design.containers, [container]);
+    for feature in &ir.design.features {
+        assert_eq!(
+            feature.definition.operation,
+            FeatureOperation::Unresolved {
+                family: OperationFamily::Datum
+            }
+        );
+    }
     assert_closed(&ir, base.id.as_str(), &outcome);
+}
+
+#[test]
+fn a_feature_whose_component_is_lost_keeps_its_identity() {
+    let mut ir = CadIr::empty();
+    let definition = crate::ids::ProductDefinitionId::mint("test:model:definition#part").unwrap();
+    ir.model
+        .product_definitions
+        .push(crate::products::ProductDefinition::new(
+            definition.clone(),
+            crate::products::Storage::Embedded,
+        ));
+    let mut held = feature(
+        "held",
+        json!({"kind": "unresolved", "value": {"family": "extrude"}}),
+    );
+    held.component = Some(definition.clone());
+    ir.design.features.push(held.clone());
+    let (outcome, _) = run(
+        &mut ir,
+        seed("model", "product_definitions", definition.as_str()),
+    );
+    assert!(outcome.dropped.is_empty(), "{outcome:?}");
+    assert_eq!(
+        outcome.marked,
+        BTreeSet::from([held.id.as_str().to_owned()])
+    );
+    assert_eq!(ir.design.features[0].id, held.id);
+    assert!(matches!(&ir.design.features[0].definition.operation,
+        FeatureOperation::Native { kind, native_options, source_settings }
+        if kind.as_str() == "cadir:unread" && native_options.is_empty() && source_settings.is_empty()));
+    assert_eq!(ir.design.features[0].component, None);
+    assert_closed(&ir, definition.as_str(), &outcome);
 }
 
 #[test]
@@ -1084,9 +1202,7 @@ fn state_path(evaluation: &str) -> String {
     format!("design.evaluations/{evaluation}")
 }
 
-/// A scope that loses one of its roots keeps its other roots in their
-/// order (§5.2). A scope left with no root and no record that names it is
-/// dropped (§5.1).
+/// A scope that loses roots keeps its other roots in their order.
 #[test]
 fn a_scope_that_loses_a_root_keeps_its_other_roots() {
     use crate::design::container::{Container, UnorderedKind};
@@ -1149,13 +1265,13 @@ fn a_scope_that_loses_a_root_keeps_its_other_roots() {
         &mut ir,
         seed("design", "containers", &id::<String>("container", "other")),
     );
-    assert_eq!(outcome.dropped, BTreeSet::from([other.clone()]));
-    assert!(outcome.marked.is_empty(), "{outcome:?}");
+    assert!(outcome.dropped.is_empty(), "{outcome:?}");
+    assert_eq!(outcome.marked, BTreeSet::from([other.clone()]));
     assert!(ir
         .design
         .scopes
         .iter()
-        .all(|scope| scope.definition.as_str() != other));
+        .any(|scope| scope.definition.as_str() == other && scope.roots.is_empty()));
 }
 
 /// The edges of the loops of `face`.
@@ -1213,7 +1329,7 @@ fn a_record_a_delta_drops_leaves_the_document_record_of_its_id() {
         "{outcome:?}"
     );
     assert!(!outcome.dropped.contains(&id), "{outcome:?}");
-    assert!(outcome.marked.contains(&id), "{outcome:?}");
+    assert!(!outcome.marked.contains(&id), "{outcome:?}");
     assert!(outcome.marked.contains(&evaluation), "{outcome:?}");
     let (dropped, _) = &outcome.states[&state_path(&evaluation)];
     assert_eq!(dropped, &BTreeSet::from([id.clone()]));

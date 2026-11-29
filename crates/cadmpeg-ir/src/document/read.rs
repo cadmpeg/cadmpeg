@@ -1349,6 +1349,89 @@ pub(super) struct Home<'h, 'r, 'a> {
 }
 
 impl Home<'_, '_, '_> {
+    /// Reads each name entry independently.
+    pub(super) fn names(&mut self) -> crate::design::names::NameTable {
+        use crate::design::names::{NameEntry, NameTable};
+        use crate::design::refs::EntityRef;
+
+        let Some(span) = self.members.take("names") else {
+            self.reader.omitted(&self.members, self.path, "names");
+            return NameTable::default();
+        };
+        let path = format!("{}.names", self.path);
+        let mut scanner = Scanner::new(self.reader.bytes, span.start);
+        if !scanner.next_is(b'[') {
+            self.reader.give_up(
+                span,
+                &path,
+                &[self.class],
+                Cause::Unreadable,
+                "it holds no array",
+            );
+            return NameTable::default();
+        }
+        let (elements, stop) = scanner.elements();
+        self.reader.stopped(stop);
+        let mut entries = Vec::<((EntityRef, NameEntry), Span)>::new();
+        for (index, element) in elements.into_iter().enumerate() {
+            if self.reader.halted() {
+                break;
+            }
+            let Some(entry) =
+                self.reader
+                    .value(element, &format!("{path}[{index}]"), 3, &[self.class])
+            else {
+                continue;
+            };
+            if let Err(error) = self.reader.ctx.charge_entities(1, "CADIR name entry") {
+                if let CodecError::ResourceLimit(limit) = error {
+                    self.reader.refuse(limit);
+                }
+                break;
+            }
+            entries.push((entry, element));
+        }
+        if !entries.windows(2).all(|pair| pair[0].0 .0 <= pair[1].0 .0) {
+            entries.sort_by(|left, right| left.0 .0.cmp(&right.0 .0));
+            self.reader.note(
+                ReadLossCode::SpellingNormalized,
+                format!("{path}: entries are out of order"),
+            );
+        }
+        let mut names = BTreeMap::new();
+        for copies in entries.chunk_by(|left, right| left.0 .0 == right.0 .0) {
+            let first = copies[0].1;
+            if copies
+                .iter()
+                .all(|(_, span)| self.reader.same_value(first, *span))
+            {
+                if copies.len() > 1 {
+                    self.reader.note(
+                        ReadLossCode::SpellingNormalized,
+                        format!("{path}: repeated name entry has one value"),
+                    );
+                }
+                names.insert(copies[0].0 .0.clone(), copies[0].0 .1.clone());
+            } else {
+                for (_, span) in copies {
+                    // discarded-value: record.repeated charges the name entry.
+                    let _ = self.reader.give_up_part(
+                        *span,
+                        &path,
+                        &[self.class],
+                        Cause::Unreadable,
+                        "a restated name entry",
+                    );
+                }
+                self.reader.note(
+                    ReadLossCode::RecordRepeated,
+                    format!("{path}: a name entry has different values; no copy is kept"),
+                );
+            }
+        }
+        NameTable::from(names)
+    }
+
     /// Reads the arena `name`.
     pub(super) fn arena<T: DeserializeOwned>(&mut self, name: &str, id: fn(&T) -> &str) -> Vec<T> {
         self.arena_spans(name, id)
@@ -1384,21 +1467,6 @@ impl Home<'_, '_, '_> {
         };
         let path = format!("{}.{name}", self.path);
         self.reader.arena(&path, span, 2, self.class, id)
-    }
-
-    /// Reads the member `name` as one part.
-    pub(super) fn value<T: DeserializeOwned + Default>(&mut self, name: &str) -> T {
-        let path = format!("{}.{name}", self.path);
-        match self.members.take(name) {
-            Some(span) => self
-                .reader
-                .value(span, &path, 2, &[self.class])
-                .unwrap_or_default(),
-            None => {
-                self.reader.omitted(&self.members, self.path, name);
-                T::default()
-            }
-        }
     }
 
     /// Gives up the record `id` of arena `name` that its type admitted and
