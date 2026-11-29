@@ -490,8 +490,8 @@ pub(crate) enum SldprtLossCode {
     AssemblyPlacementUnresolved,
     /// Assembly configurations other than the active one are not transferred.
     AssemblyConfigurationsNotTransferred,
-    /// The placements that the assembly solves inside a flexible occurrence are
-    /// not transferred.
+    /// The display data does not give each placement that the assembly solves
+    /// inside a flexible occurrence.
     AssemblyFlexiblePlacementsNotTransferred,
     /// Component documents embedded in the assembly document are not decoded.
     AssemblyEmbeddedDocumentsNotTransferred,

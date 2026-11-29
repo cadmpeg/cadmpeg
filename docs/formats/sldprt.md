@@ -3708,7 +3708,7 @@ An `.sldasm` assembly document uses the container of §1. A document is an assem
 
 - `swHeader/swFile` lists documents. `id` is the file identity, `swDocType` is `ASSEMBLY` or `PART`, and `swPath` is the absolute path that the saving system used. The first `swFile` is the assembly document itself.
 - `swModelList/swModel` is one model of one document in one configuration. `id` is the model identity, `swFileRef` is the `swFile` identity and `swConfigurationName` is the configuration name. The `swName` of a sub-assembly model is the name of the top assembly, not of the sub-assembly; the document name comes from the `swFile` path.
-- The `swReference` children of an assembly model are its placed component instances. `id` is the instance identity and `swModelRef` is the model of the component. A component whose model's `swFile` has `swDocType` `ASSEMBLY` is a sub-assembly. A model with `swReference` children is an assembly model. `swName` and `swReferenceNumber` make the instance name `<swName>-<swReferenceNumber>`. `swSuppressed`, `swHidden`, `swFlexible`, `swExcludeFromBOM`, and `swIsVirtualComponent` are `YES` or `NO`. A sub-assembly instance with `swFlexible="YES"` is flexible: the assembly solves the placements of its components for that instance. The `swReference` children of the `swModelRef` model hold placements that all instances of that model share, not the placements solved for one instance.
+- The `swReference` children of an assembly model are its placed component instances. `id` is the instance identity and `swModelRef` is the model of the component. A component whose model's `swFile` has `swDocType` `ASSEMBLY` is a sub-assembly. A model with `swReference` children is an assembly model. `swName` and `swReferenceNumber` make the instance name `<swName>-<swReferenceNumber>`. `swSuppressed`, `swHidden`, `swFlexible`, `swExcludeFromBOM`, and `swIsVirtualComponent` are `YES` or `NO`. A sub-assembly instance with `swFlexible="YES"` is flexible: the assembly solves the placements of its components for that instance. The `swReference` children of the `swModelRef` model hold placements that all instances of that model share, not the placements solved for one instance; the display data holds those (§11.6).
 - `swConfigurationList/swConfiguration` lists the configurations of the assembly document. Exactly one has `swMostRecentConfiguration="YES"`; its `swModelRef` is the root model of the active configuration. Other configurations can have other root models, for example the generated `<name>-_flexible<n>` configuration of a flexible sub-assembly.
 
 The `id` values of `swModel` and `swReference` elements are decimal numbers, distinct within the document. Models form a directed acyclic graph: one sub-assembly model can have more than one `swReference`. The placed-instance tree has one occurrence for each path from the root model.
@@ -3750,6 +3750,24 @@ A distance mate record ends with a 16-byte distance tail: the u16 distance flip 
 ### 11.5 Virtual components
 
 A virtual component (`swIsVirtualComponent="YES"`) has its document stored in the assembly document that places it. The document of a virtual component model has a file stem `<name>^<assembly>`, where `<assembly>` is the stem of the assembly document that holds the section. Its section is `VirtualComp/<name>-sldprt`, where `<name>` matches without ASCII case. The section holds a complete part document of the container of §1, with the partition of each of that document's configurations. The Parasolid streams of the section belong only to the virtual component's document. A virtual component of a sub-assembly is stored in the sub-assembly's document.
+
+### 11.6 Display instance placements
+
+`Contents/DisplayLists` of an assembly document holds one object for each placed instance of the active configuration. The class is `uoTempSubAssemblySHDData_c` for a sub-assembly instance and `uoTempAssemblySHDData_c` for a part instance. A class declaration (§2.2) or a class reference, a u16 LE tag with bit 15 set, opens the object. An instance record follows:
+
+| Field | Form |
+| --- | --- |
+| Instance path | Framed string (§2): `<instance name>@<assembly name>` segments, from the root, joined by `/` |
+| Rotation flag | u8, `0` or `1` |
+| Rotation | Present when the flag is `1`: nine f64 LE. Each of the three triples is the image of one local axis, in x, y, z order, so it is one column of the column-vector rotation |
+| Translation | Three f64 LE, in metres |
+| Scale | f64 LE `1` |
+
+With flag `0`, the rotation is the identity. The names before `@` on a path are the instance names of §11.1 from the root model of the active configuration. The name after `@` is not part of the identity.
+
+The placement is relative to the root assembly. For an instance outside each flexible instance, and for a flexible instance that no flexible instance contains, it equals the world placement of §11.2. For an instance in a flexible instance, the placement relative to the containing instance is the inverse of the containing instance's record placement times its own record placement. This also holds for each instance in a flexible sub-assembly that a rigid sub-assembly contains. It is the solved placement, which the `swTransform` of the shared sub-assembly model does not state.
+
+The reader uses the records below a flexible instance when the record of the outermost flexible instance on the path agrees with its world placement within 1e-6 mm in translation and 1e-9 in each rotation coefficient. An instance path with exactly one record has a record placement. An assembly instance with a solved placement below it that differs from the `swTransform` by more than these limits has its own product definition; other instances of the model share the model's definition. A component without a record placement keeps its `swTransform`, as do the components that it contains, and the loss `assembly.flexible-placements-not-transferred` names the flexible instance. When no record names an instance below a rigid sub-assembly instance that contains a flexible instance, the loss names the rigid instance.
 
 ## 12. Codec digests
 

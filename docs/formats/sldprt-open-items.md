@@ -1144,13 +1144,13 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Need.** We must know their content to transfer it or to state that it is not model geometry. Without it, the document keeps the part losses that report an untransferred Parasolid model.
 
-### AS-05. Component placements of a flexible sub-assembly instance
+### AS-05. Display instance placements in other component states
 
-**Question.** Which records of an assembly document hold the component placements that the assembly solves for a flexible sub-assembly instance, and how does each record name its instance and component?
+**Question.** Which instance records does `Contents/DisplayLists` hold for a suppressed, hidden or lightweight component, for a pattern or mirrored component in a flexible instance, and for an assembly saved without display data? What object holds an instance record?
 
-**Known.** The `swReference` children of the `swModelRef` model of a flexible instance do not hold the placements solved for that instance (`sldprt.md` §11.1). The component tree of an assembly with a flexible instance can be without a generated `<name>-_flexible<n>` configuration, and then it holds no other placement for the components of the instance. `Contents/CMgr` of an assembly with a flexible instance declares the classes `moFlexCompCacheData_c` and `moFlexModelCacheData_c`. This section stores translations of solved component placements as little-endian f64 values in metres. Some records near these values hold a component instance name in UTF-16. Other such values have no name next to them. An object body of this serialization has no length (`sldprt.md` §2.2). The rotation of a solved placement, the link from a value to its instance, and the placements that a generated configuration of the component tree holds are not established.
+**Known.** The record of an instance and the placement it states are in `sldprt.md` §11.6. The fields of the object after the scale, and the object's length, are not established, so a reader finds a record by the tag or class declaration before its path and by the form of the record. A scale other than `1` is not established.
 
-**Need.** Save a sub-assembly with a component that can translate along two axes and rotate. Place two flexible instances of it, each in a different pose. Move one component of one instance and save again. Compare the `Contents/CMgr` objects of the two saves against the placements of a STEP export of each.
+**Need.** Save a flexible sub-assembly instance with one component each hidden, lightweight, patterned and mirrored, and move a free component. Compare the instance records against the placements of a STEP export of the same save. Save it again without display data.
 
 ### AS-06. Repeated mate class after two or more later classes
 

@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
@@ -35,9 +35,11 @@ use crate::loss::{named, SldprtLossCode};
 use self::native::{
     NativeAssembly, NativeDefinition, NativePlacement, NativePrototype, TreeSection,
 };
+use self::solved::{Arrangement, DisplayPlacements};
 
 mod mates;
 mod native;
+mod solved;
 
 /// Section that holds the component instance tree.
 const TREE_SECTION: &str = "swXmlContents/COMPINSTANCETREE";
@@ -211,6 +213,8 @@ pub(crate) fn read(
     let mut virtual_sections = BTreeMap::new();
     let mut shared_virtual_names = Vec::new();
     let mut trees_differ = false;
+    let mut display = None;
+    let mut displays_differ = false;
     for section in scan.sections() {
         let parasolid = !section.ps_streams().is_empty() || section.ps_probe_capped();
         let Some(name) = section.name() else {
@@ -246,6 +250,12 @@ pub(crate) fn read(
                 stream: section.source_stream().clone(),
                 stored: section.stored_payload(),
             });
+        } else if unwrapped == solved::DISPLAY_SECTION {
+            match display {
+                None => display = Some(section.payload()),
+                Some(first) if first != section.payload() => displays_differ = true,
+                Some(_) => {}
+            }
         } else if let Some(index) = mate_list_index(unwrapped) {
             is_assembly = true;
             if contains(section.payload(), MATE_CLASS_TOKEN) {
@@ -253,6 +263,9 @@ pub(crate) fn read(
                 mate_sections.push((index, section.payload()));
             }
         }
+    }
+    if displays_differ {
+        display = None;
     }
     if !is_assembly {
         return Ok(None);
@@ -271,7 +284,7 @@ pub(crate) fn read(
                  transferred."
             ),
         )?,
-        Some(Some(text)) => native_project(ctx, &text, &trees, &virtual_sections)?,
+        Some(Some(text)) => native_project(ctx, &text, &trees, &virtual_sections, display)?,
         Some(None) => {
             NativeAssembly::structure_given_up(ctx, &trees, Cause::Unreadable, &unreadable)?
         }
@@ -383,7 +396,18 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     text: &str,
 ) -> Result<AssemblyProjection, CodecError> {
-    Ok(native_project(ctx, text, &[test_tree(text)], &BTreeMap::new())?.into_projection())
+    Ok(native_project(ctx, text, &[test_tree(text)], &BTreeMap::new(), None)?.into_projection())
+}
+
+/// Project the component tree text with the display data section `display`.
+#[cfg(test)]
+pub(crate) fn project_with_display(
+    ctx: &DecodeContext<'_>,
+    text: &str,
+    display: &[u8],
+) -> Result<AssemblyProjection, CodecError> {
+    let trees = [test_tree(text)];
+    Ok(native_project(ctx, text, &trees, &BTreeMap::new(), Some(display))?.into_projection())
 }
 
 /// The section a test projection reads the component tree `text` from.
@@ -398,12 +422,13 @@ pub(crate) fn test_tree(text: &str) -> TreeSection<'_> {
 /// Build the native structure of the component tree text, which the
 /// sections `trees` hold. `virtual_sections` maps the key of each virtual
 /// component section to its site key, or to `None` when sections share the
-/// key.
+/// key. `display` is the display data section of the document.
 fn native_project(
     ctx: &DecodeContext<'_>,
     text: &str,
     trees: &[TreeSection<'_>],
     virtual_sections: &BTreeMap<String, Option<String>>,
+    display: Option<&[u8]>,
 ) -> Result<NativeAssembly, CodecError> {
     let document = match ctx.parse_xml(text, "parse SolidWorks component instance tree") {
         Ok(document) => document,
@@ -569,9 +594,31 @@ fn native_project(
             ),
         );
     };
+    let flexible = models.values().any(|model| {
+        model
+            .references
+            .iter()
+            .any(|reference| reference.attribute("swFlexible") == Some("YES"))
+    });
+    let solution = if flexible {
+        let display = match display {
+            Some(payload) => DisplayPlacements::read(ctx, payload)?,
+            None => DisplayPlacements::default(),
+        };
+        solved::solve(&walk, root_model, &display)?
+    } else {
+        solved::Solution::default()
+    };
+    walk.tally.flexible = solution.unsolved.into_iter().collect();
     let mut path = BTreeSet::from([root_model]);
     walk.expanded.insert(root_model);
-    walk.children(root_model, &root_definition, &mut path)?;
+    walk.children(
+        root_model,
+        &root_definition,
+        &mut path,
+        &solution.root,
+        None,
+    )?;
     walk.report_given_up()?;
     tally.report(&mut native);
     Ok(native)
@@ -654,9 +701,9 @@ impl Tally {
         if !self.flexible.is_empty() {
             native.push_loss(
                 SldprtLossCode::AssemblyFlexiblePlacementsNotTransferred.note(format!(
-                    "{} occurrence(s) are flexible. The placements that the assembly solves \
-                     inside them are not transferred; their components keep the placements of \
-                     the sub-assembly model and can be misplaced: {}.",
+                    "{} occurrence(s) are flexible or hold a flexible occurrence. The display data \
+                     does not give each component placement that the assembly solves for them; \
+                     such a component keeps the placement of the sub-assembly model: {}.",
                     self.flexible.len(),
                     named(&self.flexible)
                 )),
@@ -799,6 +846,26 @@ impl<'a> Walk<'_, 'a> {
         Ok(Some(id))
     }
 
+    /// The definition of the assembly model `model` that only the occurrence
+    /// `occurrence` places, with the placements solved for it, or `None` for
+    /// a model identity that is not a valid identity key.
+    fn solved_definition(
+        &mut self,
+        model: &str,
+        occurrence: &IdentityKey,
+    ) -> Result<Option<ProductDefinitionId>, CodecError> {
+        let Some(definition) =
+            NativeDefinition::solved_model(model, occurrence, self.model_name(model))
+        else {
+            return Ok(None);
+        };
+        let id = definition.id().clone();
+        self.ctx
+            .charge_entities(1, "project SolidWorks solved assembly model")?;
+        self.native.push_definition(definition);
+        Ok(Some(id))
+    }
+
     fn give_up(&mut self, occurrence: OccurrenceId, name: String, cause: Cause, why: String) {
         self.given_up.push(GivenUpInstance {
             occurrence,
@@ -835,7 +902,7 @@ impl<'a> Walk<'_, 'a> {
         };
         self.expanded.insert(child);
         path.insert(child);
-        self.children(child, &definition, path)?;
+        self.children(child, &definition, path, &Arrangement::default(), None)?;
         path.remove(child);
         Ok(())
     }
@@ -913,11 +980,17 @@ impl<'a> Walk<'_, 'a> {
 
     /// Project the component instances of `model`, which its definition
     /// `owner` places, and those of each assembly model they place, once.
+    /// `solved` holds the placements that differ from the model. `solved_in`
+    /// is the key of the occurrence whose own definition `owner` is; an
+    /// assembly instance with solved placements below it has such a
+    /// definition.
     fn children(
         &mut self,
         model: &'a str,
         owner: &ProductDefinitionId,
         path: &mut BTreeSet<&'a str>,
+        solved: &Arrangement,
+        solved_in: Option<&IdentityKey>,
     ) -> Result<(), CodecError> {
         let _depth = self.ctx.enter_nested("project SolidWorks component tree")?;
         let references = self
@@ -934,10 +1007,13 @@ impl<'a> Walk<'_, 'a> {
                 continue;
             }
             let child = reference.attribute("swModelRef");
-            let Some((id, instance)) = reference
-                .attribute("id")
-                .and_then(|id| Some((id, NativePlacement::tree_occurrence_id(id)?)))
-            else {
+            let Some((id, instance)) = reference.attribute("id").and_then(|id| {
+                let instance = match solved_in {
+                    Some(owner) => NativePlacement::solved_occurrence_id(id, owner),
+                    None => NativePlacement::tree_occurrence_id(id),
+                };
+                Some((id, instance?))
+            }) else {
                 self.tally.unnamed.push(name);
                 self.adopt(child, path)?;
                 continue;
@@ -989,8 +1065,22 @@ impl<'a> Walk<'_, 'a> {
                 );
                 continue;
             }
+            let solved = solved.instance(ordinal);
+            let transform = solved
+                .and_then(|solved| solved.placement)
+                .unwrap_or(transform);
+            let below = solved.map(|solved| &solved.below);
             let expands = self.is_assembly_model(child_model);
-            let prototype = if expands {
+            let own = match below {
+                Some(below) if expands && !below.is_empty() => {
+                    self.solved_definition(child, &instance.0)?
+                }
+                _ => None,
+            };
+            let own_key = own.as_ref().map(|_| instance.0.clone());
+            let prototype = if let Some(definition) = own {
+                NativePrototype::Local(definition)
+            } else if expands {
                 let Some(definition) = self.definition(child)? else {
                     let mut below = Vec::new();
                     self.orphan(child, path, &mut below)?;
@@ -1026,9 +1116,6 @@ impl<'a> Walk<'_, 'a> {
                 .charge_entities(1, "project SolidWorks component occurrence")?;
             let ordinal = u32::try_from(ordinal)
                 .map_err(|_| CodecError::malformed("SolidWorks component ordinal exceeds u32"))?;
-            if reference.attribute("swFlexible") == Some("YES") {
-                self.tally.flexible.push(name.clone());
-            }
             if reference.attribute("swExcludeFromBOM") == Some("YES") {
                 self.tally.excluded_from_bom.push(name.clone());
             }
@@ -1047,11 +1134,15 @@ impl<'a> Walk<'_, 'a> {
                     .placed(ordinal, transform, name, visible),
             );
             if let (true, Some(child_definition)) = (expands, child_definition) {
-                if self.expanded.insert(child) {
-                    path.insert(child);
-                    self.children(child, &child_definition, path)?;
-                    path.remove(child);
-                }
+                let unchanged = Arrangement::default();
+                let (below, solved_in) = match (&own_key, below) {
+                    (Some(key), Some(below)) => (below, Some(key)),
+                    _ if self.expanded.insert(child) => (&unchanged, None),
+                    _ => continue,
+                };
+                path.insert(child);
+                self.children(child, &child_definition, path, below, solved_in)?;
+                path.remove(child);
             }
         }
         Ok(())
