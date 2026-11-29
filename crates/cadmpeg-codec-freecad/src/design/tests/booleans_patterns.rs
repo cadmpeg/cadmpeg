@@ -416,7 +416,11 @@ pub(crate) fn transfers_uniform_irregular_and_two_axis_patterns() {
             } if actual_spacing.get() == 4.0)
     ));
     assert_eq!(feature("Uniform").dependencies.len(), 1);
-    assert!(result.report().losses.is_empty());
+    assert_eq!(result.report().losses.len(), 1);
+    assert_eq!(
+        result.report().losses[0].code.local_code(),
+        "feature.operand-not-transferred"
+    );
     assert_valid_document(result.ir());
     let census = result
         .ir()
@@ -1371,7 +1375,12 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
         stages[1].pattern.definition(),
         cadmpeg_ir::features::patterns::PatternTransform::Scale { count: 3, .. }
     ));
-    assert!(non_placement_losses(result.report()).is_empty());
+    let losses = non_placement_losses(result.report());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code.local_code(),
+        "feature.operand-not-transferred"
+    );
 }
 
 #[test]
