@@ -966,8 +966,8 @@ fn omit_geometry(coverage: &mut ArenaDispositions) {
 }
 
 /// What [`write_new`] does with each model arena.
-/// `subds`, assets, tessellations and assembly joints are `Dropped`: the
-/// reduction removes them and charges a loss naming each. Configurations use
+/// `subds`, assets and tessellations are `Dropped`: the reduction removes
+/// them and charges a loss naming each. Configurations use
 /// the native Design writer or the timeline's table writer, which reports
 /// each value it cannot carry. `parameters` states what the attempt did with the neutral
 /// parameters. Where the root definition's design scope is written

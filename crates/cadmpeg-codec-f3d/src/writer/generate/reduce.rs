@@ -30,8 +30,6 @@ use cadmpeg_ir::codec::write::{
     NativeDispositions,
 };
 use cadmpeg_ir::design::container::{Container, Rollback};
-use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -527,7 +525,6 @@ impl<'a> Reduction<'a> {
         if !self.writes_design() {
             self.drop_design_only_arenas();
         }
-        self.drop_assembly_joints();
         self.drop_unwritten_arenas();
         self.strip_carrier_metadata();
         self.complete_vertex_free_edges()?;
@@ -663,70 +660,6 @@ impl<'a> Reduction<'a> {
             reason,
             configurations.iter().map(|row| row.id.to_string()),
         ));
-    }
-
-    /// Neither Design stream form holds a joint record: the source-less
-    /// generator writes the joints of no design. Where no native Design
-    /// record is written, the design losses charge each design `Joint` and
-    /// `RigidGroup` feature, and with it the joints the feature restates.
-    fn drop_assembly_joints(&mut self) {
-        if self.ir.model.assembly_joints.is_empty() {
-            return;
-        }
-        let restating = if self.writes_design() {
-            BTreeSet::new()
-        } else {
-            self.ir
-                .design
-                .features
-                .iter()
-                .filter(|feature| {
-                    matches!(
-                        feature.definition.operation,
-                        FeatureOperation::Joint(_) | FeatureOperation::RigidGroup(_)
-                    )
-                })
-                .map(|feature| feature.id.to_string())
-                .collect()
-        };
-        let mut omitted = Vec::new();
-        let mut cut = Vec::new();
-        for id in self
-            .ir
-            .model
-            .assembly_joints
-            .iter()
-            .map(|row| row.id.to_string())
-        {
-            let fields = self.ir.model.restated().get(&id).and_then(|restating_of| {
-                restating_of.cut_by(
-                    |by| matches!(by, Restater::Record(feature) if restating.contains(feature)),
-                )
-            });
-            match fields {
-                None => omitted.push(id),
-                Some(fields) if !fields.is_empty() => {
-                    let fields = fields.into_iter().collect::<Vec<_>>().join(", ");
-                    cut.push(format!("{id} ({fields})"));
-                }
-                Some(_) => {}
-            }
-        }
-        self.ir.to_mut().model.assembly_joints.clear();
-        self.losses.extend(named_loss(
-            F3dLossCode::WriterJointOmitted,
-            "assembly joint",
-            "the source-less F3D Design stream holds no joint record",
-            omitted,
-        ));
-        if !cut.is_empty() {
-            cut.sort_unstable();
-            self.losses.push(F3dLossCode::WriterJointOmitted.note(format!(
-                "{} assembly joint record(s) are stated in part by the design features that restate them: {}",
-                cut.len(),
-                cut.join(", ")
-            )));
-        }
     }
 
     fn drop_unwritten_arenas(&mut self) {

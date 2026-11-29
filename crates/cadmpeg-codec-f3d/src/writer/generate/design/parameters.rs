@@ -1510,16 +1510,11 @@ fn references(definition: &ParameterDefinition) -> Vec<&ParameterRef> {
     out
 }
 
-/// Orders `candidates` by the first place of their owner in arena order, then
-/// by their stated positions, then by id.
+/// Orders `candidates` by owner, stated position, and id.
 fn in_owner_order(candidates: &mut [(&DesignParameter, Form)]) {
-    let mut first = HashMap::new();
-    for (place, (parameter, _)) in candidates.iter().enumerate() {
-        first.entry(owner_key(parameter)).or_insert(place);
-    }
     candidates.sort_by_cached_key(|(parameter, _)| {
         (
-            first[&owner_key(parameter)],
+            owner_key(parameter).map(str::to_owned),
             parameter.position.is_none(),
             parameter.position,
             parameter.id.clone(),
