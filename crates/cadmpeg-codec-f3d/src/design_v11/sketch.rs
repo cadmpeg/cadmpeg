@@ -309,6 +309,62 @@ pub(super) struct Scope<'a> {
     pub(super) parameters: &'a [&'a DesignParameter],
 }
 
+pub(crate) fn retained_planar_constraints<'a>(
+    ctx: &'a DecodeContext<'a>,
+    model: &'a Model,
+    (curves, points): (
+        &[crate::records::sketch_geometry::SketchCurveIdentity],
+        &[crate::records::sketch_geometry::SketchPoint],
+    ),
+    sketches: &[Sketch],
+    definition: &'a ProductDefinitionId,
+    parameters: &'a [DesignParameter],
+    linear: f64,
+) -> Result<Vec<SketchConstraint<Planar>>, CodecError> {
+    let incidence = Incidence::from_records(curves, points);
+    let unordered = BTreeSet::new();
+    let parameters = parameters
+        .iter()
+        .filter(|parameter| &parameter.scope == definition)
+        .collect::<Vec<_>>();
+    let scope = Scope {
+        ctx,
+        model,
+        incidence: &incidence,
+        linear,
+        definition,
+        unordered: &unordered,
+        parameters: &parameters,
+    };
+    let mut projected = Sketches::default();
+    let mut losses = Vec::new();
+    for sketch in sketches {
+        let Some(record) = model.sketches.iter().find(|record| record.id == sketch.id) else {
+            continue;
+        };
+        let anchor = match &sketch.plane {
+            SketchPlane::Placed(plane) => plane
+                .inputs
+                .iter()
+                .find_map(|input| match &input.reference {
+                    Some(InputReference::Picks(selection)) => Some(selection.at.clone()),
+                    _ => None,
+                })
+                .unwrap_or(Anchor::Input),
+            SketchPlane::Block => Anchor::Input,
+        };
+        restate(
+            &sketch.owner,
+            record,
+            &scope,
+            anchor,
+            &mut projected,
+            &mut losses,
+        )?;
+    }
+    Ok(projected.constraints)
+}
+
 /// The curve records that each point record names as curves it stands on,
 /// read from the reverse incidence each point record stores, and the point
 /// records that store a sketch origin.

@@ -690,6 +690,35 @@ fn unwritten_constraint_activity_edit_is_reported() {
 }
 
 #[test]
+fn unwritten_geometric_constraint_edit_is_reported() {
+    let mut ir = timeline_less_sketches();
+    let constraint = ir
+        .design
+        .sketch_constraints
+        .iter_mut()
+        .find(|constraint| matches!(constraint.relation, SketchRelation::Horizontal { .. }))
+        .expect("a horizontal constraint");
+    if let SketchRelation::Horizontal { a, b } = &constraint.relation {
+        constraint.relation = SketchRelation::Vertical {
+            a: a.clone(),
+            b: b.clone(),
+        };
+    }
+    let id = constraint.id.clone();
+    let sketch = constraint.sketch.clone();
+    let (report, _) = write(&ir);
+    for id in [id.as_str(), sketch.as_str()] {
+        assert!(
+            report.losses.iter().any(|loss| {
+                loss.code.local_code() == "edit.dropped" && loss.message.contains(id)
+            }),
+            "{id}: {:#?}",
+            report.losses
+        );
+    }
+}
+
+#[test]
 fn sketches_on_origin_planes_decode_back() {
     let (ir, frames) = scoped_sketches();
     let (_, decoded) = write(&ir);

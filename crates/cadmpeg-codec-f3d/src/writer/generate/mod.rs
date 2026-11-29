@@ -160,7 +160,7 @@ fn unwritten_sketch_edits(
     target: &CadIr,
 ) -> Result<Vec<LossNote>, CodecError> {
     use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::ops::sketch::EntityDefinition;
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SketchRelation};
     use cadmpeg_ir::design::projection::sketch::planar_curve;
     use cadmpeg_ir::schema::EntityKind;
 
@@ -219,15 +219,58 @@ fn unwritten_sketch_edits(
         .iter()
         .map(|constraint| (&constraint.id, constraint))
         .collect::<BTreeMap<_, _>>();
+    let projected_relations = if let Some(root) = design::root_scope(target) {
+        let mut model = cadmpeg_ir::document::Model::default();
+        model.sketches.clone_from(&projected.sketches);
+        model.sketch_entities.clone_from(&projected.entities);
+        model.sketch_constraints.clone_from(&constraints);
+        crate::design_v11::sketch::retained_planar_constraints(
+            ctx,
+            &model,
+            (&native.sketch_curve_identities, &native.sketch_points),
+            &target.design.sketches,
+            &root.definition,
+            &target.design.parameters,
+            target.tolerances.linear.get(),
+        )?
+    } else {
+        Vec::new()
+    };
+    let projected_relations = projected_relations
+        .iter()
+        .map(|constraint| (&constraint.id, &constraint.relation))
+        .collect::<BTreeMap<_, _>>();
     let edited_constraints = target
         .design
         .sketch_constraints
         .iter()
         .filter(|constraint| {
-            originals.get(&constraint.id).is_some_and(|stored| {
+            let fields_changed = originals.get(&constraint.id).is_some_and(|stored| {
                 constraint.name != stored.name
                     || constraint.active != stored.active.map(Dimension::Literal)
-            })
+            });
+            let relation_changed = projected_relations
+                .get(&constraint.id)
+                .is_some_and(|stored| {
+                    matches!(
+                        stored,
+                        SketchRelation::Coincident { .. }
+                            | SketchRelation::Concentric { .. }
+                            | SketchRelation::Collinear { .. }
+                            | SketchRelation::Parallel { .. }
+                            | SketchRelation::Perpendicular { .. }
+                            | SketchRelation::Tangent { .. }
+                            | SketchRelation::Curvature { .. }
+                            | SketchRelation::Horizontal { .. }
+                            | SketchRelation::Vertical { .. }
+                            | SketchRelation::Midpoint { .. }
+                            | SketchRelation::Symmetric { .. }
+                            | SketchRelation::Equal { .. }
+                            | SketchRelation::EqualDistance { .. }
+                            | SketchRelation::Fixed { .. }
+                    ) && **stored != constraint.relation
+                });
+            fields_changed || relation_changed
         })
         .collect::<Vec<_>>();
     sketches.extend(

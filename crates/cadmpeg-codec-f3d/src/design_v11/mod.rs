@@ -37,7 +37,7 @@ mod operation;
 pub(crate) mod parameters;
 mod pattern;
 mod sheet_metal;
-mod sketch;
+pub(crate) mod sketch;
 mod split;
 mod states;
 #[cfg(test)]
