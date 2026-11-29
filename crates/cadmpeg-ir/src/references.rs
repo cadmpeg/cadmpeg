@@ -22,6 +22,7 @@ use crate::semantic_annotations::SemanticAnnotationId;
 /// above it as `path`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{E}InstanceTarget"))]
 #[serde(deny_unknown_fields)]
 pub struct InstanceTarget<E> {
     /// The targeted entity.

@@ -9,8 +9,6 @@
         "features": [],
         "names": [],
         "parameters": [],
-        "programs": [],
-        "publications": [],
         "scopes": [],
         "sheet_metal_rules": [],
         "sketch_constraints": [],
@@ -400,7 +398,6 @@
         "physics_scenes": [],
         "pmi": [],
         "point_clouds": [],
-        "presentation_documents": [],
         "presentation_layers": [],
         "product_definitions": [
           {
@@ -412,7 +409,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -422,8 +418,7 @@
         "rigid_bodies": [],
         "semantic_annotations": [],
         "solver_settings": [],
-        "tessellations": [],
-        "view_presentations": []
+        "tessellations": []
       },
       "native": {
         "nx": {
@@ -575,23 +570,9 @@
           ]
         }
       },
-      "process": {
-        "features": [],
-        "groups": [],
-        "machines": [],
-        "operations": [],
-        "parameters": [],
-        "presets": [],
-        "programs": [],
-        "setups": [],
-        "states": [],
-        "toolpaths": [],
-        "tools": []
-      },
       "scope": {
         "design": true,
-        "model": true,
-        "process": true
+        "model": true
       },
       "source": {
         "attributes": {

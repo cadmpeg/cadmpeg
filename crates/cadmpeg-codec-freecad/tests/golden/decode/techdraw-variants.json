@@ -31,9 +31,37 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "primitive",
               "value": {
-                "family": "primitive"
+                "native_options": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "shape": {
+                  "kind": "box",
+                  "value": {
+                    "size": [
+                      {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#Box:Length"
+                      },
+                      {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#Box:Width"
+                      },
+                      {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#Box:Height"
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {}
               }
             }
           },
@@ -44,9 +72,38 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "primitive",
               "value": {
-                "family": "primitive"
+                "native_options": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "shape": {
+                  "kind": "cylinder",
+                  "value": {
+                    "angle": {
+                      "kind": "parameter",
+                      "value": "fcstd:design:parameter#Cylinder:Angle"
+                    },
+                    "height": {
+                      "kind": "parameter",
+                      "value": "fcstd:design:parameter#Cylinder:Height"
+                    },
+                    "radius": {
+                      "kind": "radius",
+                      "value": {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#Cylinder:Radius"
+                      }
+                    }
+                  }
+                },
+                "source_settings": {}
               }
             }
           },
@@ -84,6 +141,43 @@
               "value": {
                 "measures": [],
                 "refs": [],
+                "text": "10[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#Box:Height",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Height",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Box:Height",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Box"
+          },
+          "position": 5,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 10.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
                 "text": "42[mm]"
               }
             }
@@ -111,6 +205,43 @@
           "value": {
             "kind": "number",
             "value": 42.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "20[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#Box:Width",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Width",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Box:Width",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Box"
+          },
+          "position": 16,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 20.0
           }
         },
         {
@@ -158,6 +289,43 @@
               "value": {
                 "measures": [],
                 "refs": [],
+                "text": "10[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#Cylinder:Height",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Height",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Cylinder:Height",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Cylinder"
+          },
+          "position": 7,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 10.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
                 "text": "11[mm]"
               }
             }
@@ -188,8 +356,6 @@
           }
         }
       ],
-      "programs": [],
-      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -4055,7 +4221,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -4068,7 +4233,6 @@
           "id": "fcstd:model:product_definition#document:root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -4100,7 +4264,6 @@
             "unit_shown": false
           },
           "object": "fcstd:native:object#Angle",
-          "order": 6,
           "parameters": {
             "AngleOverride": "<Property name=\"AngleOverride\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
             "Arbitrary": "<Property name=\"Arbitrary\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
@@ -4211,7 +4374,6 @@
             "unit_shown": false
           },
           "object": "fcstd:native:object#Diameter",
-          "order": 5,
           "parameters": {
             "AngleOverride": "<Property name=\"AngleOverride\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
             "Arbitrary": "<Property name=\"Arbitrary\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
@@ -4312,7 +4474,6 @@
             "unit_shown": false
           },
           "object": "fcstd:native:object#Euclidean",
-          "order": 2,
           "parameters": {
             "AngleOverride": "<Property name=\"AngleOverride\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
             "Arbitrary": "<Property name=\"Arbitrary\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
@@ -4413,7 +4574,6 @@
             "unit_shown": false
           },
           "object": "fcstd:native:object#Length",
-          "order": 0,
           "parameters": {
             "AngleOverride": "<Property name=\"AngleOverride\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
             "Arbitrary": "<Property name=\"Arbitrary\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
@@ -4497,7 +4657,6 @@
           "kind": "text",
           "native_ref": "fcstd:native:annotation#Note",
           "object": "fcstd:native:object#Note",
-          "order": 1,
           "parameters": {
             "Caption": "<Property name=\"Caption\" type=\"App::PropertyString\" status=\"134217728\">\n                    <String value=\"\"/>\n                </Property>",
             "ExpressionEngine": "<Property name=\"ExpressionEngine\" type=\"App::PropertyExpressionEngine\" status=\"67108864\">\n                    <ExpressionEngine count=\"0\">\n                    </ExpressionEngine>\n                </Property>",
@@ -4566,7 +4725,6 @@
             "unit_shown": false
           },
           "object": "fcstd:native:object#Radius",
-          "order": 4,
           "parameters": {
             "AngleOverride": "<Property name=\"AngleOverride\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
             "Arbitrary": "<Property name=\"Arbitrary\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
@@ -4667,7 +4825,6 @@
             "unit_shown": false
           },
           "object": "fcstd:native:object#TriangleBase",
-          "order": 7,
           "parameters": {
             "AngleOverride": "<Property name=\"AngleOverride\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
             "Arbitrary": "<Property name=\"Arbitrary\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
@@ -4768,7 +4925,6 @@
             "unit_shown": false
           },
           "object": "fcstd:native:object#Vertical",
-          "order": 3,
           "parameters": {
             "AngleOverride": "<Property name=\"AngleOverride\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
             "Arbitrary": "<Property name=\"Arbitrary\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
@@ -4848,8 +5004,7 @@
         }
       ],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "__arena_counts": {
@@ -5138,23 +5293,9 @@
       },
       "__elided": "attachment and product-node records are pinned directly; remaining native arena values are omitted and pinned by a digest over their canonical JSON"
     },
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {

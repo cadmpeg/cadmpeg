@@ -268,7 +268,6 @@ fn check_operation(
         | FeatureOperation::DeleteBodies(_)
         | FeatureOperation::Extract(_)
         | FeatureOperation::UnsewFaces(_)
-        | FeatureOperation::MaterialRemoval
         | FeatureOperation::Stored { .. }
         | FeatureOperation::Unresolved { .. }
         | FeatureOperation::Native { .. } => {}
@@ -292,8 +291,6 @@ fn check_feature(index: &DesignRecords<'_>, feature: &Feature, findings: &mut Ve
         _ => {}
     }
     assembly::check_component(index, feature, findings);
-    assembly::check_driven_by(index, feature, findings);
-    assembly::check_driven_definition(index, feature, findings);
 }
 
 fn error(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {

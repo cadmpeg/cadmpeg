@@ -43,12 +43,11 @@ impl Admission {
     }
 
     /// Whether `finding` counts toward this route: its rule is listed, and
-    /// it is no finding of the design or process layer, which gives up no
+    /// it is no finding of the design layer, which gives up no
     /// content (§3.3) though it reports a listed rule inside a stored state.
     #[must_use]
     pub fn admits(&self, finding: &Finding) -> bool {
-        !matches!(finding.check, Check::Design | Check::Process)
-            && self.rules.contains(&finding.rule)
+        !matches!(finding.check, Check::Design) && self.rules.contains(&finding.rule)
     }
 
     /// The rules of this route.
@@ -105,13 +104,9 @@ macro_rules! draft_core_rules {
             crate::rule_name!("physics.references-missing"),
             crate::rule_name!("point_clouds.held-external-product-definition"),
             crate::rule_name!("point_clouds.references-missing-product-definition"),
-            crate::rule_name!("presentation.invalid-document-presentation-state"),
-            crate::rule_name!("presentation.invalid-view-presentation-reference"),
             crate::rule_name!("presentation.unresolved-presentation-layer-parent"),
             crate::rule_name!("products.assembly-joint-couples-other-two-other"),
             crate::rule_name!("products.assembly-joint-frame-sense-contradicts-kind"),
-            crate::rule_name!("products.definition-generated-itself"),
-            crate::rule_name!("products.definition-generated-no-configuration"),
             crate::rule_name!("products.external-definition-holds-bodies-occurrences-scope"),
             crate::rule_name!("products.feature-output-not-owned-product-definition"),
             crate::rule_name!("products.invalid-assembly-joint-driving-parameter"),
@@ -123,12 +118,6 @@ macro_rules! draft_core_rules {
             crate::rule_name!("products.occurrence-prototype-and-owner"),
             crate::rule_name!("products.placement-linear-part-singular"),
             crate::rule_name!("products.product-definition-places-itself"),
-            crate::rule_name!("products.representation-applies-substitution-instances-no-member"),
-            crate::rule_name!("products.representation-names-no-body-definition"),
-            crate::rule_name!("products.representation-names-no-feature-definition-scope"),
-            crate::rule_name!("products.representation-no-representation"),
-            crate::rule_name!("products.representation-replaces-member-member-own-path"),
-            crate::rule_name!("products.representation-replaces-member-no-occurrence"),
             crate::rule_name!("products.sketch-owning-definition"),
             crate::rule_name!("referential_integrity.entity-schema-cannot-state-typed-references"),
             crate::rule_name!("referential_integrity.unresolved-typed-reference"),
@@ -629,21 +618,19 @@ mod tests {
             .first()
             .cloned()
             .expect("the core route lists a rule");
-        for check in [Check::Design, Check::Process] {
-            let finding = Finding {
-                check,
-                rule: listed.clone(),
-                severity: Severity::Error,
-                message: "resolved state: a listed rule inside a stored state".into(),
-                entity: None,
-                related: Vec::new(),
-            };
-            assert!(!DRAFT_CORE.admits(&finding));
-        }
+        let finding = Finding {
+            check: Check::Design,
+            rule: listed,
+            severity: Severity::Error,
+            message: "resolved state: a listed rule inside a stored state".into(),
+            entity: None,
+            related: Vec::new(),
+        };
+        assert!(!DRAFT_CORE.admits(&finding));
     }
 
-    /// The routes list model-class rules of the validator only: no design or
-    /// process rule (§3.3) and no codec's own rule.
+    /// The routes list model-class rules of the validator only: no design
+    /// rule (§3.3) and no codec's own rule.
     #[test]
     fn routes_list_only_model_class_validator_rules() {
         for allowed in [DRAFT_CORE, RHINO_DRAFT, RHINO_INSTANCE, CATIA_ADMISSION] {
@@ -652,7 +639,6 @@ mod tests {
                 assert!(
                     !name.contains('/')
                         && !name.starts_with("design.")
-                        && !name.starts_with("process.")
                         && !name.starts_with("test."),
                     "{name}"
                 );

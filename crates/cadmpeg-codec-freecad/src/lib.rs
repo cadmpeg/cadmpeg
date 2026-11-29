@@ -33,6 +33,7 @@ mod persistence;
 mod placement;
 mod product;
 mod topology_transfer;
+mod visibility;
 mod writer;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -905,6 +906,7 @@ impl CodecBackend for FcstdCodec {
         let mut stored_sketches = design::v11::sketches::StoredSketches::default();
         let mut gui_losses = Vec::new();
         let mut transfer_losses = Vec::new();
+        let mut joints_beyond_depth = false;
         // One `classify` call feeds the report identity, loss, and notes. A
         // given-up `Document.xml` declares no dialect, so the source is not
         // stated.
@@ -1208,13 +1210,21 @@ impl CodecBackend for FcstdCodec {
             } else {
                 gui::Graph::default()
             };
+            visibility::project(&mut ir, &gui_graph, &products.parents);
             design::hide_intermediate_bodies(&mut ir, &intermediate);
+            if ctx.depth() < DecodeDepth::Design && !ir.model.assembly_joints.is_empty() {
+                joints_beyond_depth = true;
+                ir.model.assembly_joints.clear();
+            }
             if ctx.depth() >= DecodeDepth::Design {
                 design::v11::project(
                     ctx,
                     &mut ir,
                     product::document_definition_id()?,
-                    &graph,
+                    &design::v11::Document {
+                        graph: &graph,
+                        entries: &entry_records,
+                    },
                     &design::v11::Assembly {
                         nodes: &product_layer,
                         joints: &joint_records,
@@ -1383,18 +1393,22 @@ impl CodecBackend for FcstdCodec {
                 digest,
             );
         }
+        let mut body = DecodeBody {
+            transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+                ctx.depth(),
+                geometry_transferred,
+            ),
+            coverage: cadmpeg_ir::report::decode::Coverage::default(),
+            losses,
+            notes: summary_notes,
+            transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        };
+        if joints_beyond_depth {
+            body.source_holds(cadmpeg_core::decode::ArenaClass::Design);
+        }
         Ok(Decoded {
             ir,
-            body: DecodeBody {
-                transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
-                    ctx.depth(),
-                    geometry_transferred,
-                ),
-                coverage: cadmpeg_ir::report::decode::Coverage::default(),
-                losses,
-                notes: summary_notes,
-                transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
-            },
+            body,
             source_fidelity,
         })
     }

@@ -1520,6 +1520,10 @@ fn append_operation_parameters(
         "Size2",
         "Length",
         "Length2",
+        "Offset",
+        "Offset2",
+        "TaperAngle",
+        "TaperAngle2",
         "Value",
         "Diameter",
         "Depth",
@@ -1532,6 +1536,32 @@ fn append_operation_parameters(
         "ThreadDiameter",
         "ThreadDepth",
         "CustomThreadClearance",
+        "LengthFwd",
+        "LengthRev",
+        "TaperAngleRev",
+        "Width",
+        "Height",
+        "Radius1",
+        "Radius2",
+        "Radius3",
+        "Angle1",
+        "Angle3",
+        "Circumradius",
+        "Polygon",
+        "Xmin",
+        "Ymin",
+        "Zmin",
+        "X2min",
+        "Z2min",
+        "Xmax",
+        "Ymax",
+        "Zmax",
+        "X2max",
+        "Z2max",
+        "MaxDegree",
+        "Occurrences",
+        "Occurrences2",
+        "Factor",
     ];
     let owner = feature_id(object)?;
     for property in properties
@@ -1539,6 +1569,63 @@ fn append_operation_parameters(
         .copied()
         .filter(|property| NAMES.contains(&property.name.as_str()))
     {
+        if matches!(
+            property.name.as_str(),
+            "Offset" | "Offset2" | "TaperAngle" | "TaperAngle2"
+        ) && !matches!(
+            object.type_name.as_str(),
+            "PartDesign::Pad" | "PartDesign::Pocket" | "Part::Extrusion"
+        ) && !is_pattern(&object.type_name)
+        {
+            continue;
+        }
+        if matches!(
+            property.name.as_str(),
+            "LengthFwd" | "LengthRev" | "TaperAngleRev"
+        ) && object.type_name != "Part::Extrusion"
+        {
+            continue;
+        }
+        if matches!(
+            property.name.as_str(),
+            "Width"
+                | "Height"
+                | "Radius1"
+                | "Radius2"
+                | "Radius3"
+                | "Angle1"
+                | "Angle3"
+                | "Circumradius"
+                | "Polygon"
+                | "Xmin"
+                | "Ymin"
+                | "Zmin"
+                | "X2min"
+                | "Z2min"
+                | "Xmax"
+                | "Ymax"
+                | "Zmax"
+                | "X2max"
+                | "Z2max"
+        ) && !is_primitive(&object.type_name)
+        {
+            continue;
+        }
+        if property.name == "MaxDegree"
+            && !matches!(
+                object.type_name.as_str(),
+                "Part::Loft" | "PartDesign::AdditiveLoft" | "PartDesign::SubtractiveLoft"
+            )
+        {
+            continue;
+        }
+        if matches!(
+            property.name.as_str(),
+            "Occurrences" | "Occurrences2" | "Factor"
+        ) && !is_pattern(&object.type_name)
+        {
+            continue;
+        }
         if parameters.iter().any(|parameter| {
             parameter.owner.as_ref() == Some(&owner) && parameter.name == property.name
         }) {
@@ -1555,14 +1642,19 @@ fn append_operation_parameters(
                 None => (None, format!("{}", value.get())),
             },
         };
-        parameters.push(property_parameter(
-            object,
-            owner.clone(),
-            property,
-            value,
-            expression,
-            engine,
-        )?);
+        let mut parameter =
+            property_parameter(object, owner.clone(), property, value, expression, engine)?;
+        if matches!(
+            property.type_name.as_str(),
+            "App::PropertyInteger" | "App::PropertyIntegerConstraint"
+        ) {
+            parameter.value = scalar_text(ctx, property, str::parse::<i64>)?
+                .and_then(Result::ok)
+                .map(ParameterValue::Integer);
+        } else if property.name == "Factor" && is_pattern(&object.type_name) {
+            parameter.value = Some(ParameterValue::Real(value));
+        }
+        parameters.push(parameter);
     }
     Ok(())
 }
@@ -1579,7 +1671,8 @@ fn property_parameter(
     expression: String,
     engine: Option<String>,
 ) -> Result<DesignParameter, CodecError> {
-    let is_angle = property.type_name.contains("Angle");
+    let is_angle = property.type_name.contains("Angle")
+        || (object.type_name == "Part::Revolution" && property.name == "Angle");
     let mut retained = BTreeMap::new();
     if let Some(native_ref) = engine {
         retained.insert(
