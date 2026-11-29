@@ -76,10 +76,11 @@ pub(super) fn project(
         let parameters = owned_parameters
             .get(&feature.id)
             .map_or(&[][..], Vec::as_slice);
-        if let Some((value, mut omitted)) = extrude(
+        if let Some((value, mut omitted, face_losses)) = extrude(
             operation,
             &feature.id,
             model,
+            &feature_ids,
             legacy_parameters,
             parameters,
             source
@@ -87,6 +88,12 @@ pub(super) fn project(
                 .as_deref()
                 .and_then(|id| scoped.get(id).copied().flatten()),
         ) {
+            for reason in face_losses {
+                losses.push(F3dLossCode::FeatureSweptDesignOperandOmitted.note(format!(
+                    "feature {}: the design extrude does not state {}.",
+                    feature.id, reason
+                )));
+            }
             if !selections::stated(&value.profile, sketches, &feature_ids) {
                 omitted.push("the profile's unstated sketch or feature");
             }
@@ -99,7 +106,7 @@ pub(super) fn project(
                     omitted.join(", ")
                 )));
             }
-        } else if let Some((value, omitted)) = super::revolve::project(
+        } else if let Some((value, omitted, face_losses)) = super::revolve::project(
             operation,
             &feature.id,
             model,
@@ -112,6 +119,12 @@ pub(super) fn project(
                 .and_then(|id| scoped.get(id).copied().flatten()),
         ) {
             feature.definition.operation = FeatureOperation::Revolve(Box::new(value));
+            for reason in face_losses {
+                losses.push(F3dLossCode::FeatureSweptDesignOperandOmitted.note(format!(
+                    "feature {}: the design revolve does not state {}.",
+                    feature.id, reason
+                )));
+            }
             if !omitted.is_empty() {
                 losses.push(F3dLossCode::FeatureSweptDesignOperandOmitted.note(format!(
                     "feature {}: the design revolve does not state {}.",
@@ -203,6 +216,7 @@ fn linear(
     feature: &FeatureId,
     roles: &[&str],
     parameters: &[&DesignParameter],
+    faces: &mut impl FnMut(&FaceSelection) -> cadmpeg_ir::design::selection::SetSelection,
 ) -> Option<Limit<Length>> {
     Some(match value {
         LinearTermination::Blind { length } => Limit::Amount(amount(
@@ -218,14 +232,14 @@ fn linear(
             if offset.is_none_or(|value| value.get() == 0.0) =>
         {
             Limit::ToGeometry {
-                target: face_selection(face)?,
+                target: faces(face),
                 offset: None,
                 extend: None,
                 far: None,
             }
         }
         LinearTermination::ToShape { target } => Limit::ToGeometry {
-            target: face_selection(target)?,
+            target: faces(target),
             offset: None,
             extend: None,
             far: None,
@@ -237,17 +251,6 @@ fn linear(
         } => Limit::ToPlane(plane_construction(*plane, native.as_str(), *source)?),
         _ => return None,
     })
-}
-
-pub(super) fn face_selection(
-    value: &FaceSelection,
-) -> Option<cadmpeg_ir::design::selection::SetSelection> {
-    match value {
-        FaceSelection::Unresolved => selections::unread(None).ok(),
-        FaceSelection::Native(native) => selections::unread(Some(native)).ok(),
-        FaceSelection::Faces(faces) if faces.is_empty() => selections::selection(Vec::new()).ok(),
-        _ => None,
-    }
 }
 
 pub(super) fn plane_construction(
@@ -299,6 +302,7 @@ fn span(
     value: &ExtrudeExtent,
     feature: &FeatureId,
     parameters: &[&DesignParameter],
+    faces: &mut impl FnMut(&FaceSelection) -> cadmpeg_ir::design::selection::SetSelection,
 ) -> Option<Span<Length>> {
     match value {
         ExtrudeExtent::OneSided { side } => Some(Span::Between {
@@ -308,6 +312,7 @@ fn span(
                 feature,
                 &["AlongDistance", "AgainstDistance"],
                 parameters,
+                faces,
             )?),
         }),
         ExtrudeExtent::TwoSided { first, second } => Some(Span::Between {
@@ -316,16 +321,24 @@ fn span(
                 feature,
                 &["AgainstDistance"],
                 parameters,
+                faces,
             )?),
             end: Box::new(linear(
                 &first.termination,
                 feature,
                 &["AlongDistance"],
                 parameters,
+                faces,
             )?),
         }),
         ExtrudeExtent::Symmetric { side } => {
-            match linear(&side.termination, feature, &["AlongDistance"], parameters)? {
+            match linear(
+                &side.termination,
+                feature,
+                &["AlongDistance"],
+                parameters,
+                faces,
+            )? {
                 Limit::Amount(amount) => {
                     let amount = match &side.termination {
                         LinearTermination::Blind { length }
@@ -513,10 +526,11 @@ fn extrude(
     value: &OldOperation,
     feature: &FeatureId,
     model: &cadmpeg_ir::document::Model,
+    features: &BTreeSet<FeatureId>,
     legacy_parameters: &[&cadmpeg_ir::features::parameters::DesignParameter],
     parameters: &[&DesignParameter],
     scope: Option<&crate::records::feature::scope::DesignParameterScope>,
-) -> Option<(Extrude, Vec<&'static str>)> {
+) -> Option<(Extrude, Vec<&'static str>, Vec<&'static str>)> {
     let OldOperation::Extrude {
         profile,
         direction: source_direction,
@@ -533,6 +547,7 @@ fn extrude(
         return None;
     };
     let mut omitted = Vec::new();
+    let mut face_losses = Vec::new();
     let historical = profile
         .planar()
         .and_then(|profile| selections::historical_profile(profile, model, feature));
@@ -625,14 +640,14 @@ fn extrude(
         ExtrudeStart::FromFace { face, offset }
             if offset.is_none_or(|value| value.get() == 0.0) =>
         {
-            let result = face_selection(face).map(|faces| ExtrudeOrigin::Faces {
+            let (faces, lost) = selections::faces(face, model, feature, features);
+            if lost {
+                face_losses.push("the start faces");
+            }
+            Some(ExtrudeOrigin::Faces {
                 faces,
                 offset: None,
-            });
-            if result.is_none() {
-                omitted.push("the start face");
-            }
-            result
+            })
         }
         ExtrudeStart::FromFace { .. } => {
             omitted.push("the start condition");
@@ -643,7 +658,15 @@ fn extrude(
     // parameterized limits. Its computed distance is not either parameter.
     let span_parameters = if derived_start { &[][..] } else { parameters };
     let span = recovered_span
-        .or_else(|| span(extent, feature, span_parameters))
+        .or_else(|| {
+            span(extent, feature, span_parameters, &mut |face| {
+                let (selection, lost) = selections::faces(face, model, feature, features);
+                if lost {
+                    face_losses.push("the target faces");
+                }
+                selection
+            })
+        })
         .or_else(|| fixed_symmetric_span(extent, scope));
     if span.is_none() {
         omitted.push("the extent");
@@ -802,6 +825,7 @@ fn extrude(
             source_settings: BTreeMap::new(),
         },
         omitted,
+        face_losses,
     ))
 }
 
@@ -849,6 +873,205 @@ mod tests {
         }
     }
 
+    fn test_faces(face: &FaceSelection) -> cadmpeg_ir::design::selection::SetSelection {
+        selections::faces(
+            face,
+            &cadmpeg_ir::document::Model::default(),
+            &FeatureId::mint("f3d:model:feature#test").unwrap(),
+            &BTreeSet::new(),
+        )
+        .0
+    }
+
+    #[test]
+    fn extrude_target_and_start_faces_keep_the_other_operands() {
+        use crate::records::feature::extrude::{
+            DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
+        };
+        use crate::records::feature::scope::{
+            DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
+        };
+        use cadmpeg_ir::design::feature::{FeatureDefinition, OperationFamily};
+        use cadmpeg_ir::design::selection::Picks;
+        use cadmpeg_ir::features::evaluation::{
+            FeatureEvaluation, FeatureInputTopology, HistoricalFaceGeometry, HistoricalFaceSurface,
+        };
+        use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
+        use cadmpeg_ir::features::{
+            Feature as LegacyFeature, FeatureContent, FeatureDefinition as LegacyDefinition,
+        };
+
+        let id = FeatureId::mint("f3d:model:feature#test").unwrap();
+        let state =
+            cadmpeg_ir::ids::FeatureInputTopologyId::mint("f3d:history-input:state#test").unwrap();
+        let face_id =
+            cadmpeg_ir::ids::HistoricalFaceId::mint("f3d:history-input:face#test").unwrap();
+        let historical = FaceSelection::historical(
+            state.clone(),
+            vec![face_id.clone()],
+            "f3d:selection#historical".into(),
+        )
+        .unwrap();
+        let resolved = FaceSelection::Resolved {
+            faces: vec![cadmpeg_ir::ids::FaceId::mint("f3d:model:face#test").unwrap()],
+            native: "f3d:selection#resolved".into(),
+        };
+        let scope_id = "f3d:model:scope#test";
+        let scope = DesignParameterScope::empty(
+            scope_id,
+            DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+                extrude_prologue: Some(DesignExtrudePrologue::ReferenceAware {
+                    reference: None,
+                    operation: DesignExtrudeOperation::NewBody,
+                    operation_offset: 0,
+                    direction_face_extend_values: [0, 2],
+                    side_extent_discriminators: [0, 0],
+                    side_extent_discriminator_offsets: [0, 0],
+                    first_side_target_ordinal: None,
+                    distance_tail: None,
+                    opaque_distance_word: None,
+                    extent: DesignExtrudeExtent::OneSidedToFace,
+                    direction_face_extend_offsets: [0, 0],
+                    direction_reversed: false,
+                    direction_reversed_offset: 0,
+                    solid_operation: true,
+                    solid_operation_offset: 0,
+                    start: DesignExtrudeStart::ProfilePlane,
+                    start_offset: 0,
+                }),
+                ..Default::default()
+            })),
+            1,
+        );
+        let mut model = cadmpeg_ir::document::Model::default();
+        model.feature_input_topologies.push(FeatureInputTopology {
+            id: state,
+            input_of: id.clone(),
+            bodies: DistinctMembers::default(),
+            faces: vec![face_id.clone()].try_into().unwrap(),
+            edges: DistinctMembers::default(),
+            vertices: DistinctMembers::default(),
+            edge_geometry: vec![],
+            face_owners: vec![],
+            face_geometry: vec![HistoricalFaceGeometry {
+                face: face_id,
+                surface: HistoricalFaceSurface::Cylinder(
+                    cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+                        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                        5.0,
+                    )
+                    .unwrap(),
+                ),
+                reversed: false,
+            }],
+            body_writers: vec![],
+            native_ref: None,
+        });
+        for (target, start, expected_losses) in [
+            (historical.clone(), ExtrudeStart::ProfilePlane {}, 0),
+            (
+                resolved.clone(),
+                ExtrudeStart::FromFace {
+                    face: resolved.clone(),
+                    offset: None,
+                },
+                2,
+            ),
+        ] {
+            let operation = OldOperation::Extrude {
+                profile: ProfileRef::Planar(PlanarProfileRef::Native("f3d:profile#test".into())),
+                direction: OldDirection::ProfileNormal {},
+                start,
+                extent: ExtrudeExtent::TwoSided {
+                    first: ExtrudeSide {
+                        termination: LinearTermination::ToFace {
+                            face: target,
+                            offset: None,
+                        },
+                        draft: None,
+                    },
+                    second: side(3.0),
+                },
+                op: OldBoolean::NewBody,
+                solid: Some(true),
+                face_maker: None,
+                inner_wire_taper: None,
+                length_along_profile_normal: None,
+                allow_multi_profile_faces: None,
+            };
+            model.features = vec![LegacyFeature {
+                product_definition: None,
+                id: id.clone(),
+                ordinal: 0,
+                name: None,
+                suppressed: None,
+                dependencies: DistinctMembers::default(),
+                source_properties: BTreeMap::new(),
+                source_tag: None,
+                source_text: None,
+                source_content: FeatureContent::default(),
+                evaluation: FeatureEvaluation::from_definition(LegacyDefinition::Operation(
+                    operation,
+                )),
+                native_ref: Some(scope_id.into()),
+            }];
+            let mut features = vec![Feature {
+                id: id.clone(),
+                name: None,
+                suppressed: None,
+                definition: FeatureDefinition {
+                    operation: FeatureOperation::Unresolved {
+                        family: OperationFamily::Extrude,
+                    },
+                    assembly: None,
+                    refine: None,
+                    fuzzy_tolerance: None,
+                },
+                placement: None,
+                component: None,
+                driven_by: None,
+                native_ref: None,
+            }];
+            let mut losses = Vec::new();
+            project(
+                &mut features,
+                &model,
+                &super::super::sketch::Sketches::default(),
+                &[],
+                std::slice::from_ref(&scope),
+                &mut losses,
+            );
+            let FeatureOperation::Extrude(value) = &features[0].definition.operation else {
+                panic!("expected extrude")
+            };
+            let Some(Span::Between { start, end }) = &value.span else {
+                panic!("expected two-sided span")
+            };
+            assert_eq!(
+                **start,
+                Limit::Amount(Dimension::Literal(Length::new(3.0).unwrap()))
+            );
+            let Limit::ToGeometry { target, .. } = end.as_ref() else {
+                panic!("expected target")
+            };
+            if expected_losses == 0 {
+                assert!(
+                    matches!(&target.picks, Picks::Named(picks) if picks.as_slice()[0].witness.is_some())
+                );
+            } else {
+                assert!(matches!(target.picks, Picks::Unread));
+                assert!(matches!(value.origin, Some(ExtrudeOrigin::Faces { .. })));
+            }
+            assert_eq!(losses.len(), expected_losses);
+            assert!(losses.iter().all(|loss| loss
+                .code
+                .to_string()
+                .contains("feature.swept-design-operand-omitted")));
+        }
+    }
+
     #[test]
     fn two_sided_span_keeps_both_distances_positive() {
         let feature = FeatureId::mint("f3d:model:feature#test").unwrap();
@@ -856,7 +1079,8 @@ mod tests {
             first: side(8.0),
             second: side(3.0),
         };
-        let Some(Span::Between { start, end }) = span(&extent, &feature, &[]) else {
+        let Some(Span::Between { start, end }) = span(&extent, &feature, &[], &mut test_faces)
+        else {
             panic!("expected a span")
         };
         assert_eq!(
@@ -881,7 +1105,7 @@ mod tests {
             offset,
             extend,
             far,
-        }) = linear(&termination, &feature, &[], &[])
+        }) = linear(&termination, &feature, &[], &[], &mut test_faces)
         else {
             panic!("expected a target limit")
         };
@@ -901,7 +1125,9 @@ mod tests {
         let feature = FeatureId::mint("f3d:model:feature#test").unwrap();
         let parameter = parameter(&feature, "AlongDistance", -8.0);
         let extent = ExtrudeExtent::OneSided { side: side(8.0) };
-        let Some(Span::Between { end, .. }) = span(&extent, &feature, &[&parameter]) else {
+        let Some(Span::Between { end, .. }) =
+            span(&extent, &feature, &[&parameter], &mut test_faces)
+        else {
             panic!("expected a span")
         };
         assert_eq!(*end, Limit::Amount(Dimension::Negated(parameter.id)));
@@ -937,7 +1163,7 @@ mod tests {
         let parameter = parameter(&feature, "AlongDistance", 3.0);
         let extent = ExtrudeExtent::Symmetric { side: side(6.0) };
         assert_eq!(
-            span(&extent, &feature, &[&parameter]),
+            span(&extent, &feature, &[&parameter], &mut test_faces),
             Some(Span::Symmetric {
                 amount: Dimension::Parameter(parameter.id),
                 measure: None,

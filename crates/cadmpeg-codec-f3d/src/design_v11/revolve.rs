@@ -89,6 +89,9 @@ fn limit(
     role: &str,
     parameters: &[&DesignParameter],
     legacy: &[&LegacyParameter],
+    faces: &mut impl FnMut(
+        &cadmpeg_ir::features::selections::FaceSelection,
+    ) -> cadmpeg_ir::design::selection::SetSelection,
 ) -> Result<Limit<Angle>, &'static str> {
     Ok(match value {
         AngularTermination::Angle { angle: value } => {
@@ -101,14 +104,14 @@ fn limit(
             if offset.is_none_or(|value| value.get() == 0.0) =>
         {
             Limit::ToGeometry {
-                target: swept::face_selection(face).ok_or("the target face")?,
+                target: faces(face),
                 offset: None,
                 extend: None,
                 far: None,
             }
         }
         AngularTermination::ToShape { target } => Limit::ToGeometry {
-            target: swept::face_selection(target).ok_or("the target shape")?,
+            target: faces(target),
             offset: None,
             extend: None,
             far: None,
@@ -130,15 +133,18 @@ fn span(
     scope: Option<&DesignParameterScope>,
     parameters: &[&DesignParameter],
     legacy: &[&LegacyParameter],
+    faces: &mut impl FnMut(
+        &cadmpeg_ir::features::selections::FaceSelection,
+    ) -> cadmpeg_ir::design::selection::SetSelection,
 ) -> Result<Span<Angle>, &'static str> {
     Ok(match value {
         RevolveExtent::OneSided { termination } => Span::Between {
             start: Box::new(Limit::AtOrigin),
-            end: Box::new(limit(termination, "AlongAngle", parameters, legacy)?),
+            end: Box::new(limit(termination, "AlongAngle", parameters, legacy, faces)?),
         },
         RevolveExtent::TwoSided { first, second } => Span::Between {
-            start: Box::new(limit(second, "AgainstAngle", parameters, legacy)?),
-            end: Box::new(limit(first, "AlongAngle", parameters, legacy)?),
+            start: Box::new(limit(second, "AgainstAngle", parameters, legacy, faces)?),
+            end: Box::new(limit(first, "AlongAngle", parameters, legacy, faces)?),
         },
         RevolveExtent::Symmetric { .. } => {
             let DesignScopePayload::Revolve(Some(source)) =
@@ -220,7 +226,7 @@ pub(super) fn project(
     features: &BTreeSet<FeatureId>,
     (legacy, parameters): (&[&LegacyParameter], &[&DesignParameter]),
     scope: Option<&DesignParameterScope>,
-) -> Option<(Revolve, Vec<&'static str>)> {
+) -> Option<(Revolve, Vec<&'static str>, Vec<&'static str>)> {
     let LegacyOperation::Revolve { construction, op } = operation else {
         return None;
     };
@@ -292,6 +298,7 @@ pub(super) fn project(
         ),
     };
     let mut omitted = Vec::new();
+    let mut face_losses = Vec::new();
     let profile = match profile {
         None => selections::unread(None).ok()?,
         Some(value) => {
@@ -318,11 +325,19 @@ pub(super) fn project(
     if line.is_some() && axis.is_none() {
         omitted.push("the axis frame");
     }
-    let span = extent.and_then(|extent| match span(extent, scope, parameters, legacy) {
-        Ok(value) => Some(value),
-        Err(reason) => {
-            omitted.push(reason);
-            None
+    let span = extent.and_then(|extent| {
+        match span(extent, scope, parameters, legacy, &mut |face| {
+            let (selection, lost) = selections::faces(face, model, feature, features);
+            if lost {
+                face_losses.push("the target faces");
+            }
+            selection
+        }) {
+            Ok(value) => Some(value),
+            Err(reason) => {
+                omitted.push(reason);
+                None
+            }
         }
     });
     if face_maker.is_some() {
@@ -346,6 +361,7 @@ pub(super) fn project(
             source_settings: BTreeMap::new(),
         },
         omitted,
+        face_losses,
     ))
 }
 
@@ -366,7 +382,7 @@ mod tests {
             },
         };
         assert_eq!(
-            span(&extent, None, &[], &[]),
+            span(&extent, None, &[], &[], &mut |_| unreachable!()),
             Ok(Span::Between {
                 start: Box::new(Limit::Amount(Dimension::Literal(Angle::new(0.4).unwrap()))),
                 end: Box::new(Limit::Amount(Dimension::Literal(Angle::new(1.2).unwrap()))),
@@ -399,7 +415,7 @@ mod tests {
             },
             op: cadmpeg_ir::features::operation_settings::BooleanOp::NewBody,
         };
-        let (value, omitted) = project(
+        let (value, omitted, face_losses) = project(
             &operation,
             &FeatureId::mint("f3d:model:feature#test").unwrap(),
             &cadmpeg_ir::document::Model::default(),
@@ -410,6 +426,7 @@ mod tests {
         )
         .unwrap();
         assert!(omitted.is_empty());
+        assert!(face_losses.is_empty());
         assert_eq!(
             value.profile.native.as_ref().unwrap().as_slice(),
             &["f3d:profile#test"]
@@ -427,5 +444,69 @@ mod tests {
                 end: Box::new(Limit::Amount(Dimension::Literal(Angle::new(1.2).unwrap())))
             })
         );
+    }
+
+    #[test]
+    fn revolve_keeps_resolved_target_and_reports_unstated_faces() {
+        use cadmpeg_ir::features::selections::FaceSelection;
+        let operation = LegacyOperation::Revolve {
+            construction: RevolveConstruction::Resolved {
+                profile: PlanarProfileRef::Native("f3d:profile#test".into()),
+                axis: RevolutionAxis {
+                    origin: cadmpeg_ir::features::geometry::FinitePoint3::new(
+                        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+                    )
+                    .unwrap(),
+                    direction: cadmpeg_ir::features::geometry::FeatureDirection3::Z_AXIS,
+                    reference: None,
+                },
+                extent: RevolveExtent::TwoSided {
+                    first: AngularTermination::ToFace {
+                        face: FaceSelection::Resolved {
+                            faces: vec![
+                                cadmpeg_ir::ids::FaceId::mint("f3d:model:face#test").unwrap()
+                            ],
+                            native: "f3d:selection#face".into(),
+                        },
+                        offset: None,
+                    },
+                    second: AngularTermination::Angle {
+                        angle: PositiveAngle::new(0.4).unwrap(),
+                    },
+                },
+                solid: Some(true),
+                face_maker: None,
+                fuse_order: None,
+                allow_multi_profile_faces: None,
+            },
+            op: cadmpeg_ir::features::operation_settings::BooleanOp::NewBody,
+        };
+        let (value, omitted, losses) = project(
+            &operation,
+            &FeatureId::mint("f3d:model:feature#test").unwrap(),
+            &cadmpeg_ir::document::Model::default(),
+            &sketch::Sketches::default(),
+            &BTreeSet::new(),
+            (&[], &[]),
+            None,
+        )
+        .unwrap();
+        assert!(omitted.is_empty());
+        assert_eq!(losses, ["the target faces"]);
+        let Some(Span::Between { start, end }) = value.span else {
+            panic!("expected span")
+        };
+        assert_eq!(
+            *start,
+            Limit::Amount(Dimension::Literal(Angle::new(0.4).unwrap()))
+        );
+        let Limit::ToGeometry { target, .. } = *end else {
+            panic!("expected target")
+        };
+        assert!(matches!(
+            target.picks,
+            cadmpeg_ir::design::selection::Picks::Unread
+        ));
+        assert_eq!(target.native.unwrap().as_slice(), &["f3d:selection#face"]);
     }
 }

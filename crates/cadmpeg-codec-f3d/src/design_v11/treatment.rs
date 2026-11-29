@@ -205,7 +205,9 @@ fn fillet_size(
                 _ => None,
             }),
         )?)),
-        RadiusSpec::Asymmetric { .. } => return Err("the asymmetric offsets' reference sides"),
+        RadiusSpec::Asymmetric { .. } => Some(FilletSize::Native(cadmpeg_core::nonblank_literal!(
+            "f3d:asymmetric"
+        ))),
         RadiusSpec::Variable { points } => {
             const EPS_STATION_POSITION_MATCH: f64 = 1e-12;
             let owners = set.and_then(|set| match set.law {
@@ -419,7 +421,7 @@ pub(super) fn project(
                 };
                 let mut projected = Vec::new();
                 let mut native_options = BTreeMap::new();
-                for set in sets {
+                for (index, set) in sets.iter().enumerate() {
                     let source_set = inputs.fillet_set(&set.edges);
                     let (edges, lost) =
                         selections::edges(&set.edges, model, &feature.id, &feature_ids);
@@ -436,50 +438,42 @@ pub(super) fn project(
                         offset_two,
                     } = &set.radius
                     {
-                        if sets.len() == 1 {
-                            let owners = source_set.and_then(|set| match set.law {
-                                DesignFilletSetLaw::Asymmetric {
-                                    offset_one_owner_record_index,
-                                    offset_two_owner_record_index,
-                                } => Some((
-                                    offset_one_owner_record_index,
-                                    offset_two_owner_record_index,
-                                )),
-                                _ => None,
-                            });
-                            for (value, role, owner, key) in [
-                                (
-                                    *offset_one,
-                                    "EdgeOffset1",
-                                    owners.map(|pair| pair.0),
-                                    cadmpeg_ir::codec_name!("f3d:EdgeOffset1"),
-                                ),
-                                (
-                                    *offset_two,
-                                    "EdgeOffset2",
-                                    owners.map(|pair| pair.1),
-                                    cadmpeg_ir::codec_name!("f3d:EdgeOffset2"),
-                                ),
-                            ] {
-                                let value = cadmpeg_ir::scalar::Length::from(value);
-                                match inputs.dimension(
-                                    value,
-                                    value.get(),
-                                    Quantity::LENGTH,
-                                    &[role],
-                                    owner,
-                                ) {
-                                    Ok(value) => {
-                                        native_options.insert(
-                                            key,
-                                            cadmpeg_ir::design::options::NativeOption::Length(
-                                                value,
-                                            ),
-                                        );
-                                    }
-                                    Err(reason) => omitted.push(reason),
-                                }
+                        let owners = source_set.and_then(|set| match set.law {
+                            DesignFilletSetLaw::Asymmetric {
+                                offset_one_owner_record_index,
+                                offset_two_owner_record_index,
+                            } => {
+                                Some((offset_one_owner_record_index, offset_two_owner_record_index))
                             }
+                            _ => None,
+                        });
+                        for (value, role, owner) in [
+                            (*offset_one, "EdgeOffset1", owners.map(|pair| pair.0)),
+                            (*offset_two, "EdgeOffset2", owners.map(|pair| pair.1)),
+                        ] {
+                            let value = cadmpeg_ir::scalar::Length::from(value);
+                            let dimension = inputs
+                                .dimension(value, value.get(), Quantity::LENGTH, &[role], owner)
+                                .unwrap_or_else(|reason| {
+                                    omitted.push(reason);
+                                    Dimension::Literal(value)
+                                });
+                            let name = if sets.len() == 1 {
+                                role.to_owned()
+                            } else {
+                                format!("set{}:{role}", index + 1)
+                            };
+                            let Some(key) = cadmpeg_ir::design::names::CodecName::new(
+                                &cadmpeg_ir::codec_id!("f3d"),
+                                &name,
+                            ) else {
+                                omitted.push("an asymmetric offset option name");
+                                continue;
+                            };
+                            native_options.insert(
+                                key,
+                                cadmpeg_ir::design::options::NativeOption::Length(dimension),
+                            );
                         }
                     }
                     let weight = set.tangency_weight.and_then(|weight| {
@@ -729,6 +723,141 @@ mod tests {
         assert_eq!(
             section.size,
             Some(FilletSize::Radius(Dimension::Literal(radius)))
+        );
+        assert!(losses.is_empty());
+    }
+
+    #[test]
+    fn asymmetric_fillet_keeps_each_set_and_both_offsets() {
+        use cadmpeg_ir::design::options::NativeOption;
+        let group = |one, two| FilletGroup {
+            edges: EdgeSelection::Native(format!("f3d:edge#{one}")),
+            radius: RadiusSpec::Asymmetric {
+                offset_one: PositiveLength::new(one).unwrap(),
+                offset_two: PositiveLength::new(two).unwrap(),
+            },
+            tangency_weight: None,
+        };
+        for groups in [
+            vec![group(1.0, 2.0)],
+            vec![group(1.0, 2.0), group(3.0, 4.0)],
+        ] {
+            let count = groups.len();
+            let (mut features, model) = fixture(LegacyOperation::Fillet {
+                groups: groups.try_into().unwrap(),
+            });
+            let mut losses = Vec::new();
+            project(
+                &mut features,
+                &model,
+                &[],
+                &[],
+                &[],
+                &HashMap::new(),
+                &mut losses,
+            );
+            let FeatureOperation::Fillet(fillet) = &features[0].definition.operation else {
+                panic!("expected a fillet")
+            };
+            assert_eq!(fillet.sets.len(), count);
+            for (index, (set, values)) in
+                fillet.sets.iter().zip([[1.0, 2.0], [3.0, 4.0]]).enumerate()
+            {
+                assert!(
+                    matches!(set, FilletSet::Edges { section: FilletSection { size: Some(FilletSize::Native(name)), .. }, .. } if name.as_str() == "f3d:asymmetric")
+                );
+                for (side, expected) in [(1, values[0]), (2, values[1])] {
+                    let name = if count == 1 {
+                        format!("f3d:EdgeOffset{side}")
+                    } else {
+                        format!("f3d:set{}:EdgeOffset{side}", index + 1)
+                    };
+                    let key = cadmpeg_ir::design::names::CodecName::try_from(name).unwrap();
+                    assert_eq!(
+                        fillet.native_options.get(&key),
+                        Some(&NativeOption::Length(Dimension::Literal(
+                            Length::new(expected).unwrap()
+                        )))
+                    );
+                }
+            }
+            assert!(losses.is_empty());
+        }
+    }
+
+    #[test]
+    fn asymmetric_offset_binds_its_source_parameter() {
+        use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
+        use cadmpeg_ir::features::parameters::{
+            DesignParameter as OldParameter, ParameterValue as OldValue,
+        };
+        use cadmpeg_ir::scalar::FiniteReal;
+        let (mut features, mut model) = fixture(LegacyOperation::Fillet {
+            groups: NonEmptyMembers::one(FilletGroup {
+                edges: EdgeSelection::Native("f3d:selection#edge".into()),
+                radius: RadiusSpec::Asymmetric {
+                    offset_one: PositiveLength::new(2.0).unwrap(),
+                    offset_two: PositiveLength::new(3.0).unwrap(),
+                },
+                tangency_weight: None,
+            }),
+        });
+        let id = cadmpeg_ir::features::ParameterId::mint("f3d:model:parameter#offset").unwrap();
+        model.parameters.push(OldParameter {
+            product_definition: None,
+            id: id.clone(),
+            owner: Some(features[0].id.clone()),
+            ordinal: 0,
+            name: "offset".into(),
+            expression: "2 mm".into(),
+            display: None,
+            value: Some(OldValue::Length(Length::new(2.0).unwrap())),
+            dependencies: DistinctMembers::default(),
+            properties: BTreeMap::from([(
+                cadmpeg_core::nonblank_literal!("source_kind"),
+                "EdgeOffset1".into(),
+            )]),
+            pmi: None,
+            native_ref: None,
+        });
+        let parameter = DesignParameter {
+            id: id.clone(),
+            scope: cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#root").unwrap(),
+            owner: Some(ParameterOwner::Feature(features[0].id.clone())),
+            position: None,
+            name: None,
+            kind: ValueKind::Quantity(Quantity::LENGTH),
+            unit: None,
+            definition: ParameterDefinition::Unset,
+            value: Some(ParameterValue::Number(FiniteReal::new(2.0).unwrap())),
+            display: None,
+            tolerance: None,
+            decimals: None,
+            comment: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+            native_ref: None,
+        };
+        let mut losses = Vec::new();
+        project(
+            &mut features,
+            &model,
+            &[&parameter],
+            &[],
+            &[],
+            &HashMap::new(),
+            &mut losses,
+        );
+        let FeatureOperation::Fillet(fillet) = &features[0].definition.operation else {
+            panic!("expected fillet")
+        };
+        assert_eq!(
+            fillet
+                .native_options
+                .get(&cadmpeg_ir::codec_name!("f3d:EdgeOffset1")),
+            Some(&cadmpeg_ir::design::options::NativeOption::Length(
+                Dimension::Parameter(id)
+            ))
         );
         assert!(losses.is_empty());
     }
