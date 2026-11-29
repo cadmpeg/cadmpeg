@@ -361,7 +361,15 @@ pub(crate) fn project(
         let names = names::Names::new(persistent, histories, &timeline.features_by_record)
             .with_generators(generators);
         let table = names.entries(&ir.geometry, &bodies, |_| true);
+        let mut resolver = CadIr::empty();
+        resolver.design.features.clone_from(&timeline.features);
+        resolver
+            .design
+            .configurations
+            .clone_from(&configurations.records);
+        resolver.design.parameters.clone_from(&parameters);
         let scope = states::Scope {
+            resolver: &resolver,
             definition: &definition,
             timeline: &id,
             features: &timeline.features,
