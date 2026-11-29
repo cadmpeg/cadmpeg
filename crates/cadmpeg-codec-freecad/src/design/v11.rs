@@ -56,6 +56,8 @@ use crate::native::{ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord
 use crate::product::{ProductNodes, UnresolvedLink};
 
 mod joints;
+mod native_values;
+mod operations;
 mod parameters;
 pub(crate) mod sketches;
 pub(crate) mod states;
@@ -66,6 +68,11 @@ pub(crate) struct Assembly<'a> {
     pub(crate) nodes: &'a ProductNodes,
     pub(crate) joints: &'a [JointRecord],
     pub(crate) topology: &'a [crate::topology_transfer::TopologyOccurrence],
+}
+
+pub(crate) struct Document<'a> {
+    pub(crate) graph: &'a crate::persistence::Graph,
+    pub(crate) entries: &'a [crate::native::EntryRecord],
 }
 
 /// Project the decoded design of `ir` into its v11 design layer, a scope of
@@ -83,13 +90,13 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     definition: ProductDefinitionId,
-    graph: &crate::persistence::Graph,
+    document: &Document<'_>,
     assembly: &Assembly<'_>,
     stored_sketches: &sketches::StoredSketches,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let objects = &graph.objects;
-    let properties = &graph.properties;
+    let objects = &document.graph.objects;
+    let properties = &document.graph.properties;
     let source = Source::of(objects, properties);
     let history = History::of(&ir.model.features, &source);
     let sheets = sheets(ir, &history);
@@ -234,6 +241,60 @@ pub(crate) fn project(
         &mut features,
         losses,
     )?;
+    let part_edges = history
+        .features
+        .values()
+        .filter_map(|feature| {
+            if !matches!(
+                feature.source_tag.as_deref(),
+                Some("Part::Fillet" | "Part::Chamfer")
+            ) {
+                return None;
+            }
+            let object = feature.native_ref.as_deref()?;
+            let property = source.property(object, "Edges")?;
+            Some((feature.id.clone(), property))
+        })
+        .map(|(id, property)| {
+            crate::design::part_fillet_edge_values(ctx, &[property], document.entries)
+                .map(|values| (id, values))
+        })
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
+    let stated_features = features
+        .iter()
+        .map(|feature| feature.id.clone())
+        .collect::<BTreeSet<_>>();
+    let operation_context = operations::Context {
+        parameters: &parameters,
+        sketches: &sketches.sketches,
+        source: &source,
+        objects,
+        model_features: &ir.model.features,
+        stated_features: &stated_features,
+        part_edges: &part_edges,
+    };
+    for feature in &mut features {
+        let Some(legacy) = history.features.get(&feature.id) else {
+            continue;
+        };
+        if let Some(operation) = operations::project(
+            legacy,
+            history.contained.contains(&feature.id),
+            &operation_context,
+            losses,
+        ) {
+            feature.definition.operation = operation;
+        }
+    }
+    native_values::project(
+        &mut features,
+        &history.features,
+        &history.contained,
+        &parameters,
+        &ir.model.parameters,
+        &source,
+        losses,
+    );
     ir.design.sketches = sketches.sketches;
     ir.design.sketch_entities = sketches.entities;
     ir.design.sketch_constraints = sketches.constraints;

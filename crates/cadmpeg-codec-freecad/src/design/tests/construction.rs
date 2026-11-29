@@ -182,12 +182,18 @@ fn retains_native_for_malformed_post_process_controls() {
             FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "PartDesign::AdditiveBox"
         ));
     }
-    assert_eq!(non_placement_losses(result.report()).len(), 5);
-    assert!(non_placement_losses(result.report()).iter().all(|loss| {
-        loss.code.namespace() == "fcstd"
-            && loss.code.local_code() == "feature.native-kind-retained"
-            && loss.severity == cadmpeg_ir::report::Severity::Blocking
-    }));
+    crate::test_support::assert_native_feature_losses(
+        &result,
+        &[
+            "WrongRefine",
+            "WrongFuzzy",
+            "NestedFuzzy",
+            "DuplicateFuzzy",
+            "NonFiniteFuzzy",
+        ],
+        "feature.native-kind-retained",
+        true,
+    );
 }
 
 #[test]
@@ -1362,7 +1368,13 @@ fn transfers_shape_and_subshape_binder_construction() {
         context,
         cadmpeg_ir::features::binders::BinderTarget::Feature { .. }
     ));
-    assert!(non_placement_losses(result.report()).is_empty());
+    let losses = non_placement_losses(result.report());
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert_eq!(losses[0].code.local_code(), "feature.native-value-omitted");
+    assert!(
+        losses[0].message.contains("fcstd:design:feature#SubBind")
+            && losses[0].message.contains("binder support")
+    );
 }
 
 #[test]
@@ -1405,12 +1417,12 @@ fn rejects_noncanonical_subshape_binder_context_carrier() {
             FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "PartDesign::SubShapeBinder"
         ));
     }
-    assert_eq!(non_placement_losses(result.report()).len(), 2);
-    assert!(non_placement_losses(result.report())
-        .iter()
-        .all(|loss| loss.code.namespace() == "fcstd"
-            && loss.code.local_code() == "feature.native-kind-retained"
-            && loss.severity == cadmpeg_ir::report::Severity::Blocking));
+    crate::test_support::assert_native_feature_losses(
+        &result,
+        &["SubBind", "SubBindSelector"],
+        "feature.native-kind-retained",
+        true,
+    );
 }
 
 #[test]
@@ -1569,12 +1581,12 @@ fn distinguishes_absent_and_malformed_shell_and_surface_selectors() {
             definition(result, "Target"),
             FeatureDefinition::Operation(FeatureOperation::Native { kind: actual, .. }) if actual.as_str() == kind
         ));
-        assert_eq!(non_placement_losses(result.report()).len(), 1);
-        assert!(non_placement_losses(result.report()).iter().all(|loss| {
-            loss.code.namespace() == "fcstd"
-                && loss.code.local_code() == "feature.native-kind-retained"
-                && loss.severity == cadmpeg_ir::report::Severity::Blocking
-        }));
+        crate::test_support::assert_native_feature_losses(
+            result,
+            &["Target"],
+            "feature.native-kind-retained",
+            true,
+        );
     }
 
     let shell_document = |kind: &str, mode: &str, join: &str| {
@@ -1741,11 +1753,7 @@ fn distinguishes_absent_and_malformed_shell_and_surface_selectors() {
             format!(r#"<Property name="Mode" type="App::PropertyEnumeration">{value}</Property>"#)
         };
         let result = decode_surface(&surface_document(&mode));
-        assert!(matches!(
-            definition(&result, "Target"),
-            FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "Part::ProjectOnSurface"
-        ));
-        assert_eq!(non_placement_losses(result.report()).len(), 1);
+        assert_native(&result, "Part::ProjectOnSurface");
     }
 }
 
