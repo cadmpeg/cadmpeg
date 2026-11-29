@@ -55,7 +55,11 @@ fn print_load_notice(path: &Path, document: &LoadedDocument) {
     if let Some(loss) = &document.stale_sidecar {
         eprintln!("warning: {}: {}", loss.code, loss.message);
     }
-    for entry in &document.read_report {
+    for entry in document
+        .read_report
+        .iter()
+        .flat_map(|report| &report.losses)
+    {
         eprintln!("warning: {}: {}", entry.code, entry.message);
     }
     if let Some(note) = scope_note(document.ir.scope()) {
@@ -148,9 +152,15 @@ fn load(
         ReadFailure::ResourceLimit(limit) => {
             ApplicationError::from(cadmpeg_core::CodecError::ResourceLimit(limit))
         }
-        ReadFailure::StrictRejected { report, entry } => {
-            ConversionRefusal::StrictReadRejected { report, entry }.into()
+        ReadFailure::StrictRejected {
+            report,
+            entry,
+            depth,
+        } => ConversionRefusal::StrictReadRejected {
+            report: cadmpeg_ir::report::decode::DecodeReport::of_cadir_read(report, depth),
+            entry,
         }
+        .into(),
         _ if names_decode_sidecar(path) => anyhow!(
             "{} is a decode sidecar; pass the CADIR document beside it",
             path.display()
@@ -209,7 +219,7 @@ mod tests {
         assert_eq!(
             super::scope_note(ContentScope::geometry()).as_deref(),
             Some(
-                "the document's scope excludes design, process; the arenas of an excluded class \
+                "the document's scope excludes design; the arenas of an excluded class \
                  state nothing about the source"
             )
         );
