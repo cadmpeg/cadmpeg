@@ -80,8 +80,10 @@ pub(super) fn unwritten_sketch_edits(
         .collect::<BTreeMap<_, _>>();
     sketches.extend(target.design.sketches.iter().filter_map(|sketch| {
         let Some(stored) = originals.get(&sketch.id) else {
-            return (native_design.is_some() && sketch.native_ref.is_none())
-                .then(|| sketch.id.to_string());
+            return (native_design.is_some()
+                && design::root_scope(target).is_some()
+                && sketch.native_ref.is_none())
+            .then(|| sketch.id.to_string());
         };
         let frame_changed = match &sketch.plane {
             SketchPlane::Placed(plane) => plane.resolved != stored_frame(stored.placement),
@@ -196,7 +198,7 @@ pub(super) fn unwritten_sketch_edits(
     for entity in &target.design.sketch_entities {
         let changed = match projected_entities.get(&entity.id) {
             Some(stored) => *stored != entity,
-            None => native_design.is_some() && entity.native_ref.is_none(),
+            None => retained.is_some() && native_design.is_some() && entity.native_ref.is_none(),
         };
         if changed {
             edited.insert(&entity.id, entity);
@@ -245,7 +247,8 @@ pub(super) fn unwritten_sketch_edits(
                             | SketchRelation::Radial { .. }
                     ) && **stored != constraint.relation
                 });
-            let added = native_design.is_some()
+            let added = retained.is_some()
+                && native_design.is_some()
                 && constraint.native_ref.is_none()
                 && !projected_relations.contains_key(&constraint.id);
             fields_changed || relation_changed || added
