@@ -694,10 +694,11 @@ fn nested_override(
     suppressed: Option<bool>,
     visible: Option<bool>,
 ) -> cadmpeg_ir::products::NestedOverride {
-    let mut value: cadmpeg_ir::products::NestedOverride = serde_json::from_value(
-        serde_json::json!({"path": path(&["test:model:occurrence#component"])}),
-    )
-    .unwrap();
+    let mut value: cadmpeg_ir::products::NestedOverride =
+        cadmpeg_core::serde_erase::json::from_value(
+            cadmpeg_core::json!({"path": path(&["test:model:occurrence#component"])}),
+        )
+        .unwrap();
     value.transform = transform;
     value.suppressed = suppressed;
     value.visible = visible;

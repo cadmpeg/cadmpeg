@@ -19,7 +19,7 @@ fn nested_override(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::products::N
         occurrence: StepRef::Occurrence(id),
         configuration: None,
     }]);
-    serde_json::from_value(serde_json::json!({"path": path})).unwrap()
+    cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({"path": path})).unwrap()
 }
 
 #[test]
