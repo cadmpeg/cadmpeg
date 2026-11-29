@@ -193,7 +193,7 @@ pub(super) fn configuration_states(
     })
 }
 
-fn model_configuration<'a>(ir: &'a CadIr, id: &str) -> Option<&'a ModelConfiguration> {
+pub(super) fn model_configuration<'a>(ir: &'a CadIr, id: &str) -> Option<&'a ModelConfiguration> {
     ir.model
         .configurations
         .iter()
