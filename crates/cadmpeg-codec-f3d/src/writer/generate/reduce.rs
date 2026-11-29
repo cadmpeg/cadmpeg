@@ -432,16 +432,17 @@ impl<'a> Reduction<'a> {
             "because the written Design form holds no configuration table or rule document",
             dropped,
         );
-        let configurations = if self.ir.model.configurations.is_empty() {
-            Vec::new()
-        } else {
-            std::mem::take(&mut self.ir.to_mut().model.configurations)
-        };
+        let configurations = self
+            .ir
+            .design
+            .configurations
+            .iter()
+            .map(|configuration| configuration.id.to_string());
         self.losses.extend(named_loss(
             F3dLossCode::WriterConfigurationOmitted,
             "configuration",
-            "the written Design form holds no configuration table",
-            configurations.iter().map(|row| row.id.to_string()),
+            "the written Design form holds no configuration table or rule document",
+            configurations,
         ));
     }
 
@@ -522,8 +523,13 @@ impl<'a> Reduction<'a> {
         self.write_sketches_beside_empty_native();
         self.drop_native_design_beside_neutral_timeline();
         self.drop_unmatched_asm_histories();
-        if !self.writes_design() {
-            self.drop_design_only_arenas();
+        if !self.writes_design() && !self.writes_neutral_design() {
+            let dropped = self.remove_native_arenas(|arena| arena == "design_configurations");
+            self.native.drop_records(
+                "f3d",
+                "because the written Design form holds no configuration table or rule document",
+                dropped,
+            );
         }
         self.drop_unwritten_arenas();
         self.strip_carrier_metadata();
@@ -607,59 +613,6 @@ impl<'a> Reduction<'a> {
             "that the source-less generator has no form for (ACT records and mesh-surface sentinels need the retained MetaStream registry and ASM record)",
             dropped,
         );
-    }
-
-    /// Neutral records the generator writes only from native Design records.
-    /// A row that a parameter of the written design scope restates is written
-    /// or charged with that parameter.
-    fn drop_design_only_arenas(&mut self) {
-        let writes_configurations = self.writes_neutral_design();
-        if !writes_configurations {
-            let dropped = self.remove_native_arenas(|arena| arena == "design_configurations");
-            self.native.drop_records(
-                "f3d",
-                "because the written Design form holds no configuration table or rule document",
-                dropped,
-            );
-        }
-        let model = &self.ir.model;
-        if model.parameters.is_empty() && model.configurations.is_empty() {
-            return;
-        }
-        let restated = if self.writes_neutral_design() {
-            super::design::restated_parameters(&self.ir)
-                .into_iter()
-                .map(str::to_owned)
-                .collect()
-        } else {
-            BTreeSet::new()
-        };
-        let model = &mut self.ir.to_mut().model;
-        let (kept, parameters): (Vec<_>, Vec<_>) = std::mem::take(&mut model.parameters)
-            .into_iter()
-            .partition(|row| restated.contains(row.id.as_str()));
-        model.parameters = kept;
-        let configurations = if writes_configurations {
-            Vec::new()
-        } else {
-            std::mem::take(&mut model.configurations)
-        };
-        let reason = "the source-less F3D generator writes it only from native Design records";
-        self.losses.extend(named_loss(
-            F3dLossCode::WriterParameterOmitted,
-            "parameter",
-            reason,
-            parameters
-                .iter()
-                .map(|row| row.id.to_string())
-                .filter(|id| !restated.contains(id)),
-        ));
-        self.losses.extend(named_loss(
-            F3dLossCode::WriterConfigurationOmitted,
-            "configuration",
-            reason,
-            configurations.iter().map(|row| row.id.to_string()),
-        ));
     }
 
     fn drop_unwritten_arenas(&mut self) {

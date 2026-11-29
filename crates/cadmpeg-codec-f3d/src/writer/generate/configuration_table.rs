@@ -387,19 +387,13 @@ pub(super) fn stated_rows(
     which: ActiveRows,
     losses: &mut Vec<LossNote>,
 ) -> Stated {
-    let held = target.model.omitted_arenas_held();
-    let rows = if held {
-        target.model.configurations.as_slice()
-    } else {
-        decoded
-    };
     let RestatedRows {
         rows: mut restated,
         mut active,
         stated,
-        mut kept,
+        kept,
     } = restate(
-        rows,
+        decoded,
         decoded,
         target,
         targets.neutral_features,
@@ -408,23 +402,7 @@ pub(super) fn stated_rows(
     )
     .into_rows(losses);
     match which {
-        ActiveRows::Stored => {
-            if held {
-                let legacy = rows
-                    .iter()
-                    .filter(|row| row.active)
-                    .map(|row| &row.id)
-                    .collect::<BTreeSet<_>>();
-                if legacy.is_empty() && !active.is_empty() {
-                    kept.insert(None);
-                }
-                kept.extend(
-                    legacy
-                        .difference(&active.iter().collect())
-                        .map(|id| Some((*id).clone())),
-                );
-            }
-        }
+        ActiveRows::Stored => {}
         ActiveRows::Design => {
             let chosen = restated
                 .iter()
@@ -503,14 +481,6 @@ pub(super) fn stated_rows(
             });
         }
     }
-    if held {
-        losses.extend(edit_dropped(
-            EntityKind::Configuration,
-            "F3D",
-            "drops these edits of the v10 configuration rows, which the design configurations state otherwise: the neutral record wins (cadir-v11.md §3.4, W2)",
-            overridden(rows, decoded, &restated, targets),
-        ));
-    }
     if matches!(which, ActiveRows::Stored) {
         for row in &mut restated {
             row.active = active.contains(&row.id);
@@ -543,44 +513,6 @@ pub(super) fn stated_rows(
         part_numbers: stated.part_numbers,
         expressions: stated.expressions,
     }
-}
-
-/// Each edit of a held v10 row of `rows`, against `decoded`, the rows the
-/// stored tables project, that `restated` states otherwise.
-fn overridden(
-    rows: &[Configuration],
-    decoded: &[Configuration],
-    restated: &[Configuration],
-    targets: &ConfigurationTargets<'_>,
-) -> Vec<String> {
-    fn by_id(rows: &[Configuration]) -> BTreeMap<&ConfigurationId, &Configuration> {
-        rows.iter().map(|row| (&row.id, row)).collect()
-    }
-    let bases = bases(targets.neutral_features, targets.neutral_parameters);
-    let (decoded, restated) = (by_id(decoded), by_id(restated));
-    let mut out = Vec::new();
-    for row in rows {
-        let (Some(stored), Some(written)) = (decoded.get(&row.id), restated.get(&row.id)) else {
-            continue;
-        };
-        let edited = differences(stored, row, &bases)
-            .into_iter()
-            .map(|difference| difference.field)
-            .collect::<BTreeSet<_>>();
-        out.extend(
-            differences(row, written, &bases)
-                .into_iter()
-                .filter(|difference| edited.contains(&difference.field))
-                .map(|difference| format!("{}: {difference}", row.id)),
-        );
-        if row.name != stored.name && written.name != row.name {
-            out.push(format!("{}: name", row.id));
-        }
-        if row.active != stored.active && written.active != row.active {
-            out.push(format!("{}: active", row.id));
-        }
-    }
-    out
 }
 
 /// The parameters of `targets` whose own expression or value differs from
@@ -734,7 +666,7 @@ pub(in crate::writer) fn active_parameter_edits(
     target: &CadIr,
     native: &F3dNative,
 ) -> Result<BTreeMap<ParameterId, (String, Option<ParameterValue>)>, CodecError> {
-    let targets = configuration_targets(target, native);
+    let targets = configuration_targets(native, &target.model.parameters, &target.model.features);
     let decoded = decoded_configurations(&native.design_configurations, &targets)?;
     let stated = stated_rows(
         target,
@@ -767,7 +699,8 @@ pub(in crate::writer) fn patched<'a>(
     own: &[cadmpeg_ir::features::parameters::DesignParameter],
     written_parameters: &BTreeSet<ParameterId>,
 ) -> Result<Patched<'a>, CodecError> {
-    let mut targets = configuration_targets(target, native);
+    let mut targets =
+        configuration_targets(native, &target.model.parameters, &target.model.features);
     let documents = &native.design_configurations;
     let decoded = decoded_configurations(documents, &targets)?;
     targets.neutral_parameters = own;

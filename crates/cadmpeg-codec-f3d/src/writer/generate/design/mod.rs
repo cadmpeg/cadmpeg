@@ -1341,20 +1341,6 @@ pub(super) fn root_scope_at(target: &CadIr) -> Option<usize> {
     }
 }
 
-/// The ids of the root scope's design parameters: the neutral parameters
-/// they restate are written or charged with them.
-pub(super) fn restated_parameters(target: &CadIr) -> BTreeSet<&str> {
-    root_scope(target).map_or_else(BTreeSet::new, |scope| {
-        target
-            .design
-            .parameters
-            .iter()
-            .filter(|parameter| parameter.scope == scope.definition)
-            .map(|parameter| parameter.id.as_str())
-            .collect()
-    })
-}
-
 /// The losses of a design the writer drops: every design scope, container,
 /// feature, parameter and evaluation of the document, and the current
 /// states' values.

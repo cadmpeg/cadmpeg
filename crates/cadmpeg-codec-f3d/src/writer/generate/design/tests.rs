@@ -658,31 +658,39 @@ fn sidecarless_parameter_edit_wins_without_a_timeline() {
     }
     ir.design.containers.clear();
     let wire = serde_json::to_vec(&ir).expect("CADIR serializes");
-    let mut ir: CadIr =
+    let saved: CadIr =
         cadmpeg_core::serde_erase::json::from_slice(&wire).expect("CADIR deserializes");
-    assert!(!ir.model.omitted_arenas_held());
-    ir.design.parameters.retain(|parameter| {
-        parameter
-            .name
-            .as_ref()
-            .is_none_or(|name| name.as_str() != "Half")
-    });
-    let width = ir
-        .design
-        .parameters
-        .iter_mut()
-        .find(|parameter| {
+    let mut results = Vec::new();
+    for mut target in [ir, saved] {
+        target.design.parameters.retain(|parameter| {
             parameter
                 .name
                 .as_ref()
-                .is_some_and(|name| name.as_str() == "Width")
-        })
-        .expect("decoded width");
-    width.definition = neutral(number(70.0, Some(UnitSymbol::Mm)));
-    width.value = Some(ParameterValue::Number(crate::test_support::real(70.0)));
-    let (_, decoded_ir) = write(&ir);
-    assert_length(&decoded_ir, "Width", "70 mm", 70.0);
-    assert_length(&decoded_ir, "Half", "(Width / 2)", 30.0);
+                .is_none_or(|name| name.as_str() != "Half")
+        });
+        let width = target
+            .design
+            .parameters
+            .iter_mut()
+            .find(|parameter| {
+                parameter
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == "Width")
+            })
+            .expect("decoded width");
+        width.definition = neutral(number(70.0, Some(UnitSymbol::Mm)));
+        width.value = Some(ParameterValue::Number(crate::test_support::real(70.0)));
+        let (report, decoded_ir, bytes) = write_bytes(&target);
+        assert_length(&decoded_ir, "Width", "70 mm", 70.0);
+        assert_length(&decoded_ir, "Half", "(Width / 2)", 30.0);
+        results.push((bytes, report.losses));
+    }
+    assert!(
+        results[0].0 == results[1].0,
+        "direct and CADIR JSON output differ"
+    );
+    assert_eq!(results[0].1, results[1].1);
 }
 
 #[test]

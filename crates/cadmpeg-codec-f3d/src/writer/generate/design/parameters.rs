@@ -37,7 +37,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::expression;
 use crate::loss::F3dLossCode;
 use crate::native::F3dNative;
-use crate::records::configuration::DesignConfigurationKind;
 use crate::records::identity::{Located, RecordedValue};
 use crate::records::parameters::{
     DesignParameter as NativeParameter, DesignParameterDiscriminator, DesignParameterDraft,
@@ -203,8 +202,7 @@ struct PlannedParameter {
 
 /// Where the native path takes its parameter records from.
 pub(in crate::writer::generate) enum ParameterSource {
-    /// The native records: the neutral parameters equal their projection,
-    /// up to the edited expressions and values.
+    /// The native records with values stated by design parameters.
     Native(NativeParameters),
     /// The design scope's parameters: the neutral parameters were edited.
     Neutral(ParameterPlan),
@@ -219,6 +217,7 @@ pub(in crate::writer::generate) struct NativeParameters {
     /// The records in their user form, encoded.
     records: ParameterRecords,
     edits: ValueEdits,
+    sources: BTreeMap<String, ParameterId>,
     /// The losses of the user form.
     losses: Vec<LossNote>,
 }
@@ -234,7 +233,10 @@ impl NativeParameters {
             .map(|record| {
                 let (expression, evaluated) = written_value(record, &self.edits);
                 (
-                    crate::ids::neutral_parameter_id(record),
+                    self.sources
+                        .get(&record.id)
+                        .cloned()
+                        .unwrap_or_else(|| crate::ids::neutral_parameter_id(record)),
                     DestinationParameter {
                         index: record.record_index,
                         owner: None,
@@ -562,114 +564,45 @@ pub(in crate::writer::generate) fn plan(
     }
 }
 
-/// The native records when they cover the configured parameters and the
-/// neutral parameters match their projection up to expression and value edits.
-/// Otherwise write the root scope's parameters.
+/// Write native parameter records with the values stated by their design parameters.
 pub(in crate::writer::generate) fn native_or_neutral(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     target: &CadIr,
     native: &F3dNative,
-    neutral: &[cadmpeg_ir::features::parameters::DesignParameter],
-    projected: &[cadmpeg_ir::features::parameters::DesignParameter],
 ) -> Result<ParameterSource, CodecError> {
-    let legacy = projected
+    let records = native
+        .design_parameters
         .iter()
-        .map(|parameter| (&parameter.id, parameter))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    let mut scopes = std::collections::BTreeMap::new();
-    let mut ambiguous = BTreeSet::new();
-    for parameter in &target.design.parameters {
-        let Some(stream) = legacy
-            .get(&parameter.id)
-            .and_then(|parameter| parameter.native_ref.as_deref())
-            .and_then(crate::ids::native_stream)
-        else {
-            continue;
-        };
-        let prefix = crate::ids::member_key(stream)
-            .map(|key| format!("{key}@"))
-            .unwrap_or_default();
-        if scopes
-            .insert(prefix.clone(), parameter.scope.clone())
-            .is_some_and(|scope| scope != parameter.scope)
-        {
-            ambiguous.insert(prefix);
-        }
-    }
-    scopes.retain(|prefix, _| !ambiguous.contains(prefix));
-    let features = target
-        .design
-        .features
-        .iter()
-        .map(|feature| feature.id.as_str())
-        .collect();
-    let places = match target.native.namespace("f3d") {
-        Some(namespace) => crate::design_v11::parameters::owner_places(ctx, namespace)?,
-        None => HashMap::default(),
-    };
-    let pattern_scopes = match target.native.namespace("f3d") {
-        Some(namespace) => namespace
-            .arena_as_for_decode::<crate::records::feature::scope::DesignParameterScope>(
-                ctx,
-                "design_parameter_scopes",
-            )?,
-        None => Vec::new(),
-    };
-    let matches_projection =
-        |parameters: &[cadmpeg_ir::features::parameters::DesignParameter]| {
-            let mut scoped = crate::design_v11::parameters::project(
-                parameters,
-                &places,
-                &scopes,
-                &BTreeSet::new(),
-                &features,
-                &mut Vec::new(),
-            );
-            let mut projected_features = target.design.features.clone();
-            crate::design_v11::pattern::bind_all(
-                &mut projected_features,
-                &pattern_scopes,
-                &mut scoped,
-                &places,
-            );
-            let scoped = scoped
-                .iter()
-                .map(|parameter| (&parameter.id, parameter))
-                .collect::<BTreeMap<_, _>>();
-            target
-                .design
-                .parameters
-                .iter()
-                .all(|parameter| scoped.get(&parameter.id).copied() == Some(parameter))
-        };
-    let unchanged = matches_projection(projected) || matches_projection(neutral);
+        .map(|record| (record.id.as_str(), record))
+        .collect::<BTreeMap<_, _>>();
     let root = super::root_scope(target);
-    let edits = value_edits(neutral, projected, native);
-    let design_edits = design_value_edits(ctx, target, native, projected)?;
-    let design_edits = design_edits.or_else(|| unchanged.then(ValueEdits::new));
-    let mut parameter_plan = if let (Some(mut edits), Some(design_edits)) = (edits, design_edits) {
-        edits.extend(design_edits);
-        if let Some(configured) = root
-            .filter(|_| {
-                native
-                    .design_configurations
-                    .iter()
-                    .any(|document| document.kind() == DesignConfigurationKind::Table)
+    let mut sources = BTreeMap::new();
+    let unplaced = target.design.parameters.iter().any(|parameter| {
+        parameter
+            .native_ref
+            .as_deref()
+            .and_then(|id| records.get(id))
+            .is_none_or(|record| {
+                sources
+                    .insert(record.id.clone(), parameter.id.clone())
+                    .is_some()
+                    || parameter
+                        .name
+                        .as_ref()
+                        .map(cadmpeg_core::text::NonBlankString::as_str)
+                        != Some(record.name())
+                    || parameter.comment.as_deref() != record.comment()
+                    || parameter.unit.as_ref().is_some_and(|unit| {
+                        Form::of(&parameter.kind)
+                            .and_then(|form| expression::fusion_unit(unit, form.quantity()))
+                            .map(UnitSymbol::name)
+                            != record.unit().map(|unit| unit.value.as_str())
+                    })
+                    || parameter.display.is_some()
+                    || parameter.tolerance.is_some()
             })
-            .and_then(|root| configured_parameter_plan(target, &root.definition, projected))
-        {
-            configured
-        } else {
-            let (form, losses) = user_form(native, &edits)?;
-            let records = encode_document_parameters(&form, NATIVE_PARAMETER_COLLECTION)?;
-            return Ok(ParameterSource::Native(NativeParameters {
-                records,
-                edits,
-                losses,
-            }));
-        }
-    } else {
-        root.map_or_else(
+    });
+    if unplaced {
+        return Ok(ParameterSource::Neutral(root.map_or_else(
             || ParameterPlan {
                 written: Vec::new(),
                 claimed: Vec::new(),
@@ -678,185 +611,105 @@ pub(in crate::writer::generate) fn native_or_neutral(
                 losses: Vec::new(),
             },
             |scope| plan(target, &scope.definition),
-        )
-    };
-    let restated = super::restated_parameters(target);
-    parameter_plan.losses.extend(named_loss(
-        F3dLossCode::WriterParameterOmitted,
-        "parameter",
-        "the root scope states no design parameter that restates them",
-        neutral
-            .iter()
-            .map(|row| row.id.to_string())
-            .filter(|id| !restated.contains(id.as_str())),
-    ));
-    Ok(ParameterSource::Neutral(parameter_plan))
-}
-
-fn design_value_edits(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    target: &CadIr,
-    native: &F3dNative,
-    projected: &[cadmpeg_ir::features::parameters::DesignParameter],
-) -> Result<Option<ValueEdits>, CodecError> {
-    let Some(root) = super::root_scope(target) else {
-        return Ok(target.design.parameters.is_empty().then(ValueEdits::new));
-    };
-    if target
+        )));
+    }
+    let names = target
         .design
         .parameters
         .iter()
-        .any(|parameter| parameter.scope != root.definition)
-    {
-        return Ok(None);
-    }
-    let places = match target.native.namespace("f3d") {
-        Some(namespace) => crate::design_v11::parameters::owner_places(ctx, namespace)?,
-        None => HashMap::new(),
-    };
-    let scopes = BTreeMap::from([(String::new(), root.definition.clone())]);
-    let features = target
-        .design
-        .features
-        .iter()
-        .map(|feature| feature.id.as_str())
-        .collect();
-    let mut losses = Vec::new();
-    let design_projection = crate::design_v11::parameters::project(
-        projected,
-        &places,
-        &scopes,
-        &BTreeSet::new(),
-        &features,
-        &mut losses,
-    );
-    let projection = design_projection
-        .iter()
-        .map(|parameter| (&parameter.id, parameter))
-        .collect::<HashMap<_, _>>();
-    let records = native
-        .design_parameters
-        .iter()
-        .map(|record| (crate::ids::neutral_parameter_id(record), record))
-        .collect::<HashMap<_, _>>();
-    let names = projected
-        .iter()
-        .map(|parameter| (&parameter.id, parameter.name.as_str()))
-        .collect::<HashMap<_, _>>();
-    let mut edits = ValueEdits::new();
-    for stated in target
-        .design
-        .parameters
-        .iter()
-        .filter(|parameter| parameter.scope == root.definition)
-    {
-        let Some(original) = projection.get(&stated.id) else {
-            return Ok(None);
-        };
-        let Some(record) = records.get(&stated.id) else {
-            return Ok(None);
-        };
-        if stated == *original {
-            continue;
-        }
-        let mut changed = (*original).clone();
-        changed.definition.clone_from(&stated.definition);
-        changed.value.clone_from(&stated.value);
-        if changed != *stated {
-            return Ok(None);
-        }
-        let Some(form) = Form::of(&stated.kind) else {
-            return Ok(None);
-        };
-        let Some(value) = cached(stated) else {
-            return Ok(None);
-        };
-        let Some(expression) = printed_expression(&stated.definition, &|id| names.get(id).copied())
-        else {
-            return Ok(None);
-        };
-        edits.insert(record.id.clone(), (expression, form.database(value)));
-    }
-    Ok(Some(edits))
-}
-
-/// The neutral plan when it supplies a configured parameter with no native
-/// placement.
-fn configured_parameter_plan(
-    target: &CadIr,
-    scope: &ProductDefinitionId,
-    projected: &[cadmpeg_ir::features::parameters::DesignParameter],
-) -> Option<ParameterPlan> {
-    let configured = target
-        .design
-        .configurations
-        .iter()
-        .filter(|row| row.scope == *scope)
-        .flat_map(|row| row.overrides.parameters.keys())
-        .collect::<BTreeSet<_>>();
-    if configured.is_empty() {
-        return None;
-    }
-    let native = projected
-        .iter()
-        .map(|parameter| &parameter.id)
-        .collect::<BTreeSet<_>>();
-    if configured.is_subset(&native) {
-        return None;
-    }
-    let plan = plan(target, scope);
-    plan.written
-        .iter()
-        .any(|parameter| {
-            configured.contains(&parameter.source) && !native.contains(&parameter.source)
+        .filter_map(|parameter| {
+            let record = records.get(parameter.native_ref.as_deref()?)?;
+            Some((&parameter.id, record.name()))
         })
-        .then_some(plan)
-}
-
-/// The expression and the value in database units of each native record
-/// whose neutral parameter `neutral` edits, keyed by record id, when
-/// `neutral` equals the native records' projection in everything else.
-fn value_edits(
-    neutral: &[cadmpeg_ir::features::parameters::DesignParameter],
-    projection: &[cadmpeg_ir::features::parameters::DesignParameter],
-    native: &F3dNative,
-) -> Option<ValueEdits> {
-    use cadmpeg_ir::features::parameters::ParameterValue;
-
-    if neutral == projection {
-        return Some(ValueEdits::new());
+        .collect::<BTreeMap<_, _>>();
+    let mut vocabularies = BTreeMap::<Option<&str>, HashMap<&str, &ParameterId>>::new();
+    for parameter in &target.design.parameters {
+        if let Some(record) = parameter
+            .native_ref
+            .as_deref()
+            .and_then(|id| records.get(id))
+        {
+            vocabularies
+                .entry(crate::ids::native_stream(&record.id))
+                .or_default()
+                .insert(record.name(), &parameter.id);
+        }
     }
-    if neutral.len() != projection.len() {
-        return None;
-    }
-    let records = native
-        .design_parameters
-        .iter()
-        .map(|record| (crate::ids::neutral_parameter_id(record), record))
-        .collect::<HashMap<_, _>>();
-    let mut edits = BTreeMap::new();
-    for (stated, projected) in neutral.iter().zip(projection) {
-        if stated == projected {
+    let mut edits = ValueEdits::new();
+    let mut unwritable = Vec::new();
+    for parameter in &target.design.parameters {
+        let Some(record) = parameter
+            .native_ref
+            .as_deref()
+            .and_then(|id| records.get(id))
+        else {
+            continue;
+        };
+        if matches!(parameter.definition, ParameterDefinition::Driven) {
+            if record.driving() != Some(false) {
+                unwritable.push(parameter.id.to_string());
+            }
             continue;
         }
-        let mut edited = projected.clone();
-        edited.expression.clone_from(&stated.expression);
-        edited.value.clone_from(&stated.value);
-        let evaluated = match &stated.value {
-            Some(ParameterValue::Length(length)) => {
-                length.get() / crate::design::feature_project::DESIGN_LENGTH_TO_MILLIMETRE
+        let stream = crate::ids::native_stream(&record.id);
+        let empty = HashMap::new();
+        let vocabulary = vocabularies.get(&stream).unwrap_or(&empty);
+        let native_expression = crate::design_v11::parameters::expression(
+            record.expression(),
+            &parameter.kind,
+            vocabulary,
+        );
+        let expression =
+            if parameter.definition == ParameterDefinition::Expression(native_expression) {
+                record.expression().to_owned()
+            } else if let Some(expression) =
+                printed_expression(&parameter.definition, &|id| names.get(id).copied())
+            {
+                expression
+            } else {
+                if let Some(scope) = root {
+                    return Ok(ParameterSource::Neutral(plan(target, &scope.definition)));
+                }
+                unwritable.push(parameter.id.to_string());
+                continue;
+            };
+        if cached(parameter).is_none() && expression != record.expression() {
+            if let Some(scope) = root {
+                return Ok(ParameterSource::Neutral(plan(target, &scope.definition)));
             }
-            Some(ParameterValue::Angle(angle)) => angle.get(),
-            Some(ParameterValue::Real(real)) => real.get(),
-            _ => return None,
-        };
-        let record = records.get(&stated.id)?;
-        if edited != *stated || stated.expression.trim().is_empty() {
-            return None;
+            unwritable.push(parameter.id.to_string());
+            continue;
         }
-        edits.insert(record.id.clone(), (stated.expression.clone(), evaluated));
+        let evaluated = match (Form::of(&parameter.kind), cached(parameter)) {
+            (Some(form), Some(value))
+                if form.canonical(record.evaluated_value().get()) == value =>
+            {
+                record.evaluated_value().get()
+            }
+            (Some(form), Some(value)) => form.database(value),
+            (_, None) => record.evaluated_value().get(),
+            (None, Some(_)) => {
+                unwritable.push(parameter.id.to_string());
+                continue;
+            }
+        };
+        if expression != record.expression() || evaluated != record.evaluated_value().get() {
+            edits.insert(record.id.clone(), (expression, evaluated));
+        }
     }
-    Some(edits)
+    let (form, mut losses) = user_form(native, &edits)?;
+    losses.extend(value_unwritable(
+        "F3D",
+        "cannot write the stated expression or value of these parameters",
+        unwritable,
+    ));
+    let records = encode_document_parameters(&form, NATIVE_PARAMETER_COLLECTION)?;
+    Ok(ParameterSource::Native(NativeParameters {
+        records,
+        edits,
+        sources,
+        losses,
+    }))
 }
 
 /// The native records' features and parameters as the decoder projects them.

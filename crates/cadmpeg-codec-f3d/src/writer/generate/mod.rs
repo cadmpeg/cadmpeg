@@ -2,7 +2,6 @@
 //! Source-less F3D archive generation: assemble a ZIP archive from a neutral
 //! `CadIr` with no retained source.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Seek, Write};
 
@@ -352,20 +351,16 @@ fn attempt(
     } else {
         None
     };
-    let projected_model = projected
+    let mut stated_parameters = projected
         .as_ref()
-        .filter(|_| !target.model.omitted_arenas_held());
-    let mut stated_parameters = Cow::Borrowed(
-        projected_model.map_or(target.model.parameters.as_slice(), |projected| {
-            projected.parameters.as_slice()
-        }),
-    );
+        .map(|projected| projected.parameters.clone())
+        .unwrap_or_default();
+    let stated_features = projected
+        .as_ref()
+        .map(|projected| projected.features.clone())
+        .unwrap_or_default();
     if let Some(rebased) = rebased.filter(|_| projected.is_some()) {
-        let parameters = stated_parameters.to_mut();
-        if projected_model.is_some() {
-            rebased.apply(parameters);
-        }
-        // A rebased parameter also keeps the name stated by its design scope.
+        rebased.apply(&mut stated_parameters);
         let names = target
             .design
             .parameters
@@ -373,7 +368,7 @@ fn attempt(
             .filter(|parameter| rebased.parameters.contains_key(&parameter.id))
             .filter_map(|parameter| Some((&parameter.id, parameter.name.as_ref()?)))
             .collect::<BTreeMap<_, _>>();
-        for parameter in parameters {
+        for parameter in &mut stated_parameters {
             if let Some(name) = names
                 .get(&parameter.id)
                 .filter(|name| parameter.name != name.as_str())
@@ -384,15 +379,7 @@ fn attempt(
     }
     let mut native_parameters = projected
         .as_ref()
-        .map(|projected| {
-            design::parameters::native_or_neutral(
-                ctx,
-                target,
-                &native,
-                &stated_parameters,
-                &projected.parameters,
-            )
-        })
+        .map(|_| design::parameters::native_or_neutral(target, &native))
         .transpose()
         .map_err(Failure::design)?;
     let selection = if neutral.is_some() {
@@ -513,11 +500,7 @@ fn attempt(
     let mut table_losses = Vec::new();
     let mut destination = None;
     if write_design {
-        let mut targets = configuration_targets(target, &native);
-        targets.neutral_parameters = &stated_parameters;
-        if let Some(projected) = projected_model {
-            targets.neutral_features = &projected.features;
-        }
+        let targets = configuration_targets(&native, &stated_parameters, &stated_features);
         let destinations = match &native_parameters {
             Some(design::parameters::ParameterSource::Native(parameters)) => {
                 parameters.destinations(&native)
@@ -973,7 +956,13 @@ fn omit_geometry(coverage: &mut ArenaDispositions) {
 /// parameters. Where the root definition's design scope is written
 /// (`neutral`), its scopes, containers, features and parameters are
 /// `Reported`: the design module charges a loss for each record it does not
-/// write. Sketches and the remaining design arenas are not represented.
+/// write. A copied native design segment carries the design scopes,
+/// containers, features and parameters, so those are `Written`. An `Omitted`
+/// disposition would charge them only for a document read from CADIR JSON,
+/// and would charge the old feature arenas only while the document still
+/// holds them. The writer does not read those feature arenas, so they are
+/// `Ignored`. Sketches stay `Omitted`: a timeline-less write does not
+/// encode them, and the omission names each one.
 fn coverage(
     write_design: bool,
     parameters: ArenaDisposition,
@@ -981,6 +970,7 @@ fn coverage(
     appearances: ArenaDisposition,
 ) -> ArenaDispositions {
     use ArenaDisposition::{Dropped, Ignored, Omitted, Reported, Written};
+    let copied_design = write_design && !neutral;
     ArenaDispositions {
         bodies: Written,
         regions: Written,
@@ -998,9 +988,9 @@ fn coverage(
         procedural_surfaces: Written,
         procedural_curves: Written,
         assets: Dropped,
-        features: Omitted,
-        feature_input_topologies: Omitted,
-        feature_result_topologies: Omitted,
+        features: Ignored,
+        feature_input_topologies: Ignored,
+        feature_result_topologies: Ignored,
         configurations: if write_design { Written } else { Dropped },
         parameters,
         sketches: Omitted,
@@ -1038,6 +1028,14 @@ fn coverage(
                 features: Reported,
                 parameters: Reported,
                 evaluations: Dropped,
+                ..cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted)
+            }
+        } else if copied_design {
+            cadmpeg_ir::codec::write::DesignArenaDispositions {
+                scopes: Written,
+                containers: Written,
+                features: Written,
+                parameters: Written,
                 ..cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted)
             }
         } else {

@@ -24,7 +24,7 @@ fn generated_on(ir: &CadIr) -> (CadIr, Option<String>, Vec<LossNote>) {
     let rebased = rebased(ir);
     let target = rebased.as_ref().map_or(ir, |rebased| &rebased.ir);
     let native = f3d_native(target);
-    let targets = configuration_targets(target, &native);
+    let targets = configuration_targets(&native, &target.model.parameters, &target.model.features);
     let decoded = decoded_configurations(&native.design_configurations, &targets).unwrap();
     let mut losses = Vec::new();
     let stated = stated_rows(
@@ -148,11 +148,11 @@ fn the_generator_writes_the_base_into_a_row_made_active() {
     );
 }
 
-/// An edit of the active cell in the v10 rows alone: the patch writes no
-/// Design stream parameter, so the cell states the Design stream value and
-/// the edit is charged once.
+/// An edit of the active cell in the old rows alone is not an edit: the
+/// patch reads the design configuration, so it does not rewrite the table
+/// and does not charge the unseen row.
 #[test]
-fn the_patch_writes_the_design_stream_value_over_a_v10_edit_of_the_active_cell() {
+fn the_patch_ignores_an_old_row_edit_of_the_active_cell() {
     let (decoded, fixture) = wire::fixture(true);
     let mut ir = decoded.ir().clone();
     let a = wire::named(&ir, "A").id.clone();
@@ -168,15 +168,11 @@ fn the_patch_writes_the_design_stream_value_over_a_v10_edit_of_the_active_cell()
         fixture.width.clone(),
         LegacyValue::Length(Length::new(3.0).unwrap()),
     );
-    let (expression, millimetres) = wire::own(&ir, &fixture.width);
-    let (out, written, losses) = patched_on(&ir);
-    assert!(written, "{losses:#?}");
-    let (text, value) = wire::parameter_cell(&out, &fixture.entry, "a", &fixture.width);
-    assert_eq!(text, expression, "{losses:#?}");
-    assert!((value - millimetres / 10.0).abs() < 1e-9, "{value}");
-    assert_eq!(
-        wire::pinned(&losses, &a, &fixture.width).len(),
-        1,
+    let (_expression, _millimetres) = wire::own(&ir, &fixture.width);
+    let (_out, written, losses) = patched_on(&ir);
+    assert!(!written, "{losses:#?}");
+    assert!(
+        wire::pinned(&losses, &a, &fixture.width).is_empty(),
         "{losses:#?}"
     );
     assert!(

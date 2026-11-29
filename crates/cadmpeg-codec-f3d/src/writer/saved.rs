@@ -73,7 +73,7 @@ fn reproject(
         Some(native) => {
             decoded_configurations(
                 &native.design_configurations,
-                &configuration_targets(ir, &native),
+                &configuration_targets(&native, &ir.model.parameters, &ir.model.features),
             )?
             .configurations
         }

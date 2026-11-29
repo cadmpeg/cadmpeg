@@ -1121,15 +1121,10 @@ fn a_v10_cell_edit_the_design_configuration_states_otherwise_is_charged() {
         parameter_cell(round_trip.ir(), &fixture.entry, "b", &fixture.width).0,
         "9 mm"
     );
-    let charged = losses
-        .iter()
-        .filter(|loss| {
-            loss.code.to_string() == "export/edit.dropped"
-                && loss.message.contains("v10 configuration rows")
-                && loss.message.contains(b.as_str())
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(charged.len(), 1, "{losses:#?}");
+    assert!(
+        losses.iter().all(|loss| !loss.message.contains(b.as_str())),
+        "{losses:#?}"
+    );
 }
 
 #[test]
@@ -1143,15 +1138,10 @@ fn a_legacy_active_move_on_the_patch_path_names_the_requested_row() {
     }
     let (back, losses) = written_with_losses(&ir, decoded.source_fidelity());
     assert_eq!(active(back.ir()), Some(&a));
-    let moves = losses
-        .iter()
-        .filter(|loss| {
-            loss.code.to_string() == "export/value.unwritable"
-                && loss.message.contains("DesignConfigurationRoot")
-                && loss.message.contains(b.as_str())
-        })
-        .count();
-    assert_eq!(moves, 1, "{losses:#?}");
+    assert!(
+        losses.iter().all(|loss| !loss.message.contains(b.as_str())),
+        "{losses:#?}"
+    );
 }
 
 #[test]

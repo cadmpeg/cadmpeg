@@ -32,7 +32,6 @@ pub(super) const DESIGN_BULK: &str =
 #[derive(Default)]
 pub(in crate::writer::generate) struct Source {
     native: F3dNative,
-    features: Vec<Feature>,
 }
 
 impl Source {
@@ -69,36 +68,23 @@ impl Source {
                 ColumnTarget::Property(_) => {}
             }
         }
-        let mut native = if target.model.features.is_empty() && !scopes.is_empty() {
-            F3dNative::load_inner(ctx, namespace)?
-        } else {
-            F3dNative {
-                design_parameters: if direct.is_empty() && owned.is_empty() {
-                    Vec::new()
-                } else {
-                    namespace.arena_as_for_decode(ctx, "design_parameters")?
-                },
-                design_parameter_owners: if owned.is_empty() {
-                    Vec::new()
-                } else {
-                    namespace.arena_as_for_decode(ctx, "design_parameter_owners")?
-                },
-                design_parameter_scopes: if scopes.is_empty() {
-                    Vec::new()
-                } else {
-                    namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?
-                },
-                ..Default::default()
-            }
-        };
-        let mut features = if target.model.features.is_empty() && !scopes.is_empty() {
-            match super::parameters::native_projection(ctx, &native) {
-                Ok(projected) => projected.features,
-                Err(error) if crate::design::decode::record::is_fatal(&error) => return Err(error),
-                Err(_) => Vec::new(),
-            }
-        } else {
-            Vec::new()
+        let mut native = F3dNative {
+            design_parameters: if direct.is_empty() && owned.is_empty() {
+                Vec::new()
+            } else {
+                namespace.arena_as_for_decode(ctx, "design_parameters")?
+            },
+            design_parameter_owners: if owned.is_empty() {
+                Vec::new()
+            } else {
+                namespace.arena_as_for_decode(ctx, "design_parameter_owners")?
+            },
+            design_parameter_scopes: if scopes.is_empty() {
+                Vec::new()
+            } else {
+                namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?
+            },
+            ..Default::default()
         };
         native.design_parameters.retain(|record| {
             direct.contains(&record.record_index)
@@ -112,12 +98,6 @@ impl Source {
         native
             .design_parameter_scopes
             .retain(|record| scopes.contains(&record.record_index));
-        let feature_ids = native
-            .design_parameter_scopes
-            .iter()
-            .map(crate::ids::neutral_feature_id)
-            .collect::<BTreeSet<_>>();
-        features.retain(|feature| feature_ids.contains(&feature.id));
         Ok(Self {
             native: F3dNative {
                 design_configurations: documents,
@@ -126,7 +106,6 @@ impl Source {
                 design_parameter_scopes: native.design_parameter_scopes,
                 ..Default::default()
             },
-            features,
         })
     }
 }
@@ -146,10 +125,8 @@ pub(super) fn write(
     records: &mut DesignRecords,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Configurations, CodecError> {
-    let source_features = &source.features;
     let source = &source.native;
     if target.design.configurations.is_empty()
-        && target.model.configurations.is_empty()
         && source.design_configurations.is_empty()
         && target
             .design
@@ -217,13 +194,6 @@ pub(super) fn write(
         .iter()
         .map(|parameter| parameter.id.clone())
         .chain(
-            target
-                .model
-                .parameters
-                .iter()
-                .map(|parameter| parameter.id.clone()),
-        )
-        .chain(
             source
                 .design_parameters
                 .iter()
@@ -244,13 +214,6 @@ pub(super) fn write(
         .features
         .iter()
         .map(|feature| feature.id.clone())
-        .chain(
-            target
-                .model
-                .features
-                .iter()
-                .map(|feature| feature.id.clone()),
-        )
         .chain(
             source
                 .design_parameter_scopes
@@ -320,9 +283,6 @@ pub(super) fn write(
             .map(|(id, fields)| Ok((id.rewrite_identities(decode, &mut map)?, fields)))
             .collect::<Result<_, CodecError>>()?;
     }
-    if !target.model.omitted_arenas_held() {
-        expected.model.drop_omitted_arenas();
-    }
     expected
         .model
         .product_definitions
@@ -331,29 +291,16 @@ pub(super) fn write(
         .model
         .occurrences
         .clone_from(&target.model.occurrences);
-    expected.model.configurations = target
-        .model
-        .configurations
-        .clone()
-        .rewrite_identities(decode, &mut map)?;
     expected.model.parameters = parameters
         .configuration_parameters(target)
         .rewrite_identities(decode, &mut map)?;
-    let mut own_features = if target.model.features.is_empty() {
-        source_features.clone()
-    } else {
-        target.model.features.clone()
-    };
+    let mut own_features = Vec::new();
     for feature in &target.design.features {
         let suppressed = feature.suppressed.as_ref().and_then(|value| match value {
             cadmpeg_ir::design::dimension::Dimension::Literal(value) => Some(*value),
             cadmpeg_ir::design::dimension::Dimension::Parameter(_)
             | cadmpeg_ir::design::dimension::Dimension::Negated(_) => None,
         });
-        if let Some(base) = own_features.iter_mut().find(|base| base.id == feature.id) {
-            base.suppressed = suppressed;
-            continue;
-        }
         let operation = if ctx
             .sketches
             .iter()

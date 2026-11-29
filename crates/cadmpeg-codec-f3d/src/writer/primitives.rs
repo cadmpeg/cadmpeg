@@ -30,18 +30,19 @@ pub(super) fn f3d_native(
         .map_err(Into::into)
 }
 
-/// The records that the configured objects of `native` name, in `native`
-/// and in `target`.
+/// The records that the configured objects of `native` name, with the
+/// parameter and feature bases the table resolves an unstated cell to.
 pub(super) fn configuration_targets<'a>(
-    target: &'a CadIr,
     native: &'a F3dNative,
+    neutral_parameters: &'a [DesignParameter],
+    neutral_features: &'a [Feature],
 ) -> ConfigurationTargets<'a> {
     ConfigurationTargets {
         parameters: &native.design_parameters,
         owners: &native.design_parameter_owners,
         scopes: &native.design_parameter_scopes,
-        neutral_parameters: &target.model.parameters,
-        neutral_features: &target.model.features,
+        neutral_parameters,
+        neutral_features,
         bindings: None,
     }
 }
