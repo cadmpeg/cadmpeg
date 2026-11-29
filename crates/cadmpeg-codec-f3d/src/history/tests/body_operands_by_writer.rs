@@ -151,6 +151,8 @@ fn move_case(later_update: bool) -> (Feature, Vec<LossNote>) {
         regions: &[],
         shells: &[],
         faces: &[],
+        body_tail_nodes: &[],
+        body_bindings: &[],
     };
     let mut losses = Vec::new();
     crate::history::bind_generated_body_selections(
