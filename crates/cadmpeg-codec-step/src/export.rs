@@ -1791,7 +1791,16 @@ impl<'a> Builder<'a> {
                     }
                     Meshed::Body { body, .. } => product.bodies.contains(body),
                     Meshed::Unresolved => root_product == Some(&product.id),
-                    Meshed::Display { .. } | Meshed::Pmi { .. } => false,
+                    Meshed::Display { definition } => {
+                        (definition == &product.id
+                            || graph.shared_products.get(&product.id) == Some(definition))
+                            && product.bodies.iter().any(|body| {
+                                self.body_item_refs
+                                    .get(body.as_str())
+                                    .is_some_and(|items| !items.is_empty())
+                            })
+                    }
+                    Meshed::Pmi { .. } => false,
                 })
                 .filter_map(|mesh| self.tessellation_step_refs.get(mesh.id.as_str()).copied())
                 .collect::<Vec<_>>();
@@ -3211,8 +3220,29 @@ impl<'a> Builder<'a> {
         }
 
         let ir = self.ir;
+        let graph = instances::lower(ir);
+        let has_structure = cadmpeg_ir::products::stated_definitions(&ir.model.product_definitions)
+            .next()
+            .is_some();
         for mesh in &ir.model.tessellations {
-            if matches!(mesh.of, Meshed::Display { .. } | Meshed::Pmi { .. }) {
+            let omit_display = match &mesh.of {
+                Meshed::Display { definition } => {
+                    !has_structure
+                        || !graph.definitions.iter().any(|product| {
+                            !matches!(product.storage, Storage::External(_))
+                                && (&product.id == definition
+                                    || graph.shared_products.get(&product.id) == Some(definition))
+                                && product.bodies.iter().any(|body| {
+                                    self.body_item_refs
+                                        .get(body.as_str())
+                                        .is_some_and(|items| !items.is_empty())
+                                })
+                        })
+                }
+                Meshed::Pmi { .. } => true,
+                _ => false,
+            };
+            if omit_display {
                 self.loss(
                     StepLossCode::TessellationDisplayOmitted,
                     format!("display mesh '{}' was not written", mesh.id),

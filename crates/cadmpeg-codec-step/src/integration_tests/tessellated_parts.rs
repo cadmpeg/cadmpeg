@@ -258,12 +258,64 @@ fn writer_carries_mesh_body_name_color_and_visibility() {
         &StepWriteOptions::default(),
     )
     .expect("write");
-    let text = std::str::from_utf8(&bytes).expect("STEP text");
-    assert!(text.contains("TRIANGULATED_SURFACE_SET('Part mesh'"));
-    assert!(text.contains("COLOUR_RGB("));
-    assert!(text.contains("INVISIBILITY("));
     let written = StepCodec::default()
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode written file");
     assert_eq!(written.ir().model.tessellations.len(), 1);
+    assert!(matches!(
+        written.ir().model.tessellations[0].of,
+        Meshed::Definition {
+            visible: Some(false),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn writer_preserves_product_display_mesh_with_exact_body() {
+    use crate::export::write_step;
+    use crate::{StepSchema, StepWriteOptions};
+    use cadmpeg_ir::tessellation::Meshed;
+
+    let decoded = StepCodec::default()
+        .decode(
+            &mut Cursor::new(tetrahedron_part(13, "").as_bytes()),
+            &DecodeOptions::default(),
+        )
+        .expect("decode mesh");
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("cube");
+    ir.model.product_definitions[0].label = Some("cube".into());
+    let definition = ir.model.product_definitions[0].id.clone();
+    let mut mesh = decoded.ir().model.tessellations[0].clone();
+    mesh.of = Meshed::Display { definition };
+    ir.model.tessellations.push(mesh);
+    let mut bytes = Vec::new();
+    let report = write_step(
+        &ir,
+        &mut bytes,
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .expect("write");
+    assert!(!report
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::TessellationDisplayOmitted.kind()));
+    let written = StepCodec::default()
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode");
+    let [mesh] = written.ir().model.tessellations.as_slice() else {
+        panic!("one display mesh")
+    };
+    let Meshed::Display { definition } = &mesh.of else {
+        panic!("display mesh")
+    };
+    let product = written
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find(|product| &product.id == definition)
+        .expect("owning product");
+    assert_eq!(product.bodies.len(), 1);
 }

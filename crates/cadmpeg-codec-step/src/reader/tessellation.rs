@@ -90,6 +90,7 @@ pub(super) fn decode(
         }
         typed.insert(id);
     }
+    let body_container_items = declared_items.clone();
     let mut representation_cache = BTreeMap::new();
     let product_representations = product_linked_representations(exchange);
     let product_representation_items =
@@ -472,16 +473,19 @@ pub(super) fn decode(
             .filter(|bodies| bodies.len() == 1)
             .and_then(|bodies| bodies.iter().next())
             .cloned();
-        let owner = body
-            .is_none()
-            .then(|| item_owners.get(&id))
-            .flatten()
+        let owner = item_owners
+            .get(&id)
             .filter(|owners| owners.len() == 1)
             .and_then(|owners| owners.iter().next())
             .cloned();
         // A mesh of one product that represents no one body displays the
         // product's exact bodies where the product has some, and is the
         // product's own geometry, a part stated as triangles, where it has none.
+        let body = if owner.is_some() && !body_container_items.contains(&id) {
+            None
+        } else {
+            body
+        };
         let of = match (body, owner) {
             (Some(body), _) => Meshed::Body {
                 body,

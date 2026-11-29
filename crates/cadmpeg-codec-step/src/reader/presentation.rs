@@ -19,7 +19,7 @@ use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Fraction;
-use cadmpeg_ir::tessellation::TessellationId;
+use cadmpeg_ir::tessellation::{Meshed, TessellationId};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -97,7 +97,7 @@ pub(super) fn decode(
             .model
             .tessellations
             .iter()
-            .map(|item| item.id.as_str())
+            .map(|item| item.id.as_str().to_owned())
             .collect::<std::collections::BTreeSet<_>>(),
     };
     let mut appearance_ids = BTreeMap::<(u64, u64), AppearanceId>::new();
@@ -151,6 +151,15 @@ pub(super) fn decode(
                 .get(&target)
                 .is_some_and(super::pmi::is_supported_invisibility_target)
             {
+                continue;
+            }
+            let mesh_id = ids::tessellation(kind!("mesh"), target);
+            if let Some(mesh) = ir.model.tessellations.iter_mut().find(|mesh| {
+                mesh.id.as_str() == mesh_id.as_str() && matches!(mesh.of, Meshed::Definition { .. })
+            }) {
+                if let Meshed::Definition { visible, .. } = &mut mesh.of {
+                    *visible = Some(false);
+                }
                 continue;
             }
             let (body_ids, target_supported) =
@@ -984,7 +993,7 @@ struct EntityIds<'a> {
     products: &'a BTreeMap<u64, Vec<ProductDefinitionId>>,
     occurrences: BTreeSet<&'a str>,
     pmi: BTreeSet<&'a str>,
-    tessellations: BTreeSet<&'a str>,
+    tessellations: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy)]
