@@ -960,20 +960,10 @@ Each connector-frame and connector-offset carrier is an `App::PropertyPlacement`
 most one `PropertyPlacement` value and the same representation discriminator, null-axis fallback,
 and finite position and rotation-component rules as product placements.
 
-CADIR assembly joints resolve local connector objects to component ids while retaining exact
-object and persistent subelement paths. Fixed, revolute, slider, cylindrical, ball, distance,
-parallel, perpendicular, angle, rack-pinion, screw, gears, belt, and grounded families are typed;
-an unfamiliar future family remains explicitly native. Connector frames, connector attachment
-offset frames, suppression and detach flags, linear offsets, and enabled limit intervals are
-independent fields.
-Persisted degree values convert to radians for neutral angles and angular limits. An angle joint's
-angle is the magnitude of the stored angle reflected into a half turn, the angle that the solver
-holds by its cosine. The angular offset of a fixed, revolute, or cylindrical joint is its signed
-stored `Angle`. A joint's suppression is the negation of `Activated`, and `Suppressed` where the
-joint stores no `Activated`. Validation checks
-operand/frame cardinality, component references, finite values, and ordered intervals.
+A paired joint is stated once, as a design `Joint`. A grounded object is the occurrence's
+`grounded` flag. The decode does not fill an assembly-joint list.
 
-Each paired joint is a v11 `Joint` feature whose identity is the assembly joint's identity. The
+Each paired joint is a design `Joint` feature whose identity is minted from the joint object. The
 `Assembly` that lists the joint, directly or in its `JointGroup`, is the feature's component, and
 connector paths start at its definition. A connector is a frame construction on the elements of
 `Reference1` or `Reference2`: the reference object and each leading sub-name segment that names an
@@ -2108,12 +2098,6 @@ planar-feature containers likewise represent direct stored geometry when they ca
 construction. STEP, IGES, B-rep, and curve-network
 import features instead retain their exact external path and source model format as replayable
 import intent; an absent or empty source path leaves the feature attributable and native.
-
-The native design census contains one record for every object admitted to the design projection.
-Each record binds the persisted object type and neutral feature identity to its CADIR semantic
-family, native-versus-neutral status, and post-processing composition. Native validation derives
-the census again from the object and feature graphs; missing projections and stale classifications
-are errors rather than coverage-report omissions.
 
 Native document, object, property, payload, ledger, product, drawing, and application identities
 use canonical CADIR ids. Persisted names form percent-escaped id keys while the exact unescaped

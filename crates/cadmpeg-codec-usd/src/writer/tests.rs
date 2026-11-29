@@ -168,34 +168,49 @@ fn nested_override_changes_only_one_use_of_a_shared_definition() {
         .unwrap()
         .id
         .clone();
-    ir.model.assembly_joints.push(grounded_joint(child));
+    ir.design.features.push(grounded_joint(child));
     let (text, report) = encode(&ir);
     assert!(!text.contains("PhysicsFixedJoint"), "{text}");
     assert!(has_loss(&report, UsdLossCode::ExportJointNotWritten));
 }
 
-fn grounded_joint(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::products::AssemblyJoint {
-    use cadmpeg_ir::products::{AssemblyJoint, JointConnector, JointOperand, OperandContainer};
-    AssemblyJoint::grounded(
-        cadmpeg_ir::products::JointId::mint("test:model:joint#ground").unwrap(),
-        JointConnector {
-            operand: JointOperand {
-                container: OperandContainer::Occurrence {
-                    occurrence: id,
-                    occurrence_path: Vec::new(),
-                },
-                object: String::new(),
-                subelements: Vec::new(),
-            },
-            frame: cadmpeg_ir::transform::Transform::identity(),
-            detached: false,
-        },
-        None,
-    )
+fn grounded_joint(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::design::feature::Feature {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::shared::JointConnector;
+    use cadmpeg_ir::design::selection::{PickContext, Picks, StepRef};
+    let source = decode("#usda 1.0\ndef Xform \"Body\" {}\ndef PhysicsFixedJoint \"Ground\" {\n    rel physics:body1 = </Body>\n}\n");
+    let mut feature = source
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| matches!(feature.definition.operation, FeatureOperation::Joint(_)))
+        .unwrap()
+        .clone();
+    let FeatureOperation::Joint(joint) = &mut feature.definition.operation else {
+        unreachable!()
+    };
+    let JointConnector::Frame(frame) = &mut joint.connectors[1] else {
+        unreachable!()
+    };
+    let Some(InputReference::Picks(selection)) = &mut frame.inputs[0].reference else {
+        unreachable!()
+    };
+    let Picks::Named(members) = &mut selection.picks else {
+        unreachable!()
+    };
+    let mut picks = members.as_slice().to_vec();
+    let Some(PickContext::Occurrence(path)) = &mut picks[0].context else {
+        unreachable!()
+    };
+    path.0.last_mut().unwrap().occurrence = StepRef::Occurrence(id);
+    *members = cadmpeg_ir::design::selection::Members::new(picks).unwrap();
+    feature
 }
 
 #[test]
-fn grounded_joint_does_not_use_a_stale_overridden_world_placement() {
+fn authored_world_frame_survives_a_nested_transform_override() {
     let source = decode(&format!("#usda 1.0\ndef Xform \"Parent\"\n{{\n    def Mesh \"Part\"\n    {{\n        {MESH}\n    }}\n}}\n"));
     let mut ir = source.ir().clone();
     let child = ir
@@ -209,7 +224,7 @@ fn grounded_joint_does_not_use_a_stale_overridden_world_placement() {
     for occurrence in &mut ir.model.occurrences {
         occurrence.transform = Some(cadmpeg_ir::transform::Transform::identity());
     }
-    ir.model.assembly_joints.push(grounded_joint(child.clone()));
+    ir.design.features.push(grounded_joint(child.clone()));
     let (before, report) = encode(&ir);
     assert!(before.contains("PhysicsFixedJoint"), "{before}");
     assert!(!has_loss(&report, UsdLossCode::ExportJointNotWritten));
@@ -227,8 +242,9 @@ fn grounded_joint_does_not_use_a_stale_overridden_world_placement() {
         .overrides
         .push(nested);
     let (text, report) = encode(&ir);
-    assert!(!text.contains("PhysicsFixedJoint"), "{text}");
-    assert!(has_loss(&report, UsdLossCode::ExportJointNotWritten));
+    assert!(text.contains("PhysicsFixedJoint"), "{text}");
+    assert!(!has_loss(&report, UsdLossCode::ExportJointNotWritten));
+    assert!(text.contains("physics:localPos0 = (0, 0, 0)"), "{text}");
 }
 
 #[test]

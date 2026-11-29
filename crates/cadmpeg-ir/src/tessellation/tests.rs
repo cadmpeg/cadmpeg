@@ -241,7 +241,14 @@ fn valid_metadata_retains_group_order_and_distinct_resources_for_one_asset() {
 #[test]
 fn vertex_channels_may_retain_auxiliary_descriptors_with_a_different_count() {
     let base = mesh();
-    let channel = TessellationChannel::new(ChannelAddressing::Vertex {}, 1, 0, 0, vec![7]).unwrap();
+    let channel = TessellationChannel::new(
+        ChannelAddressing::Vertex {},
+        1,
+        crate::codec_name!("test:channel"),
+        None,
+        vec![7],
+    )
+    .unwrap();
     let value = Tessellation::new(
         TessellationId::mint("test:mesh:tessellation#auxiliary").expect("valid identity"),
         TessellationMesh::List {
@@ -650,7 +657,14 @@ fn a_strip_run_outside_the_mesh_is_an_unknown_key() {
 // and the payload length is the data itself, not a restated `count`.
 #[test]
 fn a_channel_states_its_addressing_by_name() {
-    let value = TessellationChannel::new(ChannelAddressing::Vertex {}, 1, 0, 0, vec![7]).unwrap();
+    let value = TessellationChannel::new(
+        ChannelAddressing::Vertex {},
+        1,
+        crate::codec_name!("test:channel"),
+        None,
+        vec![7],
+    )
+    .unwrap();
     let wire = json::to_value(&value).unwrap();
     assert_eq!(wire["addressing"], cadmpeg_core::json!({"kind": "vertex"}));
     assert!(wire.get("indices").is_none());
@@ -665,8 +679,8 @@ fn a_channel_states_its_addressing_by_name() {
             indices: vec![0, 0, 0],
         },
         1,
-        0,
-        0,
+        crate::codec_name!("test:channel"),
+        None,
         vec![7],
     )
     .unwrap();
@@ -690,12 +704,31 @@ fn a_channel_states_its_addressing_by_name() {
         assert!(json::from_value::<TessellationChannel>(invalid).is_err());
     }
 
-    let mut restated = wire;
+    let mut restated = wire.clone();
     restated["count"] = cadmpeg_core::json!(1);
     let error = json::from_value::<TessellationChannel>(restated)
         .unwrap_err()
         .to_string();
     assert!(error.contains("count"), "{error}");
+
+    assert!(wire.get("flags").is_none(), "{wire}");
+    let mut stated = wire.clone();
+    stated["flags"] = cadmpeg_core::json!(2);
+    assert_eq!(
+        json::from_value::<TessellationChannel>(stated)
+            .unwrap()
+            .flags(),
+        Some(2)
+    );
+    let mut null_flags = wire.clone();
+    null_flags["flags"] = cadmpeg_core::json!(null);
+    let error = json::from_value::<TessellationChannel>(null_flags)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("flags"), "{error}");
+    let mut bare_kind = wire;
+    bare_kind["kind"] = cadmpeg_core::json!(8);
+    assert!(json::from_value::<TessellationChannel>(bare_kind).is_err());
 }
 
 #[test]

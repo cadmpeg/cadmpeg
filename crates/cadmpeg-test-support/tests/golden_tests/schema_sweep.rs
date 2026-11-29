@@ -228,9 +228,8 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
                     "channels": [{
                         "addressing": {"kind": "corner", "indices": [0, 0, 0]},
                         "data": "AAAAAAAAAAA=",
-                        "flags": 0,
                         "item_size": 8,
-                        "kind": 1,
+                        "kind": "test:channel",
                     }],
                     "feature_edges": [],
                     "id": "test:sweep:tessellation#0",

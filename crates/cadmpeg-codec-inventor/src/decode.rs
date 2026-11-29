@@ -487,7 +487,6 @@ fn decode_container<'a>(
         .product_definitions
         .extend(assembly_projection.definitions);
     ir.model.occurrences = assembly_projection.occurrences;
-    ir.model.assembly_joints = assembly_projection.joints;
     let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("inventor"));
     namespace.set_arena(ctx, "storage_bands", &storage_bands)?;
     namespace.set_arena(ctx, "databases", &databases)?;
@@ -1457,9 +1456,6 @@ fn decode_container<'a>(
                     )));
                 }
                 losses.extend(nested_visibility_loss(assembly_projection.nested_hidden));
-                losses.extend(grounding_placement_loss(
-                    assembly_projection.grounding_without_placement,
-                ));
                 // An occurrence given up below has its one loss there.
                 let mut kept = assembly_projection
                     .unresolved_placements
@@ -1843,7 +1839,12 @@ fn decode_container<'a>(
         transfer_ledger: TransferLedger::default(),
     };
     if document_kind == DocumentKind::Assembly {
-        crate::design_v11::assembly::project(ctx, &mut ir, &mut body)?;
+        crate::design_v11::assembly::project(
+            ctx,
+            &mut ir,
+            &mut body,
+            &assembly_projection.grounded,
+        )?;
     }
     body.coverage.record(
         crate::coverage::DESIGN_UNPRODUCED_BODIES,
@@ -2460,14 +2461,6 @@ pub(crate) fn nested_visibility_loss(nested_hidden: usize) -> Option<LossNote> {
     (nested_hidden != 0).then(|| {
         InventorLossCode::AssemblyVisibilityNestedNative.note(format!(
             "Retained {nested_hidden} hidden occurrence(s) below a root occurrence in native records."
-        ))
-    })
-}
-
-fn grounding_placement_loss(count: usize) -> Option<LossNote> {
-    (count != 0).then(|| {
-        InventorLossCode::AssemblyGroundingPlacementMissing.note(format!(
-            "Could not transfer {count} grounding joint(s) without a placement frame."
         ))
     })
 }

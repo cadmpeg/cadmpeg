@@ -57,6 +57,12 @@ impl EntityRef {
     }
 }
 
+impl AsRef<str> for EntityRef {
+    fn as_ref(&self) -> &str {
+        self.id()
+    }
+}
+
 /// A record of any `Topology` arena, one variant per arena, for a delta's
 /// `removed` list.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
