@@ -685,10 +685,6 @@ fn generated_revision_compound_loft_rejects_present_parameters_without_a_curve()
 
 #[test]
 fn decode_carries_the_document_modeling_length_unit_into_source_metadata() {
-    // The `Custom` system's `modelingLengthName` is the document's display
-    // length unit. It reaches `SourceMeta`, not `CadIr::units`: no stored
-    // quantity depends on it, and model-space coordinates stay centimetres
-    // under every value.
     let design = crate::design::decode::units::tests::stream([
         "centimeter",
         "millimeter",
@@ -720,6 +716,16 @@ fn decode_carries_the_document_modeling_length_unit_into_source_metadata() {
             .map(String::as_str),
         Some("inch")
     );
+    let root = result
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find(|d| d.units.is_some())
+        .expect("root units");
+    let units = root.units.as_ref().unwrap();
+    assert_eq!(units.length, cadmpeg_ir::design::units::UnitSymbol::In);
+    assert_eq!(units.angle, None);
 }
 
 #[test]

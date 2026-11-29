@@ -411,7 +411,7 @@ impl<'a> Judge<'a> {
                 &output.coverage.omitted(self.input),
                 &naming,
             ),
-            decoded.ir(),
+            (decoded.ir(), &output.marked),
             None,
             &mut |stated| {
                 source
@@ -439,7 +439,7 @@ impl<'a> Judge<'a> {
         claims: &ReadBackClaims,
         unwritten: &UnwrittenEdits,
         ((source, source_records), omitted, naming): ((&CadIr, &Document), &[&str], &[String]),
-        written: &CadIr,
+        (written, marked): (&CadIr, &std::collections::BTreeSet<String>),
         settled: Option<&HashSet<FeatureId>>,
         baseline: &mut dyn FnMut(&Document) -> Vec<Difference>,
     ) -> ReadBack {
@@ -449,7 +449,28 @@ impl<'a> Judge<'a> {
         let (Some(stated), Some(read)) = (self.stated.as_ref(), Document::of(written)) else {
             return ReadBack::unreadable(claims, "does not serialize".to_owned());
         };
-        let expected = expected(self.input, stated, source_records, claims, unwritten);
+        let mut expected = expected(self.input, stated, source_records, claims, unwritten);
+        for scope in &self.input.design.scopes {
+            let active = scope.active_configuration.as_ref().and_then(|id| {
+                self.input
+                    .design
+                    .configurations
+                    .iter()
+                    .find(|configuration| &configuration.id == id)
+            });
+            if active.is_some_and(|configuration| marked.contains(&configuration.name)) {
+                if let Some(Value::Array(current)) = expected
+                    .record_mut("design.scopes", scope.definition.as_str())
+                    .and_then(|record| record.get_mut("current"))
+                {
+                    for state in current {
+                        if state.get("status").and_then(Value::as_str) == Some("current") {
+                            state["status"] = Value::String("stale".to_owned());
+                        }
+                    }
+                }
+            }
+        }
         let pairing = document::pair(&expected, &read);
         let settled = settled.cloned().unwrap_or_else(|| {
             settled_by_solid(
