@@ -345,29 +345,36 @@ pub(crate) fn bind_sweep_sketch_selections(
     Ok(())
 }
 
-/// Resolve `SplitFace` curve-tool groups to ordered curves in one sketch.
+const SPLIT_BODY_SKETCH_TOOL_NATIVE: &str =
+    "Split Body by sketch curves is not decoded: CADIR 11 has no typed sketch-curve tool for Split Body, so the tool group stays native";
+
+/// Resolve SplitFace paths and report native Split Body sketch tools.
 pub(crate) fn bind_split_face_sketch_selections(
     features: &mut [cadmpeg_ir::features::Feature],
     resolution: &SketchCurveSelectionResolution<'_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    use cadmpeg_ir::features::direct_edit::SplitFaceTool;
+    use cadmpeg_ir::features::direct_edit::{SplitBodyTool, SplitFaceTool};
     use cadmpeg_ir::features::profiles::PathRef;
+    use cadmpeg_ir::features::selections::FaceSelection;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
     let path_resolution = resolution.path_resolution();
     for feature in features {
         feature.evaluation.edit(|definition, _| 'feature_edit: {
-            let FeatureDefinition::Operation(FeatureOperation::SplitFace { tool, .. }) = definition
-            else {
-                break 'feature_edit;
-            };
-            let (SplitFaceTool::Native(group_id) | SplitFaceTool::Path(PathRef::Native(group_id))) =
-                tool
-            else {
-                break 'feature_edit;
+            let group_id = match definition {
+                FeatureDefinition::Operation(FeatureOperation::SplitFace {
+                    tool: SplitFaceTool::Native(id) | SplitFaceTool::Path(PathRef::Native(id)),
+                    ..
+                })
+                | FeatureDefinition::Operation(FeatureOperation::SplitBody {
+                    tool: SplitBodyTool::Faces(FaceSelection::Native(id)),
+                    ..
+                }) => id.clone(),
+                _ => break 'feature_edit,
             };
             let mut matching_groups = resolution.groups.iter().filter(|group| {
-                group.id == *group_id
+                group.id == group_id
                     && group.role() == DesignOperandRole::ROLE_0X21
                     && !group.members().is_empty()
             });
@@ -377,8 +384,22 @@ pub(crate) fn bind_split_face_sketch_selections(
             if matching_groups.next().is_some() {
                 break 'feature_edit;
             }
-            if let Some(path) = resolve_entity_selection_path(group, &path_resolution) {
-                *tool = SplitFaceTool::Path(path);
+            let Some(path) = resolve_entity_selection_path(group, &path_resolution) else {
+                break 'feature_edit;
+            };
+            match definition {
+                FeatureDefinition::Operation(FeatureOperation::SplitFace { tool, .. }) => {
+                    *tool = SplitFaceTool::Path(path);
+                }
+                FeatureDefinition::Operation(FeatureOperation::SplitBody { .. })
+                    if matches!(path, PathRef::SketchCurves { .. }) =>
+                {
+                    losses.push(
+                        crate::loss::F3dLossCode::FeatureSplitBodySketchToolNative
+                            .note(SPLIT_BODY_SKETCH_TOOL_NATIVE),
+                    );
+                }
+                _ => {}
             }
         });
     }
