@@ -3,8 +3,7 @@
   "fragment": false,
   "scope": {
     "model": true,
-    "design": true,
-    "process": true
+    "design": true
   },
   "units": {
     "length": "millimeter",
@@ -1053,7 +1052,22 @@
   },
   "model": {
     "assets": [],
-    "product_definitions": [],
+    "product_definitions": [
+      {
+        "id": "test:model:product-definition#document",
+        "bom_properties": {},
+        "storage": {
+          "kind": "file",
+          "document": {}
+        },
+        "bodies": [
+          "synthetic:cube:body#0"
+        ],
+        "occurrences": [],
+        "instance_bodies": [],
+        "representations": []
+      }
+    ],
     "occurrences": [],
     "drawings": [],
     "semantic_annotations": [],
@@ -1088,25 +1102,10 @@
     "parameters": [],
     "spreadsheets": [],
     "sheet_metal_rules": [],
-    "programs": [],
     "configurations": [],
     "arrangements": [],
-    "publications": [],
     "evaluations": [],
     "names": []
-  },
-  "process": {
-    "setups": [],
-    "operations": [],
-    "features": [],
-    "groups": [],
-    "tools": [],
-    "presets": [],
-    "machines": [],
-    "programs": [],
-    "parameters": [],
-    "toolpaths": [],
-    "states": []
   },
   "native": {}
 } {
@@ -1114,8 +1113,7 @@
   "fragment": false,
   "scope": {
     "model": true,
-    "design": true,
-    "process": true
+    "design": true
   },
   "units": {
     "length": "millimeter",
@@ -1181,25 +1179,10 @@
     "parameters": [],
     "spreadsheets": [],
     "sheet_metal_rules": [],
-    "programs": [],
     "configurations": [],
     "arrangements": [],
-    "publications": [],
     "evaluations": [],
     "names": []
-  },
-  "process": {
-    "setups": [],
-    "operations": [],
-    "features": [],
-    "groups": [],
-    "tools": [],
-    "presets": [],
-    "machines": [],
-    "programs": [],
-    "parameters": [],
-    "toolpaths": [],
-    "states": []
   },
   "native": {}
 }
