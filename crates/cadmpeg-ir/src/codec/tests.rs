@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::test_support::wire;
 use cadmpeg_core::serde_erase::json;
@@ -157,7 +156,7 @@ fn the_sealed_decode_flags_a_shallower_delivery_that_a_strict_decode_admits() {
         .decode(&mut Cursor::new(vec![1u8, 2, 3, 4]), &options)
         .unwrap();
     assert_eq!(result.ir().scope(), ContentScope::geometry());
-    assert_eq!(depth_losses(&result).len(), 2);
+    assert_eq!(depth_losses(&result).len(), 1);
 
     let strict = GeometryOnlyCodec
         .decode(
@@ -166,7 +165,7 @@ fn the_sealed_decode_flags_a_shallower_delivery_that_a_strict_decode_admits() {
         )
         .unwrap();
     let losses = depth_losses(&strict);
-    assert_eq!(losses.len(), 2);
+    assert_eq!(losses.len(), 1);
     assert!(losses
         .iter()
         .all(|loss| loss.severity == crate::report::Severity::Error
@@ -689,17 +688,13 @@ fn the_document_records_the_depth_the_backend_reported() {
 
 #[test]
 fn the_wrapper_flags_each_requested_class_left_undelivered() {
-    use cadmpeg_core::decode::ArenaClass::{Design, Model, Process};
+    use cadmpeg_core::decode::ArenaClass::{Design, Model};
     for (delivered, requested, missing) in [
         (DecodeDepth::Container, DecodeDepth::Geometry, &[Model][..]),
-        (
-            DecodeDepth::Container,
-            DecodeDepth::Full,
-            &[Model, Design, Process],
-        ),
+        (DecodeDepth::Container, DecodeDepth::Full, &[Model, Design]),
         (DecodeDepth::Geometry, DecodeDepth::Design, &[Design]),
-        (DecodeDepth::Geometry, DecodeDepth::Full, &[Design, Process]),
-        (DecodeDepth::Design, DecodeDepth::Full, &[Process]),
+        (DecodeDepth::Geometry, DecodeDepth::Full, &[Design]),
+        (DecodeDepth::Design, DecodeDepth::Full, &[]),
     ] {
         let mut decoded = decoded(if delivered == DecodeDepth::Container {
             CadIr::empty()
@@ -735,11 +730,11 @@ fn the_wrapper_flags_each_requested_class_left_undelivered() {
 /// delivers charges `design` once, and the wrapper adds no second charge.
 #[test]
 fn a_class_the_source_holds_beyond_the_delivered_depth_is_charged_once() {
-    use cadmpeg_core::decode::ArenaClass::{Design, Process};
+    use cadmpeg_core::decode::ArenaClass::Design;
     for (delivered, requested, missing) in [
         (DecodeDepth::Geometry, DecodeDepth::Geometry, &[Design][..]),
         (DecodeDepth::Geometry, DecodeDepth::Design, &[Design]),
-        (DecodeDepth::Geometry, DecodeDepth::Full, &[Design, Process]),
+        (DecodeDepth::Geometry, DecodeDepth::Full, &[Design]),
         (DecodeDepth::Design, DecodeDepth::Design, &[]),
         (DecodeDepth::Full, DecodeDepth::Full, &[]),
     ] {
@@ -990,95 +985,12 @@ fn the_sealed_wrapper_records_the_digest_of_the_document_it_returns() {
 
     let (mut ir, _, fidelity) = result.into_parts();
     let mut scope = ContentScope::full();
-    scope.process = false;
+    scope.design = false;
     ir.set_scope(scope);
     assert!(
         fidelity.edited(&ctx, &ir).unwrap(),
         "a change of scope alone is an edit"
     );
-}
-
-/// A decoder that states the unit cube with repro metadata whose context
-/// nests past the levels the digest walk admits, outside every record.
-struct DeepContextCodec;
-
-impl CodecBackend for DeepContextCodec {
-    const FORMAT: FormatId = FormatId::new("test");
-
-    fn detect_impl(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        _prefix: View<'_>,
-    ) -> Result<Confidence, CodecError> {
-        Ok(Confidence::No)
-    }
-
-    fn inspect_impl(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        _root: View<'_>,
-    ) -> Result<ContainerSummary, CodecError> {
-        panic!("the digest test does not inspect")
-    }
-
-    fn decode_impl(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        _root: View<'_>,
-    ) -> Result<Decoded, CodecError> {
-        let mut ir = unit_cube().expect("valid unit cube fixture");
-        let finding = crate::report::check::Finding {
-            rule: crate::rule_name!("test.unresolved-link"),
-            check: crate::report::check::Check::NativeLinks,
-            severity: crate::report::Severity::Error,
-            entity: None,
-            related: Vec::new(),
-            message: "unresolved link".into(),
-        };
-        let levels = usize::try_from(crate::bounds::DIGEST_WALK_DEPTH).unwrap();
-        ir.repro = Some(Box::new(crate::repro::BundleMetadata {
-            signature: crate::repro::Signature::new(
-                &finding,
-                crate::codec_id!("cadir"),
-                crate::repro::Stage::Check,
-            ),
-            roots: Vec::new(),
-            context: (0..levels).fold(crate::attributes::AttributeJson::Null, |inner, _| {
-                crate::attributes::AttributeJson::Array(vec![inner])
-            }),
-            manifest: Vec::new(),
-            incomplete_reason: None,
-        }));
-        Ok(decoded(ir))
-    }
-}
-
-/// A value outside every record that passes a bound is stated as the value
-/// it takes when unstated, with one `record.undecoded` Warning that names its
-/// field, so the decode returns a document within the bounds (§2.5, §3.3)
-/// and digests it.
-#[test]
-fn a_value_past_the_bound_outside_every_record_is_unstated_with_its_loss() {
-    let result = DeepContextCodec
-        .decode(&mut Cursor::new(Vec::new()), &DecodeOptions::default())
-        .expect("a value past the bound does not refuse the decode");
-    assert!(result.ir().repro.is_none());
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    assert_eq!(
-        result.source_fidelity().content_digest,
-        Some(crate::hash::content_digest(&ctx, result.ir()).unwrap())
-    );
-    let unreadable = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == crate::unknown::part::record_undecoded_kind())
-        .collect::<Vec<_>>();
-    let [loss] = unreadable.as_slice() else {
-        panic!("one loss for the value outside every record: {unreadable:?}");
-    };
-    assert_eq!(loss.severity, crate::report::Severity::Warning);
-    assert!(loss.message.contains("(repro)"), "{}", loss.message);
 }
 
 /// A decoder that states, beside the unit cube, two native records: one at

@@ -8,8 +8,6 @@
       "features": [],
       "names": [],
       "parameters": [],
-      "programs": [],
-      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -70,9 +68,9 @@
         {
           "base_color": {
             "a": 1.0,
-            "b": 0.5849999785423279,
-            "g": 0.5400000214576721,
-            "r": 0.5400000214576721
+            "b": 0.788789397191455,
+            "g": 0.7611121936304401,
+            "r": 0.7611121936304401
           },
           "id": "usd:stage:appearance#/Root/Looks/Brushed",
           "name": "Brushed",
@@ -90,9 +88,9 @@
         {
           "base_color": {
             "a": 0.5,
-            "b": 0.800000011920929,
-            "g": 0.30000001192092896,
-            "r": 0.10000000149011612
+            "b": 0.9063317593127924,
+            "g": 0.5838315006372918,
+            "r": 0.34919021513783693
           },
           "id": "usd:stage:appearance#/Root/Looks/Painted",
           "library_id": "OmniPBR.mdl",
@@ -203,7 +201,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -217,7 +214,6 @@
             "usd:stage:occurrence#/Root/Plate",
             "usd:stage:occurrence#/Root/Cover"
           ],
-          "representations": [],
           "source_name": "Root",
           "storage": {
             "kind": "embedded"
@@ -231,7 +227,6 @@
           "kind": "object",
           "native_ref": "/Root/Cover",
           "occurrences": [],
-          "representations": [],
           "source_name": "Cover",
           "storage": {
             "kind": "embedded"
@@ -245,7 +240,6 @@
           "kind": "object",
           "native_ref": "/Root/Plate",
           "occurrences": [],
-          "representations": [],
           "source_name": "Plate",
           "storage": {
             "kind": "embedded"
@@ -259,7 +253,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Root"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -348,27 +341,12 @@
           "texture_coordinates": [],
           "triangle_groups": []
         }
-      ],
-      "view_presentations": []
+      ]
     },
     "native": {},
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {

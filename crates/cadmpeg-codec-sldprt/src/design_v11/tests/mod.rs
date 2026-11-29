@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode tests of the v11 design of a part.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
@@ -1814,6 +1813,7 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
         &ctx,
         &ir,
         &super::states::Scope {
+            resolver: &ir,
             definition: &scope.definition,
             timeline,
             features: &ir.design.features,
@@ -1846,6 +1846,8 @@ mod configuration_states;
 mod configurations;
 mod datum;
 mod dimension_curves;
+mod dressup;
+mod extrude;
 pub(super) mod outside_history;
 mod parameters;
 mod pattern;
@@ -1854,3 +1856,13 @@ mod revolve;
 mod rollback;
 mod sketch_kinds;
 pub(crate) mod state_zero;
+
+#[test]
+fn root_states_length_without_an_unread_angle() {
+    use cadmpeg_ir::design::units::UnitSymbol;
+    let id = cadmpeg_ir::ids::ProductDefinitionId::mint(ROOT.to_owned()).unwrap();
+    let root = super::root(id, Some(UnitSymbol::In), Vec::new());
+    let units = root.units.unwrap();
+    assert_eq!(units.length, UnitSymbol::In);
+    assert_eq!(units.angle, None);
+}

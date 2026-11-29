@@ -24,7 +24,7 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// RGBA color, components in `[0, 1]`.
+/// RGBA color in `[0, 1]`: sRGB-encoded red, green, and blue; linear opacity.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

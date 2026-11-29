@@ -21,7 +21,7 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::{Body, Edge, Face, Vertex};
 use cadmpeg_ir::units::FiniteVector;
 
@@ -1349,6 +1349,7 @@ fn project_with_feature_index_and_displays(
                 }
             };
             let (defined_unit, defined_area_unit, defined_area_second_unit) = defined_area(entity);
+            let maximum_upper = maximum_tolerance(entity, tolerance.magnitude);
             projected.push(PmiAnnotation {
                 id,
                 name: object_name(entity),
@@ -1361,9 +1362,9 @@ fn project_with_feature_index_and_displays(
                     defined_area_unit,
                     defined_area_second_unit,
                     datum_system,
-                    modifiers: tolerance_modifiers(entity),
+                    modifiers: tolerance_modifiers(entity, maximum_upper.is_some()),
                     displacement: None,
-                    maximum_upper: None,
+                    maximum_upper,
                     zones: tolerance_zones(short_class(&entity.class), entity),
                 },
                 native_ref: None,
@@ -1609,7 +1610,7 @@ fn project_lower_profile_tier(
             defined_area_unit: None,
             defined_area_second_unit: None,
             datum_system: None,
-            modifiers: vec!["composite_lower_tier".into()],
+            modifiers: vec!["sldprt:composite_lower_tier".into()],
             displacement: None,
             maximum_upper: None,
             zones: Vec::new(),
@@ -4099,12 +4100,12 @@ fn direct_subfeature_references(feature: &Entity) -> Option<impl Iterator<Item =
     )
 }
 
-fn tolerance_modifiers(entity: &Entity) -> Vec<String> {
+fn tolerance_modifiers(entity: &Entity, maximum_stated: bool) -> Vec<String> {
     let mut values = integer_modifier(entity.integers.get("Modifier").copied());
     for (key, name) in [
         ("IsFreeState", "free_state"),
-        ("IsStatistical", "statistical"),
-        ("IsToBeInspected", "inspection"),
+        ("IsStatistical", "statistical_tolerance"),
+        ("IsToBeInspected", "sldprt:inspection"),
         ("IsTangentPlane", "tangent_plane"),
     ] {
         if entity.integers.get(key).is_some_and(|value| *value != 0) {
@@ -4121,27 +4122,46 @@ fn tolerance_modifiers(entity: &Entity) -> Vec<String> {
             .get("ProjectedZoneValue")
             .and_then(|v| NonNegativeReal::new(*v))
         {
-            values.push(format!("projected_zone:{}_mm", value.get()));
+            values.push(format!("sldprt:projected_zone:{}_mm", value.get()));
         } else {
-            values.push("projected_zone".into());
+            values.push("sldprt:projected_zone".into());
         }
     }
     if entity
         .integers
         .get("IsMaxTolerance")
         .is_some_and(|value| *value != 0)
+        && !maximum_stated
     {
         if let Some(value) = entity
             .doubles
             .get("MaxTolerance")
             .and_then(|v| NonNegativeReal::new(*v))
         {
-            values.push(format!("maximum_tolerance:{}_mm", value.get()));
+            values.push(format!("sldprt:maximum_tolerance:{}_mm", value.get()));
         } else {
-            values.push("maximum_tolerance".into());
+            values.push("sldprt:maximum_tolerance".into());
         }
     }
     values
+}
+
+fn maximum_tolerance(
+    entity: &Entity,
+    magnitude: cadmpeg_ir::pmi::PmiMagnitude,
+) -> Option<PositiveLength> {
+    if entity.integers.get("IsMaxTolerance").copied()? == 0
+        || !matches!(entity.integers.get("Modifier"), Some(1 | 2))
+        || magnitude.get().quantity != PmiQuantity::Length
+    {
+        return None;
+    }
+    entity
+        .doubles
+        .get("MaxTolerance")
+        .copied()
+        .and_then(PositiveLength::new)
+        .filter(|maximum| maximum.get() > magnitude.get().value.get())
 }
 
 fn integer_modifier(value: Option<i32>) -> Vec<String> {

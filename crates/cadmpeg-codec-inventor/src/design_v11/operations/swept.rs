@@ -220,27 +220,16 @@ fn angular(value: &cadmpeg_ir::features::extents::AngularTermination) -> Project
     })
 }
 
-fn opposite<Q>(limit: Limit<Q>, negate: impl FnOnce(Q) -> Projected<Q>) -> Projected<Limit<Q>> {
-    Ok(match limit {
-        Limit::Amount(Dimension::Literal(value)) => {
-            Limit::Amount(Dimension::Literal(negate(value)?))
-        }
-        Limit::Amount(_) => return Err("the opposite limit has a bound amount"),
-        value => value,
-    })
-}
-
 pub(super) fn extent(
     value: &cadmpeg_ir::features::extents::ExtrudeExtent,
 ) -> Projected<Span<Length>> {
-    let negative = |value: Length| Length::new(-value.get()).ok_or("the reverse length is invalid");
     Ok(match value {
         cadmpeg_ir::features::extents::ExtrudeExtent::OneSided { side } => Span::Between {
             start: Box::new(Limit::AtOrigin),
             end: Box::new(linear(&side.termination)?),
         },
         cadmpeg_ir::features::extents::ExtrudeExtent::TwoSided { first, second } => Span::Between {
-            start: Box::new(opposite(linear(&second.termination)?, negative)?),
+            start: Box::new(linear(&second.termination)?),
             end: Box::new(linear(&first.termination)?),
         },
         cadmpeg_ir::features::extents::ExtrudeExtent::Symmetric { side } => {
@@ -266,9 +255,7 @@ fn revolve_span(value: &cadmpeg_ir::features::revolve::RevolveExtent) -> Project
             end: Box::new(angular(termination)?),
         },
         cadmpeg_ir::features::revolve::RevolveExtent::TwoSided { first, second } => Span::Between {
-            start: Box::new(opposite(angular(second)?, |value| {
-                Angle::new(-value.get()).ok_or("the reverse angle is invalid")
-            })?),
+            start: Box::new(angular(second)?),
             end: Box::new(angular(first)?),
         },
         cadmpeg_ir::features::revolve::RevolveExtent::Symmetric { termination } => {

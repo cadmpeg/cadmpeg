@@ -872,6 +872,7 @@ fn a_point_whose_companion_names_a_dropped_curve_is_dropped_with_it() {
         ),
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     }];
     drop(native);
 
@@ -964,6 +965,7 @@ fn a_sketch_curve_link_that_names_a_dropped_curve_is_dropped_with_it() {
         ),
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     }];
     native.sketch_curve_links = [(700, 701), (113, 0)]
         .into_iter()

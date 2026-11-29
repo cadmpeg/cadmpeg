@@ -735,6 +735,17 @@ fn encode_sketch_curve_identity(
         }
     }
     write_reference(&mut record, owner_reference);
+    if let Some(construction) = curve.construction.filter(|_| {
+        matches!(
+            curve.geometry,
+            Some(SketchCurveGeometry::Line { .. } | SketchCurveGeometry::Arc { .. })
+        )
+    }) {
+        record.extend_from_slice(&[0; 9]);
+        record.extend_from_slice(&u32::from(construction).to_le_bytes());
+        record.push(1);
+        write_reference(&mut record, owner_reference);
+    }
     out.extend_from_slice(&record);
     Ok(())
 }
@@ -1184,7 +1195,6 @@ fn native_lp_utf16(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
 #[cfg(test)]
 mod tests {
     // Hand-built relations assert the written bytes; the drafts are valid by construction.
-    #![allow(clippy::unwrap_used)]
     use super::{encode_sketch_relation, SKETCH_RELATION_RECORD_FILLED_LEN};
     use crate::records::{
         identity::ReferenceRun,
@@ -1348,7 +1358,6 @@ mod tests {
 
 #[cfg(test)]
 mod relation_ordinal_tests {
-    #![allow(clippy::unwrap_used)]
     use super::encode_sketch_relation;
     use crate::records::{
         identity::ReferenceRun,

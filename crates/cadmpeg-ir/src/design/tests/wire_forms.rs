@@ -523,3 +523,21 @@ fn a_native_arm_that_holds_a_codec_name_refuses_other_text() {
         SelectionRule::Native(crate::codec_name!("nx:tangent_curves"))
     );
 }
+
+#[test]
+fn unit_system_omits_an_unstated_angle_and_refuses_null() {
+    use crate::design::units::{UnitSymbol, UnitSystem};
+    let units = UnitSystem {
+        length: UnitSymbol::In,
+        angle: None,
+        mass: None,
+        time: None,
+    };
+    let value = cadmpeg_core::serde_erase::json::to_value(&units).unwrap();
+    assert_eq!(value, cadmpeg_core::json!({"length": "in"}));
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::from_value::<UnitSystem>(value).unwrap(),
+        units
+    );
+    refuses::<UnitSystem>(r#"{"length":"in","angle":null}"#);
+}
