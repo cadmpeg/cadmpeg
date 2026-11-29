@@ -119,6 +119,7 @@ pub(super) struct Projected {
     pub(super) sketches: Vec<Sketch>,
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
+    pub(super) targets: Targets,
 }
 
 /// What the projection of one document's sketches reads.
@@ -137,7 +138,8 @@ pub(super) struct Scope<'a> {
 }
 
 /// What a link to an object of the document picks.
-struct Targets {
+#[derive(Debug, Default)]
+pub(super) struct Targets {
     /// The design features by the object they were read from, and whether
     /// each is a datum.
     features: HashMap<String, (FeatureId, bool)>,
@@ -293,6 +295,7 @@ pub(super) fn project(
         sketch(scope, &targets, feature, record, &mut out, losses)?;
         feature.definition.operation = FeatureOperation::Sketch(record.id.clone());
     }
+    out.targets = targets;
     Ok(out)
 }
 
@@ -1445,34 +1448,18 @@ fn origins(scope: &Scope<'_>) -> HashMap<String, PickTarget> {
     out
 }
 
-/// The anchor of a selection of the sketch `holder` that picks the objects
-/// `links` name (§5.8). `FreeCAD` computes a sketch after every object it
-/// links, in dependency order (`Document::recompute`), and reads the shape
-/// of each: a solid feature's shape is the Body's state after it, and a
-/// sketch's or a datum's is its own geometry. So:
-/// - a sketch of the root `Group` reads `Pinned(After(m))` where the
-///   selection picks only `m`, another member of the `Group` with a result
-///   of its own; else the current geometry, which holds the built features
-///   of each Body, and before whose selections each stateless feature it
-///   picks depend-orders, also one that a Body lists after its rollback
-///   (§5.3);
-/// - a sketch of a Body reads the state entering it for a stateless feature
-///   that its Body lists before it, and `Pinned(After(m))` for a feature `m`
-///   with a state of its own that its Body lists before it, for a feature
-///   of another Body (as a binder's source is read), and for a member of
-///   the `Group` with a result of its own; the latest `m` where they are
-///   all in one container.
+/// The anchor for a selection of `holder` that picks the objects `links`
+/// name (§5.8). `FreeCAD` recomputes each reader after its linked objects.
+/// A solid feature is read in the state after it; a sketch or datum has its
+/// own geometry. A root Group member reads a sole Group result after that
+/// feature, otherwise current geometry. A Body member reads an earlier
+/// stateless member at Input and a stateful member after that member; a
+/// feature of another Body or a Group result is read after that feature.
 ///
-/// `None` where the spec states no anchor that holds what the selection
-/// picks and not the sketch: a feature that the sketch's Body lists after
-/// it (every state at or after it holds the sketch), a stateless member of
-/// the `Group` picked from a Body (no state holds it), a feature with a
-/// state of its own that a Body lists at or after its rollback, picked from
-/// the `Group` (the current geometry does not hold it, and the `Group`
-/// sketch has no other anchor), and targets that no one state holds. An
-/// origin entity, a feature that places occurrences, and an object that no
-/// feature restates ask nothing of the anchor.
-fn anchor(
+/// Returns `None` when no state holds all picks without holding the reader:
+/// for example, a later member of the same Body, an unbuilt stateful member
+/// read from the Group, or picks requiring incompatible containers.
+pub(super) fn anchor(
     targets: &Targets,
     holder: &FeatureId,
     links: &[(String, Vec<String>)],
@@ -1507,7 +1494,7 @@ fn anchor(
     };
     // Each feature read after itself, with its ordered container (`None`
     // for the `Group`) and its index there; and the index of the last
-    // stateless feature of the sketch's Body, read at its input.
+    // stateless feature of the holder's Body, read at its input.
     let mut after = Vec::new();
     let mut entering = None;
     for feature in linked {
@@ -1530,7 +1517,7 @@ fn anchor(
     let (latest, _, last) = after.iter().max_by_key(|(_, _, index)| *index)?;
     // A member of the `Group` is its own result, which holds no other
     // feature; the state after a feature of another Body holds no feature
-    // of the sketch's Body; the state after a feature of the sketch's Body
+    // of the holder's Body; the state after a feature of the holder's Body
     // holds each feature before it.
     let holds = match container {
         None => after.len() == 1 && entering.is_none(),

@@ -22,6 +22,7 @@ mod dressup;
 mod equations;
 mod extrude;
 mod names;
+mod native_values;
 mod operation;
 mod order;
 pub(crate) mod parameters;
@@ -454,6 +455,7 @@ pub(crate) fn project(
         containers.push(group);
         features.extend(members);
     }
+    native_values::project(&mut features, &parameters, &ir.model, &entries, losses);
     let roots = containers
         .iter()
         .map(|container| container.id().clone())

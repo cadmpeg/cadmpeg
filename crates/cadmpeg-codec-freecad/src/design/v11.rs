@@ -56,6 +56,7 @@ use crate::native::{ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord
 use crate::product::{ProductNodes, UnresolvedLink};
 
 mod joints;
+mod native_values;
 mod operations;
 mod parameters;
 pub(crate) mod sketches;
@@ -285,6 +286,15 @@ pub(crate) fn project(
             feature.definition.operation = operation;
         }
     }
+    native_values::project(
+        &mut features,
+        &history.features,
+        &sketches.targets,
+        &parameters,
+        &ir.model.parameters,
+        &source,
+        losses,
+    );
     ir.design.sketches = sketches.sketches;
     ir.design.sketch_entities = sketches.entities;
     ir.design.sketch_constraints = sketches.constraints;

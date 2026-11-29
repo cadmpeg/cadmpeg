@@ -2017,6 +2017,8 @@ with another runtime type, without exactly one direct value, with an invalid boo
 non-finite offset, or an unsupported enumeration index leaves the binder attributable and native.
 The offset controls are retained even when no offset is active.
 
+In a version 11 native binder, `fcstd:Support` is the ordered support selection and `fcstd:Context` is the context selection. Rule N(a) native options use the source property names `fcstd:TraceSupport`, `fcstd:BindMode`, `fcstd:Relative`, `fcstd:BindCopyOnChange`, `fcstd:ClaimChildren`, `fcstd:Fuse`, `fcstd:MakeFace`, `fcstd:PartialLoad`, `fcstd:Refine`, `fcstd:Offset`, `fcstd:OffsetJoinType`, `fcstd:OffsetFill`, `fcstd:OffsetOpenResult`, and `fcstd:OffsetIntersection` for the construction values not stated by the feature definition. An imported feature uses `fcstd:FileName` and `fcstd:format` for its source path and format. A derived feature uses `fcstd:BaseFeature` for its source selection; refine and reverse use `fcstd:Source`. Other native operation parameters and source properties use `fcstd:<property name>` in the same map.
+
 Part scale operations retain their source-shape selection and model-origin scale center. Uniform
 mode carries one factor; anisotropic mode carries independent x, y, and z factors. Finite nonzero
 negative factors remain valid reflections. Missing sources, zero factors, and non-finite factors
