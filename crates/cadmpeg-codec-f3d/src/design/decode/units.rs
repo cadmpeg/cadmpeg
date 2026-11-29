@@ -2,9 +2,9 @@
 //! Read the document's modelling length unit from the Design `UnitSystems`
 //! collection.
 //!
-//! The collection names five presets and a `Custom` system. An `AssetSettings`
-//! record can reference a preset. The `Custom` system's `ModelingLength` entry
-//! carries the display length unit under the property name `modelingLengthName`.
+//! The collection names five presets and a `Custom` system. `AssetSettings`
+//! references the active system. Its `ModelingLength` entry states the display
+//! length unit; the `Custom` entry uses the property name `modelingLengthName`.
 
 use cadmpeg_core::decode::index_from_u32;
 
