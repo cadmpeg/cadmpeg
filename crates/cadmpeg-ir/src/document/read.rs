@@ -12,7 +12,7 @@ pub(crate) mod loss;
 mod repair;
 mod text;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use cadmpeg_core::decode::{
@@ -113,12 +113,15 @@ impl CadirRead {
         let Self {
             document,
             report,
-            fidelity,
+            mut fidelity,
             removed,
         } = self;
         if !sidecar.annotations.is_empty() {
             sidecar.annotations.remove(&removed.after(&document));
         }
+        sidecar.cadir_stubs.append(&mut fidelity.cadir_stubs);
+        sidecar.cadir_dropped.append(&mut fidelity.cadir_dropped);
+        sidecar.cadir_parts.append(&mut fidelity.cadir_parts);
         let (_, retained) = fidelity.into_parts();
         for (id, record) in retained {
             if sidecar.retained_record(id.as_str()).is_none() {
@@ -183,6 +186,7 @@ impl CadIr {
             part_entries: BTreeMap::new(),
             lost: Vec::new(),
             removed: Removed::default(),
+            read_dropped: BTreeSet::new(),
             stop: None,
             refusal: None,
         };
@@ -239,6 +243,7 @@ struct Reader<'r, 'a> {
     /// Each record that `lost` names, and each record the release of one
     /// dropped.
     removed: Removed,
+    read_dropped: BTreeSet<String>,
     stop: Option<text::Stop>,
     refusal: Option<ResourceLimit>,
 }
@@ -426,6 +431,18 @@ impl Reader<'_, '_> {
             &ids,
             crate::give_up::References::default(),
             &mut released,
+        );
+        self.read_dropped.extend(ids.iter().cloned());
+        self.read_dropped.extend(
+            released
+                .iter()
+                .flat_map(|(_, release)| release.dropped.iter().cloned()),
+        );
+        self.read_dropped.extend(
+            released
+                .iter()
+                .flat_map(|(_, release)| &release.states)
+                .flat_map(|(_, delta)| delta.dropped.iter().cloned()),
         );
         self.removed = Removed::of_records(
             ids.iter()
@@ -896,6 +913,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let mut fidelity =
             SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(self.bytes));
         for part in std::mem::take(&mut self.parts) {
+            fidelity.cadir_parts.insert(part.loss().message);
             if let Err(error) = part.commit(self.ctx, &mut document, &mut fidelity) {
                 match error {
                     CodecError::ResourceLimit(limit) => {
@@ -910,6 +928,12 @@ impl<'r, 'a> Reader<'r, 'a> {
                 }
             }
         }
+        fidelity.cadir_dropped = std::mem::take(&mut self.read_dropped);
+        fidelity.cadir_stubs = fidelity
+            .retained_records()
+            .keys()
+            .map(|id| id.as_str().to_owned())
+            .collect();
         Ok((document, fidelity))
     }
 

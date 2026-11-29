@@ -1033,6 +1033,8 @@ fn sidecar_keys_of_cadir_write(
     .unwrap();
     let mut keys: Vec<String> = sidecar
         .fidelity
+        .as_ref()
+        .unwrap()
         .annotations
         .provenance
         .keys()
