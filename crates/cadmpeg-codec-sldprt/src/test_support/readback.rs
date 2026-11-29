@@ -55,12 +55,49 @@ pub(crate) fn diff_with_left(stated: &CadIr, left: &Document, written: &CadIr) -
             renames.insert(id.to_owned(), format!("{id}:written"));
         }
     }
-    let renamed = apply_edited_json(
+    let mut renamed = apply_edited_json(
         written,
         written_neutral,
         &mut |value| rename(value, &renames),
         &|id| renames.get(id).cloned().unwrap_or_else(|| id.to_owned()),
     );
+    for scope in &mut renamed.design.scopes {
+        let Some(original) = stated
+            .design
+            .scopes
+            .iter()
+            .find(|other| other.definition == scope.definition)
+        else {
+            continue;
+        };
+        let active = scope.active_configuration.as_ref().and_then(|id| {
+            renamed
+                .design
+                .configurations
+                .iter()
+                .find(|configuration| &configuration.id == id)
+        });
+        let native = active
+            .and_then(|configuration| configuration.native_ref.as_deref())
+            .and_then(|id| {
+                written
+                    .model
+                    .configurations
+                    .iter()
+                    .find(|configuration| configuration.native_ref.as_deref() == Some(id))
+            });
+        if native.is_some_and(|configuration| {
+            crate::decode::configuration_source_needs_update(written, configuration)
+        }) {
+            for (state, prior) in scope.current.iter_mut().zip(&original.current) {
+                if state.status == cadmpeg_ir::design::evaluation::EvaluationStatus::Stale
+                    && prior.status == cadmpeg_ir::design::evaluation::EvaluationStatus::Current
+                {
+                    state.status = prior.status;
+                }
+            }
+        }
+    }
     let diff = cadmpeg_ir::diff::diff(stated, &renamed);
     let has_added = diff
         .per_arena
