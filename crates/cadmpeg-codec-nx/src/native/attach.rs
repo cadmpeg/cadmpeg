@@ -5797,7 +5797,7 @@ fn text_semantic_annotation(
             id,
             cadmpeg_ir::ids::Identity::try_from(native_ref).map_err(CodecError::malformed)?,
             SemanticAnnotationKind::Text,
-            "TEXT".to_owned(),
+            Some("TEXT".to_owned()),
             Some(native_ref.to_owned()),
         )
     }))

@@ -348,7 +348,7 @@ mod tests {
                 drawing_id(name),
                 crate::ids::Identity::new("test:source:unknown#record").unwrap(),
                 kind.clone(),
-                "Test".to_owned(),
+                Some("Test".to_owned()),
                 None,
             ));
         }
@@ -496,7 +496,7 @@ mod tests {
                 annotation.clone(),
                 crate::ids::Identity::new("test:source:unknown#record").unwrap(),
                 crate::semantic_annotations::SemanticAnnotationKind::Text,
-                "Test".to_owned(),
+                Some("Test".to_owned()),
                 Some("test:source:unknown#record".to_owned()),
             ));
         assert!(with_target(&ir, ReferenceTarget::Annotation(annotation)).is_empty());

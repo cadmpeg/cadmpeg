@@ -172,14 +172,14 @@ impl SemanticAnnotation {
         id: SemanticAnnotationId,
         object: crate::ids::Identity,
         kind: SemanticAnnotationKind,
-        runtime_type: String,
+        runtime_type: Option<String>,
         native_ref: Option<String>,
     ) -> Self {
         Self {
             id,
             object,
             kind,
-            runtime_type: Some(runtime_type),
+            runtime_type,
             native_ref,
             text: Vec::new(),
             references: BTreeMap::new(),

@@ -184,14 +184,14 @@ impl Drawing {
         id: DrawingId,
         object: crate::ids::Identity,
         kind: DrawingKind,
-        runtime_type: String,
+        runtime_type: Option<String>,
         native_ref: Option<String>,
     ) -> Self {
         Self {
             id,
             object,
             kind,
-            runtime_type: Some(runtime_type),
+            runtime_type,
             native_ref,
             visible: None,
             relationships: BTreeMap::new(),

@@ -2663,10 +2663,6 @@
             "X": "<Float value=\"0.0000000000000000\"/>",
             "Y": "<Float value=\"0.0000000000000000\"/>"
           },
-          "position": [
-            0.0,
-            0.0
-          ],
           "relationships": {
             "Source": [
               {

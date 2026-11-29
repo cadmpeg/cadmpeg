@@ -159,7 +159,7 @@ pub(crate) fn transfer_neutral(
                 cadmpeg_ir::ids::Identity::try_from(record.object.as_str())
                     .map_err(CodecError::malformed)?,
                 schema.kind.clone(),
-                record.kind.as_str().to_owned(),
+                Some(record.kind.as_str().to_owned()),
                 Some(record.id.clone()),
             )
         });
@@ -175,7 +175,7 @@ pub(crate) fn is_annotation_type(type_name: &str) -> bool {
 struct AnnotationSchema {
     kind: SemanticAnnotationKind,
     text: Option<TextCarrier>,
-    position: Option<PositionCarrier>,
+    position: Option<&'static str>,
 }
 
 #[derive(Clone, Copy)]
@@ -183,14 +183,6 @@ struct TextCarrier {
     property: &'static str,
     type_name: &'static str,
     has_format_spec: bool,
-}
-
-#[derive(Clone, Copy)]
-enum PositionCarrier {
-    Vector {
-        name: &'static str,
-        type_name: &'static str,
-    },
 }
 
 fn annotation_schema(runtime_type: AnnotationRuntimeType) -> AnnotationSchema {
@@ -203,10 +195,7 @@ fn annotation_schema(runtime_type: AnnotationRuntimeType) -> AnnotationSchema {
                 type_name: "App::PropertyStringList",
                 has_format_spec: false,
             }),
-            position: Some(PositionCarrier::Vector {
-                name: "Position",
-                type_name: "App::PropertyVector",
-            }),
+            position: Some("Position"),
         },
         AnnotationRuntimeType::AnnotationLabel => AnnotationSchema {
             kind: Kind::Text,
@@ -215,10 +204,7 @@ fn annotation_schema(runtime_type: AnnotationRuntimeType) -> AnnotationSchema {
                 type_name: "App::PropertyStringList",
                 has_format_spec: false,
             }),
-            position: Some(PositionCarrier::Vector {
-                name: "TextPosition",
-                type_name: "App::PropertyVector",
-            }),
+            position: Some("TextPosition"),
         },
         AnnotationRuntimeType::DrawViewAnnotation
         | AnnotationRuntimeType::DrawViewAnnotationPython => AnnotationSchema {
@@ -286,11 +272,12 @@ fn annotation_schema(runtime_type: AnnotationRuntimeType) -> AnnotationSchema {
 fn annotation_position(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
-    carrier: Option<PositionCarrier>,
+    carrier: Option<&str>,
 ) -> Result<Option<cadmpeg_ir::units::FiniteVector<3>>, CodecError> {
     match carrier {
-        Some(PositionCarrier::Vector { name, type_name }) => {
-            let position = optional_vector_property(ctx, properties, name, &[type_name])?;
+        Some(name) => {
+            let position =
+                optional_vector_property(ctx, properties, name, &["App::PropertyVector"])?;
             position
                 .map(|position| {
                     cadmpeg_ir::units::FiniteVector::new(position).ok_or_else(|| {

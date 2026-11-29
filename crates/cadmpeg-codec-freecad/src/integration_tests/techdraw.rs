@@ -790,6 +790,57 @@ fn expanded_templates_dimensions_and_view_families_keep_exact_data_and_losses() 
 }
 
 #[test]
+fn relative_view_drops_page_anchors_but_keeps_dimension_measurement() {
+    use crate::test_support::test_archive::rewrite_entry;
+    let fixture = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd");
+    let baseline = decode(fixture.to_vec());
+    let bytes = rewrite_entry(fixture, "Document.xml", |bytes| {
+        let source = std::str::from_utf8(bytes).unwrap();
+        let declaration = "type=\"TechDraw::DrawViewPart\" name=\"Top\"";
+        assert_eq!(source.matches(declaration).count(), 1);
+        let source = source.replace(declaration, "type=\"TechDraw::DrawViewClip\" name=\"Top\"");
+        let start = source
+            .find("<Object name=\"Top\" Extensions=\"True\">")
+            .unwrap();
+        let property_start = start
+            + source[start..]
+                .find("<Properties Count=\"31\" TransientCount=\"0\">")
+                .unwrap();
+        let open = "<Properties Count=\"31\" TransientCount=\"0\">";
+        let replacement = "<Properties Count=\"32\" TransientCount=\"0\"><Property name=\"Views\" type=\"App::PropertyLinkList\"><LinkList count=\"1\"><Link value=\"Front\"/></LinkList></Property>";
+        let mut output = source;
+        output.replace_range(property_start..property_start + open.len(), replacement);
+        output.into_bytes()
+    });
+    let relative = decode(bytes);
+    assert_valid_document(relative.ir());
+    let dimension = |ir: &cadmpeg_ir::CadIr| {
+        ir.model
+            .semantic_annotations
+            .iter()
+            .find(|a| a.object.as_str().ends_with("#Length"))
+            .unwrap()
+            .clone()
+    };
+    let before = dimension(baseline.ir());
+    let after = dimension(relative.ir());
+    assert_eq!(before.value.unwrap().get(), 30.0);
+    assert_eq!(after.value, before.value);
+    assert_eq!(before.reference_anchors.len(), 2);
+    assert!(after.reference_anchors.is_empty());
+    let front = relative
+        .ir()
+        .model
+        .drawings
+        .iter()
+        .find(|d| d.object.as_str().ends_with("#Front"))
+        .unwrap();
+    assert!(front.position.is_none());
+    assert!(front.parameters.contains_key("X"));
+    assert!(front.parameters.contains_key("Y"));
+}
+
+#[test]
 fn refused_dimension_measurements_keep_the_kind_placement_and_explicit_loss() {
     use crate::test_support::test_archive::rewrite_entry;
     let fixture = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd");

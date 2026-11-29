@@ -1700,8 +1700,8 @@ objects likewise remain native application records.
 
 `App::Annotation` uses `App::PropertyStringList` `LabelText` and `App::PropertyVector` `Position`.
 `App::AnnotationLabel` uses `App::PropertyStringList` `LabelText` and `App::PropertyVector`
-`TextPosition`. TechDraw text, dimension, balloon, leader, and symbol records use the inherited `X`
-and `Y` pair as their optional position; one coordinate without the other is invalid. TechDraw
+`TextPosition`. TechDraw annotations retain inherited `X` and `Y` in `parameters`. A drawing record
+requires both coordinates when either is present. TechDraw
 annotation text uses `Text`, rich annotation text uses `AnnoText`, balloon text uses `Text`, weld
 symbol text uses `TailText`, and dimension display text and format use `FormatSpec`. A persisted
 TechDraw dimension has no scalar measurement property; its measurement is computed from its
@@ -2351,15 +2351,18 @@ and normalize the result to obtain the rightward basis `u`. The upward basis is
 unrotated projected geometry. With `theta = rotation_degrees`, page position is
 `position + scale * R(theta) * (r-c)`, where `R` is a counterclockwise 2D rotation.
 Centring precedes rotation. The final rotated bounds need not be centred at
-`position`. X/Y are page millimetres and scale is dimensionless. `XDirection`
+`position`. For a view placed directly on a page, X/Y are page millimetres. Scale is dimensionless. `XDirection`
 supplies `Drawing.x_direction`, a finite nonzero model-space vector.
 
 `DrawProjGroup` X/Y is a page origin. A `DrawProjGroupItem` X/Y pair is an offset
 from that origin in page millimetres. Add the group position once to obtain the
 child page origin. Its stored Scale is the resolved child scale; it has no second
 factor from the group Scale. The group's ordered `Views` relationship identifies
-its children. Section and Detail X/Y pairs are page positions independent of
-BaseView. Perspective and section/detail construction have additional controls.
+its children. A clip member has coordinates relative to the clip, and a balloon has
+coordinates relative to its source view. These relative X/Y values remain in `parameters`;
+`Drawing.position` is absent. Section and Detail X/Y pairs placed directly on a page
+are page positions independent of BaseView. Perspective and section/detail construction
+have additional controls.
 
 ### Exact saved reference measurements
 
@@ -2393,7 +2396,7 @@ component in the saved XY frame give a 90-degree angle. The annotation uses
 measurements and degrees for angular measurements.
 
 Saved reference coordinates are centred and unscaled, with Y down. At zero
-rotation, page anchors are `(view.X + view.Scale*reference.x,
+rotation, page anchors for a view placed directly on a page are `(view.X + view.Scale*reference.x,
 view.Y - view.Scale*reference.y)`. Position and positive scale are required for
 anchors. A value is independent of anchor placement. Line anchors are trimmed
 endpoints. Radius anchors are the centre and its positive reference-axis point.

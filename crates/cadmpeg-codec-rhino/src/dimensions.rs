@@ -1806,7 +1806,7 @@ pub(crate) fn project(
             cadmpeg_ir::ids::Identity::try_from(object)
                 .map_err(|error| cadmpeg_core::CodecError::malformed(error.to_string()))?,
             SemanticAnnotationKind::Dimension,
-            runtime_type.to_owned(),
+            Some(runtime_type.to_owned()),
             Some(object.to_owned()),
         )
     };

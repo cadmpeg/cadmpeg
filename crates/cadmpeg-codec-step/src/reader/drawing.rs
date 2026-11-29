@@ -312,7 +312,7 @@ pub(super) fn decode(
                     DrawingId::from(identity.clone()),
                     identity.clone(),
                     drawing_kind(name),
-                    name.into(),
+                    Some(name.into()),
                     Some(identity.into_string()),
                 )
             },
