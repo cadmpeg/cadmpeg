@@ -343,8 +343,8 @@ fn step_conversion_leaves_collapsed_curveless_edges_out_without_a_loss() {
 }
 
 /// The decode report line names the depth the codec delivered. A codec with
-/// no geometry-depth cut delivers `full` for STEP's geometry request, with or
-/// without `--full-decode`, which excludes `--container-only`.
+/// no geometry-depth cut delivers `design` for STEP's geometry request, with
+/// or without `--full-decode`, which excludes `--container-only`.
 #[cfg(all(feature = "creo", feature = "step"))]
 #[test]
 fn convert_reports_the_delivered_depth() {
@@ -359,7 +359,7 @@ fn convert_reports_the_delivered_depth() {
             .assert()
             .success()
             .stderr(predicate::str::contains(
-                "depth=full, geometry_transferred=false",
+                "depth=design, geometry_transferred=false",
             ));
     }
     Command::cargo_bin("cadmpeg")
@@ -431,7 +431,7 @@ fn reject_lossy_judges_the_design_history_a_geometry_decode_skips() {
         .stderr(predicate::str::contains("the write's strictness refuses"));
     let report: serde_json::Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
     assert_eq!(report["refusal"]["code"], "strict_export_rejected");
-    assert_eq!(report["decode_report"]["transfer"]["kind"], "full");
+    assert_eq!(report["decode_report"]["transfer"]["kind"], "design");
     assert!(
         report["export"]["losses"]
             .as_array()
@@ -451,7 +451,7 @@ fn assert_geometry_depth_step_writes_the_full_decode_bytes(name: &str, bytes: &[
     let input = dir.path().join(name);
     fs::write(&input, bytes).unwrap();
     let mut written = Vec::new();
-    for (extra, depth) in [(None, "geometry"), (Some("--full-decode"), "full")] {
+    for (extra, depth) in [(None, "geometry"), (Some("--full-decode"), "design")] {
         let output = dir.path().join(format!("{depth}.step"));
         let mut args = vec![
             "convert",
