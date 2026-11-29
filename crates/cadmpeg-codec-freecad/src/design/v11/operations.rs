@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed design operations projected from decoded `FreeCAD` features.
 
+mod hole;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::construction::{
@@ -361,6 +363,9 @@ pub(super) fn project(
     }
     if matches!(value, OldOperation::Draft { .. }) {
         return draft(feature, value, parameters, source, ordered, losses);
+    }
+    if matches!(value, OldOperation::Hole { .. }) {
+        return hole::project(feature, value, context, ordered, losses);
     }
     if matches!(
         value,

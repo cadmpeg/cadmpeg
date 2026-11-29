@@ -7670,9 +7670,128 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "hole",
               "value": {
-                "family": "hole"
+                "direction": {
+                  "after": [
+                    {
+                      "kind": "flip",
+                      "value": {
+                        "kind": "literal",
+                        "value": true
+                      }
+                    }
+                  ],
+                  "inputs": [
+                    {
+                      "reference": {
+                        "kind": "picks",
+                        "value": {
+                          "at": {
+                            "kind": "input"
+                          },
+                          "picks": {
+                            "kind": "named",
+                            "value": [
+                              {
+                                "target": {
+                                  "kind": "sketch",
+                                  "value": "fcstd:design:sketch#HoleProfile"
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "role": {
+                        "relation": {
+                          "kind": "perpendicular"
+                        },
+                        "subject": "whole"
+                      }
+                    }
+                  ],
+                  "resolved": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": -1.0
+                  },
+                  "resolved_in": {}
+                },
+                "extent": {
+                  "kind": "amount",
+                  "value": {
+                    "kind": "parameter",
+                    "value": "fcstd:design:parameter#Hole:Depth"
+                  }
+                },
+                "native_options": {
+                  "fcstd:AllowMultiFace": {
+                    "kind": "bool",
+                    "value": {
+                      "kind": "literal",
+                      "value": true
+                    }
+                  }
+                },
+                "positions": {
+                  "kind": "points",
+                  "value": {
+                    "centers": [
+                      "points",
+                      "circles",
+                      "arcs"
+                    ],
+                    "points": {
+                      "at": {
+                        "kind": "input"
+                      },
+                      "picks": {
+                        "kind": "named",
+                        "value": [
+                          {
+                            "target": {
+                              "kind": "sketch",
+                              "value": "fcstd:design:sketch#HoleProfile"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                },
+                "series": [],
+                "shape": {
+                  "bottom": {
+                    "kind": "drill_point",
+                    "value": {
+                      "angle": {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#Hole:DrillPointAngle"
+                      },
+                      "depth_to": "shoulder"
+                    }
+                  },
+                  "diameter": {
+                    "kind": "parameter",
+                    "value": "fcstd:design:parameter#Hole:Diameter"
+                  },
+                  "head": {
+                    "kind": "countersink",
+                    "value": {
+                      "angle": {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#Hole:HoleCutCountersinkAngle"
+                      },
+                      "diameter": {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#Hole:HoleCutDiameter"
+                      }
+                    }
+                  },
+                  "kind": "bore"
+                },
+                "source_settings": {}
               }
             },
             "refine": true

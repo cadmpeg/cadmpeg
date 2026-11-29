@@ -251,6 +251,112 @@ fn pad_and_pocket_state_their_profiles_and_bound_extents() {
 }
 
 #[test]
+fn hole_states_counterdrill_thread_and_depth() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::dressup::{
+        DepthTo, HoleBottom, HoleHead, HolePositions, HoleShape, ThreadLength,
+    };
+    use cadmpeg_ir::design::ops::shared::Limit;
+    use cadmpeg_ir::design::options::Hand;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+    let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="Sketcher::SketchObject" name="Locations"/><Object type="PartDesign::Hole" name="Hole"/></Objects><ObjectData Count="2">
+<Object name="Locations"><Properties Count="1"><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property></Properties></Object>
+<Object name="Hole"><Properties Count="19"><Property name="Profile" type="App::PropertyLink"><Link value="Locations"/></Property><Property name="BaseProfileType" type="App::PropertyInteger"><Integer value="7"/></Property><Property name="Diameter" type="App::PropertyLength"><Float value="6.8"/></Property><Property name="HoleCutType" type="App::PropertyEnumeration"><Integer value="3"/></Property><Property name="HoleCutDiameter" type="App::PropertyLength"><Float value="12"/></Property><Property name="HoleCutDepth" type="App::PropertyLength"><Float value="2"/></Property><Property name="HoleCutCountersinkAngle" type="App::PropertyAngle"><Float value="90"/></Property><Property name="DepthType" type="App::PropertyEnumeration"><Integer value="1"/></Property><Property name="DrillPoint" type="App::PropertyEnumeration"><Integer value="1"/></Property><Property name="DrillPointAngle" type="App::PropertyAngle"><Float value="118"/></Property><Property name="DrillForDepth" type="App::PropertyBool"><Bool value="true"/></Property><Property name="Tapered" type="App::PropertyBool"><Bool value="true"/></Property><Property name="TaperedAngle" type="App::PropertyAngle"><Float value="60"/></Property><Property name="ThreadType" type="App::PropertyEnumeration"><Integer value="1"/></Property><Property name="ThreadSize" type="App::PropertyEnumeration"><Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="M8"/></CustomEnumList></Property><Property name="Threaded" type="App::PropertyBool"><Bool value="true"/></Property><Property name="ThreadPitch" type="App::PropertyLength"><Float value="1.25"/></Property><Property name="ThreadDirection" type="App::PropertyEnumeration"><Integer value="1"/></Property><Property name="ThreadDepthType" type="App::PropertyEnumeration"><Integer value="0"/></Property></Properties></Object></ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#Hole"))
+        .unwrap();
+    let FeatureOperation::Hole(value) = &feature.definition.operation else {
+        panic!("hole")
+    };
+    let HolePositions::Points { points, centers } = &value.positions else {
+        panic!("positions")
+    };
+    assert!(
+        matches!(&points.picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].target, PickTarget::Sketch(id) if id.as_str().ends_with("#Locations")))
+    );
+    assert_eq!(centers.as_ref().unwrap().len(), 3);
+    assert!(matches!(value.extent, Some(Limit::ThroughAll)));
+    let HoleShape::Bore(bore) = &value.shape else {
+        panic!("bore")
+    };
+    assert!(matches!(bore.diameter, Some(Dimension::Parameter(_))));
+    assert!(matches!(bore.head, Some(HoleHead::Counterdrill { .. })));
+    assert!(matches!(
+        bore.bottom,
+        Some(HoleBottom::DrillPoint {
+            depth_to: Some(DepthTo::Tip),
+            ..
+        })
+    ));
+    assert!(
+        matches!(bore.taper, Some(Dimension::Literal(angle)) if (angle.get() - 30f64.to_radians()).abs() < 1e-9)
+    );
+    let thread = value.thread.as_ref().unwrap();
+    assert_eq!(thread.hand, Some(Hand::Left));
+    assert!(matches!(thread.length, Some(ThreadLength::Full)));
+    assert!(thread.standard.as_ref().unwrap().size.is_some());
+    let (written, _) = cadir_round_trip(&ir);
+    assert_eq!(written.design.features, ir.design.features);
+    let clearance = document
+        .replace("Count=\"19\">", "Count=\"21\"><Property name=\"Depth\" type=\"App::PropertyLength\"><Float value=\"10\"/></Property><Property name=\"Reversed\" type=\"App::PropertyBool\"><Bool value=\"true\"/></Property>")
+        .replace("name=\"BaseProfileType\" type=\"App::PropertyInteger\"><Integer value=\"7\"", "name=\"BaseProfileType\" type=\"App::PropertyInteger\"><Integer value=\"2\"")
+        .replace("name=\"HoleCutType\" type=\"App::PropertyEnumeration\"><Integer value=\"3\"", "name=\"HoleCutType\" type=\"App::PropertyEnumeration\"><Integer value=\"0\"")
+        .replace("name=\"DepthType\" type=\"App::PropertyEnumeration\"><Integer value=\"1\"", "name=\"DepthType\" type=\"App::PropertyEnumeration\"><Integer value=\"0\"")
+        .replace("name=\"Threaded\" type=\"App::PropertyBool\"><Bool value=\"true\"", "name=\"Threaded\" type=\"App::PropertyBool\"><Bool value=\"false\"")
+        .replace("name=\"Tapered\" type=\"App::PropertyBool\"><Bool value=\"true\"", "name=\"Tapered\" type=\"App::PropertyBool\"><Bool value=\"false\"");
+    let ir = decode(&archive(&clearance), DecodeDepth::Design);
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#Hole"))
+        .unwrap();
+    let FeatureOperation::Hole(value) = &feature.definition.operation else {
+        panic!("clearance hole")
+    };
+    assert!(value.standard.is_some() && value.thread.is_none());
+    assert!(matches!(
+        value.extent,
+        Some(Limit::Amount(Dimension::Parameter(_)))
+    ));
+    assert!(
+        matches!(&value.shape, HoleShape::Bore(bore) if matches!(bore.head, Some(HoleHead::Plain)) && bore.taper.is_none())
+    );
+    assert!(
+        value
+            .direction
+            .as_ref()
+            .unwrap()
+            .resolved
+            .unwrap()
+            .as_raw()
+            .z
+            > 0.0
+    );
+    let blank = document.replace("<Enum value=\"M8\"/>", "<Enum value=\"\"/>");
+    let ir = decode(&archive(&blank), DecodeDepth::Design);
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#Hole"))
+        .unwrap();
+    let FeatureOperation::Hole(value) = &feature.definition.operation else {
+        panic!("hole")
+    };
+    assert!(matches!(
+        value
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("fcstd:ThreadSize")),
+        Some(cadmpeg_ir::design::options::NativeOption::Blank(_))
+    ));
+}
+
+#[test]
 fn draft_states_faces_neutral_plane_pull_and_angle() {
     use cadmpeg_ir::design::construction::{InputReference, Relation};
     use cadmpeg_ir::design::dimension::Dimension;
