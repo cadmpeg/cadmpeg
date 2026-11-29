@@ -1586,9 +1586,13 @@ fn offset_plane_reference_frame_matches(
 }
 
 /// Resolve sketch-block definition ownership and placement from typed object records.
+///
+/// `supplemental_lanes` are lanes the caller keeps apart from `lanes`: their
+/// records carry instance placements but no history object names.
 pub(crate) fn enrich_history_sketch_block_references(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    supplemental_lanes: &[FeatureInputLane],
 ) {
     for history in histories {
         let mut by_source = HashMap::<u32, Option<(usize, NativeClassKind)>>::new();
@@ -1737,6 +1741,7 @@ pub(crate) fn enrich_history_sketch_block_references(
             };
             let mut placements = lanes
                 .iter()
+                .chain(supplemental_lanes)
                 .flat_map(|lane| {
                     lane.native_payload
                         .windows(256)
@@ -1801,7 +1806,6 @@ fn block_instance_fields(record: &[u8]) -> Option<[f64; 13]> {
     if !super::markers::sketch_marker_prefix_at(record, 0)
         || View::f64_le_at(record, 48)? != 1.0
         || record.get(56..64)? != [0; 8]
-        || View::u32_le_at(record, 140)? != 0
     {
         return None;
     }
@@ -1818,7 +1822,14 @@ fn block_instance_fields(record: &[u8]) -> Option<[f64; 13]> {
     }
     let [ux, uy, uz, vx, vy, vz, nx, ny, d, _, _, z, _] = fields;
     let determinant = ux * vy - uy * vx;
-    if uz != 0.0
+    let identity_flag = View::u32_le_at(record, 136)?;
+    let identity_rows = (ux - 1.0).abs() <= EPS_AXES
+        && uy.abs() <= EPS_AXES
+        && vx.abs() <= EPS_AXES
+        && (vy - 1.0).abs() <= EPS_AXES;
+    if identity_flag > 1
+        || (identity_flag == 1 && !identity_rows)
+        || uz != 0.0
         || vz != 0.0
         || nx != 0.0
         || ny != 0.0

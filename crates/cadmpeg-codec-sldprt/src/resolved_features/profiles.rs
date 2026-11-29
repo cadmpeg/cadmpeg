@@ -3161,6 +3161,12 @@ fn marker_sketch_profiles(
     }
 }
 
+/// The key of a sketch assembled from the instances of a block sequence,
+/// after the `#` of its identifier. Such a sketch lies in the plane the first
+/// instance establishes. Any other sketch that holds block copies is the
+/// owning profile's own sketch.
+pub(crate) const BLOCK_PROFILE_SKETCH_KEY: &str = "block-profile:";
+
 #[derive(Clone, Copy)]
 struct SketchBlockAssemblyFrame {
     origin: Point3,
@@ -3270,7 +3276,8 @@ pub(crate) fn project_sketch_block_profiles(
                 let Some(profile_index) = node_positions.first(native_profile.id.as_str()) else {
                     continue;
                 };
-                if !nodes[profile_index].is_unbound_sketch() {
+                let own_host = nodes[profile_index].sketch().cloned();
+                if own_host.is_none() && !nodes[profile_index].is_unbound_sketch() {
                     continue;
                 }
 
@@ -3354,12 +3361,31 @@ pub(crate) fn project_sketch_block_profiles(
                     continue;
                 }
 
+                if let Some(host) = own_host {
+                    let copies = assemble_sketch_block_copies(
+                        &SketchBlockProfileInput {
+                            sketch_id: &host,
+                            native_profile,
+                            native_ref: &lane.id,
+                            configuration: lane.configuration.as_deref(),
+                            block_sketches: &block_sketches,
+                            instances: &instances,
+                            sketches,
+                            sketch_entities,
+                        },
+                        true,
+                    );
+                    if let Some(copies) = copies {
+                        add_sketch_block_copies_to_host(&host, copies, sketches, sketch_entities);
+                    }
+                    continue;
+                }
                 let lane_key = lane
                     .id
                     .rsplit_once('#')
                     .map_or(lane.id.as_str(), |(_, key)| key);
                 let sketch_text = format!(
-                    "sldprt:model:sketch#block-profile:{lane_key}:{}",
+                    "sldprt:model:sketch#{BLOCK_PROFILE_SKETCH_KEY}{lane_key}:{}",
                     native_profile.ordinal
                 );
                 let Ok(sketch_id) = SketchId::mint(sketch_text) else {
@@ -3406,10 +3432,80 @@ fn is_sketch_block_object(feature: &crate::records::Feature) -> bool {
     )
 }
 
+/// The transformed copies of every definition entity for every instance of a
+/// block sequence, and the profile chains those copies complete.
+struct SketchBlockCopies {
+    frame: SketchBlockAssemblyFrame,
+    entities: Vec<SketchEntity>,
+    profiles: Vec<Vec<SketchEntityUse>>,
+}
+
 fn assemble_sketch_block_profile(
     input: &SketchBlockProfileInput<'_>,
 ) -> Option<AssembledSketchBlockProfile> {
-    let (placement, rotations) = sketch_block_assembly_frame(input.instances)?;
+    let copies = assemble_sketch_block_copies(input, false)?;
+    if copies.profiles.is_empty() {
+        return None;
+    }
+    let placement = SketchPlacement::try_resolved(
+        copies.frame.origin,
+        copies.frame.normal,
+        copies.frame.u_axis,
+    )
+    .ok()?;
+    let Ok(profiles) = crate::design_read::sketches::SketchProfiles::try_from(copies.profiles) else {
+        return None;
+    };
+    Some(AssembledSketchBlockProfile {
+        sketch: Sketch {
+            id: input.sketch_id.clone(),
+            name: Some(input.native_profile.name.clone()),
+            configuration: input.configuration.map(str::to_owned),
+            placement,
+            profiles,
+            native_ref: Some(input.native_ref.to_owned()),
+        },
+        entities: copies.entities,
+    })
+}
+
+/// Add the copies of a block sequence to the sketch the owning profile
+/// already has. Copies already present are not added again.
+fn add_sketch_block_copies_to_host(
+    host: &SketchId,
+    copies: SketchBlockCopies,
+    sketches: &mut [Sketch],
+    sketch_entities: &mut Vec<SketchEntity>,
+) {
+    let Some(first) = copies.entities.first() else {
+        return;
+    };
+    if sketch_entities
+        .iter()
+        .any(|entity| entity.id() == first.id())
+    {
+        return;
+    }
+    let Some(sketch) = sketches.iter_mut().find(|sketch| sketch.id == *host) else {
+        return;
+    };
+    let mut chains = sketch.profiles.as_slice().to_vec();
+    chains.extend(copies.profiles);
+    let Ok(profiles) = crate::design_read::sketches::SketchProfiles::try_from(chains) else {
+        return;
+    };
+    sketch.profiles = profiles;
+    sketch_entities.extend(copies.entities);
+}
+
+/// Transform every definition entity of every instance into the plane of the
+/// owning sketch. With `host_local` the placements are already coordinates of
+/// the owning sketch; otherwise the first instance establishes the plane.
+fn assemble_sketch_block_copies(
+    input: &SketchBlockProfileInput<'_>,
+    host_local: bool,
+) -> Option<SketchBlockCopies> {
+    let (placement, rotations) = sketch_block_assembly_frame(input.instances, host_local)?;
     let mut assembled_profiles = Vec::new();
     let mut assembled_entities = Vec::new();
     for (instance, rotation) in input.instances.iter().zip(rotations) {
@@ -3425,7 +3521,15 @@ fn assemble_sketch_block_profile(
             }
         }
         let mut entity_ids = HashMap::new();
+        let mut without_neutral_geometry = HashSet::new();
         for entity in &source_entities {
+            if matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Native { .. }
+            ) {
+                without_neutral_geometry.insert(entity.id());
+                continue;
+            }
             let id_text = format!(
                 "sldprt:model:sketch-entity#{}:instance:{}:entity:{}",
                 id_key(input.sketch_id.as_str()),
@@ -3438,6 +3542,9 @@ fn assemble_sketch_block_profile(
             entity_ids.insert(entity.id(), id);
         }
         for source_entity in &source_entities {
+            if without_neutral_geometry.contains(source_entity.id()) {
+                continue;
+            }
             let id = entity_ids.get(source_entity.id())?;
             let geometry = transform_sketch_block_geometry(
                 &source_entity.geometry,
@@ -3468,6 +3575,12 @@ fn assemble_sketch_block_profile(
             .as_deref()
             .unwrap_or(source_sketch.profiles.as_slice());
         for profile in source_profiles {
+            if profile
+                .iter()
+                .any(|use_| without_neutral_geometry.contains(&use_.entity))
+            {
+                continue;
+            }
             let mut assembled_profile = Vec::new();
             for use_ in profile {
                 let id = entity_ids.get(&use_.entity)?;
@@ -3479,25 +3592,10 @@ fn assemble_sketch_block_profile(
             assembled_profiles.push(assembled_profile);
         }
     }
-    if assembled_profiles.is_empty() {
-        return None;
-    }
-    let placement =
-        SketchPlacement::try_resolved(placement.origin, placement.normal, placement.u_axis).ok()?;
-    let Ok(profiles) = crate::design_read::sketches::SketchProfiles::try_from(assembled_profiles)
-    else {
-        return None;
-    };
-    Some(AssembledSketchBlockProfile {
-        sketch: Sketch {
-            id: input.sketch_id.clone(),
-            name: Some(input.native_profile.name.clone()),
-            configuration: input.configuration.map(str::to_owned),
-            placement,
-            profiles,
-            native_ref: Some(input.native_ref.to_owned()),
-        },
+    Some(SketchBlockCopies {
+        frame: placement,
         entities: assembled_entities,
+        profiles: assembled_profiles,
     })
 }
 
@@ -3521,25 +3619,37 @@ fn sketch_block_scale(transform: Transform) -> Option<f64> {
 
 fn sketch_block_assembly_frame(
     instances: &[SketchBlockInstancePlacement],
+    host_local: bool,
 ) -> Option<(SketchBlockAssemblyFrame, Vec<f64>)> {
     const TOLERANCE: f64 = 1.0e-8;
     let first = instances.first().map(|instance| instance.transform)?;
     sketch_block_scale(first)?;
-    let (frame, v_axis) = (|| {
-        let origin = first.apply_point(Point3::new(0.0, 0.0, 0.0))?.get();
-        let u_axis = first.apply_vector(Vector3::new(1.0, 0.0, 0.0))?.unit()?;
-        let first_v = first.apply_vector(Vector3::new(0.0, 1.0, 0.0))?.unit()?;
-        let normal = u_axis.cross(first_v).unit()?;
-        let v_axis = normal.cross(u_axis).unit()?;
-        Some((
+    let (frame, v_axis) = if host_local {
+        (
             SketchBlockAssemblyFrame {
-                origin,
-                normal,
-                u_axis,
+                origin: Point3::new(0.0, 0.0, 0.0),
+                normal: Vector3::new(0.0, 0.0, 1.0),
+                u_axis: Vector3::new(1.0, 0.0, 0.0),
             },
-            v_axis,
-        ))
-    })()?;
+            Vector3::new(0.0, 1.0, 0.0),
+        )
+    } else {
+        (|| {
+            let origin = first.apply_point(Point3::new(0.0, 0.0, 0.0))?.get();
+            let u_axis = first.apply_vector(Vector3::new(1.0, 0.0, 0.0))?.unit()?;
+            let first_v = first.apply_vector(Vector3::new(0.0, 1.0, 0.0))?.unit()?;
+            let normal = u_axis.cross(first_v).unit()?;
+            let v_axis = normal.cross(u_axis).unit()?;
+            Some((
+                SketchBlockAssemblyFrame {
+                    origin,
+                    normal,
+                    u_axis,
+                },
+                v_axis,
+            ))
+        })()?
+    };
     let SketchBlockAssemblyFrame {
         origin,
         normal,
@@ -4210,10 +4320,11 @@ fn legacy_config_collinear_sketch(
 mod detached_legacy_sketch_tests {
     use super::super::bindings::bind_detached_legacy_sketch_objects;
     use super::{
+        add_sketch_block_copies_to_host, assemble_sketch_block_copies,
         assemble_sketch_block_profile, compact_linear_dimensions, legacy_config_collinear_sketch,
         legacy_config_hex_sketch, project_marker_backed_sketches, HeldMarkerGeometry,
-        MarkerSketchEntities, SketchBlockInstancePlacement, SketchBlockProfileInput, SortedOffsets,
-        TerminalRelationCarriers,
+        MarkerSketchEntities, SketchBlockCopies, SketchBlockInstancePlacement,
+        SketchBlockProfileInput, SortedOffsets, TerminalRelationCarriers,
     };
     use crate::design_read::sketches::Sketch;
     use crate::design_read::sketches::SketchEntity;
@@ -4294,7 +4405,7 @@ mod detached_legacy_sketch_tests {
             block_source: 1,
             transform: scaled,
         }];
-        assert!(super::sketch_block_assembly_frame(&instances).is_some());
+        assert!(super::sketch_block_assembly_frame(&instances, false).is_some());
         let shear = Transform::affine([
             [1.0, 1.0, 0.0, 0.0],
             [0.0, 1.0, 0.0, 0.0],
@@ -5864,6 +5975,81 @@ mod detached_legacy_sketch_tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(lines[1], (Point2::new(5.0, 0.0), Point2::new(5.0, 1.0)));
+    }
+
+    #[test]
+    fn sketch_block_copies_in_the_owning_sketch_keep_each_placement() {
+        let block_sketch_id = SketchId::mint("synthetic:test:id#block-sketch").unwrap();
+        let block_entity_id = SketchEntityId::mint("synthetic:test:id#block-circle").unwrap();
+        let block_sketch = Sketch {
+            id: block_sketch_id.clone(),
+            profiles: crate::design_read::sketches::SketchProfiles::try_from(vec![vec![SketchEntityUse {
+                entity: block_entity_id.clone(),
+                reversed: false,
+            }]])
+            .unwrap(),
+            ..sketch()
+        };
+        let mut sketch_entities = vec![SketchEntity::new(
+            block_entity_id,
+            block_sketch_id.clone(),
+            SketchGeometry::try_from(SketchGeometryDefinition::Circle {
+                center: Point2::new(1.0, 2.0),
+                radius: Length::new(3.0).unwrap(),
+            })
+            .unwrap(),
+        )];
+        let quarter_turn = Transform::affine([
+            [0.0, -1.0, 0.0, 5.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+        .expect("affine transform");
+        let host = sketch();
+        let mut sketches = vec![host.clone(), block_sketch];
+        let block_sketches = HashMap::from([(23, block_sketch_id)]);
+        let instances = [SketchBlockInstancePlacement {
+            feature_id: "sldprt:model:feature#instance".into(),
+            block_source: 23,
+            transform: quarter_turn,
+        }];
+        let copies_of = |sketches: &[Sketch], sketch_entities: &[SketchEntity], host_local| {
+            assemble_sketch_block_copies(
+                &SketchBlockProfileInput {
+                    sketch_id: &host.id,
+                    native_profile: &feature(),
+                    native_ref: "lane",
+                    configuration: None,
+                    block_sketches: &block_sketches,
+                    instances: &instances,
+                    sketches,
+                    sketch_entities,
+                },
+                host_local,
+            )
+        };
+        let center = |copies: &SketchBlockCopies| match *copies.entities[0].geometry.definition() {
+            SketchGeometryDefinition::Circle { center, .. } => center.get(),
+            _ => panic!("the copy of a circle is a circle"),
+        };
+        let first_frame = copies_of(&sketches, &sketch_entities, false).expect("assembles");
+        assert_eq!(center(&first_frame), Point2::new(1.0, 2.0));
+        let local = copies_of(&sketches, &sketch_entities, true).expect("assembles");
+        assert_eq!(center(&local), Point2::new(3.0, 1.0));
+        assert_eq!(local.profiles.len(), 1);
+        assert_eq!(
+            local.entities[0].projection_instance(),
+            Some("sldprt:model:feature#instance")
+        );
+
+        add_sketch_block_copies_to_host(&host.id, local, &mut sketches, &mut sketch_entities);
+        assert_eq!(sketches[0].profiles.len(), 1);
+        assert_eq!(sketch_entities.len(), 2);
+        assert_eq!(sketch_entities[1].sketch, host.id);
+        let again = copies_of(&sketches, &sketch_entities, true).expect("assembles");
+        add_sketch_block_copies_to_host(&host.id, again, &mut sketches, &mut sketch_entities);
+        assert_eq!(sketches[0].profiles.len(), 1);
+        assert_eq!(sketch_entities.len(), 2);
     }
 }
 

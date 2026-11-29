@@ -16714,11 +16714,11 @@ source = "spec"
 anchor = "The u32 at marker +136"
 
 [[record.field]]
-name = "reserved"
+name = "padding"
 offset = 140
-type = "u32"
+type = "bytes[4]"
 source = "spec"
-anchor = "the u32 at marker +140 is `0`"
+anchor = "the four bytes at marker +140 are padding with no defined value"
 
 [[record.field]]
 name = "origin"
