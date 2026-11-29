@@ -3054,8 +3054,8 @@ pub(super) fn end_anchored_scope_tail(
     paired_at: usize,
 ) -> Option<TailStateAt> {
     use crate::layout::end_anchored_scope_tail_suffix as suffix;
-    let bytes = bytes.get(..paired_at)?;
     const MARKED_REFERENCE_LEN: usize = 13;
+    let bytes = bytes.get(..paired_at)?;
     let tail = bytes.get(kind_end..)?;
     if let Some(references) = tail
         .len()
@@ -3069,6 +3069,7 @@ pub(super) fn end_anchored_scope_tail(
                     super::shared_frames::marked_record_reference(reference, 0).is_some()
                         && reference.get(11..) == Some(&[0, 0][..])
                 })
+            && plain_scope_tail(bytes, kind_end, paired_at).is_none()
         {
             return None;
         }
