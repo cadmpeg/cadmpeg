@@ -85,7 +85,10 @@ pub enum ToolpathContent {
 /// a cycle, or [`NoCycle`] in a cycle's expansion, which holds none.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(bound = "C: JsonSchema"))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(rename = "Motion_{C}", bound = "C: JsonSchema")
+)]
 #[serde(
     tag = "kind",
     content = "value",
