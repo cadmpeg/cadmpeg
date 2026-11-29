@@ -654,6 +654,20 @@ fn writer_reports_a_placed_external_occurrence_only_as_external() {
     assert!(reported(StepLossCode::OccurrenceExternalProduct));
     assert!(!reported(StepLossCode::OccurrenceNoLocalProduct));
     assert!(!reported(StepLossCode::OccurrencePlacementNotRigid));
+
+    ir.model.occurrences[1].suppressed = Some(true);
+    let report = write_step(
+        &ir,
+        &mut Vec::new(),
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .expect("write suppressed external occurrence");
+    assert_eq!(losses(&report, StepLossCode::OccurrenceExternalProduct), 0);
+    assert_eq!(
+        losses(&report, StepLossCode::OccurrenceSuppressedOmitted),
+        1
+    );
 }
 
 fn translation(x: f64, y: f64, z: f64) -> Transform {
@@ -673,6 +687,22 @@ fn path(occurrences: &[&str]) -> cadmpeg_ir::design::selection::OccurrencePath {
             })
             .collect(),
     )
+}
+
+fn nested_override(
+    transform: Option<Transform>,
+    suppressed: Option<bool>,
+    visible: Option<bool>,
+) -> cadmpeg_ir::products::NestedOverride {
+    let mut value: cadmpeg_ir::products::NestedOverride =
+        cadmpeg_core::serde_erase::json::from_value(
+            cadmpeg_core::json!({"path": path(&["test:model:occurrence#component"])}),
+        )
+        .unwrap();
+    value.transform = transform;
+    value.suppressed = suppressed;
+    value.visible = visible;
+    value
 }
 
 /// The reused sub-assembly with the assemblies at `(10, 0, 0)` and
@@ -788,17 +818,148 @@ fn writer_places_a_nested_override_in_a_definition_of_its_own() {
         .find(|row| row.id.as_str() == "test:model:occurrence#second-assembly")
         .expect("second assembly")
         .overrides
-        .push(cadmpeg_ir::products::NestedOverride {
-            path: path(&["test:model:occurrence#component"]),
-            transform: Some(translation(5.0, 0.0, 0.0)),
-            suppressed: None,
-            visible: None,
-            representation: None,
-        });
+        .push(nested_override(
+            Some(translation(5.0, 0.0, 0.0)),
+            None,
+            None,
+        ));
     let (report, translations) = written_body_translations(&ir);
     assert_eq!(translations, [[5.0, 20.0, 0.0], [11.0, 2.0, 3.0]]);
     assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 1);
     assert_eq!(losses(&report, StepLossCode::OccurrenceMetadataOmitted), 0);
+}
+
+#[test]
+fn metadata_and_unchanged_nested_values_do_not_split_the_definition() {
+    let mut ir = placed_subassembly();
+    let occurrence = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|row| row.id.as_str() == "test:model:occurrence#second-assembly")
+        .unwrap();
+    occurrence.overrides.push(nested_override(
+        Some(translation(1.0, 2.0, 3.0)),
+        Some(false),
+        Some(false),
+    ));
+    let (report, decoded) = written_and_read(&ir);
+    assert_eq!(decoded.model.occurrences.len(), 4);
+    assert_eq!(decoded.model.product_definitions.len(), 4);
+    assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 0);
+    assert!(report.losses.iter().any(|loss| loss.code
+        == StepLossCode::OccurrenceMetadataOmitted.kind()
+        && loss.message.contains("second-assembly")
+        && loss.message.contains("component")));
+}
+
+#[test]
+fn nested_override_rows_merge_the_fields_they_state() {
+    let mut ir = placed_subassembly();
+    let occurrence = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|row| row.id.as_str() == "test:model:occurrence#second-assembly")
+        .unwrap();
+    occurrence.overrides.push(nested_override(
+        Some(translation(5.0, 0.0, 0.0)),
+        None,
+        None,
+    ));
+    occurrence
+        .overrides
+        .push(nested_override(None, None, Some(false)));
+    let (report, translations) = written_body_translations(&ir);
+    assert_eq!(translations, [[5.0, 20.0, 0.0], [11.0, 2.0, 3.0]]);
+    assert_eq!(losses(&report, StepLossCode::OccurrenceMetadataOmitted), 1);
+}
+
+#[test]
+fn writer_omits_a_suppressed_occurrence_and_reports_it() {
+    let mut ir = placed_subassembly();
+    let first = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id.as_str() == "test:model:occurrence#first-assembly")
+        .unwrap();
+    first.suppressed = Some(true);
+    let second = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id.as_str() == "test:model:occurrence#second-assembly")
+        .unwrap();
+    second.suppressed = Some(false);
+    second.visible = Some(true);
+    let (report, translations) = written_body_translations(&ir);
+    assert_eq!(translations, [[1.0, 22.0, 3.0]]);
+    let loss = report
+        .losses
+        .iter()
+        .find(|loss| loss.code == StepLossCode::OccurrenceSuppressedOmitted.kind())
+        .unwrap();
+    assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+    assert!(loss
+        .message
+        .contains("test:model:occurrence#first-assembly"));
+    assert_eq!(losses(&report, StepLossCode::OccurrenceMetadataOmitted), 0);
+}
+
+#[test]
+fn nested_override_reactivates_only_one_use_of_a_suppressed_child() {
+    let mut ir = placed_subassembly();
+    ir.model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id.as_str() == "test:model:occurrence#component")
+        .unwrap()
+        .suppressed = Some(true);
+    ir.model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id.as_str() == "test:model:occurrence#second-assembly")
+        .unwrap()
+        .overrides
+        .push(nested_override(None, Some(false), None));
+    let (report, translations) = written_body_translations(&ir);
+    assert_eq!(translations, [[1.0, 22.0, 3.0]]);
+    assert_eq!(
+        losses(&report, StepLossCode::OccurrenceSuppressedOmitted),
+        1
+    );
+    assert_eq!(losses(&report, StepLossCode::OccurrenceMetadataOmitted), 0);
+}
+
+#[test]
+fn a_suppressed_only_product_does_not_become_a_root() {
+    let mut ir = single_use_subassembly();
+    ir.model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id.as_str() == "test:model:occurrence#assembly")
+        .unwrap()
+        .suppressed = Some(true);
+    let mut output = Vec::new();
+    let report = write_step(
+        &ir,
+        &mut output,
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .unwrap();
+    let text = String::from_utf8(output).unwrap();
+    assert!(!text.contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE"), "{text}");
+    assert!(!text.contains("MANIFOLD_SOLID_BREP"), "{text}");
+    assert_eq!(
+        losses(&report, StepLossCode::OccurrenceSuppressedOmitted),
+        1
+    );
+    assert_eq!(
+        losses(&report, StepLossCode::InstancePrototypeBodiesOmitted),
+        0
+    );
 }
 
 /// The path names the component below the other product, which owns no
@@ -983,13 +1144,11 @@ fn writer_does_not_leave_a_once_placed_prototype_beside_its_nested_override() {
         .find(|row| row.id.as_str() == "test:model:occurrence#assembly")
         .expect("assembly occurrence")
         .overrides
-        .push(cadmpeg_ir::products::NestedOverride {
-            path: path(&["test:model:occurrence#component"]),
-            transform: Some(translation(5.0, 0.0, 0.0)),
-            suppressed: None,
-            visible: None,
-            representation: None,
-        });
+        .push(nested_override(
+            Some(translation(5.0, 0.0, 0.0)),
+            None,
+            None,
+        ));
     let (report, translations) = written_body_translations(&ir);
     assert_eq!(translations, [[15.0, 0.0, 0.0]]);
     assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 1);

@@ -54,7 +54,6 @@ fn feature(name: &str, operation: Value) -> Feature {
         },
         placement: None,
         component: None,
-        driven_by: None,
         native_ref: None,
     }
 }

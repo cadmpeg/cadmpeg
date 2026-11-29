@@ -53,19 +53,12 @@ fn every_sidecar_schema_position_has_one_spelling() {
     let schema: Value = serde_json::from_str(cadmpeg_ir::DECODE_SIDECAR_JSON_SCHEMA)
         .expect("the sidecar schema is JSON");
     let read = |text: &str| {
-        let value = DecodeSidecar::from_json(text)
+        let value = DecodeSidecar::read(text)
+            .map(|(sidecar, _)| sidecar)
             .map_err(|error| <serde_json::Error as serde::de::Error>::custom(error.to_string()))?;
         cadmpeg_ir::hash::finite_json::to_json_value(&value)
     };
     let mut classified = document.clone();
-    classified["report"]["identity"] = json!({
-        "kind": "classified",
-        "dialects": {
-            "primary": {"dialect": "step:ap214", "declared": {"version": "1"},
-                        "instance": "part", "admission": {"kind": "admitted"}},
-            "extra": [],
-        },
-    });
     classified["fidelity"]["annotations"]["exactness"] = json!({
         "synthetic:source:record#one": {"kind": "fields", "fields": {"name": "derived"}},
     });

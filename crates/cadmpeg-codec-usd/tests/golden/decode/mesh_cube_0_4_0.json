@@ -107,7 +107,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -120,7 +119,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Cube/Box"
           ],
-          "representations": [],
           "source_name": "Cube",
           "storage": {
             "kind": "embedded"
@@ -134,7 +132,6 @@
           "kind": "object",
           "native_ref": "/Cube/Box",
           "occurrences": [],
-          "representations": [],
           "source_name": "Box",
           "storage": {
             "kind": "embedded"
@@ -148,7 +145,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Cube"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -663,8 +659,7 @@
           ],
           "triangle_groups": []
         }
-      ],
-      "view_presentations": []
+      ]
     },
     "native": {},
     "scope": {

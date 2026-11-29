@@ -56,6 +56,29 @@ fn removed_process_members_are_ignored_and_reported() {
     assert!(written["scope"].get("process").is_none());
 }
 
+#[test]
+fn removed_product_members_are_ignored_and_reported() {
+    let (ir, mut value) = wire();
+    let definition = &mut value["model"]["product_definitions"][0];
+    definition["general_tolerance"] = json!({"linear": {"kind": "uniform"}});
+    definition["generated_from"] = json!({"configuration": {"kind": "named", "value": "base"}});
+    definition["representations"] = json!([]);
+    definition["active"] = json!(false);
+    let read = read(value.to_string().as_bytes());
+    assert_eq!(read.document, ir);
+    assert_eq!(codes(&read.report), vec!["read/member.ignored"; 4]);
+    let written = json::to_value(&read.document).unwrap();
+    let definition = &written["model"]["product_definitions"][0];
+    for key in [
+        "general_tolerance",
+        "generated_from",
+        "representations",
+        "active",
+    ] {
+        assert!(definition.get(key).is_none(), "{key}");
+    }
+}
+
 /// A scope that breaks a rule of §2.1 is read and written as stated; the
 /// breach is a part 10 finding (§3.3).
 #[test]
@@ -125,6 +148,17 @@ fn an_id_restated_with_different_values_keeps_no_copy() {
 }
 
 #[test]
+fn removed_view_presentations_are_ignored_with_a_report() {
+    let (ir, mut value) = wire();
+    value["model"]["view_presentations"] =
+        json!([{"id": "test:model:view#1", "order": 0, "properties": {}}]);
+    let result = read(value.to_string().as_bytes());
+    assert_eq!(result.document, ir);
+    assert_eq!(codes(&result.report), ["read/member.ignored"]);
+    assert!(result.report[0].message.contains("view_presentations"));
+}
+
+#[test]
 fn a_member_spelled_in_another_case_is_read_and_an_unknown_member_is_left_out() {
     let (ir, mut value) = wire();
     let point = points(&mut value)[0].as_object_mut().unwrap();
@@ -135,7 +169,6 @@ fn a_member_spelled_in_another_case_is_read_and_an_unknown_member_is_left_out() 
     let fragment = root.remove("fragment").unwrap();
     root.insert("Fragment".into(), fragment);
     root.insert("extra".into(), json!(1));
-    root.insert("repro".into(), Value::Null);
     let read = read(value.to_string().as_bytes());
     assert_eq!(read.document, ir);
     let mut codes = codes(&read.report);
@@ -147,9 +180,17 @@ fn a_member_spelled_in_another_case_is_read_and_an_unknown_member_is_left_out() 
             "read/member.ignored",
             "read/spelling.normalized",
             "read/spelling.normalized",
-            "read/spelling.normalized",
         ]
     );
+}
+
+#[test]
+fn an_old_root_repro_member_is_ignored_and_reported() {
+    let (ir, mut value) = wire();
+    value["repro"] = json!({"signature": {"stage": "future"}});
+    let result = read(value.to_string().as_bytes());
+    assert_eq!(result.document, ir);
+    assert_eq!(codes(&result.report), ["read/member.ignored"]);
 }
 
 #[test]
@@ -668,7 +709,6 @@ fn a_record_past_the_expression_bound_is_given_up() {
         value: None,
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: std::collections::BTreeMap::new(),
         source_settings: std::collections::BTreeMap::new(),
@@ -824,47 +864,6 @@ fn a_key_restated_with_different_values_in_a_kept_record_is_given_up_as_parts() 
     assert_eq!(read.document.native_unknowns("cadir").unwrap().len(), 2);
 }
 
-/// The `object` of the view presentations in `read`.
-fn view_objects(read: &CadirRead) -> Vec<Option<String>> {
-    read.document
-        .model
-        .view_presentations
-        .iter()
-        .map(|view| {
-            view.object
-                .as_ref()
-                .map(|object| object.as_str().to_owned())
-        })
-        .collect()
-}
-
-/// A view presentation whose `object` names a neutral record the read gives
-/// up keeps no link to it (§3.3).
-#[test]
-fn a_view_presentation_keeps_no_object_of_a_given_up_point() {
-    let (_, mut value) = wire();
-    let point = points(&mut value)[0]["id"].as_str().unwrap().to_owned();
-    value["model"]["view_presentations"] = json!([{
-        "id": "test:model:view#1", "object": point, "order": 0, "properties": {}
-    }]);
-    points(&mut value)[0]["position"] = json!("not a point");
-    let read = read(value.to_string().as_bytes());
-    assert!(read
-        .document
-        .geometry
-        .points
-        .iter()
-        .all(|kept| kept.id.as_str() != point));
-    assert!(
-        view_objects(&read)
-            .iter()
-            .flatten()
-            .all(|object| *object != point),
-        "{:?}",
-        read.report
-    );
-}
-
 /// A drawing whose `object` is `object` and whose `assets` are `assets`.
 fn drawing(object: &str, assets: &[&str]) -> Value {
     json!({
@@ -929,38 +928,6 @@ fn a_drawing_keeps_no_asset_that_is_given_up() {
         drawings(&read)
             .iter()
             .all(|(_, object, assets)| *object != point && !assets.contains(&point)),
-        "{:?}",
-        read.report
-    );
-}
-
-/// A view presentation whose `object` names a native record that the read
-/// gives up for an id stated twice with different values keeps no link to
-/// it (§3.3).
-#[test]
-fn a_view_presentation_keeps_no_object_of_a_repeated_native_record() {
-    const OBJECT: &str = "test:native:object#1";
-    let (_, mut value) = wire();
-    value["native"]["test"] = json!({"objects": [
-        {"id": OBJECT, "label": "a"},
-        {"id": OBJECT, "label": "b"}
-    ]});
-    value["model"]["view_presentations"] = json!([{
-        "id": "test:model:view#1", "object": OBJECT, "order": 0, "properties": {}
-    }]);
-    let read = read(value.to_string().as_bytes());
-    assert!(
-        codes(&read.report)
-            .iter()
-            .any(|code| code == "read/record.repeated"),
-        "{:?}",
-        read.report
-    );
-    assert!(
-        view_objects(&read)
-            .iter()
-            .flatten()
-            .all(|object| object != OBJECT),
         "{:?}",
         read.report
     );

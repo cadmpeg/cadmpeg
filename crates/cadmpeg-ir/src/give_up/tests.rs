@@ -276,7 +276,6 @@ fn feature(name: &str, operation: serde_json::Value) -> Feature {
         },
         placement: None,
         component: None,
-        driven_by: None,
         native_ref: None,
     }
 }

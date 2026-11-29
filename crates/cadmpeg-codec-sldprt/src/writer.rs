@@ -100,6 +100,7 @@ pub(crate) struct SemanticOutput {
     /// The construction edits of the written features and what the rest of
     /// the document reads back as.
     pub(crate) claims: crate::history::write::read_back::ReadBackClaims,
+    pub(crate) marked: BTreeSet<String>,
     /// The retained source image decoded again, when the write compared the
     /// document with it.
     pub(crate) source: Option<Arc<RetainedSource>>,
@@ -1109,6 +1110,7 @@ pub(crate) fn write_semantic_with_records_cached(
         unwritten_edits,
         written,
         claims,
+        marked,
         source: source_baseline.clone(),
         losses,
     })
@@ -1462,8 +1464,6 @@ fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
         assembly_joints: Omitted,
         drawings: Omitted,
         semantic_annotations: Omitted,
-        presentation_documents: Omitted,
-        view_presentations: Omitted,
         tessellations: Written,
         point_clouds: Omitted,
         history_bodies: Ignored,
@@ -1523,8 +1523,6 @@ pub(crate) fn stored_part_coverage() -> ArenaDispositions {
         assembly_joints: Reported,
         drawings: Reported,
         semantic_annotations: Reported,
-        presentation_documents: Reported,
-        view_presentations: Reported,
         tessellations: Reported,
         point_clouds: Reported,
         history_bodies: Reported,

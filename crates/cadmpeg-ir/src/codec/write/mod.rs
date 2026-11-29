@@ -48,9 +48,8 @@ mod native;
 pub use loss::{
     carried_source_losses, definition_placed, dependency_cycle_broken, edit_dropped,
     edit_dropped_note, edit_unverified, evaluation_missing, evaluation_stale, face_partial,
-    feature_lowered, fit_dropped, fit_restated, general_tolerance_dropped,
-    general_tolerance_restated, link_unwritten, native_records_omitted, output_empty,
-    parameter_flattened, parameter_renamed, partial_topology_omitted, record_invalid,
+    feature_lowered, fit_dropped, fit_restated, link_unwritten, native_records_omitted,
+    output_empty, parameter_flattened, parameter_renamed, partial_topology_omitted, record_invalid,
     record_residual_unavailable, rule_invalid, solid_partial, value_quantized, value_unwritable,
 };
 mod partial;
@@ -1579,18 +1578,11 @@ fn within_the_bounds(
 }
 
 /// The CADIR empty file of `ir` (§3.4): no records, with the document-level
-/// fields of `ir`, its `fragment` flag, `repro` metadata, scope, source
-/// metadata, tolerances and up axis. Its `repro` has no root, manifest row or
-/// incomplete reason, since the file holds no record they describe.
+/// fields of `ir`, its `fragment` flag, scope, source metadata, tolerances
+/// and up axis.
 fn without_records(ir: &CadIr) -> CadIr {
     let mut empty = CadIr::empty();
     empty.fragment = ir.fragment;
-    empty.repro.clone_from(&ir.repro);
-    if let Some(repro) = &mut empty.repro {
-        repro.roots.clear();
-        repro.manifest.clear();
-        repro.incomplete_reason = None;
-    }
     empty.source.clone_from(&ir.source);
     empty.tolerances = ir.tolerances;
     empty.up_axis = ir.up_axis;

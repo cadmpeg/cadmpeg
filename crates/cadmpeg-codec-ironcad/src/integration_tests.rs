@@ -851,7 +851,10 @@ fn part_properties_mass_and_scene_units_are_transferred() {
         .unwrap();
     let units = root.units.as_ref().unwrap();
     assert_eq!(units.length, cadmpeg_ir::design::units::UnitSymbol::Mm);
-    assert_eq!(units.angle, cadmpeg_ir::design::units::UnitSymbol::Deg);
+    assert_eq!(
+        units.angle,
+        Some(cadmpeg_ir::design::units::UnitSymbol::Deg)
+    );
     assert_eq!(units.mass, Some(cadmpeg_ir::design::units::UnitSymbol::Kg));
 }
 

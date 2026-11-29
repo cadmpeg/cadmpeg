@@ -29,7 +29,7 @@
       "evaluations": [],
       "features": [
         {
-          "component": "usd:stage:definition#/Arm",
+          "component": "usd:stage:root#stage",
           "definition": {
             "operation": {
               "kind": "joint",
@@ -128,6 +128,12 @@
                                   "context": {
                                     "kind": "occurrence",
                                     "value": [
+                                      {
+                                        "occurrence": {
+                                          "kind": "occurrence",
+                                          "value": "usd:stage:occurrence#/Arm"
+                                        }
+                                      },
                                       {
                                         "occurrence": {
                                           "kind": "occurrence",
@@ -1069,7 +1075,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -1084,7 +1089,6 @@
             "usd:stage:occurrence#/Arm/Upper",
             "usd:stage:occurrence#/Arm/Slider"
           ],
-          "representations": [],
           "source_name": "Arm",
           "storage": {
             "kind": "embedded"
@@ -1100,7 +1104,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Arm/Base/Geom"
           ],
-          "representations": [],
           "source_name": "Base",
           "storage": {
             "kind": "embedded"
@@ -1114,7 +1117,6 @@
           "kind": "object",
           "native_ref": "/Arm/Base/Geom",
           "occurrences": [],
-          "representations": [],
           "source_name": "Geom",
           "storage": {
             "kind": "embedded"
@@ -1130,7 +1132,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Arm/Slider/Geom"
           ],
-          "representations": [],
           "source_name": "Slider",
           "storage": {
             "kind": "embedded"
@@ -1144,7 +1145,6 @@
           "kind": "object",
           "native_ref": "/Arm/Slider/Geom",
           "occurrences": [],
-          "representations": [],
           "source_name": "Geom",
           "storage": {
             "kind": "embedded"
@@ -1160,7 +1160,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Arm/Upper/Geom"
           ],
-          "representations": [],
           "source_name": "Upper",
           "storage": {
             "kind": "embedded"
@@ -1174,7 +1173,6 @@
           "kind": "object",
           "native_ref": "/Arm/Upper/Geom",
           "occurrences": [],
-          "representations": [],
           "source_name": "Geom",
           "storage": {
             "kind": "embedded"
@@ -1188,7 +1186,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Arm"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -1416,8 +1413,7 @@
           "texture_coordinates": [],
           "triangle_groups": []
         }
-      ],
-      "view_presentations": []
+      ]
     },
     "native": {},
     "scope": {

@@ -142,12 +142,6 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "ProceduralSurfaceDefinitionWire::Unknown",
     ),
     (
-        "crates/cadmpeg-ir/src/document.rs",
-        "CadIr",
-        "repro",
-        "CadIrReadWire",
-    ),
-    (
         "crates/cadmpeg-ir/src/repro.rs",
         "Bundle",
         "incomplete_reason",

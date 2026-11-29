@@ -88,7 +88,7 @@ fn judge_settled(
         claims,
         &UnwrittenEdits::default(),
         ((source, &Document::of(source).unwrap()), &[], &[]),
-        written,
+        (written, &std::collections::BTreeSet::new()),
         Some(settled),
         &mut |_| Vec::new(),
     )
@@ -545,7 +545,7 @@ fn a_difference_the_unedited_write_has_is_named_by_arena() {
         &claims,
         &UnwrittenEdits::default(),
         ((&source, &Document::of(&source).unwrap()), &[], &[]),
-        &written,
+        (&written, &std::collections::BTreeSet::new()),
         Some(&HashSet::new()),
         &mut |stated| {
             let read = Document::of(&round_trip).unwrap();

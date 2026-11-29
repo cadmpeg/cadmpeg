@@ -5560,7 +5560,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -5571,7 +5570,6 @@
           "id": "alibre:model:product-definition#root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -5581,8 +5579,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "alibre": {
@@ -6927,7 +6924,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "024e3091ac35498bdf1d4b8b7c0e57ff79f9893efad518235c7f74023c24fdb9",
+    "content_digest": "9a8838703f3f6ab973f5aab7dfa8ad16328aa39b27046c74ec314b79d8019b76",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
     "retained_records": {

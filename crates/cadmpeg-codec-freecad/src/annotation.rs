@@ -110,7 +110,7 @@ pub(crate) fn transfer_neutral(
     properties: &[PropertyRecord],
     link_targets: &crate::drawing::LinkTargets,
 ) -> Result<(), CodecError> {
-    for (order, record) in records.iter().enumerate() {
+    for record in records {
         let schema = annotation_schema(record.kind);
         let mut owned = Vec::new();
         owned.extend(
@@ -160,10 +160,7 @@ pub(crate) fn transfer_neutral(
                     .map_err(CodecError::malformed)?,
                 schema.kind.clone(),
                 record.kind.as_str().to_owned(),
-                u32::try_from(order).map_err(|_| {
-                    CodecError::malformed(format_args!("FreeCAD ordinal {order} exceeds u32"))
-                })?,
-                record.id.clone(),
+                Some(record.id.clone()),
             )
         });
     }
