@@ -129,8 +129,6 @@ cadmpeg_ir::loss_codes! {
     /// A topology record names a record that does not resolve: it is withheld
     /// with the records that need it.
     TopologyRecordUnresolved => ("topology.record-unresolved", Warning, TopologyNotTransferred),
-    /// A semantic annotation order is past the stated annotation order width.
-    SemanticAnnotationOrderUnstatable => ("annotation.semantic-order-unstatable", Warning, MetadataNotTransferred),
     /// A record search reached its local work bound and skipped the records
     /// it was locating.
     SourceScanBounded => ("source.scan-bounded", Warning, ObjectRecordsUntransferred),
@@ -262,7 +260,6 @@ mod tests {
                 "topology.face-boundary-unstated",
                 "topology.shell-withheld",
                 "topology.record-unresolved",
-                "annotation.semantic-order-unstatable",
                 "source.scan-bounded",
                 "native.record-identity-bounded",
                 "container.display-jt-arithmetic-lane-bounded",

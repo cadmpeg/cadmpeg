@@ -4265,7 +4265,6 @@
             "unit_shown": false
           },
           "object": "fcstd:native:object#Angle",
-          "order": 6,
           "parameters": {
             "AngleOverride": "<Property name=\"AngleOverride\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
             "Arbitrary": "<Property name=\"Arbitrary\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
@@ -4376,7 +4375,6 @@
             "unit_shown": false
           },
           "object": "fcstd:native:object#Diameter",
-          "order": 5,
           "parameters": {
             "AngleOverride": "<Property name=\"AngleOverride\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
             "Arbitrary": "<Property name=\"Arbitrary\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
@@ -4477,7 +4475,6 @@
             "unit_shown": false
           },
           "object": "fcstd:native:object#Euclidean",
-          "order": 2,
           "parameters": {
             "AngleOverride": "<Property name=\"AngleOverride\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
             "Arbitrary": "<Property name=\"Arbitrary\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
@@ -4578,7 +4575,6 @@
             "unit_shown": false
           },
           "object": "fcstd:native:object#Length",
-          "order": 0,
           "parameters": {
             "AngleOverride": "<Property name=\"AngleOverride\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
             "Arbitrary": "<Property name=\"Arbitrary\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
@@ -4662,7 +4658,6 @@
           "kind": "text",
           "native_ref": "fcstd:native:annotation#Note",
           "object": "fcstd:native:object#Note",
-          "order": 1,
           "parameters": {
             "Caption": "<Property name=\"Caption\" type=\"App::PropertyString\" status=\"134217728\">\n                    <String value=\"\"/>\n                </Property>",
             "ExpressionEngine": "<Property name=\"ExpressionEngine\" type=\"App::PropertyExpressionEngine\" status=\"67108864\">\n                    <ExpressionEngine count=\"0\">\n                    </ExpressionEngine>\n                </Property>",
@@ -4731,7 +4726,6 @@
             "unit_shown": false
           },
           "object": "fcstd:native:object#Radius",
-          "order": 4,
           "parameters": {
             "AngleOverride": "<Property name=\"AngleOverride\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
             "Arbitrary": "<Property name=\"Arbitrary\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
@@ -4832,7 +4826,6 @@
             "unit_shown": false
           },
           "object": "fcstd:native:object#TriangleBase",
-          "order": 7,
           "parameters": {
             "AngleOverride": "<Property name=\"AngleOverride\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
             "Arbitrary": "<Property name=\"Arbitrary\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
@@ -4933,7 +4926,6 @@
             "unit_shown": false
           },
           "object": "fcstd:native:object#Vertical",
-          "order": 3,
           "parameters": {
             "AngleOverride": "<Property name=\"AngleOverride\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
             "Arbitrary": "<Property name=\"Arbitrary\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",

@@ -455,7 +455,7 @@ fn the_cadir_writer_drops_a_record_whose_expression_does_not_print() {
 }
 
 /// Sets each document-level field of `ir` to a value other than its default:
-/// `fragment`, `repro`, source metadata, tolerances and up axis.
+/// `fragment`, source metadata, tolerances and up axis.
 fn state_document_fields(ir: &mut CadIr) {
     ir.fragment = true;
     ir.up_axis = Some(crate::up_axis::UpAxis::Y);
@@ -468,47 +468,14 @@ fn state_document_fields(ir: &mut CadIr) {
     );
     ir.tolerances.linear =
         crate::scalar::PositiveLength::new(ir.tolerances.linear.get() * 2.0).unwrap();
-    let finding = Finding {
-        rule: crate::rule_name!("test.unresolved-link"),
-        check: Check::NativeLinks,
-        severity: Severity::Error,
-        entity: None,
-        related: Vec::new(),
-        message: "unresolved link".into(),
-    };
-    ir.repro = Some(Box::new(crate::repro::BundleMetadata {
-        signature: crate::repro::Signature::new(
-            &finding,
-            crate::codec_id!("cadir"),
-            crate::repro::Stage::Check,
-        ),
-        roots: vec!["test:design:parameter#root".to_owned()],
-        context: crate::attributes::AttributeJson::Null,
-        manifest: vec![crate::repro::ManifestEntry {
-            arena: cadmpeg_core::text::NonBlankString::new("design.parameters").unwrap(),
-            rows: 1,
-            serialized_bytes: 2,
-            description: "parameters".to_owned(),
-        }],
-        incomplete_reason: cadmpeg_core::text::NonBlankString::new("bounded cut"),
-    }));
 }
 
 /// `written` holds no record and states each document-level field as `ir`
-/// states it, except that `repro` has no root, manifest row or incomplete
-/// reason: each describes records of the file (§3.4).
+/// states it (§3.4).
 fn assert_document_fields_without_records(ir: &CadIr, written: &CadIr) {
     assert_eq!(written.entity_count(), 0);
     assert!(written.native.0.is_empty());
     assert_eq!(written.fragment, ir.fragment);
-    let mut repro = ir.repro.clone();
-    if let Some(repro) = &mut repro {
-        repro.roots.clear();
-        repro.manifest.clear();
-        repro.incomplete_reason = None;
-    }
-    assert_eq!(written.repro, repro);
-    assert!(written.repro.is_some());
     assert_eq!(written.scope(), ir.scope());
     assert_eq!(written.source, ir.source);
     assert_eq!(written.tolerances, ir.tolerances);
