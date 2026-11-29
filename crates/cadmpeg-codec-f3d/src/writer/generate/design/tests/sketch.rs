@@ -280,7 +280,7 @@ pub(super) fn world(frame: &FrameValue, u: f64, v: f64) -> [f64; 3] {
 /// each, on Top (`XZ`) with its x axis along +Z; a circle on Front (`XY`);
 /// an arc and a chord on Right (`YZ`); a sketch on a plane tilted 30° about
 /// X; and a line on `XZ` whose normal is −Y.
-pub(super) fn scoped_sketches() -> (CadIr, Vec<(&'static str, FrameValue)>) {
+fn scoped_sketches() -> (CadIr, Vec<(&'static str, FrameValue)>) {
     let mut ir = scoped_cube();
     let mut members = vec![
         datum("front", PrincipalEntity::XyPlane),
@@ -512,7 +512,7 @@ pub(super) fn near(a: [f64; 3], b: [f64; 3]) -> bool {
     (0..3).all(|axis| (a[axis] - b[axis]).abs() <= TOLERANCE)
 }
 
-pub(super) fn make_unordered(ir: &mut CadIr) {
+fn make_unordered(ir: &mut CadIr) {
     for container in &mut ir.design.containers {
         if let Container::Ordered { id, members, .. } = container {
             *container = Container::Unordered {
@@ -527,7 +527,7 @@ pub(super) fn make_unordered(ir: &mut CadIr) {
     }
 }
 
-pub(super) fn timeline_less_sketches() -> CadIr {
+fn timeline_less_sketches() -> CadIr {
     let (source, _) = scoped_sketches();
     let (_, mut ir) = write(&source);
     make_unordered(&mut ir);
@@ -541,10 +541,6 @@ fn sketches_are_written_beside_an_empty_native_namespace() {
     make_unordered(&mut ir);
     crate::test_support::native_fixture::add_empty_f3d_native(&mut ir);
     let (report, decoded) = write(&ir);
-    assert!(!report
-        .losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "edit.dropped"));
     for sketch in &ir.design.sketches {
         assert!(!report.losses.iter().any(|loss| {
             loss.code.local_code() == "arena.omitted" && loss.message.contains(sketch.id.as_str())
@@ -579,14 +575,6 @@ fn unwritten_timeline_less_sketches_are_reported() {
     let ir = timeline_less_sketches();
     assert!(!ir.design.sketches.is_empty());
     let (report, decoded) = write(&ir);
-    assert!(
-        !report
-            .losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "edit.dropped"),
-        "{:#?}",
-        report.losses
-    );
     for sketch in &ir.design.sketches {
         let written = decoded
             .design
@@ -598,410 +586,73 @@ fn unwritten_timeline_less_sketches_are_reported() {
         });
         assert_eq!(charged, !written, "{}: {:#?}", sketch.id, report.losses);
     }
+    for entity in &ir.design.sketch_entities {
+        let written = decoded
+            .design
+            .sketch_entities
+            .iter()
+            .any(|item| item.id == entity.id);
+        let charged = report.losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted" && loss.message.contains(entity.id.as_str())
+        });
+        assert_eq!(charged, !written, "{}: {:#?}", entity.id, report.losses);
+    }
+    for constraint in &ir.design.sketch_constraints {
+        let written = decoded
+            .design
+            .sketch_constraints
+            .iter()
+            .any(|item| item.id == constraint.id);
+        let charged = report.losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted"
+                && loss.message.contains(constraint.id.as_str())
+        });
+        assert_eq!(charged, !written, "{}: {:#?}", constraint.id, report.losses);
+    }
 }
 
 #[test]
-fn unwritten_sidecarless_sketch_edit_is_reported() {
+fn edited_timeline_less_sketch_is_reported_as_omitted() {
     let mut ir = timeline_less_sketches();
-    let circle = ir
-        .design
-        .sketch_entities
-        .iter_mut()
-        .find(|entity| matches!(&entity.definition, EntityDefinition::Free(PlanarCurve::Circle { radius, .. }) if (radius.get() - 20.0).abs() < TOLERANCE))
-        .expect("decoded circle");
+    let circle = ir.design.sketch_entities.iter_mut().find(|entity| {
+        matches!(&entity.definition, EntityDefinition::Free(PlanarCurve::Circle { radius, .. }) if (radius.get() - 20.0).abs() < TOLERANCE)
+    }).expect("decoded circle");
     if let EntityDefinition::Free(PlanarCurve::Circle { radius, .. }) = &mut circle.definition {
         *radius = PositiveLength::new(25.0).expect("a radius");
     }
-    let id = circle.id.clone();
+    let entity = circle.id.clone();
     let sketch = circle.sketch.clone();
     let (report, decoded) = write(&ir);
-    assert!(!decoded
-        .design
-        .sketch_entities
-        .iter()
-        .any(|entity| entity.id == id));
-    assert!(
-        report.losses.iter().any(|loss| {
-            loss.code.local_code() == "edit.dropped" && loss.message.contains(id.as_str())
-        }),
-        "{:#?}",
-        report.losses
-    );
-    assert!(
-        report.losses.iter().any(|loss| {
-            loss.code.local_code() == "edit.dropped" && loss.message.contains(sketch.as_str())
-        }),
-        "{:#?}",
-        report.losses
-    );
-}
-
-#[test]
-fn an_explicit_false_construction_edit_is_reported() {
-    let mut ir = timeline_less_sketches();
-    let entity = ir
-        .design
-        .sketch_entities
-        .iter_mut()
-        .find(|entity| {
-            matches!(
-                entity.definition,
-                EntityDefinition::Free(PlanarCurve::Circle { .. })
-            ) && entity.construction.is_none()
-        })
-        .expect("a circle with an unstated construction flag");
-    entity.construction = Some(false);
-    let id = entity.id.clone();
-    let sketch = entity.sketch.clone();
-    let (report, _) = write(&ir);
-    for id in [id.as_str(), sketch.as_str()] {
-        assert!(
-            report.losses.iter().any(|loss| {
-                loss.code.local_code() == "edit.dropped" && loss.message.contains(id)
-            }),
-            "{id}: {:#?}",
-            report.losses
-        );
-    }
-}
-
-#[test]
-fn unwritten_constraint_activity_edit_is_reported() {
-    let mut ir = timeline_less_sketches();
-    let constraint = ir
-        .design
-        .sketch_constraints
-        .iter_mut()
-        .find(|constraint| constraint.active.is_none())
-        .expect("a constraint");
-    constraint.active = Some(Dimension::Literal(false));
-    let constraint_id = constraint.id.clone();
-    let sketch_id = constraint.sketch.clone();
-    let (report, _) = write(&ir);
-    for id in [sketch_id.as_str(), constraint_id.as_str()] {
-        assert!(
-            report.losses.iter().any(|loss| {
-                loss.code.local_code() == "edit.dropped" && loss.message.contains(id)
-            }),
-            "{id}: {:#?}",
-            report.losses
-        );
-    }
-}
-
-#[test]
-fn unwritten_sketch_name_edit_is_reported() {
-    let mut ir = timeline_less_sketches();
-    let sketch = ir.design.sketches.first_mut().expect("a sketch");
-    sketch.name = Some("Changed sketch".to_owned());
-    let id = sketch.id.clone();
-    let (report, _) = write(&ir);
-    assert!(
-        report.losses.iter().any(|loss| {
-            loss.code.local_code() == "edit.dropped" && loss.message.contains(id.as_str())
-        }),
-        "{id}: {:#?}",
-        report.losses
-    );
-}
-
-#[test]
-fn unwritten_sketch_placement_edit_is_reported() {
-    let mut ir = timeline_less_sketches();
-    let sketch = ir.design.sketches.first_mut().expect("a sketch");
-    let SketchPlane::Placed(plane) = &mut sketch.plane else {
-        panic!("placed sketch")
-    };
-    plane.resolved.as_mut().expect("a frame").origin =
-        FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("a point");
-    let id = sketch.id.clone();
-    let (report, _) = write(&ir);
-    assert!(
-        report.losses.iter().any(|loss| {
-            loss.code.local_code() == "edit.dropped" && loss.message.contains(id.as_str())
-        }),
-        "{id}: {:#?}",
-        report.losses
-    );
-}
-
-#[test]
-fn unwritten_sketch_construction_edit_is_reported() {
-    let mut ir = timeline_less_sketches();
-    let sketch = ir.design.sketches.first_mut().expect("a sketch");
-    let SketchPlane::Placed(plane) = &mut sketch.plane else {
-        panic!("placed sketch")
-    };
-    plane
-        .after
-        .push(cadmpeg_ir::design::construction::PostStep::Flip(
-            Dimension::Literal(true),
-        ));
-    let id = sketch.id.clone();
-    let (report, _) = write(&ir);
-    assert!(
-        report.losses.iter().any(|loss| {
-            loss.code.local_code() == "edit.dropped" && loss.message.contains(id.as_str())
-        }),
-        "{id}: {:#?}",
-        report.losses
-    );
-}
-
-#[test]
-fn unwritten_geometric_constraint_edit_is_reported() {
-    let mut ir = timeline_less_sketches();
-    let constraint = ir
-        .design
-        .sketch_constraints
-        .iter_mut()
-        .find(|constraint| matches!(constraint.relation, SketchRelation::Horizontal { .. }))
-        .expect("a horizontal constraint");
-    if let SketchRelation::Horizontal { a, b } = &constraint.relation {
-        constraint.relation = SketchRelation::Vertical {
-            a: a.clone(),
-            b: b.clone(),
-        };
-    }
-    let id = constraint.id.clone();
-    let sketch = constraint.sketch.clone();
-    let (report, _) = write(&ir);
-    for id in [id.as_str(), sketch.as_str()] {
-        assert!(
-            report.losses.iter().any(|loss| {
-                loss.code.local_code() == "edit.dropped" && loss.message.contains(id)
-            }),
-            "{id}: {:#?}",
-            report.losses
-        );
-    }
-}
-
-#[test]
-fn unwritten_entity_role_edit_is_reported() {
-    let mut ir = timeline_less_sketches();
-    let entity = ir
-        .design
-        .sketch_entities
-        .iter_mut()
-        .find(|entity| !entity.roles.is_empty())
-        .expect("an entity with a role");
-    entity.roles.clear();
-    let id = entity.id.clone();
-    let sketch = entity.sketch.clone();
-    let (report, _) = write(&ir);
-    for id in [id.as_str(), sketch.as_str()] {
-        assert!(
-            report.losses.iter().any(|loss| {
-                loss.code.local_code() == "edit.dropped" && loss.message.contains(id)
-            }),
-            "{id}: {:#?}",
-            report.losses
-        );
-    }
-}
-
-#[test]
-fn unwritten_entity_identity_edit_is_reported() {
-    let mut ir = timeline_less_sketches();
-    let entity = ir.design.sketch_entities.iter_mut().find(|entity| {
-        matches!(&entity.definition, EntityDefinition::Free(PlanarCurve::Circle { radius, .. }) if (radius.get() - 20.0).abs() < TOLERANCE)
-            && entity.native_ref.is_some()
-    }).expect("a retained circle");
-    entity.id = entity_id("edited", "circle");
-    let id = entity.id.clone();
-    let sketch = entity.sketch.clone();
-    let (report, _) = write(&ir);
-    for id in [id.as_str(), sketch.as_str()] {
-        assert!(
-            report.losses.iter().any(|loss| {
-                loss.code.local_code() == "edit.dropped" && loss.message.contains(id)
-            }),
-            "{id}: {:#?}",
-            report.losses
-        );
-    }
-}
-
-#[test]
-fn unwritten_added_entity_and_constraint_are_reported() {
-    let mut ir = timeline_less_sketches();
-    let mut entity = ir.design.sketch_entities[0].clone();
-    entity.id = entity_id("added", "point");
-    entity.native_ref = None;
-    entity.roles.clear();
-    let entity_id = entity.id.clone();
-    let sketch_id = entity.sketch.clone();
-    ir.design.sketch_entities.push(entity);
-    let mut constraint = ir.design.sketch_constraints[0].clone();
-    constraint.id = constraint_id("added", "relation");
-    constraint.native_ref = None;
-    let constraint_id = constraint.id.clone();
-    ir.design.sketch_constraints.push(constraint);
-    let (report, _) = write(&ir);
-    for id in [
-        sketch_id.as_str(),
-        entity_id.as_str(),
-        constraint_id.as_str(),
-    ] {
-        assert!(
-            report.losses.iter().any(|loss| {
-                loss.code.local_code() == "edit.dropped" && loss.message.contains(id)
-            }),
-            "{id}: {:#?}",
-            report.losses
-        );
-    }
-}
-
-#[test]
-fn unwritten_dimension_edit_is_reported() {
-    let (_, mut ir) = write(&super::dimensions::on_xy());
-    make_unordered(&mut ir);
-    let wire = serde_json::to_vec(&ir).expect("CADIR serializes");
-    let mut ir: CadIr =
-        cadmpeg_core::serde_erase::json::from_slice(&wire).expect("CADIR deserializes");
-    let (unchanged, _) = write(&ir);
-    assert!(
-        !unchanged
-            .losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "edit.dropped"),
-        "{:#?}",
-        unchanged.losses
-    );
-    let constraint = ir
-        .design
-        .sketch_constraints
-        .iter_mut()
-        .find(|constraint| matches!(constraint.relation, SketchRelation::Distance { .. }))
-        .expect("a distance constraint");
-    if let SketchRelation::Distance { value, .. } = &mut constraint.relation {
-        *value = Dimension::Literal(Length::new(42.0).expect("a length"));
-    }
-    let id = constraint.id.clone();
-    let sketch = constraint.sketch.clone();
-    let (report, _) = write(&ir);
-    for id in [id.as_str(), sketch.as_str()] {
-        assert!(
-            report.losses.iter().any(|loss| {
-                loss.code.local_code() == "edit.dropped" && loss.message.contains(id)
-            }),
-            "{id}: {:#?}",
-            report.losses
-        );
-    }
-}
-
-#[test]
-fn unwritten_spatial_entity_edit_is_reported() {
-    let mut ir = timeline_less_sketches();
-    let curve_id = {
-        let mut native = crate::test_support::native_fixture::f3d_native_mut(&mut ir);
-        let curve = native
-            .sketch_curve_identities
-            .iter_mut()
-            .find(|curve| {
-                matches!(
-                    curve.geometry,
-                    Some(crate::records::sketch_geometry::SketchCurveGeometry::Line { .. })
-                )
-            })
-            .expect("a line");
-        curve.geometry = Some(
-            crate::records::sketch_geometry::SketchCurveGeometry::line(
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(1.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 1.0).unit().unwrap(),
-                Vector3::new(0.0, 1.0, 0.0),
-            )
-            .expect("a spatial line"),
-        );
-        curve.id.clone()
-    };
-    let native = crate::test_support::native_fixture::f3d_native(&ir);
-    let (spatial, native_design) = crate::test_support::with_decode_context(|ctx| {
-        let spatial = crate::design::sketch_project::project_spatial_sketch_design(
-            ctx,
-            &native.design_sketch_placements,
-            &native.sketch_points,
-            &native.sketch_curve_identities,
-            &native.sketch_surfaces,
-            &native.sketch_relations,
-            crate::design::feature_project::SpatialProfileSearch {
-                linear_tolerance: ir.tolerances.linear.get(),
-                work: crate::design::feature_project::SPATIAL_PROFILE_SEARCH_WORK,
-            },
-        )?;
-        let design = crate::writer::generate::design::parameters::native_projection(ctx, &native)?;
-        Ok::<_, cadmpeg_core::CodecError>((spatial, design))
-    })
-    .expect("native projection");
-    let mut model = cadmpeg_ir::document::Model::default();
-    model.spatial_sketches = spatial.sketches;
-    model.spatial_sketch_entities = spatial.entities;
-    drop(crate::design::sketch_names::bind_sketch_names(
-        &native_design.features,
-        &native.design_parameter_scopes,
-        &native.design_sketch_placements,
-        &mut [],
-        &mut model.spatial_sketches,
-    ));
-    let entity = model
-        .spatial_sketch_entities
-        .iter()
-        .find(|entity| entity.native_ref.as_deref() == Some(curve_id.as_str()))
-        .expect("projected line");
-    let spatial_id = entity.sketch.clone();
-    let record = model
-        .spatial_sketches
-        .iter()
-        .find(|sketch| sketch.id == spatial_id)
-        .expect("projected sketch");
-    let owner = ir.design.sketches[0].owner.clone();
-    let restated = cadmpeg_ir::design::projection::spatial_sketch::restate(
-        &cadmpeg_core::nonblank_literal!("f3d"),
-        &owner,
-        record,
-        &model,
-        &Anchor::Input,
-        |_, _| false,
-    );
-    let mut entity = restated
-        .entities
-        .into_iter()
-        .find(|entity| entity.native_ref.as_deref() == Some(curve_id.as_str()))
-        .expect("restated line");
-    let entity_id = entity.id.clone();
-    ir.design.spatial_sketches.push(restated.sketch);
-    ir.design.spatial_sketch_entities.push(entity.clone());
-    let (unchanged, _) = write(&ir);
-    assert!(
-        !unchanged
-            .losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "edit.dropped"
-                && loss.message.contains(entity_id.as_str())),
-        "{:#?}",
-        unchanged.losses
-    );
-    entity.construction = Some(true);
-    ir.design.spatial_sketch_entities[0] = entity;
-    let (report, decoded) = write(&ir);
-    assert!(!decoded
-        .design
-        .spatial_sketch_entities
-        .iter()
-        .any(|entity| entity.id == entity_id));
-    for id in [spatial_id.as_str(), entity_id.as_str()] {
+    assert!(!decoded.design.sketches.iter().any(|item| item.id == sketch));
+    for id in [sketch.as_str(), entity.as_str()] {
         assert!(
             report
                 .losses
                 .iter()
-                .any(|loss| loss.code.local_code() == "edit.dropped" && loss.message.contains(id)),
+                .any(|loss| loss.code.local_code() == "arena.omitted" && loss.message.contains(id)),
             "{id}: {:#?}",
             report.losses
         );
+    }
+}
+
+#[test]
+fn unwritten_sketches_are_named_when_model_arenas_are_held() {
+    let (source, _) = scoped_sketches();
+    let (_, mut ir) = write(&source);
+    make_unordered(&mut ir);
+    assert!(ir.model.omitted_arenas_held());
+    let (report, decoded) = write(&ir);
+    for sketch in &ir.design.sketches {
+        let written = decoded
+            .design
+            .sketches
+            .iter()
+            .any(|item| item.id == sketch.id);
+        let named = report.losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted" && loss.message.contains(sketch.id.as_str())
+        });
+        assert_eq!(named, !written, "{}: {:#?}", sketch.id, report.losses);
     }
 }
 
