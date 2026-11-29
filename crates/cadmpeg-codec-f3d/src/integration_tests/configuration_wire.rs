@@ -803,7 +803,7 @@ fn synthesis_writes_the_active_row_selected_through_the_editor() {
         .unwrap()
         .definition
         .clone();
-    ir.edit()
+    ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
         .unwrap()
         .set_active_configuration(&scope, &b)
         .unwrap();

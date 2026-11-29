@@ -43,6 +43,13 @@ pub(in crate::design) fn reads<T: Serialize + DeserializeOwned>(
     json::to_value(read).map_err(|error| error.to_string())
 }
 
+#[test]
+fn removed_general_tolerance_is_not_an_arm() {
+    assert!(reads::<Tolerance>(&json!({"kind": "general"})).is_err());
+    let basic = json!({"kind": "basic"});
+    assert_eq!(reads::<Tolerance>(&basic).unwrap(), basic);
+}
+
 /// The reader of each adjacently tagged design enum with a unit variant, by
 /// the enum's name.
 fn readers() -> BTreeMap<&'static str, Reader> {

@@ -2779,8 +2779,6 @@ pub(crate) struct Arenas<'a> {
 pub struct CadIr {
     /// Closed fragment of a larger document.
     pub fragment: bool,
-    /// Metadata for a reproducible fragment.
-    pub repro: Option<Box<crate::repro::BundleMetadata>>,
     scope: ContentScope,
     /// Source-container metadata.
     pub source: Option<SourceMeta>,
@@ -2852,8 +2850,6 @@ impl fmt::Display for ScopeViolation {
 struct CadIrWriteWire<'a> {
     ir_version: IrVersion,
     fragment: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    repro: Option<&'a crate::repro::BundleMetadata>,
     /// The classes the document holds.
     scope: ContentScope,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2927,8 +2923,6 @@ struct CadIrReadWire {
     )]
     ir_version: Option<serde_json::Value>,
     fragment: bool,
-    #[serde(default, deserialize_with = "deserialize_repro")]
-    repro: Option<Box<crate::repro::BundleMetadata>>,
     scope: ContentScope,
     #[serde(default, deserialize_with = "deserialize_source")]
     source: Option<SourceMeta>,
@@ -2972,7 +2966,6 @@ impl CadIr {
         CadIrWriteWire {
             ir_version: IrVersion,
             fragment: self.fragment,
-            repro: self.repro.as_deref(),
             scope: self.scope,
             source: self.source.as_ref(),
             units: CanonicalUnitsWire::default(),
@@ -3007,7 +3000,6 @@ impl CadIr {
         CadIrWriteWire {
             ir_version: IrVersion,
             fragment: self.fragment,
-            repro: self.repro.as_deref(),
             scope: self.scope,
             source: self.source.as_ref(),
             units: CanonicalUnitsWire::default(),
@@ -3124,7 +3116,6 @@ impl From<CadIrReadWire> for CadIr {
     fn from(wire: CadIrReadWire) -> Self {
         Self {
             fragment: wire.fragment,
-            repro: wire.repro,
             scope: wire.scope,
             source: wire.source,
             tolerances: wire.tolerances,
@@ -3321,7 +3312,6 @@ impl CadIr {
     pub fn empty() -> Self {
         Self {
             fragment: false,
-            repro: None,
             scope: ContentScope::full(),
             source: None,
             tolerances: Tolerances::default(),
@@ -3720,9 +3710,3 @@ cadmpeg_core::named_optional_field!(deserialize_source, SourceMeta, "source");
 cadmpeg_core::named_optional_field!(deserialize_up_axis, UpAxis, "up_axis");
 
 mod identity_rewrite;
-
-cadmpeg_core::named_optional_field!(
-    deserialize_repro,
-    Box<crate::repro::BundleMetadata>,
-    "repro"
-);

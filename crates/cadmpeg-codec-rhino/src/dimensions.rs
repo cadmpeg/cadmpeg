@@ -1503,7 +1503,6 @@ pub(crate) fn project(
     key: &str,
     name: Option<&str>,
     object: &str,
-    order: u32,
 ) -> Result<
     (
         cadmpeg_ir::semantic_annotations::SemanticAnnotation,
@@ -1807,8 +1806,7 @@ pub(crate) fn project(
                 .map_err(|error| cadmpeg_core::CodecError::malformed(error.to_string()))?,
             SemanticAnnotationKind::Dimension,
             runtime_type.to_owned(),
-            order,
-            object.to_owned(),
+            Some(object.to_owned()),
         )
     };
     Ok((annotation, unresolved))
@@ -1836,7 +1834,6 @@ pub(crate) fn semantic_json(dimension: &Dimension) -> Result<String, cadmpeg_cor
         "embedded-history-dimension",
         None,
         "rhino:dimension:annotation#embedded-history-dimension",
-        0,
     )?;
     crate::wire::canonical_json(&DimensionJson(&annotation))
 }
@@ -2486,7 +2483,6 @@ pub(crate) mod tests {
             "embedded-history-dimension",
             None,
             "rhino:dimension:annotation#embedded-history-dimension",
-            0,
         )
         .expect("dimension projection");
         let baseline = cadmpeg_core::json!({

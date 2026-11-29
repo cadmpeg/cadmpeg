@@ -22,7 +22,7 @@ fn property_text(feature: &Feature, name: &str) -> Option<String> {
     feature.properties.get(name).cloned()
 }
 
-pub(super) fn project_fillet(feature: &Feature) -> FeatureDefinition {
+pub(crate) fn project_fillet(feature: &Feature) -> FeatureDefinition {
     let radius = if let Some(radius) = feature
         .parameters
         .get("Radius")
@@ -137,7 +137,7 @@ pub(crate) fn fillet_radius_parameter_has_native_display(
         && dimension_display(expression).is_some()
 }
 
-fn variable_fillet(feature: &Feature) -> bool {
+pub(crate) fn variable_fillet(feature: &Feature) -> bool {
     feature.kind.eq_ignore_ascii_case("VarFillet")
         || feature
             .input_class
@@ -515,7 +515,7 @@ pub(super) fn project_scale(feature: &Feature) -> FeatureDefinition {
     })
 }
 
-pub(super) fn project_chamfer(feature: &Feature) -> FeatureDefinition {
+pub(crate) fn project_chamfer(feature: &Feature) -> FeatureDefinition {
     let length = |name, positional| {
         feature
             .parameters

@@ -522,10 +522,12 @@
           "id": "rhino:model:product-definition#root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "cm"
           }
         }
       ],

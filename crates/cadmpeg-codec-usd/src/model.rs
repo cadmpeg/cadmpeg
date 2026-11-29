@@ -766,14 +766,10 @@ impl Builder<'_, '_, '_, '_> {
             bodies,
             sketches: Vec::new(),
             native_ref: Some(prim.path.clone()),
-            generated_from: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
-            representations: Vec::new(),
             units: None,
-            general_tolerance: None,
-            active: None,
         });
         self.admit("usd_definition")
     }

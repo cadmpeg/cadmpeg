@@ -310,14 +310,10 @@ pub(super) fn decode(
                 native_ref: Some(
                     definition.map_or_else(|| format!("#{step_id}"), |id| format!("#{id}")),
                 ),
-                generated_from: None,
                 storage: cadmpeg_ir::products::Storage::Embedded,
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
-                representations: Vec::new(),
                 units: None,
-                general_tolerance: None,
-                active: None,
             });
 
             let grouped = product_definition_ids_by_source.entry(step_id).or_default();

@@ -727,8 +727,12 @@ fn detect(bytes: &[u8], path: &Path) -> Result<Artifact> {
             Ok(Artifact::Cadir(cadir))
         }
         ArtifactKind::Sidecar => {
-            let sidecar: SidecarProbe = json::from_slice(bytes)
-                .with_context(|| format!("parsing the decode sidecar {}", path.display()))?;
+            let sidecar: SidecarProbe = json::from_slice(bytes).with_context(|| {
+                format!(
+                    "decode sidecar report is unread by this build: {}",
+                    path.display()
+                )
+            })?;
             Ok(Artifact::Sidecar(sidecar))
         }
     }

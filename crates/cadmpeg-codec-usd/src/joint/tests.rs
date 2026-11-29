@@ -14,6 +14,46 @@ use super::{alignment, assembly, design, turned, unturned, Side};
 
 const AXES: [FrameAxis; 3] = [FrameAxis::X, FrameAxis::Y, FrameAxis::Z];
 
+#[test]
+fn a_coupling_with_unavailable_joint_features_is_not_stated() {
+    let body = OccurrenceId::mint("test:model:occurrence#body").unwrap();
+    let connector = || products::JointConnector {
+        operand: JointOperand::occurrence(body.clone(), String::new(), Vec::new()),
+        frame: Transform::identity(),
+        detached: false,
+    };
+    let joints = vec![
+        JointId::mint("test:model:joint#hinge").unwrap(),
+        JointId::mint("test:model:joint#other").unwrap(),
+    ];
+    for kind in [
+        PairedJointKind::Gears {
+            distance: None,
+            distance2: None,
+            ratio: None,
+            coupled_joints: joints.clone(),
+        },
+        PairedJointKind::RackPinion {
+            distance: None,
+            distance2: None,
+            ratio: None,
+            coupled_joints: joints.clone(),
+        },
+    ] {
+        let joint = AssemblyJoint::paired(
+            JointId::mint("test:model:joint#coupling").unwrap(),
+            kind,
+            [connector(), connector()],
+            None,
+        );
+        let sides = [0, 1].map(|_| Side {
+            body: Some(vec![body.clone()]),
+            frame: Transform::identity(),
+        });
+        assert!(design(&joint, FrameAxis::Z, sides, &|_| None).is_none());
+    }
+}
+
 fn index(axis: products::FrameAxis) -> usize {
     match axis {
         products::FrameAxis::X => 0,

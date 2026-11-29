@@ -8,7 +8,7 @@
 //! every other part that breaks its type is given up with an `unknowns`
 //! stub. The read refuses only what §3.3 lists.
 
-mod loss;
+pub(crate) mod loss;
 mod repair;
 mod text;
 
@@ -50,7 +50,6 @@ const MAX_COLLECTION_SITES: usize = 16;
 const ROOT_MEMBERS: &[&str] = &[
     "ir_version",
     "fragment",
-    "repro",
     "scope",
     "source",
     "units",
@@ -841,7 +840,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         let scope = self.required(&mut root, "scope", ContentScope::full());
         let tolerances = self.required(&mut root, "tolerances", Tolerances::default());
         let up_axis = self.optional::<crate::up_axis::UpAxis>(&mut root, "up_axis");
-        let repro = self.optional::<Box<crate::repro::BundleMetadata>>(&mut root, "repro");
         let source = self.optional::<super::SourceMeta>(&mut root, "source");
         let geometry = {
             let mut home = self.home(&mut root, "geometry", Topology::READ_FIELDS);
@@ -876,7 +874,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
         let mut document = CadIr {
             fragment,
-            repro,
             scope,
             source,
             tolerances,

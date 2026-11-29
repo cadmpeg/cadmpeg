@@ -627,7 +627,6 @@
           "kind": "part",
           "native_ref": "/include library/model_1_include/shared/body0",
           "occurrences": [],
-          "representations": [],
           "source_name": "single",
           "storage": {
             "document": {},
