@@ -91,8 +91,14 @@
           "targets": [
             {
               "entity": {
-                "kind": "shape_aspect",
-                "source_id": "#6"
+                "kind": "unresolved",
+                "native": {
+                  "codec": "step",
+                  "value": {
+                    "kind": "text",
+                    "value": "#6"
+                  }
+                }
               }
             }
           ]
@@ -117,8 +123,14 @@
           "targets": [
             {
               "entity": {
-                "kind": "shape_aspect",
-                "source_id": "#6"
+                "kind": "unresolved",
+                "native": {
+                  "codec": "step",
+                  "value": {
+                    "kind": "text",
+                    "value": "#6"
+                  }
+                }
               }
             }
           ]
@@ -145,8 +157,14 @@
           "targets": [
             {
               "entity": {
-                "kind": "shape_aspect",
-                "source_id": "#6"
+                "kind": "unresolved",
+                "native": {
+                  "codec": "step",
+                  "value": {
+                    "kind": "text",
+                    "value": "#6"
+                  }
+                }
               }
             }
           ]
@@ -162,8 +180,14 @@
           "targets": [
             {
               "entity": {
-                "kind": "shape_aspect",
-                "source_id": "#7"
+                "kind": "unresolved",
+                "native": {
+                  "codec": "step",
+                  "value": {
+                    "kind": "text",
+                    "value": "#7"
+                  }
+                }
               }
             }
           ]
