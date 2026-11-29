@@ -196,7 +196,7 @@ pub(super) fn project(
             losses.extend(constraints::loss(constraint, &kinds));
             ir.design
                 .sketch_constraints
-                .push(constraints::project(constraint, &kinds)?);
+                .push(constraints::project(constraint, &kinds));
         }
     }
     ir.design.sketches.sort_by(|a, b| a.id.cmp(&b.id));

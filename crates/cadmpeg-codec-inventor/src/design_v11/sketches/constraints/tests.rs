@@ -22,8 +22,7 @@ fn established_constraints_keep_parameter_bindings() {
         }))
         .expect("constraint"),
         &BTreeMap::new(),
-    )
-    .expect("projection");
+    );
     assert_eq!(
         relation.relation,
         SketchRelation::Radial {
@@ -42,9 +41,7 @@ fn established_constraints_keep_parameter_bindings() {
     }))
     .expect("constraint");
     assert_eq!(
-        project(&source, &BTreeMap::new())
-            .expect("projection")
-            .relation,
+        project(&source, &BTreeMap::new()).relation,
         SketchRelation::Horizontal {
             a: cadmpeg_ir::design::ops::sketch::Operand::Entity(entity_id("line")),
             b: None
@@ -68,14 +65,16 @@ fn native_dimensions_keep_binding_state_flags_and_operands() {
                 "operands":[{"native_kind":"first", "object_index":3, "native_ref":"inventor:pmdc:point#first"}]}
         })).expect("native relation");
         let kinds = BTreeMap::from([(parameter.clone(), ValueKind::Quantity(quantity))]);
-        let target = project(&source, &kinds).expect("projection");
+        let target = project(&source, &kinds);
         let SketchRelation::Native {
             operands, values, ..
         } = &target.relation
         else {
             panic!("native relation");
         };
-        assert_eq!(operands.len(), 2);
+        assert_eq!(operands.len(), 3);
+        assert!(operands.contains(&entity(&entity_id("first"))));
+        assert!(operands.contains(&entity(&entity_id("second"))));
         let expected = if quantity == Quantity::ANGLE {
             ScalarDimension::Angle(Dimension::Parameter(parameter.clone()))
         } else {
@@ -83,19 +82,38 @@ fn native_dimensions_keep_binding_state_flags_and_operands() {
         };
         assert_eq!(values, &[expected]);
         assert_eq!(
-            target.native_options["inventor:flags"],
+            target.native_options["inventor:native_flags"],
             NativeOption::Text(Dimension::Literal(
                 cadmpeg_core::text::NonBlankString::new(u64::MAX.to_string()).expect("flags")
             ))
         );
+        assert_eq!(
+            target.native_options["inventor:control"],
+            NativeOption::Blank(
+                cadmpeg_ir::design::options::BlankText::new(String::new()).unwrap()
+            )
+        );
         assert!(target
             .native_options
-            .contains_key(&cadmpeg_ir::codec_name!("inventor:operands")));
-        assert!(loss(&source, &kinds).is_none());
-        let fallback = project(&source, &BTreeMap::new()).expect("retained unresolved parameter");
-        assert!(fallback
-            .native_options
-            .contains_key(&cadmpeg_ir::codec_name!("inventor:relation")));
+            .contains_key(&cadmpeg_ir::codec_name!("inventor:operand.0.index")));
+        for key in [
+            "inventor:relation",
+            "inventor:properties",
+            "inventor:operands",
+        ] {
+            assert!(!target.native_options.contains_key(key));
+        }
+        assert!(loss(&source, &kinds).is_some());
+        let fallback = project(&source, &BTreeMap::new());
+        let SketchRelation::Native {
+            operands, values, ..
+        } = fallback.relation
+        else {
+            panic!("native relation");
+        };
+        assert!(operands.contains(&entity(&entity_id("first"))));
+        assert!(operands.contains(&entity(&entity_id("second"))));
+        assert!(values.is_empty());
         assert_eq!(
             loss(&source, &BTreeMap::new()).expect("pinned loss").code,
             crate::loss::InventorLossCode::SketchDesignConstraintNative.kind()
@@ -105,4 +123,31 @@ fn native_dimensions_keep_binding_state_flags_and_operands() {
             "sketch.design-constraint-native"
         );
     }
+}
+
+#[test]
+fn unresolved_locus_retains_entities_and_parameter() {
+    use cadmpeg_ir::features::ParameterId;
+    let parameter = ParameterId::mint("inventor:design:parameter#distance").expect("parameter");
+    let source: LegacyConstraint = json::from_value(cadmpeg_core::json!({
+        "id": "inventor:design:constraint#distance", "sketch": sketch_id(),
+        "definition": {"kind": "distance_loci", "first": {"kind": "start", "value": entity_id("line")},
+            "second": {"kind": "entity", "value": entity_id("point")}, "parameter": parameter}
+    })).expect("constraint");
+    let target = project(&source, &BTreeMap::new());
+    let SketchRelation::Native {
+        operands, values, ..
+    } = target.relation
+    else {
+        panic!("native relation");
+    };
+    assert_eq!(
+        operands,
+        vec![entity(&entity_id("line")), entity(&entity_id("point"))]
+    );
+    assert_eq!(
+        values,
+        vec![ScalarDimension::Length(Dimension::Parameter(parameter))]
+    );
+    assert!(loss(&source, &BTreeMap::new()).is_some());
 }
