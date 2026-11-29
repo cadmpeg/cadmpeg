@@ -251,6 +251,91 @@ fn pad_and_pocket_state_their_profiles_and_bound_extents() {
 }
 
 #[test]
+fn body_boolean_uses_input_target_and_keeps_tool_selection() {
+    use cadmpeg_ir::design::options::BooleanOp;
+    use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
+    let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="4"><Object type="PartDesign::Body" name="Body"/><Object type="Part::Feature" name="Base"/><Object type="Part::Feature" name="Tool"/><Object type="PartDesign::Boolean" name="Boolean"/></Objects><ObjectData Count="4">
+<Object name="Body"><Properties Count="1"><Property name="Group" type="App::PropertyLinkList"><LinkList count="2"><Link value="Base"/><Link value="Boolean"/></LinkList></Property></Properties></Object>
+<Object name="Base"><Properties Count="0"/></Object><Object name="Tool"><Properties Count="0"/></Object>
+<Object name="Boolean"><Properties Count="3"><Property name="BaseFeature" type="App::PropertyLink"><Link value="Base"/></Property><Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="Tool"/></LinkList></Property><Property name="Type" type="App::PropertyEnumeration"><Integer value="1"/></Property></Properties></Object></ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#Boolean"))
+        .unwrap();
+    let FeatureOperation::Combine(value) = &feature.definition.operation else {
+        panic!("boolean")
+    };
+    assert_eq!(value.op, Some(BooleanOp::Cut));
+    let target = value.target.as_ref().unwrap();
+    assert!(matches!(target.at, Anchor::Input));
+    assert!(matches!(value.tools.at, Anchor::Current));
+    assert!(
+        matches!(&target.picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].target, PickTarget::FeatureResult(id) if id.as_str().ends_with("#Base")))
+    );
+    assert!(
+        matches!(&value.tools.picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].target, PickTarget::FeatureResult(id) if id.as_str().ends_with("#Tool")))
+    );
+    let (written, _) = cadir_round_trip(&ir);
+    assert_eq!(written.design.features, ir.design.features);
+}
+
+#[test]
+fn boolean_combines_state_target_and_ordered_tools() {
+    use cadmpeg_ir::design::ops::shared::ToolDisposition;
+    use cadmpeg_ir::design::options::BooleanOp;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+
+    let box_properties = r#"<Property name="Length" type="App::PropertyLength"><Float value="10"/></Property><Property name="Width" type="App::PropertyLength"><Float value="10"/></Property><Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>"#;
+    let document = format!(
+        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="5"><Object type="Part::Box" name="A"/><Object type="Part::Box" name="B"/><Object type="Part::Box" name="C"/><Object type="Part::Cut" name="Cut"/><Object type="Part::MultiFuse" name="Fuse"/></Objects><ObjectData Count="5">
+<Object name="A"><Properties Count="3">{box_properties}</Properties></Object><Object name="B"><Properties Count="3">{box_properties}</Properties></Object><Object name="C"><Properties Count="3">{box_properties}</Properties></Object>
+<Object name="Cut"><Properties Count="2"><Property name="Base" type="App::PropertyLink"><Link value="A"/></Property><Property name="Tool" type="App::PropertyLink"><Link value="B"/></Property></Properties></Object>
+<Object name="Fuse"><Properties Count="1"><Property name="Shapes" type="App::PropertyLinkList"><LinkList count="3"><Link value="A"/><Link value="C"/><Link value="B"/></LinkList></Property></Properties></Object></ObjectData></Document>"#
+    );
+    let ir = decode(&archive(&document), DecodeDepth::Design);
+    for (name, op, expected) in [
+        ("#Cut", BooleanOp::Cut, vec!["#B"]),
+        ("#Fuse", BooleanOp::Join, vec!["#A", "#C", "#B"]),
+    ] {
+        let feature = ir
+            .design
+            .features
+            .iter()
+            .find(|f| f.id.as_str().ends_with(name))
+            .unwrap();
+        let FeatureOperation::Combine(value) = &feature.definition.operation else {
+            panic!("{name}")
+        };
+        assert_eq!(value.op, Some(op));
+        assert_eq!(value.tools_after, Some(ToolDisposition::Kept));
+        if name == "#Cut" {
+            let Picks::Named(target) = &value.target.as_ref().unwrap().picks else {
+                panic!("target")
+            };
+            assert!(
+                matches!(&target.as_slice()[0].target, PickTarget::FeatureResult(id) if id.as_str().ends_with("#A"))
+            );
+        } else {
+            assert!(value.target.is_none());
+        }
+        let Picks::Named(tools) = &value.tools.picks else {
+            panic!("tools")
+        };
+        assert_eq!(tools.as_slice().len(), expected.len());
+        for (picked, suffix) in tools.as_slice().iter().zip(expected) {
+            assert!(
+                matches!(&picked.target, PickTarget::FeatureResult(id) if id.as_str().ends_with(suffix))
+            );
+        }
+    }
+    let (written, _) = cadir_round_trip(&ir);
+    assert_eq!(written.design.features, ir.design.features);
+}
+
+#[test]
 fn primitive_shapes_preserve_their_released_forms() {
     use cadmpeg_ir::design::ops::swept::PrimitiveShape;
     use std::fmt::Write as _;

@@ -88,9 +88,52 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "combine",
               "value": {
-                "family": "combine"
+                "native_options": {},
+                "op": {
+                  "kind": "cut"
+                },
+                "source_settings": {},
+                "target": {
+                  "at": {
+                    "kind": "current"
+                  },
+                  "native": [
+                    "fcstd:native:property#Cut:Base"
+                  ],
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "feature_result",
+                          "value": "fcstd:design:feature#Box"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "tools": {
+                  "at": {
+                    "kind": "current"
+                  },
+                  "native": [
+                    "fcstd:native:property#Cut:Tool"
+                  ],
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "feature_result",
+                          "value": "fcstd:design:feature#Cylinder"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "tools_after": "kept"
               }
             },
             "refine": true

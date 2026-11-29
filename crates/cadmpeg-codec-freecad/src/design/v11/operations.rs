@@ -356,6 +356,9 @@ pub(super) fn project(
             losses,
         ));
     }
+    if matches!(value, OldOperation::Combine { .. }) {
+        return combine(feature, value, ordered, context, losses);
+    }
     if matches!(
         value,
         OldOperation::Fillet { .. } | OldOperation::Chamfer { .. }
@@ -1444,5 +1447,189 @@ fn loft(
         },
         native_options,
         source_settings,
+    })))
+}
+fn combine_selection<O: MemberOrder>(
+    selection: &cadmpeg_ir::features::selections::BodySelection,
+    anchor: Anchor,
+    context: &Context<'_>,
+    dropped: &mut bool,
+) -> Selection<O> {
+    use cadmpeg_ir::features::selections::BodySelection;
+    let native = match selection {
+        BodySelection::Native(value) | BodySelection::Resolved { native: value, .. } => {
+            Some(value.as_str())
+        }
+        BodySelection::Historical { native, .. } | BodySelection::Generated { native, .. } => {
+            Some(native.as_str())
+        }
+        _ => None,
+    };
+    if !matches!(selection, BodySelection::Native(_)) {
+        *dropped = true;
+    }
+    let Some(native) = native else {
+        *dropped = true;
+        return unread(None, &anchor);
+    };
+    let Some(links) = context.source.properties.values().find_map(|property| {
+        let rest = native.strip_prefix(property.id.as_str())?;
+        let links = if rest.is_empty() {
+            property.links()
+        } else if let Some(index) = rest.strip_prefix(":link:") {
+            let index = index.parse::<usize>().ok()?;
+            property.links().get(index..index.checked_add(1)?)?
+        } else {
+            let range = rest.strip_prefix(":links:")?;
+            let (start, end) = range.split_once("..")?;
+            property
+                .links()
+                .get(start.parse::<usize>().ok()?..end.parse::<usize>().ok()?)?
+        };
+        Some(links)
+    }) else {
+        *dropped = true;
+        return unread(Some(native), &anchor);
+    };
+    let mut picks = Vec::new();
+    let mut seen = BTreeSet::new();
+    for link in links {
+        let Some(link) = link.as_ref() else {
+            *dropped = true;
+            continue;
+        };
+        if link.document().is_some() || !link.subelements().is_empty() {
+            *dropped = true;
+            continue;
+        }
+        let Some(object) = link.object() else {
+            *dropped = true;
+            continue;
+        };
+        if !seen.insert(object.to_owned()) {
+            *dropped = true;
+            continue;
+        }
+        let target = context.model_features.iter().find(|target| {
+            target.native_ref.as_deref() == Some(object)
+                && context.stated_features.contains(&target.id)
+        });
+        let (target, name) = if let Some(target) = target {
+            (PickTarget::FeatureResult(target.id.clone()), None)
+        } else if let Some(name) = cadmpeg_core::text::NonBlankString::new(object.to_owned()) {
+            *dropped = true;
+            (
+                PickTarget::Native { within: None },
+                Some(NativeName {
+                    codec: cadmpeg_ir::codec_id!("fcstd"),
+                    value: NativeNameValue::Text(name),
+                }),
+            )
+        } else {
+            *dropped = true;
+            continue;
+        };
+        picks.push(Picked {
+            target,
+            context: None,
+            native: name,
+            domain: None,
+            witness: None,
+            resolved: None,
+        });
+    }
+    if picks.is_empty() {
+        *dropped = true;
+        return unread(Some(native), &anchor);
+    }
+    let Ok(picks) = Members::new(picks) else {
+        *dropped = true;
+        return unread(Some(native), &anchor);
+    };
+    Selection {
+        at: anchor,
+        picks: Picks::Named(picks),
+        native: vec![native.to_owned()].try_into().ok(),
+    }
+}
+
+fn combine(
+    feature: &Feature,
+    value: &OldOperation,
+    ordered: bool,
+    context: &Context<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Option<FeatureOperation> {
+    use cadmpeg_ir::features::operation_settings::{BooleanKind, CombineDestination};
+    let OldOperation::Combine {
+        operands,
+        op,
+        keep_tools,
+        destination,
+    } = value
+    else {
+        return None;
+    };
+    if *destination != CombineDestination::TargetComponent {
+        return None;
+    }
+    let mut dropped = false;
+    let anchor = if ordered {
+        Anchor::Input
+    } else {
+        Anchor::Current
+    };
+    let peers = matches!(
+        feature.source_tag.as_deref(),
+        Some("Part::MultiFuse" | "Part::MultiCommon")
+    );
+    let target = (!peers)
+        .then(|| combine_selection(operands.target(), anchor.clone(), context, &mut dropped));
+    let tools = if peers {
+        let selection = feature
+            .native_ref
+            .as_deref()
+            .and_then(|owner| context.source.property(owner, "Shapes"))
+            .map(|property| {
+                cadmpeg_ir::features::selections::BodySelection::Native(property.id.clone())
+            });
+        combine_selection(
+            selection.as_ref().unwrap_or(operands.tools()),
+            anchor,
+            context,
+            &mut dropped,
+        )
+    } else {
+        combine_selection(operands.tools(), Anchor::Current, context, &mut dropped)
+    };
+    if dropped {
+        losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
+            "{}: boolean operands have no complete design projection",
+            feature.id
+        )));
+    }
+    Some(FeatureOperation::Combine(Box::new(Combine {
+        target,
+        tools,
+        op: Some(match op {
+            BooleanKind::Join => BooleanOp::Join,
+            BooleanKind::Cut => BooleanOp::Cut,
+            BooleanKind::Intersect => BooleanOp::Intersect,
+        }),
+        tools_after: Some(
+            if feature
+                .source_tag
+                .as_deref()
+                .is_some_and(|tag| tag.starts_with("Part::"))
+                || *keep_tools
+            {
+                ToolDisposition::Kept
+            } else {
+                ToolDisposition::Consumed
+            },
+        ),
+        new_component: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
     })))
 }
