@@ -278,11 +278,11 @@ fn multitransform_stage_keeps_unread_link_and_flip() {
     use cadmpeg_ir::design::construction::{InputReference, PostStep};
     use cadmpeg_ir::design::ops::shared::{CompositeStage, PatternLayout};
     use cadmpeg_ir::design::selection::Picks;
-    let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="5"><Object type="PartDesign::Feature" name="Seed"/><Object type="PartDesign::Plane" name="Plane"/><Object type="PartDesign::LinearPattern" name="Stage"/><Object type="PartDesign::Scaled" name="Scale"/><Object type="PartDesign::MultiTransform" name="Multi"/></Objects><ObjectData Count="5">
-<Object name="Seed"><Properties Count="0"/></Object><Object name="Plane"><Properties Count="1"><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property></Properties></Object>
+    let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="5"><Object type="PartDesign::Feature" name="Seed"/><Object type="PartDesign::Plane" name="Plane"/><Object type="PartDesign::LinearPattern" name="Stage"/><Object type="PartDesign::Mirrored" name="Mirror"/><Object type="PartDesign::MultiTransform" name="Multi"/></Objects><ObjectData Count="5">
+<Object name="Seed"><Properties Count="0"/></Object><Object name="Plane"><Properties Count="1"><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="2" Q0="0" Q1="0" Q2="0" Q3="1"/></Property></Properties></Object>
 <Object name="Stage"><Properties Count="5"><Property name="Direction" type="App::PropertyLinkSub"><LinkSub value="Plane" count="1"><Sub value=""/></LinkSub></Property><Property name="Reversed" type="App::PropertyBool"><Bool value="true"/></Property><Property name="Mode" type="App::PropertyEnumeration"><Integer value="0"/></Property><Property name="Length" type="App::PropertyLength"><Float value="8"/></Property><Property name="Occurrences" type="App::PropertyInteger"><Integer value="3"/></Property></Properties></Object>
-<Object name="Scale"><Properties Count="2"><Property name="Factor" type="App::PropertyFloat"><Float value="2"/></Property><Property name="Occurrences" type="App::PropertyInteger"><Integer value="3"/></Property></Properties></Object>
-<Object name="Multi"><Properties Count="2"><Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property><Property name="Transformations" type="App::PropertyLinkList"><LinkList count="2"><Link value="Stage"/><Link value="Scale"/></LinkList></Property></Properties></Object></ObjectData></Document>"#;
+<Object name="Mirror"><Properties Count="1"><Property name="MirrorPlane" type="App::PropertyLinkSub"><LinkSub value="Plane" count="1"><Sub value=""/></LinkSub></Property></Properties></Object>
+<Object name="Multi"><Properties Count="2"><Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property><Property name="Transformations" type="App::PropertyLinkList"><LinkList count="2"><Link value="Stage"/><Link value="Mirror"/></LinkList></Property></Properties></Object></ObjectData></Document>"#;
     let ir = decode(&archive(document), DecodeDepth::Design);
     let feature = ir
         .design
@@ -307,6 +307,21 @@ fn multitransform_stage_keeps_unread_link_and_flip() {
         [PostStep::Flip(_)]
     ));
     assert!((linear.first.direction.resolved.unwrap().as_raw().z + 1.0).abs() < 1e-9);
+    let CompositeStage::Mirror(mirror) = &stages[1] else {
+        panic!("mirror")
+    };
+    assert!(
+        matches!(&mirror.plane.inputs[0].reference, Some(InputReference::Picks(selection)) if matches!(selection.picks, Picks::Unread) && selection.native.is_none())
+    );
+    let plane = mirror.plane.resolved.as_ref().unwrap();
+    assert_eq!(
+        plane.origin.get(),
+        cadmpeg_ir::math::Point3::new(0.0, 0.0, 2.0)
+    );
+    assert_eq!(
+        *plane.normal.as_raw(),
+        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
+    );
 }
 
 #[test]
@@ -471,7 +486,15 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
     assert!(
         matches!(&mirror.plane.inputs[0].reference, Some(cadmpeg_ir::design::construction::InputReference::Picks(selection)) if matches!(selection.picks, Picks::Unread) && selection.native.as_ref().unwrap().iter().any(|id| id.ends_with(":MirrorPlane")))
     );
-    assert!(mirror.plane.resolved.is_none());
+    let plane = mirror.plane.resolved.as_ref().unwrap();
+    assert_eq!(
+        plane.origin.get(),
+        cadmpeg_ir::math::Point3::new(0.0, 0.0, 2.0)
+    );
+    assert_eq!(
+        *plane.normal.as_raw(),
+        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
+    );
 
     let offset_mode = document.replace(
         "<Object name=\"Linear\"><Properties Count=\"4\">",
