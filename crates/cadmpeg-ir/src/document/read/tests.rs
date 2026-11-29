@@ -40,20 +40,29 @@ fn canonical_text_reads_with_an_empty_report() {
     assert!(read.report.is_empty(), "{:?}", read.report);
 }
 
+/// A process home that states one arena is completed to the empty process.
+/// Each omitted arena is a spelling the reader normalizes, and the written
+/// document keeps the home.
 #[test]
-fn removed_process_members_are_ignored_and_reported() {
+fn a_partial_process_is_completed() {
     let (ir, mut value) = wire();
-    value["scope"]["process"] = json!(true);
     value["process"] = json!({"setups": []});
     let read = read(value.to_string().as_bytes());
     assert_eq!(read.document, ir);
+    let omitted = json::to_value(&ir.process)
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|key| key.as_str() != "setups")
+        .count();
     assert_eq!(
         codes(&read.report),
-        ["read/member.ignored", "read/member.ignored"]
+        vec!["read/spelling.normalized"; omitted]
     );
     let written = json::to_value(&read.document).unwrap();
-    assert!(written.get("process").is_none());
-    assert!(written["scope"].get("process").is_none());
+    assert_eq!(written["process"], json::to_value(&ir.process).unwrap());
+    assert_eq!(written["scope"]["process"], json!(true));
 }
 
 #[test]
@@ -85,8 +94,8 @@ fn removed_product_members_are_ignored_and_reported() {
 fn a_scope_that_breaks_its_rules_is_read_as_written() {
     let (_, mut value) = wire();
     for scope in [
-        json!({"model": false, "design": true}),
-        json!({"model": false, "design": false}),
+        json!({"model": false, "design": true, "process": false}),
+        json!({"model": false, "design": false, "process": false}),
     ] {
         value["scope"] = scope.clone();
         let read = read(value.to_string().as_bytes());

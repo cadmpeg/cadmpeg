@@ -549,11 +549,7 @@ fn depth_notes(plan: &super::ExportPlan) -> Vec<&String> {
 
 #[test]
 fn plan_never_refuses_on_scope_and_notes_a_shortfall() {
-    for recorded in [
-        DecodeDepth::Container,
-        DecodeDepth::Geometry,
-        DecodeDepth::Design,
-    ] {
+    for recorded in [DecodeDepth::Container, DecodeDepth::Geometry] {
         let ir = recorded_at(recorded);
         let plan = F3dCoverageEncoder(ArenaCoverage::Complete)
             .plan(EncodeInput::new(&ir, None))
@@ -561,7 +557,7 @@ fn plan_never_refuses_on_scope_and_notes_a_shortfall() {
         assert_eq!(
             depth_notes(&plan),
             [&format!(
-                "the document records {recorded} depth; the f3d writer plans from full, so it \
+                "the document records {recorded} depth; the f3d writer plans from design, so it \
                  wrote what the document holds"
             )]
         );

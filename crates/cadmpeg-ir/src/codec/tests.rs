@@ -768,7 +768,10 @@ fn a_class_the_source_holds_beyond_the_delivered_depth_is_charged_once() {
             assert_eq!(
                 losses
                     .iter()
-                    .filter(|loss| loss.message.contains(&format!(" {class} ")))
+                    .filter(|loss| {
+                        loss.message.contains(&format!("the {class} class"))
+                            || loss.message.contains(&format!("holds {class} records"))
+                    })
                     .count(),
                 1,
                 "{class}: {losses:?}"
@@ -846,7 +849,10 @@ fn the_wrapper_keeps_records_of_a_class_the_scope_excludes() {
         &DecodePolicy::default(),
     )
     .unwrap();
-    assert_eq!(result.ir().scope(), ContentScope::full());
+    // The geometry request excludes process, and this document leaves that
+    // class empty, so the recorded scope keeps the design records and leaves
+    // the process out.
+    assert_eq!(result.ir().scope(), ContentScope::design());
     assert_eq!(result.ir().model.parameters.len(), 1);
 
     let result = decode_result(ir);
