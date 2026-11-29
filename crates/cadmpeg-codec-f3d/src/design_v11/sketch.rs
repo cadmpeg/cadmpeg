@@ -310,6 +310,7 @@ pub(super) struct Scope<'a> {
 }
 
 pub(crate) struct RetainedSketches {
+    pub(crate) sketches: Vec<Sketch>,
     pub(crate) entities: Vec<SketchEntity<Planar>>,
     pub(crate) constraints: Vec<SketchConstraint<Planar>>,
     pub(crate) spatial: Vec<SpatialSketch>,
@@ -347,7 +348,20 @@ pub(crate) fn retained_sketches<'a>(
     let mut projected = Sketches::default();
     let mut losses = Vec::new();
     for sketch in sketches {
-        let Some(record) = model.sketches.iter().find(|record| record.id == sketch.id) else {
+        let record = model
+            .sketches
+            .iter()
+            .find(|record| record.id == sketch.id)
+            .or_else(|| {
+                let native = sketch.native_ref.as_deref()?;
+                let mut records = model
+                    .sketches
+                    .iter()
+                    .filter(|record| record.native_ref.as_deref() == Some(native));
+                let record = records.next()?;
+                records.next().is_none().then_some(record)
+            });
+        let Some(record) = record else {
             continue;
         };
         let anchor = match &sketch.plane {
@@ -371,11 +385,20 @@ pub(crate) fn retained_sketches<'a>(
         )?;
     }
     for sketch in spatial_sketches {
-        let Some(record) = model
+        let record = model
             .spatial_sketches
             .iter()
             .find(|record| record.id == sketch.id)
-        else {
+            .or_else(|| {
+                let native = sketch.native_ref.as_deref()?;
+                let mut records = model
+                    .spatial_sketches
+                    .iter()
+                    .filter(|record| record.native_ref.as_deref() == Some(native));
+                let record = records.next()?;
+                records.next().is_none().then_some(record)
+            });
+        let Some(record) = record else {
             continue;
         };
         restate_spatial(
@@ -388,6 +411,7 @@ pub(crate) fn retained_sketches<'a>(
         );
     }
     Ok(RetainedSketches {
+        sketches: projected.records,
         entities: projected.entities,
         constraints: projected.constraints,
         spatial: projected.spatial,

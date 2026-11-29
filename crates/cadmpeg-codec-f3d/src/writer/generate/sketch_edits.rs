@@ -10,6 +10,22 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::design;
 use crate::writer::primitives::f3d_native;
 
+fn unique_native_refs<'a, T: 'a>(
+    records: impl IntoIterator<Item = &'a T>,
+    native_ref: impl Fn(&'a T) -> Option<&'a str>,
+) -> BTreeMap<&'a str, Option<&'a T>> {
+    let mut indexed = BTreeMap::new();
+    for record in records {
+        if let Some(id) = native_ref(record) {
+            indexed
+                .entry(id)
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(record));
+        }
+    }
+    indexed
+}
+
 pub(super) fn unwritten_sketch_edits(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     target: &CadIr,
@@ -100,8 +116,16 @@ fn compare(
         .iter()
         .map(|sketch| (&sketch.id, sketch))
         .collect::<BTreeMap<_, _>>();
+    let original_refs =
+        unique_native_refs(&projected.sketches, |sketch| sketch.native_ref.as_deref());
     sketches.extend(target.design.sketches.iter().filter_map(|sketch| {
-        let Some(stored) = originals.get(&sketch.id) else {
+        let stored = originals.get(&sketch.id).copied().or_else(|| {
+            sketch
+                .native_ref
+                .as_deref()
+                .and_then(|id| original_refs.get(id).copied().flatten())
+        });
+        let Some(stored) = stored else {
             return (native_design.is_some()
                 && design::root_scope(target).is_some()
                 && sketch.native_ref.is_none())
@@ -111,7 +135,9 @@ fn compare(
             SketchPlane::Placed(plane) => plane.resolved != stored_frame(stored.placement),
             SketchPlane::Block => true,
         };
-        (frame_changed || (native_design.is_some() && sketch.name != stored.name))
+        (sketch.id != stored.id
+            || frame_changed
+            || (native_design.is_some() && sketch.name != stored.name))
             .then(|| sketch.id.to_string())
     }));
     let mut constraints = crate::design::constraints::project_sketch_constraints(
@@ -247,9 +273,46 @@ fn compare(
         .flat_map(|retained| &retained.entities)
         .map(|entity| (&entity.id, entity))
         .collect::<BTreeMap<_, _>>();
+    let entity_refs = unique_native_refs(
+        retained.iter().flat_map(|retained| &retained.entities),
+        |entity| entity.native_ref.as_deref(),
+    );
+    let retained_sketches = retained
+        .iter()
+        .flat_map(|retained| &retained.sketches)
+        .map(|sketch| (&sketch.id, sketch))
+        .collect::<BTreeMap<_, _>>();
+    let sketch_refs = unique_native_refs(
+        retained.iter().flat_map(|retained| &retained.sketches),
+        |sketch| sketch.native_ref.as_deref(),
+    );
+    for sketch in &target.design.sketches {
+        let stored = retained_sketches.get(&sketch.id).copied().or_else(|| {
+            sketch
+                .native_ref
+                .as_deref()
+                .and_then(|id| sketch_refs.get(id).copied().flatten())
+        });
+        if stored.is_some_and(|stored| {
+            sketch.id != stored.id
+                || sketch.plane != stored.plane
+                || sketch.solve.state != stored.solve.state
+                || sketch.native_options != stored.native_options
+                || sketch.source_settings != stored.source_settings
+                || sketch.native_ref != stored.native_ref
+        }) {
+            sketches.insert(sketch.id.to_string());
+        }
+    }
     for entity in &target.design.sketch_entities {
-        let changed = match projected_entities.get(&entity.id) {
-            Some(stored) => *stored != entity,
+        let stored = projected_entities.get(&entity.id).copied().or_else(|| {
+            entity
+                .native_ref
+                .as_deref()
+                .and_then(|id| entity_refs.get(id).copied().flatten())
+        });
+        let changed = match stored {
+            Some(stored) => stored != entity,
             None => retained.is_some() && native_design.is_some() && entity.native_ref.is_none(),
         };
         if changed {
@@ -261,48 +324,65 @@ fn compare(
         .iter()
         .map(|constraint| (&constraint.id, constraint))
         .collect::<BTreeMap<_, _>>();
-    let projected_relations = retained
+    let projected_constraints = retained
         .iter()
         .flat_map(|retained| &retained.constraints)
-        .map(|constraint| (&constraint.id, &constraint.relation))
+        .map(|constraint| (&constraint.id, constraint))
         .collect::<BTreeMap<_, _>>();
+    let constraint_refs = unique_native_refs(
+        retained.iter().flat_map(|retained| &retained.constraints),
+        |constraint| constraint.native_ref.as_deref(),
+    );
     let edited_constraints = target
         .design
         .sketch_constraints
         .iter()
         .filter(|constraint| {
+            let baseline = projected_constraints
+                .get(&constraint.id)
+                .copied()
+                .or_else(|| {
+                    constraint
+                        .native_ref
+                        .as_deref()
+                        .and_then(|id| constraint_refs.get(id).copied().flatten())
+                });
             let fields_changed = originals.get(&constraint.id).is_some_and(|stored| {
                 constraint.name != stored.name
                     || constraint.active != stored.active.map(Dimension::Literal)
+            }) || baseline.is_some_and(|stored| {
+                constraint.id != stored.id
+                    || constraint.sketch != stored.sketch
+                    || constraint.native_options != stored.native_options
+                    || constraint.source_settings != stored.source_settings
+                    || constraint.native_ref != stored.native_ref
             });
-            let relation_changed = projected_relations
-                .get(&constraint.id)
-                .is_some_and(|stored| {
-                    matches!(
-                        stored,
-                        SketchRelation::Coincident { .. }
-                            | SketchRelation::Concentric { .. }
-                            | SketchRelation::Collinear { .. }
-                            | SketchRelation::Parallel { .. }
-                            | SketchRelation::Perpendicular { .. }
-                            | SketchRelation::Tangent { .. }
-                            | SketchRelation::Curvature { .. }
-                            | SketchRelation::Horizontal { .. }
-                            | SketchRelation::Vertical { .. }
-                            | SketchRelation::Midpoint { .. }
-                            | SketchRelation::Symmetric { .. }
-                            | SketchRelation::Equal { .. }
-                            | SketchRelation::EqualDistance { .. }
-                            | SketchRelation::Fixed { .. }
-                            | SketchRelation::Distance { .. }
-                            | SketchRelation::Angle { .. }
-                            | SketchRelation::Radial { .. }
-                    ) && **stored != constraint.relation
-                });
+            let relation_changed = baseline.is_some_and(|stored| {
+                matches!(
+                    stored.relation,
+                    SketchRelation::Coincident { .. }
+                        | SketchRelation::Concentric { .. }
+                        | SketchRelation::Collinear { .. }
+                        | SketchRelation::Parallel { .. }
+                        | SketchRelation::Perpendicular { .. }
+                        | SketchRelation::Tangent { .. }
+                        | SketchRelation::Curvature { .. }
+                        | SketchRelation::Horizontal { .. }
+                        | SketchRelation::Vertical { .. }
+                        | SketchRelation::Midpoint { .. }
+                        | SketchRelation::Symmetric { .. }
+                        | SketchRelation::Equal { .. }
+                        | SketchRelation::EqualDistance { .. }
+                        | SketchRelation::Fixed { .. }
+                        | SketchRelation::Distance { .. }
+                        | SketchRelation::Angle { .. }
+                        | SketchRelation::Radial { .. }
+                ) && stored.relation != constraint.relation
+            });
             let added = retained.is_some()
                 && native_design.is_some()
                 && constraint.native_ref.is_none()
-                && !projected_relations.contains_key(&constraint.id);
+                && baseline.is_none();
             fields_changed || relation_changed || added
         })
         .collect::<Vec<_>>();
@@ -341,20 +421,49 @@ fn compare(
             .flat_map(|retained| &retained.spatial)
             .map(|sketch| (&sketch.id, sketch))
             .collect::<BTreeMap<_, _>>();
+        let sketch_refs = unique_native_refs(
+            retained.iter().flat_map(|retained| &retained.spatial),
+            |sketch| sketch.native_ref.as_deref(),
+        );
         let original_entities = retained
             .iter()
             .flat_map(|retained| &retained.spatial_entities)
             .map(|entity| (&entity.id, entity))
             .collect::<BTreeMap<_, _>>();
+        let entity_refs = unique_native_refs(
+            retained
+                .iter()
+                .flat_map(|retained| &retained.spatial_entities),
+            |entity| entity.native_ref.as_deref(),
+        );
         let original_constraints = retained
             .iter()
             .flat_map(|retained| &retained.spatial_constraints)
             .map(|constraint| (&constraint.id, constraint))
             .collect::<BTreeMap<_, _>>();
+        let constraint_refs = unique_native_refs(
+            retained
+                .iter()
+                .flat_map(|retained| &retained.spatial_constraints),
+            |constraint| constraint.native_ref.as_deref(),
+        );
         let mut sketches = BTreeSet::new();
         for sketch in &target.design.spatial_sketches {
-            let changed = match original_sketches.get(&sketch.id) {
-                Some(stored) => *stored != sketch,
+            let stored = original_sketches.get(&sketch.id).copied().or_else(|| {
+                sketch
+                    .native_ref
+                    .as_deref()
+                    .and_then(|id| sketch_refs.get(id).copied().flatten())
+            });
+            let changed = match stored {
+                Some(stored) => {
+                    sketch.id != stored.id
+                        || sketch.solve.state != stored.solve.state
+                        || sketch.native_options != stored.native_options
+                        || sketch.source_settings != stored.source_settings
+                        || sketch.native_ref != stored.native_ref
+                        || (native_design.is_some() && sketch.name != stored.name)
+                }
                 None => {
                     retained.is_some() && native_design.is_some() && sketch.native_ref.is_none()
                 }
@@ -365,8 +474,14 @@ fn compare(
         }
         let mut entities = Vec::new();
         for entity in &target.design.spatial_sketch_entities {
-            let changed = match original_entities.get(&entity.id) {
-                Some(stored) => *stored != entity,
+            let stored = original_entities.get(&entity.id).copied().or_else(|| {
+                entity
+                    .native_ref
+                    .as_deref()
+                    .and_then(|id| entity_refs.get(id).copied().flatten())
+            });
+            let changed = match stored {
+                Some(stored) => stored != entity,
                 None => {
                     retained.is_some() && native_design.is_some() && entity.native_ref.is_none()
                 }
@@ -378,10 +493,26 @@ fn compare(
         }
         let mut constraints = Vec::new();
         for constraint in &target.design.spatial_sketch_constraints {
-            let changed = match original_constraints.get(&constraint.id) {
+            let stored = original_constraints
+                .get(&constraint.id)
+                .copied()
+                .or_else(|| {
+                    constraint
+                        .native_ref
+                        .as_deref()
+                        .and_then(|id| constraint_refs.get(id).copied().flatten())
+                });
+            let changed = match stored {
                 Some(stored) => {
-                    !matches!(stored.relation, SketchRelation::Native { .. })
-                        && *stored != constraint
+                    constraint.id != stored.id
+                        || constraint.sketch != stored.sketch
+                        || constraint.name != stored.name
+                        || constraint.active != stored.active
+                        || constraint.native_options != stored.native_options
+                        || constraint.source_settings != stored.source_settings
+                        || constraint.native_ref != stored.native_ref
+                        || (!matches!(stored.relation, SketchRelation::Native { .. })
+                            && stored.relation != constraint.relation)
                 }
                 None => {
                     retained.is_some() && native_design.is_some() && constraint.native_ref.is_none()

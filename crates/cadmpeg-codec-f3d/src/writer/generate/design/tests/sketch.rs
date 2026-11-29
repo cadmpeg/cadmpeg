@@ -726,6 +726,29 @@ fn unwritten_sketch_placement_edit_is_reported() {
 }
 
 #[test]
+fn unwritten_sketch_construction_edit_is_reported() {
+    let mut ir = timeline_less_sketches();
+    let sketch = ir.design.sketches.first_mut().expect("a sketch");
+    let SketchPlane::Placed(plane) = &mut sketch.plane else {
+        panic!("placed sketch")
+    };
+    plane
+        .after
+        .push(cadmpeg_ir::design::construction::PostStep::Flip(
+            Dimension::Literal(true),
+        ));
+    let id = sketch.id.clone();
+    let (report, _) = write(&ir);
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(id.as_str())
+        }),
+        "{id}: {:#?}",
+        report.losses
+    );
+}
+
+#[test]
 fn unwritten_geometric_constraint_edit_is_reported() {
     let mut ir = timeline_less_sketches();
     let constraint = ir
@@ -764,6 +787,28 @@ fn unwritten_entity_role_edit_is_reported() {
         .find(|entity| !entity.roles.is_empty())
         .expect("an entity with a role");
     entity.roles.clear();
+    let id = entity.id.clone();
+    let sketch = entity.sketch.clone();
+    let (report, _) = write(&ir);
+    for id in [id.as_str(), sketch.as_str()] {
+        assert!(
+            report.losses.iter().any(|loss| {
+                loss.code.local_code() == "edit.dropped" && loss.message.contains(id)
+            }),
+            "{id}: {:#?}",
+            report.losses
+        );
+    }
+}
+
+#[test]
+fn unwritten_entity_identity_edit_is_reported() {
+    let mut ir = timeline_less_sketches();
+    let entity = ir.design.sketch_entities.iter_mut().find(|entity| {
+        matches!(&entity.definition, EntityDefinition::Free(PlanarCurve::Circle { radius, .. }) if (radius.get() - 20.0).abs() < TOLERANCE)
+            && entity.native_ref.is_some()
+    }).expect("a retained circle");
+    entity.id = entity_id("edited", "circle");
     let id = entity.id.clone();
     let sketch = entity.sketch.clone();
     let (report, _) = write(&ir);
