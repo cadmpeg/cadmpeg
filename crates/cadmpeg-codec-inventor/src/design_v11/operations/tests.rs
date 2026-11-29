@@ -15,6 +15,7 @@ use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{FeatureContent, FeatureId};
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use super::*;
 
@@ -81,7 +82,7 @@ fn extrude_keeps_direction_sides_and_output() {
     let Some(Span::Between { start, end }) = value.span else {
         panic!("span");
     };
-    assert_eq!(*start, Limit::Amount(Dimension::Literal(length(-3.0))));
+    assert_eq!(*start, Limit::Amount(Dimension::Literal(length(3.0))));
     assert_eq!(*end, Limit::Amount(Dimension::Literal(length(8.0))));
     assert!(value.draft.is_none());
     let Some(cadmpeg_ir::design::ops::swept::ExtrudeDirection::Along { direction, .. }) =
@@ -146,7 +147,7 @@ fn revolve_keeps_axis_angles_and_output() {
     assert_eq!(
         *start,
         Limit::Amount(Dimension::Literal(
-            cadmpeg_ir::scalar::Angle::new(-0.4).expect("angle")
+            cadmpeg_ir::scalar::Angle::new(0.4).expect("angle")
         ))
     );
     assert_eq!(
@@ -397,7 +398,7 @@ fn mirror_keeps_unresolved_disposition_native() {
     );
     assert_eq!(
         ir.design.features[0].definition.operation,
-        retained(&operation).expect("native")
+        super::super::operation(&operation).expect("family")
     );
 }
 
@@ -485,25 +486,152 @@ fn project_part(ir: &mut CadIr) -> Vec<LossNote> {
     super::super::project_history(&ctx, ir, &BTreeMap::default(), false).expect("history");
     let original = ir.model.clone();
     let mut losses = Vec::new();
-    project(&ctx, ir, &mut losses).expect("operations");
+    project(&ctx, ir, &[], &[], &mut losses).expect("operations");
     assert_eq!(ir.model, original);
     losses
 }
 
 #[test]
-fn unsupported_operands_keep_the_full_native_operation_and_pin_loss() {
+fn extrusion_sides_bind_their_source_parameter_slots() {
+    use cadmpeg_ir::features::parameters::ParameterValue;
+    let record = crate::feature::tests::test_feature(100, 28, &[(4, 70), (27, 71)]);
+    let (first, first_value) =
+        crate::feature::fillet::tests::parameter(70, ParameterValue::Length(length(8.0)));
+    let (second, second_value) =
+        crate::feature::fillet::tests::parameter(71, ParameterValue::Length(length(3.0)));
+    let mut ir = part(extrude());
+    ir.model.features[0].native_ref = Some(record.id());
+    ir.model.parameters = vec![first_value.clone(), second_value.clone()];
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    super::super::project_history(&ctx, &mut ir, &BTreeMap::default(), false).expect("history");
+    let mut losses = Vec::new();
+    project(&ctx, &mut ir, &[record], &[first, second], &mut losses).expect("operations");
+    assert!(losses.is_empty());
+    let FeatureOperation::Extrude(value) = &ir.design.features[0].definition.operation else {
+        panic!("extrude")
+    };
+    let Some(Span::Between { start, end }) = &value.span else {
+        panic!("span")
+    };
+    assert_eq!(
+        **start,
+        Limit::Amount(Dimension::Parameter(second_value.id))
+    );
+    assert_eq!(**end, Limit::Amount(Dimension::Parameter(first_value.id)));
+}
+
+#[test]
+fn hole_binds_its_source_dimensions_and_keeps_ambiguous_references_literal() {
+    use cadmpeg_ir::features::parameters::ParameterValue;
+    let record =
+        crate::feature::tests::test_feature(100, 7, &[(1, 70), (2, 71), (3, 72), (4, 73), (6, 74)]);
+    let pairs: Vec<_> = (70..=74)
+        .map(|n| {
+            crate::feature::fillet::tests::parameter(
+                n,
+                if n == 74 {
+                    ParameterValue::Angle(cadmpeg_ir::scalar::Angle::new(1.7).expect("angle"))
+                } else {
+                    ParameterValue::Length(length(2.0))
+                },
+            )
+        })
+        .collect();
+    let mut ir = part(legacy(
+        "hole",
+        json!({"placements":[{"kind":"directed","position":[1.0,2.0,3.0],"direction":[0.0,0.0,-1.0]}],"shape":{"construction":{"kind":"form","value":{"kind":{"kind":"counterbore_drilled","diameter":4.0,"depth":2.0,"drill_point_angle":1.7}}},"diameter":2.0},"extent":{"kind":"blind","length":8.0}}),
+    ));
+    ir.model.features[0].native_ref = Some(record.id());
+    ir.model.features[0].source_tag = Some("hole".into());
+    ir.model.parameters = pairs.iter().map(|(_, p)| p.clone()).collect();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    super::super::project_history(&ctx, &mut ir, &BTreeMap::default(), false).expect("history");
+    let mut raw: Vec<_> = pairs.iter().map(|(p, _)| p.clone()).collect();
+    raw.push(raw[3].clone());
+    project(&ctx, &mut ir, &[record], &raw, &mut Vec::new()).expect("operations");
+    let FeatureOperation::Hole(hole) = &ir.design.features[0].definition.operation else {
+        panic!("hole")
+    };
+    assert_eq!(
+        hole.extent,
+        Some(Limit::Amount(Dimension::Parameter(pairs[1].1.id.clone())))
+    );
+    let dressup_ops::HoleShape::Bore(bore) = &hole.shape else {
+        panic!("bore")
+    };
+    assert_eq!(
+        bore.diameter,
+        Some(Dimension::Parameter(pairs[0].1.id.clone()))
+    );
+    let Some(dressup_ops::HoleHead::Counterbore { diameter, depth }) = &bore.head else {
+        panic!("head")
+    };
+    assert_eq!(*diameter, Some(Dimension::Parameter(pairs[2].1.id.clone())));
+    assert_eq!(*depth, Some(Dimension::Literal(positive(2.0))));
+    let Some(dressup_ops::HoleBottom::DrillPoint { angle, .. }) = &bore.bottom else {
+        panic!("bottom")
+    };
+    assert_eq!(*angle, Some(Dimension::Parameter(pairs[4].1.id.clone())));
+}
+
+#[test]
+fn shell_and_sheet_metal_wall_bind_their_thickness() {
+    let id =
+        cadmpeg_ir::features::ParameterId::mint("inventor:design:parameter#thickness").expect("id");
+    let binding = |slot| (slot == 3).then(|| id.clone());
+    let mut shell = typed(
+        &legacy(
+            "shell",
+            json!({"removed_faces":{"kind":"faces","value":[]},"thickness":2.0}),
+        ),
+        selections::SketchData::default(),
+        &[],
+    )
+    .expect("shell");
+    bind_operands(&mut shell, Some("shell"), &binding);
+    let FeatureOperation::Shell(shell) = shell else {
+        panic!("shell")
+    };
+    assert!(
+        matches!(shell.thickness, Some(cadmpeg_ir::design::options::Thickness::OneSide { value: Dimension::Parameter(ref p), .. }) if p == &id)
+    );
+    let mut wall = typed(
+        &legacy(
+            "sheet_metal_base_flange",
+            json!({"profile":profile(),"thickness":2.0}),
+        ),
+        selections::SketchData::default(),
+        &[],
+    )
+    .expect("wall");
+    bind_operands(&mut wall, Some("sheet_metal_face"), &binding);
+    let FeatureOperation::SheetMetal(wall) = wall else {
+        panic!("wall")
+    };
+    assert!(
+        matches!(wall.kind, SheetMetalKind::Wall { thickness: Some(Dimension::Parameter(ref p)), .. } if p == &id)
+    );
+    let binding = |slot| (slot == 6).then(|| id.clone());
+    let mut thicken = typed(&legacy("thicken", json!({"faces":native_selection(),"thickness":2.0,"side":"both","result":{"kind":"new_body"}})), selections::SketchData::default(), &[]).expect("thicken");
+    bind_operands(&mut thicken, Some("thicken"), &binding);
+    let FeatureOperation::Thicken(thicken) = thicken else {
+        panic!("thicken")
+    };
+    assert!(
+        matches!(thicken.thickness, Some(cadmpeg_ir::design::options::Thickness::Symmetric(Dimension::Parameter(ref p))) if p == &id)
+    );
+}
+
+#[test]
+fn unsupported_operands_keep_the_family_and_pin_loss() {
     let cases = [
         legacy(
             "sheet_metal_contour_flange",
             json!({"construction":{"profile":profile(),"direction":[0.0,0.0,1.0],"thickness":2.0,"neutral_factor":0.4}}),
-        ),
-        legacy(
-            "sheet_metal_unfold",
-            json!({"construction":{"stationary":native_selection(),"all_bends":true,"neutral_factor":0.4}}),
-        ),
-        legacy(
-            "sheet_metal_refold",
-            json!({"construction":{"unfold":"inventor:design:feature#unfold"}}),
         ),
         legacy(
             "sheet_metal_corner",
@@ -522,20 +650,51 @@ fn unsupported_operands_keep_the_full_native_operation_and_pin_loss() {
             losses[0].code,
             InventorLossCode::FeatureDesignOperationNative.kind()
         );
-        let FeatureOperation::Native { native_options, .. } =
-            &ir.design.features[0].definition.operation
-        else {
-            panic!("native");
-        };
-        let NativeOption::Text(Dimension::Literal(text)) =
-            &native_options["inventor:legacy_operation"]
-        else {
-            panic!("retained");
-        };
         assert_eq!(
-            serde_json::from_str::<LegacyOperation>(text.as_str()).expect("legacy operands"),
-            operation
+            ir.design.features[0].definition.operation,
+            super::super::operation(&operation).expect("family")
         );
+    }
+}
+
+#[test]
+fn unfold_and_refold_keep_typed_operands_when_one_field_has_no_home() {
+    for (operation, is_unfold) in [
+        (
+            legacy(
+                "sheet_metal_unfold",
+                json!({"construction":{"stationary":native_selection(),"all_bends":true,"neutral_factor":0.4}}),
+            ),
+            true,
+        ),
+        (
+            legacy(
+                "sheet_metal_refold",
+                json!({"construction":{"unfold":"inventor:design:feature#unfold"}}),
+            ),
+            false,
+        ),
+    ] {
+        let mut ir = part(operation);
+        let losses = project_part(&mut ir);
+        assert_eq!(losses.len(), 1);
+        let FeatureOperation::SheetMetal(sheet) = &ir.design.features[0].definition.operation
+        else {
+            panic!("sheet metal")
+        };
+        if is_unfold {
+            assert!(matches!(
+                sheet.kind,
+                SheetMetalKind::Unfold {
+                    fixed: Some(_),
+                    bends: Some(cadmpeg_ir::design::ops::sheet_metal::BendSet::All)
+                }
+            ));
+            assert!(losses[0].message.contains("neutral factor"));
+        } else {
+            assert!(matches!(sheet.kind, SheetMetalKind::Refold { bends: None }));
+            assert!(losses[0].message.contains("unfold feature"));
+        }
     }
 }
 
@@ -603,7 +762,9 @@ fn attached_plate_and_bend_keep_native_attachment_and_controls() {
         );
         assert!(matches!(
             ir.design.features[0].definition.operation,
-            FeatureOperation::Native { .. }
+            FeatureOperation::Unresolved {
+                family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal
+            }
         ));
     }
 }
@@ -892,7 +1053,9 @@ fn next_material_exit_stays_native_when_v11_has_a_first_face_limit() {
     assert_eq!(project_part(&mut ir).len(), 1);
     assert!(matches!(
         ir.design.features[0].definition.operation,
-        FeatureOperation::Native { .. }
+        FeatureOperation::Unresolved {
+            family: cadmpeg_ir::design::feature::OperationFamily::Extrude
+        }
     ));
 }
 
@@ -940,7 +1103,9 @@ fn unsupported_symmetric_indices_stay_native() {
     assert_eq!(project_part(&mut ir).len(), 1);
     assert!(matches!(
         ir.design.features[0].definition.operation,
-        FeatureOperation::Native { .. }
+        FeatureOperation::Unresolved {
+            family: cadmpeg_ir::design::feature::OperationFamily::Pattern
+        }
     ));
 }
 
@@ -1044,7 +1209,7 @@ fn trimmed_profile_intervals_keep_native_operation_and_loss() {
     assert_eq!(project_part(&mut ir).len(), 1);
     assert_eq!(
         ir.design.features[0].definition.operation,
-        retained(&operation).expect("native operands")
+        super::super::operation(&operation).expect("family")
     );
 }
 
@@ -1120,7 +1285,7 @@ fn contour_flange_direction_gates_signed_span_and_keeps_bend_operands() {
         };
         let (expected_start, expected_end) = if reversed {
             (
-                Limit::Amount(Dimension::Literal(length(-6.0))),
+                Limit::Amount(Dimension::Literal(length(6.0))),
                 Limit::AtOrigin,
             )
         } else {
@@ -1144,6 +1309,26 @@ fn contour_flange_direction_gates_signed_span_and_keeps_bend_operands() {
             Some(cadmpeg_ir::design::ops::sheet_metal::RadiusSide::Inside)
         );
     }
+}
+
+#[test]
+fn contour_flange_keeps_its_shape_when_neutral_factor_has_no_field() {
+    let (mut operation, sketch) = contour_fixture(true);
+    let LegacyOperation::SheetMetalContourFlange { construction } = &mut operation else {
+        panic!("contour")
+    };
+    construction.neutral_factor = Some(cadmpeg_ir::scalar::FiniteReal::new(0.4).expect("factor"));
+    let mut ir = part(operation);
+    ir.model.sketches.push(sketch);
+    let losses = project_part(&mut ir);
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].message.contains("neutral factor"));
+    let FeatureOperation::SheetMetal(sheet) = &ir.design.features[0].definition.operation else {
+        panic!("sheet metal")
+    };
+    assert!(
+        matches!(&sheet.kind, SheetMetalKind::ContourFlange { extent: Some(Span::Between { start, .. }), .. } if **start == Limit::Amount(Dimension::Literal(length(6.0))))
+    );
 }
 
 #[test]

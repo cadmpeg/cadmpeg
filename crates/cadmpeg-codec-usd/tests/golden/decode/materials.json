@@ -247,7 +247,6 @@
             "usd:stage:occurrence#/Root/Panel",
             "usd:stage:occurrence#/Root/Cage"
           ],
-          "representations": [],
           "source_name": "Root",
           "storage": {
             "kind": "embedded"
@@ -261,7 +260,6 @@
           "kind": "object",
           "native_ref": "/Root/Cage",
           "occurrences": [],
-          "representations": [],
           "source_name": "Cage",
           "storage": {
             "kind": "embedded"
@@ -275,7 +273,6 @@
           "kind": "object",
           "native_ref": "/Root/Panel",
           "occurrences": [],
-          "representations": [],
           "source_name": "Panel",
           "storage": {
             "kind": "embedded"
@@ -289,7 +286,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Root"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"

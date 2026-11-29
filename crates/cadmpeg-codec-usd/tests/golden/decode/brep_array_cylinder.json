@@ -3818,7 +3818,6 @@
           "kind": "group",
           "native_ref": "/Occurrence",
           "occurrences": [],
-          "representations": [],
           "source_name": "Occurrence",
           "storage": {
             "kind": "embedded"
@@ -3832,7 +3831,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Occurrence"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"

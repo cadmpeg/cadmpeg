@@ -91,7 +91,6 @@ fn parameter(
         value: value.map(|value| ParameterValue::Number(crate::test_support::real(value))),
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -116,7 +115,6 @@ fn feature(id: &str, family: OperationFamily) -> Feature {
         },
         placement: None,
         component: None,
-        driven_by: None,
         native_ref: None,
     }
 }
@@ -642,35 +640,63 @@ fn a_reference_cycle_is_written_as_a_cached_value_where_it_is_broken() {
 }
 
 #[test]
-fn a_fit_and_a_general_tolerance_are_written_as_no_tolerance() {
+fn unwritten_parameter_tolerances_are_reported() {
+    use cadmpeg_ir::design::parameter::{Deviations, LimitSide};
+    use cadmpeg_ir::scalar::FiniteReal;
     let mut ir = scoped_cube();
-    ir.design.parameters.extend([
-        DesignParameter {
-            tolerance: Some(Tolerance::Fit {
-                fit: LimitsAndFits {
-                    form_variance: "H".into(),
-                    zone: FitZone::Hole,
-                    grade: "7".into(),
-                    source: None,
-                },
-                mate: None,
-                deviations: None,
+    for (id, tolerance) in [
+        (
+            "deviations",
+            Tolerance::Deviations(Deviations {
+                lower: FiniteReal::new(-0.1).unwrap(),
+                upper: FiniteReal::new(0.2).unwrap(),
             }),
-            ..parameter("bore", "Bore", neutral(number(8.0, None)), Some(8.0))
-        },
-        DesignParameter {
-            tolerance: Some(Tolerance::General),
-            ..parameter("depth", "Depth", neutral(number(5.0, None)), Some(5.0))
-        },
-    ]);
+        ),
+        ("basic", Tolerance::Basic),
+        ("limit", Tolerance::SingleLimit(LimitSide::Minimum)),
+    ] {
+        ir.design.parameters.push(DesignParameter {
+            tolerance: Some(tolerance),
+            ..parameter(id, id, neutral(number(8.0, None)), Some(8.0))
+        });
+    }
+    ir.design.parameters.push(DesignParameter {
+        tolerance: Some(Tolerance::Basic),
+        ..parameter("unwritten", "Unwritten", ParameterDefinition::Driven, None)
+    });
+    let (report, _) = write(&ir);
+    let tolerance = loss(
+        &report,
+        &F3dLossCode::WriterParameterToleranceOmitted
+            .kind()
+            .to_string(),
+    )
+    .join(" ");
+    for id in ["deviations", "basic", "limit", "unwritten"] {
+        assert!(tolerance.contains(parameter_id(id).as_str()));
+    }
+}
+
+#[test]
+fn a_fit_is_written_as_no_tolerance() {
+    let mut ir = scoped_cube();
+    ir.design.parameters.extend([DesignParameter {
+        tolerance: Some(Tolerance::Fit {
+            fit: LimitsAndFits {
+                form_variance: "H".into(),
+                zone: FitZone::Hole,
+                grade: "7".into(),
+                source: None,
+            },
+            mate: None,
+            deviations: None,
+        }),
+        ..parameter("bore", "Bore", neutral(number(8.0, None)), Some(8.0))
+    }]);
     let (report, _) = write(&ir);
     let dropped_fits = loss(&report, "export/fit.dropped");
     assert_eq!(dropped_fits.len(), 1);
     assert!(dropped_fits[0].contains(parameter_id("bore").as_str()));
-    assert!(!dropped_fits[0].contains(parameter_id("depth").as_str()));
-    let dropped_general = loss(&report, "export/general_tolerance.dropped");
-    assert_eq!(dropped_general.len(), 1);
-    assert!(dropped_general[0].contains(root().as_str()));
     let severities = report
         .losses
         .iter()

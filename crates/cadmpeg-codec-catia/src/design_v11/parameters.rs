@@ -88,7 +88,6 @@ pub(super) fn project(
             unit: None,
             display: None,
             tolerance: None,
-            decimals: None,
             comment: None,
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
@@ -159,7 +158,6 @@ pub(super) fn inputs(field: ParameterField) -> &'static [ModelParameterField] {
         | ParameterField::Unit
         | ParameterField::Display
         | ParameterField::Tolerance
-        | ParameterField::Decimals
         | ParameterField::Comment
         | ParameterField::NativeOptions
         | ParameterField::SourceSettings => &[],

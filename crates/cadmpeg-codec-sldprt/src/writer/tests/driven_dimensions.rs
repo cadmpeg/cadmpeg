@@ -281,7 +281,6 @@ fn a_kept_history_writes_a_reader_of_a_driven_parameter_with_its_value() {
                 value: None,
                 display: None,
                 tolerance: None,
-                decimals: None,
                 comment: None,
                 native_options: std::collections::BTreeMap::new(),
                 source_settings: std::collections::BTreeMap::new(),

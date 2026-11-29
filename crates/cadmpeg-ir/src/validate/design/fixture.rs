@@ -55,7 +55,6 @@ pub(in crate::validate) fn unresolved(key: &str, family: OperationFamily) -> Fea
         },
         placement: None,
         component: None,
-        driven_by: None,
         native_ref: None,
     }
 }
@@ -139,7 +138,6 @@ pub(crate) fn parameter(key: &str, kind: ValueKind) -> DesignParameter {
         value: None,
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
@@ -241,7 +239,8 @@ pub(in crate::validate) fn family_findings(
 pub(in crate::validate) fn design_findings(ir: &CadIr) -> Vec<Finding> {
     family_findings(ir, Check::Design, |ctx, ir, ids, findings| {
         let records = std::rc::Rc::new(super::records::DesignRecords::new(ir));
-        let matchers = super::matching::Matchers::owned(super::states::States::new(ir));
+        let states = super::states::States::new(ir);
+        let matchers = super::matching::Matchers::new(&states);
         super::check_design(ctx, records, ids, &matchers, findings).map(|_| ())
     })
 }
