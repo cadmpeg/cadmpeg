@@ -265,7 +265,7 @@ fn the_group_and_a_minted_owner_of_an_archive_member_take_the_member_key() {
 }
 
 #[test]
-fn a_group_beside_a_timeline_and_a_group_alone_are_roots_that_hold_their_members() {
+fn unlisted_owners_precede_timeline_items_or_stay_in_a_root_group() {
     const GROUP: &str = "f3d:design:container#sketches";
     let hold = |into: &mut super::timeline::Projected| {
         crate::test_support::with_decode_context(|ctx| {
@@ -303,11 +303,12 @@ fn a_group_beside_a_timeline_and_a_group_alone_are_roots_that_hold_their_members
         placement: None,
     });
     hold(&mut beside);
-    assert_eq!(
-        group(&beside),
-        Some((UnorderedKind::Group, BTreeSet::from([owner])))
-    );
-    assert_eq!(beside.containers.len(), 2);
+    assert_eq!(group(&beside), None);
+    let Container::Ordered { members, .. } = &beside.containers[0] else {
+        panic!("expected timeline")
+    };
+    assert_eq!(members, &[owner]);
+    assert_eq!(beside.containers.len(), 1);
     assert!(matches!(beside.containers[0], Container::Ordered { .. }));
 }
 
@@ -1249,5 +1250,125 @@ fn the_design_point_keeps_the_stored_flag_lanes() {
         Some(&cadmpeg_ir::design::options::NativeOption::Text(
             Dimension::Literal(cadmpeg_core::nonblank_literal!("0100000100000000"))
         ))
+    );
+}
+
+#[test]
+fn an_unlisted_sketch_owner_precedes_an_extrude_profile_pick() {
+    use cadmpeg_ir::features::extents::{
+        ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
+    };
+    use cadmpeg_ir::features::operation_settings::BooleanOp;
+    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
+    use cadmpeg_ir::scalar::NonZeroLength;
+
+    let mut model = model();
+    model.parameters.clear();
+    model.sketch_constraints.clear();
+    let consumer = FeatureId::mint("f3d:model:feature#extrude").unwrap();
+    let mut source = sketch_feature(consumer.as_str(), SKETCH);
+    source.evaluation =
+        FeatureEvaluation::from_definition(LegacyDefinition::Operation(LegacyOperation::Extrude {
+            profile: ProfileRef::Planar(PlanarProfileRef::Sketch(SketchId::mint(SKETCH).unwrap())),
+            direction: ExtrudeDirection::ProfileNormal {},
+            start: ExtrudeStart::ProfilePlane {},
+            extent: ExtrudeExtent::OneSided {
+                side: ExtrudeSide {
+                    termination: LinearTermination::Blind {
+                        length: NonZeroLength::new(8.0).unwrap(),
+                    },
+                    draft: None,
+                },
+            },
+            op: BooleanOp::NewBody,
+            solid: Some(true),
+            face_maker: None,
+            inner_wire_taper: None,
+            length_along_profile_normal: None,
+            allow_multi_profile_faces: None,
+        }));
+    model.features.push(source);
+    let mut projected = super::timeline::Projected::default();
+    let timeline = ContainerId::mint("f3d:design:container#profile-test").unwrap();
+    projected.containers.push(Container::Ordered {
+        id: timeline.clone(),
+        kind: OrderedKind::Timeline,
+        members: vec![Member::Feature(consumer.clone())],
+        folders: Vec::new(),
+        rollback: None,
+        placement: None,
+    });
+    let mut feature = unresolved_sketch(consumer.as_str());
+    feature.definition.operation = FeatureOperation::Unresolved {
+        family: OperationFamily::Extrude,
+    };
+    projected.features.push(feature);
+    crate::test_support::with_decode_context(|ctx| {
+        super::hold(ctx, "", vec![unresolved_sketch(OWNER)], &mut projected)
+    })
+    .unwrap();
+    let mut sketches = super::Sketches::default();
+    super::project(
+        &scope(&model, &BTreeSet::new(), &[]),
+        &mut projected.features,
+        &mut sketches,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    super::super::swept::project(
+        &mut projected.features,
+        &model,
+        &sketches,
+        &[],
+        &[],
+        &mut Vec::new(),
+    );
+    assert!(projected.features.iter().any(|feature| matches!(&feature.definition.operation,
+        FeatureOperation::Extrude(value) if matches!(&value.profile.picks, cadmpeg_ir::design::selection::Picks::Named(_)))));
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.design.features = projected.features;
+    ir.design.containers = projected.containers;
+    ir.design.sketches = sketches.records;
+    ir.design.sketch_entities = sketches.entities;
+    ir.design
+        .scopes
+        .push(cadmpeg_ir::design::scope::DesignScope {
+            definition: ROOT.clone(),
+            roots: vec![timeline],
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+        });
+    let mut unordered = ir.clone();
+    let Container::Ordered { members, .. } = &mut unordered.design.containers[0] else {
+        panic!("expected timeline")
+    };
+    let owner = members.remove(0);
+    let group = ContainerId::mint("f3d:design:container#unlisted-test").unwrap();
+    unordered.design.containers.push(Container::Unordered {
+        id: group.clone(),
+        kind: UnorderedKind::Group,
+        members: BTreeSet::from([owner]),
+    });
+    unordered.design.scopes[0].roots.push(group);
+    let before = cadmpeg_ir::validate::validate_neutral(&unordered, Vec::new()).unwrap();
+    assert_eq!(
+        before
+            .findings
+            .iter()
+            .filter(|finding| finding.rule.as_str() == "design.pick-names-feature-does-not-depend")
+            .count(),
+        1
+    );
+    let report = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).unwrap();
+    assert_eq!(
+        report
+            .findings
+            .iter()
+            .filter(|finding| finding.rule.as_str() == "design.pick-names-feature-does-not-depend")
+            .count(),
+        0
     );
 }

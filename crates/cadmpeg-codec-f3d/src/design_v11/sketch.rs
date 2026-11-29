@@ -2,9 +2,9 @@
 //! The planar and spatial sketches of a Fusion design (§6.1), restated from
 //! the decoder's sketch records. Each sketch is the operation of the feature
 //! that owns it. A sketch whose owner has no item of a listing timeline is
-//! the operation of a member of one unordered `Group` of its document's
-//! scope (§5.2), and so is each construction plane, axis, and point of a
-//! document whose streams list no timeline item.
+//! placed before the first timeline item, or in an unordered `Group` where
+//! the document has no timeline (§5.2). A construction plane, axis, or point
+//! of a document without timeline items is a member of that group.
 //!
 //! A point entity that lies at the start, end, or center of a curve holds
 //! that role on the curve when its record names the curve's record, or, where
@@ -213,14 +213,26 @@ pub(super) fn construction(operation: &LegacyOperation) -> bool {
         )
 }
 
-/// Hold `owners`, the members of the document at `prefix` that no timeline
-/// item lists, in one root unordered group of `into` (§5.2).
+/// Place unlisted owners before timeline consumers, or in a root group
+/// where the document has no timeline (§5.2).
 pub(super) fn hold(
     ctx: &DecodeContext<'_>,
     prefix: &str,
     owners: Vec<Feature>,
     into: &mut timeline::Projected,
 ) -> Result<(), CodecError> {
+    if let Some(Container::Ordered { members, .. }) = into
+        .containers
+        .iter_mut()
+        .find(|container| matches!(container, Container::Ordered { .. }))
+    {
+        members.splice(
+            0..0,
+            owners.iter().map(|owner| Member::Feature(owner.id.clone())),
+        );
+        into.features.extend(owners);
+        return Ok(());
+    }
     let group = group_id(prefix)?;
     ctx.charge_entities(1, "project F3D v11 sketch group")?;
     into.containers.push(Container::Unordered {

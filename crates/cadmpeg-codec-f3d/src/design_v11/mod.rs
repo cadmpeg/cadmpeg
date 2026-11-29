@@ -14,10 +14,10 @@
 //! container.
 //!
 //! Each planar and spatial sketch is the operation of the feature that owns
-//! it (§6.1). A sketch whose owner has no item of a listing timeline is the
-//! operation of a member of one unordered `Group` of its document's scope, a
-//! root after the timelines; a document whose streams list no item and hold
-//! such a sketch, or a construction plane, axis, or point, has a scope whose
+//! it (§6.1). A sketch whose owner has no item of a listing timeline is
+//! placed before the first timeline item, or in one root unordered `Group`
+//! where the document has no timeline; a document whose streams list no item
+//! and hold such a sketch, or a construction plane, axis, or point, has a scope whose
 //! roots are that group, with its sketches and construction features as
 //! members, and whose bodies are unproduced (§5.2, §5.5). A document with
 //! neither has no scope.
