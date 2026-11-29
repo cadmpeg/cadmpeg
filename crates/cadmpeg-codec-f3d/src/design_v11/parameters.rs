@@ -75,6 +75,7 @@ pub(crate) const LITERAL: &str = "f3d:literal";
 pub(crate) struct OwnerPlace {
     pub(super) list: (String, u32),
     pub(super) ordinal: u32,
+    pub(super) record: Option<u32>,
 }
 
 /// The [`OwnerPlace`] of each owned native parameter, by the native
@@ -111,6 +112,8 @@ pub(crate) fn owner_places(
         let place = OwnerPlace {
             list: (stream.to_owned(), owner.scope_record_index()),
             ordinal: owner.local_ordinal(),
+            record: (owner.parameter_record_index() == parameter.record_index)
+                .then(|| owner.record_index()),
         };
         places.insert(parameter.id, place);
     }

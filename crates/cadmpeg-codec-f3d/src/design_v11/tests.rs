@@ -1343,6 +1343,7 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
             OwnerPlace {
                 list: (STREAM.to_owned(), 7),
                 ordinal,
+                record: Some(ordinal),
             },
         )
     };
