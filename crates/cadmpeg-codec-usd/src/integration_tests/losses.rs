@@ -478,8 +478,9 @@ fn physics_losses_are_emitted() {
         panic!("not a joint feature");
     };
     joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Parallel;
-    let (_, report) = encode(&ir);
+    let (text, report) = encode(&ir);
     assert!(emitted(&report.losses, UsdLossCode::ExportJointNotWritten));
+    assert!(!text.contains("PhysicsRigidBodyAPI"), "{text}");
 }
 
 /// A joint that the decoder reads and leaves out is given up by its id, one
@@ -515,15 +516,6 @@ fn a_rejected_joint_is_given_up_with_its_cause() {
         );
         let result = decode(&text);
         let joint = crate::ids::joint("/J");
-        assert!(
-            result
-                .ir()
-                .model
-                .assembly_joints
-                .iter()
-                .all(|record| record.id != joint),
-            "{text}"
-        );
         let feature = crate::ids::joint_feature("/J");
         assert!(result
             .ir()

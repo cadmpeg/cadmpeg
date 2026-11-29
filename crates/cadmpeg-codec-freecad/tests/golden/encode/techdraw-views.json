@@ -100,7 +100,6 @@
         "native.fcstd.attachments": 2,
         "native.fcstd.byte_coverage": 1,
         "native.fcstd.carrier_census": 2,
-        "native.fcstd.design_census": 2,
         "native.fcstd.document": 1,
         "native.fcstd.drawings": 13,
         "native.fcstd.entries": 11,

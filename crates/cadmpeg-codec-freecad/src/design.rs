@@ -9642,62 +9642,6 @@ fn is_design_object(kind: &str) -> bool {
         || kind == "PartDesign::FeatureBase"
 }
 
-pub(crate) fn census(
-    objects: &[ObjectRecord],
-    features: &[Feature],
-) -> Result<Vec<crate::native::DesignCensusRecord>, CodecError> {
-    let mut features_by_native = HashMap::new();
-    for feature in features {
-        if let Some(native_ref) = feature.native_ref.as_deref() {
-            features_by_native.insert(native_ref, feature);
-        }
-    }
-    let mut census = Vec::new();
-    for object in objects
-        .iter()
-        .filter(|object| is_design_object(&object.type_name))
-    {
-        let feature = features_by_native
-            .get(object.id().as_str())
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "design object {} has no neutral history projection",
-                    object.id()
-                ))
-            })?;
-        let (definition, post_processed) = match feature.evaluation.definition() {
-            FeatureDefinition::PostProcess { operation, .. } => (operation, true),
-            FeatureDefinition::Operation(operation) => (operation, false),
-        };
-        let value = cadmpeg_ir::hash::finite_json::to_json_value(definition).map_err(|error| {
-            CodecError::malformed(format_args!(
-                "cannot classify design feature {}: {error}",
-                feature.id
-            ))
-        })?;
-        let semantic_kind = value
-            .get("kind")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "design feature {} has no semantic family tag",
-                    feature.id
-                ))
-            })?;
-        let semantic_kind = semantic_kind.to_owned();
-        census.push(crate::native::DesignCensusRecord {
-            id: crate::native::native_child_id("design-census", object.id(), "projection"),
-            object: object.id().to_owned(),
-            type_name: object.type_name.clone(),
-            feature: feature.id.as_str().to_owned(),
-            semantic_kind,
-            post_processed,
-        });
-    }
-    census.sort_by(|left, right| left.id.cmp(&right.id));
-    Ok(census)
-}
-
 #[cfg(test)]
 mod profile_tests {
     use cadmpeg_core::decode::WorkBudget;

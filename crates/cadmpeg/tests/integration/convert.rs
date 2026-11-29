@@ -8,7 +8,8 @@ use cadmpeg_core::serde_erase::json;
     feature = "iges",
     feature = "rhino",
     feature = "sldprt",
-    feature = "step"
+    feature = "step",
+    feature = "usd"
 ))]
 use std::fs;
 #[cfg(feature = "rhino")]
@@ -26,6 +27,83 @@ use crate::support::fixture;
 use crate::support::geometryless_creo;
 #[cfg(feature = "sldprt")]
 use crate::support::sldprt_cube;
+
+#[cfg(feature = "usd")]
+#[test]
+fn usd_joint_conversion_matches_through_cadir_json() {
+    let dir = tempdir().unwrap();
+    for (name, extension, source) in [
+        (
+            "physics",
+            "usda",
+            include_bytes!("../../../cadmpeg-codec-usd/tests/golden/fixtures/physics_arm.usda")
+                .as_slice(),
+        ),
+        (
+            "physx",
+            "usda",
+            include_bytes!("../../../cadmpeg-codec-usd/tests/golden/fixtures/physx_arm.usda")
+                .as_slice(),
+        ),
+        (
+            "physics-binary",
+            "usdc",
+            include_bytes!(
+                "../../../cadmpeg-codec-usd/tests/golden/fixtures/physics_arm_0_8_0.usdc"
+            )
+            .as_slice(),
+        ),
+    ] {
+        let input = dir.path().join(format!("{name}.{extension}"));
+        let saved = dir.path().join(format!("{name}.cadir.json"));
+        let direct = dir.path().join(format!("{name}-direct.usda"));
+        let roundtrip = dir.path().join(format!("{name}-json.usda"));
+        let direct_report = dir.path().join(format!("{name}-direct-report.json"));
+        let json_report = dir.path().join(format!("{name}-json-report.json"));
+        fs::write(&input, source).unwrap();
+        Command::cargo_bin("cadmpeg")
+            .unwrap()
+            .arg("dump")
+            .arg(&input)
+            .arg("-o")
+            .arg(&saved)
+            .assert()
+            .success();
+        for (from, to, report) in [
+            (&input, &direct, &direct_report),
+            (&saved, &roundtrip, &json_report),
+        ] {
+            Command::cargo_bin("cadmpeg")
+                .unwrap()
+                .arg("convert")
+                .arg(from)
+                .arg("-o")
+                .arg(to)
+                .arg("--report")
+                .arg(report)
+                .assert()
+                .success();
+        }
+        assert_eq!(
+            fs::read(&direct).unwrap(),
+            fs::read(&roundtrip).unwrap(),
+            "{name}"
+        );
+        let direct_report: serde_json::Value =
+            json::from_slice(&fs::read(direct_report).unwrap()).unwrap();
+        let json_report: serde_json::Value =
+            json::from_slice(&fs::read(json_report).unwrap()).unwrap();
+        assert!(
+            direct_report["export"]["losses"].is_array(),
+            "{direct_report}"
+        );
+        assert!(json_report["export"]["losses"].is_array(), "{json_report}");
+        assert_eq!(
+            direct_report["export"]["losses"], json_report["export"]["losses"],
+            "{name}"
+        );
+    }
+}
 
 #[cfg(all(feature = "catia", feature = "step"))]
 #[test]
