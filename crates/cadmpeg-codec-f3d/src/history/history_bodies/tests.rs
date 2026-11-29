@@ -4,6 +4,7 @@ use super::*;
 mod final_bodies;
 mod historical_split;
 mod retained_budget;
+mod shared_owners;
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
@@ -567,7 +568,7 @@ fn an_invalid_history_body_nest_reports_the_undecoded_body() {
             },
             topology,
         };
-        assert!(admit(&ctx, candidate, &feature("base")).unwrap().is_none());
+        assert!(admit(&ctx, candidate).unwrap().is_none());
         let (bodies, losses) = run_bytes(&bytes, width, 1, MAX_HISTORY_BODY_WORK);
         assert!(bodies.is_empty());
         assert_eq!(losses.len(), 1);
@@ -1180,10 +1181,7 @@ fn admission_preserves_a_valid_nest_and_its_producer() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let candidate = cube_candidate();
     let expected = candidate.clone();
-    assert_eq!(
-        admit(&ctx, candidate, &feature("base")).expect("admission"),
-        Some(expected)
-    );
+    assert_eq!(admit(&ctx, candidate).expect("admission"), Some(expected));
 }
 
 /// A finding outside the topology checks does not drop a usable nest: its
@@ -1207,10 +1205,7 @@ fn admission_ignores_findings_outside_the_topology_checks() {
         report.findings
     );
     let expected = candidate.clone();
-    assert_eq!(
-        admit(&ctx, candidate, &feature("base")).expect("admission"),
-        Some(expected)
-    );
+    assert_eq!(admit(&ctx, candidate).expect("admission"), Some(expected));
 }
 
 #[test]
@@ -1228,9 +1223,7 @@ fn admission_rejects_a_reference_closed_nest_with_a_radial_ring_crossing_edges()
         .clone();
     candidate.topology.coedges[0].radial_next = other;
     assert!(!escapes(&ctx, &candidate.topology).expect("references"));
-    assert!(admit(&ctx, candidate, &feature("base"))
-        .expect("admission")
-        .is_none());
+    assert!(admit(&ctx, candidate).expect("admission").is_none());
 }
 
 #[test]
@@ -1244,9 +1237,7 @@ fn admission_rejects_a_reference_closed_nest_with_displaced_endpoints() {
         .expect("finite position"),
     );
     assert!(!escapes(&ctx, &candidate.topology).expect("references"));
-    assert!(admit(&ctx, candidate, &feature("base"))
-        .expect("admission")
-        .is_none());
+    assert!(admit(&ctx, candidate).expect("admission").is_none());
 }
 
 #[test]
