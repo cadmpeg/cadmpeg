@@ -634,7 +634,7 @@ with a neutral sketch profile.
 
 **Note.** A unique unused earlier sketch does not establish a universal no-reuse rule. Profile ownership and configuration-scoped absence or conflict require independent source relations; an unsupported provisional choice must not block an earned relation.
 
-### DI-41. Pattern seed lists outside the complete archive walk
+### DI-41. Pattern seed identity without a resolved seed relation
 
 **Question.** Which owned relation supplies a complete seed roster when the archive walk stops before the pattern list?
 
