@@ -487,7 +487,6 @@ fn decode_container<'a>(
         .product_definitions
         .extend(assembly_projection.definitions);
     ir.model.occurrences = assembly_projection.occurrences;
-    ir.model.assembly_joints = assembly_projection.joints;
     let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("inventor"));
     namespace.set_arena(ctx, "storage_bands", &storage_bands)?;
     namespace.set_arena(ctx, "databases", &databases)?;
@@ -1843,7 +1842,12 @@ fn decode_container<'a>(
         transfer_ledger: TransferLedger::default(),
     };
     if document_kind == DocumentKind::Assembly {
-        crate::design_v11::assembly::project(ctx, &mut ir, &mut body)?;
+        crate::design_v11::assembly::project(
+            ctx,
+            &mut ir,
+            &mut body,
+            &assembly_projection.grounded,
+        )?;
     }
     body.coverage.record(
         crate::coverage::DESIGN_UNPRODUCED_BODIES,

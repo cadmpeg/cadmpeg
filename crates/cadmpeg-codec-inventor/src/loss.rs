@@ -295,9 +295,6 @@ pub(crate) enum InventorLossCode {
     AssemblyPlacementNotTransferred,
     /// Occurrences hidden below a root occurrence stay in native records.
     AssemblyVisibilityNestedNative,
-    /// Grounding joints leave a design-depth decode as grounded occurrences,
-    /// without their joint ids and native records.
-    AssemblyGroundingJointDropped,
     /// A grounding cannot be transferred without a placement frame.
     AssemblyGroundingPlacementMissing,
     /// The document was read with a grammar its own declarations do not select.
@@ -522,7 +519,6 @@ impl InventorLossCode {
             Self::AssemblyComponentExternal => "assembly.component-external",
             Self::AssemblyPlacementNotTransferred => "assembly.placement-not-transferred",
             Self::AssemblyVisibilityNestedNative => "assembly.visibility-nested-native",
-            Self::AssemblyGroundingJointDropped => "assembly.grounding-joint-dropped",
             Self::AssemblyGroundingPlacementMissing => "assembly.grounding-placement-missing",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
@@ -700,7 +696,6 @@ impl InventorLossCode {
             Self::MetadataPropertyUnmapped
             | Self::FeatureLabelUnusable
             | Self::FeatureLabelNameReplaced
-            | Self::AssemblyGroundingJointDropped
             | Self::AssemblyGroundingPlacementMissing => LossTaxonomy::MetadataNotTransferred,
             Self::ProteinAppearanceAbsent
             | Self::AppearanceDefaultUnresolved
@@ -891,7 +886,6 @@ mod tests {
                 "assembly.component-external",
                 "assembly.placement-not-transferred",
                 "assembly.visibility-nested-native",
-                "assembly.grounding-joint-dropped",
                 "assembly.grounding-placement-missing",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",

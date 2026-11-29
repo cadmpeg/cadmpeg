@@ -2,15 +2,13 @@
 //! Typed assembly occurrence and placement records.
 
 use cadmpeg_core::decode::unique_index;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::num::NonZeroUsize;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{Identity, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    AssemblyJoint, JointConnector, JointId, JointOperand, Occurrence, ProductDefinition, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{dropped_with, GivenUpRecord};
@@ -208,7 +206,8 @@ pub(crate) struct AssemblyProjection {
     /// One definition of external storage per document the occurrences place.
     pub(crate) definitions: Vec<ProductDefinition>,
     pub(crate) occurrences: Vec<Occurrence>,
-    pub(crate) joints: Vec<AssemblyJoint>,
+    /// Occurrences whose assembly record grounds them and whose placement was built.
+    pub(crate) grounded: BTreeSet<OccurrenceId>,
     pub(crate) grounding_without_placement: usize,
     /// Hidden occurrences below a root occurrence; they stay in native records.
     pub(crate) nested_hidden: usize,
@@ -269,7 +268,7 @@ pub(crate) fn project_occurrences(
     let mut emitted_ids = HashSet::new();
     let mut definitions = BTreeMap::<u32, ProductDefinition>::new();
     let mut occurrences = Vec::new();
-    let mut joints = Vec::new();
+    let mut grounded = BTreeSet::new();
     let mut grounding_without_placement = 0;
     let mut unresolved_placements = BTreeMap::new();
     let mut unbuilt_placements = Vec::new();
@@ -365,31 +364,13 @@ pub(crate) fn project_occurrences(
         occurrence.visible = hidden.then_some(false);
         occurrence.native_ref = Some(source.id.clone());
         occurrences.push(occurrence);
-        if let Some(grounding) = grounded_record(occurrence_record, &grounding_records) {
-            let Some(transform) = transform else {
+        if grounded_record(occurrence_record, &grounding_records).is_some() {
+            if transform.is_none() {
                 grounding_without_placement += 1;
                 continue;
-            };
-            ctx.charge_entities(1, "project Inventor grounded joint")?;
-            let object = source
-                .component_name
-                .clone()
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| source.occurrence_id.to_string());
-            let mut joint = AssemblyJoint::grounded(
-                JointId::compose(
-                    &cadmpeg_ir::identity_namespace!("inventor", "assembly", "joint"),
-                    source.occurrence_id,
-                ),
-                JointConnector {
-                    operand: JointOperand::occurrence(id, object, Vec::new()),
-                    frame: transform,
-                    detached: false,
-                },
-                None,
-            );
-            joint.native_ref = Some(grounding.id.clone());
-            joints.push(joint);
+            }
+            ctx.charge_entities(1, "project Inventor occurrence grounding")?;
+            grounded.insert(id);
         }
     }
 
@@ -412,7 +393,7 @@ pub(crate) fn project_occurrences(
     Ok(AssemblyProjection {
         definitions: definitions.into_values().collect(),
         occurrences,
-        joints,
+        grounded,
         grounding_without_placement,
         nested_hidden,
         unresolved_placements,
@@ -1592,7 +1573,7 @@ mod tests {
         );
         assert_eq!(projection.occurrences[0].suppressed, Some(true));
         assert_eq!(projection.occurrences[0].transform, None);
-        assert!(projection.joints.is_empty());
+        assert!(projection.grounded.is_empty());
         assert_eq!(projection.grounding_without_placement, 1);
     }
 
@@ -2018,7 +1999,7 @@ mod tests {
         );
 
         assert!(projection.unresolved_placements.is_empty());
-        assert!(projection.joints.is_empty());
+        assert!(projection.grounded.is_empty());
         assert_eq!(projection.occurrences.len(), 2);
         assert_eq!(projection.occurrences[0].visible, None);
         assert_eq!(projection.occurrences[1].visible, Some(false));
@@ -2058,7 +2039,7 @@ mod tests {
     }
 
     #[test]
-    fn grounded_occurrence_emits_a_grounded_joint() {
+    fn grounded_occurrence_is_recorded_as_grounded() {
         let mut occurrence = assembly_occurrence(7);
         occurrence.related_references = vec![0x8000_0009];
         let grounding = grounding_record(8, 0x0200_0200);
@@ -2077,27 +2058,18 @@ mod tests {
         assert!(projection.unresolved_placements.is_empty());
         assert_eq!(projection.occurrences.len(), 1);
         assert_eq!(projection.occurrences[0].visible, None);
-        let [joint] = projection.joints.as_slice() else {
-            panic!("one grounded occurrence emits one joint");
-        };
-        assert!(matches!(
-            joint.connectors().next().map(|connector| &connector.operand.container),
-            Some(cadmpeg_ir::products::OperandContainer::Occurrence { occurrence, .. })
-                if occurrence.as_str() == projection.occurrences[0].id.as_str()
-        ));
-        let connector = joint
-            .connectors()
-            .next()
-            .expect("grounded joint has a connector");
-        assert_eq!(connector.operand.object, "part");
         assert_eq!(
-            joint.native_ref.as_deref(),
-            Some("inventor:assembly:grounding#synthetic-8")
+            projection
+                .grounded
+                .iter()
+                .map(cadmpeg_ir::ids::OccurrenceId::as_str)
+                .collect::<Vec<_>>(),
+            vec![projection.occurrences[0].id.as_str()]
         );
     }
 
     #[test]
-    fn ungrounded_occurrence_emits_no_joint() {
+    fn ungrounded_occurrence_is_not_grounded() {
         let mut occurrence = assembly_occurrence(7);
         occurrence.related_references = vec![0x8000_0009];
 
@@ -2114,7 +2086,7 @@ mod tests {
             );
             assert!(projection.unresolved_placements.is_empty());
             assert_eq!(projection.occurrences.len(), 1);
-            assert!(projection.joints.is_empty());
+            assert!(projection.grounded.is_empty());
         }
     }
 
@@ -2132,7 +2104,7 @@ mod tests {
         );
         assert!(projection.unresolved_placements.is_empty());
         assert_eq!(projection.occurrences.len(), 1);
-        assert!(projection.joints.is_empty());
+        assert!(projection.grounded.is_empty());
     }
 
     #[test]
@@ -2239,7 +2211,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(projection.joints.is_empty());
+        assert!(projection.grounded.is_empty());
     }
 
     #[test]
@@ -2328,7 +2300,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(projection.joints.is_empty());
+        assert!(projection.grounded.is_empty());
     }
 
     #[test]
