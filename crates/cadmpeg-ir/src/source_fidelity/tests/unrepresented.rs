@@ -137,7 +137,7 @@ fn the_sidecar_states_unrepresented_and_each_records_untyped_classes() {
         cadmpeg_core::json!([])
     );
     let restored = DecodeSidecar::read(&wire.to_string()).unwrap().0;
-    assert_eq!(restored.fidelity, fidelity);
+    assert_eq!(restored.fidelity, Some(fidelity));
 }
 
 #[test]

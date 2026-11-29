@@ -124,10 +124,9 @@ fn complete_sidecar_refuses_unknown_fields_at_every_owned_object() {
                     "sentinel collision at {path}"
                 );
                 fields.insert("zz_bogus".into(), value);
-                let error = DecodeSidecar::read(&probe.to_string())
-                    .map(|(sidecar, _)| sidecar)
-                    .expect_err(&format!("unknown field at {path}"));
-                assert!(error.to_string().contains("zz_bogus"), "{path}: {error}");
+                let (sidecar, notes) = DecodeSidecar::read(&probe.to_string()).unwrap();
+                assert!(sidecar.fidelity.is_none(), "{path}");
+                assert!(notes[0].message.contains("zz_bogus"), "{path}");
             }
         }
     }
