@@ -32,13 +32,19 @@ pub(crate) fn decode(value: f64) -> f64 {
     }
 }
 
-/// Whether the resolved source color space is the linear space this codec converts.
-pub(crate) fn is_linear(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ColorSpace {
+    Linear,
+    Srgb,
+    Unsupported,
+}
+
+pub(crate) fn color_space(
     stage: &crate::stage::Stage<'_>,
     prim: &crate::stage::Prim<'_>,
     attribute: &str,
     issues: &mut crate::schema::Issues,
-) -> bool {
+) -> ColorSpace {
     let authored = if prim.attribute_metadata(attribute, "colorSpace").is_some() {
         prim.attribute_metadata_text(attribute, "colorSpace")
             .map(str::to_owned)
@@ -46,7 +52,7 @@ pub(crate) fn is_linear(
     } else {
         None
     };
-    let space = authored.filter(|name| !name.is_empty()).or_else(|| {
+    let space = authored.or_else(|| {
         let mut current = Some(prim);
         while let Some(owner) = current {
             if owner.api_schemas().contains("ColorSpaceAPI") {
@@ -60,15 +66,19 @@ pub(crate) fn is_linear(
         }
         None
     });
-    let linear = space
-        .as_deref()
-        .is_none_or(|name| name == "lin_rec709_scene");
-    if !linear {
+    let space = match space.as_deref().unwrap_or("") {
+        "" | "lin_rec709_scene" | "lin_rec709" | "lin_srgb" | "raw" | "data" | "identity" => {
+            ColorSpace::Linear
+        }
+        "srgb_rec709_scene" | "srgb_rec709_display" | "srgb_texture" | "sRGB" => ColorSpace::Srgb,
+        _ => ColorSpace::Unsupported,
+    };
+    if space == ColorSpace::Unsupported {
         issues
             .color_spaces
             .insert(format!("{}.{attribute}", prim.path));
     }
-    linear
+    space
 }
 
 #[cfg(test)]

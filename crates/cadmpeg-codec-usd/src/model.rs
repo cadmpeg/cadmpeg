@@ -857,9 +857,12 @@ impl Builder<'_, '_, '_, '_> {
 
     /// The body color a gprim's constant display color states.
     fn display_color(&mut self, prim: &Prim<'_>) -> Option<Color> {
-        if prim.has_attribute("primvars:displayColor")
-            && !crate::color::is_linear(self.stage, prim, "primvars:displayColor", &mut self.issues)
-        {
+        let space = if prim.has_attribute("primvars:displayColor") {
+            crate::color::color_space(self.stage, prim, "primvars:displayColor", &mut self.issues)
+        } else {
+            crate::color::ColorSpace::Linear
+        };
+        if space == crate::color::ColorSpace::Unsupported {
             return None;
         }
         let (color, dropped) = crate::schema::mesh::display_color(prim, &mut self.issues);
@@ -868,12 +871,11 @@ impl Builder<'_, '_, '_, '_> {
         }
         let [r, g, b, a] = color?;
         let channel = |value: f64| f64::from(crate::text::value::round_f32(value.clamp(0.0, 1.0)));
-        Color::new(
-            crate::color::encode(channel(r)),
-            crate::color::encode(channel(g)),
-            crate::color::encode(channel(b)),
-            channel(a),
-        )
+        let rgb = [r, g, b].map(channel).map(|value| match space {
+            crate::color::ColorSpace::Linear => crate::color::encode(value),
+            _ => value,
+        });
+        Color::new(rgb[0], rgb[1], rgb[2], channel(a))
     }
 
     fn body(&mut self, prim: &Prim<'_>, key: &str, kind: BodyKind) {
@@ -1703,16 +1705,19 @@ fn surface_appearance(surface: &SurfaceShader) -> Appearance {
     let channel = |value: f64| f64::from(crate::text::value::round_f32(value.clamp(0.0, 1.0)));
     let base_color = (!surface.base_color_unsupported)
         .then(|| {
-            Color::new(
-                crate::color::encode(channel(r)),
-                crate::color::encode(channel(g)),
-                crate::color::encode(channel(b)),
-                channel(opacity),
-            )
+            let linear = [r, g, b];
+            let rgb = surface
+                .inputs
+                .iter()
+                .find_map(|(_, value, encoded)| {
+                    (value.as_slice() == linear).then_some(*encoded).flatten()
+                })
+                .unwrap_or_else(|| linear.map(channel).map(crate::color::encode));
+            Color::new(rgb[0], rgb[1], rgb[2], channel(opacity))
         })
         .flatten();
     let mut properties = BTreeMap::new();
-    for (input, value) in &surface.inputs {
+    for (input, value, _) in &surface.inputs {
         let suffixes: &[&str] = match value.len() {
             1 => &[""],
             3 => &[".r", ".g", ".b"],

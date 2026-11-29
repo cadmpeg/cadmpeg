@@ -148,7 +148,7 @@ pub(crate) struct SurfaceShader {
     pub(crate) shader: String,
     /// Authored constant inputs, by input name without the `inputs:`
     /// namespace, each as its components.
-    pub(crate) inputs: Vec<(String, Vec<f64>)>,
+    pub(crate) inputs: Vec<(String, Vec<f64>, Option<[f64; 3]>)>,
     /// The base color has a source color space that is not converted.
     pub(crate) base_color_unsupported: bool,
     /// Inputs connected to a shader output that is not a texture the
@@ -168,8 +168,8 @@ impl SurfaceShader {
     pub(crate) fn input(&self, name: &str) -> Option<&[f64]> {
         self.inputs
             .iter()
-            .find(|(input, _)| input == name)
-            .map(|(_, value)| value.as_slice())
+            .find(|(input, _, _)| input == name)
+            .map(|(_, value, _)| value.as_slice())
     }
 }
 
@@ -271,25 +271,34 @@ fn read_inputs(
                 }
             }
         }
-        let color_input = prefix.is_empty()
-            && matches!(
-                input,
-                "base_color" | "diffuseColor" | "diffuse_tint" | "diffuse_color_constant"
-            );
+        let color_input = matches!(
+            input,
+            "base_color" | "diffuseColor" | "diffuse_tint" | "diffuse_color_constant"
+        );
+        let mut unsupported = false;
+        let mut encoded = None;
         let value = input_value(
             stage,
             shader,
             name,
             color_input,
-            &mut surface.base_color_unsupported,
+            &mut unsupported,
+            &mut encoded,
             issues,
         );
+        surface.base_color_unsupported |= prefix.is_empty() && unsupported;
         match value {
-            InputValue::Constant(value) => surface.inputs.push((format!("{prefix}{input}"), value)),
+            InputValue::Constant(value) => {
+                surface
+                    .inputs
+                    .push((format!("{prefix}{input}"), value, encoded));
+            }
             InputValue::Connected(fallback) => {
                 // A connected input's own value is its fallback.
                 if let Some(value) = fallback {
-                    surface.inputs.push((format!("{prefix}{input}"), value));
+                    surface
+                        .inputs
+                        .push((format!("{prefix}{input}"), value, encoded));
                 }
                 let texture = slot
                     .and_then(|_| crate::schema::texture::connected(stage, shader, name, issues));
@@ -376,23 +385,28 @@ fn input_value(
     name: &str,
     color_input: bool,
     unsupported: &mut bool,
+    encoded: &mut Option<[f64; 3]>,
     issues: &mut Issues,
 ) -> InputValue {
     let mut numeric = |owner: &Prim<'_>, property: &str, issues: &mut Issues| {
         let value = attribute(owner, property, issues)?;
-        if color_input {
-            *unsupported |= !crate::color::is_linear(stage, owner, property, issues);
-        }
-        Some(value).and_then(|value| {
-            value.numbers().or_else(|| {
-                value.bools().map(|flags| {
-                    flags
-                        .iter()
-                        .map(|flag| f64::from(u8::from(*flag)))
-                        .collect()
-                })
+        let space = color_input.then(|| crate::color::color_space(stage, owner, property, issues));
+        *unsupported |= space == Some(crate::color::ColorSpace::Unsupported);
+        let mut numbers = value.numbers().or_else(|| {
+            value.bools().map(|flags| {
+                flags
+                    .iter()
+                    .map(|flag| f64::from(u8::from(*flag)))
+                    .collect()
             })
-        })
+        })?;
+        if space == Some(crate::color::ColorSpace::Srgb) && numbers.len() == 3 {
+            let rgb = [numbers[0], numbers[1], numbers[2]]
+                .map(|v| f64::from(crate::text::value::round_f32(v.clamp(0.0, 1.0))));
+            *encoded = Some(rgb);
+            numbers = rgb.map(crate::color::decode).to_vec();
+        }
+        Some(numbers)
     };
     let mut current = (prim, name.to_owned());
     for _ in 0..MAX_CONNECTION_HOPS {

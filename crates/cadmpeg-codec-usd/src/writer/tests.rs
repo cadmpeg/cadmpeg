@@ -615,3 +615,22 @@ fn native_records_are_charged_by_id_and_given_up_stubs_are_not() {
         report.losses
     );
 }
+
+#[test]
+fn authored_srgb_material_writes_linear_values() {
+    let source = decode(&format!("#usda 1.0\ndef Material \"M\" {{\n token outputs:surface.connect = </M/S.outputs:surface>\n def Shader \"S\" {{\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = (0.5, 0.25, 1) ( colorSpace = \"srgb_texture\" )\n token outputs:surface\n }}\n}}\ndef Mesh \"Part\" {{\n {MESH}\n rel material:binding = </M>\n}}\n"));
+    let (text, _) = encode(source.ir());
+    assert!(!text.contains("colorSpace"), "{text}");
+    let round = decode(&text);
+    let color = round.ir().model.appearances[0].base_color.unwrap();
+    assert!((color.r() - 0.5).abs() < 1e-6);
+    assert!((color.g() - 0.25).abs() < 1e-6);
+}
+
+#[test]
+fn alternate_shader_context_writes_encoded_input_as_linear() {
+    let source = decode(&format!("#usda 1.0\ndef Material \"M\" {{\n token outputs:mtlx:surface.connect = </M/A.outputs:surface>\n token outputs:surface.connect = </M/B.outputs:surface>\n def Shader \"A\" {{\n uniform token info:id = \"ND_open_pbr_surface_surfaceshader\"\n color3f inputs:base_color = (0.2, 0.3, 0.4)\n token outputs:surface\n }}\n def Shader \"B\" {{\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = (0.5, 0.25, 1) ( colorSpace = \"srgb_texture\" )\n token outputs:surface\n }}\n}}\ndef Mesh \"Part\" {{\n {MESH}\n rel material:binding = </M>\n}}\n"));
+    let (text, _) = encode(source.ir());
+    assert!(!text.contains("colorSpace"), "{text}");
+    assert!(text.contains("inputs:diffuseColor = (0.214"), "{text}");
+}
