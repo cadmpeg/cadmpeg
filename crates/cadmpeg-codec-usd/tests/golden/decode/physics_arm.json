@@ -29,7 +29,7 @@
       "evaluations": [],
       "features": [
         {
-          "component": "usd:stage:definition#/Arm",
+          "component": "usd:stage:root#stage",
           "definition": {
             "operation": {
               "kind": "joint",
@@ -128,6 +128,12 @@
                                   "context": {
                                     "kind": "occurrence",
                                     "value": [
+                                      {
+                                        "occurrence": {
+                                          "kind": "occurrence",
+                                          "value": "usd:stage:occurrence#/Arm"
+                                        }
+                                      },
                                       {
                                         "occurrence": {
                                           "kind": "occurrence",
