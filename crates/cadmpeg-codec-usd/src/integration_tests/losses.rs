@@ -100,13 +100,37 @@ fn mesh_losses_are_emitted() {
         UsdLossCode::MeshSubsetNotTransferred,
     );
     assert_decode_emits(
-        &mesh(&format!("{TRIANGLE}\ncolor3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0), (0, 0, 1)] (\n    interpolation = \"vertex\"\n)")),
+        &mesh(&format!("{TRIANGLE}\ncolor3f[] primvars:displayColor = [(1, 0, 0)] (\n    interpolation = \"vertex\"\n)")),
         UsdLossCode::DisplayColorNotTransferred,
     );
     assert_decode_emits(
         &format!("#usda 1.0\ndef Material \"Mdl\"\n{{\n}}\ndef Mesh \"M\"\n{{\n{TRIANGLE}\nrel material:binding = </Mdl>\n}}\n"),
         UsdLossCode::MaterialNotTransferred,
     );
+}
+
+#[test]
+fn unusable_color_names_its_prim_and_keeps_the_mesh() {
+    let text = mesh(&format!("{TRIANGLE}\ncolor3f[] primvars:displayColor = [(1, 0, 0)] (\n    interpolation = \"vertex\"\n)\nfloat[] primvars:displayOpacity = [0.5]"));
+    let result = decode(&text);
+    assert_eq!(result.ir().model.tessellations.len(), 1);
+    assert!(result.report().losses.iter().any(|loss| loss.code
+        == UsdLossCode::DisplayColorNotTransferred.kind()
+        && loss.message.contains("/M:primvars:displayColor")));
+}
+
+#[test]
+fn invalid_color_metadata_and_indices_name_the_prim_and_keep_opacity() {
+    for color in [
+        "color3f[] primvars:displayColor = [(1, 0, 0)] (\n    interpolation = 42\n)",
+        "color3f[] primvars:displayColor = [(1, 0, 0)] (\n    interpolation = \"vertex\"\n)\nint[] primvars:displayColor:indices = [0, 1, 0]",
+        "color3f[] primvars:displayColor = [(1, 0, 0)] (\n    elementSize = 2\n)",
+    ] {
+        let result = decode(&mesh(&format!("{TRIANGLE}\n{color}\nfloat[] primvars:displayOpacity = [0.5]")));
+        assert!(result.report().losses.iter().any(|loss| loss.code == UsdLossCode::DisplayColorNotTransferred.kind() && loss.message.contains("/M:primvars:displayColor")));
+        let tessellation = &result.ir().model.tessellations[0];
+        assert!(matches!(&tessellation.of, cadmpeg_ir::tessellation::Meshed::Definition { color: Some(color), .. } if color.r() == 0.5 && color.a() == 0.5));
+    }
 }
 
 /// A pinned decode of `text`.
