@@ -363,13 +363,6 @@ pub struct OccurrenceOverride {
         deserialize_with = "deserialize_flexible"
     )]
     pub flexible: Option<bool>,
-    /// The representation of its prototype that the occurrence shows.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_representation"
-    )]
-    pub representation: Option<NonBlankString>,
     /// The configuration's nested overrides of the occurrences below this
     /// one.
     pub nested: Vec<NestedOverride>,
@@ -562,7 +555,6 @@ cadmpeg_core::named_optional_field!(deserialize_parent<T>, T, "parent");
 cadmpeg_core::named_optional_field!(deserialize_position<T>, T, "position");
 cadmpeg_core::named_optional_field!(deserialize_part_number<T>, T, "part_number");
 cadmpeg_core::named_optional_field!(deserialize_prototype<T>, T, "prototype");
-cadmpeg_core::named_optional_field!(deserialize_representation<T>, T, "representation");
 cadmpeg_core::named_optional_field!(deserialize_source_name<T>, T, "source_name");
 cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_target<T>, T, "target");

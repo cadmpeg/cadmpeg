@@ -7,7 +7,7 @@ use super::{
 };
 
 rewrite_record!(CameraState, []; {position, orientation, properties});
-rewrite_record!(PresentationDocument, []; {id, schema_version, active_view, states, native_ref});
+rewrite_record!(PresentationDocument, []; {id, schema_version, states, native_ref});
 rewrite_enum!(PresentationItem, []; {
     Body {body},
     Face {face},

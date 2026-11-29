@@ -120,7 +120,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Cube/Box"
           ],
-          "representations": [],
           "source_name": "Cube",
           "storage": {
             "kind": "embedded"
@@ -134,7 +133,6 @@
           "kind": "object",
           "native_ref": "/Cube/Box",
           "occurrences": [],
-          "representations": [],
           "source_name": "Box",
           "storage": {
             "kind": "embedded"
@@ -148,7 +146,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Cube"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"

@@ -87,7 +87,7 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
             json_wire::from_value(json!({
                 "id": crate::ids::neutral_component_id(&space.context_uuid), "kind": "part",
                 "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [],
-                "instance_bodies": [], "representations": [], "bodies": []
+                "instance_bodies": [], "bodies": []
             }))
             .unwrap(),
         );

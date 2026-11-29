@@ -322,7 +322,6 @@ fn circular_pattern_count_keeps_its_integer_kind() {
         },
         placement: None,
         component: None,
-        driven_by: None,
         native_ref: Some(scope.id.clone()),
     };
     bind_all(&mut [feature], &[scope], &mut parameters, &places);

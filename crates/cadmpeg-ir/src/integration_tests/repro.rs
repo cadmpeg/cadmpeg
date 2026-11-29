@@ -367,8 +367,8 @@ fn assembly_boundary_document() -> (CadIr, crate::report::check::Finding) {
     }
     value["geometry"]["faces"][6]["surface"] = surface;
     value["model"]["product_definitions"] = cadmpeg_core::json!([
-        {"id":"synthetic:assembly:definition#1", "kind":"part", "bom_properties":{}, "storage":{"kind":"embedded"}, "occurrences":[], "instance_bodies":[], "representations":[], "bodies":[first_body]},
-        {"id":"synthetic:assembly:definition#2", "kind":"part", "bom_properties":{}, "storage":{"kind":"embedded"}, "occurrences":[], "instance_bodies":[], "representations":[], "bodies":[second_body]}
+        {"id":"synthetic:assembly:definition#1", "kind":"part", "bom_properties":{}, "storage":{"kind":"embedded"}, "occurrences":[], "instance_bodies":[], "bodies":[first_body]},
+        {"id":"synthetic:assembly:definition#2", "kind":"part", "bom_properties":{}, "storage":{"kind":"embedded"}, "occurrences":[], "instance_bodies":[], "bodies":[second_body]}
     ]);
     value["geometry"]["points"][0]["source_object"] = cadmpeg_core::json!({
         "format":"f3d", "object_id":"synthetic:assembly:definition#1",
