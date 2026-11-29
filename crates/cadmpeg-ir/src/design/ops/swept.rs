@@ -1147,7 +1147,7 @@ pub enum PrimitiveShape {
         radius: RadialDimension<PositiveLength>,
         /// The height.
         height: Dimension<PositiveLength>,
-        /// The angle about z of a partial cylinder.
+        /// Sweep from +x about +z, right-handed, for a partial cylinder.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -1161,7 +1161,7 @@ pub enum PrimitiveShape {
         radii: [RadialDimension<NonNegativeLength>; 2],
         /// The height.
         height: Dimension<PositiveLength>,
-        /// The angle about z of a partial cone.
+        /// Sweep from +x about +z, right-handed, for a partial cone.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -1173,14 +1173,14 @@ pub enum PrimitiveShape {
     Sphere {
         /// The radius.
         radius: RadialDimension<PositiveLength>,
-        /// The latitudes that bound a partial sphere.
+        /// Latitudes from the xy plane toward +z, in increasing order.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_latitudes"
         )]
         latitudes: Option<[Dimension<Angle>; 2]>,
-        /// The longitude that bounds a partial sphere.
+        /// Sweep from +x about +z, right-handed, for a partial sphere.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -1190,16 +1190,16 @@ pub enum PrimitiveShape {
     },
     /// A torus centred on the frame's origin, about z.
     Torus {
-        /// The major and minor radii.
+        /// The major radius followed by the minor radius.
         radii: [RadialDimension<PositiveLength>; 2],
-        /// The latitudes that bound a partial torus.
+        /// Minor-circle angles from the outward radial direction toward +z, in increasing order.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_latitudes"
         )]
         latitudes: Option<[Dimension<Angle>; 2]>,
-        /// The longitude that bounds a partial torus.
+        /// Sweep from +x about +z, right-handed, for a partial torus.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",

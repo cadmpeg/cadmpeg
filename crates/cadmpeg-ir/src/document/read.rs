@@ -8,7 +8,7 @@
 //! every other part that breaks its type is given up with an `unknowns`
 //! stub. The read refuses only what §3.3 lists.
 
-mod loss;
+pub(crate) mod loss;
 mod repair;
 mod text;
 
@@ -27,7 +27,7 @@ use serde_json::Value;
 
 use self::loss::ReadLossCode;
 use self::text::{Found, Member, Scanner, Span};
-use super::{one_zero, CadIr, Design, Model, Process, Topology};
+use super::{one_zero, CadIr, Design, Model, Topology};
 use crate::annotations::Removed;
 use crate::bounds::MAX_DOCUMENT_DEPTH;
 use crate::design::evaluation::Cycles;
@@ -50,7 +50,6 @@ const MAX_COLLECTION_SITES: usize = 16;
 const ROOT_MEMBERS: &[&str] = &[
     "ir_version",
     "fragment",
-    "repro",
     "scope",
     "source",
     "units",
@@ -59,7 +58,6 @@ const ROOT_MEMBERS: &[&str] = &[
     "geometry",
     "model",
     "design",
-    "process",
     "native",
 ];
 
@@ -156,6 +154,8 @@ pub enum ReadFailure {
         report: Vec<LossNote>,
         /// The index of the first entry the strictness refuses.
         entry: usize,
+        /// The depth delivered by the read.
+        depth: cadmpeg_core::decode::DecodeDepth,
     },
 }
 
@@ -191,7 +191,11 @@ impl CadIr {
             report, removed, ..
         } = reader;
         match options.strictness.first_refused(&report, false) {
-            Some(entry) => Err(ReadFailure::StrictRejected { report, entry }),
+            Some(entry) => Err(ReadFailure::StrictRejected {
+                report,
+                entry,
+                depth: document.scope().depth(),
+            }),
             None => Ok(CadirRead {
                 document,
                 report,
@@ -836,7 +840,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         let scope = self.required(&mut root, "scope", ContentScope::full());
         let tolerances = self.required(&mut root, "tolerances", Tolerances::default());
         let up_axis = self.optional::<crate::up_axis::UpAxis>(&mut root, "up_axis");
-        let repro = self.optional::<Box<crate::repro::BundleMetadata>>(&mut root, "repro");
         let source = self.optional::<super::SourceMeta>(&mut root, "source");
         let geometry = {
             let mut home = self.home(&mut root, "geometry", Topology::READ_FIELDS);
@@ -849,10 +852,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         let design = {
             let mut home = self.home(&mut root, "design", Design::READ_FIELDS);
             Design::read_from(&mut home)
-        };
-        let process = {
-            let mut home = self.home(&mut root, "process", Process::READ_FIELDS);
-            Process::read_from(&mut home)
         };
         let native = self.native(&mut root);
         if let Some(limit) = self.refusal {
@@ -875,7 +874,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
         let mut document = CadIr {
             fragment,
-            repro,
             scope,
             source,
             tolerances,
@@ -883,12 +881,11 @@ impl<'r, 'a> Reader<'r, 'a> {
             geometry,
             model,
             design,
-            process,
             native,
         };
         self.release_lost(&mut document)?;
         let (_, ceiling) = crate::design::read::with_limits(&self.limits, || {
-            super::admit_state_chains(&document.design, &document.process, Cycles::End)
+            super::admit_state_chains(&document.design, Cycles::End)
         });
         if let Some(limit) = ceiling {
             return Err(ReadFailure::ResourceLimit(ResourceLimit {
@@ -1128,7 +1125,6 @@ impl<'r, 'a> Reader<'r, 'a> {
     ) -> Home<'h, 'r, 'a> {
         let class = match name {
             "design" => ArenaClass::Design,
-            "process" => ArenaClass::Process,
             _ => ArenaClass::Model,
         };
         let members = match root.take(name) {

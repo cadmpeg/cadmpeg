@@ -8,7 +8,7 @@
 //! every other formula keeps its text, with each name it resolves as a
 //! reference.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroI8;
 
 use cadmpeg_core::text::NonBlankString;
@@ -18,7 +18,9 @@ use cadmpeg_ir::design::expr::{
     self, BinaryOp, Expression, ExpressionDialect, ExpressionToken, Function, MulOp, Neutral, Node,
     UnaryOp,
 };
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
+use cadmpeg_ir::design::parameter::{
+    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+};
 use cadmpeg_ir::design::projection::fields::{ModelParameterField, ParameterField};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
@@ -43,6 +45,13 @@ pub(super) fn project(
         Some(namespace) => crate::native::om::expression_places(namespace)?,
         None => BTreeMap::new(),
     };
+    let features = ir
+        .model
+        .features
+        .iter()
+        .filter(|feature| super::is_history(feature))
+        .map(|feature| &feature.id)
+        .collect::<BTreeSet<_>>();
     let mut tables = BTreeMap::<Option<&FeatureId>, BTreeMap<&str, Vec<&LegacyParameter>>>::new();
     for parameter in &ir.model.parameters {
         tables
@@ -68,7 +77,12 @@ pub(super) fn project(
         parameters.push(DesignParameter {
             id: parameter.id.clone(),
             scope: definition.clone(),
-            owner: None,
+            owner: parameter
+                .owner
+                .as_ref()
+                .filter(|owner| features.contains(owner))
+                .cloned()
+                .map(ParameterOwner::Feature),
             position: parameter
                 .native_ref
                 .as_ref()
@@ -81,7 +95,6 @@ pub(super) fn project(
             value,
             display: None,
             tolerance: None,
-            decimals: None,
             comment: None,
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
@@ -100,6 +113,7 @@ pub(super) fn project(
 pub(super) fn inputs(field: ParameterField) -> &'static [ModelParameterField] {
     match field {
         ParameterField::Name => &[ModelParameterField::Name],
+        ParameterField::Owner => &[ModelParameterField::Owner],
         ParameterField::Kind | ParameterField::Unit => &[ModelParameterField::Properties],
         ParameterField::Definition => &[
             ModelParameterField::ExpressionText,
@@ -112,10 +126,8 @@ pub(super) fn inputs(field: ParameterField) -> &'static [ModelParameterField] {
         ],
         ParameterField::NativeRef | ParameterField::Position => &[ModelParameterField::NativeRef],
         ParameterField::Scope
-        | ParameterField::Owner
         | ParameterField::Display
         | ParameterField::Tolerance
-        | ParameterField::Decimals
         | ParameterField::Comment
         | ParameterField::NativeOptions
         | ParameterField::SourceSettings => &[],

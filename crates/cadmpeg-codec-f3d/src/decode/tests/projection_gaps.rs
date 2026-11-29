@@ -9,6 +9,65 @@ use crate::native::F3dNative;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
+fn typed_v11_units_clear_only_their_own_untyped_unit_diagnostic() {
+    use crate::design::decode::parameters::parse_design_parameter_record;
+    use crate::design::test_support::parameter_record;
+    use crate::loss::F3dLossCode;
+    let mut mass = parse_design_parameter_record(&parameter_record(
+        None,
+        "3 kg",
+        "User Parameter",
+        Some("kg"),
+        "Mass",
+        3.0,
+    ))
+    .unwrap();
+    mass.id = "f3d:native:parameter#mass".into();
+    let mut other = parse_design_parameter_record(&parameter_record(
+        None,
+        "4 custom",
+        "User Parameter",
+        Some("custom"),
+        "Other",
+        4.0,
+    ))
+    .unwrap();
+    other.id = "f3d:native:parameter#other".into();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.design.parameters.push(json::from_value(cadmpeg_core::json!({
+        "id": "f3d:model:parameter#mass", "scope": "f3d:model:product-definition#root", "name": "Mass",
+        "kind": {"kind":"quantity", "value":{"length":0,"mass":1,"angle":0,"time":0}},
+        "unit": [{"symbol":"kg","power":1}], "definition":{"kind":"driven"},
+        "value":{"kind":"number","value":3.0}, "native_options":{}, "source_settings":{},
+        "native_ref": "f3d:native:parameter#mass"
+    })).unwrap());
+    crate::test_support::with_decode_context(|ctx| {
+        ir.native
+            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .set_arena(ctx, "design_parameters", &[&mass, &other])
+            .unwrap();
+        let mut losses = vec![F3dLossCode::ParameterUnitUntyped.note("two untyped units")];
+        super::super::refresh_parameter_unit_loss(ctx, &ir, &mut losses).unwrap();
+        assert_eq!(losses.len(), 1);
+        assert!(losses[0].message.starts_with("1 decoded Design parameter"));
+        ir.native
+            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .set_arena(ctx, "design_parameters", std::slice::from_ref(&mass))
+            .unwrap();
+        super::super::refresh_parameter_unit_loss(ctx, &ir, &mut losses).unwrap();
+        assert!(losses.is_empty());
+        ir.native
+            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .set_arena(ctx, "design_parameters", &[&mass, &other])
+            .unwrap();
+        losses.push(F3dLossCode::ParameterUnitUntyped.note("two untyped units"));
+        ir.design.parameters.clear();
+        super::super::refresh_parameter_unit_loss(ctx, &ir, &mut losses).unwrap();
+        assert!(losses[0].message.starts_with("2 decoded Design parameter"));
+    });
+}
+
+#[test]
 fn surface_untrim_gaps_count_both_face_and_manual_loop_selections() {
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.model.features.push(json::from_value(cadmpeg_core::json!({
@@ -325,6 +384,7 @@ fn design_projection_gaps_count_each_retained_selection_family() {
         geometry: None,
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     });
     native.lost_edge_references.push(
         LostEdgeReference::new(

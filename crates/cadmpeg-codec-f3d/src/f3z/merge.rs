@@ -2851,14 +2851,10 @@ mod tests {
                 bodies: vec![body.clone()],
                 sketches: Vec::new(),
                 native_ref: None,
-                generated_from: None,
                 storage: cadmpeg_ir::products::Storage::Embedded,
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
-                representations: Vec::new(),
                 units: None,
-                general_tolerance: None,
-                active: None,
             });
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let id = define_member(&ctx, &mut ir, "member", "member.f3d").unwrap();

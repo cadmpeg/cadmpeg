@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use super::*;
 use cadmpeg_ir::design::feature::FeatureDefinition;
@@ -178,7 +177,6 @@ fn design(key: &str, operation: FeatureOperation) -> Feature {
         },
         placement: None,
         component: None,
-        driven_by: None,
         native_ref: None,
     }
 }

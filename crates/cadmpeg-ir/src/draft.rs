@@ -17,7 +17,6 @@ use crate::features::evaluation::{FeatureInputTopology, FeatureResultTopology};
 use crate::features::parameters::{DesignConfiguration, DesignParameter};
 use crate::features::Feature;
 use crate::geometry::{pcurve::Pcurve, Curve, ProceduralCurve, ProceduralSurface, Surface};
-use crate::presentation::{PresentationDocument, ViewPresentation};
 use crate::products::{AssemblyJoint, Occurrence, ProductDefinition};
 use crate::provenance::Exactness;
 use crate::schema::{EntityKind, EntitySchema};
@@ -1105,7 +1104,6 @@ fn stage_committed_identities(
         geometry,
         model,
         design: &base.design,
-        process: &base.process,
     };
     macro_rules! stage_model {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(

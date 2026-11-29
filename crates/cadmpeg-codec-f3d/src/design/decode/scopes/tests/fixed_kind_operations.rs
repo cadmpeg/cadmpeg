@@ -1556,6 +1556,7 @@ fn fixed_kind_edge_and_revolve_operations(
         ),
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     };
     let projected = crate::design::feature_project::revolve::project_fixed_revolve_with_entities(
         &indexed_revolve_scope,

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rollback-mark decode tests of the v11 design of a part.
-#![allow(clippy::unwrap_used)]
 
 use super::*;
 
@@ -17,7 +16,6 @@ fn marked_feature(name: &str, suppressed: bool) -> cadmpeg_ir::design::feature::
         },
         placement: None,
         component: None,
-        driven_by: None,
         native_ref: None,
     }
 }

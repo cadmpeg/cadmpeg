@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP product, occurrence, and assembly tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 mod assembly_bodies;
@@ -94,14 +93,10 @@ fn product_descriptions_transfer_from_product_and_definition() {
         bom_properties: std::collections::BTreeMap::new(),
         bodies: vec![ir.geometry.bodies[0].id.clone()],
         native_ref: None,
-        generated_from: None,
         storage: cadmpeg_ir::products::Storage::Embedded,
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
-        representations: Vec::new(),
         units: None,
-        general_tolerance: None,
-        active: None,
     }];
     let mut output = Vec::new();
     write_step(

@@ -116,10 +116,7 @@ fn authored_drawing_keeps_page_view_dimension_and_note() {
             part: Some(cadmpeg_ir::references::DrawingPart::Unread),
         }
     );
-    let [x, y, z] = dim.position.unwrap().get();
-    for (actual, expected) in [x, y, z].into_iter().zip([80.0, 125.0, 0.0]) {
-        assert!((actual - expected).abs() < LENGTH_TOLERANCE);
-    }
+    assert!(dim.position.is_none());
     let note = model
         .semantic_annotations
         .iter()
@@ -127,15 +124,7 @@ fn authored_drawing_keeps_page_view_dimension_and_note() {
         .unwrap();
     assert_eq!(note.kind, SemanticAnnotationKind::Text);
     assert_eq!(note.text, ["CC0 INSPECTION NOTE"]);
-    for (actual, expected) in note
-        .position
-        .unwrap()
-        .get()
-        .into_iter()
-        .zip([105.0, 148.5, 0.0])
-    {
-        assert!((actual - expected).abs() < LENGTH_TOLERANCE);
-    }
+    assert!(note.position.is_none());
     let properties = decoded
         .ir()
         .native

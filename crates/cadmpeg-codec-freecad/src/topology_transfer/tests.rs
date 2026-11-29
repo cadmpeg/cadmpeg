@@ -1068,27 +1068,6 @@ Co 1001000 +2 0 *
         Some(4.0)
     );
     assert_eq!(result.ir().geometry.bodies[0].visible, Some(false));
-    assert_eq!(result.ir().model.presentation_documents.len(), 1);
-    assert_eq!(result.ir().model.view_presentations.len(), 1);
-    let view = &result.ir().model.view_presentations[0];
-    assert!(view
-        .object
-        .as_ref()
-        .map(cadmpeg_ir::ids::Identity::as_str)
-        .is_some_and(|id| id.ends_with("Shape")));
-    assert_eq!(view.order, 0);
-    assert_eq!(view.expanded, Some(true));
-    assert_eq!(view.visible, Some(false));
-    assert_eq!(
-        view.line_width
-            .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-        Some(2.5)
-    );
-    assert_eq!(
-        view.point_size
-            .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-        Some(4.0)
-    );
     let color = result.ir().geometry.bodies[0].color.expect("shape color");
     assert!((color.r() - f64::from(0x33_u8) / 255.0).abs() < EPS_COLOR_COMPONENT);
     assert!((color.g() - f64::from(0x66_u8) / 255.0).abs() < EPS_COLOR_COMPONENT);

@@ -255,7 +255,7 @@ fn parses_and_projects_semantic_graph() {
     );
     assert_eq!(
         modifiers,
-        &["maximum_material_requirement", "projected_zone:4_mm"]
+        &["maximum_material_requirement", "sldprt:projected_zone:4_mm"]
     );
     assert_eq!(
         position
@@ -771,4 +771,46 @@ fn a_declared_display_list_that_its_head_does_not_frame_reports_its_loss() {
     assert!(losses
         .iter()
         .any(|loss| loss.code.local_code() == "pmi.swift-presentation-unframed"));
+}
+
+#[test]
+fn tolerance_maximum_uses_typed_field_only_when_valid() {
+    for (value, expected_maximum, expected_text) in [
+        (2.0, Some(2.0), None),
+        (0.1, None, Some("sldprt:maximum_tolerance:0.1_mm")),
+    ] {
+        let mut root = semantic_root();
+        let position = root
+            .annotations
+            .entities
+            .get_mut(1)
+            .expect("position fixture");
+        position.integers.insert("IsMaxTolerance".into(), 1);
+        position.doubles.insert("MaxTolerance".into(), value);
+        let annotations = project(&root);
+        let definition = &annotations
+            .iter()
+            .find(|annotation| annotation.name.as_deref() == Some("Position 1"))
+            .unwrap()
+            .definition;
+        let PmiDefinition::GeometricTolerance {
+            maximum_upper,
+            modifiers,
+            ..
+        } = definition
+        else {
+            panic!("position definition")
+        };
+        assert_eq!(
+            maximum_upper.map(cadmpeg_ir::scalar::PositiveLength::get),
+            expected_maximum
+        );
+        assert_eq!(
+            modifiers
+                .iter()
+                .find(|modifier| modifier.starts_with("sldprt:maximum_tolerance"))
+                .map(String::as_str),
+            expected_text
+        );
+    }
 }

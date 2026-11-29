@@ -14,7 +14,7 @@ use super::wire::{record_reads, Reads, StateRead};
 use super::{container_members, EditError};
 use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
-use crate::design::parameter::{ParameterDefinition, ParameterOwner};
+use crate::design::parameter::ParameterOwner;
 use crate::design::refs::{Member, Position};
 use crate::document::Design;
 use crate::features::{FeatureId, ParameterId};
@@ -38,6 +38,7 @@ pub(super) struct History {
     roots: BTreeMap<String, ProductDefinitionId>,
     /// The members of each container, in order where it is ordered.
     members: BTreeMap<String, (bool, Vec<Member>)>,
+    unstated: BTreeSet<String>,
 }
 
 impl History {
@@ -52,6 +53,9 @@ impl History {
         for container in &design.containers {
             let id = container.id().as_str().to_owned();
             let ordered = matches!(container, Container::Ordered { .. });
+            if matches!(container, Container::Ordered { rollback: None, .. }) {
+                history.unstated.insert(id.clone());
+            }
             let members: Vec<Member> = container_members(container).into_iter().cloned().collect();
             for (index, member) in members.iter().enumerate() {
                 let step = Step {
@@ -138,6 +142,21 @@ impl History {
     /// `c`.
     fn state_steps(&self, at: &Position) -> Option<(Vec<Step>, bool)> {
         match at {
+            Position::After(Member::Container(container))
+                if self.unstated.contains(container.as_str()) =>
+            {
+                let mut steps = self
+                    .path(&Member::Container(container.clone()))
+                    .map(<[Step]>::to_vec)
+                    .unwrap_or_default();
+                let (ordered, members) = self.members.get(container.as_str())?;
+                steps.push(Step {
+                    container: container.as_str().to_owned(),
+                    ordered: *ordered,
+                    index: members.len(),
+                });
+                Some((steps, false))
+            }
             Position::After(member) => Some((self.path(member)?.to_vec(), true)),
             Position::Start(container) => {
                 let mut steps = self
@@ -502,11 +521,6 @@ impl Graph {
                 continue;
             };
             reads.push((at, record_reads(&parameter.definition, &is_container)?));
-            if let ParameterDefinition::Assigned(program) = &parameter.definition {
-                if let Some(record) = design.programs.iter().find(|record| &record.id == program) {
-                    reads.push((at, record_reads(&record.body, &is_container)?));
-                }
-            }
         }
         for (at, found) in reads {
             let entry = &mut entries[at];

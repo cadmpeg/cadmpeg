@@ -84,12 +84,14 @@ pub(super) fn transfer(
                 }
             }
             if matches!(
-                drawing.runtime_type.as_str(),
-                "TechDraw::DrawViewPart"
-                    | "TechDraw::DrawProjGroup"
-                    | "TechDraw::DrawProjGroupItem"
-                    | "TechDraw::DrawViewSection"
-                    | "TechDraw::DrawViewDetail"
+                drawing.runtime_type.as_deref(),
+                Some(
+                    "TechDraw::DrawViewPart"
+                        | "TechDraw::DrawProjGroup"
+                        | "TechDraw::DrawProjGroupItem"
+                        | "TechDraw::DrawViewSection"
+                        | "TechDraw::DrawViewDetail"
+                )
             ) {
                 losses.push(FreecadLossCode::ViewGeometryNotStored.note(format!(
                     "{owner}: projected view edges are runtime geometry; source B-rep and view parameters are retained"
@@ -123,7 +125,11 @@ pub(super) fn transfer(
     }
     dimension::transfer(ir, properties, entries, &mut losses)?;
     for annotation in &mut ir.model.semantic_annotations {
-        if !annotation.runtime_type.starts_with("TechDraw::") {
+        if !annotation
+            .runtime_type
+            .as_deref()
+            .is_some_and(|value| value.starts_with("TechDraw::"))
+        {
             continue;
         }
         if let Some(height) = scalar(

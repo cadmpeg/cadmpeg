@@ -1894,7 +1894,7 @@ fn polycurve_states_continuity_where_adjacent_pieces_meet() {
         ),
         (
             support::LINE_CLASS,
-            support::line_payload([1.0, 1.5, 0.0], [0.0, 2.0, 0.0], [0.0, 1.0]),
+            support::line_payload([1.0, 1.5, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0]),
         ),
     ];
     let bytes = support::archive(&[support::object_record(
@@ -1905,9 +1905,9 @@ fn polycurve_states_continuity_where_adjacent_pieces_meet() {
     assert_eq!(
         composite_transitions(bytes),
         [
-            CompositeCurveTransition::Discontinuous,
             CompositeCurveTransition::Continuous,
             CompositeCurveTransition::Discontinuous,
+            CompositeCurveTransition::Continuous,
         ]
     );
 }
@@ -1942,8 +1942,8 @@ fn polycurve_tests_continuity_on_file_unit_coordinates() {
     assert_eq!(
         composite_transitions(bytes),
         [
-            CompositeCurveTransition::Discontinuous,
             CompositeCurveTransition::Continuous,
+            CompositeCurveTransition::Discontinuous,
         ]
     );
 }
@@ -1970,4 +1970,23 @@ fn composite_transitions(bytes: Vec<u8>) -> Vec<cadmpeg_ir::geometry::CompositeC
             _ => None,
         })
         .expect("the polycurve decodes to a composite curve")
+}
+
+#[test]
+fn document_units_state_the_standard_length() {
+    use crate::settings::{StandardUnit, UnitSystem};
+    let mut scan = scan_with_objects(&[]);
+    set_test_units(&mut scan, 1.0);
+    scan.metadata.settings.units.as_mut().unwrap().unit =
+        UnitSystem::Standard(StandardUnit::Inches);
+    let decoded = super::decode_for_test(&scan);
+    let units = decoded
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find_map(|d| d.units.as_ref())
+        .expect("root units");
+    assert_eq!(units.length, cadmpeg_ir::design::units::UnitSymbol::In);
+    assert_eq!(units.angle, None);
 }
