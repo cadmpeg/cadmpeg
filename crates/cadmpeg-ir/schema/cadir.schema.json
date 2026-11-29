@@ -2931,24 +2931,6 @@
           "additionalProperties": false
         },
         {
-          "description": "Attribute is owned by a view presentation.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "view_presentation"
-            },
-            "value": {
-              "$ref": "#/$defs/PresentationId"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
           "description": "A configuration's own value of the like-named attribute of its\nscope's definition.",
           "type": "object",
           "properties": {
@@ -4907,34 +4889,6 @@
         "support_bounds",
         "solved_range",
         "extension"
-      ]
-    },
-    "CameraState": {
-      "description": "Persisted camera pose.",
-      "type": "object",
-      "properties": {
-        "position": {
-          "description": "Camera position in document coordinates.",
-          "$ref": "#/$defs/FiniteCoordinates3"
-        },
-        "orientation": {
-          "description": "Persisted Inventor axis-angle orientation as X, Y, Z, angle.",
-          "$ref": "#/$defs/NonzeroVector4"
-        },
-        "properties": {
-          "description": "Other camera fields retained by exact source name.",
-          "type": "object",
-          "additionalProperties": false,
-          "patternProperties": {
-            "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
-              "type": "string"
-            }
-          }
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "properties"
       ]
     },
     "CanonicalAngleUnit": {
@@ -27000,20 +26954,6 @@
             "$ref": "#/$defs/SemanticAnnotation"
           }
         },
-        "presentation_documents": {
-          "description": "Document presentation arena.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/PresentationDocument"
-          }
-        },
-        "view_presentations": {
-          "description": "View-provider presentation arena.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ViewPresentation"
-          }
-        },
         "tessellations": {
           "description": "Tessellation arena.",
           "type": "array",
@@ -27126,8 +27066,6 @@
         "occurrences",
         "drawings",
         "semantic_annotations",
-        "presentation_documents",
-        "view_presentations",
         "tessellations",
         "appearances",
         "appearance_bindings",
@@ -27846,15 +27784,6 @@
       },
       "minItems": 3,
       "maxItems": 3
-    },
-    "NonzeroVector4": {
-      "type": "array",
-      "items": {
-        "type": "number",
-        "format": "double"
-      },
-      "minItems": 4,
-      "maxItems": 4
     },
     "NormalSide": {
       "description": "Where a wall's thickness lies against its profile's oriented normal.",
@@ -35650,41 +35579,6 @@
         }
       ]
     },
-    "PresentationDocument": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "description": "Globally unique presentation identity.",
-          "$ref": "#/$defs/PresentationId"
-        },
-        "schema_version": {
-          "description": "Persisted GUI schema version.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "states": {
-          "description": "Ordered document-level GUI states.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/PresentationState"
-          }
-        },
-        "native_ref": {
-          "description": "Native GUI document record supplying this state.",
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "id",
-        "states"
-      ]
-    },
-    "PresentationId": {
-      "description": "Stable presentation-document identity.",
-      "$ref": "#/$defs/Identity"
-    },
     "PresentationItem": {
       "description": "A model or presentation object assigned to a layer.",
       "oneOf": [
@@ -36000,87 +35894,6 @@
         "id",
         "name",
         "items"
-      ]
-    },
-    "PresentationState": {
-      "description": "Ordered non-provider GUI state such as clipping or section state.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "description": "Persisted state element family.",
-          "$ref": "#/$defs/PresentationStateKind"
-        },
-        "order": {
-          "description": "Source order among document GUI state elements.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "attributes": {
-          "description": "Exact root attributes.",
-          "type": "object",
-          "additionalProperties": false,
-          "patternProperties": {
-            "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
-              "type": "string"
-            }
-          }
-        },
-        "assets": {
-          "description": "Referenced display assets as global native entry ids.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Identity"
-          }
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "order",
-        "attributes",
-        "assets"
-      ]
-    },
-    "PresentationStateKind": {
-      "description": "Closed set of document GUI state families.",
-      "oneOf": [
-        {
-          "description": "Persisted camera pose.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "camera"
-            },
-            "value": {
-              "$ref": "#/$defs/CameraState"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "Any other persisted GUI state element.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "native"
-            },
-            "value": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        }
       ]
     },
     "Primitive": {
@@ -57619,70 +57432,6 @@
           "type": "string",
           "const": "y"
         }
-      ]
-    },
-    "ViewPresentation": {
-      "description": "Presentation state owned by one persisted view provider.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "description": "Globally unique view-provider identity.",
-          "$ref": "#/$defs/PresentationId"
-        },
-        "object": {
-          "description": "Owning application object identity, if resolved.",
-          "$ref": "#/$defs/Identity"
-        },
-        "order": {
-          "description": "Source order in the provider table.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "expanded": {
-          "description": "Persisted tree expansion state.",
-          "type": "boolean"
-        },
-        "visible": {
-          "description": "Persisted object visibility.",
-          "type": "boolean"
-        },
-        "display_mode": {
-          "description": "Display mode name or numeric code.",
-          "type": "string"
-        },
-        "selection_style": {
-          "description": "Selection rendering mode.",
-          "type": "string"
-        },
-        "line_width": {
-          "description": "Line width in persisted display units.",
-          "$ref": "#/$defs/NonNegativeReal"
-        },
-        "point_size": {
-          "description": "Point size in persisted display units.",
-          "$ref": "#/$defs/NonNegativeReal"
-        },
-        "properties": {
-          "description": "Remaining view properties by exact source property name.",
-          "type": "object",
-          "additionalProperties": false,
-          "patternProperties": {
-            "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
-              "type": "string"
-            }
-          }
-        },
-        "native_ref": {
-          "description": "Native view-provider record supplying this state.",
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "id",
-        "order",
-        "properties"
       ]
     },
     "WallSide": {

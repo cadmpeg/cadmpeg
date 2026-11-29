@@ -2011,7 +2011,6 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "cache_fit_tolerance": 0.0004941761660728137,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -2185,7 +2184,6 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "cache_fit_tolerance": 0.002493735575215311,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -2405,7 +2403,6 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "cache_fit_tolerance": 0.0024937355752144104,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -2649,7 +2646,6 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "cache_fit_tolerance": 0.0024937355752159556,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -5564,7 +5560,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -5584,8 +5579,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "alibre": {
@@ -6930,7 +6924,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "437c0829d594e07ba08d718f19e95710f816ab83413bb405067d91dad2d9399f",
+    "content_digest": "9a8838703f3f6ab973f5aab7dfa8ad16328aa39b27046c74ec314b79d8019b76",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
     "retained_records": {

@@ -594,12 +594,12 @@ fn distinguishes_absent_and_malformed_pattern_modes() {
                 definition(&result, target),
                 FeatureDefinition::Operation(FeatureOperation::Native { kind: actual, .. }) if actual.as_str() == kind
             ));
-            assert_eq!(result.report().losses.len(), 1);
-            assert!(result.report().losses.iter().all(|loss| {
-                loss.code.namespace() == "fcstd"
-                    && loss.code.local_code() == "feature.native-kind-retained"
-                    && loss.severity == cadmpeg_ir::report::Severity::Blocking
-            }));
+            crate::test_support::assert_native_feature_losses(
+                &result,
+                &[target],
+                "feature.native-kind-retained",
+                false,
+            );
         }
     }
 }
@@ -825,12 +825,12 @@ fn distinguishes_absent_and_malformed_pattern_occurrence_and_reversal_carriers()
             ),
             "{name}: {actual:?}"
         );
-        assert_eq!(result.report().losses.len(), 1);
-        assert!(result.report().losses.iter().all(|loss| {
-            loss.code.namespace() == "fcstd"
-                && loss.code.local_code() == "feature.native-kind-retained"
-                && loss.severity == cadmpeg_ir::report::Severity::Blocking
-        }));
+        crate::test_support::assert_native_feature_losses(
+            result,
+            &[name],
+            "feature.native-kind-retained",
+            false,
+        );
     }
 
     let selected = decode(&pattern_document(None));

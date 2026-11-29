@@ -183,7 +183,6 @@
         "pmi": 0,
         "point_clouds": 0,
         "points": 12,
-        "presentation_documents": 0,
         "presentation_layers": 0,
         "procedural_curves": 2,
         "procedural_surfaces": 0,
@@ -204,8 +203,7 @@
         "surfaces": 11,
         "surfaces_unknown_geometry": 0,
         "tessellations": 0,
-        "vertices": 12,
-        "view_presentations": 0
+        "vertices": 12
       }
     },
     "identity": {

@@ -77,6 +77,8 @@ pub(crate) enum FreecadLossCode {
     FeatureNativeKindRetained,
     /// A decoded operation operand cannot be stated in the design layer.
     FeatureOperandNotTransferred,
+    /// A native operation value cannot be stated in the design layer.
+    FeatureNativeValueOmitted,
     /// A revolution has no complete admitted angular construction.
     FeatureRevolutionNotTransferred,
     /// A removal feature starts from an empty body.
@@ -149,10 +151,6 @@ pub(crate) enum FreecadLossCode {
     SourceDialectUnverified,
     /// The GUI document used schema-1 vocabulary under another declaration.
     SourceGuiSchemaUnverified,
-    /// A GUI property states a blank key, so its value has no name to carry.
-    SourceGuiPropertyKeyBlank,
-    /// Optional GUI records could not be interpreted; exact XML remains retained.
-    SourceGuiMetadataUnresolved,
     /// Optional persistent naming metadata could not be interpreted.
     ElementMapMetadataUnresolved,
     /// A shape's string-table index or a mapped name's string id names no
@@ -243,6 +241,7 @@ impl FreecadLossCode {
             Self::AssemblyPlacementAliasNoncanonical => "assembly.placement-alias-noncanonical",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
+            Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
             Self::ParameterExpressionEmpty => "parameter.expression-empty",
@@ -267,8 +266,6 @@ impl FreecadLossCode {
             }
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::SourceGuiSchemaUnverified => "source.gui-schema-unverified",
-            Self::SourceGuiPropertyKeyBlank => "source.gui-property-key-blank",
-            Self::SourceGuiMetadataUnresolved => "source.gui-metadata-unresolved",
             Self::ElementMapMetadataUnresolved => "element-map.metadata-unresolved",
             Self::ElementMapStringReferenceDangling => "element-map.string-reference-dangling",
             Self::PcurveNotTransferred => "pcurve.not-transferred",
@@ -341,6 +338,7 @@ impl FreecadLossCode {
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
+            | Self::FeatureNativeValueOmitted
             | Self::AssemblyPlacementAliasNoncanonical
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved
@@ -351,8 +349,6 @@ impl FreecadLossCode {
             | Self::AppearanceStateNotTransferred
             | Self::SourceDialectUnverified
             | Self::SourceGuiSchemaUnverified
-            | Self::SourceGuiPropertyKeyBlank
-            | Self::SourceGuiMetadataUnresolved
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
@@ -407,7 +403,8 @@ impl FreecadLossCode {
             | Self::FeatureJointDistanceUnsatisfiable
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
-            | Self::FeatureOperandNotTransferred => LossTaxonomy::FeatureHistoryRetained,
+            | Self::FeatureOperandNotTransferred
+            | Self::FeatureNativeValueOmitted => LossTaxonomy::FeatureHistoryRetained,
             Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::SketchNativeGeometry
@@ -420,8 +417,6 @@ impl FreecadLossCode {
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
-            | Self::SourceGuiPropertyKeyBlank
-            | Self::SourceGuiMetadataUnresolved
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
@@ -523,6 +518,7 @@ mod tests {
                 "feature.cyclic-history",
                 "feature.native-kind-retained",
                 "feature.operand-not-transferred",
+                "feature.native-value-omitted",
                 "feature.revolution-not-transferred",
                 "feature.removal-without-base",
                 "feature.primitive-placement-unresolved",
@@ -550,8 +546,6 @@ mod tests {
                 "appearance.state-not-transferred",
                 "source.dialect-unverified",
                 "source.gui-schema-unverified",
-                "source.gui-property-key-blank",
-                "source.gui-metadata-unresolved",
                 "element-map.metadata-unresolved",
                 "element-map.string-reference-dangling",
                 "pcurve.not-transferred",

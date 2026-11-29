@@ -40,6 +40,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::loss::NxLossCode;
 
 mod combine;
+mod native_values;
 mod parameters;
 mod results;
 mod sketches;
@@ -108,6 +109,7 @@ pub(super) fn project(
     let (arrangements, active_arrangements) = arrangements(ir, &definition, losses)?;
     sketches::project(ir, &owners, losses);
     parameters::project(ir, &definition, losses)?;
+    native_values::project(&mut features, &ir.design.parameters, &ir.model, losses);
     if features.is_empty() && arrangements.is_empty() && ir.design.parameters.is_empty() {
         return Ok(());
     }

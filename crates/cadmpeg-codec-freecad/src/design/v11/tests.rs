@@ -20,6 +20,7 @@ use crate::test_support::test_archive::{archive, archive_entries, assert_valid_d
 use crate::FcstdCodec;
 
 mod joints;
+mod native_values;
 mod operations;
 
 const DESIGN_HISTORY: &[u8] = include_bytes!(concat!(
