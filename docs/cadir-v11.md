@@ -1571,7 +1571,7 @@ pub enum Dimension<T, P = ParameterId> { Literal(T), Parameter(P), Negated(P) }
 ### 5.15 Units and quantities
 
 ```rust
-pub struct UnitSystem { pub length: UnitSymbol, pub angle: UnitSymbol, pub mass: Option<UnitSymbol>, pub time: Option<UnitSymbol> }
+pub struct UnitSystem { pub length: UnitSymbol, pub angle: Option<UnitSymbol>, pub mass: Option<UnitSymbol>, pub time: Option<UnitSymbol> }
 pub struct Duration(f64);
 pub struct Feed(f64);
 pub struct AngularSpeed(f64);
@@ -1579,7 +1579,7 @@ pub struct PositiveArea(f64);
 ```
 
 - Canonical units are §2.3's: every stored value and every cache is canonical. Expressions keep authored units in their literals (D36).
-- The authoring unit system of a definition is `ProductDefinition.units: Option<UnitSystem>` (§8.1): the unit the source document displays and types values in (an NX part in inches, a Creo model in inches, a Fusion design's default unit). A decoder reads it from the source; a unit-blind decoder uses it to type bare literals (§5.13); a writer uses it as the target document's unit system and for literals the target cannot write in their authored unit.
+- The authoring unit system of a definition is `ProductDefinition.units: Option<UnitSystem>` (§8.1): the unit the source document displays and types values in (an NX part in inches, a Creo model in inches, a Fusion design's default unit). A decoder reads it from the source and leaves angle, mass, and time unstated when the source does not state them; a unit-blind decoder uses it to type bare literals (§5.13); a writer uses it as the target document's unit system and for literals the target cannot write in their authored unit.
 - **Quantity types.** A `Dimension<T>` or a stored value is typed by its quantity. The quantity types are the finite scalars of §2.7, `Length`, `Angle`, and `FiniteReal`, with their checked forms (`PositiveLength`, `NonNegativeLength`, `NonZeroLength`, `PositiveReal`, `NonNegativeReal`, `NonZeroReal`, `Fraction` in [0, 1], `InteriorAngle` in (0, π), `SlopeAngle` in (−π/2, π/2)), and four more of the same form, finite and checked at deserialization: `Duration` in seconds, `Feed` in millimetres per second, `AngularSpeed` in radians per second, and `PositiveArea` in square millimetres, positive (a section area, §6.3). Their `Quantity` exponents are `Length` (1,0,0,0), `Angle` (0,0,1,0), `FiniteReal` (0,0,0,0), `Duration` (0,0,0,1), `Feed` (1,0,0,−1), `AngularSpeed` (0,0,1,−1), and `PositiveArea` (2,0,0,0); a checked form has its base's exponents.
 
 ## 6. Feature vocabulary

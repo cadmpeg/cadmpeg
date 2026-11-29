@@ -201,7 +201,7 @@ fn a_definition_unit_system_names_units_of_their_quantities() {
     let mut ir = fixture::document();
     definition_mut(&mut ir, "part").units = Some(UnitSystem {
         length: UnitSymbol::In,
-        angle: UnitSymbol::Deg,
+        angle: Some(UnitSymbol::Deg),
         mass: Some(UnitSymbol::Lb),
         time: Some(UnitSymbol::Min),
     });
@@ -209,7 +209,7 @@ fn a_definition_unit_system_names_units_of_their_quantities() {
 
     definition_mut(&mut ir, "part").units = Some(UnitSystem {
         length: UnitSymbol::Deg,
-        angle: UnitSymbol::Mm,
+        angle: Some(UnitSymbol::Mm),
         mass: Some(UnitSymbol::S),
         time: Some(UnitSymbol::Kg),
     });

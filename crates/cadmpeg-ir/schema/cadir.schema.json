@@ -56277,8 +56277,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "length",
-        "angle"
+        "length"
       ]
     },
     "UnitVector2": {
