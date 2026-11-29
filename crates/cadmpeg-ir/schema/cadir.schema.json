@@ -27485,7 +27485,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A point.",
+          "description": "A position, a length per coordinate.",
           "type": "object",
           "properties": {
             "kind": {
@@ -27503,7 +27503,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A vector.",
+          "description": "Three components with no unit.",
           "type": "object",
           "properties": {
             "kind": {
@@ -27521,7 +27521,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A coordinate frame.",
+          "description": "A right-handed orthonormal frame.",
           "type": "object",
           "properties": {
             "kind": {

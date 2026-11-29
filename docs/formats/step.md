@@ -2335,7 +2335,7 @@ transform is found for it in the parent representation's mapped items. This
 binding does not use `representation.items` member order, parent usage record
 order, or numeric entity identifiers. If the source identity is not unique or
 the qualifying transforms are not unique, no placement is admitted. Repeated
-child definitions therefore keep the identity transform and report
+child definitions therefore have no occurrence transform and report
 `product.nauo-placement-unresolved` without an occurrence-owned mapped
 representation or a context-dependent placement.
 ISO/TS 10303-1345 defines the mapped-item assembly link through an additional
