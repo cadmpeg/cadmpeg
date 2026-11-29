@@ -1544,7 +1544,21 @@ impl<'a> Builder<'a> {
 
         let ir = self.ir;
         let graph = instances::lower(ir);
-        for path in &graph.split {
+        for occurrence in &graph.suppressed {
+            self.loss(
+                StepLossCode::OccurrenceSuppressedOmitted,
+                format!("suppressed occurrence '{occurrence}' was not written to STEP"),
+            );
+        }
+        for occurrence in &graph.occurrences {
+            if occurrence.visible == Some(false) || occurrence.representation.is_some() {
+                self.loss(
+                    StepLossCode::OccurrenceMetadataOmitted,
+                    format!("visibility or representation of occurrence '{}' was not represented in STEP", occurrence.id),
+                );
+            }
+        }
+        for (_, path) in &graph.split {
             self.loss(
                 StepLossCode::InstanceDefinitionSplit,
                 format!("instance '{path}' was written as an occurrence of a product definition of its own"),
@@ -1557,7 +1571,7 @@ impl<'a> Builder<'a> {
             );
         }
         for (definition, bodies) in &graph.omitted {
-            if !bodies.is_empty() {
+            if !bodies.is_empty() && !graph.suppressed_definitions.contains(definition) {
                 self.loss(
                     StepLossCode::InstancePrototypeBodiesOmitted,
                     format!(
@@ -1582,6 +1596,35 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|occurrence| &**occurrence)
             .collect::<Vec<_>>();
+        for (code, empty) in [
+            (StepLossCode::OccurrenceExternalProduct, false),
+            (StepLossCode::OccurrenceNoWritableProduct, true),
+        ] {
+            let count = occurrences
+                .iter()
+                .filter(|occurrence| {
+                    graph
+                        .definitions
+                        .iter()
+                        .find(|product| product.id == occurrence.prototype)
+                        .is_some_and(|product| match &product.storage {
+                            Storage::External(document) => {
+                                (*document == cadmpeg_ir::products::ExternalDocument::default())
+                                    == empty
+                            }
+                            _ => false,
+                        })
+                })
+                .count();
+            if count > 0 {
+                let reason = if empty {
+                    "have no writable product definition"
+                } else {
+                    "reference external product definitions and were not represented in STEP"
+                };
+                self.loss(code, format!("{count} occurrence(s) {reason}"));
+            }
+        }
         let emitted_product_definitions = products
             .iter()
             .map(|product| product.id.clone())
@@ -6850,83 +6893,6 @@ impl<'a> Builder<'a> {
                 StepLossCode::ProductBomPropertyOmitted,
                 format!(
                     "{bom_property_count} product BOM property value(s) were not represented in STEP"
-                ),
-            );
-        }
-        let external_document = |occurrence: &cadmpeg_ir::products::Occurrence| {
-            self.ir
-                .model
-                .product_definitions
-                .iter()
-                .find(|product| product.id == occurrence.prototype)
-                .and_then(|product| match &product.storage {
-                    Storage::External(document) => Some(document),
-                    Storage::Embedded | Storage::File { .. } => None,
-                })
-        };
-        let external_occurrences = self
-            .ir
-            .model
-            .occurrences
-            .iter()
-            .filter(|occurrence| {
-                external_document(occurrence).is_some_and(|document| {
-                    *document != cadmpeg_ir::products::ExternalDocument::default()
-                })
-            })
-            .count();
-        if external_occurrences > 0 {
-            self.loss(
-                StepLossCode::OccurrenceExternalProduct,
-                format!(
-                    "{external_occurrences} occurrence(s) reference external product definitions and were not represented in STEP"
-                ),
-            );
-        }
-        let unresolved_occurrences = self
-            .ir
-            .model
-            .occurrences
-            .iter()
-            .filter(|occurrence| {
-                external_document(occurrence).is_some_and(|document| {
-                    *document == cadmpeg_ir::products::ExternalDocument::default()
-                })
-            })
-            .count();
-        if unresolved_occurrences > 0 {
-            self.loss(
-                StepLossCode::OccurrenceNoWritableProduct,
-                format!(
-                    "{unresolved_occurrences} occurrence(s) have no writable product definition"
-                ),
-            );
-        }
-        let occurrence_metadata = self
-            .ir
-            .model
-            .occurrences
-            .iter()
-            .map(|occurrence| {
-                usize::from(occurrence.visible.is_some())
-                    + usize::from(occurrence.suppressed.is_some())
-                    + usize::from(occurrence.representation.is_some())
-                    + occurrence
-                        .overrides
-                        .iter()
-                        .map(|nested| {
-                            usize::from(nested.suppressed.is_some())
-                                + usize::from(nested.visible.is_some())
-                                + usize::from(nested.representation.is_some())
-                        })
-                        .sum::<usize>()
-            })
-            .sum::<usize>();
-        if occurrence_metadata > 0 {
-            self.loss(
-                StepLossCode::OccurrenceMetadataOmitted,
-                format!(
-                    "{occurrence_metadata} occurrence metadata value(s) were not represented in STEP"
                 ),
             );
         }

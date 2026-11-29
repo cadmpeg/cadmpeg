@@ -66,6 +66,102 @@ fn suppressed_occurrence_is_an_inactive_prim() {
 }
 
 #[test]
+fn a_joint_does_not_target_a_suppressed_occurrence() {
+    let source = decode("#usda 1.0\ndef Xform \"A\"\n{\n}\ndef Xform \"B\"\n{\n}\ndef PhysicsFixedJoint \"J\"\n{\n    rel physics:body0 = </A>\n    rel physics:body1 = </B>\n}\n");
+    let mut ir = source.ir().clone();
+    ir.model
+        .occurrences
+        .iter_mut()
+        .find(|item| item.name.as_deref() == Some("A"))
+        .unwrap()
+        .suppressed = Some(true);
+    let (text, report) = encode(&ir);
+    assert!(text.contains("active = false"), "{text}");
+    assert!(!text.contains("PhysicsFixedJoint"), "{text}");
+    assert!(has_loss(&report, UsdLossCode::ExportJointNotWritten));
+}
+
+#[test]
+fn nested_override_changes_only_one_use_of_a_shared_definition() {
+    use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+    use cadmpeg_ir::products::NestedOverride;
+
+    let source = decode(&format!(
+        "#usda 1.0\nclass \"Proto\"\n{{\n    def Mesh \"Part\"\n    {{\n        {MESH}\n    }}\n}}\ndef Xform \"Asm\"\n{{\n    def \"I1\" (\n        instanceable = true\n        references = </Proto>\n    )\n    {{\n    }}\n    def \"I2\" (\n        instanceable = true\n        references = </Proto>\n    )\n    {{\n    }}\n}}\n"
+    ));
+    let mut ir = source.ir().clone();
+    let child = ir
+        .model
+        .occurrences
+        .iter()
+        .find(|item| item.name.as_deref() == Some("Part"))
+        .unwrap()
+        .id
+        .clone();
+    let first = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|item| item.name.as_deref() == Some("I1"))
+        .unwrap();
+    first.overrides.push(NestedOverride {
+        path: OccurrencePath(vec![PathStep {
+            occurrence: StepRef::Occurrence(child),
+            configuration: None,
+        }]),
+        transform: None,
+        suppressed: Some(true),
+        visible: Some(false),
+        representation: None,
+    });
+    let (text, report) = encode(&ir);
+    let first = text
+        .split("\"I1\"")
+        .nth(1)
+        .unwrap()
+        .split("\"I2\"")
+        .next()
+        .unwrap();
+    assert!(first.contains("active = false"), "{text}");
+    assert!(first.contains("visibility = \"invisible\""), "{text}");
+    assert_eq!(text.matches("active = false").count(), 1, "{text}");
+    assert!(!has_loss(
+        &report,
+        UsdLossCode::ExportOccurrenceStateNotWritten
+    ));
+
+    ir.model
+        .occurrences
+        .iter_mut()
+        .find(|item| item.name.as_deref() == Some("Part"))
+        .unwrap()
+        .suppressed = Some(true);
+    let first = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|item| item.name.as_deref() == Some("I1"))
+        .unwrap();
+    first.overrides[0].suppressed = Some(false);
+    first.overrides[0].visible = Some(true);
+    let (text, report) = encode(&ir);
+    let first = text
+        .split("\"I1\"")
+        .nth(1)
+        .unwrap()
+        .split("\"I2\"")
+        .next()
+        .unwrap();
+    assert!(!first.contains("active = false"), "{text}");
+    assert!(!first.contains("visibility = \"invisible\""), "{text}");
+    assert!(text.contains("active = false"), "{text}");
+    assert!(!has_loss(
+        &report,
+        UsdLossCode::ExportOccurrenceStateNotWritten
+    ));
+}
+
+#[test]
 fn every_arc_of_a_prim_is_one_reference_list() {
     let source = decode("#usda 1.0\ndef Xform \"A\" (\n    references = @a.usd@\n    payload = @b.usd@</B>\n)\n{\n}\n");
     let (text, _) = encode(source.ir());

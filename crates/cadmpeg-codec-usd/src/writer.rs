@@ -39,11 +39,12 @@ use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
     EncodeInput, ExportBody, NativeDispositions, WritePath,
 };
+use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
@@ -430,6 +431,9 @@ struct Writer<'ir> {
     owned: BTreeSet<BodyId>,
     /// Names of the prims that enclose the prim being written.
     stack: Vec<String>,
+    occurrence_path: Vec<OccurrenceId>,
+    occurrence_active: Vec<bool>,
+    occurrence_losses: BTreeSet<String>,
     /// The prim path of each written occurrence.
     paths: BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
     /// The prim path of each relationship-target placeholder.
@@ -588,6 +592,9 @@ impl<'ir> Writer<'ir> {
             shared,
             owned,
             stack: Vec::new(),
+            occurrence_path: Vec::new(),
+            occurrence_active: Vec::new(),
+            occurrence_losses: BTreeSet::new(),
             paths: BTreeMap::new(),
             target_paths: BTreeMap::new(),
             physics: physics::Plan::new(ir, millimetres_per_unit),
@@ -831,6 +838,57 @@ impl<'ir> Writer<'ir> {
     /// Writes an occurrence and its descendants. The root occurrence names
     /// the root prim `root` and holds the `Looks` scope.
     fn occurrence(&mut self, occurrence: &Occurrence, names: &mut Names, root: Option<&str>) {
+        let mut effective = occurrence.clone();
+        let mut path = self.occurrence_path.clone();
+        path.push(occurrence.id.clone());
+        let mut expand = !occurrence.overrides.is_empty();
+        for (at, id) in self.occurrence_path.iter().enumerate().rev() {
+            let Some(ancestor) = self.ir.model.occurrences.iter().find(|item| &item.id == id)
+            else {
+                continue;
+            };
+            for nested in &ancestor.overrides {
+                let ids = nested
+                    .path
+                    .0
+                    .iter()
+                    .map(|step| match (&step.occurrence, &step.configuration) {
+                        (StepRef::Occurrence(id), None) => Some(id),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>();
+                let Some(ids) = ids else { continue };
+                let below = &path[at + 1..];
+                if ids.len() > below.len() && ids.iter().zip(below).all(|(a, b)| *a == b) {
+                    expand = true;
+                }
+                if ids.len() == below.len() && ids.iter().zip(below).all(|(a, b)| *a == b) {
+                    if nested.transform.is_some() {
+                        effective.transform = nested.transform;
+                    }
+                    if nested.suppressed.is_some() {
+                        effective.suppressed = nested.suppressed;
+                    }
+                    if nested.visible.is_some() {
+                        effective.visible = nested.visible;
+                    }
+                    if nested.representation.is_some() {
+                        effective.representation.clone_from(&nested.representation);
+                    }
+                }
+            }
+        }
+        let occurrence = &effective;
+        self.occurrence_path.push(occurrence.id.clone());
+        let active = self.occurrence_active.last().copied().unwrap_or(true)
+            && occurrence.suppressed != Some(true);
+        self.occurrence_active.push(active);
+        if let Some(representation) = occurrence.representation.as_ref().filter(|_| active) {
+            self.occurrence_losses.insert(format!(
+                "representation '{representation}' of occurrence '{}' was not written",
+                occurrence.id
+            ));
+        }
         let name = match root {
             Some(root) => {
                 names.reserve(root);
@@ -839,8 +897,10 @@ impl<'ir> Writer<'ir> {
             None => names.unique(occurrence.name.as_deref().unwrap_or("Occurrence")),
         };
         self.stack.push(name.clone());
-        self.paths
-            .insert(occurrence.id.clone(), format!("/{}", self.stack.join("/")));
+        if active {
+            self.paths
+                .insert(occurrence.id.clone(), format!("/{}", self.stack.join("/")));
+        }
         let turn = self.turn.filter(|_| self.stack.len() == 1);
         let (schemas, properties) = self.physics.occurrence(&occurrence.id, turn);
         let mut placement = Placement {
@@ -887,7 +947,8 @@ impl<'ir> Writer<'ir> {
                 }
             }
             Some(_) => {
-                if let Some(prototype) = self.shared.get(&occurrence.prototype) {
+                if let Some(prototype) = self.shared.get(&occurrence.prototype).filter(|_| !expand)
+                {
                     placement
                         .metadata
                         .push(format!("prepend references = </{PROTOTYPES}/{prototype}>"));
@@ -895,7 +956,8 @@ impl<'ir> Writer<'ir> {
             }
             None => {}
         }
-        let shared = definition.is_some_and(|definition| self.shared.contains_key(&definition.id));
+        let shared = !expand
+            && definition.is_some_and(|definition| self.shared.contains_key(&definition.id));
         // A shared definition's occurrences are written in its prototype.
         let mut children: Vec<&'ir Occurrence> = if shared {
             Vec::new()
@@ -903,13 +965,15 @@ impl<'ir> Writer<'ir> {
             self.children(occurrence)
         };
         let mut references = Vec::new();
-        children.retain(|child| match self.arc_reference(child) {
-            Some(reference) => {
-                references.push(reference);
-                false
-            }
-            None => true,
-        });
+        children.retain(
+            |child| match (!expand).then(|| self.arc_reference(child)).flatten() {
+                Some(reference) => {
+                    references.push(reference);
+                    false
+                }
+                None => true,
+            },
+        );
         match references.as_slice() {
             [] => {}
             [reference] => placement
@@ -943,6 +1007,8 @@ impl<'ir> Writer<'ir> {
                     if named_as(body, occurrence.name.as_deref().unwrap_or("Occurrence")) {
                         self.body(body, names, &placement, Some(&name));
                         self.stack.pop();
+                        self.occurrence_path.pop();
+                        self.occurrence_active.pop();
                         return;
                     }
                 }
@@ -951,6 +1017,8 @@ impl<'ir> Writer<'ir> {
                 {
                     self.mesh(mesh, &name, None, &placement, &[]);
                     self.stack.pop();
+                    self.occurrence_path.pop();
+                    self.occurrence_active.pop();
                     return;
                 }
                 _ => {}
@@ -998,6 +1066,8 @@ impl<'ir> Writer<'ir> {
         }
         self.out.close();
         self.stack.pop();
+        self.occurrence_path.pop();
+        self.occurrence_active.pop();
     }
 
     /// Whether `occurrence` has no child occurrences and places a definition
@@ -1120,7 +1190,9 @@ impl<'ir> Writer<'ir> {
         let placed = child.transform.is_some_and(|transform| {
             transform.affine_rows() != Transform::identity().affine_rows()
         }) || child.visible.is_some()
-            || child.suppressed == Some(true);
+            || child.suppressed == Some(true)
+            || child.representation.is_some()
+            || !child.overrides.is_empty();
         if placed || !self.children(child).is_empty() {
             return None;
         }
@@ -2083,6 +2155,50 @@ impl<'ir> Writer<'ir> {
             &self.index.ir().geometry,
             "it is written as its complete faces, with no B-rep solid",
         );
+        losses.extend(
+            self.occurrence_losses
+                .iter()
+                .map(|message| UsdLossCode::ExportOccurrenceStateNotWritten.note(message.clone())),
+        );
+        for occurrence in &self.ir.model.occurrences {
+            for nested in &occurrence.overrides {
+                let mut prototype = &occurrence.prototype;
+                let resolved = !nested.path.0.is_empty()
+                    && nested.path.0.iter().all(|step| {
+                        if step.configuration.is_some() {
+                            return false;
+                        }
+                        let StepRef::Occurrence(id) = &step.occurrence else {
+                            return false;
+                        };
+                        let Some(definition) = self
+                            .ir
+                            .model
+                            .product_definitions
+                            .iter()
+                            .find(|item| &item.id == prototype)
+                        else {
+                            return false;
+                        };
+                        if !definition.occurrences.contains(id) {
+                            return false;
+                        }
+                        let Some(child) =
+                            self.ir.model.occurrences.iter().find(|item| &item.id == id)
+                        else {
+                            return false;
+                        };
+                        prototype = &child.prototype;
+                        true
+                    });
+                if !resolved {
+                    losses.push(UsdLossCode::ExportOccurrenceStateNotWritten.note(format!(
+                        "nested override of occurrence '{}' has an unresolved path",
+                        occurrence.id
+                    )));
+                }
+            }
+        }
         if !self.unwritten.body_physics.is_empty() {
             losses.push(UsdLossCode::ExportPhysicsNotWritten.note(format!(
                 "the rigid body, mass, or velocities of {} bodies with a transform of their own \
