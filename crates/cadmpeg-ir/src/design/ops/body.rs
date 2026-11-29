@@ -284,8 +284,9 @@ pub struct TemplateParameter {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Combine {
-    /// The body the result keeps the identity of, anchored `Input`. `None`
-    /// states that the source names no target.
+    /// The body the result keeps the identity of, anchored `Input` in an
+    /// ordered container or `Current` in a group. `None` states that the
+    /// source names no target.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

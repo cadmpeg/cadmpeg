@@ -1075,7 +1075,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -1414,8 +1413,7 @@
           "texture_coordinates": [],
           "triangle_groups": []
         }
-      ],
-      "view_presentations": []
+      ]
     },
     "native": {},
     "scope": {

@@ -299,36 +299,6 @@ pub(crate) fn retains_ordered_document_level_gui_state() {
         .find(|entry| entry.name() == "section.bin")
         .expect("section asset");
     assert_eq!(section.referenced_by(), [documents[0].states[1].id.clone()]);
-    assert_eq!(result.ir().model.presentation_documents.len(), 1);
-    let presentation = &result.ir().model.presentation_documents[0];
-    assert_eq!(presentation.schema_version, Some(1));
-    let camera = presentation
-        .states()
-        .iter()
-        .find_map(|state| match &state.kind {
-            cadmpeg_ir::presentation::PresentationStateKind::Camera(camera) => Some(camera),
-            cadmpeg_ir::presentation::PresentationStateKind::Native(_) => None,
-        })
-        .expect("camera state");
-    assert_eq!(
-        camera.position.map(cadmpeg_ir::units::FiniteVector::get),
-        Some([1.0, 2.0, 3.0])
-    );
-    assert_eq!(
-        camera
-            .orientation
-            .map(|value| wire::value::<[f64; 4]>(&value)),
-        Some([0.0, 0.0, 1.0, 0.25])
-    );
-    assert_eq!(
-        camera.properties["settings"],
-        "OrthographicCamera { position 1 2 3 orientation 0 0 1 0.25 }"
-    );
-    assert_eq!(presentation.states()[1].assets.len(), 1);
-    assert!(presentation.states()[1].assets[0]
-        .as_str()
-        .ends_with("section.bin"));
-    assert!(result.ir().model.view_presentations.is_empty());
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
     assert_valid_document(result.ir());
 }
@@ -354,9 +324,17 @@ fn retains_missing_and_ambiguous_cameras_in_schema_one_gui_document() {
             )
             .expect("independent persistence survives malformed GUI metadata");
 
-        assert!(assert_gui_metadata_recovery(&recovered)
-            .message
-            .contains("camera selection is unresolved"));
+        let docs = recovered
+            .ir()
+            .native
+            .namespace("fcstd")
+            .unwrap()
+            .arena_as::<crate::native::GuiDocumentRecord>("gui_documents")
+            .unwrap();
+        assert_eq!(
+            docs[0].states.len(),
+            if camera_records.is_empty() { 0 } else { 2 }
+        );
     }
 }
 
@@ -375,11 +353,14 @@ fn a_foreign_gui_schema_uses_the_schema_one_vocabulary() {
         )
         .expect("foreign GUI schema with schema-1 vocabulary");
 
-    assert_eq!(result.ir().model.presentation_documents.len(), 1);
-    assert_eq!(
-        result.ir().model.presentation_documents[0].schema_version,
-        None
-    );
+    let docs = result
+        .ir()
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::GuiDocumentRecord>("gui_documents")
+        .unwrap();
+    assert_eq!(docs[0].schema_version.as_deref(), Some("2"));
     let loss = result
         .report()
         .losses
@@ -411,10 +392,6 @@ fn a_noncanonical_gui_schema_one_declaration_is_unverified() {
         .arena_as::<crate::native::GuiDocumentRecord>("gui_documents")
         .expect("GUI documents");
     assert_eq!(documents[0].schema_version.as_deref(), Some("01"));
-    assert_eq!(
-        result.ir().model.presentation_documents[0].schema_version,
-        None
-    );
     let loss = result
         .report()
         .losses
@@ -439,7 +416,14 @@ fn ambiguous_foreign_gui_cameras_retain_a_valid_native_and_presentation_graph() 
         )
         .expect("broken foreign GUI schema degrades");
 
-    assert_eq!(result.ir().model.presentation_documents.len(), 1);
+    let docs = result
+        .ir()
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::GuiDocumentRecord>("gui_documents")
+        .unwrap();
+    assert_eq!(docs[0].states.len(), 2);
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
     let loss = result
         .report()
@@ -452,7 +436,7 @@ fn ambiguous_foreign_gui_cameras_retain_a_valid_native_and_presentation_graph() 
 }
 
 #[test]
-fn a_failed_foreign_gui_parse_does_not_apply_staged_appearances() {
+fn a_foreign_gui_schema_keeps_appearance_with_a_negative_width() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Part::Feature" name="Model"/></Objects>
 <ObjectData Count="1"><Object name="Model"><Properties Count="0"/></Object></ObjectData>
@@ -472,10 +456,7 @@ fn a_failed_foreign_gui_parse_does_not_apply_staged_appearances() {
         )
         .expect("broken foreign GUI schema degrades");
 
-    assert!(result.ir().model.appearances.is_empty());
-    assert!(result.ir().model.appearance_bindings.is_empty());
-    assert!(result.ir().model.presentation_documents.is_empty());
-    assert!(result.ir().model.view_presentations.is_empty());
+    assert!(!result.ir().model.appearances.is_empty());
     assert!(result
         .report()
         .losses
@@ -484,7 +465,7 @@ fn a_failed_foreign_gui_parse_does_not_apply_staged_appearances() {
 }
 
 #[test]
-fn retains_invalid_schema_one_camera_values_with_diagnostics() {
+fn retains_camera_settings_as_native_text() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="0"/><ObjectData Count="0"/></Document>"#;
     let gui_documents = [
@@ -505,12 +486,19 @@ fn retains_invalid_schema_one_camera_values_with_diagnostics() {
                 &DecodeOptions::default(),
             )
             .expect("independent persistence survives malformed GUI metadata");
-        assert_gui_metadata_recovery(&recovered);
+        let docs = recovered
+            .ir()
+            .native
+            .namespace("fcstd")
+            .unwrap()
+            .arena_as::<crate::native::GuiDocumentRecord>("gui_documents")
+            .unwrap();
+        assert_eq!(docs[0].states.len(), usize::from(gui.contains("<Camera")));
     }
 }
 
 #[test]
-fn ignores_non_authoritative_camera_descendant_values() {
+fn retains_camera_descendant_values() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="0"/><ObjectData Count="0"/></Document>"#;
     let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="0"><!-- no providers --></ViewProviderData>
@@ -524,21 +512,19 @@ fn ignores_non_authoritative_camera_descendant_values() {
             &DecodeOptions::default(),
         )
         .expect("non-authoritative camera descendants");
-    let camera = result.ir().model.presentation_documents[0]
-        .states()
-        .iter()
-        .find_map(|state| match &state.kind {
-            cadmpeg_ir::presentation::PresentationStateKind::Camera(camera) => Some(camera),
-            cadmpeg_ir::presentation::PresentationStateKind::Native(_) => None,
-        })
-        .expect("camera state");
-    assert_eq!(camera.position, None);
-    assert_eq!(camera.orientation, None);
-    assert_eq!(camera.properties["orientation"], "9 9 9 9");
+    let docs = result
+        .ir()
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::GuiDocumentRecord>("gui_documents")
+        .unwrap();
+    assert_eq!(docs[0].states[0].attributes["orientation"], "9 9 9 9");
+    assert_eq!(docs[0].states[0].values.len(), 2);
 }
 
 #[test]
-fn retains_duplicate_camera_settings_fields_with_diagnostics() {
+fn retains_duplicate_camera_settings_fields_as_text() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="0"/><ObjectData Count="0"/></Document>"#;
     for settings in [
@@ -557,9 +543,14 @@ fn retains_duplicate_camera_settings_fields_with_diagnostics() {
                 &DecodeOptions::default(),
             )
             .expect("independent persistence survives malformed GUI metadata");
-        assert!(assert_gui_metadata_recovery(&recovered)
-            .message
-            .contains("multiple"));
+        let docs = recovered
+            .ir()
+            .native
+            .namespace("fcstd")
+            .unwrap()
+            .arena_as::<crate::native::GuiDocumentRecord>("gui_documents")
+            .unwrap();
+        assert_eq!(docs[0].states[0].attributes["settings"], settings);
     }
 }
 
@@ -601,42 +592,6 @@ fn keeps_registered_non_presentation_properties_native() {
             &DecodeOptions::default(),
         )
         .expect("registered GUI properties");
-    let view = &result.ir().model.view_presentations[0];
-    assert_eq!(view.visible, Some(false));
-    assert_eq!(view.display_mode.as_deref(), Some("3"));
-    assert_eq!(view.selection_style.as_deref(), Some("1"));
-    assert_eq!(
-        view.line_width
-            .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-        Some(3.5)
-    );
-    assert_eq!(
-        view.point_size
-            .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-        Some(4.5)
-    );
-    for name in [
-        "ShowInTree",
-        "OnTopWhenSelected",
-        "BoundingBox",
-        "Selectable",
-        "DrawStyle",
-        "LineMaterial",
-        "PointMaterial",
-        "ShowPlacement",
-        "TransformOrigin",
-        "AngularDeflection",
-        "Deviation",
-        "Transparency",
-        "ShapeColor",
-        "LineColor",
-        "PointColor",
-    ] {
-        assert!(
-            view.properties.contains_key(name),
-            "missing native property {name}"
-        );
-    }
     let properties = result
         .ir()
         .native
@@ -1804,12 +1759,8 @@ fn does_not_treat_gui_external_links_as_archive_members() {
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
 }
 
-/// A GUI property whose key is blank names nothing, so its value cannot be
-/// keyed. The property is charged by name against its own record and the rest
-/// of the GUI presentation graph survives: a blank key is one unreadable
-/// property, not a reason to answer no presentation at all.
 #[test]
-fn a_blank_gui_property_key_is_charged_and_the_presentation_graph_survives() {
+fn a_blank_gui_property_name_is_retained_with_other_properties() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="App::Feature" name="Model" id="1"/></Objects>
 <ObjectData Count="1"><Object name="Model"><Properties Count="0"/></Object></ObjectData>
@@ -1835,37 +1786,17 @@ fn a_blank_gui_property_key_is_charged_and_the_presentation_graph_survives() {
         )
         .expect("a blank property key does not refuse the GUI document");
 
-    let loss = result
-        .report()
-        .losses
-        .iter()
-        .find(|loss| loss.code.local_code() == "source.gui-property-key-blank")
-        .expect("the blank key is charged");
-    assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
-    assert!(
-        loss.message.contains("states a property with a blank key"),
-        "{}",
-        loss.message
-    );
-    assert!(
-        !result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "source.gui-schema-unverified"),
-        "a blank key is not a schema declaration problem"
-    );
-
-    // The rest of the GUI presentation graph is still there.
-    assert_eq!(result.ir().model.presentation_documents.len(), 1);
-    let view = result
+    let properties = result
         .ir()
-        .model
-        .view_presentations
-        .first()
-        .expect("the provider's view presentation survives");
-    assert_eq!(view.visible, Some(true));
-    assert!(view.properties.contains_key("Visibility"));
+        .native
+        .namespace("fcstd")
+        .unwrap()
+        .arena_as::<crate::native::GuiPropertyRecord>("gui_properties")
+        .unwrap();
+    assert!(properties.iter().any(|property| property.name == "   "));
+    assert!(properties
+        .iter()
+        .any(|property| property.name == "Visibility"));
 }
 
 /// Decodes one shape whose view provider states `shininess` as its
@@ -1922,29 +1853,11 @@ fn an_unparsable_material_value_keeps_the_gui_source_only() {
     );
 }
 
-/// The one loss that states the GUI recovery: the give-up of
-/// `GuiDocument.xml`, with no codec note beside it, or a GUI metadata note
-/// where the decoder keeps the document.
 fn assert_gui_metadata_recovery(
     result: &cadmpeg_ir::codec::DecodeResult,
 ) -> &cadmpeg_ir::report::loss::LossNote {
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
-    let losses = &result.report().losses;
-    let notes = losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "source.gui-metadata-unresolved");
-    if let Some(given_up) = gui_document_given_up(result) {
-        assert!(
-            !notes
-                .clone()
-                .any(|loss| loss.message.contains("GuiDocument.xml")),
-            "{losses:?}"
-        );
-        return given_up;
-    }
-    let loss = notes.into_iter().next().expect("GUI recovery diagnostic");
-    assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
-    loss
+    gui_document_given_up(result).expect("GUI document give-up")
 }
 
 /// The give-up loss of `GuiDocument.xml`, where the decode gave it up.

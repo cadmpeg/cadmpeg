@@ -1813,6 +1813,7 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
         &ctx,
         &ir,
         &super::states::Scope {
+            resolver: &ir,
             definition: &scope.definition,
             timeline,
             features: &ir.design.features,
@@ -1845,6 +1846,8 @@ mod configuration_states;
 mod configurations;
 mod datum;
 mod dimension_curves;
+mod dressup;
+mod extrude;
 pub(super) mod outside_history;
 mod parameters;
 mod pattern;

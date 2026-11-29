@@ -4454,7 +4454,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -4474,8 +4473,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "alibre": {
@@ -5871,7 +5869,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "1b98657ad2984c4c6c8a8960454fc37debaf8bfbc6ad9235271f55477a025e6f",
+    "content_digest": "4f5c2151ddedf50594a54353282832741d208cafb465e11ede11cb295f9ae946",
     "decode_digest": "a7fddcdb0d293a96783dae2f0a1ae0a2ac11c4fec864c4a4acdd675117ab45c2",
     "file_digests": {},
     "retained_records": {},

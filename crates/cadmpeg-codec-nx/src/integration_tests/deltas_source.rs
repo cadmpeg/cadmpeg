@@ -112,7 +112,9 @@ fn deltas_round_trip_compares_inflated_source_at_nonzero_container_offset() {
     let json = ir.to_canonical_json().unwrap();
     let sidecar =
         DecodeSidecar::bind_sha256(Sha256Digest::digest(json.as_bytes()), report, fidelity);
-    let sidecar = DecodeSidecar::from_json(&sidecar.to_canonical_json().unwrap()).unwrap();
+    let sidecar = DecodeSidecar::read(&sidecar.to_canonical_json().unwrap())
+        .map(|(sidecar, _)| sidecar)
+        .unwrap();
     assert!(sidecar.matches(json.as_bytes()));
     let reopened = CadIr::from_json(&json).unwrap();
     assert!(findings(&reopened, Some(&sidecar.fidelity)).is_empty());

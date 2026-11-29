@@ -18,9 +18,11 @@
 
 mod configurations;
 mod datum;
+mod dressup;
 mod equations;
 mod extrude;
 mod names;
+mod native_values;
 mod operation;
 mod order;
 pub(crate) mod parameters;
@@ -224,6 +226,11 @@ pub(crate) fn project(
     )?;
     losses.extend(typed.loss);
     losses.extend(typed.assumed);
+    losses.extend(typed.draft_sense_unread);
+    losses.extend(typed.offset_sense_unread);
+    losses.extend(typed.through_next_unmapped);
+    losses.extend(typed.direction_reference_unread);
+    losses.extend(typed.chamfer_reference_unread);
     losses.extend(typed.state_construction);
     losses.extend(typed.dimension_circles);
     losses.extend(typed.profile_differs);
@@ -355,7 +362,15 @@ pub(crate) fn project(
         let names = names::Names::new(persistent, histories, &timeline.features_by_record)
             .with_generators(generators);
         let table = names.entries(&ir.geometry, &bodies, |_| true);
+        let mut resolver = CadIr::empty();
+        resolver.design.features.clone_from(&timeline.features);
+        resolver
+            .design
+            .configurations
+            .clone_from(&configurations.records);
+        resolver.design.parameters.clone_from(&parameters);
         let scope = states::Scope {
+            resolver: &resolver,
             definition: &definition,
             timeline: &id,
             features: &timeline.features,
@@ -440,6 +455,7 @@ pub(crate) fn project(
         containers.push(group);
         features.extend(members);
     }
+    native_values::project(&mut features, &parameters, &ir.model, &entries, losses);
     let roots = containers
         .iter()
         .map(|container| container.id().clone())

@@ -185,7 +185,6 @@ struct ModelRecords<'a> {
     pmi: BTreeSet<&'a str>,
     semantic_annotations: BTreeSet<&'a str>,
     drawings: BTreeSet<&'a str>,
-    view_presentations: BTreeSet<&'a str>,
 }
 
 impl<'a> ModelRecords<'a> {
@@ -200,7 +199,6 @@ impl<'a> ModelRecords<'a> {
             pmi: ids(&model.pmi),
             semantic_annotations: ids(&model.semantic_annotations),
             drawings: ids(&model.drawings),
-            view_presentations: ids(&model.view_presentations),
         }
     }
 }
@@ -276,11 +274,6 @@ fn unresolved_target<'t>(
         AttributeTarget::Drawing(id) => {
             ("drawing", id.as_str(), model.drawings.contains(id.as_str()))
         }
-        AttributeTarget::ViewPresentation(id) => (
-            "view presentation",
-            id.as_str(),
-            model.view_presentations.contains(id.as_str()),
-        ),
         AttributeTarget::Document
         | AttributeTarget::Body(_)
         | AttributeTarget::Face(_)
