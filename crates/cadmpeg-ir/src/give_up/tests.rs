@@ -378,13 +378,25 @@ fn a_feature_whose_operation_names_a_lost_record_states_its_operation_unresolved
     );
     let mut other = plane.clone();
     other.id = crate::features::FeatureId::mint("test:design:feature#other").unwrap();
-    ir.design.features = vec![base.clone(), plane.clone(), other.clone()];
+    let native = feature(
+        "native",
+        json!({"kind": "native", "value": {
+            "kind": "test:operation",
+            "native_options": {"test:seed": {"kind": "ordered_selection", "value": {
+                "at": {"kind": "pinned", "value": {"kind": "after", "value": {"kind": "container", "value": "test:design:container#timeline"}}},
+                "picks": {"kind": "named", "value": [pick]}
+            }}},
+            "source_settings": {}
+        }}),
+    );
+    ir.design.features = vec![base.clone(), plane.clone(), other.clone(), native.clone()];
     let container = crate::design::container::Container::Ordered {
         id: crate::design::ids::ContainerId::mint("test:design:container#timeline").unwrap(),
         kind: crate::design::container::OrderedKind::Timeline,
         members: vec![
             crate::design::refs::Member::Feature(plane.id.clone()),
             crate::design::refs::Member::Feature(other.id.clone()),
+            crate::design::refs::Member::Feature(native.id.clone()),
         ],
         folders: Vec::new(),
         rollback: None,
@@ -395,23 +407,31 @@ fn a_feature_whose_operation_names_a_lost_record_states_its_operation_unresolved
     assert!(outcome.dropped.is_empty());
     assert_eq!(
         outcome.marked,
-        BTreeSet::from([plane.id.as_str().to_owned(), other.id.as_str().to_owned()])
+        [&native, &other, &plane]
+            .map(|feature| feature.id.as_str().to_owned())
+            .into()
     );
-    assert_eq!(ir.design.features.len(), 2);
     assert_eq!(ir.design.containers, [container]);
-    for feature in &ir.design.features {
-        assert_eq!(
-            feature.definition.operation,
-            FeatureOperation::Unresolved {
-                family: OperationFamily::Datum
-            }
-        );
-    }
+    let unresolved = FeatureOperation::Unresolved {
+        family: OperationFamily::Datum,
+    };
+    let unread = FeatureOperation::Native {
+        kind: crate::codec_name!("cadir:unread"),
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    };
+    let operations: Vec<_> = ir
+        .design
+        .features
+        .iter()
+        .map(|feature| feature.definition.operation.clone())
+        .collect();
+    assert_eq!(operations, [unread, unresolved.clone(), unresolved]);
     assert_closed(&ir, base.id.as_str(), &outcome);
 }
 
 #[test]
-fn a_feature_whose_component_is_lost_keeps_its_identity() {
+fn a_feature_whose_component_is_lost_keeps_its_operation() {
     let mut ir = CadIr::empty();
     let definition = crate::ids::ProductDefinitionId::mint("test:model:definition#part").unwrap();
     ir.model
@@ -435,11 +455,8 @@ fn a_feature_whose_component_is_lost_keeps_its_identity() {
         outcome.marked,
         BTreeSet::from([held.id.as_str().to_owned()])
     );
-    assert_eq!(ir.design.features[0].id, held.id);
-    assert!(matches!(&ir.design.features[0].definition.operation,
-        FeatureOperation::Native { kind, native_options, source_settings }
-        if kind.as_str() == "cadir:unread" && native_options.is_empty() && source_settings.is_empty()));
-    assert_eq!(ir.design.features[0].component, None);
+    held.component = None;
+    assert_eq!(ir.design.features, [held]);
     assert_closed(&ir, definition.as_str(), &outcome);
 }
 

@@ -1432,14 +1432,12 @@ pub(crate) fn close_radial_rings(
     removed: &std::collections::BTreeMap<String, CoedgeId>,
 ) {
     for coedge in coedges {
-        let mut next = coedge.radial_next.clone();
         for _ in 0..removed.len() {
-            let Some(successor) = removed.get(next.as_str()) else {
+            let Some(next) = removed.get(coedge.radial_next.as_str()) else {
                 break;
             };
-            next = successor.clone();
+            coedge.radial_next = next.clone();
         }
-        coedge.radial_next = next;
     }
 }
 

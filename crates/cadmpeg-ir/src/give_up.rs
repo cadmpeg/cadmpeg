@@ -23,6 +23,7 @@ use serde::Serialize;
 
 use crate::annotations::Removed;
 use crate::design::evaluation::StateDelta;
+use crate::design::feature::FeatureOperation;
 use crate::design::refs::{EntityRef, RecordRef};
 use crate::document::{ArenaHome, ArenaName, CadIr};
 use crate::ids::{BodyId, ProductDefinitionId};
@@ -928,18 +929,10 @@ impl Cascade {
         for id in gone {
             named.name(id);
         }
-        let references = ir.references_from(named);
-        let mut unreached =
-            crate::validate::carriers_parameterization::unreached_carriers(ctx, ir)?;
-        unreached.extend(
-            unused_topology(ir, &references)
-                .into_iter()
-                .map(|(_, id)| id),
-        );
         Ok(Self {
-            references,
+            references: ir.references_from(named),
             lazy: Lazy::default(),
-            unreached,
+            unreached: unreached(ctx, ir)?,
         })
     }
 }
@@ -960,18 +953,7 @@ fn remove(
     } = cascade;
     let parents = parents(ir, &seed.arena, &seed.id);
     let owned = owned(ir, &seed.arena, &seed.id);
-    if seed.arena
-        == (Arena::Home {
-            home: "geometry",
-            field: "coedges",
-        })
-    {
-        let removed = records(&ir.geometry.coedges, &seed.id)
-            .iter()
-            .map(|coedge| (coedge.id.as_str().to_owned(), coedge.radial_next.clone()))
-            .collect();
-        crate::topology::close_radial_rings(&mut ir.geometry.coedges, &removed);
-    }
+    close_rings(ir, &seed.arena, &BTreeSet::from([seed.id.clone()]));
     let copies = take(ir, &seed.arena, &seed.id);
     if copies == 0 {
         return Ok(None);
@@ -1062,8 +1044,8 @@ pub(crate) fn release_lost(
     Ok(())
 }
 
-/// Drops each carrier that the releases so far left with no user, until
-/// none is left, recording each in `released`.
+/// Drops each carrier, edge, and vertex that the releases so far left with
+/// no user, until none is left, recording each in `released`.
 fn drop_orphans(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1073,7 +1055,7 @@ fn drop_orphans(
     released: &mut Released,
 ) -> Result<(), CodecError> {
     loop {
-        let orphans = orphans(ctx, ir, references, unreached)?;
+        let orphans = orphans(ctx, ir, unreached)?;
         if orphans.is_empty() {
             return Ok(());
         }
@@ -1089,24 +1071,25 @@ fn drop_orphans(
     }
 }
 
-/// Each surface, curve, pcurve, and point carrier of `ir` that no record
-/// reaches (part 10, carrier reachability), other than those of `unreached`
-/// and those a stored state names.
+/// Each carrier, edge, and vertex that [`unreached`] finds, other than those
+/// of `before` and those a stored state names.
 fn orphans(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
-    references: &References,
-    unreached: &BTreeSet<String>,
+    before: &BTreeSet<String>,
 ) -> Result<Vec<(Arena, String)>, CodecError> {
-    let mut orphans = crate::validate::carriers_parameterization::unreached_carriers(ctx, ir)?;
-    orphans.retain(|id| !unreached.contains(id));
+    let mut orphans = unreached(ctx, ir)?;
+    orphans.retain(|id| !before.contains(id));
+    if orphans.is_empty() {
+        return Ok(Vec::new());
+    }
     for (_, delta) in stored(ir) {
         if let Ok(delta) = crate::hash::finite_json::to_json_value(delta) {
             unname(&delta, &mut orphans);
         }
     }
     let geometry = &ir.geometry;
-    let mut records: Vec<_> = orphans
+    Ok(orphans
         .into_iter()
         .filter_map(|id| {
             let field = if !records(&geometry.surfaces, &id).is_empty() {
@@ -1117,6 +1100,10 @@ fn orphans(
                 "pcurves"
             } else if !records(&geometry.points, &id).is_empty() {
                 "points"
+            } else if !records(&geometry.edges, &id).is_empty() {
+                "edges"
+            } else if !records(&geometry.vertices, &id).is_empty() {
+                "vertices"
             } else {
                 return None;
             };
@@ -1128,51 +1115,67 @@ fn orphans(
                 id,
             ))
         })
-        .collect();
-    records.extend(
-        unused_topology(ir, references)
-            .into_iter()
-            .filter(|(_, id)| !unreached.contains(id)),
-    );
-    Ok(records)
+        .collect())
 }
 
-fn unused_topology(ir: &CadIr, references: &References) -> Vec<(Arena, String)> {
-    let candidates = ir
-        .geometry
-        .edges
+/// Each surface, curve, pcurve, and point of `ir` that no record reaches
+/// (part 10, carrier reachability), each edge that no coedge and no shell
+/// holds, and each vertex that no edge, loop, or shell holds. A fragment
+/// states none, since what it holds may be reached from outside it.
+fn unreached(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<BTreeSet<String>, CodecError> {
+    let mut unreached = crate::validate::carriers_parameterization::unreached_carriers(ctx, ir)?;
+    if ir.fragment {
+        return Ok(unreached);
+    }
+    let geometry = &ir.geometry;
+    let mut edges: BTreeSet<&str> = geometry.edges.iter().map(|edge| edge.id.as_str()).collect();
+    let mut vertices: BTreeSet<&str> = geometry
+        .vertices
         .iter()
-        .map(|edge| ("edges", edge.id.as_str()))
-        .chain(
-            ir.geometry
-                .vertices
-                .iter()
-                .map(|vertex| ("vertices", vertex.id.as_str())),
-        );
-    candidates
-        .filter_map(|(field, id)| {
-            let target = BTreeSet::from([id.to_owned()]);
-            let named = references
-                .naming(&target)
-                .into_iter()
-                .any(|(arena, holder)| {
-                    holder != id
-                        && references.holds(holder)
-                        && ir
-                            .holder(references.native_links, arena, holder, &target)
-                            .is_some()
-                });
-            (!named).then(|| {
-                (
-                    Arena::Home {
-                        home: "geometry",
-                        field,
-                    },
-                    id.to_owned(),
-                )
-            })
-        })
-        .collect()
+        .map(|vertex| vertex.id.as_str())
+        .collect();
+    for coedge in &geometry.coedges {
+        edges.remove(coedge.edge.as_str());
+    }
+    for shell in &geometry.shells {
+        for edge in shell.wire_edges() {
+            edges.remove(edge.as_str());
+        }
+        for vertex in shell.free_vertices() {
+            vertices.remove(vertex.as_str());
+        }
+    }
+    for edge in &geometry.edges {
+        if let Some(ends) = &edge.ends {
+            vertices.remove(ends.start.as_str());
+            vertices.remove(ends.end.as_str());
+        }
+    }
+    for held in &geometry.loops {
+        for vertex in held.vertices() {
+            vertices.remove(vertex.as_str());
+        }
+    }
+    unreached.extend(edges.into_iter().chain(vertices).map(str::to_owned));
+    Ok(unreached)
+}
+
+/// Closes the radial rings past the records of `ids`, where `arena` holds
+/// the coedges.
+fn close_rings(ir: &mut CadIr, arena: &Arena, ids: &BTreeSet<String>) {
+    let Arena::Home {
+        home: "geometry",
+        field: "coedges",
+    } = arena
+    else {
+        return;
+    };
+    let removed = ids
+        .iter()
+        .flat_map(|id| records(&ir.geometry.coedges, id))
+        .map(|coedge| (coedge.id.as_str().to_owned(), coedge.radial_next.clone()))
+        .collect();
+    crate::topology::close_radial_rings(&mut ir.geometry.coedges, &removed);
 }
 
 /// The canonical JSON text of the copies of `id` in `arena`, or `None`
@@ -1379,7 +1382,7 @@ fn release(
                     clear_native_refs(ir, &mut holder)
                         || keep_topology(ir, &holder)
                         || restate(ir, &holder, here)
-                        || keep_unresolved(ir, &holder)
+                        || keep_feature(ir, &holder)
                 }
             };
             if kept {
@@ -1391,19 +1394,7 @@ fn release(
         let mut next = BTreeSet::new();
         for (arena, ids) in drops {
             let parents: Vec<String> = ids.iter().flat_map(|id| parents(ir, &arena, id)).collect();
-            if arena
-                == (Arena::Home {
-                    home: "geometry",
-                    field: "coedges",
-                })
-            {
-                let removed = ids
-                    .iter()
-                    .flat_map(|id| records(&ir.geometry.coedges, id))
-                    .map(|coedge| (coedge.id.as_str().to_owned(), coedge.radial_next.clone()))
-                    .collect();
-                crate::topology::close_radial_rings(&mut ir.geometry.coedges, &removed);
-            }
+            close_rings(ir, &arena, &ids);
             for id in &ids {
                 for (owned_arena, record) in owned(ir, &arena, id) {
                     released
@@ -1766,8 +1757,7 @@ fn release_delta(
     let mut stated = CadIr::empty();
     stated.geometry = std::mem::take(&mut delta.records);
     stated.geometry.finalize();
-    let mut unreached =
-        crate::validate::carriers_parameterization::unreached_carriers(ctx, &stated)?;
+    let before = unreached(ctx, &stated)?;
     let mut assigned = Vec::new();
     for field in [
         "bodies",
@@ -1806,11 +1796,6 @@ fn release_delta(
         }
     }
     let mut local = stated.references_from(local);
-    unreached.extend(
-        unused_topology(&stated, &local)
-            .into_iter()
-            .map(|(_, id)| id),
-    );
     let mut inner = Released::new(String::new());
     let mut all_gone = release(
         ctx,
@@ -1822,7 +1807,7 @@ fn release_delta(
         &mut inner,
     )?;
     loop {
-        let mut orphans = orphans(ctx, &stated, &local, &unreached)?;
+        let mut orphans = orphans(ctx, &stated, &before)?;
         orphans.retain(|(_, id)| !references.holds(id) && !elsewhere(id));
         if orphans.is_empty() {
             break;
@@ -2021,8 +2006,12 @@ fn keep_roots(ir: &mut CadIr, holder: &Holder) -> Option<bool> {
     Some(true)
 }
 
-/// Restates a feature that names a lost id without asserting its lost facts.
-fn keep_unresolved(ir: &mut CadIr, holder: &Holder) -> bool {
+/// Restates `holder`, a feature that names a lost id, and returns whether it
+/// is a feature. A lost `component` is not established. Where the feature
+/// names one elsewhere, its operation is `Unresolved` with its family, or
+/// `Native` where it has none (§6), and each optional value that names one
+/// goes.
+fn keep_feature(ir: &mut CadIr, holder: &Holder) -> bool {
     if holder.arena
         != (Arena::Home {
             home: "design",
@@ -2031,29 +2020,30 @@ fn keep_unresolved(ir: &mut CadIr, holder: &Holder) -> bool {
     {
         return false;
     }
-    let features = records_mut(&mut ir.design.features, &holder.id);
-    for feature in features {
-        let family = holder
-            .names_only_under(&["definition.operation"])
-            .then(|| feature.definition.operation.family())
-            .flatten();
-        feature.definition.operation = match family {
-            Some(family) => crate::design::feature::FeatureOperation::Unresolved { family },
-            None => crate::design::feature::FeatureOperation::Native {
-                kind: crate::codec_name!("cadir:unread"),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            },
-        };
-        if !holder.names_only_under(&["definition.operation"]) {
-            feature.name = None;
+    let names = |prefix: &str| holder.names.iter().any(|(path, _)| under(path, prefix));
+    for feature in records_mut(&mut ir.design.features, &holder.id) {
+        if !holder.names_only_under(&["component"]) {
+            let operation = &mut feature.definition.operation;
+            *operation = match operation.family() {
+                Some(family) => FeatureOperation::Unresolved { family },
+                None => FeatureOperation::Native {
+                    kind: crate::codec_name!("cadir:unread"),
+                    native_options: BTreeMap::new(),
+                    source_settings: BTreeMap::new(),
+                },
+            };
+        }
+        if names("suppressed") {
             feature.suppressed = None;
+        }
+        if names("definition.assembly") {
             feature.definition.assembly = None;
-            feature.definition.refine = None;
-            feature.definition.fuzzy_tolerance = None;
+        }
+        if names("placement") {
             feature.placement = None;
+        }
+        if names("component") {
             feature.component = None;
-            feature.native_ref = None;
         }
     }
     true

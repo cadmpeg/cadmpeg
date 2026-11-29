@@ -31,6 +31,8 @@ use super::{one_zero, CadIr, Design, Model, Topology};
 use crate::annotations::Removed;
 use crate::bounds::MAX_DOCUMENT_DEPTH;
 use crate::design::evaluation::Cycles;
+use crate::design::names::{NameEntry, NameTable};
+use crate::design::refs::EntityRef;
 use crate::native::{Native, NativeConvertError, NativeRecord};
 use crate::report::loss::LossNote;
 use crate::report::strictness::Strictness;
@@ -1191,13 +1193,13 @@ impl<'r, 'a> Reader<'r, 'a> {
 
     /// Reads the records of one arena, sorted by id, with each id once, and
     /// the span of each.
-    fn arena<T: DeserializeOwned>(
+    fn arena<T: DeserializeOwned, K: Ord + AsRef<str> + ?Sized>(
         &mut self,
         path: &str,
         span: Span,
         enclosing: usize,
         class: ArenaClass,
-        id: fn(&T) -> &str,
+        id: fn(&T) -> &K,
     ) -> Vec<(T, Span)> {
         let mut scanner = Scanner::new(self.bytes, span.start);
         if !scanner.next_is(b'[') {
@@ -1242,14 +1244,14 @@ impl<'r, 'a> Reader<'r, 'a> {
 
     /// Keeps one record of each id where every copy holds one value, and
     /// gives up every copy of an id stated with different values.
-    fn distinct_ids<T>(
+    fn distinct_ids<T, K: Ord + AsRef<str> + ?Sized>(
         &mut self,
         path: &str,
         records: Vec<(T, Span)>,
         class: ArenaClass,
-        id: fn(&T) -> &str,
+        id: fn(&T) -> &K,
     ) -> Vec<(T, Span)> {
-        let stated: Vec<(&str, Span)> = records
+        let stated: Vec<(&K, Span)> = records
             .iter()
             .map(|(record, span)| (id(record), *span))
             .collect();
@@ -1264,10 +1266,10 @@ impl<'r, 'a> Reader<'r, 'a> {
     /// Which of `records`, each an id and its span in id order, are kept:
     /// the one record of an id, the first copy of an id whose copies hold
     /// one value, and no copy of an id stated with different values.
-    fn distinct_copies(
+    fn distinct_copies<K: Ord + AsRef<str> + ?Sized>(
         &mut self,
         path: &str,
-        records: &[(&str, Span)],
+        records: &[(&K, Span)],
         class: ArenaClass,
     ) -> Vec<bool> {
         let mut kept = Vec::with_capacity(records.len());
@@ -1277,7 +1279,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                 continue;
             }
             let first = copies[0].1;
-            let record_id = copies[0].0.to_owned();
+            let record_id = copies[0].0.as_ref();
             let positions: Vec<usize> = copies.iter().map(|(_, span)| span.start).collect();
             if copies.iter().all(|(_, span)| self.same_value(first, *span)) {
                 self.note(
@@ -1306,7 +1308,10 @@ impl<'r, 'a> Reader<'r, 'a> {
                     "{path}: id {record_id} is stated at offsets {positions:?} with different values; no copy is kept"
                 ),
             );
-            self.lost(record_id, self.report.len() - 1);
+            let entry = self.report.len() - 1;
+            for id in self.stated_ids(first) {
+                self.lost(id, entry);
+            }
             kept.extend(copies.iter().map(|_| false));
         }
         kept
@@ -1373,87 +1378,13 @@ pub(super) struct Home<'h, 'r, 'a> {
 }
 
 impl Home<'_, '_, '_> {
-    /// Reads each name entry independently.
-    pub(super) fn names(&mut self) -> crate::design::names::NameTable {
-        use crate::design::names::{NameEntry, NameTable};
-        use crate::design::refs::EntityRef;
-
-        let Some(span) = self.members.take("names") else {
-            self.reader.omitted(&self.members, self.path, "names");
-            return NameTable::default();
-        };
-        let path = format!("{}.names", self.path);
-        let mut scanner = Scanner::new(self.reader.bytes, span.start);
-        if !scanner.next_is(b'[') {
-            self.reader.give_up(
-                span,
-                &path,
-                &[self.class],
-                Cause::Unreadable,
-                "it holds no array",
-            );
-            return NameTable::default();
-        }
-        let (elements, stop) = scanner.elements();
-        self.reader.stopped(stop);
-        let mut entries = Vec::<((EntityRef, NameEntry), Span)>::new();
-        for (index, element) in elements.into_iter().enumerate() {
-            if self.reader.halted() {
-                break;
-            }
-            let Some(entry) =
-                self.reader
-                    .value(element, &format!("{path}[{index}]"), 3, &[self.class])
-            else {
-                continue;
-            };
-            if let Err(error) = self.reader.ctx.charge_entities(1, "CADIR name entry") {
-                if let CodecError::ResourceLimit(limit) = error {
-                    self.reader.refuse(limit);
-                }
-                break;
-            }
-            entries.push((entry, element));
-        }
-        if !entries.windows(2).all(|pair| pair[0].0 .0 <= pair[1].0 .0) {
-            entries.sort_by(|left, right| left.0 .0.cmp(&right.0 .0));
-            self.reader.note(
-                ReadLossCode::SpellingNormalized,
-                format!("{path}: entries are out of order"),
-            );
-        }
-        let mut names = BTreeMap::new();
-        for copies in entries.chunk_by(|left, right| left.0 .0 == right.0 .0) {
-            let first = copies[0].1;
-            if copies
-                .iter()
-                .all(|(_, span)| self.reader.same_value(first, *span))
-            {
-                if copies.len() > 1 {
-                    self.reader.note(
-                        ReadLossCode::SpellingNormalized,
-                        format!("{path}: repeated name entry has one value"),
-                    );
-                }
-                names.insert(copies[0].0 .0.clone(), copies[0].0 .1.clone());
-            } else {
-                for (_, span) in copies {
-                    // discarded-value: record.repeated charges the name entry.
-                    let _ = self.reader.give_up_part(
-                        *span,
-                        &path,
-                        &[self.class],
-                        Cause::Unreadable,
-                        "a restated name entry",
-                    );
-                }
-                self.reader.note(
-                    ReadLossCode::RecordRepeated,
-                    format!("{path}: a name entry has different values; no copy is kept"),
-                );
-            }
-        }
-        NameTable::from(names)
+    /// Reads the name table, whose entries are parts as a record is.
+    pub(super) fn names(&mut self) -> NameTable {
+        self.arena_spans("names", |entry: &(EntityRef, NameEntry)| &entry.0)
+            .into_iter()
+            .map(|(entry, _)| entry)
+            .collect::<BTreeMap<_, _>>()
+            .into()
     }
 
     /// Reads the arena `name`.
@@ -1480,10 +1411,10 @@ impl Home<'_, '_, '_> {
             .collect()
     }
 
-    fn arena_spans<T: DeserializeOwned>(
+    fn arena_spans<T: DeserializeOwned, K: Ord + AsRef<str> + ?Sized>(
         &mut self,
         name: &str,
-        id: fn(&T) -> &str,
+        id: fn(&T) -> &K,
     ) -> Vec<(T, Span)> {
         let Some(span) = self.members.take(name) else {
             self.reader.omitted(&self.members, self.path, name);
