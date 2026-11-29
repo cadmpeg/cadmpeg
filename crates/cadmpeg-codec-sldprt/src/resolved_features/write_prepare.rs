@@ -2208,6 +2208,7 @@ mod source_less_lane_tests {
                 value: None,
                 display: None,
                 tolerance: None,
+                decimals: None,
                 comment: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),

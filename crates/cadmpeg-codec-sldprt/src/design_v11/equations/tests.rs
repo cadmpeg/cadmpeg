@@ -372,6 +372,7 @@ fn global(name: &str, kind: ValueKind) -> DesignParameter {
         value: Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap())),
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

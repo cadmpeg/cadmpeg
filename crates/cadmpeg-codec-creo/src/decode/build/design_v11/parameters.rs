@@ -204,6 +204,7 @@ fn project_parameter(
             LegacyDisplay::Radius => DimensionDisplay::Radius,
         }),
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),

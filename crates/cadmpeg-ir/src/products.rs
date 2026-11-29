@@ -23,6 +23,9 @@ crate::ids::id_type!(
     JointId, compose
 );
 
+mod general_tolerance;
+pub use general_tolerance::{AngularGeneral, GeneralTolerance, LinearGeneral, LinearGeneralClass};
+
 /// The source's kind of a product definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -110,6 +113,13 @@ pub struct ProductDefinition {
         deserialize_with = "deserialize_units"
     )]
     pub units: Option<UnitSystem>,
+    /// The rule for every dimension that states no tolerance of its own.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_general_tolerance"
+    )]
+    pub general_tolerance: Option<GeneralTolerance>,
     /// Format-native object supplying this definition.
     #[serde(
         default,
@@ -137,6 +147,7 @@ impl ProductDefinition {
             instance_bodies: Vec::new(),
             sketches: Vec::new(),
             units: None,
+            general_tolerance: None,
             native_ref: None,
         }
     }
@@ -176,6 +187,7 @@ impl ProductDefinition {
             && self.instance_bodies.is_empty()
             && self.sketches.is_empty()
             && self.units.is_none()
+            && self.general_tolerance.is_none()
             && self.native_ref.is_none()
     }
 }
@@ -1548,6 +1560,11 @@ cadmpeg_core::named_optional_field!(deserialize_label, String, "label");
 cadmpeg_core::named_optional_field!(deserialize_description, String, "description");
 cadmpeg_core::named_optional_field!(deserialize_part_number, String, "part_number");
 cadmpeg_core::named_optional_field!(deserialize_units, UnitSystem, "units");
+cadmpeg_core::named_optional_field!(
+    deserialize_general_tolerance,
+    GeneralTolerance,
+    "general_tolerance"
+);
 cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_file_source, SourceMeta, "source");
 cadmpeg_core::named_optional_field!(deserialize_path, NonBlankString, "path");

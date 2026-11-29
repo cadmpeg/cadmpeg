@@ -1183,6 +1183,7 @@ fn sweep_twist(
             value: None,
             display: None,
             tolerance: None,
+            decimals: None,
             comment: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),

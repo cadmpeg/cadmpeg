@@ -799,6 +799,7 @@ impl Projection<'_> {
             }),
             display: diameter.then_some(DimensionDisplay::Diameter),
             tolerance: None,
+            decimals: None,
             comment: None,
             native_options: BTreeMap::new(),
             source_settings,

@@ -297,6 +297,7 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
         value: Some(ParameterValue::Boolean(true)),
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: std::collections::BTreeMap::default(),
         source_settings: std::collections::BTreeMap::default(),

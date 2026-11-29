@@ -314,6 +314,7 @@ pub(super) fn decode(
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
                 units: None,
+                general_tolerance: None,
             });
 
             let grouped = product_definition_ids_by_source.entry(step_id).or_default();

@@ -734,6 +734,7 @@ fn a_record_past_the_expression_bound_is_given_up() {
         value: None,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: std::collections::BTreeMap::new(),
         source_settings: std::collections::BTreeMap::new(),

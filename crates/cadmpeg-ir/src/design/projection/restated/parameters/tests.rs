@@ -63,6 +63,7 @@ fn design(definition: ParameterDefinition) -> DesignParameter {
         value: Some(ParameterValue::Number(FiniteReal::new(12.0).unwrap())),
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

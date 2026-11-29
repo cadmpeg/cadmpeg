@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Product-manufacturing information reference validation.
 
+mod context;
 mod nominals;
 mod tolerances;
 
@@ -91,6 +92,21 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
         })
         .collect();
     let composite_cycles = super::cycles::on_cycles(&composite_graph);
+    let context = ir
+        .model
+        .pmi
+        .iter()
+        .any(|annotation| {
+            matches!(
+                &annotation.definition,
+                PmiDefinition::Dimension(dimension)
+                    if matches!(
+                        dimension.tolerance,
+                        Some(crate::design::parameter::Tolerance::General)
+                    )
+            )
+        })
+        .then(|| context::Context::new(ir));
     for annotation in &ir.model.pmi {
         for key in annotation
             .native_options
@@ -331,7 +347,13 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                 let id = annotation.id.as_str();
                 nominals::check_bound_nominal(&bound_parameters, id, dimension, findings);
                 tolerances::check_dimension_tolerance(id, dimension, findings);
-                tolerances::check_dimension_statements(&bound_parameters, id, dimension, findings);
+                tolerances::check_dimension_statements(
+                    context.as_ref(),
+                    &bound_parameters,
+                    annotation,
+                    dimension,
+                    findings,
+                );
                 if dimension.dimension.other_names_a_typed_kind() {
                     error(
                         findings,

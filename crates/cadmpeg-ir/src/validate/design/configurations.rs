@@ -945,7 +945,7 @@ fn check_parameter_tolerance(parameter: &DesignParameter, findings: &mut Vec<Fin
                 | FitDeviations::Unchecked(deviations) => deviations,
             })
         }
-        Tolerance::Basic | Tolerance::SingleLimit(_) => None,
+        Tolerance::General | Tolerance::Basic | Tolerance::SingleLimit(_) => None,
     };
     if let Some(Deviations { lower, upper }) = deviations {
         if lower.get() >= upper.get() {
