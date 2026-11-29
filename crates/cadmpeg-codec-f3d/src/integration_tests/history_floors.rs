@@ -136,7 +136,10 @@ fn external_fusion_history_and_design_floors() {
             Some(Err(error)) => panic!("{}: {error}", fixture.name),
         };
         assert_eq!(
-            format!("{:x}", Sha256::digest(&bytes)),
+            Sha256::digest(&bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>(),
             fixture.sha256,
             "{}: SHA-256 mismatch",
             fixture.name
