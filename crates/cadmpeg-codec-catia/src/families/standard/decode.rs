@@ -7038,12 +7038,16 @@ fn refine_planar_circle_intersection_vertices(
     (edge_vertices, point_assignment): (&[[usize; 2]], &[usize]),
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    // resource-cap: MAX_F32_SNAP_MM = N
     const MAX_F32_SNAP_MM: f64 = 2.0e-4;
+    // resource-cap: MAX_TANGENCY_CUSP_SNAP_MM = N
     const MAX_TANGENCY_CUSP_SNAP_MM: f64 = 2.5e-2;
     const SHALLOW_TANGENCY_OVERLAP_MM: f64 = 1.0e-4;
     const PLANE_COPLANAR_TOL_MM: f64 = 1.0e-4;
     const TANGENCY_SLOP_MM: f64 = 5.0e-4;
+    // resource-cap: MAX_CIRCLE_RESIDUAL_MM = N
     const MAX_CIRCLE_RESIDUAL_MM: f64 = 1.0e-5;
+    // resource-cap: MAX_OTHER_DEGRADATION_MM = N
     const MAX_OTHER_DEGRADATION_MM: f64 = 5.0e-5;
     const MIN_CIRCLE_CENTER_SEPARATION_MM: f64 = 1.0e-6;
     const MIN_VERTEX_SNAP_MM: f64 = 1.0e-12;
