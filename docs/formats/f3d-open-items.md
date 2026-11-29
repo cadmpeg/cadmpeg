@@ -4336,13 +4336,3 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 **Conflict.** None.
 
 **Note.** The decoder names the feature with the kind spelling directly followed by the ordinal and charges `feature.construction-name-composed`.
-
-### DR-1105. Historical bounded-face Extrude start placement
-
-**Question.** How does a stored historical face surface reference map to the carrier revision at the preceding state, and which bounded-face reference selects that face rather than a support face?
-
-**Known.** A selected-start construction operand group can name a bounded-face recipe. Resolved member face slots refer to the preceding history state. The resulting input selection contains one planar face. Its plane coincides with the producing Extrude's profile plane rather than its blind end plane. The consuming Extrude has one selected sketch profile, a profile-normal direction, one blind side, and a New Body operation. The retained body center along the profile normal agrees with a start at the producer's far cap. The input topology contains three face identities, two edge identities, one planar face carrier, and one circular edge carrier. The selected-start group has one member. Its bounded-face recipe has three prefix references: two face candidate lanes and one edge candidate lane. The member has no explicit resolved face slots. The preceding transition inserts three faces and three surfaces; its decoded rows contain two planes and one cylinder. The two plane rows occupy distinct face slots at the near cap and far cap. The selected slot maps to the near-cap row. A face candidate in the first prefix reference has the far-cap slot number. Two archived face payloads each have an exact byte match in the BREP entry. Direct fixed-offset reads have not established the mapping from stored face surface references to carrier revisions.
-
-**Need.** Save a sketch and a solid with two parallel caps. Make a blind New Body Extrude from each cap in separate saves, keeping the profile, direction, and length fixed. Compare the selected-start group, bounded-face recipe support references, stored face surface references, carrier revision tables, preceding history face slots, input face planes, and retained body placements. Include a save after a change to the feature that creates the selected cap.
-
-**Conflict.** The historical selected face and the retained body placement require different cap planes. The decoded transition and input topology agree on the selected near-cap slot. The stored face-to-carrier revision mapping must be established before this agreement can exclude a carrier reconstruction error. Equality of a face candidate number and a historical slot number does not establish the target role of the prefix reference.

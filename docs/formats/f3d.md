@@ -4472,3 +4472,15 @@ A sketch profile selection stores outer loop indices. Each selected index
 identifies a region whose outer boundary is that loop. Its holes are the
 immediate containment children of that loop. Selection of an inner loop
 identifies the region inside that loop.
+
+### Bounded-face Extrude start prefix
+
+A selected-start bounded-face recipe with three prefix references uses the
+ordered face, edge, face form. The first reference selects the start face.
+The second reference names an edge of that face boundary. The third reference
+names the adjacent support face. Each reference uses selector 1 and the same
+design reference. A unique first-reference face with a complete preceding
+boundary that contains the second-reference edge supplies the start slot.
+The unreferenced candidate face supplies no start-slot override. Resolve the
+selected face through its surface carrier in the preceding history state.
+A producer edit retains the prefix selection and updates the carrier revision.
