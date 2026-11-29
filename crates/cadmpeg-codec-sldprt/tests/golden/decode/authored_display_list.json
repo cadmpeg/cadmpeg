@@ -269,7 +269,7 @@
               "data": "AwAAAA==",
               "flags": 2,
               "item_size": 4,
-              "kind": 8
+              "kind": "sldprt:8"
             },
             {
               "addressing": {
@@ -278,7 +278,7 @@
               "data": "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA",
               "flags": 2,
               "item_size": 12,
-              "kind": 100
+              "kind": "sldprt:100"
             },
             {
               "addressing": {
@@ -287,7 +287,7 @@
               "data": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
               "flags": 2,
               "item_size": 12,
-              "kind": 100
+              "kind": "sldprt:100"
             },
             {
               "addressing": {
@@ -296,7 +296,7 @@
               "data": "AAAAAAAAAAAAAAAAAAAAAA==",
               "flags": 2,
               "item_size": 4,
-              "kind": 8
+              "kind": "sldprt:8"
             },
             {
               "addressing": {
@@ -305,7 +305,7 @@
               "data": "BAAAAA==",
               "flags": 2,
               "item_size": 4,
-              "kind": 8
+              "kind": "sldprt:8"
             },
             {
               "addressing": {
@@ -314,7 +314,7 @@
               "data": "AAAAAA==",
               "flags": 2,
               "item_size": 1,
-              "kind": 8
+              "kind": "sldprt:8"
             }
           ],
           "feature_edges": [],

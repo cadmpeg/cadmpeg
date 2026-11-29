@@ -19,7 +19,7 @@ use cadmpeg_ir::design::selection::{
     BoundaryUse, Members, PickTarget, Picked, Picks, SketchRegion,
 };
 use cadmpeg_ir::features::ConfigurationId;
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
 
@@ -504,6 +504,122 @@ fn a_curve_ends_at_its_defining_point_entity() {
     assert_eq!(sketch.points[end].at, [0.01, 0.0]);
     ir.design.sketch_entities.reverse();
     assert_eq!(written(&ir).sketch, sketch, "the order follows identity");
+}
+
+/// Adds to `sketch` the point entity `key` at `at`, which is each of `roles`.
+fn push_defining_point(
+    ir: &mut CadIr,
+    sketch: &str,
+    key: &str,
+    at: [f64; 2],
+    roles: &[(&str, DefiningRole)],
+) {
+    let mut entity = design::entity(
+        &sketch_id(sketch),
+        key,
+        PlanarCurve::Point(point(at[0], at[1])),
+    );
+    entity.roles = roles
+        .iter()
+        .map(|(of, role)| EntityRole {
+            of: entity_id(of),
+            role: role.clone(),
+        })
+        .collect();
+    ir.design.sketch_entities.push(entity);
+}
+
+const OPEN: &str = "the curves of sketch synthetic:test:sketch#Rectangle are not closed chains \
+     that touch nothing";
+
+#[test]
+fn an_extrusion_is_left_out_where_a_defining_point_opens_its_profile() {
+    let mut ir = cube_with_extrusion();
+    push_defining_point(
+        &mut ir,
+        "Rectangle",
+        "corner",
+        [1.0, 0.0],
+        &[("Rectangle-0", DefiningRole::Start)],
+    );
+    assert_boss_left_out_because(&ir, OPEN);
+    let sketch = written(&ir).sketch;
+    let [Curve::Line { start, .. }, ..] = sketch.curves[..] else {
+        panic!("a line first: {:?}", sketch.curves);
+    };
+    assert_eq!(sketch.points[start].at, [0.001, 0.0]);
+    assert!(sketch.chains.is_empty(), "{:?}", sketch.chains);
+}
+
+#[test]
+fn a_profile_closes_on_the_defining_point_its_curves_share() {
+    let mut ir = cube_with_extrusion();
+    push_defining_point(
+        &mut ir,
+        "Rectangle",
+        "corner",
+        [-1.0, -2.0],
+        &[
+            ("Rectangle-0", DefiningRole::Start),
+            ("Rectangle-3", DefiningRole::End),
+        ],
+    );
+    assert_eq!(extrusions(&Plan::of(&ir)).len(), 1);
+    assert_eq!(written(&ir).sketch.chains, [vec![0, 1, 2, 3]]);
+}
+
+#[test]
+fn a_defining_point_within_the_linear_tolerance_opens_no_profile() {
+    let mut ir = cube_with_extrusion();
+    ir.tolerances.linear = PositiveLength::new(1.0e-3).expect("a tolerance");
+    push_defining_point(
+        &mut ir,
+        "Rectangle",
+        "corner",
+        [9.0e-4, 0.0],
+        &[("Rectangle-0", DefiningRole::Start)],
+    );
+    assert_eq!(extrusions(&Plan::of(&ir)).len(), 1);
+
+    ir.tolerances.linear = PositiveLength::new(8.0e-4).expect("a tolerance");
+    assert_boss_left_out_because(&ir, OPEN);
+}
+
+#[test]
+fn an_arc_closes_no_profile_where_a_defining_point_leaves_its_circle() {
+    for (at, chains) in [([5.0, 2.0], 2), ([9.0, 5.0], 0)] {
+        let mut ir = cube_with_sketches(10.0, 10.0);
+        for (key, of, role) in [
+            ("arc-start", "Arcs-0", DefiningRole::Start),
+            ("line-end", "Arcs-2", DefiningRole::End),
+        ] {
+            push_defining_point(&mut ir, "Arcs", key, at, &[(of, role)]);
+        }
+        let written = sketch::sketch(&ir, &ir.design.sketches[1], 23).expect("the sketch");
+        assert_eq!(written.sketch.chains.len(), chains, "{at:?}");
+    }
+}
+
+#[test]
+fn a_circle_keeps_its_radius_about_its_defining_point() {
+    let mut ir = cube_with_sketches(10.0, 10.0);
+    push_defining_point(
+        &mut ir,
+        "Arcs",
+        "centre",
+        [-4.5, 1.0],
+        &[("Arcs-3", DefiningRole::Center)],
+    );
+    let sketch = sketch::sketch(&ir, &ir.design.sketches[1], 23)
+        .expect("the sketch")
+        .sketch;
+    let Some(&Curve::Circle { on, centre }) = sketch.curves.last() else {
+        panic!("a circle last: {:?}", sketch.curves);
+    };
+    let [on, centre] = [sketch.points[on].at, sketch.points[centre].at];
+    let radius = (on[0] - centre[0]).hypot(on[1] - centre[1]);
+    assert!((radius - 0.002).abs() < 1.0e-15, "{radius}");
+    assert_eq!(sketch.chains.len(), 2);
 }
 
 #[test]

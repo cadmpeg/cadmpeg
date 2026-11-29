@@ -10,7 +10,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::sketch::SketchPlane;
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
 use cadmpeg_ir::design::options::Boolean;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::report::loss::LossNote;
@@ -138,6 +138,28 @@ fn a_fusion_sketch_and_extrusion_are_native_solidworks_features() {
     );
 }
 
+/// The lines, arcs and circles of the sketches of `ir`.
+fn curves(ir: &CadIr) -> [usize; 3] {
+    let mut counts = [0; 3];
+    for entity in &ir.design.sketch_entities {
+        let (EntityDefinition::Free(curve)
+        | EntityDefinition::Defined {
+            solved: Some(curve),
+            ..
+        }) = &entity.definition
+        else {
+            continue;
+        };
+        match curve {
+            PlanarCurve::Line { .. } => counts[0] += 1,
+            PlanarCurve::Arc { .. } => counts[1] += 1,
+            PlanarCurve::Circle { .. } => counts[2] += 1,
+            _ => {}
+        }
+    }
+    counts
+}
+
 #[test]
 fn fusion_design_synthesis_matches_its_cadir_json() {
     let fixtures: [(&str, &[u8]); 4] = [
@@ -162,6 +184,26 @@ fn fusion_design_synthesis_matches_its_cadir_json() {
         let decoded = cadmpeg_codec_f3d::F3dCodec
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
             .unwrap_or_else(|error| panic!("{name}: decode Fusion: {error}"));
-        written_alike(name, decoded.ir());
+        let source = decoded.ir();
+        let (bytes, losses) = written_alike(name, source);
+        let written = cadmpeg_codec_sldprt::SldprtCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .unwrap_or_else(|error| panic!("{name}: decode SolidWorks: {error}"));
+        let written = written.ir();
+        assert_eq!(curves(written), curves(source), "{name}");
+        for feature in &source.design.features {
+            let named = losses
+                .iter()
+                .filter(|loss| loss.code.local_code() == "writer.features-omitted")
+                .filter(|loss| loss.message.contains(feature.id.as_str()))
+                .count();
+            let native = written
+                .design
+                .features
+                .iter()
+                .filter(|native| native.name == feature.name)
+                .count();
+            assert_eq!(named + native, 1, "{name}: {}", feature.id);
+        }
     }
 }
