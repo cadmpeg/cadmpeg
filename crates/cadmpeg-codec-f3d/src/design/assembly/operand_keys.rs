@@ -61,11 +61,12 @@ impl<'a> OperandKeys<'a> {
         for key in path.iter() {
             let mut children = occurrences.iter().filter(|child| {
                 parents.get(&child.id) == Some(&*occurrence)
-                    && child
-                        .native_ref
-                        .as_deref()
-                        .and_then(|id| self.0.get(id))
-                        .is_some_and(|native_key| native_key.eq_ignore_ascii_case(key))
+                    && (crate::tree::identity_segment(&child.id).eq_ignore_ascii_case(key)
+                        || child
+                            .native_ref
+                            .as_deref()
+                            .and_then(|id| self.0.get(id))
+                            .is_some_and(|native_key| native_key.eq_ignore_ascii_case(key)))
             });
             match (children.next(), children.next()) {
                 (Some(child), None) => {
@@ -78,3 +79,6 @@ impl<'a> OperandKeys<'a> {
         path.drain(..consumed);
     }
 }
+
+#[cfg(test)]
+mod tests;
