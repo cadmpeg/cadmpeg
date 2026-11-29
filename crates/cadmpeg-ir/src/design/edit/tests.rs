@@ -130,12 +130,7 @@ fn operation(key: u32, operation: FeatureOperation) -> Feature {
 }
 
 fn unresolved(key: u32) -> Feature {
-    operation(
-        key,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Extrude,
-        },
-    )
+    operation(key, FeatureOperation::unresolved(OperationFamily::Extrude))
 }
 
 /// A native operation bound to a parameter.
@@ -694,7 +689,7 @@ fn unresolved_stateless_families_do_not_produce_a_state() {
         (OperationFamily::Extrude, false),
         (OperationFamily::Pattern, false),
     ] {
-        document.design.features[0] = operation(1, FeatureOperation::Unresolved { family });
+        document.design.features[0] = operation(1, FeatureOperation::unresolved(family));
         assert_eq!(document.is_stateless(&feature(1), None), Ok(expected));
     }
 }
@@ -1266,6 +1261,7 @@ fn set_parameter_expression_refuses_a_neutral_reference_to_a_native_kind() {
     let source = |tokens| Expression::Source {
         dialect: ExpressionDialect::Nx,
         tokens,
+        unplaced: Vec::new(),
     };
     let mut document = timeline();
     document.design.parameters.push(parameter(

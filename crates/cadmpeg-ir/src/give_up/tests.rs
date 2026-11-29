@@ -286,7 +286,7 @@ fn a_feature_whose_operation_names_a_lost_record_states_its_operation_unresolved
     let mut ir = CadIr::empty();
     let base = feature(
         "base",
-        json!({"kind": "unresolved", "value": {"family": "extrude"}}),
+        json!({"kind": "unresolved", "value": {"family": "extrude", "native_options": {}, "source_settings": {}}}),
     );
     let pick = json!({"target": {"kind": "datum", "value": {"feature": base.id.as_str()}}});
     let plane = feature(
@@ -319,9 +319,7 @@ fn a_feature_whose_operation_names_a_lost_record_states_its_operation_unresolved
     );
     assert_eq!(
         ir.design.features[0].definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Datum
-        }
+        FeatureOperation::unresolved(OperationFamily::Datum)
     );
     assert_closed(&ir, base.id.as_str(), &outcome);
 }
@@ -416,7 +414,7 @@ fn a_record_that_projects_a_given_up_native_record_keeps_its_values() {
 fn unresolved(name: &str) -> Feature {
     feature(
         name,
-        json!({"kind": "unresolved", "value": {"family": "extrude"}}),
+        json!({"kind": "unresolved", "value": {"family": "extrude", "native_options": {}, "source_settings": {}}}),
     )
 }
 
@@ -558,6 +556,7 @@ fn an_expression_that_names_a_lost_parameter_states_it_source() {
                 cadmpeg_core::text::NonBlankString::new(CODEC).unwrap()
             ),
             tokens: Vec::new(),
+            unplaced: Vec::new(),
         })
     );
     assert_closed(&ir, a.id.as_str(), &outcome);

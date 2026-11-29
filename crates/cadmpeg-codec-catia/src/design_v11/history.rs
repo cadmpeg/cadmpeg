@@ -345,13 +345,11 @@ impl Statements<'_, '_> {
                         self.charges
                             .boolean_tools
                             .push(format!("entity {} ({reason})", member.entity_id));
-                        FeatureOperation::Unresolved {
-                            family: OperationFamily::Combine,
-                        }
+                        FeatureOperation::unresolved(OperationFamily::Combine)
                     }
                 }
             }
-            Some((_, Some(family))) => FeatureOperation::Unresolved { family },
+            Some((_, Some(family))) => FeatureOperation::unresolved(family),
             Some((class, None)) => native_operation(class)?,
             None => {
                 if let Item::Unread { reason, .. } = item {
@@ -433,7 +431,7 @@ impl Statements<'_, '_> {
             }
             _ => OperationFamily::Datum,
         };
-        Ok(FeatureOperation::Unresolved { family })
+        Ok(FeatureOperation::unresolved(family))
     }
 }
 

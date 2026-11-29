@@ -155,7 +155,7 @@ fn container<'ir>(ir: &'ir CadIr, prefix: &str, entity_id: u32) -> &'ir Containe
 fn operation(operation: &FeatureOperation) -> String {
     match operation {
         FeatureOperation::Native { kind, .. } => kind.as_str().to_owned(),
-        FeatureOperation::Unresolved { family } => format!("unresolved {family:?}"),
+        FeatureOperation::Unresolved { family, .. } => format!("unresolved {family:?}"),
         other => panic!("an untyped operation: {other:?}"),
     }
 }
@@ -845,7 +845,8 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
     assert!(matches!(
         boolean_operation(&conflict),
         FeatureOperation::Unresolved {
-            family: OperationFamily::Combine
+            family: OperationFamily::Combine,
+            ..
         }
     ));
     assert!(has_loss(
@@ -864,7 +865,8 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
     assert!(matches!(
         boolean_operation(&reversed),
         FeatureOperation::Unresolved {
-            family: OperationFamily::Combine
+            family: OperationFamily::Combine,
+            ..
         }
     ));
     assert!(!has_loss(
@@ -879,7 +881,8 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
     assert!(matches!(
         boolean_operation(&geometrical_set),
         FeatureOperation::Unresolved {
-            family: OperationFamily::Combine
+            family: OperationFamily::Combine,
+            ..
         }
     ));
     assert!(!has_loss(

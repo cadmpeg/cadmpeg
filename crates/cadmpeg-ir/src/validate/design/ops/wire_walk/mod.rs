@@ -208,6 +208,7 @@ impl WireWalk for PickTarget {
             | Self::Principal { .. }
             | Self::Feature(_)
             | Self::FeatureResult(_)
+            | Self::ContainerResult(_)
             | Self::TemplateInput { .. }
             | Self::Component => {}
         }
@@ -802,8 +803,12 @@ impl WireWalk for FeatureOperation {
             } => {
                 origin.walk_wire(owner, out);
             }
-            Self::Unresolved { family: _ } => {}
-            Self::Native {
+            Self::Unresolved {
+                source_settings,
+                native_options,
+                family: _,
+            }
+            | Self::Native {
                 source_settings,
                 native_options,
                 kind: _,

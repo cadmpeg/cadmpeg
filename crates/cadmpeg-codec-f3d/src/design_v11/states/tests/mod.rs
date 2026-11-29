@@ -114,7 +114,7 @@ struct Design {
 /// rigid group, or a new component where its name starts with that word,
 /// else an extrude.
 fn operation(name: &str) -> FeatureOperation {
-    let family = |family| FeatureOperation::Unresolved { family };
+    let family = FeatureOperation::unresolved;
     match name {
         _ if name.starts_with("joint") => family(OperationFamily::Joint),
         _ if name.starts_with("move") => family(OperationFamily::TransformBodies),

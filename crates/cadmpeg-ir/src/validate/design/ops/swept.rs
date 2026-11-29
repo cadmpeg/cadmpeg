@@ -459,8 +459,9 @@ pub(super) fn check_primitive(
     match &primitive.shape {
         PrimitiveShape::Cone { radii, .. } => {
             site.bound(findings, |values| {
-                let zero = |radius: &RadialDimension<crate::scalar::NonNegativeLength>| {
-                    let (RadialDimension::Radius(size) | RadialDimension::Diameter(size)) = radius;
+                let zero = |radius: &Option<RadialDimension<crate::scalar::NonNegativeLength>>| {
+                    let (RadialDimension::Radius(size) | RadialDimension::Diameter(size)) =
+                        radius.as_ref()?;
                     values.get(size).map(|size| size.get() == 0.0)
                 };
                 (zero(&radii[0])? && zero(&radii[1])?)
@@ -468,7 +469,7 @@ pub(super) fn check_primitive(
             });
         }
         PrimitiveShape::Prism { sides, .. } => site.bound(findings, |values| {
-            let sides = values.get(sides)?;
+            let sides = values.get(sides.as_ref()?)?;
             (sides < 3)
                 .then(|| format!("PrimitiveShape::Prism has {sides} sides; a count is at least 3"))
         }),
@@ -492,16 +493,20 @@ pub(super) fn check_primitive(
 
 fn check_wedge(
     site: Site<'_, '_>,
-    y: &[Dimension<crate::scalar::Length>; 2],
-    base: &[Dimension<crate::scalar::Length>; 4],
-    top: &[Dimension<crate::scalar::Length>; 4],
+    y: &[Option<Dimension<crate::scalar::Length>>; 2],
+    base: &[Option<Dimension<crate::scalar::Length>>; 4],
+    top: &[Option<Dimension<crate::scalar::Length>>; 4],
     findings: &mut Vec<Finding>,
 ) {
     site.bound(findings, |values| {
-        let read = |dimensions: &[Dimension<crate::scalar::Length>]| {
+        let read = |dimensions: &[Option<Dimension<crate::scalar::Length>>]| {
             dimensions
                 .iter()
-                .map(|dimension| values.get(dimension).map(crate::scalar::Length::get))
+                .map(|dimension| {
+                    values
+                        .get(dimension.as_ref()?)
+                        .map(crate::scalar::Length::get)
+                })
                 .collect::<Option<Vec<f64>>>()
         };
         let (y, base, top) = (read(y)?, read(base)?, read(top)?);

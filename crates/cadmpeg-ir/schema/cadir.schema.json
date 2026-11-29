@@ -907,11 +907,7 @@
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "count",
-                "pitch"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -940,11 +936,7 @@
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "count",
-                "span"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -14539,12 +14531,20 @@
                   "items": {
                     "$ref": "#/$defs/ExpressionToken_ParameterRef"
                   }
+                },
+                "unplaced": {
+                  "description": "The other references of the text, whose place in it is not read.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/ParameterRef"
+                  }
                 }
               },
               "additionalProperties": false,
               "required": [
                 "dialect",
-                "tokens"
+                "tokens",
+                "unplaced"
               ]
             }
           },
@@ -16367,7 +16367,7 @@
           "additionalProperties": false
         },
         {
-          "description": "An operation known without its operands.",
+          "description": "An operation whose kind is known and whose typed form the decoder\ncould not build.",
           "type": "object",
           "properties": {
             "kind": {
@@ -16380,11 +16380,33 @@
                 "family": {
                   "description": "The operation's family.",
                   "$ref": "#/$defs/OperationFamily"
+                },
+                "native_options": {
+                  "description": "Options read of the operation whose meaning or typed home is not\nestablished.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+                      "$ref": "#/$defs/NativeOption"
+                    }
+                  }
+                },
+                "source_settings": {
+                  "description": "Options read of the operation that have no design meaning.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+                      "$ref": "#/$defs/NativeOption"
+                    }
+                  }
                 }
               },
               "additionalProperties": false,
               "required": [
-                "family"
+                "family",
+                "native_options",
+                "source_settings"
               ]
             }
           },
@@ -19083,11 +19105,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "pitch",
-                "height"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -19116,11 +19134,7 @@
                   "$ref": "#/$defs/Dimension_PositiveReal_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "pitch",
-                "turns"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -19149,11 +19163,7 @@
                   "$ref": "#/$defs/Dimension_PositiveReal_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "height",
-                "turns"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -23950,11 +23960,7 @@
                   "$ref": "#/$defs/Dimension_Length_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "count",
-                "pitch"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -23983,11 +23989,7 @@
                   "$ref": "#/$defs/Dimension_Length_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "count",
-                "span"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -27562,7 +27564,7 @@
       ]
     },
     "NativeOwner": {
-      "description": "The sketch or feature a native pick lies in.",
+      "description": "The sketch, feature, or container a native pick lies in.",
       "oneOf": [
         {
           "description": "A sketch.",
@@ -27610,6 +27612,24 @@
             },
             "value": {
               "$ref": "#/$defs/FeatureId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "An ordered container.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "container"
+            },
+            "value": {
+              "$ref": "#/$defs/ContainerId"
             }
           },
           "required": [
@@ -31473,7 +31493,7 @@
               "type": "object",
               "properties": {
                 "within": {
-                  "description": "The sketch or feature the pick lies in.",
+                  "description": "The sketch, feature, or container the pick lies in.",
                   "$ref": "#/$defs/NativeOwner"
                 }
               },
@@ -31698,6 +31718,24 @@
             },
             "value": {
               "$ref": "#/$defs/FeatureId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The whole result of an ordered container, in the pick's anchored state.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "container_result"
+            },
+            "value": {
+              "$ref": "#/$defs/ContainerId"
             }
           },
           "required": [
@@ -36056,7 +36094,14 @@
                   "description": "The sizes along x, y, and z.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 3,
                   "maxItems": 3
@@ -36098,11 +36143,7 @@
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "radius",
-                "height"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -36126,7 +36167,14 @@
                   "description": "The radii at the base and at the top.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/RadialDimension_NonNegativeLength_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/RadialDimension_NonNegativeLength_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 2,
                   "maxItems": 2
@@ -36142,8 +36190,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "radii",
-                "height"
+                "radii"
               ]
             }
           },
@@ -36182,10 +36229,7 @@
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "radius"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -36209,7 +36253,14 @@
                   "description": "The major radius followed by the minor radius.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/RadialDimension_PositiveLength_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/RadialDimension_PositiveLength_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 2,
                   "maxItems": 2
@@ -36255,7 +36306,14 @@
                   "description": "The radii along x, y, and z.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 3,
                   "maxItems": 3
@@ -36310,12 +36368,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "sides",
-                "circumradius",
-                "height"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -36339,7 +36392,14 @@
                   "description": "The y of the base rectangle and of the top rectangle.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_Length_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_Length_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 2,
                   "maxItems": 2
@@ -36348,7 +36408,14 @@
                   "description": "The base rectangle at `y[0]`: x from `base[0]` to `base[1]`, z\nfrom `base[2]` to `base[3]`.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_Length_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_Length_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 4,
                   "maxItems": 4
@@ -36357,7 +36424,14 @@
                   "description": "The top rectangle at `y[1]`: x from `top[0]` to `top[1]`, z from\n`top[2]` to `top[3]`.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_Length_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_Length_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 4,
                   "maxItems": 4
@@ -48711,9 +48785,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "pitch",
-            "turns"
+            "kind"
           ]
         },
         {

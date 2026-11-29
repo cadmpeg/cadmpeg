@@ -507,6 +507,7 @@ fn source(tokens: Vec<ExpressionToken<ParameterRef>>) -> Expression {
     Expression::Source {
         dialect: ExpressionDialect::Fusion,
         tokens,
+        unplaced: Vec::new(),
     }
 }
 

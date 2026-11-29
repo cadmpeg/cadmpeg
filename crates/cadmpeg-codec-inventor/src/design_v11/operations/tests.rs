@@ -367,15 +367,15 @@ fn rectangular_pattern_keeps_grid_counts_spacing_and_omissions() {
     assert_eq!(
         first.run.spacing,
         Spacing::Pitch {
-            count: Dimension::Literal(4),
-            pitch: Dimension::Literal(length(3.0))
+            count: Some(Dimension::Literal(4)),
+            pitch: Some(Dimension::Literal(length(3.0)))
         }
     );
     assert_eq!(
         second.run.spacing,
         Spacing::Pitch {
-            count: Dimension::Literal(2),
-            pitch: Dimension::Literal(length(5.0))
+            count: Some(Dimension::Literal(2)),
+            pitch: Some(Dimension::Literal(length(5.0)))
         }
     );
     assert!(
@@ -763,7 +763,8 @@ fn attached_plate_and_bend_keep_native_attachment_and_controls() {
         assert!(matches!(
             ir.design.features[0].definition.operation,
             FeatureOperation::Unresolved {
-                family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal
+                family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal,
+                ..
             }
         ));
     }
@@ -1054,7 +1055,8 @@ fn next_material_exit_stays_native_when_v11_has_a_first_face_limit() {
     assert!(matches!(
         ir.design.features[0].definition.operation,
         FeatureOperation::Unresolved {
-            family: cadmpeg_ir::design::feature::OperationFamily::Extrude
+            family: cadmpeg_ir::design::feature::OperationFamily::Extrude,
+            ..
         }
     ));
 }
@@ -1104,7 +1106,8 @@ fn unsupported_symmetric_indices_stay_native() {
     assert!(matches!(
         ir.design.features[0].definition.operation,
         FeatureOperation::Unresolved {
-            family: cadmpeg_ir::design::feature::OperationFamily::Pattern
+            family: cadmpeg_ir::design::feature::OperationFamily::Pattern,
+            ..
         }
     ));
 }

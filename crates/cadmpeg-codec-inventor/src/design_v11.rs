@@ -609,7 +609,7 @@ fn operation(operation: &LegacyOperation) -> Result<FeatureOperation, CodecError
         LegacyOperation::Extrude { .. } => OperationFamily::Extrude,
         LegacyOperation::Loft { .. } => OperationFamily::Loft,
     };
-    Ok(FeatureOperation::Unresolved { family })
+    Ok(FeatureOperation::unresolved(family))
 }
 
 #[cfg(test)]

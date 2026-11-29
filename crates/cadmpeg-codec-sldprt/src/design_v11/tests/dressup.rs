@@ -214,7 +214,8 @@ fn a_variable_fillet_binds_unique_control_radii() {
     assert!(matches!(
         timeline_feature(&timeline, "Fillet1").definition.operation,
         FeatureOperation::Unresolved {
-            family: cadmpeg_ir::design::feature::OperationFamily::Fillet
+            family: cadmpeg_ir::design::feature::OperationFamily::Fillet,
+            ..
         }
     ));
 }

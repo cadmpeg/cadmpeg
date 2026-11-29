@@ -49,7 +49,7 @@ pub(in crate::validate) fn unresolved(key: &str, family: OperationFamily) -> Fea
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved { family },
+            operation: FeatureOperation::unresolved(family),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,

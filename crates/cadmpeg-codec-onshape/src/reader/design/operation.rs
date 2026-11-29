@@ -298,16 +298,13 @@ fn native(kind: &str) -> FeatureOperation {
 /// where Onshape's type has no family.
 fn family_operation(kind: Option<&str>) -> FeatureOperation {
     match kind.and_then(family) {
-        Some(family) => FeatureOperation::Unresolved { family },
+        Some(family) => FeatureOperation::unresolved(family),
         None => native(kind.unwrap_or("feature")),
     }
 }
 
 fn unresolved(kind: Option<&str>, family: Option<OperationFamily>, reason: &str) -> Fallback {
-    let operation = family.map_or_else(
-        || family_operation(kind),
-        |family| FeatureOperation::Unresolved { family },
-    );
+    let operation = family.map_or_else(|| family_operation(kind), FeatureOperation::unresolved);
     let code = if matches!(operation, FeatureOperation::Unresolved { .. }) {
         OnshapeLossCode::DesignOperationUnresolved
     } else {

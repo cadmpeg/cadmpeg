@@ -1257,9 +1257,9 @@ fn primitive(
             height,
         } => PrimitiveShape::Box {
             size: [
-                positive("Length", length)?,
-                positive("Width", width)?,
-                positive("Height", height)?,
+                Some(positive("Length", length)?),
+                Some(positive("Width", width)?),
+                Some(positive("Height", height)?),
             ],
         },
         Shape::Cylinder {
@@ -1267,8 +1267,8 @@ fn primitive(
             height,
             angle: a,
         } => PrimitiveShape::Cylinder {
-            radius: RadialDimension::Radius(positive("Radius", radius)?),
-            height: positive("Height", height)?,
+            radius: Some(RadialDimension::Radius(positive("Radius", radius)?)),
+            height: Some(positive("Height", height)?),
             angle: Some(angle("Angle", a)),
         },
         Shape::Cone {
@@ -1278,10 +1278,10 @@ fn primitive(
             angle: a,
         } => PrimitiveShape::Cone {
             radii: [
-                RadialDimension::Radius(nonnegative("Radius1", radius1)?),
-                RadialDimension::Radius(nonnegative("Radius2", radius2)?),
+                Some(RadialDimension::Radius(nonnegative("Radius1", radius1)?)),
+                Some(RadialDimension::Radius(nonnegative("Radius2", radius2)?)),
             ],
-            height: positive("Height", height)?,
+            height: Some(positive("Height", height)?),
             angle: Some(angle("Angle", a)),
         },
         Shape::Sphere {
@@ -1290,7 +1290,7 @@ fn primitive(
             latitude2,
             longitude,
         } => PrimitiveShape::Sphere {
-            radius: RadialDimension::Radius(positive("Radius", radius)?),
+            radius: Some(RadialDimension::Radius(positive("Radius", radius)?)),
             latitudes: Some([angle("Angle1", latitude1), angle("Angle2", latitude2)]),
             longitude: Some(angle("Angle3", longitude)),
         },
@@ -1303,8 +1303,8 @@ fn primitive(
             longitude,
         } => PrimitiveShape::Ellipsoid {
             radii: [
-                positive("Radius2", x_radius)?,
-                if parameters.iter().any(|p| {
+                Some(positive("Radius2", x_radius)?),
+                Some(if parameters.iter().any(|p| {
                     matches!(&p.owner, Some(ParameterOwner::Feature(owner)) if owner == &feature.id)
                         && p.name.as_ref().is_some_and(|name| name.as_str() == "Radius3")
                         && matches!(p.value, Some(ParameterValue::Number(value)) if value.get() == 0.0)
@@ -1312,8 +1312,8 @@ fn primitive(
                     positive("Radius2", y_radius)?
                 } else {
                     positive("Radius3", y_radius)?
-                },
-                positive("Radius1", z_radius)?,
+                }),
+                Some(positive("Radius1", z_radius)?),
             ],
             latitudes: Some([angle("Angle1", latitude1), angle("Angle2", latitude2)]),
             longitude: Some(angle("Angle3", longitude)),
@@ -1326,8 +1326,8 @@ fn primitive(
             longitude,
         } => PrimitiveShape::Torus {
             radii: [
-                RadialDimension::Radius(positive("Radius1", major_radius)?),
-                RadialDimension::Radius(positive("Radius2", minor_radius)?),
+                Some(RadialDimension::Radius(positive("Radius1", major_radius)?)),
+                Some(RadialDimension::Radius(positive("Radius2", minor_radius)?)),
             ],
             latitudes: Some([
                 angle("Angle2", &latitude2.negated()),
@@ -1340,9 +1340,9 @@ fn primitive(
             circumradius,
             height,
         } => PrimitiveShape::Prism {
-            sides: dimension(feature, parameters, "Polygon", *sides, f64::from(*sides)),
-            circumradius: positive("Circumradius", circumradius)?,
-            height: positive("Height", height)?,
+            sides: Some(dimension(feature, parameters, "Polygon", *sides, f64::from(*sides))),
+            circumradius: Some(positive("Circumradius", circumradius)?),
+            height: Some(positive("Height", height)?),
         },
         Shape::Wedge {
             xmin,
@@ -1356,18 +1356,18 @@ fn primitive(
             x2max,
             z2max,
         } => PrimitiveShape::Wedge {
-            y: [length("Ymin", ymin), length("Ymax", ymax)],
+            y: [Some(length("Ymin", ymin)), Some(length("Ymax", ymax))],
             base: [
-                length("Xmin", xmin),
-                length("Xmax", xmax),
-                length("Zmin", zmin),
-                length("Zmax", zmax),
+                Some(length("Xmin", xmin)),
+                Some(length("Xmax", xmax)),
+                Some(length("Zmin", zmin)),
+                Some(length("Zmax", zmax)),
             ],
             top: [
-                length("X2min", x2min),
-                length("X2max", x2max),
-                length("Z2min", z2min),
-                length("Z2max", z2max),
+                Some(length("X2min", x2min)),
+                Some(length("X2max", x2max)),
+                Some(length("Z2min", z2min)),
+                Some(length("Z2max", z2max)),
             ],
         },
     };

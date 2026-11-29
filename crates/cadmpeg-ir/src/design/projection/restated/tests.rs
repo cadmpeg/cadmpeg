@@ -802,9 +802,7 @@ fn a_parameter_definition_is_carried_by_its_owner_feature_component() {
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Extrude,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,

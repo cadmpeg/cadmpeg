@@ -675,7 +675,7 @@ mod tests {
             name: None,
             suppressed: None,
             definition: FeatureDefinition {
-                operation: FeatureOperation::Unresolved { family },
+                operation: FeatureOperation::unresolved(family),
                 assembly: None,
                 refine: None,
                 fuzzy_tolerance: None,

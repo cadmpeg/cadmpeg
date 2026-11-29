@@ -463,9 +463,7 @@ pub(super) fn project(
                 }
             },
             (None, Some(reason)) => Err(Some((
-                FeatureOperation::Unresolved {
-                    family: OperationFamily::Sketch,
-                },
+                FeatureOperation::unresolved(OperationFamily::Sketch),
                 OnshapeLossCode::DesignOperationUnresolved,
                 format!("{reason}; the model record carries the decoded sketch"),
             ))),
@@ -490,9 +488,7 @@ pub(super) fn project(
                 }
                 operation
             }
-            Err(None) => FeatureOperation::Unresolved {
-                family: OperationFamily::Extrude,
-            },
+            Err(None) => FeatureOperation::unresolved(OperationFamily::Extrude),
             Err(Some((operation, code, reason))) => {
                 if !reason.is_empty()
                     && !legacy_loss.is_some_and(|loss| {

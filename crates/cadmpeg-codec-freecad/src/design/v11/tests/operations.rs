@@ -269,7 +269,7 @@ fn patterns_preserve_nonuniform_and_composite_runs() {
         panic!("linear")
     };
     assert!(
-        matches!(layout.first.run.spacing, Spacing::Pitch { pitch: Dimension::Literal(value), .. } if value.get() == 5.0)
+        matches!(layout.first.run.spacing, Spacing::Pitch { pitch: Some(Dimension::Literal(value)), .. } if value.get() == 5.0)
     );
 }
 
@@ -366,15 +366,15 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
     assert!(matches!(
         layout.first.run.spacing,
         Spacing::Span {
-            count: Dimension::Parameter(_),
-            span: Dimension::Parameter(_)
+            count: Some(Dimension::Parameter(_)),
+            span: Some(Dimension::Parameter(_))
         }
     ));
     let FeatureOperation::Pattern(pattern) = operation("#Polar") else {
         unreachable!()
     };
     assert!(
-        matches!(&pattern.layout, PatternLayout::Circular(layout) if matches!(layout.angular.spacing, Spacing::Span { count: Dimension::Parameter(_), span: Dimension::Parameter(_) }))
+        matches!(&pattern.layout, PatternLayout::Circular(layout) if matches!(layout.angular.spacing, Spacing::Span { count: Some(Dimension::Parameter(_)), span: Some(Dimension::Parameter(_)) }))
     );
     let FeatureOperation::Pattern(pattern) = operation("#Mirror") else {
         unreachable!()
@@ -408,14 +408,14 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
         let span = match &pattern.layout {
             PatternLayout::Linear(layout) => match &layout.first.run.spacing {
                 Spacing::Span { span, .. } => match span {
-                    Dimension::Parameter(id) => id,
+                    Some(Dimension::Parameter(id)) => id,
                     _ => panic!("length binding"),
                 },
                 _ => panic!("linear span"),
             },
             PatternLayout::Circular(layout) => match &layout.angular.spacing {
                 Spacing::Span {
-                    span: Dimension::Parameter(id),
+                    span: Some(Dimension::Parameter(id)),
                     ..
                 } => id,
                 _ => panic!("angle binding"),
@@ -514,7 +514,7 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
         panic!("linear")
     };
     let Spacing::Pitch {
-        pitch: Dimension::Parameter(id),
+        pitch: Some(Dimension::Parameter(id)),
         ..
     } = &layout.first.run.spacing
     else {
@@ -920,8 +920,8 @@ fn primitives_and_lofts_state_released_operands() {
     };
     for (amount, expected) in size.iter().zip([10.0, 20.0, 30.0]) {
         let actual = match amount {
-            Dimension::Literal(value) => value.get(),
-            Dimension::Parameter(id) => match ir
+            Some(Dimension::Literal(value)) => value.get(),
+            Some(Dimension::Parameter(id)) => match ir
                 .design
                 .parameters
                 .iter()
@@ -932,7 +932,7 @@ fn primitives_and_lofts_state_released_operands() {
                 Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => value.get(),
                 _ => panic!("missing size"),
             },
-            Dimension::Negated(_) => panic!("unexpected sign"),
+            Some(Dimension::Negated(_)) | None => panic!("no positive size"),
         };
         assert_eq!(actual, expected);
     }

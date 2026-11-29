@@ -183,12 +183,7 @@ fn design(key: &str, operation: FeatureOperation) -> Feature {
 }
 
 fn unresolved(key: &str) -> Feature {
-    design(
-        key,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Joint,
-        },
-    )
+    design(key, FeatureOperation::unresolved(OperationFamily::Joint))
 }
 
 fn motion(ordinal: u32, codes: &[u32], lanes: Option<DesignJointLimitLanes>) -> DesignJointMotion {
@@ -599,9 +594,7 @@ fn other_freedom_codes_state_a_native_motion_with_native_lanes() {
     );
     assert_eq!(
         features[1].definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Joint
-        }
+        FeatureOperation::unresolved(OperationFamily::Joint)
     );
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}")
@@ -750,9 +743,7 @@ fn a_group_with_one_occurrence_member_stays_unresolved() {
     );
     assert_eq!(
         features[0].definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Joint
-        }
+        FeatureOperation::unresolved(OperationFamily::Joint)
     );
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}")
@@ -973,9 +964,7 @@ fn a_joint_on_an_occurrence_of_no_definition_stays_unresolved() {
     );
     assert_eq!(
         features[0].definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Joint
-        }
+        FeatureOperation::unresolved(OperationFamily::Joint)
     );
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}")
@@ -1097,9 +1086,7 @@ fn a_coupling_of_a_joint_with_no_design_feature_stays_unresolved() {
     );
     assert_eq!(
         features[1].definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Joint
-        }
+        FeatureOperation::unresolved(OperationFamily::Joint)
     );
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}")

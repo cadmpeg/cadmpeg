@@ -56,6 +56,8 @@ pub enum Expression<R = ParameterRef> {
         /// The text, with each reference the decoder resolves as a
         /// `Reference` token.
         tokens: Vec<ExpressionToken<R>>,
+        /// The other references of the text, whose place in it is not read.
+        unplaced: Vec<R>,
     },
 }
 
@@ -148,6 +150,16 @@ pub enum ExpressionToken<R> {
     Text(String),
     /// A reference the decoder resolves.
     Reference(R),
+}
+
+impl<R> ExpressionToken<R> {
+    /// The reference of a `Reference` token.
+    pub const fn reference(&self) -> Option<&R> {
+        match self {
+            Self::Text(_) => None,
+            Self::Reference(reference) => Some(reference),
+        }
+    }
 }
 
 /// A source expression language.

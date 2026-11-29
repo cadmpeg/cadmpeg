@@ -259,8 +259,8 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
             };
             let spacing = if bind && mode == 0 && *count > 1 {
                 Spacing::Span {
-                    count: count_value,
-                    span: total,
+                    count: Some(count_value),
+                    span: Some(total),
                 }
             } else {
                 let pitch: Length = (*spacing).into();
@@ -276,16 +276,18 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
                     dropped.push("pattern spacing parameter relationship");
                 }
                 Spacing::Pitch {
-                    count: count_value,
-                    pitch: if bind
-                        && mode == 1
-                        && property("Spacings").is_none()
-                        && property("SpacingPattern").is_none()
-                    {
-                        offset
-                    } else {
-                        Dimension::Literal(pitch)
-                    },
+                    count: Some(count_value),
+                    pitch: Some(
+                        if bind
+                            && mode == 1
+                            && property("Spacings").is_none()
+                            && property("SpacingPattern").is_none()
+                        {
+                            offset
+                        } else {
+                            Dimension::Literal(pitch)
+                        },
+                    ),
                 }
             };
             let first = LinearRun {
@@ -348,11 +350,13 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
                 {
                     let pitch = Angle::new(angle.get() / f64::from(count.checked_sub(1)?))?;
                     Spacing::Pitch {
-                        count: count_value,
-                        pitch: stored_parameter(&format!("Offset{suffix}"))
-                            .map_or(Dimension::Literal(pitch), |p| {
-                                Dimension::Parameter(p.id.clone())
-                            }),
+                        count: Some(count_value),
+                        pitch: Some(
+                            stored_parameter(&format!("Offset{suffix}"))
+                                .map_or(Dimension::Literal(pitch), |p| {
+                                    Dimension::Parameter(p.id.clone())
+                                }),
+                        ),
                     }
                 } else {
                     if bind
@@ -363,14 +367,14 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
                         dropped.push("pattern spacing parameter relationship");
                     }
                     Spacing::Span {
-                        count: count_value,
-                        span: if bind && mode == 0 {
+                        count: Some(count_value),
+                        span: Some(if bind && mode == 0 {
                             stored_parameter(&format!("Angle{suffix}"))
                                 .map(|p| Dimension::Parameter(p.id.clone()))
                                 .unwrap_or(Dimension::Literal(Angle::from(*angle)))
                         } else {
                             Dimension::Literal(Angle::from(*angle))
-                        },
+                        }),
                     }
                 }
             }),

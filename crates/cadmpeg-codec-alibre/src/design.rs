@@ -765,6 +765,7 @@ impl Projection<'_> {
                     tokens: vec![cadmpeg_ir::design::expr::ExpressionToken::Text(
                         parameter.value.to_string(),
                     )],
+                    unplaced: Vec::new(),
                 },
             },
         };

@@ -605,9 +605,10 @@ fn sided_coordinate<'a, Q>(
 /// A spacing's count, the seed included, where it is literal.
 fn spacing_count<Q>(spacing: &Spacing<Q>) -> Option<u32> {
     match spacing {
-        Spacing::Pitch { count, .. }
-        | Spacing::Span { count, .. }
-        | Spacing::Fit { count }
+        Spacing::Pitch { count, .. } | Spacing::Span { count, .. } => {
+            count.as_ref().and_then(literal)
+        }
+        Spacing::Fit { count }
         | Spacing::UpTo {
             fill: UpToFill::Count(count),
             ..
@@ -643,7 +644,7 @@ fn check_hole_role(
     let of_hole = match index.operation(feature.as_str()) {
         None => return,
         Some(FeatureOperation::Hole(_) | FeatureOperation::Native { .. }) => true,
-        Some(FeatureOperation::Unresolved { family }) => {
+        Some(FeatureOperation::Unresolved { family, .. }) => {
             *family == crate::design::feature::OperationFamily::Hole
         }
         Some(_) => false,

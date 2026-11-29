@@ -465,6 +465,7 @@ fn sheet_metal_binds_projected_length_parameters() {
         definition: ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::Inventor,
             tokens: Vec::new(),
+            unplaced: Vec::new(),
         }),
         value: None,
         display: None,
@@ -651,6 +652,7 @@ fn style_factor_fallback_binds_the_decoded_unitless_parameter() {
         definition: ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::Inventor,
             tokens: Vec::new(),
+            unplaced: Vec::new(),
         }),
         value: Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
             FiniteReal::new(0.42).expect("factor"),

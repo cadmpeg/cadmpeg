@@ -360,7 +360,9 @@ pub(super) fn check_limit<Q>(
     let allowed = |class: Class| {
         matches!(
             class,
-            Class::Name(NameKind::Face | NameKind::Surface | NameKind::Body) | Class::FeatureResult
+            Class::Name(NameKind::Face | NameKind::Surface | NameKind::Body)
+                | Class::FeatureResult
+                | Class::ContainerResult
         )
     };
     if let Some(class) = picks::refused(target, allowed) {

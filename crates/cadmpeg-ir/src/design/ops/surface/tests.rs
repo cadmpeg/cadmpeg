@@ -92,16 +92,16 @@ fn helix_shape_samples() -> Vec<HelixShape> {
 fn helix_law_samples() -> Vec<HelixLaw> {
     vec![
         HelixLaw::PitchHeight {
-            pitch: lit(positive(2.0)),
-            height: lit(positive(2.0)),
+            pitch: Some(lit(positive(2.0))),
+            height: Some(lit(positive(2.0))),
         },
         HelixLaw::PitchTurns {
-            pitch: lit(positive(2.0)),
-            turns: lit(positive_real(1.5)),
+            pitch: Some(lit(positive(2.0))),
+            turns: Some(lit(positive_real(1.5))),
         },
         HelixLaw::HeightTurns {
-            height: lit(positive(2.0)),
-            turns: lit(positive_real(1.5)),
+            height: Some(lit(positive(2.0))),
+            turns: Some(lit(positive_real(1.5))),
         },
         HelixLaw::Native(text("codec:native")),
     ]
@@ -118,8 +118,8 @@ fn helix_taper_samples() -> Vec<HelixTaper> {
 fn spiral_law_samples() -> Vec<SpiralLaw> {
     vec![
         SpiralLaw::PitchTurns {
-            pitch: lit(nonzero(-0.5)),
-            turns: lit(positive_real(1.5)),
+            pitch: Some(lit(nonzero(-0.5))),
+            turns: Some(lit(positive_real(1.5))),
         },
         SpiralLaw::EndRadiusTurns {
             end: lit(positive(2.0)),

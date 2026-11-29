@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::text::NonBlankString;
 
 use super::super::fixture::{self, assert_finding, assert_no_design_finding, design_findings, id};
+use crate::design::configuration::FeatureStateOverride;
 use crate::design::construction::{Construction, ConstructionKind, FrameAxis, PostStep};
 use crate::design::container::Container;
 use crate::design::dimension::Dimension;
@@ -407,9 +408,9 @@ fn primitives_have_their_own_placement_and_admitted_literals() {
         }))
     };
     let prism = |sides| PrimitiveShape::Prism {
-        sides: Dimension::Literal(sides),
-        circumradius: Dimension::Literal(positive(1.0)),
-        height: Dimension::Literal(positive(1.0)),
+        sides: Some(Dimension::Literal(sides)),
+        circumradius: Some(Dimension::Literal(positive(1.0))),
+        height: Some(Dimension::Literal(positive(1.0))),
     };
     assert_no_design_finding(&with(primitive(prism(3))));
     assert_finding(&with(primitive(prism(2))), "a count is at least 3");
@@ -418,11 +419,73 @@ fn primitives_have_their_own_placement_and_admitted_literals() {
     assert_finding(&placed, "states a Feature.placement");
     let literal = |value| Dimension::Literal(length(value));
     let wedge = PrimitiveShape::Wedge {
-        y: [literal(0.0), literal(1.0)],
-        base: [literal(0.0), literal(0.0), literal(0.0), literal(1.0)],
-        top: [literal(0.0), literal(0.0), literal(0.0), literal(1.0)],
+        y: [Some(literal(0.0)), Some(literal(1.0))],
+        base: [
+            Some(literal(0.0)),
+            Some(literal(0.0)),
+            Some(literal(0.0)),
+            Some(literal(1.0)),
+        ],
+        top: [
+            Some(literal(0.0)),
+            Some(literal(0.0)),
+            Some(literal(0.0)),
+            Some(literal(1.0)),
+        ],
     };
     assert_finding(&with(primitive(wedge)), "degenerate in one axis");
+}
+
+#[test]
+fn an_operand_an_operation_needs_is_absent_only_on_a_marked_feature() {
+    let sized = |size: [Option<Dimension<PositiveLength>>; 3]| {
+        FeatureOperation::Primitive(Box::new(Primitive {
+            shape: PrimitiveShape::Box { size },
+            placement: None,
+            output: solid(),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        }))
+    };
+    let size = || Some(Dimension::Literal(positive(1.0)));
+    let absent = "PrimitiveShape::Box.size is absent";
+    assert_no_finding_containing(&with(sized([size(), size(), size()])), absent);
+    let mut partial = with(sized([size(), None, size()]));
+    assert_finding(&partial, absent);
+    partial.design.features[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_no_finding_containing(&partial, absent);
+
+    let configured = partial.design.features[0].definition.clone();
+    partial.design.features[0].unstated = None;
+    partial.design.features[0].definition.operation = sized([size(), size(), size()]);
+    let feature = partial.design.features[0].id.clone();
+    partial.design.configurations[0].overrides.features.insert(
+        feature,
+        FeatureStateOverride {
+            suppressed: None,
+            definition: Some(configured),
+        },
+    );
+    assert_finding(&partial, absent);
+    partial.design.features[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_no_finding_containing(&partial, absent);
+}
+
+#[test]
+fn a_run_states_the_member_of_its_spacing_that_was_read() {
+    let spaced = |count, pitch| {
+        let mut layout = linear_layout(None, 1);
+        layout.first.run.spacing = Spacing::Pitch { count, pitch };
+        with(pattern(PatternLayout::Linear(layout), Vec::new()))
+    };
+    let mut counted = spaced(Some(Dimension::Literal(3)), None);
+    assert_finding(&counted, "Spacing::Pitch.pitch is absent");
+    assert_no_finding_containing(&counted, "Spacing::Pitch.count is absent");
+    counted.design.features[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_no_finding_containing(&counted, "is absent");
+    let mut none = spaced(Some(Dimension::Literal(0)), None);
+    none.design.features[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_finding(&none, "a count is at least 1");
 }
 
 #[test]
@@ -649,8 +712,8 @@ fn linear_layout(sides: Option<RunSides<Length>>, count: u32) -> LinearLayout {
             },
             run: PatternRun {
                 spacing: Spacing::Pitch {
-                    count: Dimension::Literal(count),
-                    pitch: Dimension::Literal(length(1.0)),
+                    count: Some(Dimension::Literal(count)),
+                    pitch: Some(Dimension::Literal(length(1.0))),
                 },
                 sides,
                 seed: None,
@@ -1942,13 +2005,9 @@ fn an_assembly_feature_runs_no_operation_that_states_its_bodies() {
         source_settings: BTreeMap::new(),
     }));
     assert_finding(&in_assembly(mutual), excluded);
-    let knit = FeatureOperation::Unresolved {
-        family: OperationFamily::Knit,
-    };
+    let knit = FeatureOperation::unresolved(OperationFamily::Knit);
     assert_finding(&in_assembly(knit), excluded);
-    let split = FeatureOperation::Unresolved {
-        family: OperationFamily::Split,
-    };
+    let split = FeatureOperation::unresolved(OperationFamily::Split);
     assert_no_finding_containing(&in_assembly(split), excluded);
 }
 

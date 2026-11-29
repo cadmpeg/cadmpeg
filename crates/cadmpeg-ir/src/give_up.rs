@@ -2062,8 +2062,7 @@ fn keep_unresolved(ir: &mut CadIr, holder: &Holder) -> bool {
         return false;
     };
     for (feature, family) in features.iter_mut().zip(families) {
-        feature.definition.operation =
-            crate::design::feature::FeatureOperation::Unresolved { family };
+        feature.definition.operation = crate::design::feature::FeatureOperation::unresolved(family);
     }
     true
 }
