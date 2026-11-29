@@ -189,6 +189,7 @@ impl<'a> Plan<'a> {
         }
         let Step { unordered, .. } = steps[at];
         self.losses.written.insert(feature.id.as_str());
+        self.losses.bind_flag(ir, feature.suppressed.as_ref());
         if unordered {
             self.losses.field(
                 &feature.id,
@@ -227,6 +228,7 @@ impl<'a> Plan<'a> {
         for constraint in &written.constraints {
             losses.written.insert(constraint.id.as_str());
             losses.native_options(&constraint.id, !constraint.native_options.is_empty());
+            losses.bind_flag(ir, constraint.active.as_ref());
         }
         for (constraint, reason) in &written.dropped {
             losses
@@ -256,18 +258,9 @@ impl<'a> Plan<'a> {
         if let Ok((Value::Parameter(id) | Value::Negated(id), _)) = blind(extrude) {
             losses.bind(ir, id, Some(DEPTH_NAME));
         }
-        let flags = [
-            feature.suppressed.as_ref(),
-            extrude.outside.as_ref(),
-            match &extrude.direction {
-                Some(ExtrudeDirection::ProfileNormal { reversed }) => reversed.as_ref(),
-                _ => None,
-            },
-        ];
-        for flag in flags.into_iter().flatten() {
-            if let Value::Parameter(id) | Value::Negated(id) = flag {
-                losses.bind(ir, id, None);
-            }
+        losses.bind_flag(ir, extrude.outside.as_ref());
+        if let Some(ExtrudeDirection::ProfileNormal { reversed }) = &extrude.direction {
+            losses.bind_flag(ir, reversed.as_ref());
         }
     }
 
@@ -778,6 +771,13 @@ impl<'a> Losses<'a> {
             if held {
                 self.field(id, field);
             }
+        }
+    }
+
+    /// Charge the parameter that drives a flag whose value the tree writes.
+    fn bind_flag(&mut self, ir: &'a CadIr, flag: Option<&Value<bool>>) {
+        if let Some(Value::Parameter(id) | Value::Negated(id)) = flag {
+            self.bind(ir, id, None);
         }
     }
 

@@ -304,9 +304,9 @@ impl SldprtCodec {
     }
 
     /// Runs the semantic writer onto the retained source records, or
-    /// synthesizes the document where there are none. `shaped` names the edits that shape
-    /// the stored solid beyond those the write compares with its retained
-    /// source. Returns the path with the written bytes.
+    /// synthesizes the document where there are none. `shaped` names the
+    /// edits that shape the stored solid beyond those the write compares with
+    /// its retained source. Returns the path with the written bytes.
     fn write_semantic(
         ir: &CadIr,
         annotations: &Annotations,
@@ -662,8 +662,7 @@ impl Written {
     /// What the output does with each native arena (§3.4, Rule W3). A replay
     /// holds every record of the source; a semantic write states the records
     /// of the arenas it loads from neutral and native content, and a
-    /// synthesis states none. No write holds a record
-    /// of another format.
+    /// synthesis states none. No write holds a record of another format.
     fn native(&self) -> NativeDispositions {
         let mut native = NativeDispositions::dropped("which the SLDPRT writer does not write");
         match self {

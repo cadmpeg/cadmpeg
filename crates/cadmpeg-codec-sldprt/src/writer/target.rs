@@ -247,9 +247,9 @@ fn stored_losses(
 /// The document synthesized after its patch declined: the write takes no
 /// record of the `sldprt` native namespace and no codec digest. Where the
 /// write consumes a sidecar, its path is degraded. The report's synthesis
-/// cause states why the patch declined. The configuration of each edit that shapes the solid
-/// against the retained source image takes the stale mark (§3.4, States);
-/// `digests` are the codec digests the decode recorded.
+/// cause states why the patch declined. The configuration of each edit that
+/// shapes the solid against the retained source image takes the stale mark
+/// (§3.4, States); `digests` are the codec digests the decode recorded.
 fn synthesize(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,

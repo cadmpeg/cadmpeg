@@ -1018,9 +1018,9 @@ pub(crate) fn write_semantic_with_records_cached(
     if synthesized {
         let mut plan = native::plan::Plan::of(ir);
         match native_skeleton(ir, &plan, written_resolution) {
-            Ok((streams, notes)) => {
-                sections.extend(streams);
-                losses.extend(notes);
+            Ok(skeleton) => {
+                sections.extend(skeleton.streams);
+                losses.extend(skeleton.losses);
                 envelope_configuration = None;
             }
             Err(error) => {
@@ -1124,18 +1124,16 @@ fn synthesis_input(ir: &CadIr) -> CadIr {
 
 /// The streams of the native object structure of a generated part and the
 /// losses they state.
-#[allow(clippy::type_complexity)]
+struct NativeSkeleton {
+    streams: Vec<(String, Vec<u8>)>,
+    losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+}
+
 fn native_skeleton(
     ir: &CadIr,
     plan: &native::plan::Plan<'_>,
     linear_resolution: f64,
-) -> Result<
-    (
-        Vec<(String, Vec<u8>)>,
-        Vec<cadmpeg_ir::report::loss::LossNote>,
-    ),
-    CodecError,
-> {
+) -> Result<NativeSkeleton, CodecError> {
     let name = ir
         .source
         .as_ref()
@@ -1179,7 +1177,7 @@ fn native_skeleton(
         })
         .collect::<Vec<_>>();
     let losses = native_skeleton_losses(!features.is_empty(), &origin_relations, extruded);
-    Ok((streams, losses))
+    Ok(NativeSkeleton { streams, losses })
 }
 
 /// The part name a `sw_name` attribute states: its last path component
