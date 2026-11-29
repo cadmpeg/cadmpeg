@@ -35,7 +35,7 @@ pub fn sidecar_stale_kind() -> crate::report::loss::LossKind {
 }
 
 /// A decode report and source fidelity bound to exact CADIR bytes.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(extend("additionalProperties" = true)))]
 pub struct DecodeSidecar {
@@ -50,21 +50,23 @@ pub struct DecodeSidecar {
     )]
     pub report: SidecarReport,
     /// Decode-time annotations and retained source records.
-    #[serde(serialize_with = "serialize_sidecar_fidelity")]
     #[cfg_attr(feature = "schema", schemars(with = "SourceFidelity"))]
     pub fidelity: Option<SourceFidelity>,
 }
 
-#[allow(clippy::ref_option)]
-fn serialize_sidecar_fidelity<S: serde::Serializer>(
-    fidelity: &Option<SourceFidelity>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    match fidelity {
-        Some(fidelity) => fidelity.serialize(serializer),
-        None => Err(serde::ser::Error::custom(
-            "unread fidelity cannot be written",
-        )),
+impl Serialize for DecodeSidecar {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let fidelity = self
+            .fidelity
+            .as_ref()
+            .ok_or_else(|| serde::ser::Error::custom("unread fidelity cannot be written"))?;
+        let mut sidecar = serializer.serialize_struct("DecodeSidecar", 4)?;
+        sidecar.serialize_field("ir_version", &self.ir_version)?;
+        sidecar.serialize_field("ir_sha256", &self.ir_sha256)?;
+        sidecar.serialize_field("report", &self.report)?;
+        sidecar.serialize_field("fidelity", fidelity)?;
+        sidecar.end()
     }
 }
 

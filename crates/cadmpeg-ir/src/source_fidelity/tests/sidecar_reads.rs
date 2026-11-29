@@ -135,6 +135,7 @@ fn fidelity_rejects_unknown_variants_and_preserves_open_maps() {
         *changed.pointer_mut(&pointer).unwrap() = value;
         let (read, notes) = DecodeSidecar::read(&changed.to_string()).unwrap();
         assert!(read.fidelity.is_none());
+        assert!(read.to_canonical_json().is_err());
         assert_eq!(
             notes[0].code,
             crate::source_fidelity::sidecar_fidelity_unread_kind()
