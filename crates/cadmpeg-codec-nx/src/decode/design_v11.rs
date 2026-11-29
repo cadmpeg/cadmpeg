@@ -109,7 +109,17 @@ pub(super) fn project(
     let (arrangements, active_arrangements) = arrangements(ir, &definition)?;
     sketches::project(ir, &owners, losses);
     parameters::project(ir, &definition, losses)?;
-    native_values::project(&mut features, &ir.design.parameters, &ir.model, losses);
+    let uses = match ir.native.namespace("nx") {
+        Some(namespace) => crate::native::stated_parameter_uses(namespace)?,
+        None => Vec::new(),
+    };
+    native_values::project(
+        &mut features,
+        &ir.design.parameters,
+        &uses,
+        &ir.model,
+        losses,
+    );
     if features.is_empty() && arrangements.is_empty() && ir.design.parameters.is_empty() {
         return Ok(());
     }

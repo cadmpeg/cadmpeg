@@ -663,6 +663,40 @@ pub(crate) fn expression_places(
         .collect())
 }
 
+/// One expression record in the form the design layer states.
+pub(crate) struct StatedExpression {
+    /// Expression-record identity, the parameter's `native_ref`.
+    pub(crate) id: String,
+    /// Record the expression names as its owner, when the source bounds one.
+    pub(crate) owner_record: Option<String>,
+    /// NX parameter name.
+    pub(crate) name: String,
+    /// Unit token the expression header stores (`property_name`).
+    pub(crate) unit: String,
+    /// Exact formula text.
+    pub(crate) text: String,
+    /// Expression table that holds the record.
+    pub(crate) table: String,
+}
+
+/// The expression records of `namespace`, in arena order.
+pub(crate) fn stated_expressions(
+    namespace: &cadmpeg_ir::native::NativeNamespace,
+) -> Result<Vec<StatedExpression>, cadmpeg_ir::native::NativeConvertError> {
+    Ok(namespace
+        .arena_as::<ParameterFormula>("expressions")?
+        .into_iter()
+        .map(|expression| StatedExpression {
+            id: expression.id,
+            owner_record: expression.owner.map(|owner| owner.record),
+            name: expression.name.as_str().to_owned(),
+            unit: expression.unit.property_name(),
+            text: expression.expression,
+            table: expression.source_table.as_str().to_owned(),
+        })
+        .collect())
+}
+
 pub(crate) fn canonical_expression_value(unit: &str, value: f64) -> Option<f64> {
     match unit {
         "millimeter" => Some(value),

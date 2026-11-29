@@ -9054,8 +9054,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         "chordal_deflection": {
           "description": "Maximum chordal deviation recorded by the source. Absent when the\nsource states none.",
           "type": "number",
-          "format": "double",
-          "default": null
+          "format": "double"
         }
       },
       "additionalProperties": false,

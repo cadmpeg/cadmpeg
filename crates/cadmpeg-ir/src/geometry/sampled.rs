@@ -282,7 +282,11 @@ struct PolylineCurveWire {
     samples: PolylineSamples,
     /// Maximum chordal deviation recorded by the source. Absent when the
     /// source states none.
-    #[serde(default, deserialize_with = "deserialize_chordal_deflection")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_chordal_deflection"
+    )]
     chordal_deflection: Option<f64>,
 }
 

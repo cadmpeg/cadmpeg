@@ -38,23 +38,6 @@ impl StaleStates {
     /// document states `Stale` or `Failed`.
     pub(super) fn of(ir: &CadIr, shaped: &[ShapingEdit]) -> Self {
         let mut states = Self::default();
-        for (configuration, record) in shaped {
-            let name = match configuration {
-                Some(id) => ir
-                    .model
-                    .configurations
-                    .iter()
-                    .find(|candidate| &candidate.id == id)
-                    .and_then(|configuration| configuration.name.clone()),
-                None => Some(super::active_configuration_name(ir)),
-            };
-            states.configurations.extend(name.clone());
-            states
-                .edited
-                .entry(name)
-                .or_default()
-                .insert(record.clone());
-        }
         let names = ir
             .design
             .configurations
@@ -69,6 +52,24 @@ impl StaleStates {
                 )
             })
             .collect::<BTreeMap<_, _>>();
+        for (configuration, record) in shaped {
+            let name = match configuration {
+                Some(id) => ir
+                    .model
+                    .configurations
+                    .iter()
+                    .find(|candidate| &candidate.id == id)
+                    .and_then(|configuration| configuration.name.clone())
+                    .or_else(|| names.get(id).copied().flatten().map(str::to_owned)),
+                None => Some(super::active_configuration_name(ir)),
+            };
+            states.configurations.extend(name.clone());
+            states
+                .edited
+                .entry(name)
+                .or_default()
+                .insert(record.clone());
+        }
         for evaluation in &ir.design.evaluations {
             if evaluation.status == EvaluationStatus::Current {
                 continue;

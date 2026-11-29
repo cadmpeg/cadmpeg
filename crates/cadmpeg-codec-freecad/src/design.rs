@@ -116,6 +116,14 @@ struct DesignReferenceGraph<'a> {
     properties_by_owner: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
 }
 
+/// Parameters and spreadsheet sheets read from the document, before
+/// `bind_parameter_dependencies` orders the parameter arena for the writers
+/// that still read it.
+pub(crate) struct FileParameters {
+    pub(crate) parameters: Vec<DesignParameter>,
+    pub(crate) spreadsheets: Vec<Spreadsheet>,
+}
+
 pub(crate) fn transfer(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -129,6 +137,7 @@ pub(crate) fn transfer(
         BTreeSet<String>,
         Vec<cadmpeg_ir::report::loss::LossNote>,
         StoredSketches,
+        FileParameters,
     ),
     CodecError,
 > {
@@ -604,6 +613,10 @@ pub(crate) fn transfer(
         &properties_by_owner,
     )?;
     offset_parameters::append(&mut ir.model.parameters, objects, &properties_by_owner)?;
+    let read = FileParameters {
+        parameters: ir.model.parameters.clone(),
+        spreadsheets: ir.model.spreadsheets.clone(),
+    };
     let parameter_cycle_features = bind_parameter_dependencies(
         &mut ir.model.parameters,
         objects,
@@ -632,7 +645,7 @@ pub(crate) fn transfer(
             feature.dependencies.clear();
         }
     }
-    Ok((cycle_affected, losses, stored_sketches))
+    Ok((cycle_affected, losses, stored_sketches, read))
 }
 
 pub(crate) fn body_membership_property<'a>(
