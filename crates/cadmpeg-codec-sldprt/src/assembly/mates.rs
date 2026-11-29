@@ -28,6 +28,7 @@ pub(super) const ARENA: &str = "assembly_mates";
 /// Class-name prefix of a mate record.
 const CLASS_PREFIX: &[u8] = b"moMate";
 /// The longest class name the reader admits.
+// resource-cap: MAX_CLASS_NAME = 1
 const MAX_CLASS_NAME: usize = 64;
 /// Opening of a new-class tag.
 const NEW_CLASS: [u8; 2] = [0xff, 0xff];
