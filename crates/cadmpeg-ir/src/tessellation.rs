@@ -80,6 +80,7 @@ pub struct ShadedTriangle<N = Vector3> {
 /// clamp on a length the type proved is at least three.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{V}Strip"))]
 #[serde(transparent)]
 pub struct Strip<V>(Vec<V>);
 
@@ -126,6 +127,7 @@ impl<'de, V: Deserialize<'de>> Deserialize<'de> for Strip<V> {
 /// into triangles is total.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{V}Strips"))]
 #[serde(transparent)]
 pub struct Strips<V>(Vec<Strip<V>>);
 

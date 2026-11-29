@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::products::{ProductDefinition, ProductDefinitionKind};
 use crate::report::check::Check;
@@ -24,14 +23,10 @@ fn typed_reference_walk_ignores_id_shaped_plain_strings() {
         bom_properties: std::collections::BTreeMap::new(),
         bodies: vec![target.clone()],
         native_ref: None,
-        generated_from: None,
         storage: crate::products::Storage::Embedded,
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
-        representations: Vec::new(),
         units: None,
-        general_tolerance: None,
-        active: None,
     });
 
     let mut references = Vec::new();
@@ -231,14 +226,10 @@ fn borrowed_reference_walk_refuses_at_the_depth_limit() {
         bom_properties: std::collections::BTreeMap::new(),
         bodies: vec!["test:model:body#target".try_into().unwrap()],
         native_ref: None,
-        generated_from: None,
         storage: crate::products::Storage::Embedded,
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
-        representations: Vec::new(),
         units: None,
-        general_tolerance: None,
-        active: None,
     };
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();

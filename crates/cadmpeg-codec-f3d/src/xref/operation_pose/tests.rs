@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(clippy::indexing_slicing)]
 
 use super::*;
 use crate::records::xref::{XrefOperationPose, XrefPlacementSource};
@@ -239,7 +239,6 @@ fn model() -> (cadmpeg_ir::CadIr, BTreeMap<String, OperationPose>) {
             transform: Some(Transform::identity()),
             suppressed: None,
             visible: None,
-            representation: None,
             overrides: Vec::new(),
             name: None,
             native_ref: Some(key.clone()),

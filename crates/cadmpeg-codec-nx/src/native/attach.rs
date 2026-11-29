@@ -5,7 +5,6 @@
 use crate::grouping::group_pairs;
 
 use crate::loss::NxLossCode;
-use cadmpeg_core::decode::id_from_index;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::Tolerances;
@@ -2168,33 +2167,15 @@ fn attach_feature_operations(
         let owner = parameter.owner.clone();
         parameter_owners.insert(key, owner);
     }
-    let annotation_base_order = id_from_index(ir.model.semantic_annotations.len());
-    for (annotation_ordinal, label) in labels
-        .iter()
-        .filter(|label| label.value == "TEXT")
-        .enumerate()
-    {
+    for label in labels.iter().filter(|label| label.value == "TEXT") {
         let payload_strings = payload_strings_by_operation
             .get(label.id.as_str())
             .map_or([].as_slice(), Vec::as_slice);
-        let order = annotation_base_order.and_then(|base| {
-            id_from_index(annotation_ordinal).and_then(|ordinal| base.checked_add(ordinal))
-        });
-        let Some(order) = order else {
-            const PREFIX: &str = "NX TEXT label ";
-            const SUFFIX: &str = " lies past the stated semantic-annotation order width, so it states no order and is not projected.";
-            losses.push(
-                NxLossCode::SemanticAnnotationOrderUnstatable
-                    .note(format!("{PREFIX}{}{SUFFIX}", label.id)),
-            );
-            continue;
-        };
         let [text, font_family] = payload_strings else {
             continue;
         };
         let Some(annotation) = text_semantic_annotation(
             &label.id,
-            order,
             &[text.value.as_str(), font_family.value.as_str()],
         )?
         else {
@@ -5791,7 +5772,6 @@ fn projects_neutral_feature(label: &str) -> bool {
 
 fn text_semantic_annotation(
     native_ref: &str,
-    order: u32,
     payload_strings: &[&str],
 ) -> Result<Option<SemanticAnnotation>, CodecError> {
     const FONT_KEY: &str = "font_family";
@@ -5817,9 +5797,8 @@ fn text_semantic_annotation(
             id,
             cadmpeg_ir::ids::Identity::try_from(native_ref).map_err(CodecError::malformed)?,
             SemanticAnnotationKind::Text,
-            "TEXT".to_owned(),
-            order,
-            native_ref.to_owned(),
+            Some("TEXT".to_owned()),
+            Some(native_ref.to_owned()),
         )
     }))
 }

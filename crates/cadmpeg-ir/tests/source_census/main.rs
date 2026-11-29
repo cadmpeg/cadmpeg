@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg(test)]
+
 //! Census coverage for hand-written and derived wire readers.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -138,12 +140,6 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "ProceduralSurfaceDefinition",
         "cache",
         "ProceduralSurfaceDefinitionWire::Unknown",
-    ),
-    (
-        "crates/cadmpeg-ir/src/document.rs",
-        "CadIr",
-        "repro",
-        "CadIrReadWire",
     ),
     (
         "crates/cadmpeg-ir/src/repro.rs",

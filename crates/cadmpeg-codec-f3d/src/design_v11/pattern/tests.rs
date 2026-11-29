@@ -140,6 +140,196 @@ fn linear(operation: FeatureOperation) -> (LinearRun, Option<LinearRun>) {
 }
 
 #[test]
+fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
+    use cadmpeg_ir::features::parameters::ParameterValue as LegacyValue;
+    use cadmpeg_ir::scalar::FiniteReal;
+    use std::collections::{BTreeSet, HashMap};
+    let scope = scope([3, 2], [1.5, -1.0], 8, false);
+    let feature = FeatureId::mint("f3d:model:feature#pattern").unwrap();
+    let stream = crate::ids::native_stream(&scope.id).unwrap();
+    let mut places = HashMap::new();
+    let mut legacy = Vec::new();
+    for (ordinal, value) in [4.0, 2.0, 18.0, -10.0].into_iter().enumerate() {
+        let key = format!("p{ordinal}");
+        let raw = if ordinal < 2 { value } else { value / 10.0 };
+        let value = if ordinal < 2 {
+            LegacyValue::Real(FiniteReal::new(value).unwrap())
+        } else {
+            LegacyValue::Length(Length::new(value).unwrap())
+        };
+        let mut parameter = super::super::tests::parameter(
+            &key,
+            Some(feature.as_str()),
+            &value_string(ordinal),
+            Some(value),
+            &[],
+            &[],
+        );
+        parameter.native_ref = Some(format!("{stream}:design-parameter#{key}"));
+        places.insert(
+            parameter.native_ref.clone().unwrap(),
+            OwnerPlace {
+                list: (stream.to_owned(), scope.record_index),
+                ordinal: u32::try_from(ordinal).unwrap(),
+                owner_index: 11 + u32::try_from(ordinal).unwrap(),
+                evaluated: FiniteReal::new(raw).unwrap(),
+            },
+        );
+        legacy.push(parameter);
+    }
+    let mut parameters = super::super::parameters::project(
+        &legacy,
+        &places,
+        &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
+        &BTreeSet::new(),
+        &BTreeSet::from([feature.as_str()]),
+        &mut Vec::new(),
+    );
+    let mut projected = project(
+        &operation(
+            Some(Vector3::new(1.0, 0.0, 0.0)),
+            Some(LinearPatternDirection {
+                direction: FeatureDirection3::new(Vector3::new(0.0, -1.0, 0.0)).unwrap(),
+                spacing: PositiveLength::new(10.0).unwrap(),
+                count: 2,
+                symmetric: false,
+            }),
+            false,
+        ),
+        &scope,
+    )
+    .unwrap();
+    let mut ambiguous = parameters.clone();
+    let mut duplicate = ambiguous[0].clone();
+    duplicate.id =
+        cadmpeg_ir::features::ParameterId::mint("f3d:model:parameter#duplicate").unwrap();
+    ambiguous.push(duplicate);
+    let mut ambiguous_operation = projected.clone();
+    bind(
+        &feature,
+        &mut ambiguous_operation,
+        &scope,
+        &mut ambiguous,
+        &places,
+    );
+    let (first, _) = linear(ambiguous_operation);
+    assert!(matches!(
+        first.run.spacing,
+        Spacing::Span {
+            count: Dimension::Literal(3),
+            ..
+        }
+    ));
+    bind(&feature, &mut projected, &scope, &mut parameters, &places);
+    assert_eq!(parameters[0].kind, ValueKind::Integer);
+    assert_eq!(parameters[0].value, Some(ParameterValue::Integer(4)));
+    let (first, second) = linear(projected);
+    assert_eq!(
+        first.run.spacing,
+        Spacing::Span {
+            count: Dimension::Parameter(parameters[0].id.clone()),
+            span: Dimension::Parameter(parameters[2].id.clone())
+        }
+    );
+    assert_eq!(
+        second.unwrap().run.spacing,
+        Spacing::Span {
+            count: Dimension::Parameter(parameters[1].id.clone()),
+            span: Dimension::Negated(parameters[3].id.clone())
+        }
+    );
+}
+
+fn value_string(ordinal: usize) -> String {
+    ["4", "2", "18 mm", "-10 mm"][ordinal].to_owned()
+}
+
+#[test]
+fn circular_pattern_count_keeps_its_integer_kind() {
+    use crate::records::feature::patterns::{
+        DesignCircularPatternAxis, DesignCircularPatternConstruction,
+    };
+    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, OperationFamily};
+    use cadmpeg_ir::features::parameters::ParameterValue as LegacyValue;
+    use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle};
+    use std::collections::{BTreeSet, HashMap};
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+        DesignFeatureKind::CPattern,
+        10,
+    );
+    let DesignScopePayloadMut::CPattern(slot) = scope.payload_mut() else {
+        panic!("circular pattern")
+    };
+    *slot = Some(DesignCircularPatternConstruction {
+        count: std::num::NonZeroU32::new(3).unwrap(),
+        count_record_index: 11,
+        count_offset: 0,
+        angle: PositiveAngle::new(std::f64::consts::TAU).unwrap(),
+        angle_record_index: 12,
+        angle_offset: 0,
+        axis: DesignCircularPatternAxis::Inline {
+            origin: crate::test_support::reals([0.0; 3]),
+            origin_offset: 0,
+            direction: UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            direction_offset: 0,
+        },
+        axis_record_index: 13,
+        selection_record_index: 14,
+        axis_separator_flag_offset: None,
+        symmetric: None,
+        suppressed: None,
+    });
+    let feature_id = FeatureId::mint("f3d:model:feature#circular").unwrap();
+    let stream = crate::ids::native_stream(&scope.id).unwrap();
+    let mut row = super::super::tests::parameter(
+        "count",
+        Some(feature_id.as_str()),
+        "3",
+        Some(LegacyValue::Real(FiniteReal::new(3.0).unwrap())),
+        &[],
+        &[],
+    );
+    row.native_ref = Some(format!("{stream}:design-parameter#count"));
+    let places = HashMap::from([(
+        row.native_ref.clone().unwrap(),
+        OwnerPlace {
+            list: (stream.to_owned(), 10),
+            ordinal: 0,
+            owner_index: 11,
+            evaluated: FiniteReal::new(3.0).unwrap(),
+        },
+    )]);
+    let mut parameters = super::super::parameters::project(
+        &[row],
+        &places,
+        &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
+        &BTreeSet::new(),
+        &BTreeSet::from([feature_id.as_str()]),
+        &mut Vec::new(),
+    );
+    let feature = Feature {
+        id: feature_id,
+        name: None,
+        suppressed: None,
+        definition: FeatureDefinition {
+            operation: FeatureOperation::Unresolved {
+                family: OperationFamily::Pattern,
+            },
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        native_ref: Some(scope.id.clone()),
+    };
+    bind_all(&mut [feature], &[scope], &mut parameters, &places);
+    assert_eq!(parameters[0].kind, ValueKind::Integer);
+    assert_eq!(parameters[0].value, Some(ParameterValue::Integer(3)));
+}
+
+#[test]
 fn two_directions_keep_their_source_spans_and_resolved_axes() {
     let scope = scope([3, 2], [1.5, -1.0], 8, false);
     let operation = operation(

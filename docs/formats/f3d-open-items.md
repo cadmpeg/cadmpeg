@@ -300,7 +300,6 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** Controlled evaluation and save pairs must distinguish the scalar unit, ordinal allocation event, and ordinary variant meaning. A compact-`false` control must separate invalid, default, identity, and inactive interpretations. Independent occurrence and local-geometry edits must distinguish the dual slots. Auxiliary-path forms without an admitted rigid placement need complete typed grammar before they define a relative-placement equation. Preserve these fields and forms until those distinctions are established.
 
-
 ### DR-261. Different construction-group ordinals in one SurfaceOffset scope
 
 **Question.** What do different construction-group ordinals mean when the support groups of one grouped `SurfaceOffset` scope carry them?
@@ -338,7 +337,6 @@ The class-377 primary paired with class-259 is a separate direct body-reference 
 The class-290 primary paired with class-261 uses the same six-byte fields on its body, repeated passive-reference, and result-record entries. Its non-empty frame length is `261 + 52N`, its count field has six zero bytes before `u32 N`, and its shared metadata field is two bytes.
 
 **Need.** We must know what the per-element u32 selects to write a Base Feature from a neutral model. It takes the values `1` and `0`, and it does not track the body count, so we cannot say what selects it.
-
 
 ### DR-259. Owner of a scope that several timeline objects name
 
@@ -644,7 +642,6 @@ option `2`, and side extents `[1, 0]`.
 
 **Note.** A kind-`16` direction record can store displacement `(0, 0, 1)` and U distance `-1.5` cm while a payload record supplies V displacement `(1, 0, 0)`, with both counts two and V distance `1.5` cm. The decoder transfers the two directions and their 15 mm spacings. The linked forms retain their two further selection links with `feature.rectangular-pattern-direction-links-native`.
 
-
 ### DR-654. Stored profile loop curves off the selected material boundary
 
 **Question.** Which sketch curves does a typed profile loop list when two coincident curves share one boundary interval, which piece of a line that ends inside the selected material does it list, and in which of the regions that the line enters does a loop list it?
@@ -682,14 +679,6 @@ option `2`, and side extents `[1, 0]`.
 **Known.** `f3d.md` §3.1 "The current sketch entity container" defines the collection prefix, property block, counted local-reference run, and reciprocal sketch membership. The counted run does not consume the frame. The remaining bytes include nonzero values.
 
 **Need.** A complete field grammar must identify the tail boundaries and reference roles before a writer can construct the full collection frame.
-
-### DR-107. Fillet face groups with several radius sets
-
-**Question.** Which radius set does a role-`0x0000001000000000` face group use when a Fillet scope has more than one radius set?
-
-**Known.** `f3d.md` §3.1 "A Fillet selection set can store its face selections" defines the face group and its radius when the scope has one edge group, one face group, and one constant radius. With one radius per group, the rule in DR-321 Known pairs groups and radii in scope-reference order, and that pairing gives the face group the radius at its position. Groups and parameters store no assignment cross-reference. A scope with several role-`0x0000000800000000` edge groups, one or more role-`0x0000001000000000` face groups, and one radius and tangency weight per edge group pairs the edge groups with the radii in scope order; a face group then has no pairing, because the groups outnumber the radii.
-
-**Need.** The scope-order pairing must be confirmed or replaced for face groups before a Fillet with several selection sets and face selections transfers its radii as authored.
 
 ### DR-891. Fixed Chamfer face groups
 
@@ -2559,7 +2548,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** None.
 
-
 ### DR-331. Fields of the Loft scope body
 
 **Question.** Which Loft settings do the head words, the three references, the selector, and the six bytes between the rail list and the third reference of the `Loft` scope body select, what does the section record `N` of a section-list entry store, and which stored field makes a `Loft` a surface Loft?
@@ -3210,7 +3198,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** None.
 
-
 ### DR-320. Repeated sketch ordinals in one collection
 
 **Question.** What does a sketch Geometry-member ordinal denote when two sketches of one ordinal collection store the same value?
@@ -3223,12 +3210,11 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** None.
 
-
 ### DR-321. Fillet scope without a stored radius
 
 **Question.** Where does a `Fillet` scope store its radius when it has no parameter owner and no fixed scalar lane?
 
-**Known.** The scopes that store radii use these forms. Within a scope of the Fillet family, construction-operand groups in scope-reference order pair one-to-one with `Radius` parameters in increasing owner-local order. `TangencyWeight` parameters, when present, pair with the same groups in increasing owner-local order. The group, owner, and parameter records store no radius or tangency-weight assignment cross-reference. The two orderings define both pairings. Each radius therefore applies to the ordered edge operands carried by its paired group. When the scope also holds role-`0x0000001000000000` face groups, the role-`0x0000000800000000` edge groups pair one-to-one with the radii in that order, and a face group in such a scope takes no pairing. `f3d.md` §3.1 gives the fixed `Fillet` scalar lanes in the scope reference table. A `Fillet` scope exists whose reference table holds one role-`0x0000001000000000` construction-operand group and the eight members of that group, with no other reference. The members are compact persistent-identity frames retained in the edge-identity arena. The scope has no indexed parameter owner, no fixed scalar lane, and no radius, chord length, or tangency weight record. The frame of the scope is 22 bytes shorter than the frame of a `Fillet` scope with owners and nine references. Its opaque scalar stored after the feature name is independent of the radii of the `Fillet` scopes that have owners.
+**Known.** The scopes that store radii use these forms. Within a scope of the Fillet family, construction-operand groups in scope-reference order pair one-to-one with `Radius` parameters in increasing owner-local order. `TangencyWeight` parameters, when present, pair with the same groups in increasing owner-local order. The group, owner, and parameter records store no radius or tangency-weight assignment cross-reference. The two orderings define both pairings. Each radius therefore applies to the ordered edge operands carried by its paired group. In a scope with constant-radius sets, the position of each group and owner in the scope reference table pairs the groups with the radii and tangency weights (`f3d.md` §3.1). `f3d.md` §3.1 gives the fixed `Fillet` scalar lanes in the scope reference table. A `Fillet` scope exists whose reference table holds one role-`0x0000001000000000` construction-operand group and the eight members of that group, with no other reference. The members are compact persistent-identity frames retained in the edge-identity arena. The scope has no indexed parameter owner, no fixed scalar lane, and no radius, chord length, or tangency weight record. The frame of the scope is 22 bytes shorter than the frame of a `Fillet` scope with owners and nine references. Its opaque scalar stored after the feature name is independent of the radii of the `Fillet` scopes that have owners.
 
 **Need.** The same selection saved as a `Fillet` with a known radius, and as a suppressed `Fillet` after the radius is deleted or the feature is suppressed, each with the scope frame, the reference table, and the timeline suppression state recorded.
 
@@ -3534,7 +3520,6 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 **Conflict.** None.
 
 **Note.** Zero and nonzero integers use the same pair comparison.
-
 
 ### DR-462. Counted persistent-name candidate composition
 
@@ -3901,7 +3886,6 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 **Conflict.** None.
 
 **Note.** The decoder projects the SplitFace operation with its readable method and records `feature.split-face-selection-unresolved` for unresolved tools or targets.
-
 
 ### DR-574. SplitFace face projection failures
 
@@ -4312,16 +4296,6 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 **Known.** The typed carrier stores the placement that equals the scope transform of its Component Insert. The component-path carrier stores a world pose for the same occurrence that differs from it. The decoder takes the scope transform and keeps the component-path pose native.
 
 **Need.** A design with such an occurrence and a scene `OverrideTransformAttribute` row or a joint-solved pose for it.
-
-### DR-1079. Document body of a keyless pattern copy
-
-**Question.** Does the document list a pattern or Mirror copy body whose ASM body record stores no body key?
-
-**Known.** The active record stream of the `.smbh` member that the modern body map names holds the body record of the copy with ASM body key `-1`, its own lump and shell, and the faces of the copy. The terminal history state holds the slot. The modern body map stores no pair for the slot. The Body container lists more Body entities than the body map stores pairs. A copy body that the body map names stores a nonnegative ASM body key. A feature Mirror of a hidden New Body seed, and a feature Mirror whose New Body copy is coincident with the boss that its Join seed copy adds, each store the copy with a nonnegative key and a body-map pair, and the Fusion browser lists the copy as a body.
-
-**Need.** A save whose copy body stores key `-1`, with a Fusion readback of its body list. The forms above do not give that key, so the save needs another construction of the copy, for example a Mirror edited after a later feature or a design saved by an earlier Fusion version. Compare the body record keys, the body-map pairs, and the Body container entities with the bodies that the Fusion browser lists.
-
-**Note.** The decoder omits the body from the model and reports `feature.pattern-copy-body-omitted` (`f3d.md` "Each copy that a feature pattern or a feature Mirror makes").
 
 ### DR-1094. Default name of a construction feature
 

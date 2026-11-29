@@ -48,9 +48,8 @@ mod native;
 pub use loss::{
     carried_source_losses, definition_placed, dependency_cycle_broken, edit_dropped,
     edit_dropped_note, edit_unverified, evaluation_missing, evaluation_stale, face_partial,
-    feature_lowered, fit_dropped, fit_restated, general_tolerance_dropped,
-    general_tolerance_restated, link_unwritten, native_records_omitted, output_empty,
-    parameter_flattened, parameter_renamed, partial_topology_omitted, record_invalid,
+    feature_lowered, fit_dropped, fit_restated, link_unwritten, native_records_omitted,
+    output_empty, parameter_flattened, parameter_renamed, partial_topology_omitted, record_invalid,
     record_residual_unavailable, rule_invalid, solid_partial, value_quantized, value_unwritable,
 };
 mod partial;
@@ -61,10 +60,7 @@ pub mod subset_lowering;
 pub mod target;
 
 use carried::{EntityLocation, FindingLocator};
-pub use coverage::{
-    ArenaCoverage, ArenaDisposition, ArenaDispositions, DesignArenaDispositions,
-    ProcessArenaDispositions,
-};
+pub use coverage::{ArenaCoverage, ArenaDisposition, ArenaDispositions, DesignArenaDispositions};
 pub use native::{NativeDisposition, NativeDispositions};
 pub use scene::SceneOptions;
 use target::{DialectFree, TargetDomain, TargetRequest, TargetResolution};
@@ -90,6 +86,9 @@ pub trait EncoderBackend {
     /// a writer [`ExportReport::synthesis_cause`] records why a file of a
     /// same-format source was synthesized.
     const REUSES_SOURCE: bool;
+
+    /// Whether the wrapper reports stale current states for this target.
+    const REPORT_STALE_CURRENT: bool = true;
 
     /// Whether the format stores one definition per file (§3.4, Encode
     /// sets). For such a backend [`Encoder::plan`] produces one output per
@@ -215,6 +214,8 @@ impl<E: EncoderBackend> Encoder for E {
     }
 
     fn plan(&self, input: EncodeInput<'_>) -> Result<ExportPlan, EncodeError> {
+        crate::document::check_state_chain_limit(input.ir, &input.limits)
+            .map_err(EncodeError::from_backend)?;
         let outputs = planned_outputs(input.ir, input.outputs, E::DEFINITION_PER_FILE)?;
         let unchecked = EncodeInput {
             validation: None,
@@ -312,6 +313,29 @@ fn plan_output<E: EncoderBackend>(
         .iter()
         .any(|loss| loss.code.local_code() == target::SOURCE_DIALECT_DISPLACED);
     losses.extend(body_losses);
+    if E::REPORT_STALE_CURRENT {
+        use crate::design::evaluation::EvaluationStatus;
+        use crate::design::refs::{Member, Position};
+        let states = input.ir.design.scopes.iter().flat_map(|scope| {
+            scope.current.iter().filter_map(|state| {
+                if state.status == EvaluationStatus::Current
+                    || (state.bodies.is_empty() && state.poses.is_empty())
+                {
+                    return None;
+                }
+                let id = match &state.at {
+                    Position::Start(id) | Position::After(Member::Container(id)) => id.as_str(),
+                    Position::After(Member::Feature(id)) => id.as_str(),
+                };
+                Some(id.to_owned())
+            })
+        });
+        losses.extend(evaluation_stale(
+            E::NAME,
+            "writes the current geometry of these stale or failed states without a stale mark",
+            states,
+        ));
+    }
     losses.extend(coverage.omission_losses(input.ir, E::FORMAT.as_str()));
     losses.extend(native.omission_losses(input.ir, E::NAME));
     losses.extend(placed_definition_loss(
@@ -1300,6 +1324,7 @@ impl EncoderBackend for CadirEncoder {
     /// faithful CADIR document.
     const REQUEST: DecodeDepth = DecodeDepth::Full;
     const REUSES_SOURCE: bool = false;
+    const REPORT_STALE_CURRENT: bool = false;
 
     /// CADIR writes the neutral document. Its version identifies the CADIR
     /// schema. The serialized export report uses the `cadir` identity variant,
@@ -1553,18 +1578,11 @@ fn within_the_bounds(
 }
 
 /// The CADIR empty file of `ir` (§3.4): no records, with the document-level
-/// fields of `ir`, its `fragment` flag, `repro` metadata, scope, source
-/// metadata, tolerances and up axis. Its `repro` has no root, manifest row or
-/// incomplete reason, since the file holds no record they describe.
+/// fields of `ir`, its `fragment` flag, scope, source metadata, tolerances
+/// and up axis.
 fn without_records(ir: &CadIr) -> CadIr {
     let mut empty = CadIr::empty();
     empty.fragment = ir.fragment;
-    empty.repro.clone_from(&ir.repro);
-    if let Some(repro) = &mut empty.repro {
-        repro.roots.clear();
-        repro.manifest.clear();
-        repro.incomplete_reason = None;
-    }
     empty.source.clone_from(&ir.source);
     empty.tolerances = ir.tolerances;
     empty.up_axis = ir.up_axis;

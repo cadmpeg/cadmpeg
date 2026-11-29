@@ -402,12 +402,12 @@ fn rejects_ambiguous_body_history_carriers() {
             FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "PartDesign::Body"
         ));
     }
-    assert_eq!(result.report().losses.len(), 2);
-    assert!(result.report().losses.iter().all(|loss| {
-        loss.code.namespace() == "fcstd"
-            && loss.code.local_code() == "feature.native-kind-retained"
-            && loss.severity == cadmpeg_ir::report::Severity::Blocking
-    }));
+    crate::test_support::assert_native_feature_losses(
+        &result,
+        &["TipList", "MembershipAliases"],
+        "feature.native-kind-retained",
+        false,
+    );
     assert_valid_document(result.ir());
 }
 
