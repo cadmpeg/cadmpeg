@@ -2,6 +2,7 @@
 use crate::test_support::root_part_ir;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{FeatureContent, FeatureId, SketchFeatureBinding};
@@ -424,7 +425,7 @@ fn native_design_validation_uses_the_decoder_projection() {
 }
 
 #[test]
-fn native_operation_keeps_all_source_parameter_strings() {
+fn native_operation_does_not_serialize_internal_parameter_map() {
     let parameters = BTreeMap::from([
         (
             cadmpeg_core::nonblank_literal!("control"),
@@ -446,14 +447,7 @@ fn native_operation_keeps_all_source_parameter_strings() {
         panic!("native operation");
     };
     assert_eq!(kind.as_str(), "inventor:synthetic");
-    let cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(text)) =
-        &native_options["inventor:parameters"]
-    else {
-        panic!("native parameter map");
-    };
-    let restored: BTreeMap<NonBlankString, String> =
-        serde_json::from_str(text.as_str()).expect("parameter strings");
-    assert_eq!(restored, parameters);
+    assert!(native_options.is_empty());
 }
 
 #[test]

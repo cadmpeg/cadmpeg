@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use std::collections::{HashMap, HashSet};
+
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_ir::tessellation::Meshed;
+
+use crate::gui::Graph;
+use crate::native::parse_bool;
+
+pub(crate) fn project(ir: &mut CadIr, gui: &Graph, parents: &HashMap<OccurrenceId, OccurrenceId>) {
+    let providers = gui
+        .providers
+        .iter()
+        .filter_map(|provider| {
+            provider
+                .object
+                .as_ref()
+                .map(|object| (provider.id.as_str(), object.as_str()))
+        })
+        .collect::<HashMap<_, _>>();
+    let visible = gui
+        .properties
+        .iter()
+        .filter(|property| {
+            property.name == "Visibility" && property.type_name == "App::PropertyBool"
+        })
+        .filter_map(|property| {
+            let object = providers.get(property.owner.as_str())?;
+            let value = property
+                .values
+                .first()
+                .filter(|value| value.tag == "Bool")?;
+            Some((*object, parse_bool(value.attributes.get("value")?)?))
+        })
+        .collect::<HashMap<_, _>>();
+
+    for occurrence in &mut ir.model.occurrences {
+        if occurrence
+            .native_ref
+            .as_deref()
+            .and_then(|object| visible.get(object))
+            == Some(&false)
+        {
+            occurrence.visible = Some(false);
+        }
+    }
+    let definitions = ir
+        .model
+        .product_definitions
+        .iter()
+        .map(|definition| (definition.id.as_str(), definition))
+        .collect::<HashMap<_, _>>();
+    let mut own_definitions = HashSet::new();
+    let mut shown_by_link = HashSet::new();
+    let mut own = HashMap::new();
+    for occurrence in &ir.model.occurrences {
+        let Some(definition) = definitions.get(occurrence.prototype.as_str()) else {
+            continue;
+        };
+        let Some(object) = definition.native_ref.as_deref() else {
+            continue;
+        };
+        if occurrence.native_ref.as_deref() == Some(object) {
+            own_definitions.insert(definition.id.as_str());
+            own.entry(object).or_insert(occurrence.id.as_str());
+        } else if occurrence.visible != Some(false) {
+            shown_by_link.insert(definition.id.as_str());
+        }
+    }
+    let shared_bodies = own_definitions
+        .intersection(&shown_by_link)
+        .filter_map(|id| {
+            let definition = definitions[id];
+            (definition
+                .native_ref
+                .as_deref()
+                .and_then(|object| visible.get(object))
+                == Some(&false))
+            .then_some(definition)
+        })
+        .flat_map(|definition| definition.bodies.iter())
+        .collect::<HashSet<_>>();
+    for body in &mut ir.geometry.bodies {
+        if shared_bodies.contains(&body.id) {
+            body.visible = None;
+        }
+    }
+    let occurrences = ir
+        .model
+        .occurrences
+        .iter()
+        .map(|occurrence| (occurrence.id.as_str(), occurrence))
+        .collect::<HashMap<_, _>>();
+    let hidden = |id: &str| {
+        let mut current = occurrences.get(id).copied();
+        let mut seen = HashSet::new();
+        while let Some(occurrence) = current {
+            if !seen.insert(&occurrence.id) {
+                break;
+            }
+            if occurrence.visible == Some(false) {
+                return true;
+            }
+            current = parents
+                .get(&occurrence.id)
+                .and_then(|parent| occurrences.get(parent.as_str()))
+                .copied();
+        }
+        false
+    };
+    for mesh in &mut ir.model.tessellations {
+        let Some(source) = &mesh.source_object else {
+            continue;
+        };
+        let is_hidden = if source.instance_path.is_empty() {
+            visible.get(source.object_id.as_str()) == Some(&false)
+                || own
+                    .get(source.object_id.as_str())
+                    .is_some_and(|id| hidden(id))
+        } else {
+            source.instance_path.first().is_some_and(|id| hidden(id))
+                || source.instance_path.iter().skip(1).any(|id| {
+                    occurrences
+                        .get(id.as_str())
+                        .is_some_and(|occurrence| occurrence.visible == Some(false))
+                })
+        };
+        if let Meshed::Definition { visible, .. } = &mut mesh.of {
+            if is_hidden {
+                *visible = Some(false);
+            }
+        }
+    }
+}

@@ -64,8 +64,8 @@ struct InputArgs {
 
 #[derive(Debug, Clone, Args)]
 struct DecodeArgs {
-    /// Read the container only; do not decode geometry. `convert` then writes
-    /// CADIR only and refuses every other output format.
+    /// Read the container only; do not decode geometry. `convert` writes the
+    /// target from what the document holds.
     #[arg(long)]
     container_only: bool,
     #[command(flatten)]
