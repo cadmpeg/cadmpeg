@@ -808,7 +808,11 @@ fn append_component(
         .any(|candidate| candidate.id == body_id);
     let region = if closed_solid && !new_body {
         let id = id!(RegionId, "region", body);
-        admit(id.as_str(), body, "bounded_face_subset")?;
+        admit(
+            cadmpeg_ir::annotations::AnnotationKey::from(&id),
+            body,
+            "bounded_face_subset",
+        )?;
         id
     } else {
         RegionId::mint(format!("catia:owned-patch:region#{source}:{root}"))
@@ -1127,20 +1131,32 @@ fn append_wire_body(
     }
     let region_id = id!(RegionId, "region", wire.root);
     let shell_id = id!(ShellId, "shell", wire.root);
-    let mut admit = |id: &str, pos: usize, tag: &str| {
+    let mut admit = |key: cadmpeg_ir::annotations::AnnotationKey, pos: usize, tag: &str| {
         admission.charge()?;
         annotate(
             annotations,
-            id,
+            key,
             "owned_wire",
             u64_from_index(pos),
             tag,
             Exactness::ByteExact,
         )
     };
-    admit(body_id.as_str(), wire.root, "wire_body")?;
-    admit(region_id.as_str(), wire.root, "wire_region")?;
-    admit(shell_id.as_str(), wire.root, "wire_shell")?;
+    admit(
+        cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
+        wire.root,
+        "wire_body",
+    )?;
+    admit(
+        cadmpeg_ir::annotations::AnnotationKey::from(&region_id),
+        wire.root,
+        "wire_region",
+    )?;
+    admit(
+        cadmpeg_ir::annotations::AnnotationKey::from(&shell_id),
+        wire.root,
+        "wire_shell",
+    )?;
     let mut vertices = BTreeMap::<usize, Point3>::new();
     let mut vertex_gaps = BTreeMap::<usize, f64>::new();
     for edge in &wire.edges {
@@ -1162,8 +1178,16 @@ fn append_wire_body(
         let vertex_id = id!(VertexId, "vertex", vid);
         let finite = FinitePoint3::new(point)
             .ok_or_else(|| CodecError::malformed("CATIA wire vertex is non-finite"))?;
-        admit(point_id.as_str(), vid, "wire_point")?;
-        admit(vertex_id.as_str(), vid, "wire_vertex")?;
+        admit(
+            cadmpeg_ir::annotations::AnnotationKey::from(&point_id),
+            vid,
+            "wire_point",
+        )?;
+        admit(
+            cadmpeg_ir::annotations::AnnotationKey::from(&vertex_id),
+            vid,
+            "wire_vertex",
+        )?;
         ir.geometry
             .points
             .push(Point::new(point_id.clone(), finite, None));
@@ -1177,8 +1201,16 @@ fn append_wire_body(
     for edge in &wire.edges {
         let curve_id = id!(CurveId, "curve", edge.edge);
         let edge_id = id!(EdgeId, "edge", edge.edge);
-        admit(curve_id.as_str(), edge.edge, "wire_curve")?;
-        admit(edge_id.as_str(), edge.edge, "wire_edge")?;
+        admit(
+            cadmpeg_ir::annotations::AnnotationKey::from(&curve_id),
+            edge.edge,
+            "wire_curve",
+        )?;
+        admit(
+            cadmpeg_ir::annotations::AnnotationKey::from(&edge_id),
+            edge.edge,
+            "wire_edge",
+        )?;
         ir.geometry.curves.push(Curve {
             id: curve_id.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(edge.curve.clone())),

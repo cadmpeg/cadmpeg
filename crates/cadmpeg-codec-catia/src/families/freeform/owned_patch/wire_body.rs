@@ -30,6 +30,7 @@ pub(super) struct WireBody {
     pub(super) edges: Vec<WireEdge>,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct WireRoot {
     pub(super) group_index: usize,
     pub(super) source: usize,
