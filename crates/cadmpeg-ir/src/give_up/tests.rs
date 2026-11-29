@@ -462,6 +462,34 @@ fn a_feature_whose_component_is_lost_keeps_its_operation() {
 }
 
 #[test]
+fn a_feature_whose_fuzzy_tolerance_parameter_is_lost_states_no_tolerance() {
+    let mut ir = CadIr::empty();
+    let parameter: crate::design::parameter::DesignParameter = json::from_value(json!({
+        "id": "test:design:parameter#fuzzy",
+        "scope": "test:model:definition#part",
+        "kind": {"kind": "integer"},
+        "definition": {"kind": "driven"},
+        "native_options": {},
+        "source_settings": {}
+    }))
+    .unwrap();
+    ir.design.parameters.push(parameter.clone());
+    let mut held = feature(
+        "held",
+        json!({"kind": "unresolved", "value": {"family": "extrude"}}),
+    );
+    held.definition.fuzzy_tolerance = Some(crate::design::feature::FuzzyTolerance::Explicit(
+        crate::design::dimension::Dimension::Parameter(parameter.id.clone()),
+    ));
+    ir.design.features.push(held.clone());
+    let (outcome, _) = run(&mut ir, seed("design", "parameters", parameter.id.as_str()));
+    assert!(outcome.dropped.is_empty(), "{outcome:?}");
+    held.definition.fuzzy_tolerance = None;
+    assert_eq!(ir.design.features, [held]);
+    assert_closed(&ir, parameter.id.as_str(), &outcome);
+}
+
+#[test]
 fn a_stub_link_to_a_dropped_record_leaves_the_stub() {
     let mut ir = crate::examples::unit_cube().unwrap();
     let point = ir.geometry.points[0].id.clone();
