@@ -369,6 +369,8 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
              the occurrences are placed in the frame the inclusions state"
         )));
     }
+    // Per inclusion: the members that state a GUID, and the GUIDs they state
+    // (attribute 5, and attribute 6 for a member of a subassembly).
     let guided = model
         .inclusions
         .iter()
@@ -376,16 +378,21 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
             inclusion
                 .members
                 .iter()
-                .filter(|member| member.guid.is_some())
-                .count()
+                .map(|member| usize::from(member.guid.is_some()) + usize::from(member.nested()))
+                .filter(|guids| *guids > 0)
+                .fold((0_usize, 0_usize), |(members, total), guids| {
+                    (members + 1, total + guids)
+                })
         })
         .collect::<Vec<_>>();
-    let members = guided.iter().sum::<usize>();
+    let members = guided.iter().map(|(members, _)| members).sum::<usize>();
     if members > 0 {
-        let inclusions = guided.iter().filter(|count| **count > 0).count();
+        let guids = guided.iter().map(|(_, guids)| guids).sum::<usize>();
+        let inclusions = guided.iter().filter(|(count, _)| *count > 0).count();
         losses.push(AlibreLossCode::AssemblyMemberGuidUnmapped.note(format!(
-            "{inclusions} inclusion(s) list {members} member(s) that state a GUID (attribute 5 of \
-             DESIGNMEMBER); the occurrence carries the GUID of its inclusion only"
+            "{inclusions} inclusion(s) list {members} member(s) that state {guids} GUID(s) \
+             (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of \
+             a subassembly); the occurrence carries the GUID of its inclusion only"
         )));
     }
     let mut nested = Vec::new();
@@ -394,7 +401,7 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
         let hidden = inclusion
             .members
             .iter()
-            .filter(|member| member.nested)
+            .filter(|member| member.nested())
             .filter(|member| {
                 member.hidden
                     || model
@@ -695,7 +702,7 @@ fn place(
     }
     let transform = transform.ok();
     let configuration = model.active_configuration();
-    let own = inclusion.members.iter().filter(|member| !member.nested);
+    let own = inclusion.members.iter().filter(|member| !member.nested());
     let evidence = own.clone().next().is_some();
     let hidden = own.into_iter().any(|member| {
         member.hidden

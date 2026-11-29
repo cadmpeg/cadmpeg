@@ -689,6 +689,26 @@ fn a_member_guid_is_reported_once_for_all_inclusions() {
 }
 
 #[test]
+fn a_nested_member_counts_both_of_its_guids() {
+    let mut nested = Inc::new("a/asm_box", BOX_GUID);
+    nested.nested = Some(false);
+    let synth = Synth::new(vec![nested, Inc::new("a/asm_box", BOX_GUID)]);
+    let result = decode_synth(&synth, &Beside::parts());
+    let losses = losses_of(&result, AlibreLossCode::AssemblyMemberGuidUnmapped);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(
+        losses[0].starts_with("2 inclusion(s) list 3 member(s) that state 4 GUID(s)"),
+        "{}",
+        losses[0]
+    );
+    assert!(losses[0].contains("attribute 6"), "{}", losses[0]);
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyNestedStateUnread),
+        0
+    );
+}
+
+#[test]
 fn a_profile_that_is_not_empty_and_an_entity_that_is_no_profile_are_reported() {
     let mut filled = Inc::new("a/asm_box", BOX_GUID);
     filled.profile = Profile::Filled;

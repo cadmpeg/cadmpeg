@@ -106,7 +106,7 @@ pub(crate) enum AlibreLossCode {
     AssemblyMemberDocumentMismatch,
     /// An assembly record that the reader needs is missing or does not read, and the decode goes on without it.
     AssemblyRecordUnreadable,
-    /// An inclusion lists members that state a GUID which the occurrence does not carry.
+    /// An inclusion lists members that state a GUID (attribute 5 or 6) which the occurrence does not carry.
     AssemblyMemberGuidUnmapped,
     /// The default units of the assembly are not the centimetre that the decoder reads lengths in, or are not stated.
     AssemblyUnitUnverified,

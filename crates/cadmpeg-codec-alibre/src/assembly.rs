@@ -179,11 +179,20 @@ pub(crate) struct Member {
     pub(crate) id: u32,
     /// The member's own hidden flag.
     pub(crate) hidden: bool,
-    /// Whether the member names a component of a subassembly and not the
-    /// inclusion itself.
-    pub(crate) nested: bool,
     /// The GUID of the member (attribute 5), which no occurrence carries.
     pub(crate) guid: Option<String>,
+    /// The GUID of the member of the subassembly that this member names
+    /// (attribute 6), or `None` for a member of the inclusion itself. No
+    /// occurrence carries it.
+    pub(crate) target: Option<String>,
+}
+
+impl Member {
+    /// Whether the member names a component of a subassembly and not the
+    /// inclusion itself.
+    pub(crate) fn nested(&self) -> bool {
+        self.target.is_some()
+    }
 }
 
 /// One `DESIGNINCLUSION`: an occurrence of a component file.
@@ -291,12 +300,17 @@ fn member(part: &Part21, id: u32) -> Option<Member> {
     Some(Member {
         id,
         hidden: record.arg(3)?.as_logical()?,
-        nested: !matches!(record.arg(6)?, Value::Null),
         guid: record
             .arg(5)
             .and_then(Value::as_str)
             .filter(|guid| !guid.is_empty())
             .map(str::to_owned),
+        // Attribute 6 is null or a GUID; a member that states anything else
+        // is unreadable and charged with the inclusion.
+        target: match record.arg(6)? {
+            Value::Null => None,
+            value => Some(value.as_str().filter(|guid| !guid.is_empty())?.to_owned()),
+        },
     })
 }
 
