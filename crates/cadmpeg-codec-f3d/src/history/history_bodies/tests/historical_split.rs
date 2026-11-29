@@ -5,6 +5,19 @@ use std::io::{Cursor, Write};
 
 #[test]
 fn a_base_and_later_historical_split_share_one_history_body() {
+    assert_one_shared_history_body(14, 13);
+}
+
+/// The Split takes the result state of the Base Feature as its input state,
+/// so one request names the producer and the consumer of the body.
+#[test]
+fn a_split_of_the_base_feature_state_shares_its_history_body() {
+    assert_one_shared_history_body(13, 12);
+}
+
+/// One history body, produced by the Base Feature at state 12 and consumed by
+/// a Split at `split_state` whose input state is `split_input`.
+fn assert_one_shared_history_body(split_state: u32, split_input: u32) {
     for width in [RefWidth::Four, RefWidth::Eight] {
         let mut bytes = Vec::new();
         put_header(&mut bytes, width);
@@ -58,7 +71,12 @@ fn a_base_and_later_historical_split_share_one_history_body() {
         let mut scopes = Vec::new();
         for (feature, kind, state, previous) in [
             (&mut base, DesignFeatureKind::BaseFeature, 12, None),
-            (&mut split, DesignFeatureKind::Split, 14, Some(13)),
+            (
+                &mut split,
+                DesignFeatureKind::Split,
+                split_state,
+                Some(i64::from(split_input)),
+            ),
         ] {
             let mut scope = DesignParameterScope::empty(
                 &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{state}"),
@@ -87,7 +105,7 @@ fn a_base_and_later_historical_split_share_one_history_body() {
                 },
             },
         ));
-        let prefix = crate::ids::feature_input_prefix(&split.id, 13);
+        let prefix = crate::ids::feature_input_prefix(&split.id, i64::from(split_input));
         split
             .evaluation
             .set_definition(FeatureDefinition::Operation(FeatureOperation::SplitBody {

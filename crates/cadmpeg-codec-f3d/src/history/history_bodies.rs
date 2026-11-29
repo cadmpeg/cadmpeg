@@ -1393,7 +1393,6 @@ fn build(
                     },
                     topology,
                 },
-                want.origin,
             )?;
             Ok(body
                 .map(|body| Built { body, records })
@@ -1535,32 +1534,38 @@ fn identity_body_slot(
     })
 }
 
-fn admit(
-    ctx: &DecodeContext<'_>,
-    body: HistoryBody,
-    origin: &Feature,
-) -> Result<Option<HistoryBody>, CodecError> {
+fn admit(ctx: &DecodeContext<'_>, body: HistoryBody) -> Result<Option<HistoryBody>, CodecError> {
     let mut scratch = CadIr::empty();
-    // Admission checks the nest and the link to the origin. The stub carries
-    // only the identity, so no operand of the real feature is validated here.
-    scratch.model.features.push(Feature {
-        product_definition: None,
-        id: origin.id.clone(),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::BaseFeature {
-                bodies: BodySelection::Unresolved,
-            },
-        )),
-        native_ref: None,
-    });
+    // Admission checks the nest and its links to the producing and consuming
+    // features. Each stub carries only the identity, so no operand of a real
+    // feature is validated here.
+    let mut owners = body
+        .produced_by
+        .iter()
+        .chain(&body.consumed_by)
+        .collect::<Vec<_>>();
+    owners.dedup();
+    scratch
+        .model
+        .features
+        .extend(owners.into_iter().map(|id| Feature {
+            product_definition: None,
+            id: id.clone(),
+            ordinal: 0,
+            name: None,
+            suppressed: Some(false),
+            dependencies: DistinctMembers::default(),
+            source_properties: BTreeMap::new(),
+            source_tag: None,
+            source_text: None,
+            source_content: FeatureContent::default(),
+            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
+                FeatureOperation::BaseFeature {
+                    bodies: BodySelection::Unresolved,
+                },
+            )),
+            native_ref: None,
+        }));
     scratch.model.history_bodies.push(body);
     let valid = cadmpeg_ir::admit(
         ctx,
