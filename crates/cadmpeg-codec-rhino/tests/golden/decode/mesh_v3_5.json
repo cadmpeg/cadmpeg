@@ -80,27 +80,24 @@
                 "kind": "vertex"
               },
               "data": "AAAAAAAAAAAAAIA/AAAAAAAAgD8AAIA/AAAAAAAAgD8=",
-              "flags": 0,
               "item_size": 8,
-              "kind": 1380450305
+              "kind": "rhino:uv"
             },
             {
               "addressing": {
                 "kind": "vertex"
               },
               "data": "/wAA//8AAP//AAD//wAA/w==",
-              "flags": 0,
               "item_size": 4,
-              "kind": 1380450306
+              "kind": "rhino:color"
             },
             {
               "addressing": {
                 "kind": "vertex"
               },
               "data": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAPA/AAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAAAAAAAAAAAADwPw==",
-              "flags": 0,
               "item_size": 16,
-              "kind": 1380450307
+              "kind": "rhino:surface-parameters"
             }
           ],
           "feature_edges": [],

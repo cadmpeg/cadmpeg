@@ -520,8 +520,8 @@ fn mesh_auxiliary_channels_round_trip_by_kind() {
         cadmpeg_ir::tessellation::TessellationChannel::new(
             cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
             item_size,
-            kind,
-            0,
+            kind.to_owned().try_into().expect("valid channel kind"),
+            None,
             data,
         )
         .expect("valid channel")
@@ -585,8 +585,8 @@ fn mesh_channel_bytes_cannot_impersonate_nested_chunk_framing() {
             vec![cadmpeg_ir::tessellation::TessellationChannel::new(
                 cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
                 8,
-                CHANNEL_UV,
-                0,
+                cadmpeg_ir::codec_name!("rhino:uv"),
+                None,
                 uv_data.clone(),
             )
             .expect("valid channel")],
