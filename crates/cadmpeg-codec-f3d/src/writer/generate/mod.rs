@@ -231,7 +231,7 @@ fn unwritten_sketch_edits(
         (frame_changed || (native_design.is_some() && sketch.name != stored.name))
             .then(|| sketch.id.to_string())
     }));
-    let constraints = crate::design::constraints::project_sketch_constraints(
+    let mut constraints = crate::design::constraints::project_sketch_constraints(
         ctx,
         &native.design_sketch_placements,
         &native.design_parameters,
@@ -243,31 +243,96 @@ fn unwritten_sketch_edits(
         &native.sketch_relations,
         &projected.entities,
     )?;
-    let originals = constraints
-        .iter()
-        .map(|constraint| (&constraint.id, constraint))
-        .collect::<BTreeMap<_, _>>();
     let projected_relations = if let Some(root) = design::root_scope(target) {
         let mut model = cadmpeg_ir::document::Model::default();
-        if let Some(design) = native_design {
-            model.features = design.features;
-            model.parameters = design.parameters;
+        if let Some(design) = &native_design {
+            model.features.clone_from(&design.features);
+            model.parameters.clone_from(&design.parameters);
         }
         model.sketches.clone_from(&projected.sketches);
         model.sketch_entities.clone_from(&projected.entities);
+        let spatial = crate::design::sketch_project::project_spatial_sketch_design(
+            ctx,
+            &native.design_sketch_placements,
+            &native.sketch_points,
+            &native.sketch_curve_identities,
+            &native.sketch_surfaces,
+            &native.sketch_relations,
+            crate::design::feature_project::SpatialProfileSearch {
+                linear_tolerance: target.tolerances.linear.get(),
+                work: crate::design::feature_project::SPATIAL_PROFILE_SEARCH_WORK,
+            },
+        )?;
+        model.spatial_sketches = spatial.sketches;
+        model.spatial_sketch_entities = spatial.entities;
+        let inputs = crate::design::dimensions::DimensionConstraintInputs {
+            placements: &native.design_sketch_placements,
+            parameters: &native.design_parameters,
+            owners: &native.design_parameter_owners,
+            pairs: &native.design_dimension_locus_pairs,
+            groups: &native.design_dimension_locus_groups,
+            annotation_frames: &native.design_dimension_annotation_frames,
+            null_pairs: &native.design_dimension_null_locus_pairs,
+            companions: &native.design_parameter_companions,
+            recipe_records: &native.design_dimension_recipe_records,
+            points: &native.sketch_points,
+            curves: &native.sketch_curve_identities,
+            entities: &model.sketch_entities,
+        };
+        constraints.extend(
+            crate::design::dimensions::project_dimension_constraints_with_presentations(
+                &inputs,
+                &native.design_dimension_presentation_frames,
+                &model.spatial_sketches,
+                target.tolerances.linear.get(),
+            ),
+        );
+        crate::design::dimensions::mark_driven_parameters(
+            &mut model.parameters,
+            &inputs,
+            &native.design_dimension_presentation_frames,
+        );
+        crate::design::dimensions::bind_offset_dimension_parameters(
+            &mut constraints,
+            &native.design_parameters,
+        );
         model.sketch_constraints.clone_from(&constraints);
+        let places = target
+            .native
+            .namespace("f3d")
+            .map(|namespace| crate::design_v11::parameters::owner_places(ctx, namespace))
+            .transpose()?
+            .unwrap_or_default();
+        let scopes = BTreeMap::from([(String::new(), root.definition.clone())]);
+        let features = model
+            .features
+            .iter()
+            .map(|feature| feature.id.as_str())
+            .collect();
+        let baseline_parameters = crate::design_v11::parameters::project(
+            &model.parameters,
+            &places,
+            &scopes,
+            &BTreeSet::new(),
+            &features,
+            &mut Vec::new(),
+        );
         crate::design_v11::sketch::retained_planar_constraints(
             ctx,
             &model,
             (&native.sketch_curve_identities, &native.sketch_points),
             &target.design.sketches,
             &root.definition,
-            &target.design.parameters,
+            &baseline_parameters,
             target.tolerances.linear.get(),
         )?
     } else {
         Vec::new()
     };
+    let originals = constraints
+        .iter()
+        .map(|constraint| (&constraint.id, constraint))
+        .collect::<BTreeMap<_, _>>();
     let projected_relations = projected_relations
         .iter()
         .map(|constraint| (&constraint.id, &constraint.relation))
@@ -300,6 +365,9 @@ fn unwritten_sketch_edits(
                             | SketchRelation::Equal { .. }
                             | SketchRelation::EqualDistance { .. }
                             | SketchRelation::Fixed { .. }
+                            | SketchRelation::Distance { .. }
+                            | SketchRelation::Angle { .. }
+                            | SketchRelation::Radial { .. }
                     ) && **stored != constraint.relation
                 });
             fields_changed || relation_changed

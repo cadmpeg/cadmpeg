@@ -755,6 +755,45 @@ fn unwritten_geometric_constraint_edit_is_reported() {
 }
 
 #[test]
+fn unwritten_dimension_edit_is_reported() {
+    let (_, mut ir) = write(&super::dimensions::on_xy());
+    make_unordered(&mut ir);
+    let wire = serde_json::to_vec(&ir).expect("CADIR serializes");
+    let mut ir: CadIr =
+        cadmpeg_core::serde_erase::json::from_slice(&wire).expect("CADIR deserializes");
+    let (unchanged, _) = write(&ir);
+    assert!(
+        !unchanged
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "edit.dropped"),
+        "{:#?}",
+        unchanged.losses
+    );
+    let constraint = ir
+        .design
+        .sketch_constraints
+        .iter_mut()
+        .find(|constraint| matches!(constraint.relation, SketchRelation::Distance { .. }))
+        .expect("a distance constraint");
+    if let SketchRelation::Distance { value, .. } = &mut constraint.relation {
+        *value = Dimension::Literal(Length::new(42.0).expect("a length"));
+    }
+    let id = constraint.id.clone();
+    let sketch = constraint.sketch.clone();
+    let (report, _) = write(&ir);
+    for id in [id.as_str(), sketch.as_str()] {
+        assert!(
+            report.losses.iter().any(|loss| {
+                loss.code.local_code() == "edit.dropped" && loss.message.contains(id)
+            }),
+            "{id}: {:#?}",
+            report.losses
+        );
+    }
+}
+
+#[test]
 fn sketches_on_origin_planes_decode_back() {
     let (ir, frames) = scoped_sketches();
     let (_, decoded) = write(&ir);
