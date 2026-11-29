@@ -4336,3 +4336,13 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 **Conflict.** None.
 
 **Note.** The decoder names the feature with the kind spelling directly followed by the ordinal and charges `feature.construction-name-composed`.
+
+### DR-1105. Historical bounded-face Extrude start placement
+
+**Question.** Which bounded-face recipe references distinguish the near cap from the far cap for a historical selected-start group?
+
+**Known.** A selected-start construction operand group can name a bounded-face recipe. Resolved member face slots refer to the preceding history state. The resulting input selection contains one planar face. Its plane coincides with the producing Extrude's profile plane rather than its blind end plane. The consuming Extrude has one selected sketch profile, a profile-normal direction, one blind side, and a New Body operation. The retained body center along the profile normal agrees with a start at the producer's far cap. The input topology contains three face identities, two edge identities, one planar face carrier, and one circular edge carrier.
+
+**Need.** Save a sketch and a solid with two parallel caps. Make a blind New Body Extrude from each cap in separate saves, keeping the profile, direction, and length fixed. Compare the selected-start group, bounded-face recipe support references, preceding history face slots, input face planes, and retained body placements. Include a save after a change to the feature that creates the selected cap.
+
+**Conflict.** The historical selected face and the retained body placement require different cap planes. The resolved slot alone does not distinguish an incorrect cap reference from an incorrect input-state carrier placement.
