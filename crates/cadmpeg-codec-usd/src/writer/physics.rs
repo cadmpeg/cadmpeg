@@ -256,7 +256,10 @@ impl Plan {
             .design
             .features
             .iter()
-            .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Joint(_)))
+            .filter(|feature| {
+                feature.unstated.is_none()
+                    && matches!(feature.definition.operation, FeatureOperation::Joint(_))
+            })
             .cloned()
             .collect();
         joints.sort_by(|a, b| a.id.cmp(&b.id));
@@ -310,7 +313,7 @@ impl Plan {
             let FeatureOperation::Joint(joint) = &feature.definition.operation else {
                 continue;
             };
-            if feature.unstated.is_some() || joint_type(joint).is_none() {
+            if joint_type(joint).is_none() {
                 continue;
             }
             let (Ok(first), Ok(second)) = (
@@ -654,9 +657,6 @@ impl Writer<'_> {
     /// Writes one joint prim, or returns `false` when it has no `UsdPhysics`
     /// form.
     pub(super) fn joint(&mut self, feature: &Feature, names: &mut Names) -> bool {
-        if feature.unstated.is_some() {
-            return false;
-        }
         let FeatureOperation::Joint(joint) = &feature.definition.operation else {
             return false;
         };

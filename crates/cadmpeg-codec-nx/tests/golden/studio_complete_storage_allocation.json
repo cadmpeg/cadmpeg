@@ -27,7 +27,9 @@
               "operation": {
                 "kind": "unresolved",
                 "value": {
-                  "family": "patch"
+                  "family": "patch",
+                  "native_options": {},
+                  "source_settings": {}
                 }
               }
             },
