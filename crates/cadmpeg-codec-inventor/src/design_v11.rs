@@ -381,6 +381,7 @@ fn project_history(
         occurrences: BTreeMap::default(),
         current,
         unproduced,
+        unstated: None,
     });
     Ok(())
 }

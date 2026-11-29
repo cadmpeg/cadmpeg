@@ -943,6 +943,7 @@ impl super::Builder<'_, '_, '_, '_> {
             occurrences: BTreeMap::new(),
             current: Vec::new(),
             unproduced,
+            unstated: None,
         });
         self.admit("usd_joint_scope")
     }

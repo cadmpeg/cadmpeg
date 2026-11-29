@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 
 use crate::codec::FormatId;
+use crate::design::container::Container;
 use crate::document::CadIr;
 use crate::ids::ProductDefinitionId;
 use crate::products::{ProductDefinition, Storage};
@@ -334,6 +335,47 @@ fn plan_output<E: EncoderBackend>(
                 marked,
             )
         });
+        let design = &input.ir.design;
+        let model = &input.ir.model;
+        let incomplete = design
+            .scopes
+            .iter()
+            .filter(|scope| scope.unstated.is_some())
+            .map(|scope| scope.definition.as_str())
+            .chain(
+                design
+                    .containers
+                    .iter()
+                    .filter(|container| matches!(container, Container::Unstated { .. }))
+                    .map(|container| container.id().as_str()),
+            )
+            .chain(
+                model
+                    .product_definitions
+                    .iter()
+                    .filter(|definition| definition.unstated.is_some())
+                    .map(|definition| definition.id.as_str()),
+            )
+            .chain(
+                design
+                    .configurations
+                    .iter()
+                    .filter(|configuration| configuration.unstated.is_some())
+                    .map(|configuration| configuration.id.as_str()),
+            )
+            .chain(
+                design
+                    .arrangements
+                    .iter()
+                    .filter(|arrangement| arrangement.unstated.is_some())
+                    .map(|arrangement| arrangement.id.as_str()),
+            )
+            .collect::<std::collections::BTreeSet<_>>();
+        losses.extend(value_unwritable(
+            E::NAME,
+            "cannot state that the document omits members of these records",
+            incomplete,
+        ));
     }
     if E::REPORT_STALE_CURRENT {
         use crate::design::evaluation::EvaluationStatus;

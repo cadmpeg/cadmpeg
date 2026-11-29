@@ -174,6 +174,7 @@ pub(in crate::reader) fn attach(
             occurrences: BTreeMap::new(),
             current,
             unproduced: BTreeSet::default(),
+            unstated: None,
         });
     }
     losses

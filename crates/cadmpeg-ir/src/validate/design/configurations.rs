@@ -185,7 +185,7 @@ fn parent_cycle(index: &DesignRecords<'_>, id: &str) -> bool {
 fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Vec<Finding>) {
     let id = scope.definition.as_str();
     match (&scope.active_configuration, index.has_configurations(id)) {
-        (None, true) => super::error(
+        (None, true) if scope.unstated.is_none() => super::error(
             findings,
             id,
             crate::rule!(
@@ -219,7 +219,7 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
                 );
             }
         }
-        (None, false) => {}
+        (None, _) => {}
     }
     check_active_arrangements(index, id, id, &scope.active_arrangements, findings);
     let spanned = index.spanned_definitions(id);
@@ -404,8 +404,13 @@ fn check_arrangements_in_force(index: &DesignRecords<'_>, findings: &mut Vec<Fin
             .scopes
             .get(configuration.scope.as_str())
             .map(|scope| &scope.active_arrangements);
-        let sets = index
-            .configuration_chain(Some(configuration.id.as_str()))
+        let Some(chain) = index.configuration_chain(
+            Some(configuration.scope.as_str()),
+            Some(configuration.id.as_str()),
+        ) else {
+            continue;
+        };
+        let sets = chain
             .into_iter()
             .map(|configuration| &configuration.active_arrangements)
             .chain(base);

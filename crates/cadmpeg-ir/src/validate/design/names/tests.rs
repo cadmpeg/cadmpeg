@@ -56,6 +56,7 @@ fn named_by_prototype(instance: bool) -> CadIr {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     ir.design.containers.push(Container::Ordered {
         id: id("container", "child-timeline"),

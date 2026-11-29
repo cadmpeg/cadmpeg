@@ -173,6 +173,7 @@ fn design(names: &[&str], at: &str, bodies: Vec<Body>) -> Design {
             native_ref: None,
         }],
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     let held = bodies.iter().map(|body| body.id.clone()).collect();
     ir.geometry.bodies = bodies;
@@ -337,6 +338,7 @@ fn a_scope_with_configurations_and_no_active_one_states_no_evaluation() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     let losses = project_without_blobs(&mut design, &rolled_back(11, 7));
     assert!(design.ir.design.evaluations.is_empty());

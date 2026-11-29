@@ -184,6 +184,7 @@ fn project_timeline(
         occurrences: BTreeMap::new(),
         current: vec![current],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     Ok(())
 }

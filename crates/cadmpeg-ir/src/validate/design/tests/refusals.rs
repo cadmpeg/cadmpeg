@@ -91,6 +91,7 @@ fn rolled_back(pick: &Value) -> CadIr {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     ir.design.features = vec![a, b];
     let records = crate::examples::unit_cube().unwrap().geometry;

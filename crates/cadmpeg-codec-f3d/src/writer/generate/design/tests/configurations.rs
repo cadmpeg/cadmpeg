@@ -110,6 +110,7 @@ fn configuration(name: &str) -> DesignConfiguration {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     }
 }
 

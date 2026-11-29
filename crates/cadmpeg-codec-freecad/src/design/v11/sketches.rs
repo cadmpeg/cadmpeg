@@ -236,7 +236,7 @@ pub(super) fn project(
             .iter()
             .filter_map(|container| match container {
                 Container::Ordered { id, members, .. } => Some((id, members)),
-                Container::Unordered { .. } => None,
+                Container::Unordered { .. } | Container::Unstated { .. } => None,
             })
             .flat_map(|(id, members)| {
                 members
@@ -265,7 +265,9 @@ pub(super) fn project(
                     rollback: Some(Rollback::Before(first)),
                     ..
                 } => Some(members.iter().skip_while(move |member| *member != first)),
-                Container::Ordered { .. } | Container::Unordered { .. } => None,
+                Container::Ordered { .. }
+                | Container::Unordered { .. }
+                | Container::Unstated { .. } => None,
             })
             .flatten()
             .filter_map(|member| match member {

@@ -591,6 +591,7 @@ fn a_configuration_is_restated_without_what_its_record_does_not_state() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: Some(key.to_owned()),
+        unstated: None,
     };
     let mut ir = CadIr::empty();
     ir.model.configurations = vec![

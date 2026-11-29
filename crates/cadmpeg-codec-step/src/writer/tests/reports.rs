@@ -202,6 +202,7 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
             units: None,
+            unstated: None,
         });
 
     let report = write_step(
@@ -1213,7 +1214,7 @@ fn ap203e1_reports_hidden_presentation_layer_visibility_loss() {
         parent: None,
         description: None,
         visible: Some(false),
-        items: vec![PresentationItem::Body { body }.into()],
+        items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
         native_ref: None,
     });
     let mut output = Vec::new();

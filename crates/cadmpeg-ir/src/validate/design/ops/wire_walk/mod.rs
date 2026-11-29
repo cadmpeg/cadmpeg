@@ -383,6 +383,7 @@ impl WireWalk for Arrangement {
             id,
             configuration: _,
             appearances: _,
+            unstated: _,
         } = self;
         let owner = id.as_str();
         overrides.walk_wire(owner, out);
@@ -441,7 +442,8 @@ impl WireWalk for Container {
                 members: _,
                 kind: _,
                 id: _,
-            } => {}
+            }
+            | Self::Unstated { members: _, id: _ } => {}
         }
     }
 }
@@ -524,6 +526,7 @@ impl WireWalk for DesignConfiguration {
             id,
             comment: _,
             active_arrangements: _,
+            unstated: _,
         } = self;
         let owner = id.as_str();
         overrides.walk_wire(owner, out);
@@ -568,6 +571,7 @@ impl WireWalk for DesignScope {
             current: _,
             active_configuration: _,
             active_arrangements: _,
+            unstated: _,
         } = self;
         occurrences.walk_wire(owner, out);
     }

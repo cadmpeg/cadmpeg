@@ -1121,6 +1121,7 @@ fn an_override_keyed_by_a_given_up_record_is_released() {
         moves: Vec::new(),
         nested: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     ir.design.parameters.push(length.clone());
     ir.finalize();
@@ -1277,6 +1278,7 @@ fn a_scope_that_loses_a_root_keeps_its_other_roots() {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     ir.finalize();
     let (outcome, _) = run(

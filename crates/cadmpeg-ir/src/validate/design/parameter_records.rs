@@ -190,7 +190,7 @@ fn check_owner(
                         "parameter's owner {container} is an unordered container"
                     ),
                 ),
-                Some(Container::Ordered { .. })
+                Some(Container::Ordered { .. } | Container::Unstated { .. })
                     if index.scope_of(MemberKey::Container(container)) != Some(scope) =>
                 {
                     super::error(
@@ -202,7 +202,7 @@ fn check_owner(
                         ),
                     );
                 }
-                Some(Container::Ordered { .. }) => {}
+                Some(Container::Ordered { .. } | Container::Unstated { .. }) => {}
             }
         }
         Some(ParameterOwner::Attribute(attribute)) => {

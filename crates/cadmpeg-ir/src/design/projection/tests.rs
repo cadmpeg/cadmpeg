@@ -31,6 +31,7 @@ fn scope(definition: ProductDefinitionId) -> DesignScope {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     }
 }
 
@@ -160,6 +161,7 @@ fn restated_document() -> CadIr {
             moves: Vec::new(),
             nested: Vec::new(),
             native_ref: None,
+            unstated: None,
         });
     ir.model
         .configurations
@@ -508,6 +510,7 @@ fn arrangement_inputs(field: ArrangementField) -> &'static [ModelConfigurationFi
         ArrangementField::Name => &[ModelConfigurationField::Name],
         ArrangementField::NativeRef => &[ModelConfigurationField::NativeRef],
         ArrangementField::Scope
+        | ArrangementField::Unstated
         | ArrangementField::Kind
         | ArrangementField::Configuration
         | ArrangementField::Overrides

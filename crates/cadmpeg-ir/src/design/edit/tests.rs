@@ -287,6 +287,7 @@ fn timeline() -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     document.design.features = vec![
         operation(1, FeatureOperation::Spreadsheet(id("spreadsheet", 1))),
@@ -404,6 +405,7 @@ fn with_base(document: &mut CadIr) {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     document.design.scopes[0].active_configuration = Some(configuration(9));
     for evaluation in &mut document.design.evaluations {
@@ -553,6 +555,7 @@ fn a_dimension_resolves_through_the_active_configuration() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     document.design.scopes[0].active_configuration = Some(configuration(1));
     assert_eq!(
@@ -588,6 +591,7 @@ fn a_dimension_inherits_the_nearest_configured_cache() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     };
     let mut child = base.clone();
     child.id = configuration(2);
@@ -669,6 +673,7 @@ fn stateless_features_follow_their_configuration() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     assert_eq!(
         document.is_stateless(&feature(3), Some(&configuration(1))),
@@ -902,6 +907,7 @@ fn a_resolver_reports_a_configuration_that_is_its_own_ancestor() {
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
             native_ref: None,
+            unstated: None,
         });
     }
     assert!(matches!(
@@ -966,6 +972,7 @@ fn set_dimension_marks_dependents_and_recomputes_caches() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     with_base(&mut document);
 
@@ -1106,6 +1113,7 @@ fn arrangement(key: u32, parameters: BTreeMap<ParameterId, ParameterOverride>) -
         moves: Vec::new(),
         nested: Vec::new(),
         native_ref: None,
+        unstated: None,
     }
 }
 
@@ -1141,6 +1149,7 @@ fn an_occurrence_value_resolves_through_the_arrangement_in_force() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     with_base(&mut document);
     let doubled = BTreeMap::from([(
@@ -1170,6 +1179,7 @@ fn an_occurrence_value_resolves_through_the_arrangement_in_force() {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     document.design.scopes[1].occurrences = BTreeMap::from([
         (
@@ -1465,6 +1475,7 @@ fn removing_a_member_rebases_and_retargets() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     document.design.scopes[0].active_configuration = Some(configuration(1));
     for evaluation in &mut document.design.evaluations {
@@ -1840,6 +1851,7 @@ fn configured() -> CadIr {
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
             native_ref: None,
+            unstated: None,
         });
     }
     let scope = &mut document.design.scopes[0];

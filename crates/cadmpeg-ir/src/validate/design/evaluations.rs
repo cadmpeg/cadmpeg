@@ -103,11 +103,11 @@ fn has_own_result(
     feature: &Feature,
     configuration: Option<&str>,
 ) -> Option<bool> {
-    let operation = &index.definition_in(feature, configuration, None).operation;
+    let operation = &index.definition_in(feature, configuration, None)?.operation;
     if matches!(operation, FeatureOperation::Native { .. }) {
         return None;
     }
-    if is_stateless(index, feature, configuration) {
+    if is_stateless(index, feature, configuration)? {
         return Some(false);
     }
     Some(!operation.places_occurrences())
@@ -292,7 +292,7 @@ pub(super) fn check_evaluations(
         };
         if let OfKey::State(position) = of {
             let resultless = unordered_feature(index, position).filter(|feature| {
-                !is_stateless(index, feature, configuration)
+                is_stateless(index, feature, configuration) == Some(false)
                     && has_own_result(index, feature, configuration) == Some(false)
             });
             if let Some(member) = resultless {
@@ -307,7 +307,7 @@ pub(super) fn check_evaluations(
             }
         }
         if let Some(feature) = feature.and_then(|feature| index.features.get(feature)) {
-            if is_stateless(index, feature, configuration) {
+            if is_stateless(index, feature, configuration) == Some(true) {
                 super::error(
                     findings,
                     id,
@@ -317,9 +317,11 @@ pub(super) fn check_evaluations(
                     ),
                 );
             } else if matches!(of, OfKey::Tool(_))
-                && super::ops::builds_tool_body(
-                    &index.definition_in(feature, configuration, None).operation,
-                ) == Some(false)
+                && index
+                    .definition_in(feature, configuration, None)
+                    .is_some_and(|definition| {
+                        super::ops::builds_tool_body(&definition.operation) == Some(false)
+                    })
             {
                 super::error(
                     findings,
@@ -518,13 +520,15 @@ pub(in crate::validate) fn state_chains<'a>(
 /// states what decides it: the feature's `suppressed` resolves to true in
 /// `configuration`, or the operation of the definition that applies there
 /// cannot change a state. A suppression bound to a parameter resolves through
-/// the parameter's value in `configuration`.
+/// the parameter's value in `configuration`. `None` where the overrides of
+/// `configuration` are not known.
 pub(super) fn is_stateless(
     index: &DesignRecords<'_>,
     feature: &Feature,
     configuration: Option<&str>,
-) -> bool {
-    let chain = index.configuration_chain(configuration);
+) -> Option<bool> {
+    let scope = index.scope_of(MemberKey::Feature(feature.id.as_str()));
+    let chain = index.configuration_chain(scope, configuration)?;
     let suppressed = chain
         .iter()
         .find_map(|configuration| {
@@ -542,12 +546,10 @@ pub(super) fn is_stateless(
             }
         });
     if suppressed == Some(true) {
-        return true;
+        return Some(true);
     }
-    index
-        .definition_in(feature, configuration, None)
-        .operation
-        .cannot_change_state()
+    let definition = index.definition_in(feature, configuration, None)?;
+    Some(definition.operation.cannot_change_state())
 }
 
 /// The bodies a definition lists in `bodies` and in its `instance_bodies`.
@@ -813,8 +815,9 @@ fn check_stored_features(index: &DesignRecords<'_>, findings: &mut Vec<Finding>)
             .active_configuration
             .as_ref()
             .map(ConfigurationId::as_str);
-        let FeatureOperation::Stored { bodies, .. } =
-            &index.definition_in(feature, active, None).operation
+        let Some(FeatureOperation::Stored { bodies, .. }) = index
+            .definition_in(feature, active, None)
+            .map(|definition| &definition.operation)
         else {
             continue;
         };
