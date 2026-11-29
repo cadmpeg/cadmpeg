@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::indexing_slicing))]
+#![cfg_attr(test, allow(clippy::indexing_slicing))]
 //! Decode offline Onshape bundles into CADIR.
 //!
 //! <!-- generated: capability onshape -->
@@ -31,7 +31,7 @@ impl OnshapeCodec {
     }
 }
 impl CodecBackend for OnshapeCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::FORMAT);
+    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
     fn detect_impl(
         &self,
         ctx: &DecodeContext<'_>,

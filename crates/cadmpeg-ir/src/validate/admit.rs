@@ -43,12 +43,11 @@ impl Admission {
     }
 
     /// Whether `finding` counts toward this route: its rule is listed, and
-    /// it is no finding of the design or process layer, which gives up no
+    /// it is no finding of the design layer, which gives up no
     /// content (§3.3) though it reports a listed rule inside a stored state.
     #[must_use]
     pub fn admits(&self, finding: &Finding) -> bool {
-        !matches!(finding.check, Check::Design | Check::Process)
-            && self.rules.contains(&finding.rule)
+        !matches!(finding.check, Check::Design) && self.rules.contains(&finding.rule)
     }
 
     /// The rules of this route.
@@ -629,21 +628,19 @@ mod tests {
             .first()
             .cloned()
             .expect("the core route lists a rule");
-        for check in [Check::Design, Check::Process] {
-            let finding = Finding {
-                check,
-                rule: listed.clone(),
-                severity: Severity::Error,
-                message: "resolved state: a listed rule inside a stored state".into(),
-                entity: None,
-                related: Vec::new(),
-            };
-            assert!(!DRAFT_CORE.admits(&finding));
-        }
+        let finding = Finding {
+            check: Check::Design,
+            rule: listed,
+            severity: Severity::Error,
+            message: "resolved state: a listed rule inside a stored state".into(),
+            entity: None,
+            related: Vec::new(),
+        };
+        assert!(!DRAFT_CORE.admits(&finding));
     }
 
-    /// The routes list model-class rules of the validator only: no design or
-    /// process rule (§3.3) and no codec's own rule.
+    /// The routes list model-class rules of the validator only: no design
+    /// rule (§3.3) and no codec's own rule.
     #[test]
     fn routes_list_only_model_class_validator_rules() {
         for allowed in [DRAFT_CORE, RHINO_DRAFT, RHINO_INSTANCE, CATIA_ADMISSION] {
@@ -652,7 +649,6 @@ mod tests {
                 assert!(
                     !name.contains('/')
                         && !name.starts_with("design.")
-                        && !name.starts_with("process.")
                         && !name.starts_with("test."),
                     "{name}"
                 );

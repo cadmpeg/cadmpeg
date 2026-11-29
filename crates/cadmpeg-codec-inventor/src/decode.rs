@@ -1019,7 +1019,7 @@ fn decode_container<'a>(
         .and_then(|layers| {
             layers
                 .iter()
-                .find(|matched| matched.format() == cadmpeg_asm::dialect::FORMAT)
+                .find(|matched| matched.format() == cadmpeg_asm::dialect::registry_ids::FORMAT)
         })
     {
         losses.extend(kernel_dialect_loss(kernel));
@@ -1457,6 +1457,9 @@ fn decode_container<'a>(
                     )));
                 }
                 losses.extend(nested_visibility_loss(assembly_projection.nested_hidden));
+                losses.extend(grounding_placement_loss(
+                    assembly_projection.grounding_without_placement,
+                ));
                 // An occurrence given up below has its one loss there.
                 let mut kept = assembly_projection
                     .unresolved_placements
@@ -2457,6 +2460,14 @@ pub(crate) fn nested_visibility_loss(nested_hidden: usize) -> Option<LossNote> {
     (nested_hidden != 0).then(|| {
         InventorLossCode::AssemblyVisibilityNestedNative.note(format!(
             "Retained {nested_hidden} hidden occurrence(s) below a root occurrence in native records."
+        ))
+    })
+}
+
+fn grounding_placement_loss(count: usize) -> Option<LossNote> {
+    (count != 0).then(|| {
+        InventorLossCode::AssemblyGroundingPlacementMissing.note(format!(
+            "Could not transfer {count} grounding joint(s) without a placement frame."
         ))
     })
 }
