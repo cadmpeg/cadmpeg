@@ -154,10 +154,8 @@ fn an_assembly_context_is_pairs_beside_the_operation() {
 
 #[test]
 fn the_operation_arms_take_the_adjacent_tag() {
-    assert_eq!(
-        to_value(&FeatureOperation::MaterialRemoval),
-        json!({"kind": "material_removal"})
-    );
+    assert!(serde_json::from_str::<FeatureOperation>(r#"{"kind":"material_removal"}"#).is_err());
+    assert!(serde_json::from_str::<OperationFamily>(r#""material_removal""#).is_err());
     assert_eq!(
         to_value(&FeatureOperation::Unresolved {
             family: OperationFamily::HelicalSweep
