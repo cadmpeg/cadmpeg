@@ -17,6 +17,20 @@ const REGENERATE: &str =
     "UPDATE_GOLDEN=1 cargo test -p cadmpeg-ir --features schema-order --test committed_schema";
 
 #[test]
+fn sidecar_schema_opens_root_and_report() {
+    let schema: Value = serde_json::from_str(cadmpeg_ir::DECODE_SIDECAR_JSON_SCHEMA).unwrap();
+    assert_ne!(
+        schema.get("additionalProperties"),
+        Some(&Value::Bool(false))
+    );
+    assert_eq!(schema["properties"]["report"]["type"], "object");
+    assert_ne!(
+        schema["properties"]["report"].get("additionalProperties"),
+        Some(&Value::Bool(false))
+    );
+}
+
+#[test]
 fn committed_json_schemas_equal_the_derived_schemas() {
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
     for (file, committed, derived) in [

@@ -1205,7 +1205,9 @@ mod tests {
             );
             let text = json::to_string(&sidecar).expect("serialize sidecar");
             assert_eq!(
-                crate::source_fidelity::DecodeSidecar::from_json(&text).unwrap(),
+                crate::source_fidelity::DecodeSidecar::read(&text)
+                    .map(|(sidecar, _)| sidecar)
+                    .unwrap(),
                 sidecar
             );
             assert_eq!(text.matches(r#""position":"derived""#).count(), 1);
@@ -1213,7 +1215,8 @@ mod tests {
                 r#""position":"derived""#,
                 r#""position":"derived","position":"unknown""#,
             );
-            let error = crate::source_fidelity::DecodeSidecar::from_json(&duplicate)
+            let error = crate::source_fidelity::DecodeSidecar::read(&duplicate)
+                .map(|(sidecar, _)| sidecar)
                 .expect_err("a repeated field key cannot replace its first value");
             assert!(
                 error.to_string().contains("duplicate key position"),
