@@ -94,7 +94,6 @@ fn edge_and_vertex_appearance_bindings_have_counted_export_loss() {
             appearance: appearance.id.clone(),
             precedence: None,
             source_entity_id: None,
-            object_type: None,
             visible: None,
             channels: std::collections::BTreeMap::default(),
             native_ref: None,

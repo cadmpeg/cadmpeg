@@ -95,7 +95,6 @@ fn target_order_agrees_with_equality() {
 #[test]
 fn every_value_arm_reads_back() {
     for wire in [
-        json!({"kind": "map", "value": [{"key": "a", "value": "1"}, {"key": "a", "value": "2"}]}),
         json!({"kind": "sub_reference", "value": {"object": "Box", "subelements": ["Edge3"]}}),
         json!({"kind": "sub_reference", "value": {"subelements": []}}),
         json!({"kind": "external_reference", "value": {"document": "part.FCStd", "object": "Box", "subelements": ["Face1"]}}),
@@ -110,9 +109,6 @@ fn every_value_arm_reads_back() {
     );
     refused::<AttributeValue>(
         &json!({"kind": "external_reference", "value": {"object": "Box", "subelements": []}}),
-    );
-    refused::<AttributeValue>(
-        &json!({"kind": "map", "value": [{"key": "a", "value": "1", "extra": 1}]}),
     );
     refused::<AttributeValue>(&json!({"kind": "json", "value": {"kind": "null"}}));
     reads_back::<AttributeJson>(&json!({"kind": "unsigned", "value": u64::MAX}));

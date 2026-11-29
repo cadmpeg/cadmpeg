@@ -233,10 +233,13 @@ pub struct DefinitionOverride {
         deserialize_with = "deserialize_part_number"
     )]
     pub part_number: Option<PartNumber>,
-    /// The definition's source-defined bill-of-materials fields; an absent key
-    /// leaves the resolved value.
-    #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
-    pub bom_properties: BTreeMap<NonBlankString, String>,
+    /// The definition's summary title, where this configuration states one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_title"
+    )]
+    pub title: Option<String>,
 }
 
 /// A configuration's part number: a text of its own, or a rule evaluated at
@@ -554,6 +557,7 @@ cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_parent<T>, T, "parent");
 cadmpeg_core::named_optional_field!(deserialize_position<T>, T, "position");
 cadmpeg_core::named_optional_field!(deserialize_part_number<T>, T, "part_number");
+cadmpeg_core::named_optional_field!(deserialize_title<T>, T, "title");
 cadmpeg_core::named_optional_field!(deserialize_prototype<T>, T, "prototype");
 cadmpeg_core::named_optional_field!(deserialize_source_name<T>, T, "source_name");
 cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");

@@ -4,8 +4,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::text::NonBlankString;
-
 use super::records::DesignRecords;
 use crate::design::configuration::{
     Arrangement, ArrangementKind, ArrangementRef, DefinitionOverride, FeatureStateOverride,
@@ -842,7 +840,7 @@ fn check_definition_override(
         || value.label.is_some()
         || value.description.is_some()
         || value.part_number.is_some()
-        || !value.bom_properties.is_empty();
+        || value.title.is_some();
     if !states_field {
         super::error(
             findings,
@@ -855,17 +853,10 @@ fn check_definition_override(
     }
     match (&value.part_number, kind) {
         (Some(PartNumber::DocumentName), _) => {
-            let title = NonBlankString::new("Title");
-            let has_title = |properties: &BTreeMap<NonBlankString, String>| {
-                title
-                    .as_ref()
-                    .is_some_and(|title| properties.contains_key(title))
-            };
             let named = value.source_name.is_some()
-                || has_title(&value.bom_properties)
-                || record.is_some_and(|record| {
-                    record.source_name.is_some() || has_title(&record.bom_properties)
-                });
+                || value.title.is_some()
+                || record
+                    .is_some_and(|record| record.source_name.is_some() || record.title.is_some());
             if !named {
                 super::error(
                     findings,

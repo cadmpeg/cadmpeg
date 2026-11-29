@@ -7109,7 +7109,6 @@ pub(crate) fn resolve_face_appearance_bindings(
                 appearance: appearance_id,
                 precedence: None,
                 source_entity_id: None,
-                object_type: None,
                 visible: None,
                 channels: std::collections::BTreeMap::new(),
                 native_ref: None,

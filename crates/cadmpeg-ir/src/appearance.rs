@@ -331,13 +331,6 @@ pub struct AppearanceBinding {
         deserialize_with = "deserialize_source_entity_id"
     )]
     pub source_entity_id: Option<String>,
-    /// Design `MetaStream` object type, such as `Body`.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_object_type"
-    )]
-    pub object_type: Option<String>,
     /// Whether this presentation binding is visible; `None` means that the
     /// source does not provide an explicit binding-level visibility value.
     #[serde(
@@ -375,7 +368,6 @@ cadmpeg_core::named_optional_field!(deserialize_bump, BumpMap, "bump");
 cadmpeg_core::named_optional_field!(deserialize_coordinates, NonBlankString, "coordinates");
 cadmpeg_core::named_optional_field!(deserialize_precedence, AppearancePrecedence, "precedence");
 cadmpeg_core::named_optional_field!(deserialize_source_entity_id, String, "source_entity_id");
-cadmpeg_core::named_optional_field!(deserialize_object_type, String, "object_type");
 cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
 cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 

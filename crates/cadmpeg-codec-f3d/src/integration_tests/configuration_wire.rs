@@ -962,14 +962,11 @@ fn a_document_name_part_number_is_written_as_its_text() {
     let mut read = saved(decoded.ir());
     let b = named_mut(&mut read, "B");
     let scope = b.scope.clone();
-    let mut definition = DefinitionOverride {
+    let definition = DefinitionOverride {
         part_number: Some(PartNumber::DocumentName),
+        title: Some("Bracket".to_owned()),
         ..DefinitionOverride::default()
     };
-    definition.bom_properties.insert(
-        cadmpeg_core::text::NonBlankString::new("Title").unwrap(),
-        "Bracket".to_owned(),
-    );
     b.overrides.definitions.insert(scope, definition);
     let round_trip = written(&read, decoded.source_fidelity());
     assert_eq!(part_number(round_trip.ir(), "B"), Some("Bracket"));
