@@ -556,10 +556,9 @@ impl AsmEditSet {
         })?;
         let payload = bytes
             .get_mut(offset..end)
-            .and_then(|payload| <&mut [u8; 8]>::try_from(payload).ok())
             .ok_or_else(|| CodecError::Malformed("native double payload is truncated".into()))?;
-        if f64::from_le_bytes(*payload) != value {
-            *payload = (value + 0.0).to_le_bytes();
+        if cadmpeg_core::decode::View::f64_le_at(payload, 0) != Some(value) {
+            payload.copy_from_slice(&(value + 0.0).to_le_bytes());
         }
         Ok(())
     }
