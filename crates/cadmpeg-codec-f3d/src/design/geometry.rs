@@ -36,6 +36,7 @@ macro_rules! geometric {
 }
 
 mod counted_incidence;
+pub(super) mod loop_nesting;
 pub(super) mod member_loop_union;
 
 /// Radians between the departure tangents of two arrangement edges at one

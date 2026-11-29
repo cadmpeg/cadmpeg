@@ -658,3 +658,78 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
         .iter()
         .any(|note| note.code == F3dLossCode::FeatureExtrudeProfileGroupUnionAssumed.kind()));
 }
+
+#[test]
+fn bound_whole_loop_region_that_holds_an_unlisted_loop_divides_with_a_loss() {
+    // Loop 0 holds loop 2, and loop 2 holds loop 1.
+    let (sketch, entities, curves, _) = fixture_with(
+        vec![
+            json!({"kind": "circle", "center": {"u": 0.0, "v": 0.0}, "radius": 9.0}),
+            json!({"kind": "circle", "center": {"u": 0.0, "v": 0.0}, "radius": 1.0}),
+            json!({"kind": "circle", "center": {"u": 0.0, "v": 0.0}, "radius": 4.0}),
+        ],
+        &[&[0], &[1], &[2]],
+        &[1],
+    );
+    let regions = |regions: Vec<SketchProfileRegion>| {
+        ProfileRef::Planar(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).unwrap())
+    };
+    let mut feature: Feature = json::from_value(json!({
+        "id": "synthetic:test:feature#join", "ordinal": 0, "suppressed": false,
+        "definition": {"kind": "operation", "value": {"kind": "extrude", "value": {
+            "profile": json::to_value(regions(vec![SketchProfileRegion::loops(0, vec![1]).unwrap()])).unwrap(),
+            "direction": {"kind": "profile_normal"}, "start": {"kind": "profile_plane"},
+            "extent": {"kind": "one_sided", "side": {"termination": {"kind": "blind", "length": 1.0}}},
+            "op": "join", "solid": true}}}, "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []})).unwrap();
+    let work = ProfileGeometryWork::new();
+    let losses = crate::test_support::with_decode_context(|ctx| {
+        let sketches = [sketch.clone()];
+        bind_extrude_profile_selections(
+            std::slice::from_mut(&mut feature),
+            &[],
+            &[],
+            &[],
+            &sketches,
+            &SketchCurveSelectionResolution {
+                scopes: &[],
+                groups: &[],
+                operands: &[],
+                profile_curves: &[],
+                placements: &[],
+                curve_identities: &curves,
+                sketches: &sketches,
+                sketch_entities: &entities,
+                spatial_sketches: &[],
+                spatial_sketch_entities: &[],
+            },
+            ExtrudeProfileResolution {
+                entities: &entities,
+                spatial_sketches: &[],
+                spatial_entities: &[],
+                histories: &[],
+                scope_histories: &HashMap::new(),
+                linear_tolerance: REGION_TOLERANCE,
+                angular_tolerance: ANGULAR_TOLERANCE,
+                profile_work: &work,
+                ctx,
+            },
+        )
+    })
+    .unwrap();
+    let cadmpeg_ir::features::FeatureDefinition::Operation(
+        cadmpeg_ir::features::FeatureOperation::Extrude { profile, .. },
+    ) = feature.evaluation.into_parts().0
+    else {
+        panic!("Extrude");
+    };
+    assert_eq!(
+        profile,
+        regions(vec![
+            SketchProfileRegion::loops(0, vec![2]).unwrap(),
+            SketchProfileRegion::loops(2, vec![1]).unwrap(),
+        ])
+    );
+    assert!(losses
+        .iter()
+        .any(|note| note.code == F3dLossCode::FeatureProfileRegionDivisionAssumed.kind()));
+}

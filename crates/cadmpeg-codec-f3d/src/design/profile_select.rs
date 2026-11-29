@@ -530,6 +530,49 @@ struct ExtrudeBindInputs<'a> {
     resolution: ExtrudeProfileResolution<'a>,
 }
 
+/// Replace the whole-loop regions of an Extrude's sketch-region profile by
+/// the atomic regions that cover them. True when a region was divided.
+fn divide_loop_regions(
+    feature: &mut cadmpeg_ir::features::Feature,
+    sketches: &[cadmpeg_ir::sketches::Sketch],
+    resolution: &ExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegions};
+    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    let mut divided = Ok(false);
+    feature.evaluation.edit(|definition, _| {
+        divided = (|| -> Result<bool, CodecError> {
+            let FeatureDefinition::Operation(FeatureOperation::Extrude {
+                profile: ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch, regions }),
+                ..
+            }) = definition
+            else {
+                return Ok(false);
+            };
+            let Some(source) = sketches.iter().find(|source| source.id == *sketch) else {
+                return Ok(false);
+            };
+            let Some(atomic) = crate::design::geometry::loop_nesting::atomic_loop_regions(
+                source,
+                resolution.entities,
+                regions,
+                resolution.linear_tolerance,
+                resolution.profile_work,
+                resolution.ctx,
+            )?
+            else {
+                return Ok(false);
+            };
+            let Ok(atomic) = SketchProfileRegions::try_from(atomic) else {
+                return Ok(false);
+            };
+            *regions = atomic;
+            Ok(true)
+        })();
+    });
+    divided
+}
+
 fn bind_one_extrude_profile_selection(
     feature: &mut cadmpeg_ir::features::Feature,
     inputs: &ExtrudeBindInputs<'_>,
@@ -1322,6 +1365,14 @@ fn bind_one_extrude_profile_selection(
             })();
         });
         edit_result?;
+        if divide_loop_regions(feature, sketches, &resolution)? {
+            losses.push(
+                crate::loss::F3dLossCode::FeatureProfileRegionDivisionAssumed.note(format!(
+                    "Feature {} selects the atomic regions of a whole-loop region that holds sketch loops its hole list does not name.",
+                    feature.id
+                )),
+            );
+        }
         if let Some((sk_id, prof_indices)) = historical_face_sketch_info {
             feature
                 .source_properties
