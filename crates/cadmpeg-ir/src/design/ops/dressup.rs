@@ -36,6 +36,7 @@ mod tests;
 /// radius or a variable draft angle.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{Q}Stations"))]
 #[serde(
     deny_unknown_fields,
     bound(
@@ -70,6 +71,7 @@ pub struct Stations<Q> {
 /// there.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{Q}ValueStation"))]
 #[serde(
     deny_unknown_fields,
     bound(

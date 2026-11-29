@@ -23,7 +23,7 @@ use crate::test_support::test_drawing_and_trimming::legacy_two_hole_single_paren
 use crate::test_support::test_drawing_and_trimming::test_legacy_plane_children::{
     legacy_dangling_child_single_parent_file, legacy_dangling_only_child_single_parent_file,
     legacy_independent_hole_single_parent_file, legacy_unlinked_child_single_parent_file,
-    positive_plane_single_parent_file,
+    positive_plane_single_parent_file_with_children,
 };
 use crate::test_support::test_owned::owned_test_file;
 use crate::test_support::test_owned::owned_test_file_with_global;
@@ -1529,26 +1529,30 @@ fn decode_preserves_external_logical_reference_index_in_v4_and_v5_profiles() {
 #[test]
 fn positive_plane_child_does_not_make_the_parent_partial() {
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(positive_plane_single_parent_file(global)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let parent = result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.surface.as_str() == "iges:model:surface#D1")
-        .expect("parent face");
-    assert!(!parent.loops.is_partial());
-    assert_eq!(parent.loops.stated().count(), 1);
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .all(|loss| !loss.message.contains("legacy single-parent plane hole")));
+    for children in ["402,1,1,1,3;", "402,1,2,1,3,99;", "402,1,2,1,3,XX;"] {
+        let result = IgesCodec
+            .decode(
+                &mut Cursor::new(positive_plane_single_parent_file_with_children(
+                    global, children,
+                )),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        let parent = result
+            .ir()
+            .geometry
+            .faces
+            .iter()
+            .find(|face| face.surface.as_str() == "iges:model:surface#D1")
+            .expect("parent face");
+        assert!(!parent.loops.is_partial());
+        assert_eq!(parent.loops.stated().count(), 1);
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| !loss.message.contains("legacy single-parent plane hole")));
+    }
 }
 
 #[test]

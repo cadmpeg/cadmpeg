@@ -2030,7 +2030,14 @@ fn legacy_single_parent_face(
             .and_then(|sequence| entries.get(&sequence))
             .is_some_and(|child| child.entity_type == 108 && child.form == -1)
     });
-    if !has_plane_child && children.iter().all(|(_, sequence)| sequence.is_some()) {
+    let has_independent_plane = children.iter().any(|(_, sequence)| {
+        sequence
+            .and_then(|sequence| entries.get(&sequence))
+            .is_some_and(|child| child.entity_type == 108 && child.form == 1)
+    });
+    if !has_plane_child
+        && (has_independent_plane || children.iter().all(|(_, sequence)| sequence.is_some()))
+    {
         return Ok(None);
     }
 
