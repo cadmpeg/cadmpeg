@@ -150,7 +150,6 @@ fn design(names: &[&str], at: &str, bodies: Vec<Body>) -> Design {
             },
             placement: None,
             component: None,
-            driven_by: None,
             native_ref: None,
         });
         members.push(Member::Feature(id.clone()));

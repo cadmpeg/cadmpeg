@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Overrides of the occurrences below an occurrence.
 
-use cadmpeg_core::text::NonBlankString;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -39,16 +38,8 @@ pub struct NestedOverride {
         deserialize_with = "deserialize_visible"
     )]
     pub visible: Option<bool>,
-    /// The representation of its prototype that the nested occurrence shows.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_representation"
-    )]
-    pub representation: Option<NonBlankString>,
 }
 
 cadmpeg_core::named_optional_field!(deserialize_transform, Transform, "transform");
 cadmpeg_core::named_optional_field!(deserialize_suppressed, bool, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
-cadmpeg_core::named_optional_field!(deserialize_representation, NonBlankString, "representation");

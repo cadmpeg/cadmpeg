@@ -46,9 +46,11 @@ fn repro_cli_cuts_report_and_checks_normal_document_bundle() {
     crate::repro::run(&InputCatalog::with_builtins(), &args).unwrap();
     let bytes = std::fs::read(&output).unwrap();
     let bundle: Bundle = json::from_slice(&bytes).unwrap();
-    let parsed: CadIr = json::from_slice(&bytes).unwrap();
+    let envelope: serde_json::Value = json::from_slice(&bytes).unwrap();
+    let parsed: CadIr = json::from_value(envelope["document"].clone()).unwrap();
     assert!(parsed.fragment);
-    assert!(parsed.repro.is_some());
+    assert!(envelope["metadata"]["signature"].is_object());
+    assert!(envelope["document"].get("repro").is_none());
     assert!(cadmpeg_registry::repro::check(&bundle)
         .iter()
         .any(|finding| bundle.signature.reproduces(finding)));

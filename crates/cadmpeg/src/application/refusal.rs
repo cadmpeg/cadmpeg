@@ -26,6 +26,11 @@ use serde::Serialize;
 pub(crate) enum ApplicationError {
     /// A modeled conversion policy or capability refusal.
     Refusal(Box<ConversionRefusal>),
+    /// A refusal after an input load completed.
+    RefusalWithLoad {
+        refusal: Box<ConversionRefusal>,
+        load: Box<super::document::OwnedLoadReports>,
+    },
     /// Filesystem, I/O, malformed implementation, or artifact failure.
     Operational(anyhow::Error),
 }
@@ -36,14 +41,36 @@ impl ApplicationError {
     pub(crate) fn refusal(&self) -> Option<&ConversionRefusal> {
         match self {
             Self::Refusal(refusal) => Some(refusal.as_ref()),
+            Self::RefusalWithLoad { refusal, .. } => Some(refusal.as_ref()),
             Self::Operational(_) => None,
+        }
+    }
+
+    pub(crate) fn with_load(self, document: &super::document::LoadedDocument) -> Self {
+        match self {
+            Self::Refusal(refusal) => Self::RefusalWithLoad {
+                refusal,
+                load: Box::new(document.load_reports().into()),
+            },
+            other => other,
+        }
+    }
+
+    pub(crate) fn load_reports(&self) -> Option<super::document::LoadReports<'_>> {
+        match self {
+            Self::RefusalWithLoad { load, .. } => Some(load.as_ref().as_ref()),
+            _ => None,
         }
     }
 
     /// Preserve resource evidence while assigning the stage that requested it.
     #[must_use]
     pub(crate) fn at_stage(mut self, stage: RefusalStage) -> Self {
-        if let Self::Refusal(ref mut refusal) = self {
+        if let Self::Refusal(ref mut refusal)
+        | Self::RefusalWithLoad {
+            ref mut refusal, ..
+        } = self
+        {
             if let ConversionRefusal::ResourceLimit { stage: current, .. } = refusal.as_mut() {
                 *current = stage;
             }
@@ -130,6 +157,7 @@ impl fmt::Display for ApplicationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Refusal(refusal) => fmt::Display::fmt(refusal.as_ref(), f),
+            Self::RefusalWithLoad { refusal, .. } => fmt::Display::fmt(refusal.as_ref(), f),
             Self::Operational(error) if f.alternate() => write!(f, "{error:#}"),
             Self::Operational(error) => fmt::Display::fmt(error, f),
         }
@@ -334,7 +362,7 @@ pub(crate) enum ConversionRefusal {
     /// entry of its report.
     StrictReadRejected {
         /// The completed read report.
-        report: Vec<cadmpeg_ir::report::loss::LossNote>,
+        report: DecodeReport,
         /// The index of the entry that refused the read.
         entry: usize,
     },
@@ -532,7 +560,7 @@ impl ConversionRefusal {
                 reports: RefusalReports::default(),
             },
             Self::StrictReadRejected { report, entry } => {
-                let loss = &report[*entry];
+                let loss = &report.losses[*entry];
                 RefusalEvidence {
                     code: RefusalCode::StrictDecodeRejected,
                     message: Cow::Owned(format!(
@@ -541,7 +569,11 @@ impl ConversionRefusal {
                         loss.message
                     )),
                     detail: None,
-                    reports: RefusalReports::default(),
+                    reports: RefusalReports {
+                        decode: Some(report),
+                        check: None,
+                        export: None,
+                    },
                 }
             }
             Self::StrictDecodeRejected { rejection } => {

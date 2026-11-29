@@ -636,13 +636,11 @@ with a neutral sketch profile.
 
 ### DI-41. Pattern seed identity without a resolved seed relation
 
-**Question.** Which native relation binds the seed of a linear or mirror pattern
-when its component vectors and persistent generated-surface identities do not
-resolve a seed feature?
+**Question.** Which owned relation supplies a complete seed roster when the archive walk stops before the pattern list?
 
-**Known.** Complete component paths and generated-surface identities retain provenance, but do not certify a complete selected-feature roster. A two-seed mirror can store paths that mention only one seed. A derived cosmetic-thread output identifies a generated child, not its input seed. Feature order does not establish ownership. The reader withholds nearest-thread, preceding-object and mirror-provenance seed guesses while preserving explicit seed relations, dimensions, directions, mirror planes and Native records.
+**Known.** Linear and mirror patterns store a counted `suObList` after their mark record. Each member names a source feature through the configuration archive object map. Component paths can omit selected features. Generated cosmetic-thread children identify pattern outputs.
 
-**Need.** Decode the complete manager/instance-holder ownership and selected-list grammar, including configuration-scoped absence and conflicts. A bounded search witness or unique provenance candidate cannot establish complete selection cardinality. Circular and curve-driven seed families require their own independent selection proofs.
+**Need.** Change the selected seed roster and compare the owned lists and their configuration maps for each unparsed pattern form.
 
 ### DI-42. A configuration stream that holds the active configuration's values
 
@@ -936,6 +934,14 @@ resolve a seed feature?
 **Known.** A Keywords history element stores one `Suppressed` attribute, with the value `1`, `true` or `True` for a suppressed feature. The part stores one history for all of its configurations. A configuration snapshot changes the suppression of a feature-tree node (`sldprt.md` §2). Each configuration also stores its own `Config-N-ResolvedFeatures` lane and its own `Config-N-Partition` B-rep. The decoder applies the history's `Suppressed` attribute to every configuration, and the design states no suppression override of a configuration.
 
 **Need.** A part with two configurations and one feature, saved with the feature suppressed in the configuration that is not active and built in the active one, beside the same part saved with the feature built in both. Compare the feature's Keywords element, the `Config-N-ResolvedFeatures` lane of each configuration, and the `Contents/Features` configuration list of the two saves byte for byte.
+
+### DI-111. Hole Wizard native cells and zero diameter
+
+**Question.** Which field widths and types divide the Hole Wizard native cells, and which stored field supplies the hole diameter when the data-header diameter slot is zero?
+
+**Known.** The 18-byte data header stores six native bytes at +0, a little-endian f64 diameter at +6, and little-endian u32 `1` at +14. The diameter slot can hold zero. The 20-byte catalogue tail prefix stores little-endian u32 values `1`, `1`, and `0xffffffff` at +0, +4, and +8, then eight native bytes at +12. The native cells can contain nonzero bytes. A zero-byte suffix ends at the next declared or class-tagged archive object or at stream end.
+
+**Need.** Save a Hole Wizard hole with a fixed standard, type, and size. Change only its diameter and compare the data header, catalogue tail prefix, parameter records, and generated-profile dimensions. Then change only the catalogue size and compare the same records. Include a save whose data-header diameter slot is zero. Use the changed byte ranges to determine each native field's width and type and the diameter source for the zero-slot form.
 
 ## 6. Container record semantics
 
@@ -1266,6 +1272,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 **Known.** A `moSolidBodyFolder_c` that holds a cut list writes, after its feature, u32 `0` or `1`, six zero bytes and a `moCutListSortOptions_c` (`sldprt.md` §2.3). The decoder stores the u32 with the folder.
 
 **Need.** Save a weldment part with a cut list. Save it again after each change of one cut-list control: automatic update, automatic sort, and the sort options. Compare the u32 before `moCutListSortOptions_c`.
+
+### EV-42. The own bytes of a weldment feature
+
+**Question.** Does the u32 `1` that a weldment feature writes of its own change with a weldment option?
+
+**Known.** A `moWeldmentFeature_c` writes, after its feature-object block, u32 `0` and u32 `1`, and the next object follows them (`sldprt.md` §2.3). The decoder reads the feature only when both words have these values.
+
+**Need.** Save a weldment part. Save it again after each change of one weldment-feature option. Compare the two u32 after the feature-object block.
 
 ### EV-24. Bytes after the last top-level object
 

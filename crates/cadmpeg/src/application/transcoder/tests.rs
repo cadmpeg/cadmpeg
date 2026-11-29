@@ -286,14 +286,10 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
             bom_properties: std::collections::BTreeMap::new(),
             bodies: Vec::new(),
             native_ref: None,
-            generated_from: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
-            representations: Vec::new(),
             units: None,
-            general_tolerance: None,
-            active: None,
         });
     let conversion = prepared(
         ir,
@@ -688,6 +684,7 @@ fn prepare_cadir_for_step(ir: &CadIr, path: &Path, reject_errors: bool) -> Prepa
 fn a_design_arena_error_does_not_refuse_a_step_export_under_reject_errors() {
     use cadmpeg_ir::ids::ProductDefinitionId;
     use cadmpeg_ir::report::Severity;
+    use cadmpeg_ir::schema::ArenaRecord;
 
     let (mut document, _) = checked_design_history();
     let parameter_id = document.ir.design.parameters[0].id.to_string();
@@ -703,6 +700,30 @@ fn a_design_arena_error_does_not_refuse_a_step_export_under_reject_errors() {
         .validation
         .report()
         .expect("the check runs to its end");
+    let design = &document.ir.design;
+    let mut design_records = std::collections::BTreeSet::new();
+    macro_rules! add_design_records {
+        ($($arena:ident),+ $(,)?) => {
+            $(design_records.extend(design.$arena.iter().map(ArenaRecord::record_identity));)+
+        };
+    }
+    add_design_records!(
+        scopes,
+        containers,
+        features,
+        sketches,
+        sketch_entities,
+        sketch_constraints,
+        spatial_sketches,
+        spatial_sketch_entities,
+        spatial_sketch_constraints,
+        parameters,
+        spreadsheets,
+        sheet_metal_rules,
+        configurations,
+        arrangements,
+        evaluations,
+    );
     assert!(
         report.findings.iter().any(|finding| {
             finding.severity >= Severity::Error
@@ -715,12 +736,10 @@ fn a_design_arena_error_does_not_refuse_a_step_export_under_reject_errors() {
             .findings
             .iter()
             .filter(|finding| finding.severity >= Severity::Error)
-            .all(|finding| document
-                .ir
-                .design
-                .parameters
-                .iter()
-                .any(|parameter| { finding.entity.as_deref() == Some(parameter.id.as_str()) })),
+            .all(|finding| finding
+                .entity
+                .as_deref()
+                .is_some_and(|id| design_records.contains(id))),
         "{report:?}"
     );
     assert_eq!(planned.carried_errors(), 0);
@@ -1007,9 +1026,10 @@ fn sidecar_keys_of_cadir_write(
         origin,
     )
     .unwrap();
-    let sidecar = cadmpeg_ir::DecodeSidecar::from_json(
+    let sidecar = cadmpeg_ir::DecodeSidecar::read(
         &std::fs::read_to_string(cadmpeg_ir::decode_sidecar_path(path).unwrap()).unwrap(),
     )
+    .map(|(sidecar, _)| sidecar)
     .unwrap();
     let mut keys: Vec<String> = sidecar
         .fidelity
@@ -1131,7 +1151,6 @@ fn the_sidecar_keeps_the_annotations_of_a_written_record_that_shares_an_omitted_
         },
         placement: None,
         component: None,
-        driven_by: None,
         native_ref: None,
     });
     ir.finalize();
@@ -1150,7 +1169,7 @@ fn the_sidecar_keeps_the_annotations_of_a_written_record_that_shares_an_omitted_
         cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b"source"));
     fidelity.annotations = annotations.build();
     let origin = crate::application::document::LoadOrigin::Restored {
-        report: empty_decode_report(),
+        report: empty_decode_report().into(),
         fidelity: Box::new(fidelity.clone()),
     };
 

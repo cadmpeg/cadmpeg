@@ -444,6 +444,9 @@ pub struct SketchEntity {
     /// The model holds it in memory only.
     #[serde(skip)]
     construction_read: bool,
+    /// Instance scope of source references in this projection.
+    #[serde(skip)]
+    projection_instance: Option<String>,
     /// Source-native geometry record represented by this entity.
     #[serde(
         default,
@@ -479,6 +482,7 @@ impl SketchEntity {
             sketch,
             construction: false,
             construction_read: false,
+            projection_instance: None,
             native_ref: None,
             geometry_ref: None,
             endpoint_refs: Vec::new(),
@@ -516,6 +520,19 @@ impl SketchEntity {
     #[must_use]
     pub fn construction_read(&self) -> bool {
         self.construction_read
+    }
+
+    /// Set the instance scope used to match projected source references.
+    #[must_use]
+    pub fn with_projection_instance(mut self, instance: Option<String>) -> Self {
+        self.projection_instance = instance;
+        self
+    }
+
+    /// Return the instance scope used to match projected source references.
+    #[must_use]
+    pub fn projection_instance(&self) -> Option<&str> {
+        self.projection_instance.as_deref()
     }
 
     /// Set the source-native geometry record.

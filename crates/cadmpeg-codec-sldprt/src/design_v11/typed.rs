@@ -22,7 +22,7 @@ use super::profile_check::{Difference, Unchecked};
 use super::revolve::AxisPick;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
-use super::{datum, extrude, pattern, revolve, sketch, swept};
+use super::{datum, dressup, extrude, pattern, revolve, sketch, swept};
 use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
 use crate::records::{FeatureHistory, FeatureInputLane};
 
@@ -38,6 +38,11 @@ pub(super) struct Typed {
     /// The note of the extrudes whose depth is their record's only
     /// dimension, whatever its name.
     pub(super) assumed: Option<LossNote>,
+    pub(super) draft_sense_unread: Option<LossNote>,
+    pub(super) offset_sense_unread: Option<LossNote>,
+    pub(super) through_next_unmapped: Option<LossNote>,
+    pub(super) direction_reference_unread: Option<LossNote>,
+    pub(super) chamfer_reference_unread: Option<LossNote>,
     /// The note of the sketch curves stated construction for the state of
     /// their curve record.
     pub(super) state_construction: Option<LossNote>,
@@ -131,6 +136,7 @@ pub(super) fn project(
     let datums = datum::project(&mut timeline.features, &context, lanes, scope.angular);
     let extrudes = extrude::project(&mut timeline.features, &context);
     let revolves = revolve::project(&mut timeline.features, &context);
+    let dressups = dressup::project(&mut timeline.features, &context);
     pattern::project(&mut timeline.features, &context);
     let mut bound = HashMap::<ParameterId, Option<Quantity>>::new();
     for (parameter, quantity) in sketches
@@ -138,6 +144,7 @@ pub(super) fn project(
         .iter()
         .chain(&extrudes.bound)
         .chain(&revolves.bound)
+        .chain(&dressups.bound)
     {
         bound
             .entry(parameter.clone())
@@ -154,6 +161,46 @@ pub(super) fn project(
         &revolves.unprojected,
     );
     let assumed = assumed(&extrudes.assumed);
+    let chamfer_reference_unread = (!dressups.reference_unread.is_empty()).then(|| {
+        SldprtLossCode::DesignChamferReferenceUnread.note(format!(
+            "{} chamfers retain their dimensions as native options because their reference face and flip are not established: {}",
+            dressups.reference_unread.len(),
+            listed(dressups.reference_unread.iter().map(|id| id.as_str().to_owned()))
+        ))
+    });
+    let draft_sense_unread = (!extrudes.draft_sense_unread.is_empty()).then(|| {
+        SldprtLossCode::DesignExtrudeDraftSenseUnread.note(format!(
+            "{} extrudes retain their draft angle as a native option because its taper sense is not established: {}",
+            extrudes.draft_sense_unread.len(),
+            listed(extrudes.draft_sense_unread.iter().map(|id| id.as_str().to_owned()))
+        ))
+    });
+    let offset_sense_unread = (!extrudes.offset_sense_unread.is_empty()).then(|| {
+        SldprtLossCode::DesignExtrudeOffsetSenseUnread.note(format!(
+            "{} extrudes retain their face offset as a native option because its sense is not established: {}",
+            extrudes.offset_sense_unread.len(),
+            listed(extrudes.offset_sense_unread.iter().map(|id| id.as_str().to_owned()))
+        ))
+    });
+    let through_next_unmapped = (!extrudes.through_next_unmapped.is_empty()).then(|| {
+        SldprtLossCode::DesignExtrudeThroughNextUnmapped.note(format!(
+            "{} extrudes retain their through-next limit as a native kind because it has no equivalent neutral limit: {}",
+            extrudes.through_next_unmapped.len(),
+            listed(extrudes.through_next_unmapped.iter().map(|id| id.as_str().to_owned()))
+        ))
+    });
+    let direction_reference_unread = (!extrudes.direction_reference_unread.is_empty()).then(|| {
+        SldprtLossCode::DesignExtrudeDirectionReferenceUnread.note(format!(
+            "{} extrudes retain their resolved direction with an unread source reference: {}",
+            extrudes.direction_reference_unread.len(),
+            listed(
+                extrudes
+                    .direction_reference_unread
+                    .iter()
+                    .map(|id| id.as_str().to_owned())
+            )
+        ))
+    });
     let state_construction = state_construction(&sketches.outside_profile);
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
     let revolve_axis_lines = axis_lines(
@@ -209,6 +256,11 @@ pub(super) fn project(
         sketches,
         loss,
         assumed,
+        draft_sense_unread,
+        offset_sense_unread,
+        through_next_unmapped,
+        direction_reference_unread,
+        chamfer_reference_unread,
         state_construction,
         dimension_circles,
         profile_differs,

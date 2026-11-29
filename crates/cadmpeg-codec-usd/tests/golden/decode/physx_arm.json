@@ -487,8 +487,6 @@
       ],
       "names": [],
       "parameters": [],
-      "programs": [],
-      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -727,7 +725,6 @@
       ],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -742,7 +739,6 @@
             "usd:stage:occurrence#/Arm/Link",
             "usd:stage:occurrence#/Arm/Finger"
           ],
-          "representations": [],
           "source_name": "Arm",
           "storage": {
             "kind": "embedded"
@@ -758,7 +754,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Arm/Base/Geom"
           ],
-          "representations": [],
           "source_name": "Base",
           "storage": {
             "kind": "embedded"
@@ -772,7 +767,6 @@
           "kind": "object",
           "native_ref": "/Arm/Base/Geom",
           "occurrences": [],
-          "representations": [],
           "source_name": "Geom",
           "storage": {
             "kind": "embedded"
@@ -786,7 +780,6 @@
           "kind": "group",
           "native_ref": "/Arm/Finger",
           "occurrences": [],
-          "representations": [],
           "source_name": "Finger",
           "storage": {
             "kind": "embedded"
@@ -800,7 +793,6 @@
           "kind": "group",
           "native_ref": "/Arm/Link",
           "occurrences": [],
-          "representations": [],
           "source_name": "Link",
           "storage": {
             "kind": "embedded"
@@ -814,7 +806,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Arm"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -1276,27 +1267,12 @@
           "texture_coordinates": [],
           "triangle_groups": []
         }
-      ],
-      "view_presentations": []
+      ]
     },
     "native": {},
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {

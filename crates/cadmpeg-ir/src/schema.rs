@@ -77,10 +77,6 @@ pub enum EntityKind {
     Drawing,
     /// Semantic annotation.
     SemanticAnnotation,
-    /// Presentation document.
-    PresentationDocument,
-    /// View presentation.
-    ViewPresentation,
     /// Tessellation.
     Tessellation,
     /// Appearance asset.
@@ -137,38 +133,12 @@ pub enum EntityKind {
     DesignSpreadsheet,
     /// Sheet-metal rule.
     DesignSheetMetalRule,
-    /// Parameter program.
-    DesignProgram,
     /// Configuration of the `design` home.
     DesignConfiguration,
     /// Arrangement.
     DesignArrangement,
-    /// Publication.
-    DesignPublication,
     /// Evaluation.
     DesignEvaluation,
-    /// Setup.
-    ProcessSetup,
-    /// Operation.
-    ProcessOperation,
-    /// Machining feature.
-    ProcessFeature,
-    /// Process group.
-    ProcessGroup,
-    /// Tool.
-    ProcessTool,
-    /// Tool preset.
-    ProcessPreset,
-    /// Machine.
-    ProcessMachine,
-    /// NC program.
-    ProcessProgram,
-    /// Process parameter.
-    ProcessParameter,
-    /// Toolpath.
-    ProcessToolpath,
-    /// Process state.
-    ProcessState,
 }
 
 impl EntityKind {
@@ -208,57 +178,42 @@ impl EntityKind {
             Self::AssemblyJoint => 30,
             Self::Drawing => 31,
             Self::SemanticAnnotation => 32,
-            Self::PresentationDocument => 33,
-            Self::ViewPresentation => 34,
-            Self::Tessellation => 35,
-            Self::Appearance => 36,
-            Self::AppearanceBinding => 37,
-            Self::SourceAttribute => 38,
-            Self::PmiAnnotation => 39,
-            Self::PresentationLayer => 40,
-            Self::PhysicalMaterial => 41,
-            Self::MassProperties => 42,
-            Self::RigidBody => 43,
-            Self::Collider => 44,
-            Self::Articulation => 45,
-            Self::PhysicsScene => 46,
-            Self::SolverSettings => 47,
-            Self::DeclaredMeasure => 48,
-            Self::PointCloud => 49,
-            Self::HistoryBody => 50,
-            Self::DesignScope => 51,
-            Self::DesignContainer => 52,
-            Self::DesignFeature => 53,
-            Self::DesignSketch => 54,
-            Self::DesignSketchEntity => 55,
-            Self::DesignSketchConstraint => 56,
-            Self::DesignSpatialSketch => 57,
-            Self::DesignSpatialSketchEntity => 58,
-            Self::DesignSpatialSketchConstraint => 59,
-            Self::DesignParameter => 60,
-            Self::DesignSpreadsheet => 61,
-            Self::DesignSheetMetalRule => 62,
-            Self::DesignProgram => 63,
-            Self::DesignConfiguration => 64,
-            Self::DesignArrangement => 65,
-            Self::DesignPublication => 66,
-            Self::DesignEvaluation => 67,
-            Self::ProcessSetup => 68,
-            Self::ProcessOperation => 69,
-            Self::ProcessFeature => 70,
-            Self::ProcessGroup => 71,
-            Self::ProcessTool => 72,
-            Self::ProcessPreset => 73,
-            Self::ProcessMachine => 74,
-            Self::ProcessProgram => 75,
-            Self::ProcessParameter => 76,
-            Self::ProcessToolpath => 77,
-            Self::ProcessState => 78,
+            Self::Tessellation => 33,
+            Self::Appearance => 34,
+            Self::AppearanceBinding => 35,
+            Self::SourceAttribute => 36,
+            Self::PmiAnnotation => 37,
+            Self::PresentationLayer => 38,
+            Self::PhysicalMaterial => 39,
+            Self::MassProperties => 40,
+            Self::RigidBody => 41,
+            Self::Collider => 42,
+            Self::Articulation => 43,
+            Self::PhysicsScene => 44,
+            Self::SolverSettings => 45,
+            Self::DeclaredMeasure => 46,
+            Self::PointCloud => 47,
+            Self::HistoryBody => 48,
+            Self::DesignScope => 49,
+            Self::DesignContainer => 50,
+            Self::DesignFeature => 51,
+            Self::DesignSketch => 52,
+            Self::DesignSketchEntity => 53,
+            Self::DesignSketchConstraint => 54,
+            Self::DesignSpatialSketch => 55,
+            Self::DesignSpatialSketchEntity => 56,
+            Self::DesignSpatialSketchConstraint => 57,
+            Self::DesignParameter => 58,
+            Self::DesignSpreadsheet => 59,
+            Self::DesignSheetMetalRule => 60,
+            Self::DesignConfiguration => 61,
+            Self::DesignArrangement => 62,
+            Self::DesignEvaluation => 63,
         }
     }
 
     /// Every registered entity kind in canonical arena order.
-    pub const ALL: [Self; 79] = [
+    pub const ALL: [Self; 64] = [
         Self::Body,
         Self::Region,
         Self::Shell,
@@ -292,8 +247,6 @@ impl EntityKind {
         Self::AssemblyJoint,
         Self::Drawing,
         Self::SemanticAnnotation,
-        Self::PresentationDocument,
-        Self::ViewPresentation,
         Self::Tessellation,
         Self::Appearance,
         Self::AppearanceBinding,
@@ -322,29 +275,16 @@ impl EntityKind {
         Self::DesignParameter,
         Self::DesignSpreadsheet,
         Self::DesignSheetMetalRule,
-        Self::DesignProgram,
         Self::DesignConfiguration,
         Self::DesignArrangement,
-        Self::DesignPublication,
         Self::DesignEvaluation,
-        Self::ProcessSetup,
-        Self::ProcessOperation,
-        Self::ProcessFeature,
-        Self::ProcessGroup,
-        Self::ProcessTool,
-        Self::ProcessPreset,
-        Self::ProcessMachine,
-        Self::ProcessProgram,
-        Self::ProcessParameter,
-        Self::ProcessToolpath,
-        Self::ProcessState,
     ];
 }
 
 /// The kind and identity of a record of any registered arena.
 ///
-/// Every [`EntitySchema`] record has them. A record of the `design` or
-/// `process` home has them without the identity rewrite of [`EntitySchema`];
+/// Every [`EntitySchema`] record has them. A record of the `design` home has
+/// them without the identity rewrite of [`EntitySchema`];
 /// a design record shares the id of the `model` record it restates.
 pub trait ArenaRecord {
     /// The record's canonical arena kind.
@@ -418,7 +358,6 @@ impl_arena_record!(
     DesignSheetMetalRule,
     id
 );
-impl_arena_record!(crate::design::program::ParameterProgram, DesignProgram, id);
 impl_arena_record!(
     crate::design::configuration::DesignConfiguration,
     DesignConfiguration,
@@ -429,31 +368,7 @@ impl_arena_record!(
     DesignArrangement,
     id
 );
-impl_arena_record!(
-    crate::design::configuration::Publication,
-    DesignPublication,
-    id
-);
 impl_arena_record!(crate::design::evaluation::Evaluation, DesignEvaluation, id);
-impl_arena_record!(crate::process::setup::Setup, ProcessSetup, id);
-impl_arena_record!(crate::process::operation::Operation, ProcessOperation, id);
-impl_arena_record!(
-    crate::process::feature::MachiningFeature,
-    ProcessFeature,
-    id
-);
-impl_arena_record!(crate::process::groups::ProcessGroup, ProcessGroup, id);
-impl_arena_record!(crate::process::tool::Tool, ProcessTool, id);
-impl_arena_record!(crate::process::tool::Preset, ProcessPreset, id);
-impl_arena_record!(crate::process::tool::Machine, ProcessMachine, id);
-impl_arena_record!(crate::process::setup::Program, ProcessProgram, id);
-impl_arena_record!(
-    crate::process::groups::ProcessParameter,
-    ProcessParameter,
-    id
-);
-impl_arena_record!(crate::process::toolpath::Toolpath, ProcessToolpath, id);
-impl_arena_record!(crate::process::state::ProcessState, ProcessState, id);
 
 /// Schema behavior required for every entity admitted to a model arena.
 pub trait EntitySchema: Serialize + rewrite::typed::RewriteIdentities {
@@ -578,8 +493,8 @@ impl EntitySchema for crate::spreadsheets::Spreadsheet {
         self.id.as_str()
     }
 }
-impl_entity_schema!(crate::products::ProductDefinition, ProductDefinition, id; id, kind, source_name, label, description, part_number, bom_properties, generated_from, storage, bodies, occurrences, instance_bodies, representations, sketches, units, general_tolerance, active, native_ref);
-impl_entity_schema!(crate::products::Occurrence, Occurrence, id; id, prototype, transform, suppressed, visible, representation, overrides, name, native_ref);
+impl_entity_schema!(crate::products::ProductDefinition, ProductDefinition, id; id, kind, source_name, label, description, part_number, bom_properties, storage, bodies, occurrences, instance_bodies, sketches, units, native_ref);
+impl_entity_schema!(crate::products::Occurrence, Occurrence, id; id, prototype, transform, suppressed, visible, overrides, name, native_ref);
 impl EntitySchema for crate::products::AssemblyJoint {
     const KIND: EntityKind = EntityKind::AssemblyJoint;
 
@@ -587,28 +502,14 @@ impl EntitySchema for crate::products::AssemblyJoint {
         self.id.as_str()
     }
 }
-impl_entity_schema!(crate::drawings::Drawing, Drawing, id; id, object, kind, runtime_type, order, visible, relationships, template, views, base_view, position, scale, direction, rotation, sheet, curves, template_geometry, x_direction, scale_from, projection, perspective, edge_classes, hidden_line, parameters, assets, native_ref);
+impl_entity_schema!(crate::drawings::Drawing, Drawing, id; id, object, kind, runtime_type, visible, relationships, template, views, base_view, position, scale, direction, rotation, sheet, curves, template_geometry, x_direction, scale_from, projection, perspective, hidden_line, parameters, assets, native_ref);
 impl_entity_schema!(
     crate::semantic_annotations::SemanticAnnotation,
     SemanticAnnotation,
     id;
-    id, object, kind, runtime_type, order, text, references, value, format, number_format, position,
+    id, object, kind, runtime_type, text, references, value, format, number_format, position,
     reference_anchors, text_style, dimension_kind, text_override, upper_tolerance, lower_tolerance,
     measured_on, basic, reflex, negated, line_directions, parameters, assets, native_ref
-);
-impl EntitySchema for crate::presentation::PresentationDocument {
-    const KIND: EntityKind = EntityKind::PresentationDocument;
-
-    fn identity(&self) -> &str {
-        self.id.as_str()
-    }
-}
-impl_entity_schema!(
-    crate::presentation::ViewPresentation,
-    ViewPresentation,
-    id;
-    id, object, order, expanded, visible, display_mode, selection_style, line_width,
-    point_size, properties, native_ref
 );
 impl EntitySchema for crate::tessellation::Tessellation {
     const KIND: EntityKind = EntityKind::Tessellation;

@@ -1463,25 +1463,19 @@ fn dimension_becomes_a_measured_semantic_annotation_with_resolvable_identities()
 
     let annotation = &result.ir().model.semantic_annotations[0];
     assert_eq!(annotation.kind, SemanticAnnotationKind::Dimension);
-    assert_eq!(annotation.runtime_type, "linear_dimension");
+    assert_eq!(annotation.runtime_type.as_deref(), Some("linear_dimension"));
 
-    // Constraint 1: `object` and `native_ref` resolve against the document.
     let record = &result
         .ir()
         .native_unknowns("rhino")
         .expect("required invariant")[0];
     assert_eq!(annotation.object.as_str(), record.id.to_string());
-    assert_eq!(annotation.native_ref, record.id.to_string());
+    assert_eq!(annotation.native_ref.as_deref(), Some(record.id.as_str()));
     assert!(record
         .links
         .iter()
         .any(|link| link.as_str() == annotation.id.as_str()));
 
-    // Constraint 2: `order` is a dense u32 arena index, not the byte offset.
-    assert_eq!(annotation.order, 0);
-
-    // Constraint 3: a nil style UUID is an explicit null reference, never a
-    // dangling target.
     for role in ["dimstyle_id", "detail_measured"] {
         let targets = &annotation.references[role];
         assert_eq!(targets.len(), 1);
@@ -1551,7 +1545,7 @@ fn unresolvable_dimension_style_is_charged_without_a_dangling_reference() {
 }
 
 #[test]
-fn several_dimensions_take_dense_unique_orders_independent_of_byte_offsets() {
+fn several_dimensions_have_distinct_identities() {
     let family = [3.0_f64, 4.0, 8.0, 9.0]
         .into_iter()
         .flat_map(f64::to_le_bytes)
@@ -1574,17 +1568,15 @@ fn several_dimensions_take_dense_unique_orders_independent_of_byte_offsets() {
             ),
         )
     };
-    // Annotation types 1 and 5 are both linear, so the two records differ in
-    // content and therefore in length: byte offsets are not a dense sequence.
     let result = decode(support::archive(&[record(1), record(5), record(1)]));
-    let orders = result
+    let ids = result
         .ir()
         .model
         .semantic_annotations
         .iter()
-        .map(|annotation| annotation.order)
+        .map(|annotation| &annotation.id)
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(orders, std::collections::BTreeSet::from([0, 1, 2]));
+    assert_eq!(ids.len(), 3);
     assert_valid(&result);
 }
 
