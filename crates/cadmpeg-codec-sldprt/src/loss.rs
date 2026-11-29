@@ -632,6 +632,8 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeProfileDiffers,
     /// Extrude draft angles whose taper sense is not established.
     DesignExtrudeDraftSenseUnread,
+    /// Extrude face offsets whose sense is not established.
+    DesignExtrudeOffsetSenseUnread,
     /// Chamfer dimensions whose reference face is not established.
     DesignChamferReferenceUnread,
     /// Typed extrudes whose sketch holds no profile curve, so their `Sketch`
@@ -968,6 +970,7 @@ impl SldprtLossCode {
             Self::DesignSketchConstructionAssumed => "design.sketch-construction-assumed",
             Self::DesignExtrudeProfileDiffers => "design.extrude-profile-differs",
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
+            Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
             Self::DesignChamferReferenceUnread => "design.chamfer-reference-unread",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
@@ -1209,6 +1212,7 @@ impl SldprtLossCode {
             | Self::DesignSketchConstructionAssumed
             | Self::DesignExtrudeProfileDiffers
             | Self::DesignExtrudeDraftSenseUnread
+            | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignChamferReferenceUnread
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignSketchDimensionCircle
@@ -1352,6 +1356,7 @@ impl SldprtLossCode {
             | Self::DesignSketchConstructionAssumed
             | Self::DesignExtrudeProfileDiffers
             | Self::DesignExtrudeDraftSenseUnread
+            | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignChamferReferenceUnread
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
@@ -1905,6 +1910,7 @@ mod tests {
                 "design.sketch-construction-assumed",
                 "design.extrude-profile-differs",
                 "design.extrude-draft-sense-unread",
+                "design.extrude-offset-sense-unread",
                 "design.chamfer-reference-unread",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",

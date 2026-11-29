@@ -39,6 +39,7 @@ pub(super) struct Typed {
     /// dimension, whatever its name.
     pub(super) assumed: Option<LossNote>,
     pub(super) draft_sense_unread: Option<LossNote>,
+    pub(super) offset_sense_unread: Option<LossNote>,
     pub(super) chamfer_reference_unread: Option<LossNote>,
     /// The note of the sketch curves stated construction for the state of
     /// their curve record.
@@ -172,6 +173,13 @@ pub(super) fn project(
             listed(extrudes.draft_sense_unread.iter().map(|id| id.as_str().to_owned()))
         ))
     });
+    let offset_sense_unread = (!extrudes.offset_sense_unread.is_empty()).then(|| {
+        SldprtLossCode::DesignExtrudeOffsetSenseUnread.note(format!(
+            "{} extrudes retain their face offset as a native option because its sense is not established: {}",
+            extrudes.offset_sense_unread.len(),
+            listed(extrudes.offset_sense_unread.iter().map(|id| id.as_str().to_owned()))
+        ))
+    });
     let state_construction = state_construction(&sketches.outside_profile);
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
     let revolve_axis_lines = axis_lines(
@@ -228,6 +236,7 @@ pub(super) fn project(
         loss,
         assumed,
         draft_sense_unread,
+        offset_sense_unread,
         chamfer_reference_unread,
         state_construction,
         dimension_circles,

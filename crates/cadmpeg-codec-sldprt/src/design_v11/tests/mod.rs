@@ -1228,6 +1228,55 @@ fn a_drafted_extrude_retains_its_angle_and_reports_the_unread_sense() {
 }
 
 #[test]
+fn an_offset_from_face_extrude_retains_its_offset_and_reports_the_unread_sense() {
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::features::extents::{ExtrudeExtent, LinearTermination};
+    use cadmpeg_ir::features::selections::FaceSelection;
+    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation as OldOperation};
+    use cadmpeg_ir::scalar::PositiveLength;
+    let (mut ir, native) = sketch_and_extrude_from(
+        br#"<Keywords Name="Block"><Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">3mm</Dimension></Extrusion></Keywords>"#,
+    );
+    let source = ir
+        .model
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Boss"))
+        .unwrap();
+    source.evaluation.edit(|definition, _| {
+        let FeatureDefinition::Operation(OldOperation::Extrude {
+            extent: ExtrudeExtent::OneSided { side },
+            ..
+        }) = definition
+        else {
+            panic!("expected extrusion")
+        };
+        side.termination = LinearTermination::OffsetFromFace {
+            face: FaceSelection::Native("face".into()),
+            offset: PositiveLength::new(3.0).unwrap(),
+        };
+    });
+    let (timeline, entries, typed) = typed_timeline(&ir, &native);
+    let feature = timeline_feature(&timeline, "Boss");
+    let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("expected typed extrusion")
+    };
+    let parameter = entries.owned(&feature.id, "Depth").unwrap();
+    assert_eq!(
+        extrude
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("sldprt:face_offset")),
+        Some(&NativeOption::Length(Dimension::Parameter(
+            parameter.clone()
+        )))
+    );
+    assert_eq!(
+        typed.offset_sense_unread.unwrap().code,
+        SldprtLossCode::DesignExtrudeOffsetSenseUnread.kind()
+    );
+}
+
+#[test]
 fn a_one_sided_extrude_bound_to_its_only_dimension_names_it() {
     let (ir, native) = sketch_and_extrude_from(
         br#"<Keywords Name="Block">

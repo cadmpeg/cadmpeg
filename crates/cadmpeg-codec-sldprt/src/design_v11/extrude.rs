@@ -51,6 +51,7 @@ pub(super) struct Extrudes {
     /// compare with the stored profile, with their name and why.
     pub(super) unchecked: Vec<(FeatureId, Option<String>, Unchecked)>,
     pub(super) draft_sense_unread: Vec<FeatureId>,
+    pub(super) offset_sense_unread: Vec<FeatureId>,
 }
 
 /// What a typed extrude adds to the notes.
@@ -62,6 +63,7 @@ struct Notes {
     /// why the check did not compare them.
     profile: Option<Result<Vec<Difference>, Unchecked>>,
     draft_sense_unread: bool,
+    offset_sense_unread: bool,
 }
 
 /// Type each `Unresolved` extrude of `features`, in member order.
@@ -77,6 +79,9 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Extrud
                 feature.definition.operation = FeatureOperation::Extrude(Box::new(extrude));
                 if notes.draft_sense_unread {
                     out.draft_sense_unread.push(feature.id.clone());
+                }
+                if notes.offset_sense_unread {
+                    out.offset_sense_unread.push(feature.id.clone());
                 }
                 out.assumed.extend(
                     notes
@@ -181,8 +186,67 @@ fn extrude(
         return Err("the extrude starts off the profile plane");
     }
     let depths = Depths::new(feature, context);
+    if let ExtrudeExtent::TwoSided { first, second } = extent {
+        if matches!(first.termination, LinearTermination::OffsetFromFace { .. })
+            || matches!(second.termination, LinearTermination::OffsetFromFace { .. })
+        {
+            return Err("the extrude's two-sided offset limit is not stated");
+        }
+    }
     let span = span(extent, &depths, bound)?;
     let mut native_options = NativeOptions::new();
+    if let ExtrudeExtent::OneSided {
+        side:
+            cadmpeg_ir::features::extents::ExtrudeSide {
+                termination: LinearTermination::OffsetFromFace { offset, .. },
+                ..
+            },
+    } = extent
+    {
+        let record = feature
+            .native_ref
+            .as_deref()
+            .and_then(|native| {
+                context
+                    .histories
+                    .iter()
+                    .flat_map(|history| &history.features)
+                    .find(|record| record.id == native)
+            })
+            .ok_or("the extrude's offset source is not stated")?;
+        let source = ["Depth", "D1"]
+            .iter()
+            .find_map(|name| {
+                record
+                    .parameters
+                    .get(*name)
+                    .and_then(|text| {
+                        if *name == "Depth" {
+                            crate::history::literals::parse_positive_length_mm(text)
+                        } else {
+                            crate::history::literals::parse_positive_dimension_length_mm(text)
+                        }
+                    })
+                    .map(|value| (*name, value))
+            })
+            .or_else(|| {
+                crate::history::literals::sole_length_parameter(&record.parameters)
+                    .map(|(name, value)| (name.as_str(), value))
+            })
+            .filter(|(_, value)| value == offset)
+            .ok_or("the extrude's offset source is not stated")?;
+        let value = if let Some(parameter) = context.entries.owned(&feature.id, source.0) {
+            bound.push((parameter.clone(), Quantity::LENGTH));
+            Dimension::Parameter(parameter.clone())
+        } else {
+            Dimension::Literal(Length::from(*offset))
+        };
+        native_options.insert(
+            cadmpeg_ir::codec_name!("sldprt:face_offset"),
+            NativeOption::Length(value),
+        );
+        notes.offset_sense_unread = true;
+    }
     let draft = match extent {
         ExtrudeExtent::OneSided { side } | ExtrudeExtent::Symmetric { side } => side.draft,
         ExtrudeExtent::TwoSided { first, second } if second.draft.is_none() => first.draft,
@@ -322,7 +386,8 @@ fn limit(
             )),
         },
         LinearTermination::ThroughAll {} => Limit::ThroughAll,
-        LinearTermination::ToFace { face, offset: None } => {
+        LinearTermination::ToFace { face, offset: None }
+        | LinearTermination::OffsetFromFace { face, .. } => {
             let native = match face {
                 FaceSelection::Unresolved => None,
                 FaceSelection::Native(value) => Some(
