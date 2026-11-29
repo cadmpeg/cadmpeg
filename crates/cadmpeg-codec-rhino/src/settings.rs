@@ -445,6 +445,32 @@ impl UnitSystem {
         }))
     }
 
+    pub(crate) fn cadir_units(&self) -> Option<cadmpeg_ir::design::units::UnitSystem> {
+        use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem as CadUnitSystem};
+        let length = match self {
+            Self::Standard(unit) => match unit {
+                StandardUnit::Nanometers => UnitSymbol::Nm,
+                StandardUnit::Microns => UnitSymbol::Um,
+                StandardUnit::Millimeters => UnitSymbol::Mm,
+                StandardUnit::Centimeters => UnitSymbol::Cm,
+                StandardUnit::Meters => UnitSymbol::M,
+                StandardUnit::Kilometers => UnitSymbol::Km,
+                StandardUnit::Inches => UnitSymbol::In,
+                StandardUnit::Feet => UnitSymbol::Ft,
+                StandardUnit::Yards => UnitSymbol::Yd,
+                StandardUnit::Miles => UnitSymbol::Mi,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some(CadUnitSystem {
+            length,
+            angle: None,
+            mass: None,
+            time: None,
+        })
+    }
+
     pub(crate) fn value(&self) -> i32 {
         match self {
             Self::None => 0,
