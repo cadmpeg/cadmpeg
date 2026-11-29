@@ -630,6 +630,8 @@ pub(crate) enum SldprtLossCode {
     /// Typed extrudes whose `Sketch` pick's closed regions differ from the
     /// profile loops read from the stored records.
     DesignExtrudeProfileDiffers,
+    /// Extrude draft angles whose taper sense is not established.
+    DesignExtrudeDraftSenseUnread,
     /// Typed extrudes whose sketch holds no profile curve, so their `Sketch`
     /// pick takes no region.
     DesignExtrudeSketchEmpty,
@@ -963,6 +965,7 @@ impl SldprtLossCode {
             Self::DesignEquationSource => "design.equation-source",
             Self::DesignSketchConstructionAssumed => "design.sketch-construction-assumed",
             Self::DesignExtrudeProfileDiffers => "design.extrude-profile-differs",
+            Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
@@ -1202,6 +1205,7 @@ impl SldprtLossCode {
             | Self::DesignEquationSource
             | Self::DesignSketchConstructionAssumed
             | Self::DesignExtrudeProfileDiffers
+            | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignSketchDimensionCircle
             | Self::DesignSketchLocusUnplaced
@@ -1343,6 +1347,7 @@ impl SldprtLossCode {
             | Self::DesignEquationSource
             | Self::DesignSketchConstructionAssumed
             | Self::DesignExtrudeProfileDiffers
+            | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
@@ -1894,6 +1899,7 @@ mod tests {
                 "design.equation-source",
                 "design.sketch-construction-assumed",
                 "design.extrude-profile-differs",
+                "design.extrude-draft-sense-unread",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",

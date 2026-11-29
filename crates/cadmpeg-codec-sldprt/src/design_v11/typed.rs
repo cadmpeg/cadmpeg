@@ -38,6 +38,7 @@ pub(super) struct Typed {
     /// The note of the extrudes whose depth is their record's only
     /// dimension, whatever its name.
     pub(super) assumed: Option<LossNote>,
+    pub(super) draft_sense_unread: Option<LossNote>,
     /// The note of the sketch curves stated construction for the state of
     /// their curve record.
     pub(super) state_construction: Option<LossNote>,
@@ -156,6 +157,13 @@ pub(super) fn project(
         &revolves.unprojected,
     );
     let assumed = assumed(&extrudes.assumed);
+    let draft_sense_unread = (!extrudes.draft_sense_unread.is_empty()).then(|| {
+        SldprtLossCode::DesignExtrudeDraftSenseUnread.note(format!(
+            "{} extrudes retain their draft angle as a native option because its taper sense is not established: {}",
+            extrudes.draft_sense_unread.len(),
+            listed(extrudes.draft_sense_unread.iter().map(|id| id.as_str().to_owned()))
+        ))
+    });
     let state_construction = state_construction(&sketches.outside_profile);
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
     let revolve_axis_lines = axis_lines(
@@ -211,6 +219,7 @@ pub(super) fn project(
         sketches,
         loss,
         assumed,
+        draft_sense_unread,
         state_construction,
         dimension_circles,
         profile_differs,

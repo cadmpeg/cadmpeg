@@ -1,16 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrudes (§6.3), from the decoder's typed extrusions.
 //!
-//! An extrude whose profile is a whole sketch the design states, named by the
-//! sketch or by its feature, and whose limits are blind distances or
-//! through-all, is typed. Its profile uses the stated sketch and the decoded
-//! boundaries. A blind limit binds
-//! the dimension that holds its distance, and a merge into a part that holds
-//! no body yet is a new body (§6). An extrude whose start, limits, draft, or
-//! profile the decoder reads only in part stays `Unresolved`, and so does one
-//! whose sketch the timeline lists after it, which its `Input` profile pick
-//! cannot see. An extrude whose sketch stays `Unresolved` still binds its
-//! blind depths, each a length.
+//! An extrude's profile can name a stated sketch or retain a native selection.
+//! Blind limits bind their dimensions, and a merge into a part that holds no
+//! body yet is a new body. Draft angles whose sense is unread remain native
+//! options with a loss. A sketch outside the input state or an unrepresented
+//! start or limit leaves the operation unresolved.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -20,17 +15,17 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput, SymmetricMeasure,
+    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
 };
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features as v10;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
+use cadmpeg_ir::features::extents::{ExtrudeExtent, LinearTermination};
 use cadmpeg_ir::features::operation_settings::BooleanOp as DecodedOp;
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureId, ParameterId};
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::profile_check::{Difference, Unchecked};
@@ -52,6 +47,7 @@ pub(super) struct Extrudes {
     /// The typed extrudes whose sketch's closed regions the check did not
     /// compare with the stored profile, with their name and why.
     pub(super) unchecked: Vec<(FeatureId, Option<String>, Unchecked)>,
+    pub(super) draft_sense_unread: Vec<FeatureId>,
 }
 
 /// What a typed extrude adds to the notes.
@@ -62,6 +58,7 @@ struct Notes {
     /// How its sketch's closed regions differ from the stored profile, or
     /// why the check did not compare them.
     profile: Option<Result<Vec<Difference>, Unchecked>>,
+    draft_sense_unread: bool,
 }
 
 /// Type each `Unresolved` extrude of `features`, in member order.
@@ -75,6 +72,9 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Extrud
         match typed {
             Ok(extrude) => {
                 feature.definition.operation = FeatureOperation::Extrude(Box::new(extrude));
+                if notes.draft_sense_unread {
+                    out.draft_sense_unread.push(feature.id.clone());
+                }
                 out.assumed.extend(
                     notes
                         .assumed
@@ -179,6 +179,42 @@ fn extrude(
     }
     let depths = Depths::new(feature, context);
     let span = span(extent, &depths, bound)?;
+    let mut native_options = NativeOptions::new();
+    let draft = match extent {
+        ExtrudeExtent::OneSided { side } | ExtrudeExtent::Symmetric { side } => side.draft,
+        ExtrudeExtent::TwoSided { first, second } if second.draft.is_none() => first.draft,
+        ExtrudeExtent::TwoSided { .. } => return Err("the extrude's second draft is not stated"),
+    };
+    if let Some(draft) = draft {
+        let record = feature
+            .native_ref
+            .as_deref()
+            .and_then(|native| {
+                context
+                    .histories
+                    .iter()
+                    .flat_map(|history| &history.features)
+                    .find(|record| record.id == native)
+            })
+            .ok_or("the extrude's draft source is not stated")?;
+        let source = record
+            .parameters
+            .get("Draft")
+            .and_then(|value| crate::history::literals::parse_angle_rad(value))
+            .filter(|angle| angle.get() == draft.get())
+            .ok_or("the extrude's draft source is not stated")?;
+        let value = if let Some(parameter) = context.entries.owned(&feature.id, "Draft") {
+            bound.push((parameter.clone(), Quantity::ANGLE));
+            Dimension::Parameter(parameter.clone())
+        } else {
+            Dimension::Literal(Angle::new(source.get()).ok_or("the extrude's draft is not finite")?)
+        };
+        native_options.insert(
+            cadmpeg_ir::codec_name!("sldprt:draft_angle"),
+            NativeOption::Angle(value),
+        );
+        notes.draft_sense_unread = true;
+    }
     if let ExtrudeExtent::OneSided { side } | ExtrudeExtent::Symmetric { side } = extent {
         if matches!(side.termination, LinearTermination::Blind { .. }) && depths.first.is_none() {
             notes.assumed.clone_from(&depths.sole);
@@ -228,7 +264,7 @@ fn extrude(
             }),
             boolean,
         },
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     })
 }
@@ -240,30 +276,16 @@ fn span(
     depths: &Depths,
     bound: &mut Bound,
 ) -> Result<Span<Length>, &'static str> {
-    let undrafted = |side: &ExtrudeSide| {
-        side.draft
-            .is_none()
-            .then_some(())
-            .ok_or("the extrude is drafted")
-    };
     Ok(match extent {
-        ExtrudeExtent::OneSided { side } => {
-            undrafted(side)?;
-            Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: Box::new(limit(&side.termination, depths.first_or_sole(), bound)?),
-            }
-        }
-        ExtrudeExtent::TwoSided { first, second } => {
-            undrafted(first)?;
-            undrafted(second)?;
-            Span::Between {
-                start: Box::new(limit(&second.termination, depths.second.as_ref(), bound)?),
-                end: Box::new(limit(&first.termination, depths.first.as_ref(), bound)?),
-            }
-        }
+        ExtrudeExtent::OneSided { side } => Span::Between {
+            start: Box::new(Limit::AtOrigin),
+            end: Box::new(limit(&side.termination, depths.first_or_sole(), bound)?),
+        },
+        ExtrudeExtent::TwoSided { first, second } => Span::Between {
+            start: Box::new(limit(&second.termination, depths.second.as_ref(), bound)?),
+            end: Box::new(limit(&first.termination, depths.first.as_ref(), bound)?),
+        },
         ExtrudeExtent::Symmetric { side } => {
-            undrafted(side)?;
             match limit(&side.termination, depths.first_or_sole(), bound)? {
                 Limit::Amount(amount) => Span::Symmetric {
                     amount,

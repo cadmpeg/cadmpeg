@@ -1180,6 +1180,51 @@ fn an_extrude_keeps_a_native_profile_and_explicit_direction() {
 }
 
 #[test]
+fn a_drafted_extrude_retains_its_angle_and_reports_the_unread_sense() {
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::features::extents::ExtrudeExtent;
+    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation as OldOperation};
+    use cadmpeg_ir::scalar::{Angle, SlopeAngle};
+
+    let (mut ir, native) = sketch_and_extrude_from(
+        br#"<Keywords Name="Block"><Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">10mm</Dimension><Dimension Name="Draft">10deg</Dimension></Extrusion></Keywords>"#,
+    );
+    let feature = ir
+        .model
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Boss"))
+        .unwrap();
+    feature.evaluation.edit(|definition, _| {
+        let FeatureDefinition::Operation(OldOperation::Extrude {
+            extent: ExtrudeExtent::OneSided { side },
+            ..
+        }) = definition
+        else {
+            panic!("expected extrusion")
+        };
+        side.draft =
+            Some(SlopeAngle::try_from(Angle::new(10.0_f64.to_radians()).unwrap()).unwrap());
+    });
+    let (timeline, entries, typed) = typed_timeline(&ir, &native);
+    let feature = timeline_feature(&timeline, "Boss");
+    let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("expected typed extrusion")
+    };
+    let parameter = entries.owned(&feature.id, "Draft").unwrap();
+    assert_eq!(
+        extrude
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("sldprt:draft_angle")),
+        Some(&NativeOption::Angle(Dimension::Parameter(
+            parameter.clone()
+        )))
+    );
+    assert!(extrude.draft.is_none());
+    assert!(typed.draft_sense_unread.is_some());
+}
+
+#[test]
 fn a_one_sided_extrude_bound_to_its_only_dimension_names_it() {
     let (ir, native) = sketch_and_extrude_from(
         br#"<Keywords Name="Block">
