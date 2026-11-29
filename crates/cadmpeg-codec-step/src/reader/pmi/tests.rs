@@ -30,6 +30,18 @@ mod dimension_entities;
 mod shared_walks;
 
 #[test]
+fn fit_requires_a_letter_and_grade_and_splits_combined_text() {
+    use cadmpeg_ir::pmi::FitZone;
+
+    assert!(super::step_fit("H", None, "", "").is_none());
+    assert!(super::step_fit("", Some(FitZone::Hole), "7", "").is_none());
+    let fit = super::step_fit("h7", None, "", "").expect("combined designation");
+    assert_eq!(fit.form_variance, "H");
+    assert_eq!(fit.grade, "7");
+    assert_eq!(fit.zone, FitZone::Shaft);
+}
+
+#[test]
 pub(crate) fn decode_transfers_ap242_semantic_pmi() {
     use cadmpeg_ir::design::parameter::{FitDeviations, Tolerance};
     use cadmpeg_ir::pmi::{
@@ -120,16 +132,19 @@ pub(crate) fn decode_transfers_ap242_semantic_pmi() {
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     let semantic = dimension.id.clone();
     result.ir_mut().model.pmi.push(cadmpeg_ir::PmiAnnotation {
+        unstated: None,
         id: cadmpeg_ir::ids::PmiId::mint("test:model:pmi#test:pmi:presentation")
             .expect("identity grammar"),
         name: Some("width note".into()),
         visible: Some(false),
         targets: Vec::new(),
-        definition: PmiDefinition::Presentation {
-            text: Some("12 mm".into()),
-            placement: Some(cadmpeg_ir::transform::Transform::identity()),
-            semantics: vec![semantic],
-        },
+        definition: PmiDefinition::Presentation(cadmpeg_ir::pmi::Presentation::new(
+            Some("12 mm".into()),
+            Some(cadmpeg_ir::pmi::Placement::plane(
+                cadmpeg_ir::transform::Transform::identity(),
+            )),
+            vec![semantic],
+        )),
         native_ref: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -159,7 +174,7 @@ pub(crate) fn decode_transfers_ap242_semantic_pmi() {
     )));
     assert!(roundtrip.ir().model.pmi.iter().any(|annotation| matches!(
         &annotation.definition,
-        PmiDefinition::Presentation { semantics, .. } if semantics.len() == 1
+        PmiDefinition::Presentation(presentation) if presentation.semantics.len() == 1
     )));
     assert_eq!(
         roundtrip
@@ -206,10 +221,10 @@ fn complex_datum_feature_remains_a_dimension_target() {
     assert!(matches!(&dimension.definition, PmiDefinition::Dimension(_)));
     assert_eq!(
         entities(&dimension.targets),
-        vec![PmiTarget::ShapeAspect {
-            source_id: cadmpeg_core::text::NonBlankString::new("#6")
-                .expect("nonempty source identity")
-        }]
+        vec![PmiTarget::unresolved(
+            cadmpeg_ir::codec_id!("step"),
+            cadmpeg_core::text::NonBlankString::new("#6").expect("nonempty source identity")
+        )]
     );
 }
 
@@ -240,10 +255,11 @@ fn simple_shape_aspect_subtypes_remain_dimension_targets() {
             .unwrap_or_else(|| panic!("missing dimension {name}"));
         assert_eq!(
             entities(&dimension.targets),
-            vec![PmiTarget::ShapeAspect {
-                source_id: cadmpeg_core::text::NonBlankString::new(source_id)
+            vec![PmiTarget::unresolved(
+                cadmpeg_ir::codec_id!("step"),
+                cadmpeg_core::text::NonBlankString::new(source_id)
                     .expect("nonempty source identity")
-            }]
+            )]
         );
     }
 }
@@ -274,10 +290,11 @@ fn datum_target_transfers_form_and_identification() {
             .unwrap_or_else(|| panic!("missing datum target {name}"));
         assert_eq!(
             entities(&target.targets),
-            [PmiTarget::ShapeAspect {
-                source_id: cadmpeg_core::text::NonBlankString::new(source_id)
+            [PmiTarget::unresolved(
+                cadmpeg_ir::codec_id!("step"),
+                cadmpeg_core::text::NonBlankString::new(source_id)
                     .expect("nonempty source identity")
-            }]
+            )]
         );
         assert!(matches!(
             &target.definition,
@@ -285,9 +302,39 @@ fn datum_target_transfers_form_and_identification() {
                 form: actual_form,
                 identification: actual_id,
                 ..
-            } if actual_form == &form && actual_id == identification
+            } if actual_form.as_ref() == Some(&form)
+                && actual_id
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str)
+                    == Some(identification)
         ));
     }
+}
+
+#[test]
+fn absent_datum_identifiers_and_target_form_are_not_invented() {
+    use cadmpeg_ir::pmi::PmiDefinition;
+
+    let result = decode_inline(
+        "#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);\n\
+#6=DATUM('datum',$,#5,.F.,$);\n\
+#7=DATUM_TARGET('target','',#5,.F.,'');\n\
+#99=UNRESOLVED_PRODUCT();",
+    );
+    assert!(result.ir().model.pmi.iter().any(|annotation| matches!(
+        &annotation.definition,
+        PmiDefinition::Datum {
+            identification: None
+        }
+    )));
+    assert!(result.ir().model.pmi.iter().any(|annotation| matches!(
+        &annotation.definition,
+        PmiDefinition::DatumTarget {
+            form: None,
+            identification: None,
+            ..
+        }
+    )));
 }
 
 #[test]
@@ -320,10 +367,10 @@ fn complex_dimension_inherits_kind_targets_and_nominal_value() {
     ));
     assert_eq!(
         entities(&dimension.targets),
-        vec![cadmpeg_ir::pmi::PmiTarget::ShapeAspect {
-            source_id: cadmpeg_core::text::NonBlankString::new("#6")
-                .expect("nonempty source identity")
-        }]
+        vec![cadmpeg_ir::pmi::PmiTarget::unresolved(
+            cadmpeg_ir::codec_id!("step"),
+            cadmpeg_core::text::NonBlankString::new("#6").expect("nonempty source identity")
+        )]
     );
     assert!(!result.report().losses.iter().any(|loss| {
         loss.message
@@ -722,9 +769,10 @@ fn annotation_text_requires_one_reachable_carrier() {
             .expect("decode annotation text witness")
     };
     let single = decode(include_bytes!("tests/data/ap04_single_text.p21"));
-    let PmiDefinition::Presentation { ref text, .. } = single.ir().model.pmi[0].definition else {
+    let PmiDefinition::Presentation(presentation) = &single.ir().model.pmi[0].definition else {
         panic!("single text annotation has the wrong definition")
     };
+    let text = &presentation.text;
     assert_eq!(text.as_deref(), Some("single text"));
     assert!(!single
         .report()
@@ -743,10 +791,10 @@ fn annotation_text_requires_one_reachable_carrier() {
         "tests/data/ap04_composite_text_reordered.p21"
     ));
     for result in [&first, &reordered] {
-        let PmiDefinition::Presentation { ref text, .. } = result.ir().model.pmi[0].definition
-        else {
+        let PmiDefinition::Presentation(presentation) = &result.ir().model.pmi[0].definition else {
             panic!("composite text annotation has the wrong definition")
         };
+        let text = &presentation.text;
         assert!(text.is_none());
         assert!(result.report().losses.iter().any(|loss| {
             loss.code == StepLossCode::PresentationAnnotationTextUnordered.kind()
@@ -783,14 +831,11 @@ fn composite_presentation_placement_does_not_depend_on_set_order() {
         "tests/data/ap12_composite_placement_reordered.p21"
     ));
     for result in [&first, &reordered] {
-        let PmiDefinition::Presentation {
-            ref text,
-            ref placement,
-            ..
-        } = result.ir().model.pmi[0].definition
-        else {
+        let PmiDefinition::Presentation(presentation) = &result.ir().model.pmi[0].definition else {
             panic!("composite annotation has the wrong definition")
         };
+        let text = &presentation.text;
+        let placement = presentation.at_transform();
         assert!(text.is_none());
         assert!(placement.is_none());
         assert!(result.report().losses.iter().any(|loss| {
@@ -826,14 +871,11 @@ fn associated_curve_placement_does_not_create_presentation_ambiguity() {
             &DecodeOptions::default(),
         )
         .expect("decode associated-curve placement witness");
-    let PmiDefinition::Presentation {
-        ref text,
-        ref placement,
-        ..
-    } = result.ir().model.pmi[0].definition
-    else {
+    let PmiDefinition::Presentation(presentation) = &result.ir().model.pmi[0].definition else {
         panic!("associated-curve annotation has the wrong definition")
     };
+    let text = &presentation.text;
+    let placement = presentation.at_transform();
     assert_eq!(text.as_deref(), Some("note"));
     let transform = placement.as_ref().expect("text placement");
     assert!((transform.rows()[0][3] - 10.0).abs() < EPS_PLACEMENT_COORDINATE);
@@ -986,14 +1028,11 @@ pub(crate) fn decode_transfers_ap242_presentation_pmi() {
         .expect("decode AP242 presentation PMI");
 
     assert_eq!(result.ir().model.pmi.len(), 1);
-    let PmiDefinition::Presentation {
-        ref text,
-        ref placement,
-        ..
-    } = result.ir().model.pmi[0].definition
-    else {
+    let PmiDefinition::Presentation(presentation) = &result.ir().model.pmi[0].definition else {
         panic!("annotation occurrence is not presentation PMI")
     };
+    let text = &presentation.text;
+    let placement = presentation.at_transform();
     assert_eq!(text.as_deref(), Some("inspect surface"));
     let transform = placement.as_ref().unwrap();
     assert_eq!(transform.rows()[0][3], 10.0);
@@ -1021,14 +1060,13 @@ pub(crate) fn decode_transfers_ap242_presentation_pmi() {
     assert_eq!(roundtrip.ir().model.pmi.len(), 1);
     assert!(matches!(
         &roundtrip.ir().model.pmi[0].definition,
-        PmiDefinition::Presentation {
-            text: Some(text),
-            placement: Some(transform),
-            ..
-        } if text == "inspect surface"
-            && transform.rows()[0][3] == 10.0
-            && transform.rows()[1][3] == 20.0
-            && transform.rows()[2][3] == 30.0
+        PmiDefinition::Presentation(presentation)
+            if presentation.text.as_deref() == Some("inspect surface")
+                && presentation.at_transform().is_some_and(|transform| {
+                    transform.rows()[0][3] == 10.0
+                        && transform.rows()[1][3] == 20.0
+                        && transform.rows()[2][3] == 30.0
+                })
     ));
 }
 
@@ -1247,6 +1285,7 @@ pub(crate) fn ap242_dimension_kinds_emit_concrete_schema_entities() {
         modifiers: Vec::new(),
         displacement: None,
         maximum_upper: None,
+        composite_of: None,
         zones: Vec::new(),
     };
     ir.model.pmi.push(unsupported);
@@ -1313,7 +1352,7 @@ pub(crate) fn common_datum_compartment_round_trips_as_one_precedence() {
     let mut datum_b = datum_a.clone();
     datum_b.id = PmiId::mint("test:model:pmi#datum-b").expect("identity grammar");
     datum_b.definition = PmiDefinition::Datum {
-        identification: "B".into(),
+        identification: cadmpeg_core::text::NonBlankString::new("B"),
     };
     ir.model.pmi.push(datum_b.clone());
     let system = ir
@@ -1409,7 +1448,7 @@ fn invalid_datum_system_records_a_loss_and_preserves_good_annotations() {
     for identification in ["A", "B"] {
         assert!(annotations.iter().any(|annotation| matches!(
             &annotation.definition,
-            PmiDefinition::Datum { identification: actual } if actual == identification
+            PmiDefinition::Datum { identification: Some(actual) } if actual == identification
         )));
     }
     assert!(!annotations
@@ -1487,14 +1526,14 @@ fn complex_datum_reads_identification_from_its_named_partial() {
     assert_eq!(datum.name, None);
     assert!(matches!(
         &datum.definition,
-        PmiDefinition::Datum { identification } if identification == "A"
+        PmiDefinition::Datum { identification: Some(identification) } if identification == "A"
     ));
     assert_eq!(
         entities(&datum.targets),
-        vec![PmiTarget::ShapeAspect {
-            source_id: cadmpeg_core::text::NonBlankString::new("#7")
-                .expect("nonempty source identity")
-        }]
+        vec![PmiTarget::unresolved(
+            cadmpeg_ir::codec_id!("step"),
+            cadmpeg_core::text::NonBlankString::new("#7").expect("nonempty source identity")
+        )]
     );
 
     let reordered_datum = reordered
@@ -1533,7 +1572,7 @@ fn simple_datum_reads_identification_from_its_fifth_attribute() {
     assert_eq!(datum.name, None);
     assert!(matches!(
         &datum.definition,
-        PmiDefinition::Datum { identification } if identification == "A"
+        PmiDefinition::Datum { identification: Some(identification) } if identification == "A"
     ));
 }
 
@@ -1693,10 +1732,10 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
         PmiDefinition::Dimension(ref relation) if relation.dimension == DimensionKind::Diameter
     ));
     assert!(dimension.targets.contains(
-        &PmiTarget::ShapeAspect {
-            source_id: cadmpeg_core::text::NonBlankString::new("#39")
-                .expect("nonempty source identity")
-        }
+        &PmiTarget::unresolved(
+            cadmpeg_ir::codec_id!("step"),
+            cadmpeg_core::text::NonBlankString::new("#39").expect("nonempty source identity")
+        )
         .into()
     ));
     assert!(dimension.targets.contains(
@@ -1738,10 +1777,12 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
     assert!(matches!(
         &datum_target.definition,
         PmiDefinition::DatumTarget {
-            form: DatumTargetForm::Circle,
+            form: Some(DatumTargetForm::Circle),
             identification,
             ..
-        } if identification == "A"
+        } if identification.as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str)
+            == Some("A")
     ));
     assert!(datum_target.targets.iter().any(|target| matches!(
         &target.entity,
@@ -1750,8 +1791,7 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
     assert!(matches!(
         &datum_target.definition,
         PmiDefinition::DatumTarget { basis, .. }
-            if basis.contains(&PmiTarget::ShapeAspect {
-                source_id: cadmpeg_core::text::NonBlankString::new("#47").expect("nonempty source identity")}.into())
+            if basis.contains(&PmiTarget::unresolved(cadmpeg_ir::codec_id!("step"), cadmpeg_core::text::NonBlankString::new("#47").expect("nonempty source identity")).into())
     ));
     let point_dimension = result
         .ir()
@@ -1839,7 +1879,7 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
         PmiDefinition::DatumTarget { basis, .. }
             if basis
                 .iter()
-                .any(|target| matches!(&target.entity, PmiTarget::ShapeAspect { .. }))
+                .any(|target| matches!(&target.entity, PmiTarget::Unresolved { .. }))
     ));
     let roundtripped_point_dimension = roundtrip
         .ir()
@@ -1889,18 +1929,20 @@ fn datum_target_writes_and_round_trips() {
         .expect("datum target annotation");
     assert_eq!(
         entities(&target.targets),
-        [PmiTarget::ShapeAspect {
-            source_id: cadmpeg_core::text::NonBlankString::new("#30")
-                .expect("nonempty source identity")
-        }]
+        [PmiTarget::unresolved(
+            cadmpeg_ir::codec_id!("step"),
+            cadmpeg_core::text::NonBlankString::new("#30").expect("nonempty source identity")
+        )]
     );
     assert!(matches!(
         &target.definition,
         PmiDefinition::DatumTarget {
-            form: DatumTargetForm::Circle,
+            form: Some(DatumTargetForm::Circle),
             identification,
             ..
-        } if identification == "A"
+        } if identification.as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str)
+            == Some("A")
     ));
 
     let mut output = Vec::new();
@@ -1923,15 +1965,17 @@ fn datum_target_writes_and_round_trips() {
     assert!(roundtrip.ir().model.pmi.iter().any(|annotation| matches!(
         &annotation.definition,
         PmiDefinition::DatumTarget {
-            form: DatumTargetForm::Circle,
+            form: Some(DatumTargetForm::Circle),
             identification,
             ..
         } if annotation.name.as_deref() == Some("datum target")
             && annotation
                 .targets
                 .iter()
-                .any(|target| matches!(&target.entity, PmiTarget::ShapeAspect { .. }))
-            && identification == "A"
+                .any(|target| matches!(&target.entity, PmiTarget::Unresolved { .. }))
+            && identification.as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str)
+            == Some("A")
     )));
 
     let mut source_less_ir = result.ir().clone();

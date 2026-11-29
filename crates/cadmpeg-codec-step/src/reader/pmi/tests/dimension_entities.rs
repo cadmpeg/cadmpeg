@@ -18,9 +18,10 @@ fn dimensions(ir: &cadmpeg_ir::CadIr) -> Vec<(&PmiAnnotation, &PmiDimension)> {
 }
 
 fn aspect(id: &str) -> InstanceTarget<PmiTarget> {
-    PmiTarget::ShapeAspect {
-        source_id: cadmpeg_core::text::NonBlankString::new(id).expect("nonempty source identity"),
-    }
+    PmiTarget::unresolved(
+        cadmpeg_ir::codec_id!("step"),
+        cadmpeg_core::text::NonBlankString::new(id).expect("nonempty source identity"),
+    )
     .into()
 }
 
@@ -65,6 +66,7 @@ fn dimension_subtype_names_keep_their_kind() {
 #10=DIMENSIONAL_SIZE_WITH_PATH(#6,'width',#7);
 #11=DIMENSIONAL_LOCATION_WITH_PATH('pitch','',#6,#7,#7);
 #12=ANGULAR_LOCATION('turn','',#6,#7,.EQUAL.);
+#13=ANGULAR_SIZE(#6,'angle',.SMALL.);
 #99=UNRESOLVED_PRODUCT();",
     );
     let mut kinds = dimensions(result.ir())
@@ -75,8 +77,9 @@ fn dimension_subtype_names_keep_their_kind() {
     assert_eq!(
         kinds,
         vec![
+            (Some("angle".to_owned()), DimensionKind::AngularSize),
             (Some("pitch".to_owned()), DimensionKind::Location),
-            (Some("turn".to_owned()), DimensionKind::Angular),
+            (Some("turn".to_owned()), DimensionKind::AngularLocation),
             (Some("width".to_owned()), DimensionKind::Size),
         ]
     );

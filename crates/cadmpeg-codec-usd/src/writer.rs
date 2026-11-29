@@ -1168,7 +1168,7 @@ impl<'ir> Writer<'ir> {
             Meshed::Definition { definition, .. } => {
                 !self.definition_meshes.contains_key(definition)
             }
-            Meshed::Display { .. } | Meshed::Pmi { .. } | Meshed::Unresolved => true,
+            Meshed::Display { .. } | Meshed::Presentation { .. } | Meshed::Unresolved => true,
         }
     }
 

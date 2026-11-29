@@ -235,11 +235,13 @@ fn datum_compartments(ir: &CadIr, system: &cadmpeg_ir::ids::PmiId) -> Vec<String
     };
     let mut compartments = BTreeMap::<u32, Vec<String>>::new();
     for reference in references.as_slice() {
-        let PmiDefinition::Datum { identification } = &annotation(ir, &reference.datum).definition
+        let PmiDefinition::Datum {
+            identification: Some(identification),
+        } = &annotation(ir, &reference.datum).definition
         else {
             panic!("{} is a datum", reference.datum.as_str());
         };
-        let mut label = identification.clone();
+        let mut label = identification.as_str().to_owned();
         for modifier in &reference.modifiers {
             label.push('(');
             label.push_str(modifier);
@@ -287,7 +289,9 @@ fn datums(ir: &CadIr) -> Vec<String> {
         .pmi
         .iter()
         .filter_map(|annotation| match &annotation.definition {
-            PmiDefinition::Datum { identification } => Some(identification.clone()),
+            PmiDefinition::Datum {
+                identification: Some(identification),
+            } => Some(identification.as_str().to_owned()),
             _ => None,
         })
         .collect::<Vec<_>>();

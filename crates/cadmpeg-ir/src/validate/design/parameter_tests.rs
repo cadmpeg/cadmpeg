@@ -439,16 +439,15 @@ fn fit_designations_are_capital_letters_and_a_grade() {
     let mut ir = with_width();
     ir.design.parameters[0].tolerance = Some(Tolerance::Fit {
         fit: LimitsAndFits {
-            form_variance: "h".into(),
+            form_variance: cadmpeg_core::text::NonBlankString::new("h").unwrap(),
             zone: FitZone::Shaft,
-            grade: String::new(),
+            grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
             source: None,
         },
         mate: None,
         deviations: None,
     });
     assert_finding(&ir, "is not capital letters only");
-    assert_finding(&ir, "states an empty grade");
 }
 
 #[test]

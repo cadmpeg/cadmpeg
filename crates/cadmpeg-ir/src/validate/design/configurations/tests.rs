@@ -169,9 +169,9 @@ fn parameter_tolerances_need_a_quantity() {
     let mut angle = parameter("angle", ValueKind::Quantity(Quantity::ANGLE));
     angle.tolerance = Some(Tolerance::Fit {
         fit: LimitsAndFits {
-            form_variance: "H".to_owned(),
+            form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
             zone: crate::pmi::FitZone::Hole,
-            grade: "7".to_owned(),
+            grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
             source: Some(crate::pmi::FitStandard::Iso286),
         },
         mate: None,

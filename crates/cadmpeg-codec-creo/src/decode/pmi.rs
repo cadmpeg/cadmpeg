@@ -307,15 +307,18 @@ pub(super) fn transfer(
                         Exactness::Derived,
                     )?;
                     ir.model.pmi.push(PmiAnnotation {
+                        unstated: None,
                         id,
                         name: None,
                         visible: None,
                         targets: target_faces.into_iter().map(Into::into).collect(),
-                        definition: PmiDefinition::Presentation {
-                            text: Some(text.to_owned()),
-                            placement: None,
-                            semantics,
-                        },
+                        definition: PmiDefinition::Presentation(
+                            cadmpeg_ir::pmi::Presentation::new(
+                                Some(text.to_owned()),
+                                None,
+                                semantics,
+                            ),
+                        ),
                         native_ref: None,
                         native_options: NativeOptions::new(),
                         source_settings: NativeOptions::new(),
@@ -581,12 +584,13 @@ fn datum_system(
                     Exactness::Inferred,
                 )?;
                 ir.model.pmi.push(PmiAnnotation {
+                    unstated: None,
                     id: id.clone(),
                     name: None,
                     visible: None,
                     targets: Vec::new(),
                     definition: PmiDefinition::Datum {
-                        identification: label.to_owned(),
+                        identification: cadmpeg_core::text::NonBlankString::new(label.to_owned()),
                     },
                     native_ref: None,
                     native_options: NativeOptions::new(),
@@ -622,6 +626,7 @@ fn datum_system(
         Exactness::Inferred,
     )?;
     ir.model.pmi.push(PmiAnnotation {
+        unstated: None,
         id: id.clone(),
         name: None,
         visible: None,
@@ -689,6 +694,7 @@ fn push_tolerance(
         Exactness::Derived,
     )?;
     ir.model.pmi.push(PmiAnnotation {
+        unstated: None,
         id: id.clone(),
         name: None,
         visible: None,
@@ -707,6 +713,7 @@ fn push_tolerance(
             },
             displacement: None,
             maximum_upper: None,
+            composite_of: None,
             zones: Vec::new(),
         },
         native_ref: None,

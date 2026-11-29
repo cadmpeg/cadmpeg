@@ -404,9 +404,10 @@ impl<'a> Graph<'a, '_> {
                 if inline_type(target, self.catalog)? != "CATMmrTTRS" {
                     return None;
                 }
-                Some(InstanceTarget::new(PmiTarget::ShapeAspect {
-                    source_id: cadmpeg_core::text::NonBlankString::new(target.id.clone())?,
-                }))
+                Some(InstanceTarget::new(PmiTarget::unresolved(
+                    cadmpeg_ir::codec_id!("catia"),
+                    cadmpeg_core::text::NonBlankString::new(target.id.clone())?,
+                )))
             })();
             if let Some(candidate) = candidate {
                 selected[used] = Some(candidate);
@@ -884,7 +885,7 @@ fn emit_frame(
                 id.clone(),
                 targets,
                 PmiDefinition::Datum {
-                    identification: datum.label.to_owned(),
+                    identification: cadmpeg_core::text::NonBlankString::new(datum.label.to_owned()),
                 },
             ),
             datum.entity.byte_offset,
@@ -981,6 +982,7 @@ fn emit_tolerance(
                 modifiers: Vec::new(),
                 displacement: None,
                 maximum_upper: None,
+                composite_of: None,
                 zones: Vec::new(),
             },
         ),
@@ -1016,12 +1018,14 @@ fn retained_size(annotation: &PmiAnnotation) -> Result<usize, CodecError> {
     add(annotation.id.as_str().len())?;
     for target in &annotation.targets {
         add(std::mem::size_of::<InstanceTarget<PmiTarget>>())?;
-        if let PmiTarget::ShapeAspect { source_id } = &target.entity {
-            add(source_id.as_str().len())?;
+        if let Some(source_id) = target.entity.unresolved_text() {
+            add(source_id.len())?;
         }
     }
     match &annotation.definition {
-        PmiDefinition::Datum { identification } => add(identification.len())?,
+        PmiDefinition::Datum { identification } => add(identification
+            .as_ref()
+            .map_or(0, |value| value.as_str().len()))?,
         PmiDefinition::DatumSystem { references } => {
             for reference in references.as_slice() {
                 add(std::mem::size_of::<DatumReference>())?;

@@ -39,10 +39,22 @@ fn lower_profile_tier_holds_an_admitted_nonnegative_magnitude() {
     )
     .expect("lower tier fits policy")
     .expect("zero is a valid lower tier");
-    let PmiDefinition::GeometricTolerance { magnitude, .. } = projected.definition else {
+    assert_eq!(projected.name, None);
+    let PmiDefinition::GeometricTolerance {
+        magnitude,
+        composite_of,
+        modifiers,
+        ..
+    } = projected.definition
+    else {
         panic!("lower profile tier definition");
     };
     assert_eq!(magnitude.get(), length(0.0).expect("finite zero length"));
+    assert_eq!(
+        composite_of.as_ref().map(cadmpeg_ir::ids::PmiId::as_str),
+        Some("sldprt:model:pmi#A42")
+    );
+    assert!(modifiers.is_empty());
 
     entity.doubles.insert("ToleranceLowerTier".into(), -1.0);
     assert!(project_lower_profile_tier(
@@ -264,14 +276,14 @@ fn parses_and_projects_semantic_graph() {
             .map(|target| target.entity.clone())
             .collect::<Vec<_>>(),
         [
-            PmiTarget::ShapeAspect {
-                source_id: cadmpeg_core::text::NonBlankString::new("F20")
-                    .expect("nonempty source identity")
-            },
-            PmiTarget::ShapeAspect {
-                source_id: cadmpeg_core::text::NonBlankString::new("F21")
-                    .expect("nonempty source identity")
-            }
+            PmiTarget::unresolved(
+                cadmpeg_ir::codec_id!("sldprt"),
+                cadmpeg_core::text::NonBlankString::new("F20").expect("nonempty source identity")
+            ),
+            PmiTarget::unresolved(
+                cadmpeg_ir::codec_id!("sldprt"),
+                cadmpeg_core::text::NonBlankString::new("F21").expect("nonempty source identity")
+            )
         ]
     );
 

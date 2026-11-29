@@ -503,11 +503,11 @@ mod tests {
         ir.model.pmi.push(crate::pmi::PmiAnnotation::new(
             pmi.clone(),
             Vec::new(),
-            crate::pmi::PmiDefinition::Presentation {
-                text: None,
-                placement: None,
-                semantics: Vec::new(),
-            },
+            crate::pmi::PmiDefinition::Presentation(crate::pmi::Presentation::new(
+                None,
+                None,
+                Vec::new(),
+            )),
         ));
         assert!(with_target(&ir, ReferenceTarget::Pmi(pmi)).is_empty());
     }

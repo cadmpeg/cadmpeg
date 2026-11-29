@@ -128,7 +128,9 @@ fn measure_option(value: PmiValue) -> NativeOption {
         PmiQuantity::Angle => NativeOption::Angle(Dimension::Literal(
             cadmpeg_ir::scalar::Angle::from_assigned_real(value.value),
         )),
-        PmiQuantity::Ratio => NativeOption::Real(Dimension::Literal(value.value)),
+        PmiQuantity::Ratio | PmiQuantity::Area => {
+            NativeOption::Real(Dimension::Literal(value.value))
+        }
     }
 }
 
@@ -268,11 +270,7 @@ pub(super) fn transfer(
         let is_linear_kind_inference = kind_text == "Linear";
         let dimension_kind = dimension_kind(kind_text);
         let is_unknown_kind = matches!(dimension_kind, DimensionKind::Other(_));
-        let quantity = if dimension_kind == DimensionKind::Angular {
-            PmiQuantity::Angle
-        } else {
-            PmiQuantity::Length
-        };
+        let quantity = dimension_kind.quantity().unwrap_or(PmiQuantity::Length);
         if quantity == PmiQuantity::Angle
             && !matches!(
                 fields.angular_unit,
@@ -537,7 +535,7 @@ fn retain_first_real(slot: &mut Option<f64>, value: f64) -> bool {
 
 fn dimension_kind(source: &str) -> DimensionKind {
     match source {
-        "Linear" => DimensionKind::Location,
+        "Linear" => DimensionKind::Linear,
         "Diameter" => DimensionKind::Diameter,
         "Radius" => DimensionKind::Radius,
         "Angle" => DimensionKind::Angular,
@@ -636,7 +634,7 @@ fn tolerance(
                         upper_deviation,
                         SYMMETRIC_ANGLE_LIMIT_ROUNDING_TOLERANCE_RAD,
                     ),
-                    PmiQuantity::Ratio => return None,
+                    PmiQuantity::Ratio | PmiQuantity::Area => return None,
                 };
                 ((lower_comparison - upper_comparison).abs() <= rounding_tolerance)
                     .then_some(f64::midpoint(lower_deviation, upper_deviation))
@@ -728,11 +726,7 @@ mod tests {
         DimensionKind,
     ) {
         let dimension_kind = dimension_kind(kind);
-        let quantity = if dimension_kind == DimensionKind::Angular {
-            PmiQuantity::Angle
-        } else {
-            PmiQuantity::Length
-        };
+        let quantity = dimension_kind.quantity().unwrap_or(PmiQuantity::Length);
         let raw_nominal = fields.nominal;
         let (tolerance, unresolved) =
             tolerance(fields, raw_nominal, LimitForm::Absolute, quantity, 1.0);
@@ -977,7 +971,7 @@ mod tests {
                     ..DimensionFields::default()
                 },
             );
-            assert_eq!(kind, DimensionKind::Location);
+            assert_eq!(kind, DimensionKind::Linear);
             close(nominal.expect("nominal").value.get(), expected_nominal);
             assert!(tolerance.is_none());
             assert!(unresolved);

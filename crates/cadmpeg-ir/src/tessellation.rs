@@ -963,10 +963,11 @@ pub enum Meshed {
         )]
         visible: Option<bool>,
     },
-    /// A mesh that draws a presentation PMI annotation.
-    Pmi {
-        /// The annotation.
-        pmi: PmiId,
+    /// A mesh drawn for a presentation, in model space. The mesh names its
+    /// owner; the presentation lists no mesh.
+    Presentation {
+        /// The presentation.
+        presentation: PmiId,
     },
     /// A mesh whose role the decoder did not establish, in the coordinates of
     /// the source record that holds it.

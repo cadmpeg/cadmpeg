@@ -870,6 +870,26 @@
         }
       ]
     },
+    "AngleSelection": {
+      "description": "The selected angle between the operands.",
+      "oneOf": [
+        {
+          "description": "The smaller angle.",
+          "type": "string",
+          "const": "small"
+        },
+        {
+          "description": "The larger angle.",
+          "type": "string",
+          "const": "large"
+        },
+        {
+          "description": "Equal angles.",
+          "type": "string",
+          "const": "equal"
+        }
+      ]
+    },
     "AngleSpacing": {
       "description": "The spacing of a run. Every count includes the seed.",
       "oneOf": [
@@ -9319,7 +9339,7 @@
           "additionalProperties": false
         },
         {
-          "description": "Source-defined or invalid target form.",
+          "description": "Source-defined target form.",
           "type": "object",
           "properties": {
             "kind": {
@@ -9327,7 +9347,7 @@
               "const": "other"
             },
             "value": {
-              "type": "string"
+              "$ref": "#/$defs/NonBlankString"
             }
           },
           "required": [
@@ -11235,7 +11255,7 @@
         },
         "display": {
           "description": "The source's diameter or radius presentation of the value, only where\nit differs from what the dimension that binds the parameter measures.",
-          "$ref": "#/$defs/DimensionDisplay"
+          "$ref": "#/$defs/DimensionDisplay2"
         },
         "tolerance": {
           "description": "The tolerance of the dimension that the parameter's value drives, in\nthe parameter's canonical unit. `None` is a tolerance not stated or not\nread.",
@@ -11420,6 +11440,36 @@
       ]
     },
     "DimensionDisplay": {
+      "description": "How a dimension is drawn.",
+      "type": "object",
+      "properties": {
+        "number_format": {
+          "description": "The format of the number. Its `decimals` is the places shown.",
+          "$ref": "#/$defs/NumberFormat"
+        },
+        "negated": {
+          "description": "Whether the display shows the negative of the value.",
+          "type": "boolean"
+        },
+        "line_directions": {
+          "description": "The directions of the dimension line and the extension lines.",
+          "$ref": "#/$defs/LineDirections"
+        },
+        "anchors": {
+          "description": "Where the extension lines start, in the placement's frame. At most two.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FiniteCoordinates2"
+          }
+        },
+        "line_at": {
+          "description": "A point of the dimension line or arc, in the placement's frame.",
+          "$ref": "#/$defs/FiniteCoordinates2"
+        }
+      },
+      "additionalProperties": false
+    },
+    "DimensionDisplay2": {
       "description": "A source's diameter or radius presentation of a value.",
       "oneOf": [
         {
@@ -24368,7 +24418,7 @@
       "properties": {
         "form_variance": {
           "description": "The fundamental deviation's letter, stored in capitals.",
-          "type": "string"
+          "$ref": "#/$defs/NonBlankString"
         },
         "zone": {
           "description": "The feature the designation applies to.",
@@ -24376,7 +24426,7 @@
         },
         "grade": {
           "description": "The tolerance grade.",
-          "type": "string"
+          "$ref": "#/$defs/NonBlankString"
         },
         "source": {
           "description": "The standard whose table defines the designation, where the source\nnames one.",
@@ -26113,6 +26163,94 @@
         }
       ]
     },
+    "MeasuredAlong": {
+      "description": "The direction along which a dimension measures.",
+      "oneOf": [
+        {
+          "description": "The sheet's horizontal axis.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sheet_x"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The sheet's vertical axis.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sheet_y"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A direction in model coordinates.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "direction"
+            },
+            "value": {
+              "$ref": "#/$defs/NonzeroVector3"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "MeasuredIn": {
+      "description": "Whether a dimension measures model geometry or its projection in a view.",
+      "oneOf": [
+        {
+          "description": "Model geometry.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "model"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Geometry projected in this view.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "view"
+            },
+            "value": {
+              "$ref": "#/$defs/DrawingId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "MeasuredOn": {
       "description": "What a dimension measures.",
       "oneOf": [
@@ -26686,22 +26824,22 @@
           ]
         },
         {
-          "description": "A mesh that draws a presentation PMI annotation.",
+          "description": "A mesh drawn for a presentation, in model space. The mesh names its\nowner; the presentation lists no mesh.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
-              "const": "pmi"
+              "const": "presentation"
             },
-            "pmi": {
-              "description": "The annotation.",
+            "presentation": {
+              "description": "The presentation.",
               "$ref": "#/$defs/PmiId"
             }
           },
           "additionalProperties": false,
           "required": [
             "kind",
-            "pmi"
+            "presentation"
           ]
         },
         {
@@ -31811,6 +31949,133 @@
         "source_settings"
       ]
     },
+    "Placement": {
+      "description": "Where a presentation is drawn.",
+      "oneOf": [
+        {
+          "description": "A point in model space, with no stated orientation.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "point"
+            },
+            "value": {
+              "$ref": "#/$defs/FinitePoint3"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The annotation's plane, in model space. `plane` is a proper rigid\ntransform in the coordinates of the definition that owns the targets.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "plane"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "plane": {
+                  "description": "The plane's placement.",
+                  "$ref": "#/$defs/Transform"
+                },
+                "at": {
+                  "description": "A point in the plane.",
+                  "$ref": "#/$defs/FiniteCoordinates2"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "plane"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A point on a sheet, view, group, or clip.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "drawing"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "on": {
+                  "description": "The drawing the point lies on.",
+                  "$ref": "#/$defs/DrawingId"
+                },
+                "at": {
+                  "description": "The point, in that drawing's frame.",
+                  "$ref": "#/$defs/FiniteCoordinates2"
+                },
+                "rotation": {
+                  "description": "The rotation from that drawing's axes.",
+                  "$ref": "#/$defs/Angle"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "on"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "An offset from another presentation, in that presentation's frame.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "annotation"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "on": {
+                  "description": "The presentation this one is offset from.",
+                  "$ref": "#/$defs/PmiId"
+                },
+                "at": {
+                  "description": "The offset from that presentation's `at`.",
+                  "$ref": "#/$defs/FiniteCoordinates2"
+                },
+                "rotation": {
+                  "description": "The rotation from that presentation's axes.",
+                  "$ref": "#/$defs/Angle"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "on"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "PlacementBase": {
       "description": "What a `Place` feature's `placement` is relative to.",
       "oneOf": [
@@ -34216,6 +34481,10 @@
             "$ref": "#/$defs/PmiTargetInstanceTarget"
           }
         },
+        "unstated": {
+          "description": "The source links this annotation to members that are not stated.",
+          "$ref": "#/$defs/Unstated"
+        },
         "definition": {
           "description": "Semantic or graphical payload.",
           "$ref": "#/$defs/PmiDefinition"
@@ -34267,13 +34536,12 @@
             },
             "identification": {
               "description": "Datum identifier shown in the feature-control frame.",
-              "type": "string"
+              "$ref": "#/$defs/NonBlankString"
             }
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "identification"
+            "kind"
           ]
         },
         {
@@ -34309,7 +34577,7 @@
             },
             "identification": {
               "description": "Target identifier shown with the datum target.",
-              "type": "string"
+              "$ref": "#/$defs/NonBlankString"
             },
             "basis": {
               "description": "Shape aspects that provide the datum-target basis.",
@@ -34322,8 +34590,6 @@
           "additionalProperties": false,
           "required": [
             "kind",
-            "form",
-            "identification",
             "basis"
           ]
         },
@@ -34373,6 +34639,10 @@
             "maximum_upper": {
               "description": "The largest value a tolerance with a material-condition modifier\nmay take.",
               "$ref": "#/$defs/PositiveLength"
+            },
+            "composite_of": {
+              "description": "The segment above this one in a composite tolerance frame.",
+              "$ref": "#/$defs/PmiId"
             },
             "zones": {
               "description": "The forms of the tolerance zone, in source order.",
@@ -34425,6 +34695,24 @@
               "items": {
                 "$ref": "#/$defs/DimensionModifier"
               }
+            },
+            "measured": {
+              "description": "The model or view in which the dimension measures.",
+              "$ref": "#/$defs/MeasuredIn"
+            },
+            "along": {
+              "description": "The direction along which it measures.",
+              "$ref": "#/$defs/MeasuredAlong"
+            },
+            "angle_selection": {
+              "description": "The selected angle, where the source states one.",
+              "$ref": "#/$defs/AngleSelection"
+            },
+            "first_side": {
+              "description": "The number of initial targets on the first side.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 1
             }
           },
           "additionalProperties": false,
@@ -34442,26 +34730,50 @@
               "type": "string",
               "const": "presentation"
             },
+            "form": {
+              "description": "What the presentation shows.",
+              "$ref": "#/$defs/PresentationForm"
+            },
             "text": {
-              "description": "Decoded annotation text.",
+              "description": "The characters shown, lines separated by LF. On a dimension, this text\nstands in place of the formatted number.",
               "type": "string"
             },
             "placement": {
-              "description": "Model-space graphical placement.",
-              "$ref": "#/$defs/Transform"
+              "description": "Where the presentation is drawn.",
+              "$ref": "#/$defs/Placement"
+            },
+            "text_style": {
+              "description": "The stored size and family of the text.",
+              "$ref": "#/$defs/TextStyle"
             },
             "semantics": {
-              "description": "Semantic annotations depicted by this presentation.",
+              "description": "Semantic annotations this presentation depicts.",
               "type": "array",
               "items": {
                 "$ref": "#/$defs/PmiId"
+              }
+            },
+            "curves": {
+              "description": "Drawn strokes, in model space.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/CurveId"
+              }
+            },
+            "assets": {
+              "description": "Images and other assets the presentation shows.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Identity"
               }
             }
           },
           "additionalProperties": false,
           "required": [
             "kind",
-            "semantics"
+            "semantics",
+            "curves",
+            "assets"
           ]
         }
       ]
@@ -34498,7 +34810,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A location measured from an origin to a target: the annotation's\nfirst target is the origin and its second the target.",
+          "description": "A location measured from an origin to a target. The first side is the\norigin.",
           "type": "object",
           "properties": {
             "kind": {
@@ -34512,7 +34824,77 @@
           "additionalProperties": false
         },
         {
-          "description": "Angular size or location.",
+          "description": "A straight distance whose source does not classify it as size or location.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "linear"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The coordinate of the target from the origin of the dimension along\n`along`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ordinate"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The span of the targets along `along`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "extent"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Angular size.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "angular_size"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Angular location.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "angular_location"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "An angle whose source does not classify it as size or location.",
           "type": "object",
           "properties": {
             "kind": {
@@ -34582,21 +34964,60 @@
           "additionalProperties": false
         },
         {
-          "description": "Length along the picked curve between its ends.",
+          "description": "Length along `path`. Empty where the annotation's targets are the curve.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
               "const": "curve_length"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "The curve the length follows.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/PmiTargetInstanceTarget"
+                  }
+                }
+              },
+              "additionalProperties": false
             }
           },
           "required": [
-            "kind"
+            "kind",
+            "value"
           ],
           "additionalProperties": false
         },
         {
-          "description": "Source-defined dimensional subtype.",
+          "description": "An area. `holes_excluded` states whether holes are left out of it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "area"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "holes_excluded": {
+                  "description": "Whether holes are left out of the area.",
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Source-defined dimensional subtype: a bare lower-case name, or `codec:name`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -34640,6 +35061,11 @@
           "description": "Dimensionless ratio.",
           "type": "string",
           "const": "ratio"
+        },
+        {
+          "description": "Area in square millimeters.",
+          "type": "string",
+          "const": "area"
         }
       ]
     },
@@ -34799,22 +35225,126 @@
           ]
         },
         {
-          "description": "Source shape-aspect identity whose geometric target is not resolved.",
+          "description": "Surface carrier.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
-              "const": "shape_aspect"
+              "const": "surface"
             },
-            "source_id": {
-              "description": "Stable source identity of the unresolved aspect.",
+            "surface": {
+              "description": "Qualified surface.",
+              "$ref": "#/$defs/SurfaceId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "surface"
+          ]
+        },
+        {
+          "description": "Subdivision surface.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "subd"
+            },
+            "subd": {
+              "description": "Qualified subdivision surface.",
+              "$ref": "#/$defs/SubdId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "subd"
+          ]
+        },
+        {
+          "description": "A feature. Absent when `design` is out of scope.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "feature"
+            },
+            "feature": {
+              "description": "Qualified feature.",
+              "$ref": "#/$defs/FeatureId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "feature"
+          ]
+        },
+        {
+          "description": "A view, or one element of it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "view_element"
+            },
+            "view": {
+              "description": "The view.",
+              "$ref": "#/$defs/DrawingId"
+            },
+            "element": {
+              "description": "One element of the view. Absent names the view as a whole.",
+              "$ref": "#/$defs/ViewElementRef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "view"
+          ]
+        },
+        {
+          "description": "An object of a document that was not read.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "external"
+            },
+            "document": {
+              "description": "The document.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "object": {
+              "description": "The object's token in that document.",
               "$ref": "#/$defs/NonBlankString"
             }
           },
           "additionalProperties": false,
           "required": [
             "kind",
-            "source_id"
+            "document",
+            "object"
+          ]
+        },
+        {
+          "description": "A target known by the source's name only.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unresolved"
+            },
+            "native": {
+              "description": "The source's name for the target.",
+              "$ref": "#/$defs/NativeName"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "native"
           ]
         }
       ]
@@ -34846,7 +35376,7 @@
       "type": "object",
       "properties": {
         "value": {
-          "description": "Numeric value in millimeters, radians, or unitless ratio as selected by\n`quantity`.",
+          "description": "Numeric value in millimeters, square millimeters, radians, or a unitless\nratio, as selected by `quantity`.",
           "$ref": "#/$defs/FiniteReal"
         },
         "quantity": {
@@ -35559,6 +36089,152 @@
             },
             "value": {
               "$ref": "#/$defs/Transform"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "PresentationForm": {
+      "description": "What a presentation shows.",
+      "oneOf": [
+        {
+          "description": "A note.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "note"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A symbol.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "symbol"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "An image.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "image"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The display of a dimension.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "dimension"
+            },
+            "value": {
+              "$ref": "#/$defs/DimensionDisplay"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A balloon.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "balloon"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "tip": {
+                  "description": "The point the balloon indicates, in the placement's frame.",
+                  "$ref": "#/$defs/FiniteCoordinates2"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A leader, from its tip.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "leader"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "The leader's path, from the tip, in the placement's frame.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/FiniteCoordinates2"
+                  }
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "path"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A center mark.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "center_mark"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "radius": {
+                  "description": "The mark's radius.",
+                  "$ref": "#/$defs/NonNegativeLength"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "required": [
@@ -53500,6 +54176,21 @@
         }
       ]
     },
+    "TextStyle": {
+      "description": "The stored size and family of a presentation's text.",
+      "type": "object",
+      "properties": {
+        "height": {
+          "description": "Font em size in millimetres.",
+          "$ref": "#/$defs/PositiveLength"
+        },
+        "font_family": {
+          "description": "Stored font family name, without a font substitution.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "TextVerticalBox": {
       "description": "The box that a text's vertical alignment measures.",
       "oneOf": [
@@ -57414,6 +58105,49 @@
           "description": "The view's y axis.",
           "type": "string",
           "const": "y"
+        }
+      ]
+    },
+    "ViewElementRef": {
+      "description": "One element of a view that an annotation targets.",
+      "oneOf": [
+        {
+          "description": "The curve at this index of the view's `curves`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "curve"
+            },
+            "value": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A part of the view known by the source's name only.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "value": {
+              "$ref": "#/$defs/NativeName"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
         }
       ]
     },
