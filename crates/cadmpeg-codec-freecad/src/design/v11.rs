@@ -73,6 +73,8 @@ pub(crate) struct Assembly<'a> {
 pub(crate) struct Document<'a> {
     pub(crate) graph: &'a crate::persistence::Graph,
     pub(crate) entries: &'a [crate::native::EntryRecord],
+    /// Parameters and sheets read from `graph` before dependency ordering.
+    pub(crate) read: &'a crate::design::FileParameters,
 }
 
 /// Project the decoded design of `ir` into its v11 design layer, a scope of
@@ -99,7 +101,7 @@ pub(crate) fn project(
     let properties = &document.graph.properties;
     let source = Source::of(objects, properties);
     let history = History::of(&ir.model.features, &source);
-    let sheets = sheets(ir, &history);
+    let sheets = sheets(&document.read.spreadsheets, &history);
     let mut features = history
         .features
         .values()
@@ -216,7 +218,7 @@ pub(crate) fn project(
     containers.sort_by(|a, b| a.id().cmp(b.id()));
     features.sort_by(|a, b| a.id.cmp(&b.id));
     let parameters = parameters::project(
-        [&ir.model.parameters, &joints.parameters],
+        [&document.read.parameters, &joints.parameters],
         &definition,
         &body_containers,
         &features,
@@ -846,10 +848,12 @@ impl<'a> History<'a> {
 }
 
 /// The sheet record of each spreadsheet feature of `history`, by its
-/// feature (§5.12).
-fn sheets<'a>(ir: &CadIr, history: &History<'a>) -> BTreeMap<&'a FeatureId, Spreadsheet> {
-    ir.model
-        .spreadsheets
+/// feature (§5.12). `spreadsheets` is the sheets read from the document.
+fn sheets<'a>(
+    spreadsheets: &[cadmpeg_ir::spreadsheets::Spreadsheet],
+    history: &History<'a>,
+) -> BTreeMap<&'a FeatureId, Spreadsheet> {
+    spreadsheets
         .iter()
         .filter_map(|sheet| {
             let (feature, _) = history.features.get_key_value(&sheet.feature)?;
