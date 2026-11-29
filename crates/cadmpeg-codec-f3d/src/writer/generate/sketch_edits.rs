@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compare unwritten sketches with the retained native projection.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::design;
@@ -56,7 +56,7 @@ pub(super) fn unwritten_sketch_edits(
         target,
         &native,
         native_design.as_ref(),
-        projected,
+        &projected,
         planar,
         spatial,
     )
@@ -67,24 +67,15 @@ fn compare(
     target: &CadIr,
     native: &crate::native::F3dNative,
     native_design: Option<&crate::design::feature_project::ProjectedParameterDesign>,
-    mut projected: crate::design::sketch_project::SketchDesign,
+    projected: &crate::design::sketch_project::SketchDesign,
     planar: bool,
     spatial: bool,
 ) -> Result<Vec<LossNote>, CodecError> {
     use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SketchPlane, SketchRelation};
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SketchPlane};
     use cadmpeg_ir::design::projection::sketch::{planar_curve, stored_frame};
     use cadmpeg_ir::schema::EntityKind;
 
-    if let Some(design) = native_design {
-        drop(crate::design::sketch_names::bind_sketch_names(
-            &design.features,
-            &native.design_parameter_scopes,
-            &native.design_sketch_placements,
-            &mut projected.sketches,
-            &mut [],
-        ));
-    }
     let original = projected
         .entities
         .iter()
@@ -135,10 +126,7 @@ fn compare(
             SketchPlane::Placed(plane) => plane.resolved != stored_frame(stored.placement),
             SketchPlane::Block => true,
         };
-        (sketch.id != stored.id
-            || frame_changed
-            || (native_design.is_some() && sketch.name != stored.name))
-            .then(|| sketch.id.to_string())
+        (sketch.id != stored.id || frame_changed).then(|| sketch.id.to_string())
     }));
     let mut constraints = crate::design::constraints::project_sketch_constraints(
         ctx,
@@ -152,12 +140,13 @@ fn compare(
         &native.sketch_relations,
         &projected.entities,
     )?;
-    let retained = if let Some(root) = design::root_scope(target) {
+    let retained = if let Some(design) = native_design {
         let mut model = cadmpeg_ir::document::Model::default();
-        if let Some(design) = native_design {
-            model.features.clone_from(&design.features);
-            model.parameters.clone_from(&design.parameters);
-        }
+        model
+            .product_definitions
+            .clone_from(&target.model.product_definitions);
+        model.features.clone_from(&design.features);
+        model.parameters.clone_from(&design.parameters);
         model.sketches.clone_from(&projected.sketches);
         model.sketch_entities.clone_from(&projected.entities);
         let spatial_projection = crate::design::sketch_project::project_spatial_sketch_design(
@@ -174,15 +163,6 @@ fn compare(
         )?;
         model.spatial_sketches = spatial_projection.sketches;
         model.spatial_sketch_entities = spatial_projection.entities;
-        if let Some(design) = native_design.filter(|_| spatial) {
-            drop(crate::design::sketch_names::bind_sketch_names(
-                &design.features,
-                &native.design_parameter_scopes,
-                &native.design_sketch_placements,
-                &mut [],
-                &mut model.spatial_sketches,
-            ));
-        }
         if spatial {
             model.spatial_sketch_constraints =
                 crate::design::sketch_project::project_spatial_sketch_constraints(
@@ -236,45 +216,51 @@ fn compare(
             &native.design_parameters,
         );
         model.sketch_constraints.clone_from(&constraints);
-        let places = target
-            .native
-            .namespace("f3d")
-            .map(|namespace| crate::design_v11::parameters::owner_places(ctx, namespace))
-            .transpose()?
-            .unwrap_or_default();
-        let scopes = BTreeMap::from([(String::new(), root.definition.clone())]);
-        let features = model
-            .features
-            .iter()
-            .map(|feature| feature.id.as_str())
-            .collect();
-        let baseline_parameters = crate::design_v11::parameters::project(
-            &model.parameters,
-            &places,
-            &scopes,
-            &BTreeSet::new(),
-            &features,
-            &mut Vec::new(),
-        );
-        Some(crate::design_v11::sketch::retained_sketches(
-            ctx,
-            &model,
-            (&native.sketch_curve_identities, &native.sketch_points),
-            (&target.design.sketches, &target.design.spatial_sketches),
-            &root.definition,
-            &baseline_parameters,
-            target.tolerances.linear.get(),
-        )?)
+        let projection = (|| -> Result<_, CodecError> {
+            crate::design::feature_project::sketch_geometry::bind_sketch_feature_geometry(
+                &mut model.features,
+                &native.design_parameter_scopes,
+                &native.design_sketch_placements,
+                &model.sketches,
+                &model.spatial_sketches,
+            )?;
+            drop(crate::design::sketch_names::bind_sketch_names(
+                &model.features,
+                &native.design_parameter_scopes,
+                &native.design_sketch_placements,
+                &mut model.sketches,
+                &mut model.spatial_sketches,
+            ));
+            let mut baseline = target.clone();
+            baseline.model = model;
+            baseline.design = Design::default();
+            crate::design_v11::project(
+                ctx,
+                &mut baseline,
+                cadmpeg_core::decode::DecodeDepth::Design,
+                &HashMap::default(),
+                None,
+                &mut Vec::new(),
+            )?;
+            Ok(baseline.design)
+        })();
+        match projection {
+            Ok(design) => Some(design),
+            Err(error) if crate::design::decode::record::is_fatal(&error) => return Err(error),
+            Err(_) => None,
+        }
     } else {
         None
     };
     let projected_entities = retained
         .iter()
-        .flat_map(|retained| &retained.entities)
+        .flat_map(|retained| &retained.sketch_entities)
         .map(|entity| (&entity.id, entity))
         .collect::<BTreeMap<_, _>>();
     let entity_refs = unique_native_refs(
-        retained.iter().flat_map(|retained| &retained.entities),
+        retained
+            .iter()
+            .flat_map(|retained| &retained.sketch_entities),
         |entity| entity.native_ref.as_deref(),
     );
     let retained_sketches = retained
@@ -295,6 +281,8 @@ fn compare(
         });
         if stored.is_some_and(|stored| {
             sketch.id != stored.id
+                || sketch.owner != stored.owner
+                || sketch.name != stored.name
                 || sketch.plane != stored.plane
                 || sketch.solve.state != stored.solve.state
                 || sketch.native_options != stored.native_options
@@ -326,11 +314,13 @@ fn compare(
         .collect::<BTreeMap<_, _>>();
     let projected_constraints = retained
         .iter()
-        .flat_map(|retained| &retained.constraints)
+        .flat_map(|retained| &retained.sketch_constraints)
         .map(|constraint| (&constraint.id, constraint))
         .collect::<BTreeMap<_, _>>();
     let constraint_refs = unique_native_refs(
-        retained.iter().flat_map(|retained| &retained.constraints),
+        retained
+            .iter()
+            .flat_map(|retained| &retained.sketch_constraints),
         |constraint| constraint.native_ref.as_deref(),
     );
     let edited_constraints = target
@@ -357,28 +347,8 @@ fn compare(
                     || constraint.source_settings != stored.source_settings
                     || constraint.native_ref != stored.native_ref
             });
-            let relation_changed = baseline.is_some_and(|stored| {
-                matches!(
-                    stored.relation,
-                    SketchRelation::Coincident { .. }
-                        | SketchRelation::Concentric { .. }
-                        | SketchRelation::Collinear { .. }
-                        | SketchRelation::Parallel { .. }
-                        | SketchRelation::Perpendicular { .. }
-                        | SketchRelation::Tangent { .. }
-                        | SketchRelation::Curvature { .. }
-                        | SketchRelation::Horizontal { .. }
-                        | SketchRelation::Vertical { .. }
-                        | SketchRelation::Midpoint { .. }
-                        | SketchRelation::Symmetric { .. }
-                        | SketchRelation::Equal { .. }
-                        | SketchRelation::EqualDistance { .. }
-                        | SketchRelation::Fixed { .. }
-                        | SketchRelation::Distance { .. }
-                        | SketchRelation::Angle { .. }
-                        | SketchRelation::Radial { .. }
-                ) && stored.relation != constraint.relation
-            });
+            let relation_changed =
+                baseline.is_some_and(|stored| stored.relation != constraint.relation);
             let added = retained.is_some()
                 && native_design.is_some()
                 && constraint.native_ref.is_none()
@@ -418,33 +388,35 @@ fn compare(
     if spatial {
         let original_sketches = retained
             .iter()
-            .flat_map(|retained| &retained.spatial)
+            .flat_map(|retained| &retained.spatial_sketches)
             .map(|sketch| (&sketch.id, sketch))
             .collect::<BTreeMap<_, _>>();
         let sketch_refs = unique_native_refs(
-            retained.iter().flat_map(|retained| &retained.spatial),
+            retained
+                .iter()
+                .flat_map(|retained| &retained.spatial_sketches),
             |sketch| sketch.native_ref.as_deref(),
         );
         let original_entities = retained
             .iter()
-            .flat_map(|retained| &retained.spatial_entities)
+            .flat_map(|retained| &retained.spatial_sketch_entities)
             .map(|entity| (&entity.id, entity))
             .collect::<BTreeMap<_, _>>();
         let entity_refs = unique_native_refs(
             retained
                 .iter()
-                .flat_map(|retained| &retained.spatial_entities),
+                .flat_map(|retained| &retained.spatial_sketch_entities),
             |entity| entity.native_ref.as_deref(),
         );
         let original_constraints = retained
             .iter()
-            .flat_map(|retained| &retained.spatial_constraints)
+            .flat_map(|retained| &retained.spatial_sketch_constraints)
             .map(|constraint| (&constraint.id, constraint))
             .collect::<BTreeMap<_, _>>();
         let constraint_refs = unique_native_refs(
             retained
                 .iter()
-                .flat_map(|retained| &retained.spatial_constraints),
+                .flat_map(|retained| &retained.spatial_sketch_constraints),
             |constraint| constraint.native_ref.as_deref(),
         );
         let mut sketches = BTreeSet::new();
@@ -458,11 +430,12 @@ fn compare(
             let changed = match stored {
                 Some(stored) => {
                     sketch.id != stored.id
+                        || sketch.owner != stored.owner
                         || sketch.solve.state != stored.solve.state
                         || sketch.native_options != stored.native_options
                         || sketch.source_settings != stored.source_settings
                         || sketch.native_ref != stored.native_ref
-                        || (native_design.is_some() && sketch.name != stored.name)
+                        || sketch.name != stored.name
                 }
                 None => {
                     retained.is_some() && native_design.is_some() && sketch.native_ref.is_none()
@@ -511,8 +484,7 @@ fn compare(
                         || constraint.native_options != stored.native_options
                         || constraint.source_settings != stored.source_settings
                         || constraint.native_ref != stored.native_ref
-                        || (!matches!(stored.relation, SketchRelation::Native { .. })
-                            && stored.relation != constraint.relation)
+                        || stored.relation != constraint.relation
                 }
                 None => {
                     retained.is_some() && native_design.is_some() && constraint.native_ref.is_none()

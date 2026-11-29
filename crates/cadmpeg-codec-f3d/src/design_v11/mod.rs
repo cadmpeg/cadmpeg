@@ -39,7 +39,7 @@ pub(crate) mod pattern;
 mod revolve;
 mod selections;
 mod sheet_metal;
-pub(crate) mod sketch;
+mod sketch;
 mod split;
 mod states;
 mod swept;

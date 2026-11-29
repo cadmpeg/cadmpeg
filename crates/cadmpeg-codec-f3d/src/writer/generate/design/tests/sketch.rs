@@ -527,7 +527,7 @@ fn make_unordered(ir: &mut CadIr) {
     }
 }
 
-fn timeline_less_sketches() -> CadIr {
+pub(super) fn timeline_less_sketches() -> CadIr {
     let (source, _) = scoped_sketches();
     let (_, mut ir) = write(&source);
     make_unordered(&mut ir);
