@@ -1593,6 +1593,8 @@ pub(crate) struct StreamComponents {
     /// Component-path records of the stream that no local path form reads,
     /// whatever their path elements are.
     pub(crate) unadmitted_paths: usize,
+    /// Component-path records of the stream, whatever their form.
+    pub(crate) stored_paths: usize,
 }
 
 impl StreamComponents {
@@ -1769,6 +1771,7 @@ pub(crate) fn decode_local_components(
         let magic = crate::metastream::serializer_magic(scan.entry_bytes(&meta_name)?, &meta_name)?;
         components.unadmitted_paths =
             crate::xref::unread_component_paths(bytes, &meta, Some(magic))?;
+        components.stored_paths = crate::xref::stored_component_paths(bytes, &meta)?;
         out.insert(scope, components);
     }
     Ok(out)

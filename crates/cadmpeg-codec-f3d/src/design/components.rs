@@ -434,6 +434,9 @@ struct PathPoseOutcome {
     /// Occurrences placed from the closing matrix of an unmarked object
     /// prelude that no component-path carrier of a complete stream names.
     object_prelude_placements: usize,
+    /// Occurrences placed from the closing matrix of an unmarked object
+    /// prelude in a Design stream that stores no component-path record.
+    pathless_prelude_placements: usize,
     /// Design streams that store at least one component-path record.
     path_streams: BTreeSet<String>,
     /// Occurrences that an assembly operation or a derived-instance
@@ -1497,20 +1500,30 @@ impl<'a> Projector<'a> {
         Ok(())
     }
 
-    /// Whether the closing matrix of `carrier` is its placement. The stream of
-    /// `carrier` stores component-path carriers, reads every one of them, and
-    /// each names one expanded occurrence, and none names `carrier` as its
-    /// target. A carrier that no such path poses has then no current pose that
-    /// differs from its closing matrix.
+    /// Whether the closing matrix of `carrier` is its placement: its stream
+    /// stores no component-path record, or it reads every component-path
+    /// record it stores as a path, each names one expanded occurrence, and
+    /// none names `carrier` as its target.
     fn closing_matrix_assumed(&self, carrier: &DesignComponentOccurrence) -> bool {
-        !self.path_poses.path_targets.contains(&carrier.id)
-            && self
-                .stream_components(carrier)
-                .is_some_and(|(stream, components)| {
-                    components.unadmitted_paths == 0
-                        && !self.path_poses.blocked_streams.contains(stream)
-                        && self.path_poses.path_streams.contains(stream)
-                })
+        self.pathless_stream(carrier)
+            || (!self.path_poses.path_targets.contains(&carrier.id)
+                && self
+                    .stream_components(carrier)
+                    .is_some_and(|(stream, components)| {
+                        components.unadmitted_paths == 0
+                            && !self.path_poses.blocked_streams.contains(stream)
+                            && self.path_poses.path_streams.contains(stream)
+                    }))
+    }
+
+    /// Whether the stream of `carrier` stores no component-path record.
+    fn pathless_stream(&self, carrier: &DesignComponentOccurrence) -> bool {
+        self.stream_components(carrier)
+            .is_some_and(|(stream, components)| {
+                components.stored_paths == 0
+                    && components.unadmitted_paths == 0
+                    && !self.path_poses.path_streams.contains(stream)
+            })
     }
 
     /// Keep object snapshots with unresolved body frames in their stored frame.
@@ -1560,15 +1573,19 @@ impl<'a> Projector<'a> {
                     })
             })
             .count();
-        self.path_poses.object_prelude_placements = self
+        let (pathless, with_paths): (Vec<_>, Vec<_>) = self
             .occurrences
             .iter()
-            .filter(|(key, (_, carrier))| {
-                !rejected.contains(key.as_str())
-                    && !self.path_poses.operation_placed.contains(key.as_str())
-                    && carrier.is_some_and(|carrier| unnamed(key, carrier))
+            .filter_map(|(key, (_, carrier))| {
+                carrier.filter(|carrier| {
+                    !rejected.contains(key.as_str())
+                        && !self.path_poses.operation_placed.contains(key.as_str())
+                        && unnamed(key, carrier)
+                })
             })
-            .count();
+            .partition(|carrier| self.pathless_stream(carrier));
+        self.path_poses.object_prelude_placements = with_paths.len();
+        self.path_poses.pathless_prelude_placements = pathless.len();
         for key in rejected {
             if let Some((_, carrier)) = self.occurrences.remove(&key) {
                 if let Some(carrier) = carrier {
@@ -1826,6 +1843,12 @@ impl<'a> Projector<'a> {
             losses.push(F3dLossCode::LocalOccurrenceObjectPreludeAssumed.note(format!(
                 "{} local occurrence(s) are placed from the closing matrix of an object-prelude carrier that no component-path carrier names as its target; every component-path carrier of its Design stream names an expanded occurrence, and the reference frame of the closing matrix is assumed to be the component frame",
                 self.path_poses.object_prelude_placements
+            )));
+        }
+        if self.path_poses.pathless_prelude_placements != 0 {
+            losses.push(F3dLossCode::LocalOccurrencePathlessPreludeAssumed.note(format!(
+                "{} local occurrence(s) are placed from the closing matrix of an object-prelude carrier in a Design stream that stores no component-path record; the closing matrix is assumed to be the current local placement in the component frame (DR-530)",
+                self.path_poses.pathless_prelude_placements
             )));
         }
         if self.path_poses.unresolved != 0 {

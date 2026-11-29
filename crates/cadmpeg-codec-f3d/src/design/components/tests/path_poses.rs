@@ -1227,14 +1227,11 @@ fn object_snapshot(carrier: &mut DesignComponentOccurrence) {
 }
 
 #[test]
-fn an_object_snapshot_with_an_unproven_body_frame_keeps_its_subtree_native() {
-    let (mut carriers, components) = fixture(1);
-    object_snapshot(
-        carriers
-            .iter_mut()
-            .find(|carrier| carrier.record_index == 100)
-            .unwrap(),
-    );
+fn an_object_snapshot_in_a_stream_without_paths_keeps_its_closing_matrix_with_the_assumption() {
+    let (original, components) = fixture(1);
+    let expected = project(&original, &components, &[]);
+    let mut carriers = original.clone();
+    snapshot_of_the_module(&mut carriers);
     let projection = project(&carriers, &components, &[]);
     for chain in [
         &[100][..],
@@ -1246,15 +1243,15 @@ fn an_object_snapshot_with_an_unproven_body_frame_keeps_its_subtree_native() {
         ],
     ] {
         let id = instance(&carriers, chain);
-        assert!(projection
-            .occurrences
-            .iter()
-            .all(|occurrence| occurrence.id != id));
+        assert_close(world(&projection, &id), world(&expected, &id));
     }
-    assert!(projection
-        .losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::LocalOccurrenceUnplaced.kind()));
+    assert!(!has(&projection, F3dLossCode::LocalOccurrenceUnplaced));
+    assert!(!has(
+        &projection,
+        F3dLossCode::LocalOccurrenceObjectPreludeAssumed
+    ));
+    let code = F3dLossCode::LocalOccurrencePathlessPreludeAssumed;
+    assert!(message(&projection, code).starts_with("1 local occurrence(s)"));
 }
 
 fn leaf_path() -> DesignComponentPath {
@@ -1333,7 +1330,8 @@ fn an_object_snapshot_stays_native_when_a_path_of_its_stream_is_not_read_or_not_
     let mut stray = leaf_path();
     stray.elements[0].record_index = 902;
     assert!(unplaced(&project(&carriers, &components, &[stray])));
-    // A stream without any path record.
+    // A path record of the stream that no path form keeps.
+    components.get_mut(STREAM).unwrap().stored_paths = 1;
     assert!(unplaced(&project(&carriers, &components, &[])));
 }
 
