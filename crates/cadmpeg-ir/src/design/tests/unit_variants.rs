@@ -22,13 +22,12 @@ use crate::design::container::Rollback;
 use crate::design::dimension::ParameterRef;
 use crate::design::evaluation::StateBase;
 use crate::design::expr::{ExpressionDialect, MeasureKind, Node};
-use crate::design::feature::{FeatureOperation, FuzzyTolerance};
+use crate::design::feature::FuzzyTolerance;
 use crate::design::names::GenerationRole;
 use crate::design::options::{
     BooleanOp, CornerRound, ProjectionDirection, SectionCondition, ThinEnds, WallSide,
 };
 use crate::design::parameter::{ParameterDefinition, Tolerance};
-use crate::design::program::ProgramStage;
 use crate::design::selection::{
     Anchor, Continuity, Ordered, PickTarget, Picks, Propagation, SelectionRule,
 };
@@ -47,14 +46,13 @@ pub(in crate::design) fn reads<T: Serialize + DeserializeOwned>(
 /// The reader of each adjacently tagged design enum with a unit variant, by
 /// the enum's name.
 fn readers() -> BTreeMap<&'static str, Reader> {
-    let readers: [(&'static str, Reader); 27] = [
+    let readers: [(&'static str, Reader); 25] = [
         ("Anchor", reads::<Anchor>),
         ("ArrangementKind", reads::<ArrangementKind>),
         ("BooleanOp", reads::<BooleanOp>),
         ("Continuity", reads::<Continuity>),
         ("CornerRound", reads::<CornerRound>),
         ("ExpressionDialect", reads::<ExpressionDialect>),
-        ("FeatureOperation", reads::<FeatureOperation>),
         ("FuzzyTolerance", reads::<FuzzyTolerance>),
         ("GenerationRole", reads::<GenerationRole>),
         ("MeasureKind", reads::<MeasureKind>),
@@ -63,7 +61,6 @@ fn readers() -> BTreeMap<&'static str, Reader> {
         ("PartNumber", reads::<PartNumber>),
         ("PickTarget", reads::<PickTarget>),
         ("Picks", reads::<Picks<Ordered>>),
-        ("ProgramStage", reads::<ProgramStage>),
         ("ProjectionDirection", reads::<ProjectionDirection>),
         ("Propagation", reads::<Propagation>),
         ("Relation", reads::<Relation>),

@@ -502,8 +502,6 @@
           }
         }
       ],
-      "programs": [],
-      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -2013,7 +2011,6 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "cache_fit_tolerance": 0.0004941761660728137,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -2187,7 +2184,6 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "cache_fit_tolerance": 0.002493735575215311,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -2407,7 +2403,6 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "cache_fit_tolerance": 0.0024937355752144104,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -2651,7 +2646,6 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "cache_fit_tolerance": 0.0024937355752159556,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -5880,23 +5874,9 @@
         "wire_topologies": []
       }
     },
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {
@@ -6947,7 +6927,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "c42919afe1db1232c505923ac7fdc028a3c67d973f2080054d40f7079d6212f6",
+    "content_digest": "024e3091ac35498bdf1d4b8b7c0e57ff79f9893efad518235c7f74023c24fdb9",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
     "retained_records": {
