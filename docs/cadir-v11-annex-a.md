@@ -448,7 +448,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "type": "boolean"
     },
     "transition": {
-      "description": "Required continuity from the preceding segment to this segment.",
+      "description": "Continuity from this segment to the next, or to the first for the last segment.",
       "$ref": "#/$defs/CompositeCurveTransition"
     }
   },

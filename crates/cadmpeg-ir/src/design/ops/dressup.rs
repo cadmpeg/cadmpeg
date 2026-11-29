@@ -1043,7 +1043,7 @@ pub struct DraftSet {
     pub angle: Option<DraftAngle>,
 }
 
-/// The angle of a draft set.
+/// The angle of a draft set; positive removes material on the pull side of the neutral element.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
@@ -1306,7 +1306,7 @@ pub struct Bore {
         deserialize_with = "deserialize_head"
     )]
     pub head: Option<HoleHead>,
-    /// The taper that makes the bore conical.
+    /// The angle of the bore wall to its axis; positive narrows toward the bottom.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

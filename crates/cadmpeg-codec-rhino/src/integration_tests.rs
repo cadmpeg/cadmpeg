@@ -1463,7 +1463,7 @@ fn dimension_becomes_a_measured_semantic_annotation_with_resolvable_identities()
 
     let annotation = &result.ir().model.semantic_annotations[0];
     assert_eq!(annotation.kind, SemanticAnnotationKind::Dimension);
-    assert_eq!(annotation.runtime_type, "linear_dimension");
+    assert_eq!(annotation.runtime_type.as_deref(), Some("linear_dimension"));
 
     let record = &result
         .ir()

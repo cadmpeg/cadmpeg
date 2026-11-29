@@ -32,7 +32,7 @@ use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::scalar::{Angle, FiniteReal};
 use cadmpeg_ir::tessellation::{
     Meshed, ShadedTriangle, ShadedVertex, Tessellation, TessellationMesh,
     TessellationTriangleGroup, TextureCoordinateAddressing, TextureCoordinates,
@@ -857,13 +857,25 @@ impl Builder<'_, '_, '_, '_> {
 
     /// The body color a gprim's constant display color states.
     fn display_color(&mut self, prim: &Prim<'_>) -> Option<Color> {
+        let space = if prim.has_attribute("primvars:displayColor") {
+            crate::color::color_space(self.stage, prim, "primvars:displayColor", &mut self.issues)
+        } else {
+            crate::color::ColorSpace::Linear
+        };
+        if space == crate::color::ColorSpace::Unsupported {
+            return None;
+        }
         let (color, dropped) = crate::schema::mesh::display_color(prim, &mut self.issues);
         if dropped {
             self.tallies.display_colors += 1;
         }
         let [r, g, b, a] = color?;
         let channel = |value: f64| f64::from(crate::text::value::round_f32(value.clamp(0.0, 1.0)));
-        Color::new(channel(r), channel(g), channel(b), channel(a))
+        let rgb = [r, g, b].map(channel).map(|value| match space {
+            crate::color::ColorSpace::Linear => crate::color::encode(value),
+            _ => value,
+        });
+        Color::new(rgb[0], rgb[1], rgb[2], channel(a))
     }
 
     fn body(&mut self, prim: &Prim<'_>, key: &str, kind: BodyKind) {
@@ -1248,8 +1260,8 @@ impl Builder<'_, '_, '_, '_> {
                 paths: vec![texture.file.clone()],
                 urn: None,
                 mapping: TextureMap2d {
-                    map_channel: 0,
-                    uvw_source: 0,
+                    map_channel: None,
+                    uvw_source: None,
                     u_offset: real(texture.translation[0]),
                     v_offset: real(texture.translation[1]),
                     u_scale: real(texture.scale[0]),
@@ -1257,16 +1269,16 @@ impl Builder<'_, '_, '_, '_> {
                     rotation: Angle::new(texture.rotation.to_radians()).unwrap_or(Angle::ZERO),
                     repeat_u: texture.repeat[0],
                     repeat_v: texture.repeat[1],
-                    real_world_offset_x: Length::ZERO,
-                    real_world_offset_y: Length::ZERO,
-                    real_world_scale_x: Length::ZERO,
-                    real_world_scale_y: Length::ZERO,
+                    real_world_offset_x: None,
+                    real_world_offset_y: None,
+                    real_world_scale_x: None,
+                    real_world_scale_y: None,
                     coordinates: texture.coordinates.clone().and_then(NonBlankString::new),
                 },
                 bump: (slot.kind == SlotKind::Normal).then_some(BumpMap {
                     normal_map: true,
-                    depth: Length::ZERO,
-                    normal_scale: FiniteReal::ONE,
+                    depth: None,
+                    normal_scale: None,
                 }),
             });
         }
@@ -1691,7 +1703,12 @@ fn base_color(surface: &SurfaceShader) -> ([f64; 3], f64) {
 fn surface_appearance(surface: &SurfaceShader) -> Appearance {
     let ([r, g, b], opacity) = base_color(surface);
     let channel = |value: f64| f64::from(crate::text::value::round_f32(value.clamp(0.0, 1.0)));
-    let base_color = Color::new(channel(r), channel(g), channel(b), channel(opacity));
+    let base_color = (!surface.base_color_unsupported)
+        .then(|| {
+            let rgb = [r, g, b].map(channel).map(crate::color::encode);
+            Color::new(rgb[0], rgb[1], rgb[2], channel(opacity))
+        })
+        .flatten();
     let mut properties = BTreeMap::new();
     for (input, value) in &surface.inputs {
         let suffixes: &[&str] = match value.len() {
@@ -1843,6 +1860,14 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
         format!(
             "prim metadata was not transferred: {}",
             counted(&tallies.metadata)
+        ),
+    );
+    push(
+        UsdLossCode::MetadataNotTransferred,
+        !issues.color_spaces.is_empty(),
+        format!(
+            "no neutral color was stated for unconverted color spaces: {}",
+            joined(issues.color_spaces.iter().cloned())
         ),
     );
     push(

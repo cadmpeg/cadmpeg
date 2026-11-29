@@ -1329,7 +1329,10 @@ fn primitive(
                 RadialDimension::Radius(positive("Radius1", major_radius)?),
                 RadialDimension::Radius(positive("Radius2", minor_radius)?),
             ],
-            latitudes: Some([angle("Angle1", latitude1), angle("Angle2", latitude2)]),
+            latitudes: Some([
+                angle("Angle2", &latitude2.negated()),
+                angle("Angle1", &latitude1.negated()),
+            ]),
             longitude: Some(angle("Angle3", longitude)),
         },
         Shape::Prism {

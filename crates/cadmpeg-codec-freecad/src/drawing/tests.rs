@@ -309,6 +309,60 @@ fn keeps_non_page_template_links_out_of_neutral_page_field() {
 }
 
 #[test]
+fn relative_drawing_positions_stay_in_parameters() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="8">
+<Object type="TechDraw::DrawPage" name="Page"/><Object type="TechDraw::DrawProjGroup" name="Group"/>
+<Object type="TechDraw::DrawProjGroupItem" name="Item"/><Object type="TechDraw::DrawProjGroupItem" name="UnlinkedItem"/>
+<Object type="TechDraw::DrawViewClip" name="Clip"/><Object type="TechDraw::DrawViewPart" name="Member"/>
+<Object type="TechDraw::DrawViewPart" name="Direct"/><Object type="TechDraw::DrawViewBalloon" name="Balloon"/>
+</Objects><ObjectData Count="8">
+<Object name="Page"><Properties Count="1"><Property name="Views" type="App::PropertyLinkList"><LinkList count="4"><Link value="Group"/><Link value="Clip"/><Link value="Direct"/><Link value="Balloon"/></LinkList></Property></Properties></Object>
+<Object name="Group"><Properties Count="3"><Property name="X" type="App::PropertyDistance"><Float value="10"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="20"/></Property><Property name="Views" type="App::PropertyLinkList"><LinkList count="1"><Link value="Item"/></LinkList></Property></Properties></Object>
+<Object name="Item"><Properties Count="2"><Property name="X" type="App::PropertyDistance"><Float value="1"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="2"/></Property></Properties></Object>
+<Object name="UnlinkedItem"><Properties Count="2"><Property name="X" type="App::PropertyDistance"><Float value="3"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="4"/></Property></Properties></Object>
+<Object name="Clip"><Properties Count="3"><Property name="X" type="App::PropertyDistance"><Float value="30"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="40"/></Property><Property name="Views" type="App::PropertyLinkList"><LinkList count="1"><Link value="Member"/></LinkList></Property></Properties></Object>
+<Object name="Member"><Properties Count="2"><Property name="X" type="App::PropertyDistance"><Float value="5"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="6"/></Property></Properties></Object>
+<Object name="Direct"><Properties Count="2"><Property name="X" type="App::PropertyDistance"><Float value="50"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="60"/></Property></Properties></Object>
+<Object name="Balloon"><Properties Count="2"><Property name="X" type="App::PropertyDistance"><Float value="7"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="8"/></Property></Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let drawing = |name: &str| {
+        result
+            .ir()
+            .model
+            .drawings
+            .iter()
+            .find(|drawing| drawing.object.as_str().ends_with(&format!("#{name}")))
+            .unwrap()
+    };
+    for (name, x, y) in [
+        ("Item", "1", "2"),
+        ("UnlinkedItem", "3", "4"),
+        ("Member", "5", "6"),
+        ("Balloon", "7", "8"),
+    ] {
+        let record = drawing(name);
+        assert!(record.position.is_none(), "{name}");
+        assert!(record.parameters["X"].contains(x));
+        assert!(record.parameters["Y"].contains(y));
+    }
+    for (name, position) in [
+        ("Group", [10.0, 20.0]),
+        ("Clip", [30.0, 40.0]),
+        ("Direct", [50.0, 60.0]),
+    ] {
+        assert_eq!(drawing(name).position.unwrap().get(), position);
+    }
+    assert_valid_document(result.ir());
+}
+
+#[test]
 fn local_links_name_drawing_records_and_annotations_and_typed_fields_hold_their_own() {
     use cadmpeg_ir::references::DrawingPart;
     use cadmpeg_ir::{ReferenceSelection, ReferenceTarget};
@@ -1050,7 +1104,7 @@ fn techdraw_arbitrary_tolerance_has_loss_and_position_has_one_owner() {
         .unwrap();
     assert!(result.ir().model.drawings[0].position.is_none());
     let annotation = &result.ir().model.semantic_annotations[0];
-    assert_eq!(annotation.position.unwrap().get(), [7.0, 8.0, 0.0]);
+    assert!(annotation.position.is_none());
     assert!(annotation.upper_tolerance.is_none());
     assert_eq!(
         result

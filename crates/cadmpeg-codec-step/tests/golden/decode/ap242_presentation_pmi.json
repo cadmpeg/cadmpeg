@@ -53,7 +53,6 @@
           "kind": "other",
           "native_ref": "step:drawing:draughting_model#10",
           "object": "step:drawing:draughting_model#10",
-          "order": 0,
           "parameters": {
             "items": "(#8,#9)",
             "name": "PMI presentation",

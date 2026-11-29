@@ -58,7 +58,7 @@ pub fn texture_asset(
     ) {
         return Ok(TextureAssetResult::NotTexture);
     }
-    let mut distances = [Length::ZERO; 5];
+    let mut distances = [None; 5];
     let mut unknown_count = 0_usize;
     for (index, suffix) in [
         "RealWorldOffsetX",
@@ -74,7 +74,7 @@ pub fn texture_asset(
             break;
         }
         match distance_property(record, suffix) {
-            Ok(Some(value)) => distances[index] = value,
+            Ok(Some(value)) => distances[index] = Some(value),
             Ok(None) => {}
             Err(DistanceError::UnknownUnit(_)) => unknown_count += 1,
             Err(DistanceError::NonFinite) => {
@@ -111,8 +111,8 @@ pub fn texture_asset(
     });
     let urn = source_urn.cloned();
     let mapping = TextureMap2d {
-        map_channel: integer_property(record, "MapChannel").unwrap_or(1),
-        uvw_source: integer_property(record, "MapChannel_UVWSource_Advanced").unwrap_or(0),
+        map_channel: integer_property(record, "MapChannel"),
+        uvw_source: integer_property(record, "MapChannel_UVWSource_Advanced"),
         u_offset: finite_float_property(record, "UOffset", FiniteReal::ZERO),
         v_offset: finite_float_property(record, "VOffset", FiniteReal::ZERO),
         u_scale: finite_float_property(record, "UScale", FiniteReal::ONE),
@@ -141,7 +141,8 @@ pub fn texture_asset(
         Some(BumpMap {
             normal_map: integer_property(record, "bumpmap_Type") == Some(1),
             depth: distances[4],
-            normal_scale: finite_float_property(record, "bumpmap_NormalScale", FiniteReal::ONE),
+            normal_scale: property_with_suffix(record, "bumpmap_NormalScale")
+                .and_then(crate::property::PropertyValue::float_value),
         })
     } else {
         None

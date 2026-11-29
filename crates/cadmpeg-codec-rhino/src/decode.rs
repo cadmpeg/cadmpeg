@@ -1117,12 +1117,20 @@ impl<'a> DecodeContext<'a> {
                             continue;
                         }
                     }
+                    let model_space = match &object.attributes {
+                        crate::objects::AttributeState::Missing => true,
+                        crate::objects::AttributeState::Degraded => false,
+                        crate::objects::AttributeState::Parsed(attributes) => {
+                            attributes.model_space
+                        }
+                    };
                     let object = self.session.unknowns()[source_order].id().as_str();
                     let (annotation, unresolved) = match crate::dimensions::project(
                         &dimension,
                         key.as_str(),
                         (!identity.name.is_empty()).then_some(identity.name.as_str()),
                         object,
+                        model_space,
                     ) {
                         Ok(value) => value,
                         Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => {
@@ -5662,7 +5670,7 @@ fn stage_curve_tree_indexed(
     Ok(id)
 }
 
-/// One piece of a polycurve as a composite segment, entered by `transition`
+/// One piece of a polycurve as a composite segment, followed by `transition`
 /// ([`crate::curves::polycurve_transitions`]).
 fn polycurve_segment(
     curve: cadmpeg_ir::ids::CurveId,
