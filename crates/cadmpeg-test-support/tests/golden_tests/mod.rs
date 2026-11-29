@@ -279,8 +279,7 @@ fn hand_written_documents() -> Vec<(&'static str, Value)> {
                 "zz:test:object#0".try_into().expect("valid identity"),
                 SemanticAnnotationKind::Text,
                 "zz:runtime".to_string(),
-                0,
-                "zz:native-ref".to_string(),
+                Some("zz:native-ref".to_string()),
             )
         });
 
