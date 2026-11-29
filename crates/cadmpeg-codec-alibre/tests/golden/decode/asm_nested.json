@@ -4640,7 +4640,6 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {
               "document_id": "58F88938-2D66-43CA-BFF8-892C49CE60A9",
@@ -4692,7 +4691,6 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {
               "document_id": "DEA42A74-1927-4D4B-AC9C-B067E6F17441",
@@ -4745,7 +4743,6 @@
             "alibre:model:occurrence#105",
             "alibre:model:occurrence#106"
           ],
-          "representations": [],
           "source_name": "asm_nested",
           "storage": {
             "document": {},
@@ -4761,7 +4758,6 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {
               "document_id": "DEA42A74-1927-4D4B-AC9C-B067E6F17441",
@@ -4814,7 +4810,6 @@
             "alibre:m1@model:occurrence#104",
             "alibre:m1@model:occurrence#105"
           ],
-          "representations": [],
           "source_name": "asm_two",
           "storage": {
             "document": {
@@ -6884,7 +6879,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "2a03c90da594d755c9f9e701177eddf9ad7e600a1deecdaae63453577edccb41",
+    "content_digest": "ccd525f938d1409b9cfafb7b2042a30e747149ad08dc300b19276ee7c6bc5fbd",
     "decode_digest": "e71d533bcaf22eefc813ae6348b0723263450dcd4e595a14abbc7f90f244cbcc",
     "file_digests": {},
     "retained_records": {},

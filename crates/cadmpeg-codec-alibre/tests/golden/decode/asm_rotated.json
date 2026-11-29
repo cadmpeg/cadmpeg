@@ -3750,7 +3750,6 @@
             "alibre:model:occurrence#107",
             "alibre:model:occurrence#108"
           ],
-          "representations": [],
           "source_name": "asm_rotated",
           "storage": {
             "document": {},
@@ -3766,7 +3765,6 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {
               "document_id": "58F88938-2D66-43CA-BFF8-892C49CE60A9",
@@ -3818,7 +3816,6 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {
               "document_id": "DEA42A74-1927-4D4B-AC9C-B067E6F17441",
@@ -5472,7 +5469,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "b4e626d3805f4be7f644492524247adbd67c0e0ce5af72ff32c8fa07e64eee8f",
+    "content_digest": "a656fe183ec22d53c30504efe5c5f3c3a3600f4b497e58bc81f2c3585c98385b",
     "decode_digest": "46b9ea6bd6a42c2eadd6c9e1826f5e18a157aaa477ac228bafd49ee70c6392e9",
     "file_digests": {},
     "retained_records": {},
