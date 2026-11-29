@@ -4,8 +4,13 @@ use cadmpeg_ir::up_axis::UpAxis;
 use super::{apply, read_stream, UpAxisRead, Y_UP_PAIR, Z_UP_PAIR};
 use crate::layout::base_feature_asset_settings as settings;
 
-/// An `AssetSettings` record at stream offset `prefix` with the given pairs.
-fn stream(prefix: usize, first: ([f64; 3], [f64; 3]), second: ([f64; 3], [f64; 3])) -> Vec<u8> {
+/// The layout template at stream offset `prefix` with the given pairs. Its
+/// reference and scene fields are zero.
+fn template_stream(
+    prefix: usize,
+    first: ([f64; 3], [f64; 3]),
+    second: ([f64; 3], [f64; 3]),
+) -> Vec<u8> {
     let mut record = settings::TEMPLATE.to_vec();
     record[..4].copy_from_slice(&3u32.to_le_bytes());
     record[4..7].copy_from_slice(b"001");
@@ -22,6 +27,25 @@ fn stream(prefix: usize, first: ([f64; 3], [f64; 3]), second: ([f64; 3], [f64; 3
     }
     let mut out = vec![0xAA; prefix];
     out.extend_from_slice(&record);
+    out
+}
+
+/// The 494-byte `AssetSettings` record at stream offset `prefix` with the
+/// given pairs: three plain references and the stored scene scale.
+fn stream(prefix: usize, first: ([f64; 3], [f64; 3]), second: ([f64; 3], [f64; 3])) -> Vec<u8> {
+    let mut out = template_stream(prefix, first, second);
+    let plain = Reference::Plain.bytes();
+    for at in [
+        settings::UNIT_SYSTEM,
+        settings::NAMED_VIEWS,
+        settings::LIGHTING,
+    ] {
+        out[prefix + at..prefix + at + plain.len()].copy_from_slice(&plain);
+    }
+    for (slot, value) in super::SCENE_SCALE.iter().enumerate() {
+        let at = prefix + settings::SCENE_SCALE + 8 * slot;
+        out[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    }
     out
 }
 
@@ -173,7 +197,12 @@ impl Reference {
 
 /// A Y-up `AssetSettings` record with the given unit-system reference,
 /// reference slots, and separator between the slots.
-fn settings_form(unit: Reference, first: Reference, separator: &[u8], second: Reference) -> Vec<u8> {
+fn settings_form(
+    unit: Reference,
+    first: Reference,
+    separator: &[u8],
+    second: Reference,
+) -> Vec<u8> {
     let template = stream(0, Y_UP_PAIR, Y_UP_PAIR);
     let mut out = template[..settings::UNIT_SYSTEM].to_vec();
     out.extend_from_slice(&unit.bytes());
@@ -190,9 +219,9 @@ fn every_reference_slot_and_separator_form_reads() {
     let slots = [Reference::Null, Reference::Plain, Reference::Typed];
     for unit in [Reference::Plain, Reference::Typed] {
         for first in slots {
-            for separator in [&[0u8][..], &[1], &[0; 6]] {
+            for separator in [[0u8], [1]] {
                 for second in slots {
-                    let bytes = settings_form(unit, first, separator, second);
+                    let bytes = settings_form(unit, first, &separator, second);
                     assert_eq!(
                         read_stream(&bytes),
                         Some(UpAxisRead::Stated(UpAxis::Y)),
@@ -205,10 +234,59 @@ fn every_reference_slot_and_separator_form_reads() {
 }
 
 #[test]
+fn the_six_zero_separator_needs_three_plain_references() {
+    let slots = [Reference::Null, Reference::Plain, Reference::Typed];
+    for unit in [Reference::Plain, Reference::Typed] {
+        for first in slots {
+            for second in slots {
+                let bytes = settings_form(unit, first, &[0; 6], second);
+                let plain = [unit, first, second] == [Reference::Plain; 3];
+                assert_eq!(
+                    read_stream(&bytes),
+                    Some(if plain {
+                        UpAxisRead::Stated(UpAxis::Y)
+                    } else {
+                        UpAxisRead::RecordUnreadable
+                    }),
+                    "{unit:?} {first:?} {second:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_fixed_offsets_supply_agreeing_stored_pairs_where_no_form_closes() {
+    let bytes = template_stream(0, Y_UP_PAIR, Y_UP_PAIR);
+    assert_eq!(read_stream(&bytes), Some(UpAxisRead::Stated(UpAxis::Y)));
+
+    let mut scaled = stream(0, Z_UP_PAIR, Z_UP_PAIR);
+    scaled[settings::SCENE_SCALE..settings::SCENE_SCALE + 8].copy_from_slice(&1.0f64.to_le_bytes());
+    assert_eq!(read_stream(&scaled), Some(UpAxisRead::Stated(UpAxis::Z)));
+
+    let differing = template_stream(0, Y_UP_PAIR, Z_UP_PAIR);
+    assert_eq!(read_stream(&differing), Some(UpAxisRead::RecordUnreadable));
+    let other = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let unstored = template_stream(0, other, other);
+    assert_eq!(read_stream(&unstored), Some(UpAxisRead::RecordUnreadable));
+}
+
+#[test]
+fn the_widest_form_reads_within_its_own_length() {
+    let mut bytes = settings_form(Reference::Typed, Reference::Typed, &[1], Reference::Typed);
+    bytes.extend_from_slice(&[0xAA; 64]);
+    assert_eq!(read_stream(&bytes), Some(UpAxisRead::Stated(UpAxis::Y)));
+    assert_eq!(super::WIDEST_FORM_LEN, bytes.len() - 64);
+}
+
+#[test]
 fn the_pairs_move_with_the_reference_widths() {
     let bytes = settings_form(Reference::Typed, Reference::Null, &[1], Reference::Typed);
     let shift = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - 11;
-    assert_eq!(bytes.len(), settings::TEMPLATE.len() + shift - 10 - 5 + shift);
+    assert_eq!(
+        bytes.len(),
+        settings::TEMPLATE.len() + shift - 10 - 5 + shift
+    );
     let mut first = bytes.clone();
     first[settings::FRONT_A + shift + 8] = 0xFF;
     assert!(matches!(
@@ -237,6 +315,13 @@ fn an_unstored_form_is_unreadable() {
     let null_unit = settings_form(Reference::Null, Reference::Plain, &[0], Reference::Plain);
     assert_eq!(read_stream(&null_unit), Some(UpAxisRead::RecordUnreadable));
 
+    let mut run = vec![0];
+    run.extend_from_slice(&Reference::Plain.bytes());
+    run.extend_from_slice(&[0; 4]);
+    run.extend_from_slice(&Reference::Plain.bytes());
+    let long_run = settings_form(Reference::Plain, Reference::Plain, &run, Reference::Plain);
+    assert_eq!(read_stream(&long_run), Some(UpAxisRead::RecordUnreadable));
+
     let mut marker = settings_form(Reference::Plain, Reference::Plain, &[0], Reference::Plain);
     marker[settings::NAMED_VIEWS] = 2;
     assert_eq!(read_stream(&marker), Some(UpAxisRead::RecordUnreadable));
@@ -245,7 +330,8 @@ fn an_unstored_form_is_unreadable() {
     let scale_at = settings::SCENE_SCALE - 5 - 10;
     for value in 0..3 {
         let mut scale = plain.clone();
-        scale[scale_at + 8 * value..scale_at + 8 * value + 8].copy_from_slice(&1.0f64.to_le_bytes());
+        scale[scale_at + 8 * value..scale_at + 8 * value + 8]
+            .copy_from_slice(&1.0f64.to_le_bytes());
         assert_eq!(
             read_stream(&scale),
             Some(UpAxisRead::RecordUnreadable),

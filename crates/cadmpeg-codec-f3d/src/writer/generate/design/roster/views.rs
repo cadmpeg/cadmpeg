@@ -10,7 +10,7 @@ use cadmpeg_ir::up_axis::UpAxis;
 use super::super::frames::{Bind, DesignRecords};
 use super::values::BodyBox;
 use super::{Context, ASSET_SETTINGS, LIGHTING, NAMED_VIEWS, ZERO_RECORD};
-use crate::design::decode::up_axis::{stored_pair, Z_UP_PAIR};
+use crate::design::decode::up_axis::{stored_pair, SCENE_SCALE, Z_UP_PAIR};
 use crate::layout;
 
 /// The extents of the `TOP`, `FRONT` and `RIGHT` cameras.
@@ -24,8 +24,6 @@ const WIDTH_MARGIN: f64 = 1.08;
 const EYE_DISTANCE: f64 = 2.5;
 /// The scene radius over half the box diagonal.
 const RADIUS_MARGIN: f64 = 1.0023;
-/// The scene scale `AssetSettings` stores.
-const SCENE_SCALE: [f64; 3] = [1.8; 3];
 /// The front direction of the Z-up form, stored in `AssetSettings` twice.
 const FRONT: [f64; 3] = Z_UP_PAIR.0;
 /// The up direction of the `FRONT`, `RIGHT` and `HOME` cameras of the Z-up form.

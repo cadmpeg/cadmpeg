@@ -1131,7 +1131,7 @@ option `2`, and side extents `[1, 0]`.
 
 **Question.** What does the byte between the named-view slot and the lighting slot of the `AssetSettings` record state, and which fields form the six-byte run that the 494-byte form stores there?
 
-**Known.** `f3d.md` §3.1 "**`AssetSettings` forms.**" gives the reference, slot, and separator forms. The separator byte is `0` or `1`. A record can store, between the two slots, a zero byte, a plain reference, four zero bytes, and a second plain reference; the decoder reports that record with `settings.up-axis-record-unreadable`.
+**Known.** `f3d.md` §3.1 "**`AssetSettings` forms.**" gives the reference, slot, and separator forms. The separator byte is `0` or `1`. The decoder selects the forms by unique closure: exactly one choice of unit-system reference, slot, and separator forms puts the three values `1.8` at the scene scale. Where no choice closes, it reads the offsets of the 494-byte form and keeps two agreeing pairs of a stored form. A record can store, between the two slots, a zero byte, a plain reference, four zero bytes, and a second plain reference; the decoder reports that record with `settings.up-axis-record-unreadable`.
 
 **Need.** Saves that differ in one view or display setting, compared at the separator, and the type registrations of the two references of the long run.
 

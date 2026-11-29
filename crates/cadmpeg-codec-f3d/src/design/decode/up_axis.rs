@@ -23,8 +23,13 @@ use crate::loss::F3dLossCode;
 const RECORD_INDEX: u32 = 0;
 /// Byte width of a plain local reference.
 const PLAIN_REFERENCE_LEN: usize = 11;
-/// Each of the three stored scene-scale values.
-const SCENE_SCALE: f64 = 1.8;
+/// The scene scale `AssetSettings` stores.
+pub(crate) const SCENE_SCALE: [f64; 3] = [1.8; 3];
+/// Byte length of the widest form: a typed unit-system reference, two typed
+/// slots, and one separator byte.
+const WIDEST_FORM_LEN: usize =
+    settings::TEMPLATE.len() + 3 * (TYPED_LOCAL_REFERENCE_LEN - PLAIN_REFERENCE_LEN) + 1
+        - WIDE_SEPARATOR_LEN;
 /// The stored (front, up) pair of a Z-up document.
 pub(crate) const Z_UP_PAIR: ([f64; 3], [f64; 3]) = ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
 /// The stored (front, up) pair of a Y-up document.
@@ -94,28 +99,55 @@ fn reference_widths(record: &[u8], at: usize, nullable: bool) -> impl Iterator<I
     .flatten()
 }
 
+/// Byte length of the zero run between the two slots of the 494-byte form.
+const WIDE_SEPARATOR_LEN: usize = settings::LIGHTING - settings::NAMED_VIEWS - PLAIN_REFERENCE_LEN;
+
 /// The width of each separator form that fits at `at` between the two
-/// reference slots: one byte `0` or `1`, and the six zero bytes of the
-/// 494-byte form.
-fn separator_widths(record: &[u8], at: usize) -> impl Iterator<Item = usize> {
-    let wide = settings::LIGHTING - settings::NAMED_VIEWS - PLAIN_REFERENCE_LEN;
+/// reference slots: one byte `0` or `1`, and, where `wide`, the six zero
+/// bytes of the 494-byte form.
+fn separator_widths(record: &[u8], at: usize, wide: bool) -> impl Iterator<Item = usize> {
     [
         matches!(record.get(at), Some(0 | 1)).then_some(1),
-        at.checked_add(wide)
-            .and_then(|end| record.get(at..end))
-            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
-            .then_some(wide),
+        (wide
+            && at
+                .checked_add(WIDE_SEPARATOR_LEN)
+                .and_then(|end| record.get(at..end))
+                .is_some_and(|run| run.iter().all(|byte| *byte == 0)))
+        .then_some(WIDE_SEPARATOR_LEN),
     ]
     .into_iter()
     .flatten()
 }
 
+/// The stored form that `pair` is.
+fn form(pair: Pair) -> Option<UpAxis> {
+    if same(pair.0, Z_UP_PAIR.0) && same(pair.1, Z_UP_PAIR.1) {
+        Some(UpAxis::Z)
+    } else if same(pair.0, Y_UP_PAIR.0) && same(pair.1, Y_UP_PAIR.1) {
+        Some(UpAxis::Y)
+    } else {
+        None
+    }
+}
+
+/// The two pairs at the offsets of the 494-byte form, when they agree and
+/// are a stored form.
+fn fixed_offset_pairs(record: &[u8]) -> Option<(Pair, Pair)> {
+    let first = pair_at(record, settings::FRONT_A)?;
+    let second = pair_at(record, settings::FRONT_B)?;
+    (form(first).is_some() && same(first.0, second.0) && same(first.1, second.1))
+        .then_some((first, second))
+}
+
 /// The two stored pairs of the record whose header starts at `at`, when the
 /// record holds the `AssetSettings` key and exactly one choice of reference,
-/// slot, and separator forms puts the three scene-scale values before the
-/// scene radius.
+/// slot, and separator forms puts the scene scale before the scene radius.
+/// The six-zero separator belongs to the form with three plain references.
+/// Where no choice closes, the offsets of the 494-byte form supply two
+/// agreeing pairs of a stored form.
 fn pairs(bytes: &[u8], at: usize) -> Option<(Pair, Pair)> {
-    let record = bytes.get(at..)?;
+    let rest = bytes.get(at..)?;
+    let record = rest.get(..WIDEST_FORM_LEN).unwrap_or(rest);
     let key_end = settings::KEY.checked_add(settings::KEY_VALUE.len())?;
     (record.get(settings::KEY..key_end)? == settings::KEY_VALUE).then_some(())?;
     let mut closed = reference_widths(record, settings::UNIT_SYSTEM, false).flat_map(|unit| {
@@ -123,15 +155,17 @@ fn pairs(bytes: &[u8], at: usize) -> Option<(Pair, Pair)> {
         let first_slot = settings::NAMED_VIEWS + shift;
         reference_widths(record, first_slot, true).flat_map(move |first| {
             let separator = first_slot + first;
-            separator_widths(record, separator).flat_map(move |gap| {
+            let plain = unit == PLAIN_REFERENCE_LEN && first == PLAIN_REFERENCE_LEN;
+            separator_widths(record, separator, plain).flat_map(move |gap| {
                 let second_slot = separator + gap;
                 reference_widths(record, second_slot, true).filter_map(move |second| {
+                    (gap == 1 || second == PLAIN_REFERENCE_LEN).then_some(())?;
                     let centre = second_slot + second;
                     let scale = vector_at(
                         record,
                         centre + (settings::SCENE_SCALE - settings::SCENE_CENTRE),
                     )?;
-                    same(scale, [SCENE_SCALE; 3]).then_some(())?;
+                    same(scale, SCENE_SCALE).then_some(())?;
                     Some((
                         pair_at(record, settings::FRONT_A + shift)?,
                         pair_at(
@@ -143,8 +177,11 @@ fn pairs(bytes: &[u8], at: usize) -> Option<(Pair, Pair)> {
             })
         })
     });
-    let pairs = closed.next()?;
-    closed.next().is_none().then_some(pairs)
+    match (closed.next(), closed.next()) {
+        (Some(pairs), None) => Some(pairs),
+        (None, _) => fixed_offset_pairs(record),
+        (Some(_), Some(_)) => None,
+    }
 }
 
 /// Whether the record whose header starts at `at` holds the `AssetSettings`
@@ -183,15 +220,6 @@ fn read_stream(bytes: &[u8]) -> Option<UpAxisRead> {
         UpAxisRead::RecordUnreadable,
         |(first, second)| {
             let copies_agree = same(first.0, second.0) && same(first.1, second.1);
-            let form = |pair: Pair| {
-                if same(pair.0, Z_UP_PAIR.0) && same(pair.1, Z_UP_PAIR.1) {
-                    Some(UpAxis::Z)
-                } else if same(pair.0, Y_UP_PAIR.0) && same(pair.1, Y_UP_PAIR.1) {
-                    Some(UpAxis::Y)
-                } else {
-                    None
-                }
-            };
             match form(first) {
                 Some(axis) if copies_agree => UpAxisRead::Stated(axis),
                 _ => UpAxisRead::Unrecognized {
