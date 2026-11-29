@@ -216,7 +216,10 @@ fn a_chamfer_with_two_distances_retains_dimensions_when_its_reference_is_unread(
             Some(&NativeOption::Length(Dimension::Parameter(id.clone())))
         );
     }
-    assert!(typed.chamfer_reference_unread.is_some());
+    assert_eq!(
+        typed.chamfer_reference_unread.unwrap().code,
+        crate::loss::SldprtLossCode::DesignChamferReferenceUnread.kind()
+    );
 }
 
 #[test]
@@ -265,5 +268,8 @@ fn a_distance_angle_chamfer_retains_both_bindings() {
             .get(&cadmpeg_ir::codec_name!("sldprt:chamfer_angle")),
         Some(&NativeOption::Angle(Dimension::Parameter(angle.clone())))
     );
-    assert!(typed.chamfer_reference_unread.is_some());
+    assert_eq!(
+        typed.chamfer_reference_unread.unwrap().code,
+        crate::loss::SldprtLossCode::DesignChamferReferenceUnread.kind()
+    );
 }

@@ -1221,7 +1221,10 @@ fn a_drafted_extrude_retains_its_angle_and_reports_the_unread_sense() {
         )))
     );
     assert!(extrude.draft.is_none());
-    assert!(typed.draft_sense_unread.is_some());
+    assert_eq!(
+        typed.draft_sense_unread.unwrap().code,
+        SldprtLossCode::DesignExtrudeDraftSenseUnread.kind()
+    );
 }
 
 #[test]
