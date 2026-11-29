@@ -11,6 +11,7 @@ const EPS_PMI_NUMERIC: f64 = 1.0e-12;
 use std::fmt::Write as _;
 use std::io::Cursor;
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::export::write_step;
@@ -28,18 +29,7 @@ mod aspect_scope;
 mod depth_limits;
 mod dimension_entities;
 mod shared_walks;
-
-#[test]
-fn fit_requires_a_letter_and_grade_and_splits_combined_text() {
-    use cadmpeg_ir::pmi::FitZone;
-
-    assert!(super::step_fit("H", None, "", "").is_none());
-    assert!(super::step_fit("", Some(FitZone::Hole), "7", "").is_none());
-    let fit = super::step_fit("h7", None, "", "").expect("combined designation");
-    assert_eq!(fit.form_variance, "H");
-    assert_eq!(fit.grade, "7");
-    assert_eq!(fit.zone, FitZone::Shaft);
-}
+mod source_text;
 
 #[test]
 pub(crate) fn decode_transfers_ap242_semantic_pmi() {
@@ -309,32 +299,6 @@ fn datum_target_transfers_form_and_identification() {
                     == Some(identification)
         ));
     }
-}
-
-#[test]
-fn absent_datum_identifiers_and_target_form_are_not_invented() {
-    use cadmpeg_ir::pmi::PmiDefinition;
-
-    let result = decode_inline(
-        "#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);\n\
-#6=DATUM('datum',$,#5,.F.,$);\n\
-#7=DATUM_TARGET('target','',#5,.F.,'');\n\
-#99=UNRESOLVED_PRODUCT();",
-    );
-    assert!(result.ir().model.pmi.iter().any(|annotation| matches!(
-        &annotation.definition,
-        PmiDefinition::Datum {
-            identification: None
-        }
-    )));
-    assert!(result.ir().model.pmi.iter().any(|annotation| matches!(
-        &annotation.definition,
-        PmiDefinition::DatumTarget {
-            form: None,
-            identification: None,
-            ..
-        }
-    )));
 }
 
 #[test]
@@ -1780,9 +1744,7 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
             form: Some(DatumTargetForm::Circle),
             identification,
             ..
-        } if identification.as_ref()
-            .map(cadmpeg_core::text::NonBlankString::as_str)
-            == Some("A")
+        } if identification.as_ref().map(NonBlankString::as_str) == Some("A")
     ));
     assert!(datum_target.targets.iter().any(|target| matches!(
         &target.entity,
@@ -1940,9 +1902,7 @@ fn datum_target_writes_and_round_trips() {
             form: Some(DatumTargetForm::Circle),
             identification,
             ..
-        } if identification.as_ref()
-            .map(cadmpeg_core::text::NonBlankString::as_str)
-            == Some("A")
+        } if identification.as_ref().map(NonBlankString::as_str) == Some("A")
     ));
 
     let mut output = Vec::new();
