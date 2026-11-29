@@ -906,8 +906,8 @@ fn semantic_writer_expands_indexed_tessellation() {
         vec![TessellationChannel::new(
             cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
             1,
-            7,
-            2,
+            cadmpeg_ir::codec_name!("sldprt:7"),
+            Some(2),
             vec![10, 11, 12, 13],
         )
         .expect("valid channel")],
