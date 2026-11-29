@@ -2,9 +2,9 @@
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
+use cadmpeg_ir::design::ops::dressup::{ChamferSize, FilletSet, FilletSize};
 use cadmpeg_ir::design::selection::Picks;
-use cadmpeg_ir::features::edge_treatments::{FilletGroup, RadiusSpec};
+use cadmpeg_ir::features::edge_treatments::{ChamferGroup, ChamferSpec, FilletGroup, RadiusSpec};
 use cadmpeg_ir::features::selections::{EdgeSelection, NonEmptyMembers};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation as OldOperation};
 use cadmpeg_ir::scalar::PositiveLength;
@@ -55,6 +55,59 @@ fn a_fillet_states_its_radius_and_native_edges() {
         section.size,
         Some(FilletSize::Radius(Dimension::Parameter(parameter.clone())))
     );
+    assert_eq!(
+        typed.bound.get(parameter),
+        Some(&cadmpeg_ir::design::units::Quantity::LENGTH)
+    );
+}
+
+#[test]
+fn a_chamfer_states_its_distance_and_edges() {
+    let mut ir = part_with_history(
+        br#"<Keywords Name="Part"><Chamfer Name="Chamfer1" id="9"><Dimension Name="Distance">2mm</Dimension></Chamfer></Keywords>"#,
+        &[("moChamfer_c", "Chamfer1", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let feature = ir
+        .model
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Chamfer1"))
+        .unwrap();
+    feature.evaluation.edit(|definition, _| {
+        *definition = FeatureDefinition::Operation(OldOperation::Chamfer {
+            groups: NonEmptyMembers::one(ChamferGroup {
+                edges: EdgeSelection::Native("edge selection".into()),
+                spec: ChamferSpec::Distance {
+                    distance: PositiveLength::new(2.0).unwrap(),
+                },
+            }),
+            flip_direction: true,
+        });
+    });
+    let (timeline, entries, typed) = typed_timeline(&ir, &native);
+    let feature = timeline_feature(&timeline, "Chamfer1");
+    let FeatureOperation::Chamfer(chamfer) = &feature.definition.operation else {
+        panic!("expected chamfer")
+    };
+    let [set] = chamfer.sets.as_slice() else {
+        panic!("expected one set")
+    };
+    assert!(matches!(set.edges.picks, Picks::Unread));
+    assert!(set.edges.native.is_some());
+    let parameter = entries.owned(&feature.id, "Distance").unwrap();
+    assert_eq!(
+        set.size,
+        Some(ChamferSize::Distance(Dimension::Parameter(
+            parameter.clone()
+        )))
+    );
+    assert_eq!(set.flip, Some(Dimension::Literal(true)));
     assert_eq!(
         typed.bound.get(parameter),
         Some(&cadmpeg_ir::design::units::Quantity::LENGTH)
