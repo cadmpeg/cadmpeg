@@ -1057,7 +1057,7 @@ fn an_integer_value_bound_to_a_scalar_is_written_exactly() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss-Extrude1" Type="BossExtrude"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -1156,7 +1156,7 @@ fn a_principal_plane_role_edit_keeps_the_stored_plane_and_is_named() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Vorne" Type="Ebene" id="2"/><Feature Name="Oben" Type="Ebene" id="3"/><Feature Name="Rechts" Type="Ebene" id="4"/><Feature Name="Plane2" Type="Plane" id="39"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -1207,7 +1207,7 @@ fn an_edit_writes_each_configuration_lane_to_its_own_stream() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss-Extrude1" Type="BossExtrude"/></Keywords>"#,
     ));
     source.extend(make_block(0x20, "Contents/Config-0", &objects));
@@ -1271,7 +1271,7 @@ fn an_unedited_lane_is_written_as_stored() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss-Extrude1" Type="BossExtrude"/></Keywords>"#,
     ));
     source.extend(make_block(

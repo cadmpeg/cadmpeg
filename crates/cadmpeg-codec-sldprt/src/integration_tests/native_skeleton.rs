@@ -829,3 +829,47 @@ fn the_object_streams_hold_the_default_node_identifiers_and_the_top_plane_pair()
         "the Arcs sketch names the Top plane: {planes:?}"
     );
 }
+
+#[test]
+fn a_part_that_holds_a_history_cadmpeg_wrote_decodes_as_its_native_tree() {
+    use crate::test_support::container::{make_block, outer_header, scan};
+    use cadmpeg_core::decode::View;
+
+    let written = write(&cube_with_extrusion());
+    let mut native = outer_header();
+    for block in &scan(&written).blocks {
+        let name = View::u32_le_at(&written, block.offset + 22).expect("a name length");
+        let end = block.offset + 26 + usize::try_from(name + block.comp_sz).expect("an extent");
+        native.extend(&written[block.offset..end]);
+    }
+    let mut released = native.clone();
+    released.extend(make_block(
+        0x42,
+        "Contents/Keywords-0",
+        br#"<Keywords><Extrusion Name="Other" Type="BossExtrude" id="90"><Dimension Name="D1">3mm</Dimension></Extrusion></Keywords>"#,
+    ));
+    let decode = |bytes: Vec<u8>| {
+        SldprtCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .expect("the part decodes")
+    };
+    let (native, released) = (decode(native), decode(released));
+    assert!(native.ir().design.features.len() > 1);
+    assert_eq!(native.ir().design, released.ir().design);
+    assert_eq!(native.ir().geometry, released.ir().geometry);
+    let (ignored, others): (Vec<_>, Vec<_>) = released
+        .report()
+        .losses
+        .iter()
+        .partition(|loss| loss.code.local_code() == "history.summary-ignored");
+    assert_eq!(others, native.report().losses.iter().collect::<Vec<_>>());
+    let [ignored] = ignored.as_slice() else {
+        panic!("one loss: {ignored:?}");
+    };
+    assert_eq!(ignored.severity, cadmpeg_ir::report::Severity::Info);
+    assert!(
+        ignored.message.contains("Contents/Keywords-0"),
+        "{}",
+        ignored.message
+    );
+}
