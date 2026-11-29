@@ -1499,6 +1499,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &bound_outputs.placements,
         geometry.primary_brep,
     );
+    design.history_body_consumers.body_centers = crate::history::body_center_scope::collect(
+        &model.features,
+        &design.asm_histories,
+        &bound_outputs.placements,
+        geometry.bodies,
+        geometry.primary_brep,
+    );
     if matches!(geometry.path, DesignPath::Geometry) {
         crate::history::discard_projection_caches(&mut design.asm_histories);
     }

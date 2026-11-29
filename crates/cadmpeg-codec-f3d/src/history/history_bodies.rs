@@ -212,6 +212,7 @@ pub(crate) struct ConsumerContext {
     pub(crate) bindings: HashMap<String, String>,
     pub(crate) remaining_work: usize,
     pub(crate) tails: super::body_history_tail::BodyHistoryTails,
+    pub(crate) body_centers: super::body_center_scope::BodyCenterScopes,
 }
 
 pub(crate) fn fill(

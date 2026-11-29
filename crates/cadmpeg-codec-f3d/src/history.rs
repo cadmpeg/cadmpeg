@@ -53,6 +53,7 @@ mod blend_spine;
 mod chamfer_supports;
 
 mod body_candidates;
+pub(crate) mod body_center_scope;
 pub(crate) mod body_history_tail;
 mod body_index;
 pub(crate) mod body_recipe_operands;

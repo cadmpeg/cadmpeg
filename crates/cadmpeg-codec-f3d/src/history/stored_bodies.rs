@@ -68,6 +68,12 @@ impl<'a> ActiveBodies<'a> {
                 .is_some_and(cadmpeg_asm::brep::emit::is_saved_free_edge_body)
     }
 
+    /// The one active result body at `slot` in `source`.
+    pub(super) fn owner_body(&self, slot: i64, source: Option<&str>) -> Option<&'a BodyId> {
+        self.unique_member(slot, source)
+            .filter(|body| !cadmpeg_asm::brep::emit::is_saved_free_edge_body(body))
+    }
+
     /// Whether `slot` has an active result body or an ambiguous identity in `source`.
     pub(super) fn contains_in_source(&self, slot: i64, source: Option<&str>) -> bool {
         !self.is_saved_edge(slot, source)

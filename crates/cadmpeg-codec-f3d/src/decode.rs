@@ -3352,6 +3352,7 @@ fn store_bodyless_design(
     let consumers = std::mem::take(&mut design.history_body_consumers);
     design.store(native);
     attach_design(ctx, scan, native, ir, losses)?;
+    crate::history::body_center_scope::apply(&mut ir.model, &consumers.body_centers, losses);
     crate::history::body_history_tail::append(&mut ir.model, &consumers.tails, losses)?;
     Ok(consumers.bindings)
 }
@@ -4270,6 +4271,11 @@ impl<'a> F3dDecodeSession<'a> {
                         &mut self.ir,
                         &mut self.report.losses,
                     )?;
+                    crate::history::body_center_scope::apply(
+                        &mut self.ir.model,
+                        &consumers.body_centers,
+                        &mut self.report.losses,
+                    );
                     report_unresolved_configuration_rules(
                         &mut self.report,
                         &self.native.design_configurations,

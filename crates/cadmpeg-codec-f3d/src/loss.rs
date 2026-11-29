@@ -800,6 +800,10 @@ pub(crate) enum F3dLossCode {
     HistoricalBodyBoundsUnresolved,
     /// Historical body center geometry uses incomplete topology or vertex evidence.
     HistoricalBodyCenterPartial,
+    /// A feature's body centres hold bodies of several product definitions,
+    /// and the owner of a slot comes from the first feature that holds it or
+    /// stays unresolved.
+    HistoricalBodyCenterOwnerAssumed,
     /// A `SplitBody` feature takes its split plane from result faces and body geometry.
     HistoricalSplitPlaneInferred,
     /// Sketch relations retain native operands; no unique neutral relation.
@@ -2197,6 +2201,7 @@ impl F3dLossCode {
             Self::HistoricalFilletEdgeCovering => "history.fillet-edge-covering",
             Self::HistoricalBodyBoundsUnresolved => "history.body-bounds-unresolved",
             Self::HistoricalBodyCenterPartial => "history.body-center-partial",
+            Self::HistoricalBodyCenterOwnerAssumed => "history.body-center-owner-assumed",
             Self::HistoricalSplitPlaneInferred => "history.split-plane-inferred",
             Self::HistoryDependencyAmbiguous => "history.dependency-ambiguous",
             Self::SketchRelationNativeRetained => "sketch.relation-native",
@@ -3295,6 +3300,7 @@ impl F3dLossCode {
             | Self::HistoricalFilletEdgeCovering
             | Self::HistoricalBodyBoundsUnresolved
             | Self::HistoricalBodyCenterPartial
+            | Self::HistoricalBodyCenterOwnerAssumed
             | Self::HistoricalSplitPlaneInferred
             | Self::SketchRelationNativeRetained
             | Self::SketchDimensionNativeRetained
@@ -4103,6 +4109,7 @@ impl F3dLossCode {
             | Self::HistoricalFilletEdgeCovering
             | Self::HistoricalBodyBoundsUnresolved
             | Self::HistoricalBodyCenterPartial
+            | Self::HistoricalBodyCenterOwnerAssumed
             | Self::HistoricalSplitPlaneInferred
             | Self::SketchRelationNativeRetained
             | Self::SketchDimensionNativeRetained
@@ -5042,6 +5049,7 @@ mod tests {
                 "history.fillet-edge-covering",
                 "history.body-bounds-unresolved",
                 "history.body-center-partial",
+                "history.body-center-owner-assumed",
                 "history.split-plane-inferred",
                 "sketch.relation-native",
                 "sketch.dimension-native",
