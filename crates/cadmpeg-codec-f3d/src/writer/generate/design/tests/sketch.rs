@@ -706,6 +706,26 @@ fn unwritten_sketch_name_edit_is_reported() {
 }
 
 #[test]
+fn unwritten_sketch_placement_edit_is_reported() {
+    let mut ir = timeline_less_sketches();
+    let sketch = ir.design.sketches.first_mut().expect("a sketch");
+    let SketchPlane::Placed(plane) = &mut sketch.plane else {
+        panic!("placed sketch")
+    };
+    plane.resolved.as_mut().expect("a frame").origin =
+        FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("a point");
+    let id = sketch.id.clone();
+    let (report, _) = write(&ir);
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(id.as_str())
+        }),
+        "{id}: {:#?}",
+        report.losses
+    );
+}
+
+#[test]
 fn unwritten_geometric_constraint_edit_is_reported() {
     let mut ir = timeline_less_sketches();
     let constraint = ir

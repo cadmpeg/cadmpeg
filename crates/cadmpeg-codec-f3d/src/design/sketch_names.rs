@@ -2,12 +2,11 @@
 
 use crate::ids::{native_stream, neutral_sketch_id, neutral_spatial_sketch_id};
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_ir::features::Feature;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{Sketch, SketchId, SpatialSketch};
+use cadmpeg_ir::sketches::{Sketch, SpatialSketch};
 use std::collections::HashMap;
 
 pub(crate) fn exact_scope_placement<'a>(
@@ -21,74 +20,6 @@ pub(crate) fn exact_scope_placement<'a>(
     });
     let placement = matching.next()?;
     matching.next().is_none().then_some(placement)
-}
-
-pub(crate) fn retained_planar_names(
-    scopes: &[DesignParameterScope],
-    timelines: &[DesignFeatureTimeline],
-    placements: &[DesignSketchPlacement],
-) -> HashMap<SketchId, String> {
-    let ordinals = crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
-        scopes, timelines,
-    )
-    .ok();
-    let mut owners = HashMap::<SketchId, Option<&DesignParameterScope>>::new();
-    for scope in scopes
-        .iter()
-        .filter(|scope| scope.kind() == DesignFeatureKind::Sketch)
-    {
-        if let Some(placement) = exact_scope_placement(scope, placements) {
-            owners
-                .entry(neutral_sketch_id(placement))
-                .and_modify(|owner| *owner = None)
-                .or_insert(Some(scope));
-        }
-    }
-    let mut names = HashMap::<SketchId, Option<String>>::new();
-    for placement in placements {
-        let name = if let Some(name) = &placement.display_name {
-            Some(name.clone())
-        } else {
-            let owner = owners.get(&neutral_sketch_id(placement)).copied().flatten();
-            owner
-                .filter(|scope| {
-                    scope.base_feature_construction().is_none()
-                        && native_stream(&scope.id).is_some_and(|stream| {
-                            ordinals.as_ref().is_some_and(|ordinals| {
-                                ordinals.contains_key(&(stream, scope.record_index))
-                            })
-                        })
-                })
-                .map(|scope| {
-                    let name = scope
-                        .display_name
-                        .as_deref()
-                        .or_else(|| scope.label.as_ref().map(|label| label.value.as_str()))
-                        .map_or_else(
-                            || format!("{}{}", scope.source_kind_name(), scope.feature_ordinal),
-                            str::to_owned,
-                        );
-                    if name.is_empty()
-                        || scope
-                            .label
-                            .as_ref()
-                            .is_some_and(|label| label.value == name)
-                    {
-                        placement.entity_id.as_str().to_owned()
-                    } else {
-                        name
-                    }
-                })
-        };
-        names
-            .entry(neutral_sketch_id(placement))
-            .and_modify(|old| *old = None)
-            .or_insert(name);
-    }
-    names
-        .into_iter()
-        .filter_map(|(id, name)| name.map(|name| (id, name)))
-        .collect()
 }
 
 pub(crate) fn bind_sketch_names(

@@ -160,14 +160,14 @@ fn unwritten_sketch_edits(
     target: &CadIr,
 ) -> Result<Vec<LossNote>, CodecError> {
     use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SketchRelation};
-    use cadmpeg_ir::design::projection::sketch::planar_curve;
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SketchPlane, SketchRelation};
+    use cadmpeg_ir::design::projection::sketch::{planar_curve, stored_frame};
     use cadmpeg_ir::schema::EntityKind;
 
     let Some(native) = f3d_native(ctx, target)? else {
         return Ok(Vec::new());
     };
-    let projected = crate::design::sketch_project::project_sketch_design(
+    let mut projected = crate::design::sketch_project::project_sketch_design(
         ctx,
         &crate::design::sketch_project::SketchProjectInputs::new(
             &native.design_sketch_placements,
@@ -178,6 +178,20 @@ fn unwritten_sketch_edits(
         ),
         target.tolerances.linear.get(),
     )?;
+    let native_design = match design::parameters::native_projection(ctx, &native) {
+        Ok(design) => Some(design),
+        Err(error) if crate::design::decode::record::is_fatal(&error) => return Err(error),
+        Err(_) => None,
+    };
+    if let Some(design) = &native_design {
+        drop(crate::design::sketch_names::bind_sketch_names(
+            &design.features,
+            &native.design_parameter_scopes,
+            &native.design_sketch_placements,
+            &mut projected.sketches,
+            &mut [],
+        ));
+    }
     let original = projected
         .entities
         .iter()
@@ -203,16 +217,19 @@ fn unwritten_sketch_edits(
         .iter()
         .map(|entity| entity.sketch.to_string())
         .collect::<BTreeSet<_>>();
-    let names = crate::design::sketch_names::retained_planar_names(
-        &native.design_parameter_scopes,
-        &native.design_feature_timelines,
-        &native.design_sketch_placements,
-    );
+    let originals = projected
+        .sketches
+        .iter()
+        .map(|sketch| (&sketch.id, sketch))
+        .collect::<BTreeMap<_, _>>();
     sketches.extend(target.design.sketches.iter().filter_map(|sketch| {
-        names
-            .get(&sketch.id)
-            .filter(|name| sketch.name.as_ref() != Some(*name))
-            .map(|_| sketch.id.to_string())
+        let stored = originals.get(&sketch.id)?;
+        let frame_changed = match &sketch.plane {
+            SketchPlane::Placed(plane) => plane.resolved != stored_frame(stored.placement),
+            SketchPlane::Block => true,
+        };
+        (frame_changed || (native_design.is_some() && sketch.name != stored.name))
+            .then(|| sketch.id.to_string())
     }));
     let constraints = crate::design::constraints::project_sketch_constraints(
         ctx,
@@ -232,6 +249,10 @@ fn unwritten_sketch_edits(
         .collect::<BTreeMap<_, _>>();
     let projected_relations = if let Some(root) = design::root_scope(target) {
         let mut model = cadmpeg_ir::document::Model::default();
+        if let Some(design) = native_design {
+            model.features = design.features;
+            model.parameters = design.parameters;
+        }
         model.sketches.clone_from(&projected.sketches);
         model.sketch_entities.clone_from(&projected.entities);
         model.sketch_constraints.clone_from(&constraints);
