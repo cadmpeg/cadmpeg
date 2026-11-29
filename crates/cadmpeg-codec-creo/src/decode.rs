@@ -97,6 +97,23 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         )?,
         cadmpeg_ir::products::ExternalDocument::default(),
     )? {
+        use crate::legacy::PrincipalUnitSystem;
+        use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
+        definition.units = scan.framing.principal_unit.and_then(|unit| {
+            let length = match unit {
+                PrincipalUnitSystem::CentimeterGramSecond => UnitSymbol::Cm,
+                PrincipalUnitSystem::MillimeterNewtonSecond
+                | PrincipalUnitSystem::MillimeterKilogramSecond => UnitSymbol::Mm,
+                PrincipalUnitSystem::InchPoundMassSecond => UnitSymbol::In,
+                PrincipalUnitSystem::LegacyLengthScale(_) => return None,
+            };
+            Some(UnitSystem {
+                length,
+                angle: None,
+                mass: None,
+                time: None,
+            })
+        });
         definition.kind.get_or_insert(
             if crate::decode::assembly::declares_assembly(&scan.framing.version_line) {
                 cadmpeg_ir::products::ProductDefinitionKind::Assembly

@@ -99,7 +99,7 @@ fn check_units(id: &str, units: &UnitSystem, findings: &mut Vec<Finding>) {
     let time = Quantity::of(0, 0, 0, 1);
     let named = [
         ("length", Some(units.length), Quantity::LENGTH),
-        ("angle", Some(units.angle), Quantity::ANGLE),
+        ("angle", units.angle, Quantity::ANGLE),
         ("mass", units.mass, mass),
         ("time", units.time, time),
     ];

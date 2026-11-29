@@ -256,7 +256,8 @@ pub(super) fn check_evaluations(
         let feature = match of {
             OfKey::State(position) => {
                 check_position(index, position, id, findings);
-                if after_ordered_container(index, position) {
+                if after_ordered_container(index, position) && !index.at_unstated_rollback(position)
+                {
                     super::error(
                         findings,
                         id,
