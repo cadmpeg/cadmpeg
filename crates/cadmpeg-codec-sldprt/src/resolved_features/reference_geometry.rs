@@ -1731,6 +1731,50 @@ pub(crate) fn enrich_history_sketch_block_references(
             let properties = &mut history.features[feature_index].properties;
             properties.insert(cadmpeg_core::nonblank_literal!("BlockDefinition"), value);
         }
+        for (source, identity) in &by_source {
+            let Some((feature_index, NativeClassKind::SketchBlockInstance)) = identity else {
+                continue;
+            };
+            let mut placements = lanes
+                .iter()
+                .flat_map(|lane| {
+                    lane.native_payload
+                        .windows(256)
+                        .enumerate()
+                        .filter_map(|(at, record)| {
+                            let id_at = at.checked_sub(4)?;
+                            (View::u32_le_at(&lane.native_payload, id_at) == Some(*source))
+                                .then(|| block_instance_fields(record))?
+                        })
+                })
+                .collect::<Vec<_>>();
+            placements.dedup();
+            let [fields] = placements.as_slice() else {
+                continue;
+            };
+            let properties = &mut history.features[*feature_index].properties;
+            properties.insert(
+                cadmpeg_core::nonblank_literal!("BlockAxes"),
+                fields[..9]
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            properties.insert(
+                cadmpeg_core::nonblank_literal!("BlockScale"),
+                fields[12].to_string(),
+            );
+            properties.insert(
+                cadmpeg_core::nonblank_literal!("BlockOrigin"),
+                format!(
+                    "{}mm,{}mm,{}mm",
+                    fields[9] * 1000.0,
+                    fields[10] * 1000.0,
+                    fields[11] * 1000.0
+                ),
+            );
+        }
         for (feature_index, mut origins) in placement_candidates {
             origins.sort_by(|left, right| {
                 [left.x.to_bits(), left.y.to_bits(), left.z.to_bits()].cmp(&[
@@ -1745,9 +1789,51 @@ pub(crate) fn enrich_history_sketch_block_references(
             };
             let value = format!("{}mm,{}mm,{}mm", origin.x, origin.y, origin.z);
             let properties = &mut history.features[feature_index].properties;
-            properties.insert(cadmpeg_core::nonblank_literal!("BlockOrigin"), value);
+            properties
+                .entry(cadmpeg_core::nonblank_literal!("BlockOrigin"))
+                .or_insert(value);
         }
     }
+}
+
+fn block_instance_fields(record: &[u8]) -> Option<[f64; 13]> {
+    const EPS_AXES: f64 = 1.0e-8;
+    if !super::markers::sketch_marker_prefix_at(record, 0)
+        || View::f64_le_at(record, 48)? != 1.0
+        || record.get(56..64)? != [0; 8]
+        || View::u32_le_at(record, 140)? != 0
+    {
+        return None;
+    }
+    let mut fields = [0.0; 13];
+    for (index, field) in fields[..9].iter_mut().enumerate() {
+        *field = View::f64_le_at(record, 64 + index * 8)?;
+    }
+    for (index, field) in fields[9..12].iter_mut().enumerate() {
+        *field = View::f64_le_at(record, 144 + index * 8)?;
+    }
+    fields[12] = View::f64_le_at(record, 168)?;
+    if !fields.iter().all(|field| field.is_finite()) || fields[12] <= 0.0 {
+        return None;
+    }
+    let [ux, uy, uz, vx, vy, vz, nx, ny, d, _, _, z, _] = fields;
+    let determinant = ux * vy - uy * vx;
+    if uz != 0.0
+        || vz != 0.0
+        || nx != 0.0
+        || ny != 0.0
+        || z != 0.0
+        || (ux * ux + uy * uy - 1.0).abs() > EPS_AXES
+        || (vx * vx + vy * vy - 1.0).abs() > EPS_AXES
+        || (ux * vx + uy * vy).abs() > EPS_AXES
+        || (determinant - d).abs() > EPS_AXES
+        || (d != 1.0 && d != -1.0)
+        || View::u32_le_at(record, 176)? != u32::from(d == -1.0)
+        || View::u32_le_at(record, 180)? != 0
+    {
+        return None;
+    }
+    Some(fields)
 }
 
 fn sketch_block_record_identity(payload: &[u8], start: usize, end: usize) -> Option<(u16, usize)> {

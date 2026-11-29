@@ -2430,16 +2430,19 @@ pub(crate) fn sgblock(r: &mut Reader<'_>) -> Res<V> {
     r.skip(9);
     r.f64()?;
     r.expect_zeros(8, "sgBlock instance 8 zero")?;
+    let mut axes = Vec::with_capacity(9);
     for _ in 0..9 {
-        r.f64()?;
+        axes.push(V::F(r.f64()?));
     }
+    let identity = r.u32()?;
     r.u32()?;
-    r.u32()?;
+    let mut origin = Vec::with_capacity(3);
     for _ in 0..3 {
-        r.f64()?;
+        origin.push(V::F(r.f64()?));
     }
-    r.f64()?;
-    r.skip(8);
+    let scale = r.f64()?;
+    let mirror_low = r.u32()?;
+    let mirror_high = r.u32()?;
     for _ in 0..9 {
         r.f64()?;
     }
@@ -2480,6 +2483,12 @@ pub(crate) fn sgblock(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::map([
         ("id", V::from(i64::from(iid))),
         ("n", V::from(i64::from(n))),
+        ("axes", V::List(axes)),
+        ("identity", V::Int(i64::from(identity))),
+        ("origin", V::List(origin)),
+        ("scale", V::F(scale)),
+        ("mirror_low", V::Int(i64::from(mirror_low))),
+        ("mirror_high", V::Int(i64::from(mirror_high))),
     ]))
 }
 

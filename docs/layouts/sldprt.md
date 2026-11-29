@@ -4748,6 +4748,31 @@ Unstated regions:
 - `8..20` (12 B): Twelve bytes.
 - `32..36` (4 B): Four bytes.
 
+## `sketch_block_instance`
+
+Spec §2 · layout: byte offsets · size: 256 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/reference_geometry.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 48 | 8 | `unit` | `f64` | little | spec | f64 `1` at marker +48 |
+| 56 | 8 | `zero` | `bytes[8]` | little | spec | eight zero bytes at marker +56 |
+| 64 | 72 | `axes` | `f64[9]` | little | spec | Nine f64 values at marker +64 |
+| 136 | 4 | `identity` | `u32` | little | spec | The u32 at marker +136 |
+| 140 | 4 | `reserved` | `u32` | little | spec | the u32 at marker +140 is `0` |
+| 144 | 24 | `origin` | `f64[3]` | little | spec | Three f64 values at marker +144 |
+| 168 | 8 | `scale` | `f64` | little | spec | The f64 at marker +168 |
+| 176 | 8 | `mirror` | `u64` | little | spec | The u64 at marker +176 |
+| 184 | 24 | `centre` | `f64[3]` | little | spec | Three f64 triples at marker +184, +208, and +232 |
+| 208 | 24 | `maximum` | `f64[3]` | little | spec | Three f64 triples at marker +184, +208, and +232 |
+| 232 | 24 | `minimum` | `f64[3]` | little | spec | Three f64 triples at marker +184, +208, and +232 |
+
+Unstated regions:
+
+- `0..48` (48 B): Sketch-marker prefix and header.
+
 ## Not tabulated
 
 | Area | Spec | Reason |
