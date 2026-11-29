@@ -397,6 +397,7 @@ fn a_part_with_no_history_states_its_expressions_and_arrangements() {
     };
     assert_eq!(parameter.id.as_str(), "nx:om-entry-0:parameter#p1");
     assert_eq!(parameter.scope.as_str(), PART_ROOT);
+    assert_eq!(parameter.owner, None);
     assert_eq!(
         ir.design
             .arrangements
@@ -409,6 +410,112 @@ fn a_part_with_no_history_states_its_expressions_and_arrangements() {
         ]
     );
     assert_eq!(design_findings(&ir), Vec::<String>::new());
+}
+
+#[test]
+fn a_parameter_owned_by_a_history_feature_states_its_owner() {
+    use cadmpeg_ir::design::parameter::ParameterOwner;
+
+    let mut ir = CadIr::empty();
+    let owner = feature("owner", 0, sketch());
+    let mut parameter = expression("p1", "p1");
+    parameter.owner = Some(owner.id.clone());
+    let expected = owner.id.clone();
+    ir.model.features.push(owner);
+    ir.model.parameters.push(parameter);
+    project_ir(&mut ir);
+    assert_eq!(
+        ir.design.parameters[0].owner,
+        Some(ParameterOwner::Feature(expected))
+    );
+    assert_eq!(design_findings(&ir), Vec::<String>::new());
+}
+
+#[test]
+fn native_operation_binds_consumed_expression_and_charges_omissions() {
+    use cadmpeg_ir::design::options::NativeOption;
+
+    let mut source = feature(
+        "blend",
+        0,
+        LegacyOperation::Native {
+            kind: "BLEND".into(),
+            parameters: BTreeMap::from([
+                (cadmpeg_core::nonblank_literal!("radius"), "10".to_owned()),
+                (cadmpeg_core::nonblank_literal!("missing"), "3".to_owned()),
+            ]),
+        },
+    );
+    source.source_properties.insert(
+        cadmpeg_core::nonblank_literal!("native_record"),
+        "record".to_owned(),
+    );
+    let mut parameter = expression("p1", "radius");
+    parameter.properties.insert(
+        cadmpeg_core::nonblank_literal!("consumer.0"),
+        source.id.as_str().to_owned(),
+    );
+    let mut ir = CadIr::empty();
+    ir.model.features.push(source);
+    ir.model.parameters.push(parameter);
+    let (_, losses) = project_charging(&mut ir);
+    let feature = &ir.design.features[0];
+    let FeatureOperation::Native { native_options, .. } = &feature.definition.operation else {
+        panic!("native")
+    };
+    assert_eq!(
+        native_options["nx:radius"],
+        NativeOption::Length(Dimension::Parameter(ir.design.parameters[0].id.clone()))
+    );
+    assert_eq!(native_options.len(), 1);
+    let omitted = losses
+        .iter()
+        .filter(|loss| loss.code == NxLossCode::FeatureNativeValueOmitted.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(omitted.len(), 2);
+    assert!(omitted
+        .iter()
+        .all(|loss| loss.message.contains(feature.id.as_str())));
+    assert_eq!(design_findings(&ir), Vec::<String>::new());
+}
+
+#[test]
+fn a_native_parameter_with_ambiguous_consumers_is_not_bound() {
+    let source = feature(
+        "blend",
+        0,
+        LegacyOperation::Native {
+            kind: "BLEND".into(),
+            parameters: BTreeMap::from([(
+                cadmpeg_core::nonblank_literal!("radius"),
+                "10".to_owned(),
+            )]),
+        },
+    );
+    let mut first = expression("p1", "radius");
+    first.properties.insert(
+        cadmpeg_core::nonblank_literal!("consumer.0"),
+        source.id.as_str().to_owned(),
+    );
+    let mut second = expression("p2", "radius");
+    second.properties.insert(
+        cadmpeg_core::nonblank_literal!("consumer.0"),
+        source.id.as_str().to_owned(),
+    );
+    let mut ir = CadIr::empty();
+    ir.model.features.push(source);
+    ir.model.parameters = vec![first, second];
+    let (_, losses) = project_charging(&mut ir);
+    let feature = &ir.design.features[0];
+    let FeatureOperation::Native { native_options, .. } = &feature.definition.operation else {
+        panic!("native")
+    };
+    assert!(native_options.is_empty());
+    assert!(losses.iter().any(
+        |loss| loss.code == NxLossCode::FeatureNativeValueOmitted.kind()
+            && loss.message.contains(feature.id.as_str())
+            && loss.message.contains("radius")
+    ));
 }
 
 #[test]
