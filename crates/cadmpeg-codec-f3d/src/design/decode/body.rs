@@ -1221,7 +1221,11 @@ pub(crate) fn decode_design_body_bindings(
         let hidden_by_entity =
             typed_browser_node_hidden_flags_from_scan(scan, &entry.name, bytes, &metadata)?;
         let consumed = match scan.entry_view(&entry.name) {
-            Some(root) => super::body_consumers::consumed_body_entities(root, &metadata)?,
+            Some(root) => {
+                super::body_consumers::consumed_body_entities(root, &metadata, |entity| {
+                    memberships.owners.contains_key(&entity)
+                })?
+            }
             None => std::collections::HashMap::new(),
         };
         for record in selected_body_map_records(bytes, &metadata)? {
@@ -2357,14 +2361,7 @@ mod tests {
             BodyConsumer, HistoryOnlyContainer as Container, BODY_CONSUMER_SCOPE,
         };
         const MOVE_TYPE_GUID: &str = "64E40C8E-E564-469C-8690-5C4E77C1B02C";
-        let consumer = |scope_type_guid| BodyConsumer {
-            scope_type_guid,
-            entity: 350,
-            hidden: 1,
-            flag: 1,
-            selection_owner: Some(BODY_CONSUMER_SCOPE),
-            registered_node: true,
-        };
+        let consumer = BodyConsumer::of;
         for (cluster, container, row, selected, expected) in [
             (
                 true,
@@ -2509,24 +2506,108 @@ mod tests {
     fn a_consumer_removes_only_the_pair_it_names() {
         use crate::design::decode::body_consumers::COMBINE_TYPE_GUID;
         use crate::test_support::component_body_fixture::{
-            BodyConsumer, HistoryOnlyContainer as Container, BODY_CONSUMER_SCOPE,
+            BodyConsumer, HistoryOnlyContainer as Container,
         };
         assert_eq!(
             bindings_with_consumer(
                 &[(0, 350, None), (1, 351, Some(true))],
                 Container::Lists(&[]),
                 true,
-                Some(BodyConsumer {
-                    scope_type_guid: COMBINE_TYPE_GUID,
-                    entity: 350,
-                    hidden: 1,
-                    flag: 1,
-                    selection_owner: Some(BODY_CONSUMER_SCOPE),
-                    registered_node: true,
-                }),
+                Some(BodyConsumer::of(COMBINE_TYPE_GUID)),
             ),
             [(350, true), (351, false)]
         );
+    }
+
+    #[test]
+    fn a_join_extrude_participant_leaves_the_model_with_a_bound_cluster() {
+        use crate::test_support::component_body_fixture::{
+            BodyConsumer, HistoryOnlyContainer as Container,
+        };
+        const JOIN: u32 = 1;
+        const CUT: u32 = 2;
+        let target = BodyConsumer {
+            others: &[(0, 351)],
+            ..BodyConsumer::extrude(JOIN)
+        };
+        for (container, selected, expected) in [
+            (Container::Lists(&[]), target, true),
+            (Container::Lists(&[350]), target, false),
+            (
+                Container::Lists(&[]),
+                BodyConsumer {
+                    others: &[(0, 351)],
+                    ..BodyConsumer::extrude(CUT)
+                },
+                false,
+            ),
+            (
+                Container::Lists(&[]),
+                BodyConsumer {
+                    hidden: 0,
+                    ..target
+                },
+                false,
+            ),
+            (
+                Container::Lists(&[]),
+                BodyConsumer {
+                    scope_version: 7,
+                    ..target
+                },
+                false,
+            ),
+            (
+                Container::Lists(&[]),
+                BodyConsumer {
+                    extrude_operation: None,
+                    ..target
+                },
+                false,
+            ),
+        ] {
+            assert_eq!(
+                bindings_with_consumer(&[(0, 350, None)], container, true, Some(selected)),
+                [(350, expected)],
+            );
+        }
+    }
+
+    #[test]
+    fn a_join_extrude_consumes_hidden_participants_beside_a_kept_one() {
+        use crate::test_support::component_body_fixture::{
+            BodyConsumer, HistoryOnlyContainer as Container,
+        };
+        const JOIN: u32 = 1;
+        let pairs = [(0, 350, None), (1, 351, None)];
+        for (container, others, expected) in [
+            (Container::Lists(&[]), &[][..], [(350, false), (351, false)]),
+            (
+                Container::Lists(&[]),
+                &[(1, 351)][..],
+                [(350, false), (351, false)],
+            ),
+            (
+                Container::Lists(&[]),
+                &[(0, 351)][..],
+                [(350, true), (351, false)],
+            ),
+            (
+                Container::Lists(&[351]),
+                &[(1, 351)][..],
+                [(350, true), (351, false)],
+            ),
+        ] {
+            let selected = BodyConsumer {
+                others,
+                ..BodyConsumer::extrude(JOIN)
+            };
+            assert_eq!(
+                bindings_with_consumer(&pairs, container, true, Some(selected)),
+                expected,
+                "{others:?}"
+            );
+        }
     }
 
     #[test]

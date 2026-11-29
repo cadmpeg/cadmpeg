@@ -20,7 +20,7 @@ use super::coil::{
     DesignCoilExtent, DesignCoilPlacement, DesignCoilScope, DesignCoilSection,
     DesignCoilSectionPlacement, DesignCoilTransform,
 };
-use super::combine::{DesignCombineOperation, DesignCombineScope};
+use super::combine::{DesignCombineBodyNode, DesignCombineOperation, DesignCombineScope};
 use super::direct_face::{
     DesignDirectFaceOperation, DesignDraftOperation, DesignModifyOperation, DesignMoveOperation,
     DesignOffsetFacesOperation, DesignShellOperation, DesignThickenOperation,
@@ -246,6 +246,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_extrude_native_profiles,
     Vec<DesignSketchProfileOperand>,
     "extrude_native_profiles"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_join_consumed_bodies,
+    Vec<DesignCombineBodyNode>,
+    "join_consumed_bodies"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_chamfer_sets,
@@ -1948,6 +1953,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
                 && extrude.fixed_extrude_parameters.is_none()
                 && extrude.extrude_profile.is_none()
                 && extrude.extrude_native_profiles.is_none()
+                && extrude.join_consumed_bodies.is_none()
         }
     }
 }
@@ -2011,6 +2017,14 @@ pub(crate) struct DesignExtrudeScope {
         deserialize_with = "deserialize_extrude_native_profiles"
     )]
     pub(crate) extrude_native_profiles: Option<Vec<DesignSketchProfileOperand>>,
+    /// Hidden browser nodes of the participant bodies that a join merges into
+    /// its target.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_join_consumed_bodies"
+    )]
+    pub(crate) join_consumed_bodies: Option<Vec<DesignCombineBodyNode>>,
 }
 
 /// Sweep construction and its independently decoded profile operand.
@@ -4329,6 +4343,14 @@ impl DesignParameterScope {
     pub(crate) fn extrude_profile(&self) -> Option<&DesignSketchProfileOperand> {
         self.extrude()
             .and_then(|extrude| extrude.extrude_profile.as_ref())
+    }
+
+    /// Hidden browser nodes of the participant bodies that a join `Extrude`
+    /// merges into its target.
+    pub(crate) fn join_consumed_bodies(&self) -> &[DesignCombineBodyNode] {
+        self.extrude()
+            .and_then(|extrude| extrude.join_consumed_bodies.as_deref())
+            .unwrap_or_default()
     }
 
     pub(crate) fn extrude_native_profiles(&self) -> Option<&[DesignSketchProfileOperand]> {
