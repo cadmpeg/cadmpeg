@@ -197,7 +197,7 @@ fn unwritten_sketch_edits(
         .iter()
         .map(|entity| (entity.id(), entity))
         .collect::<BTreeMap<_, _>>();
-    let edited = target
+    let mut edited = target
         .design
         .sketch_entities
         .iter()
@@ -212,9 +212,10 @@ fn unwritten_sketch_edits(
                 curve != &geometry || entity.construction != stored.construction.then_some(true)
             })
         })
-        .collect::<Vec<_>>();
+        .map(|entity| (&entity.id, entity))
+        .collect::<BTreeMap<_, _>>();
     let mut sketches = edited
-        .iter()
+        .values()
         .map(|entity| entity.sketch.to_string())
         .collect::<BTreeSet<_>>();
     let originals = projected
@@ -223,7 +224,10 @@ fn unwritten_sketch_edits(
         .map(|sketch| (&sketch.id, sketch))
         .collect::<BTreeMap<_, _>>();
     sketches.extend(target.design.sketches.iter().filter_map(|sketch| {
-        let stored = originals.get(&sketch.id)?;
+        let Some(stored) = originals.get(&sketch.id) else {
+            return (native_design.is_some() && sketch.native_ref.is_none())
+                .then(|| sketch.id.to_string());
+        };
         let frame_changed = match &sketch.plane {
             SketchPlane::Placed(plane) => plane.resolved != stored_frame(stored.placement),
             SketchPlane::Block => true,
@@ -243,7 +247,7 @@ fn unwritten_sketch_edits(
         &native.sketch_relations,
         &projected.entities,
     )?;
-    let projected_relations = if let Some(root) = design::root_scope(target) {
+    let retained = if let Some(root) = design::root_scope(target) {
         let mut model = cadmpeg_ir::document::Model::default();
         if let Some(design) = &native_design {
             model.features.clone_from(&design.features);
@@ -317,7 +321,7 @@ fn unwritten_sketch_edits(
             &features,
             &mut Vec::new(),
         );
-        crate::design_v11::sketch::retained_planar_constraints(
+        Some(crate::design_v11::sketch::retained_planar_constraints(
             ctx,
             &model,
             (&native.sketch_curve_identities, &native.sketch_points),
@@ -325,16 +329,32 @@ fn unwritten_sketch_edits(
             &root.definition,
             &baseline_parameters,
             target.tolerances.linear.get(),
-        )?
+        )?)
     } else {
-        Vec::new()
+        None
     };
+    let projected_entities = retained
+        .iter()
+        .flat_map(|retained| &retained.entities)
+        .map(|entity| (&entity.id, entity))
+        .collect::<BTreeMap<_, _>>();
+    for entity in &target.design.sketch_entities {
+        let changed = match projected_entities.get(&entity.id) {
+            Some(stored) => *stored != entity,
+            None => native_design.is_some() && entity.native_ref.is_none(),
+        };
+        if changed {
+            edited.insert(&entity.id, entity);
+            sketches.insert(entity.sketch.to_string());
+        }
+    }
     let originals = constraints
         .iter()
         .map(|constraint| (&constraint.id, constraint))
         .collect::<BTreeMap<_, _>>();
-    let projected_relations = projected_relations
+    let projected_relations = retained
         .iter()
+        .flat_map(|retained| &retained.constraints)
         .map(|constraint| (&constraint.id, &constraint.relation))
         .collect::<BTreeMap<_, _>>();
     let edited_constraints = target
@@ -370,7 +390,10 @@ fn unwritten_sketch_edits(
                             | SketchRelation::Radial { .. }
                     ) && **stored != constraint.relation
                 });
-            fields_changed || relation_changed
+            let added = native_design.is_some()
+                && constraint.native_ref.is_none()
+                && !projected_relations.contains_key(&constraint.id);
+            fields_changed || relation_changed || added
         })
         .collect::<Vec<_>>();
     sketches.extend(
@@ -390,7 +413,7 @@ fn unwritten_sketch_edits(
         EntityKind::DesignSketchEntity,
         "F3D",
         reason,
-        edited.iter().map(|entity| entity.id.to_string()),
+        edited.values().map(|entity| entity.id.to_string()),
     ));
     losses.extend(cadmpeg_ir::codec::write::edit_dropped(
         EntityKind::DesignSketchConstraint,

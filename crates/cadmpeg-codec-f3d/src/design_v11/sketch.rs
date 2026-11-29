@@ -309,6 +309,11 @@ pub(super) struct Scope<'a> {
     pub(super) parameters: &'a [&'a DesignParameter],
 }
 
+pub(crate) struct RetainedPlanar {
+    pub(crate) entities: Vec<SketchEntity<Planar>>,
+    pub(crate) constraints: Vec<SketchConstraint<Planar>>,
+}
+
 pub(crate) fn retained_planar_constraints<'a>(
     ctx: &'a DecodeContext<'a>,
     model: &'a Model,
@@ -320,7 +325,7 @@ pub(crate) fn retained_planar_constraints<'a>(
     definition: &'a ProductDefinitionId,
     parameters: &'a [DesignParameter],
     linear: f64,
-) -> Result<Vec<SketchConstraint<Planar>>, CodecError> {
+) -> Result<RetainedPlanar, CodecError> {
     let incidence = Incidence::from_records(curves, points);
     let unordered = BTreeSet::new();
     let parameters = parameters
@@ -362,7 +367,10 @@ pub(crate) fn retained_planar_constraints<'a>(
             &mut losses,
         )?;
     }
-    Ok(projected.constraints)
+    Ok(RetainedPlanar {
+        entities: projected.entities,
+        constraints: projected.constraints,
+    })
 }
 
 /// The curve records that each point record names as curves it stands on,
