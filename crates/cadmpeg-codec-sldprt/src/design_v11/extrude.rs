@@ -58,20 +58,21 @@ pub(super) struct Extrudes {
 
 /// What a typed extrude adds to the notes.
 #[derive(Default)]
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "loss conditions are independent"
-)]
 struct Notes {
     /// The dimension its blind depth binds as its record's only one.
     assumed: Option<ParameterId>,
     /// How its sketch's closed regions differ from the stored profile, or
     /// why the check did not compare them.
     profile: Option<Result<Vec<Difference>, Unchecked>>,
-    draft_sense_unread: bool,
-    offset_sense_unread: bool,
+    unread_sense: UnreadSense,
     through_next_unmapped: bool,
     direction_reference_unread: bool,
+}
+
+#[derive(Default)]
+struct UnreadSense {
+    draft: bool,
+    offset: bool,
 }
 
 /// Type each `Unresolved` extrude of `features`, in member order.
@@ -85,10 +86,10 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Extrud
         match typed {
             Ok(extrude) => {
                 feature.definition.operation = FeatureOperation::Extrude(Box::new(extrude));
-                if notes.draft_sense_unread {
+                if notes.unread_sense.draft {
                     out.draft_sense_unread.push(feature.id.clone());
                 }
-                if notes.offset_sense_unread {
+                if notes.unread_sense.offset {
                     out.offset_sense_unread.push(feature.id.clone());
                 }
                 if notes.through_next_unmapped {
@@ -282,7 +283,7 @@ fn extrude(
             cadmpeg_ir::codec_name!("sldprt:face_offset"),
             NativeOption::Length(value),
         );
-        notes.offset_sense_unread = true;
+        notes.unread_sense.offset = true;
     }
     let draft = match extent {
         ExtrudeExtent::OneSided { side } | ExtrudeExtent::Symmetric { side } => side.draft,
@@ -317,7 +318,7 @@ fn extrude(
             cadmpeg_ir::codec_name!("sldprt:draft_angle"),
             NativeOption::Angle(value),
         );
-        notes.draft_sense_unread = true;
+        notes.unread_sense.draft = true;
     }
     if let ExtrudeExtent::OneSided { side } | ExtrudeExtent::Symmetric { side } = extent {
         if matches!(side.termination, LinearTermination::Blind { .. }) && depths.first.is_none() {
