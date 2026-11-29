@@ -8,8 +8,6 @@
       "features": [],
       "names": [],
       "parameters": [],
-      "programs": [],
-      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -3820,7 +3818,6 @@
           "kind": "group",
           "native_ref": "/Occurrence",
           "occurrences": [],
-          "representations": [],
           "source_name": "Occurrence",
           "storage": {
             "kind": "embedded"
@@ -3834,7 +3831,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Occurrence"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -3848,29 +3844,14 @@
       "view_presentations": []
     },
     "native": {},
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {
         "default_prim": "Occurrence",
-        "meters_per_unit": "1",
-        "up_axis": "Z"
+        "meters_per_unit": "1"
       },
       "identity": {
         "dialects": {
@@ -3897,7 +3878,8 @@
       "length": "millimeter",
       "mass": "kilogram",
       "time": "second"
-    }
+    },
+    "up_axis": "z"
   },
   "report": {
     "coverage": {},

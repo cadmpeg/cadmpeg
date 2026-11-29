@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The losses of configurations whose state the file does not store.
-#![allow(clippy::unwrap_used)]
 
 use super::*;
 use crate::loss::SldprtLossCode;
@@ -17,6 +16,20 @@ fn with_damaged(
     needs_update: &str,
     damaged: Option<&[u8]>,
 ) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    with_active_flag(
+        needs_update,
+        "Default",
+        "swConfigurationNeedsUpdate=\"NO\"",
+        damaged,
+    )
+}
+
+fn with_active_flag(
+    needs_update: &str,
+    active: &str,
+    active_flag: &str,
+    damaged: Option<&[u8]>,
+) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let mut source = with_history(
         sldprt_with_body(&triangle_body()),
         br#"<Keywords Name="Bracket">
@@ -30,7 +43,7 @@ fn with_damaged(
         0x43,
         "Contents/SolidWorks",
         format!(
-            r#"<swSolidWorks><swModel swConfigurationName="Default"/><swConfigurationList><swConfiguration swName="Default" swID="0" swConfigurationNeedsUpdate="NO"/><swConfiguration swName="Long" swID="1" swConfigurationNeedsUpdate="{needs_update}"/></swConfigurationList></swSolidWorks>"#
+            r#"<swSolidWorks><swModel swConfigurationName="{active}"/><swConfigurationList><swConfiguration swName="Default" swID="0" {active_flag}/><swConfiguration swName="Long" swID="1" swConfigurationNeedsUpdate="{needs_update}"/></swConfigurationList></swSolidWorks>"#
         )
         .as_bytes(),
     ));
@@ -47,6 +60,35 @@ fn with_damaged(
         .decode(&mut Cursor::new(enveloped), &DecodeOptions::default())
         .unwrap();
     (result.ir().clone(), result.report().losses.clone())
+}
+
+#[test]
+fn active_configuration_update_flag_sets_current_state_status() {
+    use cadmpeg_ir::design::evaluation::EvaluationStatus;
+    for (active, flag, expected) in [
+        (
+            "Default",
+            "swConfigurationNeedsUpdate=\"YES\"",
+            EvaluationStatus::Stale,
+        ),
+        (
+            "Default",
+            "swConfigurationNeedsUpdate=\"NO\"",
+            EvaluationStatus::Current,
+        ),
+        ("Default", "", EvaluationStatus::Current),
+        (
+            "Missing",
+            "swConfigurationNeedsUpdate=\"YES\"",
+            EvaluationStatus::Current,
+        ),
+    ] {
+        let (ir, _) = with_active_flag("NO", active, flag, None);
+        assert_eq!(
+            ir.design.scopes[0].current[0].status, expected,
+            "{active} {flag}"
+        );
+    }
 }
 
 fn not_stored(losses: &[cadmpeg_ir::report::loss::LossNote]) -> Vec<&str> {

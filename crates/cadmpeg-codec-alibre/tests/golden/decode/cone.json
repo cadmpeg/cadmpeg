@@ -442,8 +442,6 @@
           }
         }
       ],
-      "programs": [],
-      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -1916,7 +1914,6 @@
           "id": "alibre:model:product-definition#root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -2032,23 +2029,9 @@
         "wire_topologies": []
       }
     },
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {
@@ -2498,7 +2481,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "e616beb0bedb25c490af43dc3b388dc06d15bfb7763e6925a727d028e46ea5a7",
+    "content_digest": "207dff8781c1f1e377b713065445ab2728d7e7b93645212cf9c86fabe36976e4",
     "decode_digest": "280a3641d93431b621ae25c16ef4e3354dcdcc805991e68874cd75f46497eadd",
     "file_digests": {},
     "retained_records": {},

@@ -80,6 +80,37 @@ impl Schema {
             .collect()
     }
 
+    /// Whether a record of the arena `field` of `home` can hold a value of a
+    /// definition of the family `definition`, or `None` where the schema
+    /// holds no record of the arena.
+    pub(crate) fn reaches(&self, home: &str, field: &str, definition: &str) -> Option<bool> {
+        let defs = self.0.get("$defs").and_then(Value::as_object);
+        let mut seen = BTreeSet::new();
+        let mut open = vec![self.record(home, field)?];
+        while let Some(node) = open.pop() {
+            match node {
+                Value::Object(map) => {
+                    let target = map
+                        .get("$ref")
+                        .and_then(Value::as_str)
+                        .and_then(|link| link.strip_prefix("#/$defs/"));
+                    if let Some(target) = target {
+                        if family(target) == definition {
+                            return Some(true);
+                        }
+                        if seen.insert(target) {
+                            open.extend(defs.and_then(|defs| defs.get(target)));
+                        }
+                    }
+                    open.extend(map.values());
+                }
+                Value::Array(items) => open.extend(items),
+                Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+            }
+        }
+        Some(false)
+    }
+
     /// Each name of an id that `lookup` finds in `record`, a record of the
     /// arena `field` of `home`, other than its own top-level `id`, with the
     /// path at which it names it: a value the schema types as an id, the key
@@ -217,6 +248,9 @@ impl Schema {
 /// The schema definition of an id.
 const IDENTITY: &str = "Identity";
 
+/// The schema definition family of a topology, whose ids are local to it.
+pub(super) const TOPOLOGY: &str = "Topology";
+
 /// The schema definition families the rewrite gives a partial form or a
 /// collection rule, and the one definition it sorts again.
 pub(super) const PICKED: &str = "Picked";
@@ -232,11 +266,9 @@ pub(super) const NAME_TABLE: &str = "NameTable";
 pub(super) const UNORDERED_PICKS: &str = "UnorderedMembers_Picked";
 
 /// The family of a schema definition: its name without the type argument
-/// after `_` and without the digits that tell apart instances of one
-/// generic type.
+/// after `_`.
 pub(super) fn family(name: &str) -> &str {
-    let base = name.split('_').next().unwrap_or(name);
-    base.trim_end_matches(|c: char| c.is_ascii_digit())
+    name.split('_').next().unwrap_or(name)
 }
 
 /// What a rewrite left of a value.
@@ -300,20 +332,18 @@ pub(crate) struct Restate<'a> {
 }
 
 impl<'a> Restate<'a> {
-    /// The rewrite of the records of the codec that minted `holder`, a record
-    /// of the `process` home where `process`.
+    /// The rewrite of the records of the codec that minted `holder`.
     pub(crate) fn new(
         schema: &'a Schema,
         gone: &'a BTreeSet<String>,
         holder: &str,
-        process: bool,
     ) -> Option<Self> {
         let codec = holder.split(':').next().unwrap_or_default();
         Some(Self {
             schema,
             gone,
             past_the_bound: false,
-            dialect: ExpressionDialect::of_codec(codec, process).and_then(|dialect| {
+            dialect: ExpressionDialect::of_codec(codec).and_then(|dialect| {
                 cadmpeg_core::serde_erase::serialize_to_json_value(&|adapter| {
                     serde::Serialize::serialize(&dialect, adapter)
                 })

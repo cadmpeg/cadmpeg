@@ -2,16 +2,62 @@
   "decode": {
     "ir": {
       "design": {
-        "arrangements": [],
+        "arrangements": [
+          {
+            "appearances": [],
+            "id": "nx:arrangements:arrangement#0",
+            "kind": {
+              "kind": "positional"
+            },
+            "moves": [],
+            "name": "Model",
+            "native_ref": "nx:arrangements-1:configuration#0",
+            "nested": [],
+            "overrides": {
+              "definitions": {},
+              "features": {},
+              "occurrences": {},
+              "parameters": {}
+            },
+            "scope": "nx:document:product-definition#root"
+          },
+          {
+            "appearances": [],
+            "id": "nx:arrangements:arrangement#1",
+            "kind": {
+              "kind": "positional"
+            },
+            "moves": [],
+            "name": "Exploded",
+            "native_ref": "nx:arrangements-1:configuration#1",
+            "nested": [],
+            "overrides": {
+              "definitions": {},
+              "features": {},
+              "occurrences": {},
+              "parameters": {}
+            },
+            "scope": "nx:document:product-definition#root"
+          }
+        ],
         "configurations": [],
         "containers": [],
         "evaluations": [],
         "features": [],
         "names": [],
         "parameters": [],
-        "programs": [],
-        "publications": [],
-        "scopes": [],
+        "scopes": [
+          {
+            "active_arrangements": [],
+            "current": [],
+            "definition": "nx:document:product-definition#root",
+            "occurrences": {},
+            "roots": [],
+            "unproduced": [
+              "nx:s0:body#2"
+            ]
+          }
+        ],
         "sheet_metal_rules": [],
         "sketch_constraints": [],
         "sketch_entities": [],
@@ -193,7 +239,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -235,23 +280,9 @@
           ]
         }
       },
-      "process": {
-        "features": [],
-        "groups": [],
-        "machines": [],
-        "operations": [],
-        "parameters": [],
-        "presets": [],
-        "programs": [],
-        "setups": [],
-        "states": [],
-        "toolpaths": [],
-        "tools": []
-      },
       "scope": {
         "design": true,
-        "model": true,
-        "process": true
+        "model": true
       },
       "source": {
         "attributes": {},
@@ -386,6 +417,20 @@
     "source_fidelity": {
       "annotations": {
         "exactness": {
+          "nx:arrangements:arrangement#0": {
+            "fields": {
+              "name": "derived",
+              "native_ref": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:arrangements:arrangement#1": {
+            "fields": {
+              "name": "derived",
+              "native_ref": "derived"
+            },
+            "kind": "fields"
+          },
           "nx:container:parasolid#0": {
             "entity": "derived",
             "fields": {
@@ -442,6 +487,16 @@
           }
         },
         "provenance": {
+          "nx:arrangements:arrangement#0": {
+            "offset": 436,
+            "stream": "nx:container",
+            "tag": "Arrangement"
+          },
+          "nx:arrangements:arrangement#1": {
+            "offset": 477,
+            "stream": "nx:container",
+            "tag": "Arrangement"
+          },
           "nx:container:parasolid#0": {
             "offset": 155,
             "stream": "nx:container",

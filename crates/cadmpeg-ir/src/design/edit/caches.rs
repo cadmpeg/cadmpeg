@@ -12,7 +12,7 @@
 //! transformation whose steps bind a dependent parameter. An override with
 //! no expression whose value it clears states nothing, so it is removed.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::eval::{
     cache_value, check_types, evaluate, kind_type, kind_value, EvalError, ExpressionSite, Type,
@@ -25,7 +25,7 @@ use super::{EditError, Literal, ParameterDrivers};
 use crate::design::configuration::{
     ArrangementRef, DesignConfiguration, Overrides, ParameterOverride, Stated,
 };
-use crate::design::dimension::{ParameterRef, RefTarget};
+use crate::design::dimension::{Dimension, ParameterRef, RefTarget};
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::expr::{print, Expression, ExpressionToken, Neutral, Node as ExprNode, UnaryOp};
 use crate::design::feature::FeatureDefinition;
@@ -37,6 +37,7 @@ use crate::design::scope::DesignScope;
 use crate::design::units::ValueKind;
 use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::OccurrenceId;
+use crate::pmi::PmiDefinition;
 use crate::scalar::NonNegativeReal;
 use crate::CadIr;
 
@@ -281,9 +282,6 @@ impl CadIr {
         let drivers = match &record.definition {
             ParameterDefinition::Unset => None,
             ParameterDefinition::Driven => Some(ParameterDrivers::Geometry),
-            ParameterDefinition::Assigned(program) => {
-                Some(ParameterDrivers::Program(program.clone()))
-            }
             ParameterDefinition::Expression(expression) => {
                 let found = references(expression)?;
                 (!found.is_empty()).then_some(ParameterDrivers::References(found))
@@ -378,7 +376,34 @@ impl CadIr {
         self.mark_states_stale(&history, &dependents.features);
         self.mark_sketches_stale(&dependents.features);
         self.refresh_caches(&history, &currents, &dependents)?;
-        self.refresh_process(&history, &currents, &dependents)
+        self.clear_bound_fits(&dependents);
+        Ok(())
+    }
+
+    /// Clears cached fit deviations bound to an edited parameter.
+    fn clear_bound_fits(&mut self, dependents: &Dependents) {
+        for annotation in &mut self.model.pmi {
+            let PmiDefinition::Dimension(dimension) = &mut annotation.definition else {
+                continue;
+            };
+            let bound = match &dimension.nominal {
+                Some(Dimension::Parameter(parameter) | Dimension::Negated(parameter)) => {
+                    dependents.parameters.contains(parameter)
+                }
+                Some(Dimension::Literal(_)) | None => false,
+            };
+            if let (
+                true,
+                Some(Tolerance::Fit {
+                    deviations:
+                        deviations @ Some(FitDeviations::Cell(_) | FitDeviations::Unchecked(_)),
+                    ..
+                }),
+            ) = (bound, &mut dimension.tolerance)
+            {
+                *deviations = None;
+            }
+        }
     }
 
     /// Marks `Stale` every evaluation and current state that depends on any
@@ -508,13 +533,6 @@ impl CadIr {
                 }
             }
         }
-        for program in &mut self.design.programs {
-            let context = Context {
-                feature: program.owner.clone().map(Member::Feature),
-                scope: Some(program.scope.clone()),
-            };
-            rewrite(&mut program.body, |json| Ok(check.clear(json, &context)))?;
-        }
         for feature in &mut self.design.features {
             let context = feature_context(&feature.id);
             rewrite(&mut feature.definition, |json| {
@@ -582,9 +600,7 @@ impl CadIr {
                             self.cache_in(target, None)
                         })
                     }
-                    ParameterDefinition::Driven
-                    | ParameterDefinition::Assigned(_)
-                    | ParameterDefinition::Unset => Attempt::Done(None),
+                    ParameterDefinition::Driven | ParameterDefinition::Unset => Attempt::Done(None),
                 };
                 if let Attempt::Done(value) = outcome {
                     done.push((parameter.clone(), value));
@@ -600,6 +616,62 @@ impl CadIr {
         }
         for parameter in pending {
             self.design.parameters[index[&parameter]].value = None;
+        }
+    }
+
+    /// The value each design parameter with no cache and a neutral
+    /// expression evaluates to in the base, in dependency order: a
+    /// reference reads the cache of its parameter or the value this
+    /// evaluation gave it. A parameter it cannot evaluate has no entry.
+    pub(crate) fn uncached_values(
+        &self,
+        written: &HashSet<&str>,
+    ) -> BTreeMap<ParameterId, ParameterValue> {
+        let index = self
+            .design
+            .parameters
+            .iter()
+            .filter(|parameter| written.contains(parameter.id.as_str()))
+            .map(|parameter| (&parameter.id, parameter))
+            .collect::<BTreeMap<_, _>>();
+        let mut pending: BTreeSet<ParameterId> = index
+            .values()
+            .filter(|parameter| {
+                parameter.value.is_none()
+                    && matches!(
+                        parameter.definition,
+                        ParameterDefinition::Expression(Expression::Neutral(_))
+                    )
+            })
+            .map(|parameter| parameter.id.clone())
+            .collect();
+        let mut values = BTreeMap::new();
+        loop {
+            let mut done = Vec::new();
+            for parameter in &pending {
+                let record = index[parameter];
+                let ParameterDefinition::Expression(expression) = &record.definition else {
+                    continue;
+                };
+                let value_of = |target: &ParameterId| {
+                    let target_record = index.get(target)?;
+                    let value = values.get(target).or(target_record.value.as_ref())?;
+                    cache_value(&target_record.kind, value)
+                };
+                if let Attempt::Done(value) = attempt(expression, &record.kind, &pending, &value_of)
+                {
+                    done.push((parameter.clone(), value));
+                }
+            }
+            if done.is_empty() {
+                return values;
+            }
+            for (parameter, value) in done {
+                pending.remove(&parameter);
+                if let Some(value) = value {
+                    values.insert(parameter, value);
+                }
+            }
         }
     }
 

@@ -8,8 +8,6 @@
       "features": [],
       "names": [],
       "parameters": [],
-      "programs": [],
-      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -2290,7 +2288,6 @@
           "label": "Cube-1",
           "native_ref": "/include library/model_1_include/shared/body0",
           "occurrences": [],
-          "representations": [],
           "source_name": "body0",
           "storage": {
             "kind": "embedded"
@@ -2307,7 +2304,6 @@
           "label": "Box-1",
           "native_ref": "/include library/model_1_include/shared/body1",
           "occurrences": [],
-          "representations": [],
           "source_name": "body1",
           "storage": {
             "kind": "embedded"
@@ -2323,7 +2319,6 @@
             "edrawings:model:occurrence#0",
             "edrawings:model:occurrence#1"
           ],
-          "representations": [],
           "source_name": "synthetic assembly.sldasm",
           "storage": {
             "document": {},
@@ -2341,7 +2336,6 @@
             "edrawings:model:occurrence#2",
             "edrawings:model:occurrence#4"
           ],
-          "representations": [],
           "source_name": "Group A",
           "storage": {
             "kind": "embedded"
@@ -2357,7 +2351,6 @@
           "occurrences": [
             "edrawings:model:occurrence#3"
           ],
-          "representations": [],
           "source_name": "Group B",
           "storage": {
             "kind": "embedded"
@@ -2371,23 +2364,9 @@
       "view_presentations": []
     },
     "native": {},
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {

@@ -82,6 +82,7 @@ fn configuration_of(key: u32, scope: u32) -> DesignConfiguration {
         id: configuration(key),
         scope: definition(scope),
         name: format!("c{key}"),
+        position: None,
         parent: None,
         comment: None,
         overrides: Overrides::default(),
@@ -229,7 +230,6 @@ fn nested(keys: &[u32], transform: Option<Transform>, visible: Option<bool>) -> 
         transform,
         suppressed: None,
         visible,
-        representation: None,
     }
 }
 
@@ -551,10 +551,287 @@ fn a_display_colour_is_explicit_then_bound_then_the_bodys() {
     document.geometry.faces[0].color = Some(color(0.5));
     assert_eq!(
         document.effective_display_color(&placed).unwrap(),
-        Some(color(0.5))
+        Some(color(0.3))
     );
     assert_eq!(
         document.effective_display_color(&on_body).unwrap(),
+        Some(color(0.4))
+    );
+}
+
+#[test]
+fn colourless_appearance_is_a_statement_that_blocks_fallback() {
+    let mut document = cube();
+    let face = document.geometry.faces[0].id.clone();
+    document.geometry.faces[0].color = Some(color(0.5));
+    document.model.appearances.push(appearance(1, None));
+    let target = InstanceTarget {
+        entity: AppearanceTarget::Face(face),
+        path: Some(path(&[1])),
+        state: None,
+    };
+    document
+        .model
+        .appearance_bindings
+        .push(binding(1, target.clone(), 1));
+    assert_eq!(document.effective_display_color(&target).unwrap(), None);
+}
+
+#[test]
+fn colour_precedence_resolves_occurrences_and_definitions_from_inside_out() {
+    use crate::appearance::AppearancePrecedence;
+
+    let mut document = cube();
+    let body = document.geometry.bodies[0].id.clone();
+    document.model.product_definitions[3].bodies.push(body);
+    document.geometry.faces[0].color = Some(color(0.1));
+    document.model.appearances = vec![
+        appearance(1, Some(color(0.2))),
+        appearance(2, Some(color(0.3))),
+        appearance(3, Some(color(0.4))),
+    ];
+    let target = InstanceTarget {
+        entity: AppearanceTarget::Face(document.geometry.faces[0].id.clone()),
+        path: Some(path(&[1, 2, 3])),
+        state: None,
+    };
+    let mut occurrence_binding = binding(
+        1,
+        InstanceTarget::new(AppearanceTarget::Occurrence(occurrence(1))),
+        1,
+    );
+    occurrence_binding.precedence = Some(AppearancePrecedence::Nearest);
+    document.model.appearance_bindings.push(occurrence_binding);
+    document.model.appearance_bindings.push(binding(
+        2,
+        InstanceTarget::new(AppearanceTarget::Definition(definition(4))),
+        2,
+    ));
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.1))
+    );
+    document.geometry.faces[0].color = None;
+    document.geometry.bodies[0].color = None;
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.3))
+    );
+    document.model.appearance_bindings[0].precedence = Some(AppearancePrecedence::Outer);
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.2))
+    );
+    document.geometry.faces[0].color = Some(color(0.1));
+    let mut nearer = binding(
+        3,
+        InstanceTarget {
+            entity: AppearanceTarget::Face(document.geometry.faces[0].id.clone()),
+            path: Some(path(&[1, 2, 3])),
+            state: None,
+        },
+        3,
+    );
+    nearer.precedence = None;
+    document.model.appearance_bindings.push(nearer);
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.4))
+    );
+}
+
+#[test]
+fn colour_of_an_instance_body_binding_respects_precedence_and_arena_order() {
+    use crate::appearance::AppearancePrecedence;
+
+    let mut document = cube();
+    document.geometry.faces[0].color = Some(color(0.1));
+    document.model.appearances = vec![
+        appearance(1, Some(color(0.2))),
+        appearance(2, Some(color(0.3))),
+    ];
+    let target = InstanceTarget {
+        entity: AppearanceTarget::Face(document.geometry.faces[0].id.clone()),
+        path: Some(path(&[1])),
+        state: None,
+    };
+    let body = InstanceTarget {
+        entity: AppearanceTarget::Body(document.geometry.bodies[0].id.clone()),
+        path: Some(path(&[1])),
+        state: None,
+    };
+    let mut first = binding(1, body.clone(), 1);
+    first.precedence = Some(AppearancePrecedence::Nearest);
+    let mut second = binding(2, body, 2);
+    second.precedence = Some(AppearancePrecedence::Outer);
+    document.model.appearance_bindings = vec![first, second];
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.1))
+    );
+    document.model.appearance_bindings[0].precedence = Some(AppearancePrecedence::Outer);
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.2))
+    );
+}
+
+#[test]
+fn colour_from_a_display_arrangement_precedes_the_occurrence_binding() {
+    use crate::appearance::AppearancePrecedence;
+    use crate::design::configuration::{ArrangementAppearance, InstanceAppearance};
+
+    let mut document = cube();
+    document.geometry.faces[0].color = Some(color(0.1));
+    document.model.appearances = vec![
+        appearance(1, Some(color(0.2))),
+        appearance(2, Some(color(0.3))),
+    ];
+    let mut bound = binding(
+        1,
+        InstanceTarget::new(AppearanceTarget::Occurrence(occurrence(1))),
+        1,
+    );
+    bound.precedence = Some(AppearancePrecedence::Outer);
+    document.model.appearance_bindings.push(bound);
+    let mut display = arrangement(1, 1, Overrides::default());
+    display.kind = ArrangementKind::Display;
+    display.appearances.push(ArrangementAppearance {
+        path: path(&[1]),
+        appearance: Some(InstanceAppearance {
+            appearance: id("appearance", 2),
+            precedence: AppearancePrecedence::Outer,
+        }),
+        transparency: None,
+    });
+    document.design.arrangements.push(display);
+    document.design.scopes[0]
+        .active_arrangements
+        .insert(id("arrangement", 1));
+    let target = InstanceTarget {
+        entity: AppearanceTarget::Face(document.geometry.faces[0].id.clone()),
+        path: Some(path(&[1])),
+        state: None,
+    };
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.3))
+    );
+    document.design.arrangements[0].appearances[0]
+        .appearance
+        .as_mut()
+        .unwrap()
+        .precedence = AppearancePrecedence::Nearest;
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.1))
+    );
+    document.design.arrangements[0].appearances[0].appearance = None;
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.2))
+    );
+}
+
+#[test]
+fn colour_arrangement_paths_start_at_the_scope_definition() {
+    use crate::appearance::AppearancePrecedence;
+    use crate::design::configuration::{ArrangementAppearance, InstanceAppearance};
+
+    let mut document = cube();
+    document.design.scopes.truncate(1);
+    document.geometry.faces[0].color = Some(color(0.1));
+    document
+        .model
+        .appearances
+        .push(appearance(1, Some(color(0.2))));
+    let mut display = arrangement(1, 1, Overrides::default());
+    display.kind = ArrangementKind::Display;
+    display.appearances.push(ArrangementAppearance {
+        path: path(&[2]),
+        appearance: Some(InstanceAppearance {
+            appearance: id("appearance", 1),
+            precedence: AppearancePrecedence::Outer,
+        }),
+        transparency: None,
+    });
+    document.design.arrangements.push(display);
+    document.design.scopes[0]
+        .active_arrangements
+        .insert(id("arrangement", 1));
+    let target = InstanceTarget {
+        entity: AppearanceTarget::Face(document.geometry.faces[0].id.clone()),
+        path: Some(path(&[1, 2])),
+        state: None,
+    };
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.1))
+    );
+    document.design.arrangements[0].appearances[0].path = path(&[1, 2]);
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.2))
+    );
+}
+
+#[test]
+fn colour_of_a_mesh_and_point_cloud_uses_their_own_display_colour() {
+    use crate::tessellation::{Meshed, Tessellation, TessellationMesh};
+
+    let mut document = assembly();
+    let mesh = Tessellation::new(
+        id("tessellation", 1),
+        TessellationMesh::List {
+            vertices: Vec::new(),
+            triangles: Vec::new(),
+        },
+        Vec::new(),
+    )
+    .unwrap()
+    .with_of(Meshed::Definition {
+        definition: definition(2),
+        name: None,
+        color: Some(color(0.2)),
+        visible: None,
+    });
+    let target = InstanceTarget::new(AppearanceTarget::Tessellation(mesh.id.clone()));
+    document.model.tessellations.push(mesh);
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.2))
+    );
+    let cloud: crate::point_cloud::PointCloud = json::from_value(cadmpeg_core::json!({
+        "id": "test:effective:point-cloud#1", "definition": definition(2), "color": color(0.3),
+        "positions": [], "normals": [], "colors": [], "channels": []
+    }))
+    .unwrap();
+    let target = InstanceTarget::new(AppearanceTarget::Record {
+        arena: NonBlankString::new("point_clouds").unwrap(),
+        id: (&cloud.id).into(),
+    });
+    document.model.point_clouds.push(cloud);
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.3))
+    );
+}
+
+#[test]
+fn colour_of_a_body_reaches_edges_only_when_the_body_has_no_faces() {
+    use crate::topology::ShellMember;
+
+    let mut document = cube();
+    let edge = document.geometry.edges[0].id.clone();
+    let target = InstanceTarget::new(AppearanceTarget::Edge(edge.clone()));
+    document.geometry.bodies[0].color = Some(color(0.4));
+    assert_eq!(document.effective_display_color(&target).unwrap(), None);
+    document.geometry.faces.clear();
+    document.geometry.shells[0]
+        .members
+        .push(ShellMember::WireEdge { id: edge });
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
         Some(color(0.4))
     );
 }
@@ -653,6 +930,264 @@ fn a_hidden_parent_layer_hides_its_sublayers_items() {
     assert!(document.effective_visibility(&target).unwrap());
 }
 
+#[test]
+fn a_layer_occurrence_gate_respects_the_parent_instance_path() {
+    let mut document = cube();
+    let (owner, record) = placement(1, 4, 2, shift(0.0, 0.0, 0.0));
+    document.model.product_definitions[owner - 1]
+        .occurrences
+        .push(record.id.clone());
+    document.model.occurrences.push(record);
+    let target = InstanceTarget {
+        entity: AppearanceTarget::Body(document.geometry.bodies[0].id.clone()),
+        path: Some(path(&[1, 2])),
+        state: None,
+    };
+    document.model.presentation_layers.push(PresentationLayer {
+        id: id("layer", 1),
+        name: "l".into(),
+        parent: None,
+        description: None,
+        visible: Some(false),
+        items: vec![InstanceTarget {
+            entity: PresentationItem::Occurrence {
+                occurrence: occurrence(2),
+            },
+            path: Some(path(&[4])),
+            state: None,
+        }],
+        native_ref: None,
+    });
+    assert!(document.effective_visibility(&target).unwrap());
+    document.model.presentation_layers[0].items[0].path = Some(path(&[1]));
+    assert!(!document.effective_visibility(&target).unwrap());
+    document.model.presentation_layers[0].items[0].path = None;
+    assert!(!document.effective_visibility(&target).unwrap());
+}
+
+#[test]
+fn display_reads_the_configuration_selected_by_the_instance() {
+    use crate::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
+    use crate::design::refs::Evaluated;
+
+    let mut document = cube();
+    let body = document.geometry.bodies[0].id.clone();
+    let face = document.geometry.faces[0].id.clone();
+    document.model.product_definitions[1]
+        .bodies
+        .push(body.clone());
+    document.geometry.faces[0].color = Some(color(0.5));
+    document.geometry.bodies[0].visible = Some(true);
+    let mut records = document.geometry.clone();
+    records.faces[0].color = Some(color(0.3));
+    records.bodies[0].visible = Some(false);
+    let at = Position::After(Member::Feature(id("feature", 1)));
+    document.design.scopes[1].current.push(CurrentState {
+        at: at.clone(),
+        bodies: vec![body.clone()],
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    });
+    document.design.evaluations.push(Evaluation {
+        id: id("evaluation", 1),
+        scope: definition(2),
+        configuration: Some(configuration(22)),
+        of: Evaluated::State(at),
+        status: EvaluationStatus::Current,
+        content: Some(StateContent {
+            base: StateBase::Empty,
+            delta: StateDelta {
+                records,
+                owners: BTreeMap::from([(body.clone(), Some(definition(3)))]),
+                ..StateDelta::default()
+            },
+        }),
+        native_ref: None,
+    });
+    document.design.scopes[0].occurrences.insert(
+        occurrence(1),
+        OccurrenceDesign {
+            configuration: Some(ConfigurationRef::Local(configuration(22))),
+            arrangements: Vec::new(),
+            grounded: None,
+            flexible: None,
+            parameters: BTreeMap::new(),
+        },
+    );
+    let target = InstanceTarget {
+        entity: AppearanceTarget::Face(face),
+        path: Some(path(&[1])),
+        state: None,
+    };
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.3))
+    );
+    assert!(!document.effective_visibility(&target).unwrap());
+    let mut stated = target.clone();
+    stated.path.as_mut().unwrap().0[0].configuration =
+        Some(ConfigurationRef::Local(configuration(21)));
+    assert_eq!(
+        document.effective_display_color(&stated).unwrap(),
+        Some(color(0.5))
+    );
+    stated.path.as_mut().unwrap().0[0].configuration =
+        Some(ConfigurationRef::Local(configuration(22)));
+    assert_eq!(
+        document.effective_display_color(&stated).unwrap(),
+        Some(color(0.3))
+    );
+    document.design.evaluations.clear();
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.5))
+    );
+    assert!(document.effective_visibility(&target).unwrap());
+    assert!(!document.effective_suppression(&target).unwrap());
+}
+
+#[test]
+fn a_definition_mesh_visibility_is_a_display_gate() {
+    use crate::tessellation::{Meshed, Tessellation, TessellationMesh};
+
+    let mut document = assembly();
+    let mesh_id = id("tessellation", 1);
+    let mesh = Tessellation::new(
+        mesh_id,
+        TessellationMesh::List {
+            vertices: Vec::new(),
+            triangles: Vec::new(),
+        },
+        Vec::new(),
+    )
+    .unwrap()
+    .with_of(Meshed::Definition {
+        definition: definition(2),
+        name: None,
+        color: None,
+        visible: Some(false),
+    });
+    let target = InstanceTarget::new(AppearanceTarget::Tessellation(mesh.id.clone()));
+    document.model.tessellations.push(mesh);
+    assert!(!document.effective_visibility(&target).unwrap());
+    if let Meshed::Definition { visible, .. } = &mut document.model.tessellations[0].of {
+        *visible = Some(true);
+    }
+    assert!(document.effective_visibility(&target).unwrap());
+}
+
+#[test]
+fn a_point_cloud_visibility_and_its_layer_are_display_gates() {
+    let mut document = assembly();
+    let cloud: crate::point_cloud::PointCloud = json::from_value(cadmpeg_core::json!({
+        "id": "test:effective:point-cloud#1", "definition": definition(2),
+        "positions": [], "normals": [], "colors": [], "channels": [], "visible": false
+    }))
+    .unwrap();
+    let target = InstanceTarget::new(AppearanceTarget::Record {
+        arena: NonBlankString::new("point_clouds").unwrap(),
+        id: (&cloud.id).into(),
+    });
+    document.model.point_clouds.push(cloud);
+    assert!(!document.effective_visibility(&target).unwrap());
+    document.model.point_clouds[0].visible = Some(true);
+    assert!(document.effective_visibility(&target).unwrap());
+    document.model.presentation_layers.push(PresentationLayer {
+        id: id("layer", 1),
+        name: "cloud".into(),
+        parent: None,
+        description: None,
+        visible: Some(false),
+        items: vec![InstanceTarget::new(PresentationItem::PointCloud {
+            point_cloud: document.model.point_clouds[0].id.clone(),
+        })],
+        native_ref: None,
+    });
+    assert!(!document.effective_visibility(&target).unwrap());
+}
+
+#[test]
+fn suppression_resolves_configuration_arrangement_and_nested_overrides() {
+    let mut document = assembly();
+    let target = InstanceTarget {
+        entity: AppearanceTarget::Definition(definition(3)),
+        path: Some(path(&[1, 2])),
+        state: None,
+    };
+    assert!(!document.effective_suppression(&target).unwrap());
+    document.model.occurrences[1].suppressed = Some(true);
+    assert!(document.effective_suppression(&target).unwrap());
+    configured(&mut document, 21).occurrences.insert(
+        occurrence(2),
+        OccurrenceOverride {
+            suppressed: Some(false),
+            ..OccurrenceOverride::default()
+        },
+    );
+    assert!(!document.effective_suppression(&target).unwrap());
+    let mut overrides = Overrides::default();
+    overrides.occurrences.insert(
+        occurrence(2),
+        OccurrenceOverride {
+            suppressed: Some(true),
+            ..OccurrenceOverride::default()
+        },
+    );
+    document
+        .design
+        .arrangements
+        .push(arrangement(2, 2, overrides));
+    document.design.scopes[1]
+        .active_arrangements
+        .insert(id("arrangement", 2));
+    assert!(document.effective_suppression(&target).unwrap());
+    let mut outer = nested(&[2], None, None);
+    outer.suppressed = Some(false);
+    document.model.occurrences[0].overrides.push(outer);
+    assert!(!document.effective_suppression(&target).unwrap());
+}
+
+#[test]
+fn suppression_uses_the_configuration_selected_by_the_parent() {
+    let mut document = assembly();
+    configured(&mut document, 22).occurrences.insert(
+        occurrence(2),
+        OccurrenceOverride {
+            suppressed: Some(true),
+            ..OccurrenceOverride::default()
+        },
+    );
+    let target = InstanceTarget {
+        entity: AppearanceTarget::Definition(definition(3)),
+        path: Some(path(&[1, 2])),
+        state: None,
+    };
+    assert!(!document.effective_suppression(&target).unwrap());
+    document.design.scopes[0].occurrences.insert(
+        occurrence(1),
+        OccurrenceDesign {
+            configuration: Some(ConfigurationRef::Local(configuration(22))),
+            arrangements: Vec::new(),
+            grounded: None,
+            flexible: None,
+            parameters: BTreeMap::new(),
+        },
+    );
+    assert!(document.effective_suppression(&target).unwrap());
+    document
+        .design
+        .configurations
+        .iter_mut()
+        .find(|candidate| candidate.id == configuration(22))
+        .unwrap()
+        .parent = Some(configuration(22));
+    assert!(matches!(
+        document.effective_suppression(&target),
+        Err(crate::design::edit::EditError::ConfigurationCycle(_))
+    ));
+}
+
 fn arrangement(key: u32, scope: u32, overrides: Overrides) -> Arrangement {
     Arrangement {
         id: id("arrangement", key),
@@ -679,6 +1214,45 @@ fn moves_occurrence_2(y: f64, visible: Option<bool>) -> Overrides {
         },
     );
     overrides
+}
+
+#[test]
+fn an_arrangement_nested_override_resolves_before_configuration_and_base() {
+    let mut document = assembly();
+    document.model.occurrences[0].overrides.push(nested(
+        &[2],
+        Some(shift(0.0, 4.0, 0.0)),
+        Some(true),
+    ));
+    configured(&mut document, 11).occurrences.insert(
+        occurrence(1),
+        OccurrenceOverride {
+            nested: vec![nested(&[2], Some(shift(0.0, 6.0, 0.0)), Some(true))],
+            ..OccurrenceOverride::default()
+        },
+    );
+    let mut overrides = Overrides::default();
+    overrides.occurrences.insert(
+        occurrence(1),
+        OccurrenceOverride {
+            nested: vec![nested(&[2], Some(shift(0.0, 8.0, 0.0)), Some(false))],
+            ..OccurrenceOverride::default()
+        },
+    );
+    document
+        .design
+        .arrangements
+        .push(arrangement(1, 1, overrides));
+    document.design.scopes[0]
+        .active_arrangements
+        .insert(id("arrangement", 1));
+    assert_eq!(transform_at(&document, &[1, 2]), Some([10.0, 8.0, 0.0]));
+    let target = InstanceTarget {
+        entity: AppearanceTarget::Body(id("body", 1)),
+        path: Some(path(&[1, 2])),
+        state: None,
+    };
+    assert!(!document.effective_visibility(&target).unwrap());
 }
 
 /// An arrangement in force in definition 1 chooses, by a `nested` entry, the
@@ -723,4 +1297,233 @@ fn a_nested_arrangement_is_in_force_for_the_instance_it_names() {
     document.design.arrangements[0].nested[0].arrangement =
         ArrangementRef::Named(NonBlankString::new("a2".to_owned()).unwrap());
     assert_eq!(transform_at(&document, &[1, 2]), Some([10.0, 3.0, 0.0]));
+}
+
+#[test]
+fn display_statements_follow_the_instance_selected_state() {
+    use crate::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
+    use crate::design::refs::{Evaluated, StateRef};
+    let mut document = cube();
+    let body = document.geometry.bodies[0].id.clone();
+    let face = document.geometry.faces[0].id.clone();
+    document.model.product_definitions[1]
+        .bodies
+        .push(body.clone());
+    document.geometry.bodies[0].color = None;
+    document.geometry.bodies[0].visible = None;
+    for face in &mut document.geometry.faces {
+        face.color = None;
+    }
+    let at = Position::After(Member::Feature(id("feature", 1)));
+    let state = StateRef {
+        configuration: Some(configuration(22)),
+        of: Evaluated::State(at.clone()),
+    };
+    document.design.scopes[1].current.push(CurrentState {
+        at,
+        bodies: vec![body.clone()],
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    });
+    document.design.evaluations.push(Evaluation {
+        id: id("evaluation", 1),
+        scope: definition(2),
+        configuration: Some(configuration(22)),
+        of: state.of.clone(),
+        status: EvaluationStatus::Current,
+        content: Some(StateContent {
+            base: StateBase::Empty,
+            delta: StateDelta {
+                records: document.geometry.clone(),
+                ..StateDelta::default()
+            },
+        }),
+        native_ref: None,
+    });
+    document.design.scopes[0].occurrences.insert(
+        occurrence(1),
+        OccurrenceDesign {
+            configuration: Some(ConfigurationRef::Local(configuration(22))),
+            arrangements: Vec::new(),
+            grounded: None,
+            flexible: None,
+            parameters: BTreeMap::new(),
+        },
+    );
+    let target = InstanceTarget {
+        entity: AppearanceTarget::Face(face),
+        path: Some(path(&[1])),
+        state: None,
+    };
+    document
+        .model
+        .appearances
+        .push(appearance(1, Some(color(0.1))));
+    let mut selected = target.clone();
+    selected.state = Some(state.clone());
+    let mut bound = binding(1, selected, 1);
+    bound.visible = Some(false);
+    document.model.appearance_bindings.push(bound);
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.1))
+    );
+    assert!(!document.effective_visibility(&target).unwrap());
+    document.model.appearance_bindings.clear();
+    document.model.presentation_layers.push(PresentationLayer {
+        id: id("layer", 1),
+        name: "l".into(),
+        parent: None,
+        description: None,
+        visible: Some(false),
+        items: vec![InstanceTarget {
+            entity: PresentationItem::Body { body: body.clone() },
+            path: Some(path(&[1])),
+            state: Some(state),
+        }],
+        native_ref: None,
+    });
+    assert!(!document.effective_visibility(&target).unwrap());
+    document.model.presentation_layers[0].items[0].path = None;
+    document.model.presentation_layers[0].items[0].state = None;
+    assert!(document.effective_visibility(&target).unwrap());
+    document.model.presentation_layers.clear();
+    let mut current = binding(2, InstanceTarget::new(target.entity.clone()), 1);
+    current.visible = Some(false);
+    document.model.appearance_bindings.push(current);
+    assert_eq!(document.effective_display_color(&target).unwrap(), None);
+    assert!(document.effective_visibility(&target).unwrap());
+    let no_path = InstanceTarget::new(target.entity.clone());
+    assert_eq!(
+        document.effective_display_color(&no_path).unwrap(),
+        Some(color(0.1))
+    );
+    assert!(!document.effective_visibility(&no_path).unwrap());
+    document.design.scopes[0].occurrences.clear();
+    assert_eq!(
+        document.effective_display_color(&target).unwrap(),
+        Some(color(0.1))
+    );
+    assert!(!document.effective_visibility(&target).unwrap());
+}
+
+#[test]
+fn colours_from_placing_definitions_follow_an_inactive_selected_configuration() {
+    use crate::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
+    use crate::design::refs::{Evaluated, StateRef};
+
+    let mut document = cube();
+    let body = document.geometry.bodies[0].id.clone();
+    let face = document.geometry.faces[0].id.clone();
+    document.geometry.bodies[0].color = None;
+    for face in &mut document.geometry.faces {
+        face.color = None;
+    }
+    document.model.product_definitions[2]
+        .bodies
+        .push(body.clone());
+    document.design.scopes.push(scope(3, Some(31)));
+    document
+        .design
+        .configurations
+        .extend([configuration_of(31, 3), configuration_of(32, 3)]);
+    let at = Position::After(Member::Feature(id("feature", 1)));
+    let state = StateRef {
+        configuration: Some(configuration(32)),
+        of: Evaluated::State(at.clone()),
+    };
+    document.design.scopes[2].current.push(CurrentState {
+        at,
+        bodies: vec![body.clone()],
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    });
+    document.design.evaluations.push(Evaluation {
+        id: id("evaluation", 1),
+        scope: definition(3),
+        configuration: Some(configuration(32)),
+        of: state.of.clone(),
+        status: EvaluationStatus::Current,
+        content: Some(StateContent {
+            base: StateBase::Empty,
+            delta: StateDelta {
+                records: document.geometry.clone(),
+                ..StateDelta::default()
+            },
+        }),
+        native_ref: None,
+    });
+    document.design.scopes[1].occurrences.insert(
+        occurrence(2),
+        OccurrenceDesign {
+            configuration: Some(ConfigurationRef::Local(configuration(32))),
+            arrangements: Vec::new(),
+            grounded: None,
+            flexible: None,
+            parameters: BTreeMap::new(),
+        },
+    );
+    document
+        .model
+        .appearances
+        .push(appearance(1, Some(color(0.7))));
+    let target = InstanceTarget {
+        entity: AppearanceTarget::Face(face.clone()),
+        path: Some(path(&[1, 2])),
+        state: None,
+    };
+    let cases = [
+        (AppearanceTarget::Occurrence(occurrence(2)), None),
+        (AppearanceTarget::Occurrence(occurrence(1)), None),
+        (
+            AppearanceTarget::Occurrence(occurrence(2)),
+            Some(path(&[1])),
+        ),
+        (AppearanceTarget::Definition(definition(2)), None),
+        (AppearanceTarget::Definition(definition(1)), None),
+        (AppearanceTarget::Face(face), Some(path(&[2]))),
+        (AppearanceTarget::Body(body), Some(path(&[2]))),
+    ];
+    for (entity, path) in cases {
+        document.model.appearance_bindings = vec![binding(
+            1,
+            InstanceTarget {
+                entity,
+                path,
+                state: None,
+            },
+            1,
+        )];
+        assert_eq!(
+            document.effective_display_color(&target).unwrap(),
+            Some(color(0.7))
+        );
+    }
+    document.model.appearance_bindings = vec![binding(
+        1,
+        InstanceTarget::new(AppearanceTarget::Definition(definition(3))),
+        1,
+    )];
+    assert_eq!(document.effective_display_color(&target).unwrap(), None);
+    let mut explicit = target.clone();
+    explicit.state = Some(state);
+    document.model.appearance_bindings = vec![binding(
+        1,
+        InstanceTarget::new(AppearanceTarget::Occurrence(occurrence(1))),
+        1,
+    )];
+    assert_eq!(document.effective_display_color(&explicit).unwrap(), None);
+    let mut one_step = target;
+    one_step.path = Some(path(&[2]));
+    document.model.appearance_bindings = vec![binding(
+        1,
+        InstanceTarget::new(AppearanceTarget::Occurrence(occurrence(2))),
+        1,
+    )];
+    assert_eq!(
+        document.effective_display_color(&one_step).unwrap(),
+        Some(color(0.7))
+    );
 }

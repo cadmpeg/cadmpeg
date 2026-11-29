@@ -55,7 +55,6 @@ pub(in crate::validate) fn unresolved(key: &str, family: OperationFamily) -> Fea
         },
         placement: None,
         component: None,
-        driven_by: None,
         native_ref: None,
     }
 }
@@ -65,6 +64,7 @@ pub(in crate::validate) fn configuration(key: &str, parent: Option<&str>) -> Des
         id: id("configuration", key),
         scope: id("definition", "part"),
         name: key.to_owned(),
+        position: None,
         parent: parent.map(|parent| id("configuration", parent)),
         comment: None,
         overrides: Overrides::default(),
@@ -130,6 +130,7 @@ pub(crate) fn parameter(key: &str, kind: ValueKind) -> DesignParameter {
         id: id("parameter", key),
         scope: id("definition", "part"),
         owner: None,
+        position: None,
         name: Some(NonBlankString::new(key).unwrap()),
         kind,
         unit: None,
@@ -137,7 +138,6 @@ pub(crate) fn parameter(key: &str, kind: ValueKind) -> DesignParameter {
         value: None,
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
@@ -237,11 +237,12 @@ pub(in crate::validate) fn family_findings(
 }
 
 pub(in crate::validate) fn design_findings(ir: &CadIr) -> Vec<Finding> {
-    family_findings(
-        ir,
-        Check::Design,
-        crate::validate::process::check_design_and_process,
-    )
+    family_findings(ir, Check::Design, |ctx, ir, ids, findings| {
+        let records = std::rc::Rc::new(super::records::DesignRecords::new(ir));
+        let states = super::states::States::new(ir);
+        let matchers = super::matching::Matchers::new(&states);
+        super::check_design(ctx, records, ids, &matchers, findings).map(|_| ())
+    })
 }
 
 #[track_caller]

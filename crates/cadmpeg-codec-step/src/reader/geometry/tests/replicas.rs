@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP geometry, pcurve, NURBS, unit, replica, and trim tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use crate::ids::kind;
@@ -20,7 +19,7 @@ use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::unknown::part::record_unreadable_kind;
+use cadmpeg_ir::unknown::part::gives_up;
 use cadmpeg_ir::CadIr;
 
 use crate::export::write_step;
@@ -1020,7 +1019,7 @@ fn a_curve_replica_chain_past_the_document_depth_is_given_up_at_decode() {
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == record_unreadable_kind())
+        .filter(|loss| gives_up(&loss.code))
         .collect();
     assert_eq!(unreadable.len(), 1);
     assert!(unreadable[0].message.contains("step:data:curve#9"));
@@ -1075,7 +1074,7 @@ fn a_surface_replica_chain_past_the_document_depth_is_given_up_at_decode() {
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == record_unreadable_kind())
+        .filter(|loss| gives_up(&loss.code))
         .collect();
     assert_eq!(unreadable.len(), 1);
     assert!(unreadable[0].message.contains("step:data:surface#8"));
@@ -1146,7 +1145,7 @@ fn a_curve_replica_past_the_geometry_nesting_keeps_its_record_as_unknown() {
         .filter(|loss| names_record(&loss.message, 9))
         .collect();
     assert_eq!(naming.len(), 1, "{naming:?}");
-    assert_ne!(naming[0].code, record_unreadable_kind());
+    assert!(!gives_up(&naming[0].code));
 }
 
 /// A surface replica one placement past [`MAX_GEOMETRY_NESTING`] keeps its
@@ -1191,7 +1190,7 @@ fn a_surface_replica_past_the_geometry_nesting_keeps_its_record_as_unknown() {
         .filter(|loss| names_record(&loss.message, 8))
         .collect();
     assert_eq!(naming.len(), 1, "{naming:?}");
-    assert_ne!(naming[0].code, record_unreadable_kind());
+    assert!(!gives_up(&naming[0].code));
 }
 
 #[test]

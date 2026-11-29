@@ -788,6 +788,7 @@ impl Projection<'_> {
             id: self.parameters[at].clone(),
             scope: self.scope.clone(),
             owner,
+            position: None,
             name: NonBlankString::new(parameter.name.clone()),
             kind,
             unit,
@@ -798,7 +799,6 @@ impl Projection<'_> {
             }),
             display: diameter.then_some(DimensionDisplay::Diameter),
             tolerance: None,
-            decimals: None,
             comment: None,
             native_options: BTreeMap::new(),
             source_settings,
@@ -943,7 +943,6 @@ pub(crate) fn project(
             },
             placement: None,
             component: None,
-            driven_by: None,
             native_ref: None,
         });
     }

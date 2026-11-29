@@ -11,7 +11,7 @@ use crate::design::construction::{Construction, ConstructionKind, FrameAxis, Pos
 use crate::design::container::Container;
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::EvaluationStatus;
-use crate::design::feature::{Driver, FeatureOperation, OperationFamily};
+use crate::design::feature::{FeatureOperation, OperationFamily};
 use crate::design::names::{InstanceIndex, NameKind, TopoName};
 use crate::design::ops::assembly::{
     AssemblyContext, ComponentInstance, ComponentPattern, ContextEffect, MirrorComponents,
@@ -29,9 +29,8 @@ use crate::design::ops::dressup::{
     TransitionKind,
 };
 use crate::design::ops::shared::{
-    AxisLimits, Bounds, CompositeStage, Coupling, Joint, JointConnector, JointKind, JointMotion,
-    JointOffset, Limit, LinearLayout, LinearRun, PatternLayout, PatternRun, RunSides, Spacing,
-    Span,
+    AxisLimits, Bounds, CompositeStage, Joint, JointConnector, JointKind, JointMotion, JointOffset,
+    Limit, LinearLayout, LinearRun, PatternLayout, PatternRun, RunSides, Spacing, Span,
 };
 use crate::design::ops::sheet_metal::{
     BendAllowance, BendSpec, Flange, FlangeWidth, KFactorRow, KFactorTable, SheetMetal,
@@ -1112,13 +1111,10 @@ fn a_new_component_is_created_once() {
 }
 
 #[test]
-fn a_component_and_a_driver_name_other_scopes() {
+fn a_component_names_another_scope() {
     let mut ir = extruding(|_| {});
     ir.design.features[0].component = Some(id("definition", "part"));
     assert_finding(&ir, "no definition its scope spans beside its own");
-    let mut ir = extruding(|_| {});
-    ir.design.features[0].driven_by = Some(Driver::Feature(feature("fillet")));
-    assert_finding(&ir, "a feature of its own scope");
 }
 
 #[test]
@@ -1415,30 +1411,6 @@ fn a_connector_placed_by_a_step_has_no_resolved_value_to_state() {
         &with(joint(JointKind::Coincident { offset: None })),
         "no inputs and no steps has no resolved value",
     );
-}
-
-#[test]
-fn coupling_joints_pick_joint_features() {
-    let coupling = || {
-        joint(JointKind::Coupling {
-            coupling: Coupling::Screw { pitch: None },
-            joints: Some(named(vec![
-                pick(PickTarget::Feature(feature("fillet"))),
-                pick(PickTarget::Feature(feature("other"))),
-            ])),
-        })
-    };
-    let mut ir = with(coupling());
-    ir.design
-        .features
-        .push(fixture::unresolved("other", OperationFamily::Extrude));
-    assert_finding(&ir, "which is no Joint feature");
-    for feature in &mut ir.design.features[1..] {
-        feature.definition.operation = FeatureOperation::Unresolved {
-            family: OperationFamily::Joint,
-        };
-    }
-    assert_no_finding_containing(&ir, "which is no Joint feature");
 }
 
 #[test]

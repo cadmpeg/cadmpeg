@@ -9,8 +9,6 @@
         "features": [],
         "names": [],
         "parameters": [],
-        "programs": [],
-        "publications": [],
         "scopes": [],
         "sheet_metal_rules": [],
         "sketch_constraints": [],
@@ -218,7 +216,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -269,23 +266,9 @@
           ]
         }
       },
-      "process": {
-        "features": [],
-        "groups": [],
-        "machines": [],
-        "operations": [],
-        "parameters": [],
-        "presets": [],
-        "programs": [],
-        "setups": [],
-        "states": [],
-        "toolpaths": [],
-        "tools": []
-      },
       "scope": {
         "design": true,
-        "model": true,
-        "process": true
+        "model": true
       },
       "source": {
         "attributes": {},
@@ -524,6 +507,11 @@
           "nx:s0:intersection-crv#0": {
             "offset": 473,
             "stream": "nx:parasolid#0:partition",
+            "tag": "INTERSECTION"
+          },
+          "nx:s0:intersection-record#12": {
+            "offset": 473,
+            "stream": "nx:s0",
             "tag": "INTERSECTION"
           },
           "nx:s0:loop#5": {

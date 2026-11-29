@@ -9,8 +9,6 @@
         "features": [],
         "names": [],
         "parameters": [],
-        "programs": [],
-        "publications": [],
         "scopes": [],
         "sheet_metal_rules": [],
         "sketch_constraints": [],
@@ -193,7 +191,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -229,23 +226,9 @@
           ]
         }
       },
-      "process": {
-        "features": [],
-        "groups": [],
-        "machines": [],
-        "operations": [],
-        "parameters": [],
-        "presets": [],
-        "programs": [],
-        "setups": [],
-        "states": [],
-        "toolpaths": [],
-        "tools": []
-      },
       "scope": {
         "design": true,
-        "model": true,
-        "process": true
+        "model": true
       },
       "source": {
         "attributes": {},
@@ -478,6 +461,11 @@
             "offset": 233,
             "stream": "nx:parasolid#0:partition",
             "tag": "PLANE"
+          },
+          "nx:s0:topology-attribute-list-reference#16-8": {
+            "offset": 207,
+            "stream": "nx:s0",
+            "tag": "TOPOLOGY_ATTRIBUTE_LIST_REFERENCE"
           },
           "nx:s0:vertex#10": {
             "offset": 391,

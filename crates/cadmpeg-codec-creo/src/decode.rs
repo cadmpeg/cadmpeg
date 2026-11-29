@@ -10,7 +10,7 @@
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
-use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::container;
 
@@ -97,6 +97,23 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         )?,
         cadmpeg_ir::products::ExternalDocument::default(),
     )? {
+        use crate::legacy::PrincipalUnitSystem;
+        use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
+        definition.units = scan.framing.principal_unit.and_then(|unit| {
+            let length = match unit {
+                PrincipalUnitSystem::CentimeterGramSecond => UnitSymbol::Cm,
+                PrincipalUnitSystem::MillimeterNewtonSecond
+                | PrincipalUnitSystem::MillimeterKilogramSecond => UnitSymbol::Mm,
+                PrincipalUnitSystem::InchPoundMassSecond => UnitSymbol::In,
+                PrincipalUnitSystem::LegacyLengthScale(_) => return None,
+            };
+            Some(UnitSystem {
+                length,
+                angle: None,
+                mass: None,
+                time: None,
+            })
+        });
         definition.kind.get_or_insert(
             if crate::decode::assembly::declares_assembly(&scan.framing.version_line) {
                 cadmpeg_ir::products::ProductDefinitionKind::Assembly
@@ -167,12 +184,19 @@ fn give_up_unexpanded_section(
     )
     .contained_in(cadmpeg_ir::ids::Identity::from(section))
     .digest_only();
-    ctx.give_up_part(
-        part,
-        CodecError::malformed(format_args!(
-            "{}: {}",
-            crate::loss::CreoLossCode::CompressedSectionUnexpanded.kind(),
-            expansion.message
-        )),
-    )
+    let why = format!(
+        "{}: {}",
+        crate::loss::CreoLossCode::CompressedSectionUnexpanded.kind(),
+        expansion.message
+    );
+    ctx.give_up_part(part, expansion.cause, give_up_error(expansion.cause, why))
+}
+
+/// The error a give-up of `cause` states: `Malformed` for bytes that break
+/// the format, `NotImplemented` for a form without a reading.
+pub(super) fn give_up_error(cause: Cause, why: String) -> CodecError {
+    match cause {
+        Cause::Unreadable => CodecError::Malformed(why),
+        Cause::Undecoded => CodecError::NotImplemented(why),
+    }
 }

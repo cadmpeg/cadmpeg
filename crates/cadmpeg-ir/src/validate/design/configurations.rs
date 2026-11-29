@@ -25,7 +25,7 @@ use crate::ids::ProductDefinitionId;
 use crate::products::Storage;
 use crate::report::check::Finding;
 use crate::validate::design::selections::{check_path, check_unconfigured};
-use crate::validate::products::definitions::{check_representation_name, last_prototype};
+use crate::validate::products::definitions::last_prototype;
 
 /// What holds a set of overrides.
 #[derive(Clone, Copy)]
@@ -131,6 +131,26 @@ pub(super) fn check_configurations(index: &DesignRecords<'_>, findings: &mut Vec
                     ),
                 );
             }
+        }
+    }
+    let mut positions = BTreeMap::<(&str, u32), usize>::new();
+    for configuration in &design.configurations {
+        if let Some(position) = configuration.position {
+            *positions
+                .entry((configuration.scope.as_str(), position))
+                .or_default() += 1;
+        }
+    }
+    for ((scope, position), count) in positions {
+        if count > 1 {
+            super::error(
+                findings,
+                scope,
+                crate::rule!(
+                    "design.configurations-position-distinct",
+                    "{count} configurations of the scope state position {position}"
+                ),
+            );
         }
     }
     for arrangement in &design.arrangements {
@@ -775,14 +795,6 @@ fn check_occurrence_override(
             .or_else(|| index.prototype(occurrence));
         check_configuration_ref(index, configuration, prototype, holder, findings);
     }
-    if let Some(name) = &value.representation {
-        let prototype = value
-            .prototype
-            .as_ref()
-            .map(ProductDefinitionId::as_str)
-            .or_else(|| index.prototype(occurrence));
-        check_representation_name(index, prototype, name.as_str(), holder, findings);
-    }
     let mut paths = BTreeSet::new();
     let moved = index.moved_occurrences();
     let prototype = value
@@ -793,10 +805,6 @@ fn check_occurrence_override(
     for nested in &value.nested {
         check_path(index, prototype, &nested.path, moved, holder, findings);
         check_unconfigured(&nested.path, holder, "a nested override's path", findings);
-        if let Some(name) = &nested.representation {
-            let prototype = last_prototype(index, &nested.path);
-            check_representation_name(index, prototype, name.as_str(), holder, findings);
-        }
         if !paths.insert(&nested.path) {
             super::error(
                 findings,
@@ -891,7 +899,7 @@ fn check_definition_override(
     }
 }
 
-/// A parameter's `tolerance` and `decimals` occur only with a `Quantity`
+/// A parameter's `tolerance` occurs only with a `Quantity`
 /// kind; a `Fit` only with a length; every `Deviations` has its lower below
 /// its upper.
 fn check_parameter_tolerance(parameter: &DesignParameter, findings: &mut Vec<Finding>) {
@@ -900,16 +908,6 @@ fn check_parameter_tolerance(parameter: &DesignParameter, findings: &mut Vec<Fin
         ValueKind::Quantity(quantity) => Some(quantity),
         ValueKind::Integer | ValueKind::Boolean | ValueKind::Text | ValueKind::Native(_) => None,
     };
-    if parameter.decimals.is_some() && quantity.is_none() {
-        super::error(
-            findings,
-            id,
-            crate::rule!(
-                "design.parameter-states-decimals-kind-no-quantity",
-                "parameter states `decimals` but its kind is no quantity"
-            ),
-        );
-    }
     let Some(tolerance) = &parameter.tolerance else {
         return;
     };
@@ -947,7 +945,7 @@ fn check_parameter_tolerance(parameter: &DesignParameter, findings: &mut Vec<Fin
                 | FitDeviations::Unchecked(deviations) => deviations,
             })
         }
-        Tolerance::General | Tolerance::Basic | Tolerance::SingleLimit(_) => None,
+        Tolerance::Basic | Tolerance::SingleLimit(_) => None,
     };
     if let Some(Deviations { lower, upper }) = deviations {
         if lower.get() >= upper.get() {

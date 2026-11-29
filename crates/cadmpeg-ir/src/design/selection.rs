@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use super::construction::FrameValue;
 use super::dimension::Dimension;
-use super::ids::{ContainerId, PublicationId};
+use super::ids::ContainerId;
 use super::names::{CodecName, NameKind, NativeName, TopoName};
 use super::refs::{ConfigurationRef, EntityRef, Position};
 use crate::document::Topology;
@@ -173,6 +173,7 @@ impl<T: JsonSchema, O: MemberOrder> JsonSchema for Members<T, O> {
 /// An operand that picks geometry or design entities.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{O}Selection"))]
 #[serde(deny_unknown_fields, bound = "")]
 pub struct Selection<O: MemberOrder> {
     /// The state the picks resolve in.
@@ -222,6 +223,7 @@ pub enum Anchor {
 /// The members of a selection.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{O}Picks"))]
 #[serde(
     tag = "kind",
     content = "value",
@@ -467,8 +469,6 @@ pub enum PickTarget {
     /// The occurrence that the pick's context names.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Component,
-    /// A published entity.
-    Publication(PublicationId),
 }
 
 /// The sketch or feature a native pick lies in.
@@ -680,6 +680,27 @@ pub struct Witness {
     pub body: Option<Box<Topology>>,
 }
 
+impl Witness {
+    /// The witness of an edge as a feature's stored input state samples it:
+    /// its interior point, the carrier tangent there, and its two end points
+    /// where both are stored.
+    #[must_use]
+    pub fn edge_sample(sample: &crate::features::evaluation::HistoricalEdgeGeometry) -> Self {
+        Self {
+            point: Some(sample.interior),
+            direction: sample.tangent,
+            endpoints: sample
+                .start
+                .zip(sample.end)
+                .map(|(start, end)| [start, end]),
+            frame: None,
+            curves: Vec::new(),
+            surface: None,
+            body: None,
+        }
+    }
+}
+
 /// The part of an entity that a pick is restricted to.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -794,6 +815,7 @@ impl Ord for PickDomainKey<'_> {
 /// propagation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{O}RuleTerm"))]
 #[serde(deny_unknown_fields, bound = "")]
 pub struct RuleTerm<O: MemberOrder> {
     /// The rule.

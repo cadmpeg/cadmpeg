@@ -38,7 +38,6 @@ pub(crate) struct DecodedConfigurations {
 pub(crate) fn decode_configurations(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<DecodedConfigurations, CodecError> {
     let mut documents = Vec::new();
@@ -52,13 +51,8 @@ pub(crate) fn decode_configurations(
             Ok(document) => documents.push(document),
             Err(error) if super::decode::record::is_fatal(&error) => return Err(error),
             Err(error) => {
-                losses.push(
-                    crate::loss::F3dLossCode::ConfigurationDocumentUndecoded.note(format!(
-                        "Configuration document {} remains in the source archive because its decoding failed: {error}",
-                        entry.name
-                    )),
-                );
-                given_up.extend(scan.give_up_entry(ctx, &entry.name, error)?);
+                let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                given_up.extend(scan.give_up_entry(ctx, &entry.name, cause, error)?);
             }
         }
     }
@@ -127,6 +121,13 @@ pub(crate) fn root_document(documents: &[DesignConfiguration], table_id: &str) -
     candidates.is_empty().then_some(index)
 }
 
+#[derive(Default)]
+pub(crate) struct ConfigurationBindings {
+    pub(crate) parameters: BTreeMap<u32, cadmpeg_ir::features::ParameterId>,
+    pub(crate) scoped_parameters: BTreeMap<(String, u32), cadmpeg_ir::features::ParameterId>,
+    pub(crate) features: BTreeMap<u32, cadmpeg_ir::features::FeatureId>,
+}
+
 /// Native and neutral records that configured objects name by indexed-record
 /// index.
 pub(crate) struct ConfigurationTargets<'a> {
@@ -135,6 +136,7 @@ pub(crate) struct ConfigurationTargets<'a> {
     pub(crate) scopes: &'a [crate::records::feature::scope::DesignParameterScope],
     pub(crate) neutral_parameters: &'a [cadmpeg_ir::features::parameters::DesignParameter],
     pub(crate) neutral_features: &'a [cadmpeg_ir::features::Feature],
+    pub(crate) bindings: Option<&'a ConfigurationBindings>,
 }
 
 /// The one value that every item repeats.
@@ -151,6 +153,20 @@ impl ConfigurationTargets<'_> {
         record_index: u32,
         stream: Option<&str>,
     ) -> Option<cadmpeg_ir::features::ParameterId> {
+        if let Some(id) = stream.and_then(|stream| {
+            self.bindings?
+                .scoped_parameters
+                .get(&(stream.to_owned(), record_index))
+        }) {
+            return Some(id.clone());
+        }
+        if let Some(id) = self
+            .bindings
+            .filter(|_| stream.is_none())
+            .and_then(|bindings| bindings.parameters.get(&record_index))
+        {
+            return Some(id.clone());
+        }
         let id = unique(
             self.parameters
                 .iter()
@@ -190,6 +206,15 @@ impl ConfigurationTargets<'_> {
         &self,
         scope_record_index: u32,
     ) -> Option<&cadmpeg_ir::features::Feature> {
+        if let Some(id) = self
+            .bindings
+            .and_then(|bindings| bindings.features.get(&scope_record_index))
+        {
+            return self
+                .neutral_features
+                .iter()
+                .find(|feature| &feature.id == id);
+        }
         let id = unique(
             self.scopes
                 .iter()
@@ -208,6 +233,14 @@ impl ConfigurationTargets<'_> {
         &self,
         id: &cadmpeg_ir::features::ParameterId,
     ) -> Option<ColumnTarget> {
+        if let Some(record) = self.bindings.and_then(|bindings| {
+            bindings
+                .parameters
+                .iter()
+                .find_map(|(&record, parameter)| (parameter == id).then_some(record))
+        }) {
+            return Some(ColumnTarget::Parameter(record));
+        }
         let records = self
             .parameters
             .iter()
@@ -245,6 +278,14 @@ impl ConfigurationTargets<'_> {
         &self,
         id: &cadmpeg_ir::features::FeatureId,
     ) -> Option<ColumnTarget> {
+        if let Some(record) = self.bindings.and_then(|bindings| {
+            bindings
+                .features
+                .iter()
+                .find_map(|(&record, feature)| (feature == id).then_some(record))
+        }) {
+            return Some(ColumnTarget::Feature(record));
+        }
         let scopes = self
             .scopes
             .iter()
@@ -509,6 +550,7 @@ pub(crate) fn attach(
                 scopes: &native.design_parameter_scopes,
                 neutral_parameters: &model.parameters,
                 neutral_features: &model.features,
+                bindings: None,
             },
         )
         .map(|projection| projection.configurations),
@@ -517,25 +559,31 @@ pub(crate) fn attach(
         "Configuration projection",
     )?
     .unwrap_or_default();
-    let unstored = native
-        .design_parameter_scopes
+    let undecided =
+        undecided_suppression(&model.features, &native.design_parameter_scopes, producers);
+    reconcile_active_configurations(&mut model.features, &mut configurations, &undecided)?;
+    model.configurations = configurations;
+    Ok(())
+}
+
+pub(crate) fn undecided_suppression(
+    features: &[cadmpeg_ir::features::Feature],
+    scopes: &[crate::records::feature::scope::DesignParameterScope],
+    producers: &BTreeSet<cadmpeg_ir::features::FeatureId>,
+) -> BTreeSet<cadmpeg_ir::features::FeatureId> {
+    let unstored = scopes
         .iter()
         .filter(|scope| scope.stored_suppression().is_none())
         .map(crate::ids::neutral_feature_id)
         .collect::<BTreeSet<_>>();
-    // A feature that produces a body is active in the stored geometry.
-    let undecided = model
-        .features
+    features
         .iter()
         .filter(|feature| {
             !producers.contains(&feature.id)
                 && (feature.suppressed.is_none() || unstored.contains(&feature.id))
         })
         .map(|feature| feature.id.clone())
-        .collect();
-    reconcile_active_configurations(&mut model.features, &mut configurations, &undecided)?;
-    model.configurations = configurations;
-    Ok(())
+        .collect()
 }
 
 /// Make the active configurations and the current feature states agree where

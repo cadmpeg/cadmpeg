@@ -1,27 +1,196 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rectangular patterns in the v11 design layer (§6.5).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_ir::design::construction::{Construction, ConstructionInput, InputReference};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternMethod, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
     LinearLayout, LinearRun, PatternLayout, PatternRun, RunSides, Spacing,
 };
 use cadmpeg_ir::design::options::{NativeOption, SymmetricMeasure};
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::patterns::{PatternSeed, PatternTransform};
-use cadmpeg_ir::features::FeatureOperation as LegacyOperation;
+use cadmpeg_ir::features::{FeatureId, FeatureOperation as LegacyOperation};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
 
 use cadmpeg_ir::units::UnitVector3;
 
+use super::parameters::OwnerPlace;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
+
+pub(crate) fn bind_all<'a>(
+    features: impl IntoIterator<Item = &'a mut Feature>,
+    scopes: &[DesignParameterScope],
+    parameters: &mut [DesignParameter],
+    places: &HashMap<String, OwnerPlace>,
+) {
+    let mut by_id = HashMap::new();
+    for scope in scopes {
+        by_id
+            .entry(scope.id.as_str())
+            .and_modify(|found| *found = None)
+            .or_insert(Some(scope));
+    }
+    for feature in features {
+        let Some(native) = feature.native_ref.as_deref() else {
+            continue;
+        };
+        let Some(Some(scope)) = by_id.get(native) else {
+            continue;
+        };
+        bind(
+            &feature.id,
+            &mut feature.definition.operation,
+            scope,
+            parameters,
+            places,
+        );
+        if let Some(circular) = scope.circular_pattern_construction() {
+            let Some(stream) = crate::ids::native_stream(&scope.id) else {
+                continue;
+            };
+            let matching = parameters
+                .iter()
+                .enumerate()
+                .filter(|(_, parameter)| {
+                    parameter.owner.as_ref() == Some(&ParameterOwner::Feature(feature.id.clone()))
+                        && parameter
+                            .native_ref
+                            .as_ref()
+                            .and_then(|id| places.get(id))
+                            .is_some_and(|place| {
+                                place.list.0 == stream
+                                    && place.list.1 == scope.record_index
+                                    && place.ordinal == 0
+                                    && place.owner_index == circular.count_record_index
+                            })
+                })
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>();
+            if let [index] = matching.as_slice() {
+                let parameter = &mut parameters[*index];
+                type_count(parameter, places);
+            }
+        }
+    }
+}
+
+pub(super) fn bind(
+    feature: &FeatureId,
+    operation: &mut FeatureOperation,
+    scope: &DesignParameterScope,
+    parameters: &mut [DesignParameter],
+    places: &HashMap<String, OwnerPlace>,
+) {
+    let Some(construction) = scope.rectangular_pattern_construction() else {
+        return;
+    };
+    let Some(stream) = crate::ids::native_stream(&scope.id) else {
+        return;
+    };
+    let mut ids = [None, None, None, None];
+    for (ordinal, slot) in ids.iter_mut().enumerate() {
+        let candidates = parameters
+            .iter()
+            .enumerate()
+            .filter(|(_, parameter)| {
+                parameter.owner.as_ref() == Some(&ParameterOwner::Feature(feature.clone()))
+                    && parameter
+                        .native_ref
+                        .as_ref()
+                        .and_then(|id| places.get(id))
+                        .is_some_and(|place| {
+                            place.list.0 == stream
+                                && place.list.1 == scope.record_index
+                                && usize::try_from(place.ordinal) == Ok(ordinal)
+                                && place.owner_index == construction.owner_record_indices[ordinal]
+                        })
+            })
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let [index] = candidates.as_slice() else {
+            continue;
+        };
+        let parameter = &mut parameters[*index];
+        if ordinal < 2 {
+            if !type_count(parameter, places) {
+                continue;
+            }
+        } else if parameter.kind != ValueKind::Quantity(Quantity::LENGTH) {
+            continue;
+        }
+        *slot = Some(parameter.id.clone());
+    }
+    let FeatureOperation::Pattern(pattern) = operation else {
+        return;
+    };
+    let PatternLayout::Linear(layout) = &mut pattern.layout else {
+        return;
+    };
+    let extents = [construction.u_extent(), construction.v_extent()];
+    for (axis, run) in std::iter::once(&mut layout.first)
+        .chain(layout.second.iter_mut())
+        .enumerate()
+    {
+        let (count, distance) = match &mut run.run.spacing {
+            Spacing::Pitch { count, pitch } => (count, pitch),
+            Spacing::Span { count, span } => (count, span),
+            _ => continue,
+        };
+        if let Some(id) = &ids[axis] {
+            *count = Dimension::Parameter(id.clone());
+        }
+        if let Some(id) = &ids[axis + 2] {
+            *distance = if extents[axis] < 0.0 {
+                Dimension::Negated(id.clone())
+            } else {
+                Dimension::Parameter(id.clone())
+            };
+        }
+    }
+}
+
+fn type_count(parameter: &mut DesignParameter, places: &HashMap<String, OwnerPlace>) -> bool {
+    if !matches!(
+        parameter.kind,
+        ValueKind::Quantity(_) | ValueKind::Native(_)
+    ) {
+        return false;
+    }
+    let value = match &parameter.value {
+        Some(ParameterValue::Number(_)) => {
+            let Some(raw) = parameter
+                .native_ref
+                .as_ref()
+                .and_then(|id| places.get(id))
+                .map(|place| place.evaluated.get())
+            else {
+                return false;
+            };
+            if raw.fract() != 0.0 {
+                return false;
+            }
+            let Some(integer) = cadmpeg_core::convert::truncate_f64_to_i64(raw) else {
+                return false;
+            };
+            Some(ParameterValue::Integer(integer))
+        }
+        None => None,
+        _ => return false,
+    };
+    parameter.kind = ValueKind::Integer;
+    parameter.unit = None;
+    parameter.value = value;
+    true
+}
 
 pub(super) fn project(
     operation: &LegacyOperation,

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::decode::{ArenaClass, ContentScope};
 use cadmpeg_core::serde_erase::json;
@@ -553,6 +552,32 @@ fn json_round_trips_and_is_deterministic() {
 }
 
 #[test]
+fn up_axis_round_trips_and_is_absent_from_the_wire_when_unstated() {
+    use crate::up_axis::UpAxis;
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    assert_eq!(ir.up_axis, None);
+    let absent = ir.to_canonical_json().unwrap();
+    let value: serde_json::Value = serde_json::from_str(&absent).unwrap();
+    assert!(
+        value.get("up_axis").is_none(),
+        "an unstated axis writes no key"
+    );
+    for (axis, text) in [(UpAxis::Y, "y"), (UpAxis::Z, "z")] {
+        ir.up_axis = Some(axis);
+        let json = ir.to_canonical_json().unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["up_axis"], text);
+        let parsed = CadIr::from_json(&json).unwrap();
+        assert_eq!(parsed.up_axis, Some(axis));
+        assert_eq!(parsed, ir);
+        assert_eq!(parsed.to_canonical_json().unwrap(), json);
+    }
+    let mut bad: serde_json::Value = serde_json::from_str(&absent).unwrap();
+    bad["up_axis"] = "x".into();
+    assert!(CadIr::from_json(&bad.to_string()).is_err());
+}
+
+#[test]
 fn json_round_trip_preserves_ulp_edge_scalars_exactly() {
     // Byte-backed writers compare parsed documents against fresh decodes with
     // exact f64 equality, so JSON parsing must be correctly rounded. The
@@ -732,7 +757,7 @@ fn scope_is_a_required_wire_field() {
     let mut value = json::to_value(&ir).unwrap();
     assert_eq!(
         value["scope"],
-        cadmpeg_core::json!({"model": true, "design": true, "process": true})
+        cadmpeg_core::json!({"model": true, "design": true})
     );
 
     value.as_object_mut().unwrap().remove("scope");
@@ -745,7 +770,7 @@ fn scope_is_a_required_wire_field() {
 fn a_geometry_document_without_design_records_round_trips() {
     let json = with_scope(
         &unit_cube().expect("valid unit cube fixture"),
-        cadmpeg_core::json!({"model": true, "design": false, "process": false}),
+        cadmpeg_core::json!({"model": true, "design": false}),
     );
     let parsed = CadIr::from_json(&json).unwrap();
     assert_eq!(parsed.scope(), ContentScope::geometry());
@@ -756,32 +781,24 @@ fn a_geometry_document_without_design_records_round_trips() {
 #[test]
 fn a_scope_missing_a_required_class_reads_and_writes_as_stated() {
     let ir = CadIr::empty();
-    for (held, required) in [
-        (ArenaClass::Design, ArenaClass::Model),
-        (ArenaClass::Process, ArenaClass::Design),
-    ] {
-        let scope = ContentScope::full()
-            .with(required, false)
-            .with(ArenaClass::Process, held == ArenaClass::Process);
-        let mut set = ir.clone();
-        set.set_scope(scope);
-        assert_eq!(set.scope(), scope);
-        let violation = ScopeViolation::Unmet { held, required };
-        assert_eq!(set.scope_violations(), [violation]);
-        assert_eq!(
-            violation.to_string(),
-            format!(
-                "the document's scope holds {held} but excludes {required}, which {held} requires"
-            )
-        );
-        let read = CadIr::from_json(&with_scope(&ir, json::to_value(scope).unwrap())).unwrap();
-        assert_eq!(read.scope(), scope);
-        assert_eq!(read.scope_violations(), [violation]);
-        assert_eq!(
-            json::to_value(&read).unwrap()["scope"],
-            json::to_value(scope).unwrap()
-        );
-    }
+    let (held, required) = (ArenaClass::Design, ArenaClass::Model);
+    let scope = ContentScope::full().with(required, false);
+    let mut set = ir.clone();
+    set.set_scope(scope);
+    assert_eq!(set.scope(), scope);
+    let violation = ScopeViolation::Unmet { held, required };
+    assert_eq!(set.scope_violations(), [violation]);
+    assert_eq!(
+        violation.to_string(),
+        format!("the document's scope holds {held} but excludes {required}, which {held} requires")
+    );
+    let read = CadIr::from_json(&with_scope(&ir, json::to_value(scope).unwrap())).unwrap();
+    assert_eq!(read.scope(), scope);
+    assert_eq!(read.scope_violations(), [violation]);
+    assert_eq!(
+        json::to_value(&read).unwrap()["scope"],
+        json::to_value(scope).unwrap()
+    );
 }
 
 #[test]
@@ -906,10 +923,8 @@ fn every_design_arena_is_classified_design() {
             "design.parameters",
             "design.spreadsheets",
             "design.sheet_metal_rules",
-            "design.programs",
             "design.configurations",
             "design.arrangements",
-            "design.publications",
             "design.evaluations",
         ]
     );

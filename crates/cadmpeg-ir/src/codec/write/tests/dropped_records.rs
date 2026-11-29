@@ -455,9 +455,10 @@ fn the_cadir_writer_drops_a_record_whose_expression_does_not_print() {
 }
 
 /// Sets each document-level field of `ir` to a value other than its default:
-/// `fragment`, `repro`, source metadata and tolerances.
+/// `fragment`, `repro`, source metadata, tolerances and up axis.
 fn state_document_fields(ir: &mut CadIr) {
     ir.fragment = true;
+    ir.up_axis = Some(crate::up_axis::UpAxis::Y);
     ir.source = Some(
         json::from_value(cadmpeg_core::json!({
             "identity": {"kind": "unclassified", "format": "test"},
@@ -511,6 +512,8 @@ fn assert_document_fields_without_records(ir: &CadIr, written: &CadIr) {
     assert_eq!(written.scope(), ir.scope());
     assert_eq!(written.source, ir.source);
     assert_eq!(written.tolerances, ir.tolerances);
+    assert_eq!(written.up_axis, ir.up_axis);
+    assert!(written.up_axis.is_some());
 }
 
 /// An output from which every record was dropped is the CADIR document with
@@ -543,7 +546,7 @@ fn the_cadir_writer_writes_the_empty_document_where_the_scope_excludes_every_rec
     state_document_fields(&mut ir);
     ir.design.parameters.push(negated_parameter("kept", 1));
     let mut value = json::to_value(&ir).unwrap();
-    value["scope"] = cadmpeg_core::json!({"model": true, "design": false, "process": false});
+    value["scope"] = cadmpeg_core::json!({"model": true, "design": false});
     let (read, _, _) = CadIr::read(
         value.to_string().as_bytes(),
         &crate::document::read::ReadOptions::default(),
@@ -615,7 +618,7 @@ fn the_cadir_writer_names_a_native_record_dropped_with_an_excluded_record() {
         )
         .unwrap();
     let mut value = cadmpeg_core::serde_erase::json::to_value(&ir).unwrap();
-    value["scope"] = cadmpeg_core::json!({"model": true, "design": false, "process": false});
+    value["scope"] = cadmpeg_core::json!({"model": true, "design": false});
     let (read, _, _) = CadIr::read(
         value.to_string().as_bytes(),
         &crate::document::read::ReadOptions::default(),
@@ -751,7 +754,6 @@ fn the_cadir_writer_states_the_annotations_of_the_records_it_writes() {
         },
         placement: None,
         component: None,
-        driven_by: None,
         native_ref: None,
     });
     ir.finalize();

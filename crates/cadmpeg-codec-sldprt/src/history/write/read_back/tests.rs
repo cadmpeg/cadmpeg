@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::source_fidelity::CodecDigests;
@@ -89,7 +88,7 @@ fn judge_settled(
         claims,
         &UnwrittenEdits::default(),
         ((source, &Document::of(source).unwrap()), &[], &[]),
-        written,
+        (written, &std::collections::BTreeSet::new()),
         Some(settled),
         &mut |_| Vec::new(),
     )
@@ -402,7 +401,7 @@ fn with_string(ir: &CadIr, matches: fn(&str) -> bool, edit: fn(&str) -> String) 
             _ => false,
         }
     }
-    let homes = ["geometry", "model", "design", "process"];
+    let homes = ["geometry", "model", "design"];
     let mut edited = false;
     let ir = crate::test_support::readback::edited_json(
         ir,
@@ -546,7 +545,7 @@ fn a_difference_the_unedited_write_has_is_named_by_arena() {
         &claims,
         &UnwrittenEdits::default(),
         ((&source, &Document::of(&source).unwrap()), &[], &[]),
-        &written,
+        (&written, &std::collections::BTreeSet::new()),
         Some(&HashSet::new()),
         &mut |stated| {
             let read = Document::of(&round_trip).unwrap();

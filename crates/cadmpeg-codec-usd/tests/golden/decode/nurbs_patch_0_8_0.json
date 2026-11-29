@@ -8,8 +8,6 @@
       "features": [],
       "names": [],
       "parameters": [],
-      "programs": [],
-      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -979,7 +977,6 @@
             "usd:stage:occurrence#/Surfaces/Bilinear",
             "usd:stage:occurrence#/Surfaces/Trimmed"
           ],
-          "representations": [],
           "source_name": "Surfaces",
           "storage": {
             "kind": "embedded"
@@ -995,7 +992,6 @@
           "kind": "object",
           "native_ref": "/Surfaces/Bilinear",
           "occurrences": [],
-          "representations": [],
           "source_name": "Bilinear",
           "storage": {
             "kind": "embedded"
@@ -1011,7 +1007,6 @@
           "kind": "object",
           "native_ref": "/Surfaces/Trimmed",
           "occurrences": [],
-          "representations": [],
           "source_name": "Trimmed",
           "storage": {
             "kind": "embedded"
@@ -1025,7 +1020,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Surfaces"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -1039,29 +1033,14 @@
       "view_presentations": []
     },
     "native": {},
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {
         "default_prim": "Surfaces",
-        "meters_per_unit": "0.001",
-        "up_axis": "Z"
+        "meters_per_unit": "0.001"
       },
       "identity": {
         "dialects": {
@@ -1088,7 +1067,8 @@
       "length": "millimeter",
       "mass": "kilogram",
       "time": "second"
-    }
+    },
+    "up_axis": "z"
   },
   "report": {
     "coverage": {},

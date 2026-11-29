@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed operations from the admitted Inventor operands.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureDefinition, FeatureOperation, StoredOrigin};
-use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::features::FeatureOperation as LegacyOperation;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
@@ -24,14 +20,39 @@ mod swept;
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
+    records: &[crate::feature::PmDcFeature],
+    parameters: &[crate::design::PmDcParameter],
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     if ir.model.product_definitions.is_empty() {
         return Ok(());
     }
     // One arrangement per sketch serves every feature that cuts it.
-    let arrangements = selections::trimmed::Arrangements::default();
+    let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
+    let records = cadmpeg_core::decode::unique_index(records.iter().map(|r| (r.id(), r)));
+    let parameters = cadmpeg_core::decode::unique_index(parameters.iter().map(|p| {
+        (
+            (p.identity.segment_token.as_str(), p.identity.record_ordinal),
+            p,
+        )
+    }));
+    let values = cadmpeg_core::decode::unique_index(
+        ir.model
+            .parameters
+            .iter()
+            .filter_map(|p| Some((p.native_ref.as_deref()?, &p.id))),
+    );
     for source in &ir.model.features {
+        if let LegacyOperation::Native { parameters, .. } =
+            source.evaluation.definition().operation()
+        {
+            if !parameters.is_empty() {
+                losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(
+                    "Feature {} has unstated native operation parameters.",
+                    source.id
+                )));
+            }
+        }
         if !projects(source.evaluation.definition().operation()) {
             continue;
         }
@@ -44,7 +65,7 @@ pub(super) fn project(
             })?;
         let target = &mut ir.design.features[index];
         ctx.charge_entities(1, "project Inventor v11 operation")?;
-        let (definition, reason) = definition(
+        let (mut definition, reason) = definition(
             source,
             selections::SketchData {
                 sketches: ir.model.sketches.as_slice(),
@@ -53,15 +74,125 @@ pub(super) fn project(
             },
             &ir.model.feature_input_topologies,
         )?;
+        if let Some(record) = source
+            .native_ref
+            .as_ref()
+            .and_then(|id| records.get(id))
+            .and_then(Option::as_ref)
+        {
+            let binding = |slot: usize| {
+                let ordinal = record.properties.references().get(slot)?.record_ordinal()?;
+                let parameter = parameters
+                    .get(&(record.identity.segment_token.as_str(), ordinal))?
+                    .as_ref()?;
+                values
+                    .get(parameter.id().as_str())?
+                    .as_ref()
+                    .copied()
+                    .cloned()
+            };
+            if let FeatureOperation::Extrude(extrude) = &mut definition.operation {
+                if let Some(span) = &mut extrude.span {
+                    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+                    let bind = |limit: &mut Limit<_>, slot| {
+                        if let (Limit::Amount(amount), Some(id)) = (limit, binding(slot)) {
+                            *amount = Dimension::Parameter(id);
+                        }
+                    };
+                    match span {
+                        Span::Between { start, end } => {
+                            bind(end, 4);
+                            bind(start, 27);
+                        }
+                        Span::Symmetric { amount, .. } => {
+                            if let Some(id) = binding(4) {
+                                *amount = Dimension::Parameter(id);
+                            }
+                        }
+                    }
+                }
+            }
+            bind_operands(
+                &mut definition.operation,
+                source.source_tag.as_deref(),
+                &binding,
+            );
+        }
         target.definition = definition;
         if let Some(reason) = reason {
             losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(
-                "Feature {} keeps its operation native: {reason}.",
+                "Feature {} has an incomplete operation: {reason}.",
                 source.id
             )));
         }
     }
     Ok(())
+}
+
+fn bind_operands(
+    operation: &mut FeatureOperation,
+    tag: Option<&str>,
+    binding: &impl Fn(usize) -> Option<cadmpeg_ir::features::ParameterId>,
+) {
+    use cadmpeg_ir::design::ops::dressup::{HoleBottom, HoleHead, HoleShape};
+    use cadmpeg_ir::design::ops::shared::Limit;
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+    use cadmpeg_ir::design::options::Thickness;
+
+    fn set<T>(dimension: &mut Option<Dimension<T>>, id: Option<cadmpeg_ir::features::ParameterId>) {
+        if let (Some(dimension), Some(id)) = (dimension, id) {
+            *dimension = Dimension::Parameter(id);
+        }
+    }
+
+    match (tag, operation) {
+        (Some("hole"), FeatureOperation::Hole(hole)) => {
+            if let Some(Limit::Amount(amount)) = &mut hole.extent {
+                if let Some(id) = binding(2) {
+                    *amount = Dimension::Parameter(id);
+                }
+            }
+            if let HoleShape::Bore(bore) = &mut hole.shape {
+                set(&mut bore.diameter, binding(1));
+                match &mut bore.head {
+                    Some(HoleHead::Counterbore { diameter, depth }) => {
+                        set(diameter, binding(3));
+                        set(depth, binding(4));
+                    }
+                    Some(HoleHead::Countersink(cone)) => {
+                        set(&mut cone.diameter, binding(3));
+                        set(&mut cone.angle, binding(5));
+                    }
+                    _ => {}
+                }
+                if let Some(HoleBottom::DrillPoint { angle, .. }) = &mut bore.bottom {
+                    set(angle, binding(6));
+                }
+            }
+        }
+        (Some("shell"), FeatureOperation::Shell(shell)) => {
+            if let Some(Thickness::OneSide { value, .. }) = &mut shell.thickness {
+                if let Some(id) = binding(3) {
+                    *value = Dimension::Parameter(id);
+                }
+            }
+        }
+        (Some("thicken"), FeatureOperation::Thicken(thicken)) => {
+            if let Some(Thickness::OneSide { value, .. } | Thickness::Symmetric(value)) =
+                &mut thicken.thickness
+            {
+                if let Some(id) = binding(6) {
+                    *value = Dimension::Parameter(id);
+                }
+            }
+        }
+        (Some("sheet_metal_face"), FeatureOperation::SheetMetal(sheet)) => {
+            if let SheetMetalKind::Wall { thickness, .. } = &mut sheet.kind {
+                set(thickness, binding(3));
+            }
+        }
+        _ => {}
+    }
 }
 
 fn projects(operation: &LegacyOperation) -> bool {
@@ -91,7 +222,48 @@ fn definition(
     let operation = source.evaluation.definition().operation();
     let (mut operation, reason) = match typed(operation, sketches, inputs) {
         Ok(value) => (value, None),
-        Err(reason) => (retained(operation)?, Some(reason)),
+        Err(reason) => {
+            let mut partial = operation.clone();
+            if let LegacyOperation::Extrude {
+                extent,
+                inner_wire_taper,
+                ..
+            } = &mut partial
+            {
+                match extent {
+                    cadmpeg_ir::features::extents::ExtrudeExtent::OneSided { side }
+                    | cadmpeg_ir::features::extents::ExtrudeExtent::Symmetric { side } => {
+                        side.draft = None;
+                    }
+                    cadmpeg_ir::features::extents::ExtrudeExtent::TwoSided { first, second } => {
+                        first.draft = None;
+                        second.draft = None;
+                    }
+                }
+                *inner_wire_taper = None;
+                match typed(&partial, sketches, inputs) {
+                    Ok(value) if reason == "the extrusion draft sign and neutral plane require a source reading" => (value, Some(reason)),
+                    _ => (super::operation(operation)?, Some(reason)),
+                }
+            } else {
+                let removed = match &mut partial {
+                    LegacyOperation::SheetMetalUnfold { construction } => {
+                        construction.neutral_factor.take().is_some()
+                    }
+                    LegacyOperation::SheetMetalRefold { construction } => {
+                        construction.unfold.take().is_some()
+                    }
+                    LegacyOperation::SheetMetalContourFlange { construction } => {
+                        construction.neutral_factor.take().is_some()
+                    }
+                    _ => false,
+                };
+                match (removed, typed(&partial, sketches, inputs)) {
+                    (true, Ok(value)) => (value, Some(reason)),
+                    _ => (super::operation(operation)?, Some(reason)),
+                }
+            }
+        }
     };
     if let FeatureOperation::Stored { bodies, .. } = &mut operation {
         *bodies =
@@ -153,22 +325,6 @@ fn typed(
         }),
         _ => Err("the operation has operands outside the v11 operation contract"),
     }
-}
-
-fn retained(operation: &LegacyOperation) -> Result<FeatureOperation, CodecError> {
-    let value = cadmpeg_ir::hash::finite_json::to_canonical_json_string(operation)
-        .map_err(|error| CodecError::malformed(error.to_string()))?;
-    Ok(FeatureOperation::Native {
-        kind: cadmpeg_ir::codec_name!("inventor:operation"),
-        native_options: BTreeMap::from([(
-            cadmpeg_ir::codec_name!("inventor:legacy_operation"),
-            NativeOption::Text(Dimension::Literal(
-                NonBlankString::new(value)
-                    .ok_or_else(|| CodecError::malformed("Inventor operation is blank"))?,
-            )),
-        )]),
-        source_settings: BTreeMap::default(),
-    })
 }
 
 #[cfg(test)]

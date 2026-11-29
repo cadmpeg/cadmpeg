@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::expr::Expression;
-use super::ids::{ContainerId, ParameterProgramId};
+use super::ids::ContainerId;
 use super::options::NativeOptions;
 use super::units::{Unit, ValueKind};
 use crate::features::{FeatureId, ParameterId};
@@ -37,6 +37,15 @@ pub struct DesignParameter {
         deserialize_with = "deserialize_owner"
     )]
     pub owner: Option<ParameterOwner>,
+    /// The parameter's place, from 0, in the one list where the source lists
+    /// the parameters of its owner, or of its scope where `owner` is `None`.
+    /// It orders display only. `None` where the source lists none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_position"
+    )]
+    pub position: Option<u32>,
     /// The source's name without its owner's name. `None` only for a
     /// spreadsheet cell with no alias.
     #[serde(
@@ -82,14 +91,6 @@ pub struct DesignParameter {
         deserialize_with = "deserialize_tolerance"
     )]
     pub tolerance: Option<Tolerance>,
-    /// The key by which a definition's general tolerance by decimal places
-    /// looks up the dimension's entry.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_decimals"
-    )]
-    pub decimals: Option<u8>,
     /// The source's comment on the parameter.
     #[serde(
         default,
@@ -147,8 +148,6 @@ pub enum ParameterDefinition {
     /// Geometry determines the value: a reference dimension.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Driven,
-    /// A parameter program sets the value.
-    Assigned(ParameterProgramId),
     /// The source holds the parameter with no value and no definition of it.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Unset,
@@ -218,10 +217,6 @@ pub enum Tolerance {
         )]
         deviations: Option<FitDeviations>,
     },
-    /// The dimension has no tolerance of its own; the definition's general
-    /// tolerance applies.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    General,
     /// The dimension is theoretically exact: it has no tolerance of its own
     /// and the general tolerance does not apply to it.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -282,13 +277,13 @@ pub enum LimitSide {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_comment<T>, T, "comment");
-cadmpeg_core::named_optional_field!(deserialize_decimals<T>, T, "decimals");
 cadmpeg_core::named_optional_field!(deserialize_deviations<T>, T, "deviations");
 cadmpeg_core::named_optional_field!(deserialize_display<T>, T, "display");
 cadmpeg_core::named_optional_field!(deserialize_mate<T>, T, "mate");
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_owner<T>, T, "owner");
+cadmpeg_core::named_optional_field!(deserialize_position<T>, T, "position");
 cadmpeg_core::named_optional_field!(deserialize_tolerance<T>, T, "tolerance");
 cadmpeg_core::named_optional_field!(deserialize_unit<T>, T, "unit");
 cadmpeg_core::named_optional_field!(deserialize_value<T>, T, "value");

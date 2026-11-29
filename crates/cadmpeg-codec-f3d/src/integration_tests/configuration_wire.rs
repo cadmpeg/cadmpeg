@@ -3,6 +3,7 @@
 //! with its decode sidecar: the written table states the configurations of
 //! the `design` records (cadir-v11.md §5.11).
 
+mod parameter_patch;
 pub(crate) mod read_back;
 
 use std::io::{Cursor, Write};
@@ -33,7 +34,7 @@ use crate::test_support::configuration_table::{
     bool_cell, expression_cell, object_target, property_target, root_record, string_cell,
     table_document, with_root_segment_in, written_on, ROOT_RECORD,
 };
-use crate::test_support::native_test::f3d_native;
+use crate::test_support::native_fixture::f3d_native;
 use crate::F3dCodec;
 
 const SOURCE: &[u8] = include_bytes!("../../../../corpus/f3d/region_A.f3d");
@@ -95,6 +96,7 @@ fn targets<'a>(ir: &'a CadIr, native: &'a crate::native::F3dNative) -> Configura
         scopes: &native.design_parameter_scopes,
         neutral_parameters: &ir.model.parameters,
         neutral_features: &ir.model.features,
+        bindings: None,
     }
 }
 
@@ -471,6 +473,26 @@ fn a_configuration_table_survives_a_cadir_write_and_read_whole() {
 }
 
 #[test]
+fn configuration_positions_edited_through_cadir_order_the_written_rows() {
+    let (decoded, _) = fixture(true);
+    let mut read = saved(decoded.ir());
+    let first = named(&read, "A").position.unwrap();
+    let second = named(&read, "B").position.unwrap();
+    assert_ne!(first, second);
+    named_mut(&mut read, "A").position = Some(second);
+    named_mut(&mut read, "B").position = Some(first);
+
+    let round_trip = written(&read, decoded.source_fidelity());
+    for (name, position) in [("A", second), ("B", first)] {
+        let configuration = named(round_trip.ir(), name);
+        assert_eq!(configuration.id, named(&read, name).id);
+        assert_eq!(configuration.position, Some(position));
+        assert_eq!(row(round_trip.ir(), name).ordinal, position);
+    }
+    assert_eq!(active(round_trip.ir()), active(&read));
+}
+
+#[test]
 fn a_cell_edited_through_cadir_reaches_the_written_table() {
     let (decoded, fixture) = fixture(true);
     let mut read = saved(decoded.ir());
@@ -577,6 +599,7 @@ fn a_configuration_added_through_cadir_is_a_row_of_the_written_table() {
     let mut added = named(&read, "B").clone();
     added.id = cadmpeg_ir::features::ConfigurationId::mint("test:configuration:variant#d").unwrap();
     added.name = "D".into();
+    added.position = None;
     added.native_ref = None;
     added
         .overrides
@@ -720,11 +743,8 @@ fn an_expression_that_names_a_parameter_caches_its_override_in_the_same_row() {
     assert!((cached.get() - 4.5).abs() < 1e-9, "{cached:?}: {losses:#?}");
 }
 
-/// An active row moved in the design, of a held decode and through CADIR:
-/// the patch writes no Design stream parameter, and the Design stream stores
-/// the state of the active row (f3d.md §1.2), so the stored root record keeps
-/// row `a` active, row `b` keeps its cells, the `testRowData` entries keep
-/// the values of row `a`, and the move is charged once.
+/// The retained Design root selects the active row. Moving the selection in
+/// CADIR still keeps row `a` and its `testRowData` on the patch path.
 #[test]
 fn an_active_row_moved_in_the_design_keeps_the_stored_row_and_is_charged() {
     let (decoded, fixture) = fixture(true);
@@ -769,11 +789,9 @@ fn an_active_row_moved_in_the_design_keeps_the_stored_row_and_is_charged() {
     }
 }
 
-/// The editor's switch to row `b` marks the current state stale, so the
-/// write regenerates the design, and the generator charges the
-/// configuration it does not write.
+/// The editor marks the current state stale when it selects a different row.
 #[test]
-fn an_active_row_moved_through_the_editor_is_charged_where_it_is_not_written() {
+fn synthesis_writes_the_active_row_selected_through_the_editor() {
     let (decoded, _) = fixture(true);
     let mut ir = decoded.ir().clone();
     let b = named(&ir, "B").id.clone();
@@ -785,19 +803,22 @@ fn an_active_row_moved_through_the_editor_is_charged_where_it_is_not_written() {
         .unwrap()
         .definition
         .clone();
-    ir.edit()
+    ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
         .unwrap()
         .set_active_configuration(&scope, &b)
         .unwrap();
-    let (report, _) = written_on(&ir, Some(decoded.source_fidelity()), &["synthesized"]);
-    assert!(
-        report
-            .losses
+    let (_, bytes) = written_on(&ir, Some(decoded.source_fidelity()), &["synthesized"]);
+    let round_trip = decode(&bytes);
+    assert_eq!(
+        round_trip
+            .ir()
+            .model
+            .configurations
             .iter()
-            .any(|loss| loss.message.contains("active configuration")
-                && loss.message.contains(b.as_str())),
-        "{:#?}",
-        report.losses
+            .filter(|configuration| configuration.active)
+            .map(|configuration| configuration.name.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("B")],
     );
 }
 
@@ -810,7 +831,7 @@ fn a_native_cell_edit_loses_to_the_design_configuration() {
     use crate::records::configuration::table::{set_cell, CellData};
     let (decoded, fixture) = fixture(true);
     let edit = |ir: &mut CadIr| {
-        crate::test_support::native_test::update_f3d_native(ir, |native| {
+        crate::test_support::native_fixture::update_f3d_native(ir, |native| {
             let document = native
                 .design_configurations
                 .iter_mut()
@@ -989,42 +1010,6 @@ pub(crate) fn pinned<'a>(
         .collect()
 }
 
-/// An override that the active configuration states, written by the patch,
-/// which writes no Design stream parameter: the Design stream stores the
-/// state of the active row (f3d.md §1.2), so the active row's cell holds the
-/// Design stream's expression and value, and the override is charged once.
-/// Each configuration reads back at the value the written archive resolves.
-#[test]
-fn an_override_of_the_active_configuration_the_patch_cannot_write_is_charged() {
-    let (decoded, fixture) = fixture(true);
-    let (expression, millimetres) = own(decoded.ir(), &fixture.width);
-    let a = named(decoded.ir(), "A").id.clone();
-    for (path, mut ir) in [
-        ("decode", decoded.ir().clone()),
-        ("CADIR read", saved(decoded.ir())),
-    ] {
-        named_mut(&mut ir, "A")
-            .overrides
-            .parameters
-            .insert(fixture.width.clone(), length_override(9.0));
-        let (round_trip, losses) = written_with_losses(&ir, decoded.source_fidelity());
-        let back = round_trip.ir();
-        assert_eq!(own(back, &fixture.width), (expression.clone(), millimetres));
-        let (text, value) = parameter_cell(back, &fixture.entry, "a", &fixture.width);
-        assert_eq!(text, expression, "{path}");
-        assert!((value - millimetres / 10.0).abs() < 1e-9, "{path}: {value}");
-        for (name, stated) in [("A", millimetres), ("B", 7.0), ("C", 12.0)] {
-            let read = resolved_millimetres(back, name, &fixture.width);
-            assert!((read - stated).abs() < 1e-9, "{path}: {name} reads {read}");
-        }
-        assert_eq!(
-            pinned(&losses, &a, &fixture.width).len(),
-            1,
-            "{path}: {losses:#?}"
-        );
-    }
-}
-
 /// The roles of the other configurations when the Design stream takes the
 /// active configuration's value: one that states nothing states the
 /// previous value; one that inherits from the active configuration, or from
@@ -1067,6 +1052,7 @@ fn every_other_configuration_keeps_its_value_when_the_base_takes_the_active_one(
         let mut added = named(&ir, "C").clone();
         added.id = ConfigurationId::mint(format!("test:configuration:role#{name}")).unwrap();
         added.name = name.into();
+        added.position = None;
         added.native_ref = None;
         added.parent = parent.cloned();
         added

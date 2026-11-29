@@ -18,9 +18,11 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 
 /// The deepest JSON a CADIR document holds, the root object included.
+// resource-cap: MAX_DOCUMENT_DEPTH = 1
 pub const MAX_DOCUMENT_DEPTH: usize = 128;
 
 /// The deepest expression tree a CADIR document holds, a leaf being one level.
+// resource-cap: MAX_EXPRESSION_DEPTH = 1
 pub const MAX_EXPRESSION_DEPTH: usize = 64;
 
 /// The least nesting the decode wrapper's digest walk admits: twice
@@ -191,6 +193,21 @@ pub(crate) fn take_expression_past() -> bool {
     EXPRESSION_PAST.with(|past| past.replace(false))
 }
 
+thread_local! {
+    static EXPRESSION_REFUSED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Notes that the text of an expression deeper than
+/// [`MAX_EXPRESSION_DEPTH`] was refused. The CADIR reader gives up the record
+/// that holds it as undecoded (§3.3).
+pub(crate) fn note_expression_refused() {
+    EXPRESSION_REFUSED.with(|refused| refused.set(true));
+}
+
+pub(crate) fn take_expression_refused() -> bool {
+    EXPRESSION_REFUSED.with(|refused| refused.replace(false))
+}
+
 /// The depth bound of §2.5 that a record or a document passes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bound {
@@ -218,8 +235,7 @@ impl Bound {
 /// arena, and the record's position in the arena as written.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Place {
-    /// `home.arena[index]`, `home` being `geometry`, `model`, `design` or
-    /// `process`.
+    /// `home.arena[index]`, `home` being `geometry`, `model` or `design`.
     Home {
         home: String,
         arena: String,
@@ -252,7 +268,7 @@ pub(crate) struct Measured {
     pub(crate) outside: BTreeMap<Outside, Bound>,
 }
 
-const HOMES: [&str; 4] = ["geometry", "model", "design", "process"];
+const HOMES: [&str; 3] = ["geometry", "model", "design"];
 
 /// One container of the first levels of a document, down to a record's
 /// arena: an object with the key of its member being written, or an array

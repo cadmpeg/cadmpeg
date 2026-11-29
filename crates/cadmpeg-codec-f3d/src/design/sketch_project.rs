@@ -16,7 +16,7 @@ use crate::records::{
     sketch_placement::DesignSketchPlacement,
     sketch_relations::{SketchConstraintKind, SketchRelation},
 };
-use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
+use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use std::collections::{HashMap, HashSet};
 
@@ -42,70 +42,28 @@ fn record_spline_segment<'a>(
         .or_insert(Some(points));
 }
 
-pub(crate) fn scan_construction_curve_identities(
-    scan: &crate::container::ContainerScan<'_>,
-    curves: &[SketchCurveIdentity],
-    spatial_owners: &HashSet<(&str, u32)>,
-    text_frame_curves: &HashSet<(&str, u32)>,
-) -> HashSet<String> {
-    let mut construction_ids = HashSet::new();
+pub(crate) fn retain_construction(
+    points: &[SketchPoint],
+    curves: &mut [SketchCurveIdentity],
+    relations: &[SketchRelation],
+    texts: &[SketchText],
+) {
+    let spatial = spatial_geometry_owners(points, curves);
+    let text = text_frame_curve_records(relations, curves, texts);
+    let eligible = curves
+        .iter()
+        .filter_map(|curve| {
+            let owner = curve.owner_reference?;
+            let scope = native_stream(&curve.id)?;
+            (!spatial.contains(&(scope, owner)) && !text.contains(&(scope, curve.record_index)))
+                .then_some(curve.id.clone())
+        })
+        .collect::<HashSet<_>>();
     for curve in curves {
-        let Some(owner) = curve.owner_reference else {
-            continue;
-        };
-        let Some(scope) = native_stream(&curve.id) else {
-            continue;
-        };
-        if spatial_owners.contains(&(scope, owner)) {
-            continue;
-        }
-        if text_frame_curves.contains(&(scope, curve.record_index)) {
-            continue;
-        }
-        let Some(geometry) = curve.geometry.as_ref() else {
-            continue;
-        };
-        match geometry {
-            SketchCurveGeometry::Line { .. } | SketchCurveGeometry::Arc { .. } => {}
-            SketchCurveGeometry::Nurbs { .. } => continue,
-        }
-        let Some(entry) = scan.design_stream_entry_for_scope(
-            cadmpeg_core::container::ContainerRole::Bulkstream,
-            scope,
-        ) else {
-            continue;
-        };
-        let Ok(bytes) = scan.entry_bytes(&entry.name) else {
-            continue;
-        };
-        let Some(g_off) = usize::try_from(curve.byte_offset).ok().and_then(|b| {
-            usize::try_from(curve.geometry_offset)
-                .ok()
-                .and_then(|g| b.checked_add(g))
-        }) else {
-            continue;
-        };
-        let is_analytic_shape = match geometry {
-            SketchCurveGeometry::Arc { .. } => true,
-            SketchCurveGeometry::Line { .. } => View::f64_le_at(bytes, g_off + 72)
-                .zip(View::f64_le_at(bytes, g_off + 80))
-                .zip(View::f64_le_at(bytes, g_off + 88))
-                .is_some_and(|((nx, ny), nz)| {
-                    cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::new(nx, ny, nz))
-                        .is_some()
-                }),
-            SketchCurveGeometry::Nurbs { .. } => false,
-        };
-        if !is_analytic_shape {
-            continue;
-        }
-        if crate::design::decode::sketch::planar_curve_tail(bytes, g_off)
-            .is_some_and(|tail| tail.construction)
-        {
-            construction_ids.insert(curve.id.clone());
+        if !eligible.contains(&curve.id) {
+            curve.construction = None;
         }
     }
-    construction_ids
 }
 
 fn distinct_return_member_indices(
@@ -263,8 +221,7 @@ fn text_frame_curve_records<'a>(
 
 /// Borrowed inputs for projecting planar Design sketches and their entities.
 #[derive(Clone, Copy)]
-pub(crate) struct SketchProjectInputs<'a, 's, 'c> {
-    pub(crate) scan: Option<&'s crate::container::ContainerScan<'c>>,
+pub(crate) struct SketchProjectInputs<'a> {
     pub(crate) placements: &'a [DesignSketchPlacement],
     pub(crate) points: &'a [SketchPoint],
     pub(crate) curves: &'a [SketchCurveIdentity],
@@ -274,7 +231,7 @@ pub(crate) struct SketchProjectInputs<'a, 's, 'c> {
     pub(crate) foot_origin: Option<&'a std::collections::BTreeSet<String>>,
 }
 
-impl<'a, 's, 'c> SketchProjectInputs<'a, 's, 'c> {
+impl<'a> SketchProjectInputs<'a> {
     pub(crate) fn new(
         placements: &'a [DesignSketchPlacement],
         points: &'a [SketchPoint],
@@ -283,7 +240,6 @@ impl<'a, 's, 'c> SketchProjectInputs<'a, 's, 'c> {
         texts: &'a [SketchText],
     ) -> Self {
         Self {
-            scan: None,
             placements,
             points,
             curves,
@@ -300,17 +256,12 @@ impl<'a, 's, 'c> SketchProjectInputs<'a, 's, 'c> {
         self.foot_origin = Some(foot_origin);
         self
     }
-
-    pub(crate) fn with_scan(mut self, scan: &'s crate::container::ContainerScan<'c>) -> Self {
-        self.scan = Some(scan);
-        self
-    }
 }
 
 /// Project placed Design sketches and their exact planar point/curve records.
 pub(crate) fn project_sketch_design(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    inputs: &SketchProjectInputs<'_, '_, '_>,
+    inputs: &SketchProjectInputs<'_>,
     linear_tolerance: f64,
 ) -> Result<SketchDesign, cadmpeg_core::CodecError> {
     use cadmpeg_ir::scalar::{Angle, Length};
@@ -321,7 +272,6 @@ pub(crate) fn project_sketch_design(
     let curves = inputs.curves;
     let relations = inputs.relations;
     let texts = inputs.texts;
-    let scan = inputs.scan;
     let foot_origin = inputs.foot_origin;
 
     let text_frame_curves = text_frame_curve_records(relations, curves, texts);
@@ -336,9 +286,6 @@ pub(crate) fn project_sketch_design(
         placements_by_suffix.insert((scope, owner), placement);
     }
     let spatial_owners = spatial_geometry_owners(points, curves);
-    let tail_construction_curves = scan.map_or_else(HashSet::new, |scan| {
-        scan_construction_curve_identities(scan, curves, &spatial_owners, &text_frame_curves)
-    });
     let mut sketches = Vec::new();
     for placement in placements {
         if u32::try_from(placement.entity_id.suffix()).is_ok_and(|owner| {
@@ -540,7 +487,7 @@ pub(crate) fn project_sketch_design(
             crate::ids::neutral_sketch_curve_id(&sketch, curve.primary_id.get(), curve.secondary_id)
         };
         let is_construction = text_frame_curves.contains(&(scope, curve.record_index))
-            || tail_construction_curves.contains(curve.id.as_str());
+            || curve.construction == Some(true);
         entities.push(
             SketchEntity::new(entity_id, sketch, geometry)
                 .with_construction(is_construction)

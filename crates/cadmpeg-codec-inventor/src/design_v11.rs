@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -20,20 +19,30 @@ use cadmpeg_ir::CadIr;
 
 pub(crate) mod assembly;
 mod datums;
+pub(crate) mod evaluations;
 mod operations;
 mod parameters;
 pub(crate) mod sheet_metal;
 mod sketches;
+mod topologies;
+
+/// The native records the parameters of a part project from.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ParameterRecords<'a> {
+    pub(crate) parameters: &'a [crate::design::PmDcParameter],
+    pub(crate) units: &'a [crate::design::PmDcUnit],
+    pub(crate) tables: &'a [crate::design::scope::PmDcParameterTable],
+}
 
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     features: &crate::feature::FeatureInventory,
     sketches: &crate::sketch::SketchInventory,
-    parameters: &[crate::design::PmDcParameter],
-    units: &[crate::design::PmDcUnit],
+    records: ParameterRecords<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
+    let parameters = records.parameters;
     let flags = features
         .features
         .iter()
@@ -58,14 +67,20 @@ pub(crate) fn project(
         )
         .collect();
     project_history(ctx, ir, &flags, !features.sheet_metal_styles.is_empty())?;
-    parameters::project(ctx, ir, parameters, units)?;
+    parameters::project(ctx, ir, records)?;
     losses.extend(sketches::project(ctx, ir)?);
     datums::project(ctx, ir)?;
     sheet_metal::project(ctx, ir, features, parameters, losses)?;
-    operations::project(ctx, ir, losses)?;
+    operations::project(ctx, ir, &features.features, parameters, losses)?;
     sheet_metal::attachments::project(ir, features)?;
     losses.extend(sheet_metal::feature_reliefs(ir, features, parameters));
     place_current_bodies(ir)?;
+    let properties = features
+        .properties
+        .iter()
+        .map(crate::record_identity::Located::id)
+        .collect();
+    topologies::restate(ctx, ir, &properties)?;
     Ok(())
 }
 
@@ -170,8 +185,7 @@ pub(crate) fn validate_operations(
     ir: &CadIr,
     features: &crate::feature::FeatureInventory,
     sketches: &crate::sketch::SketchInventory,
-    parameters: &[crate::design::PmDcParameter],
-    units: &[crate::design::PmDcUnit],
+    records: ParameterRecords<'_>,
 ) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
     // The projection reads the arenas the CADIR wire omits.
     if !ir.model.omitted_arenas_held() {
@@ -203,10 +217,22 @@ pub(crate) fn validate_operations(
         &mut expected,
         features,
         sketches,
-        parameters,
-        units,
+        records,
         &mut Vec::new(),
     )?;
+    // The evaluations and the current states' native records come from the
+    // decoded history states, which this check does not rebuild; the state
+    // check resolves each one.
+    expected
+        .design
+        .evaluations
+        .clone_from(&ir.design.evaluations);
+    for (scope, decoded) in expected.design.scopes.iter_mut().zip(&ir.design.scopes) {
+        for (current, decoded) in scope.current.iter_mut().zip(&decoded.current) {
+            current.native_ref.clone_from(&decoded.native_ref);
+        }
+    }
+    evaluations::restate_stored_links(ir, &mut expected);
     if ir.design == expected.design {
         return Ok(Vec::new());
     }
@@ -339,7 +365,6 @@ fn project_history(
             },
             placement: None,
             component: None,
-            driven_by: None,
             native_ref: feature.native_ref.clone(),
         });
     }
@@ -372,13 +397,7 @@ fn place_current_bodies(ir: &mut CadIr) -> Result<(), CodecError> {
         else {
             continue;
         };
-        let timeline = match &at {
-            Position::Start(id) => ir.design.containers.iter().find(|c| c.id() == id),
-            Position::After(member) => ir.design.containers.iter().find(
-                |c| matches!(c, Container::Ordered { members, .. } if members.contains(member)),
-            ),
-        };
-        let produces = match timeline {
+        let produces = match timeline_of(ir, &at) {
             Some(timeline) => timeline_produces(ir, timeline)?,
             None => false,
         };
@@ -391,6 +410,18 @@ fn place_current_bodies(ir: &mut CadIr) -> Result<(), CodecError> {
         }
     }
     Ok(())
+}
+
+/// The ordered container that holds the position `at`.
+fn timeline_of<'ir>(ir: &'ir CadIr, at: &Position) -> Option<&'ir Container> {
+    match at {
+        Position::Start(id) => ir.design.containers.iter().find(|c| c.id() == id),
+        Position::After(member) => {
+            ir.design.containers.iter().find(
+                |c| matches!(c, Container::Ordered { members, .. } if members.contains(member)),
+            )
+        }
+    }
 }
 
 fn is_block_definition(feature: &LegacyFeature) -> bool {
@@ -573,22 +604,7 @@ fn operation(operation: &LegacyOperation) -> Result<FeatureOperation, CodecError
             UnresolvedFamily::TopologyOptimization => return native("topology_optimization"),
             UnresolvedFamily::MoveObject => OperationFamily::TransformBodies,
         },
-        LegacyOperation::Native { kind, parameters } => {
-            if parameters.is_empty() {
-                return native(kind.as_str());
-            }
-            let text = cadmpeg_ir::hash::finite_json::to_canonical_json_string(parameters)
-                .map_err(|error| CodecError::malformed(error.to_string()))?;
-            let text = NonBlankString::new(text)
-                .ok_or_else(|| CodecError::malformed("Inventor native parameters are blank"))?;
-            return native_with_options(
-                kind.as_str(),
-                BTreeMap::from([(
-                    cadmpeg_ir::codec_name!("inventor:parameters"),
-                    cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(text)),
-                )]),
-            );
-        }
+        LegacyOperation::Native { kind, .. } => return native(kind.as_str()),
         LegacyOperation::Extrude { .. } => OperationFamily::Extrude,
         LegacyOperation::Loft { .. } => OperationFamily::Loft,
     };

@@ -168,7 +168,6 @@ rewrite_enum!(AttributeValue, []; {
     SubReference {object, subelements},
     ExternalReference {document, object, subelements},
     EmptyReference,
-    Json(field0),
 });
 rewrite_record!(AttributeMapEntry, []; {key, value});
 rewrite_enum!(AttributeJson, []; {

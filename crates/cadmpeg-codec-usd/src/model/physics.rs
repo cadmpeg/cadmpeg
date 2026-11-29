@@ -32,9 +32,8 @@ use cadmpeg_ir::transform::Transform;
 
 use cadmpeg_ir::physics::solver::SolverTarget;
 
-use cadmpeg_ir::unknown::part::{dropped_with, GivenUpRecord};
+use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
 
-use crate::loss::UsdLossCode;
 use crate::schema::physics::{Drive, JointData, JointType, Limit};
 use crate::schema::physx::Holder;
 use crate::schema::xform::{compose, quaternion, Affine};
@@ -64,37 +63,39 @@ pub(super) enum JointRejection {
     /// A body relationship names a prim that is not a transferred
     /// occurrence.
     BodyNotTransferred,
+    /// A body relationship names a path that is no prim of a stage that the
+    /// decoder composed whole (spec §16.4).
+    BodyAbsent,
     /// Both body relationships are empty, so each side is the world.
     NoBody,
     /// A coupling relationship targets no joint that the decoder adds.
     CouplingUnresolved,
+    /// A coupling relationship names no prim in a fully composed stage.
+    CoupledPrimAbsent,
 }
 
 impl JointRejection {
-    pub(super) const ALL: [Self; 4] = [
-        Self::NoBody,
-        Self::BodyNotTransferred,
-        Self::FrameMalformed,
-        Self::CouplingUnresolved,
-    ];
-
     /// The cause, as the predicate of one joint.
     const fn one(self) -> &'static str {
         match self {
             Self::FrameMalformed => "has a malformed frame",
             Self::BodyNotTransferred => "names a body that is not a transferred prim",
+            Self::BodyAbsent => "names a body that is no prim of the stage",
             Self::NoBody => "names no body",
             Self::CouplingUnresolved => "couples a joint that is not a transferred joint",
+            Self::CoupledPrimAbsent => "couples a path that is no prim of the stage",
         }
     }
 
-    /// The cause, as the predicate of several joints.
-    pub(super) const fn several(self) -> &'static str {
+    /// The cause of the joint's give-up: unreadable where the joint breaks
+    /// §16.4.
+    const fn cause(self) -> Cause {
         match self {
-            Self::FrameMalformed => "have a malformed frame",
-            Self::BodyNotTransferred => "name a body that is not a transferred prim",
-            Self::NoBody => "name no body",
-            Self::CouplingUnresolved => "couple a joint that is not a transferred joint",
+            Self::BodyAbsent | Self::CoupledPrimAbsent => Cause::Unreadable,
+            Self::FrameMalformed
+            | Self::BodyNotTransferred
+            | Self::NoBody
+            | Self::CouplingUnresolved => Cause::Undecoded,
         }
     }
 }
@@ -351,23 +352,17 @@ impl super::Builder<'_, '_, '_, '_> {
             .collect()
     }
 
-    /// Leaves the joint `id` at `path` out of the document for `rejection`.
     fn reject_joint(
         &mut self,
         id: JointId,
         rejection: JointRejection,
-        path: String,
         rejected: &mut BTreeSet<JointId>,
     ) {
         self.tallies.given_up.push(GivenUpRecord::new(
             &id,
-            format_args!(
-                "{}: the joint {}",
-                UsdLossCode::JointRejected.kind(),
-                rejection.one()
-            ),
+            rejection.cause(),
+            format_args!("the joint {}", rejection.one()),
         ));
-        self.tallies.rejected_joints.push((rejection, path));
         rejected.insert(id);
     }
 
@@ -520,7 +515,11 @@ impl super::Builder<'_, '_, '_, '_> {
                     Some(body) => {
                         let occurrence = crate::ids::occurrence(body);
                         if !occurrences.contains(occurrence.as_str()) {
-                            rejection = Some(JointRejection::BodyNotTransferred);
+                            rejection = Some(if self.stage.holds_no_prim(body) {
+                                JointRejection::BodyAbsent
+                            } else {
+                                JointRejection::BodyNotTransferred
+                            });
                             break;
                         }
                         Some(JointOperand::occurrence(
@@ -540,7 +539,7 @@ impl super::Builder<'_, '_, '_, '_> {
                     .then_some(JointRejection::NoBody)
             });
             if let Some(rejection) = rejection {
-                self.reject_joint(id, rejection, path, &mut rejected);
+                self.reject_joint(id, rejection, &mut rejected);
                 continue;
             }
             // A coupling needs each joint it couples.
@@ -558,8 +557,17 @@ impl super::Builder<'_, '_, '_, '_> {
                     continue;
                 }
                 let Some(ids) = self.coupled_joints(&data.coupled) else {
-                    let rejection = JointRejection::CouplingUnresolved;
-                    self.reject_joint(id, rejection, path, &mut rejected);
+                    let rejection = if data
+                        .coupled
+                        .iter()
+                        .flatten()
+                        .any(|target| self.stage.holds_no_prim(target))
+                    {
+                        JointRejection::CoupledPrimAbsent
+                    } else {
+                        JointRejection::CouplingUnresolved
+                    };
+                    self.reject_joint(id, rejection, &mut rejected);
                     continue;
                 };
                 coupled_joints = ids;
@@ -661,11 +669,43 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
             }
             let mut dropped = data.dropped.clone();
+            if matches!(data.kind, JointType::Revolute | JointType::Prismatic)
+                && matches!((data.lower, data.upper), (Some(lower), Some(upper)) if lower > upper)
+            {
+                dropped.push("physics:lowerLimit and physics:upperLimit (reversed)".to_owned());
+            }
             if data.kind == JointType::Distance && data.min_distance.is_some() {
                 dropped.push("physics:minDistance".to_owned());
             }
-            if generic.is_some() {
-                // The kind states the locked axes, and its limits the free ones.
+            let design = self.ctx.depth() >= DecodeDepth::Design;
+            let feature = if design {
+                let feature = self.joint_feature(&path, &data, &joint);
+                if feature.is_none() {
+                    self.tallies
+                        .joint_properties
+                        .push(format!("{path}: the design joint feature"));
+                }
+                feature
+            } else {
+                self.joints_beyond_depth = true;
+                None
+            };
+            if feature.is_some() {
+                dropped.retain(|name| {
+                    !(data.real_options.iter().any(|(option, value)| {
+                        let factor = if option.contains("coneAngle") {
+                            std::f64::consts::PI / 180.0
+                        } else if option == "physics:breakForce" {
+                            self.kilograms_per_unit * self.scale
+                        } else {
+                            self.kilograms_per_unit * self.scale * self.scale
+                        };
+                        option == name && (value * factor).is_finite()
+                    }) || data.bool_options.iter().any(|(option, _)| option == name)
+                        || (data.cone_axis.is_some() && name == "physics:axis"))
+                });
+            }
+            if generic.is_some() || (data.kind == JointType::Generic && feature.is_some()) {
                 dropped.retain(|name| {
                     !["transX", "transY", "transZ", "rotX", "rotY", "rotZ"]
                         .into_iter()
@@ -682,19 +722,6 @@ impl super::Builder<'_, '_, '_, '_> {
                     .joint_properties
                     .push(format!("{path}: {property}"));
             }
-            let design = self.ctx.depth() >= DecodeDepth::Design;
-            let feature = if design {
-                let feature = self.joint_feature(&path, &data, &joint);
-                if feature.is_none() {
-                    self.tallies
-                        .joint_properties
-                        .push(format!("{path}: the design joint feature"));
-                }
-                feature
-            } else {
-                self.joints_beyond_depth = true;
-                None
-            };
             let joint_id = joint.id.clone();
             self.ir.model.assembly_joints.push(joint);
             self.admit("usd_joint")?;
@@ -739,7 +766,60 @@ impl super::Builder<'_, '_, '_, '_> {
         }
         let sides: [crate::joint::Side; 2] = sides.try_into().ok()?;
         let features = &self.joint_features;
-        let design = crate::joint::design(joint, axis, sides, &|id| features.get(id).cloned())?;
+        let mut design = crate::joint::design(joint, axis, sides, &|id| features.get(id).cloned())?;
+        if data.kind == JointType::Generic {
+            design.native_options.insert(
+                cadmpeg_ir::codec_name!("usd:jointType"),
+                cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(
+                    cadmpeg_core::text::NonBlankString::new("PhysicsJoint".to_owned())?,
+                )),
+            );
+            if let cadmpeg_ir::design::ops::shared::JointKind::Motion { drives, .. } =
+                &mut design.kind
+            {
+                design.kind =
+                    crate::joint::generic_motion(&data.limits, self.scale, std::mem::take(drives));
+            }
+        }
+        for (name, value) in &data.real_options {
+            use cadmpeg_ir::design::options::NativeOption;
+            let option = if name.contains("coneAngle") {
+                cadmpeg_ir::scalar::Angle::new(value.to_radians())
+                    .map(|value| NativeOption::Angle(Dimension::Literal(value)))
+            } else {
+                let factor = if name == "physics:breakForce" {
+                    self.kilograms_per_unit * self.scale
+                } else {
+                    self.kilograms_per_unit * self.scale * self.scale
+                };
+                FiniteReal::new(value * factor)
+                    .map(|value| NativeOption::Real(Dimension::Literal(value)))
+            };
+            if let (Some(key), Some(option)) = (
+                cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("usd"), name),
+                option,
+            ) {
+                design.native_options.insert(key, option);
+            }
+        }
+        if let Some(axis) = data.cone_axis {
+            design.native_options.insert(
+                cadmpeg_ir::codec_name!("usd:physics:axis"),
+                cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(
+                    cadmpeg_core::text::NonBlankString::new(axis.to_owned())?,
+                )),
+            );
+        }
+        for (name, value) in &data.bool_options {
+            if let Some(key) =
+                cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("usd"), name)
+            {
+                design.native_options.insert(
+                    key,
+                    cadmpeg_ir::design::options::NativeOption::Bool(Dimension::Literal(*value)),
+                );
+            }
+        }
         let id = crate::ids::joint_feature(path);
         let name = self.stage.find(path).map(|prim| prim.name.clone());
         self.ir.design.features.push(Feature {
@@ -754,15 +834,15 @@ impl super::Builder<'_, '_, '_, '_> {
             },
             placement: None,
             component: Some(component),
-            driven_by: None,
             native_ref: Some(path.to_owned()),
         });
         Some(id)
     }
 
     /// The definition a joint at `path` belongs to, with the occurrence path
-    /// from it to each body: the prototype of the nearest occurrence prim
-    /// above the joint that places both bodies, or the stage.
+    /// from it to each body: the stage for a world side, otherwise the
+    /// nearest occurrence prim above the joint that places both bodies, or
+    /// the stage. A shared ancestor cannot state a world joint per instance.
     fn joint_component(
         &self,
         path: &str,
@@ -782,6 +862,7 @@ impl super::Builder<'_, '_, '_, '_> {
             None
         };
         let mut candidates = Vec::new();
+        let world = bodies.iter().any(Option::is_none);
         let mut prefix = path;
         while let Some(end) = prefix.rfind('/').filter(|end| *end > 0) {
             prefix = &prefix[..end];
@@ -791,8 +872,16 @@ impl super::Builder<'_, '_, '_, '_> {
                 .iter()
                 .find(|record| record.id == occurrence)
             {
+                if world
+                    && products::sole_placement(&model.occurrences, &placed.prototype).is_none()
+                {
+                    return None;
+                }
                 candidates.push(placed.prototype.clone());
             }
+        }
+        if world {
+            candidates.clear();
         }
         candidates.push(crate::ids::stage());
         candidates.into_iter().find_map(|component| {

@@ -8,21 +8,14 @@ use super::{AnnotationKey, AnnotationTarget, Annotations};
 use crate::document::{ArenaHome, ArenaName, CadIr, Topology};
 use crate::native::NativeRecord;
 
-/// The id and the delta records of each evaluation and process state of `ir`
-/// that has content.
+/// The id and the delta records of each evaluation of `ir` that has content.
 pub(crate) fn deltas(ir: &CadIr) -> impl Iterator<Item = (&str, &Topology)> {
-    let evaluations = ir.design.evaluations.iter().filter_map(|evaluation| {
+    ir.design.evaluations.iter().filter_map(|evaluation| {
         Some((
             evaluation.id.as_str(),
             &evaluation.content.as_ref()?.delta.records,
         ))
-    });
-    let states = ir
-        .process
-        .states
-        .iter()
-        .filter_map(|state| Some((state.id.as_str(), &state.content.as_ref()?.delta.records)));
-    evaluations.chain(states)
+    })
 }
 
 /// The `(qualifier, record)` ids of each record of each delta of [`deltas`].
@@ -37,13 +30,13 @@ pub(crate) fn delta_records(ir: &CadIr) -> BTreeSet<(&str, &str)> {
         .collect()
 }
 
-/// The ids of the records of the design and process arenas of `ir`, which
-/// the model index leaves out.
-pub(crate) fn design_and_process_records(ir: &CadIr) -> BTreeSet<&str> {
+/// The ids of the records of the design arenas of `ir`, which the model
+/// index leaves out.
+pub(crate) fn design_records(ir: &CadIr) -> BTreeSet<&str> {
     ir.arenas()
         .record_ids()
         .into_iter()
-        .filter(|(arena, _)| matches!(arena.home(), ArenaHome::Design | ArenaHome::Process))
+        .filter(|(arena, _)| arena.home() == ArenaHome::Design)
         .flat_map(|(_, (_, ids))| ids)
         .collect()
 }
@@ -176,7 +169,7 @@ impl Removed {
     }
 
     /// Whether `key` names a removed record, a record of the delta of a
-    /// removed evaluation or process state, or a removed record of a delta.
+    /// removed evaluation, or a removed record of a delta.
     pub(crate) fn names(&self, key: &AnnotationKey) -> bool {
         match key.target() {
             AnnotationTarget::Entity(id) => self.entities.contains(id),
@@ -200,5 +193,14 @@ impl Annotations {
     pub(crate) fn remove(&mut self, removed: &Removed) {
         self.provenance.retain(|key, _| !removed.names(key));
         self.exactness.retain(|key, _| !removed.names(key));
+    }
+
+    /// Retains each key whose [`AnnotationKey::owner`] is a record of `ir`
+    /// (a record of an arena or a native record) or a record `retained`
+    /// keeps. The annotations of each record a decoder dropped leave with it
+    /// (§3.3).
+    pub fn retain_records_of(&mut self, ir: &CadIr, mut retained: impl FnMut(&str) -> bool) {
+        let named = entities(ir, false);
+        self.retain_entities(|owner| named.contains(owner) || retained(owner));
     }
 }
