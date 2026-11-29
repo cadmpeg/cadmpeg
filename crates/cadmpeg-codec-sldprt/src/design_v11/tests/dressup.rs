@@ -377,3 +377,67 @@ fn a_distance_angle_chamfer_retains_both_bindings() {
         crate::loss::SldprtLossCode::DesignChamferReferenceUnread.kind()
     );
 }
+
+#[test]
+fn a_distance_angle_chamfer_keeps_stored_values_its_display_text_rounds() {
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::scalar::{Angle, InteriorAngle, Length};
+    // The display text states the distance in another unit to two places and
+    // the angle to whole degrees; the stored operands are 0.79375 mm and an
+    // angle a rounding step away from 45 degrees.
+    let mut ir = part_with_history(
+        br#"<Keywords Name="Part"><Chamfer Name="Chamfer1" id="9"><Dimension Name="D1">0.03</Dimension><Dimension Name="D2">45deg</Dimension></Chamfer></Keywords>"#,
+        &[("moChamfer_c", "Chamfer1", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let stored_distance = PositiveLength::new(0.79375).unwrap();
+    let stored_angle =
+        InteriorAngle::try_from(Angle::new(std::f64::consts::FRAC_PI_4 - 1.0e-14).unwrap())
+            .unwrap();
+    let source = ir
+        .model
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Chamfer1"))
+        .unwrap();
+    source.evaluation.edit(|definition, _| {
+        let FeatureDefinition::Operation(OldOperation::Chamfer { groups, .. }) = definition else {
+            panic!("expected chamfer")
+        };
+        groups[0].edges = EdgeSelection::Native("edges".into());
+        groups[0].spec = ChamferSpec::DistanceAngle {
+            distance: stored_distance,
+            angle: stored_angle,
+        };
+    });
+    let (timeline, _, typed) = typed_timeline(&ir, &native);
+    let feature = timeline_feature(&timeline, "Chamfer1");
+    let FeatureOperation::Chamfer(chamfer) = &feature.definition.operation else {
+        panic!("expected typed chamfer")
+    };
+    assert_eq!(
+        chamfer
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("sldprt:chamfer_distance")),
+        Some(&NativeOption::Length(Dimension::Literal(Length::from(
+            stored_distance
+        ))))
+    );
+    assert_eq!(
+        chamfer
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("sldprt:chamfer_angle")),
+        Some(&NativeOption::Angle(Dimension::Literal(
+            Angle::new(stored_angle.get()).unwrap()
+        )))
+    );
+    assert_eq!(
+        typed.chamfer_reference_unread.unwrap().code,
+        crate::loss::SldprtLossCode::DesignChamferReferenceUnread.kind()
+    );
+}
