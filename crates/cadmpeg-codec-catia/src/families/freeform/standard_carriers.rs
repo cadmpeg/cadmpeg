@@ -41,7 +41,9 @@ const PLANE_BOUNDS_TOLERANCE_MM: f64 = 0.05;
 const ZERO_EXTENT_TOLERANCE_MM: f64 = 1.0e-5;
 const NONZERO_EXTENT_MIN_MM: f64 = 1.0e-3;
 const DIRECTRIX_FIT_TOLERANCE_MM: f64 = 0.0005;
+// resource-cap: MAX_ALIAS_DEPTH = 4
 const MAX_ALIAS_DEPTH: usize = 3;
+// resource-cap: MAX_BSPLINE_PCURVE_KNOTS = 2
 const MAX_BSPLINE_PCURVE_KNOTS: usize = 4096;
 
 /// Recover missing plane normals for standard `00 33 32` plane faces whose
