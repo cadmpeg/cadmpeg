@@ -459,7 +459,7 @@
             "kind": "feature",
             "value": "fcstd:design:feature#Sketch"
           },
-          "position": 10,
+          "position": 9,
           "scope": "fcstd:model:product_definition#document:root",
           "source_settings": {},
           "value": {
@@ -496,7 +496,7 @@
             "kind": "feature",
             "value": "fcstd:design:feature#Sketch"
           },
-          "position": 9,
+          "position": 10,
           "scope": "fcstd:model:product_definition#document:root",
           "source_settings": {},
           "value": {

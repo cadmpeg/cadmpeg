@@ -437,9 +437,6 @@ pub(crate) enum SldprtLossCode {
     /// Export generates partitions with no producer or persistent-id
     /// attribute, so feature outputs and face and body names are not written.
     WriterProducerAttributesOmitted,
-    /// Export writes each native sketch with its profile body, which native top-level sketches
-    /// do not hold.
-    WriterNativeSketchProfileBodyKept,
     /// Export writes the named native sketches of one circle about the origin with a
     /// coincidence of the circle's centre and the origin point that the document does not state.
     WriterNativeSketchOriginRelationAdded,
@@ -462,6 +459,8 @@ pub(crate) enum SldprtLossCode {
     /// Export writes no history record for the named features, whose result
     /// body the output does not hold, nor for the records that need them.
     WriterFeatureResultAbsent,
+    /// Export does not write the named records of the design.
+    WriterDesignRecordsOmitted,
     /// Export writes the sketches without the named constraints.
     WriterSketchConstraintsOmitted,
     /// Export bounds the named edges by their vertices, without their range.
@@ -886,7 +885,6 @@ impl SldprtLossCode {
             Self::WriterNativeSketchLaneOrphan => "writer.native-sketch-lane-orphan",
             Self::WriterNativeBodyIdentityOmitted => "writer.native-body-identity-omitted",
             Self::WriterProducerAttributesOmitted => "writer.producer-attributes-omitted",
-            Self::WriterNativeSketchProfileBodyKept => "writer.native-sketch-profile-body-kept",
             Self::WriterNativeSketchOriginRelationAdded => {
                 "writer.native-sketch-origin-relation-added"
             }
@@ -899,6 +897,7 @@ impl SldprtLossCode {
             Self::WriterActiveConfigurationAssumed => "writer.active-configuration-assumed",
             Self::WriterFeaturesOmitted => "writer.features-omitted",
             Self::WriterFeatureResultAbsent => "writer.feature-result-absent",
+            Self::WriterDesignRecordsOmitted => "writer.design-records-omitted",
             Self::WriterSketchConstraintsOmitted => "writer.sketch-constraints-omitted",
             Self::WriterEdgeRangesOmitted => "writer.edge-ranges-omitted",
             Self::WriterPmiOmitted => "writer.pmi-omitted",
@@ -1022,7 +1021,6 @@ impl SldprtLossCode {
             Self::WriterNativeSketchLaneOrphan => Severity::Warning,
             Self::WriterNativeBodyIdentityOmitted => Severity::Warning,
             Self::WriterProducerAttributesOmitted => Severity::Warning,
-            Self::WriterNativeSketchProfileBodyKept => Severity::Warning,
             Self::WriterNativeSketchOriginRelationAdded => Severity::Warning,
             Self::WriterConfigurationIdentityAssigned => Severity::Warning,
             Self::WriterBodiesOmitted => Severity::Warning,
@@ -1033,6 +1031,7 @@ impl SldprtLossCode {
             Self::WriterActiveConfigurationAssumed => Severity::Warning,
             Self::WriterFeaturesOmitted => Severity::Warning,
             Self::WriterFeatureResultAbsent => Severity::Warning,
+            Self::WriterDesignRecordsOmitted => Severity::Warning,
             Self::WriterSketchConstraintsOmitted => Severity::Warning,
             Self::WriterEdgeRangesOmitted => Severity::Warning,
             Self::WriterPmiOmitted => Severity::Warning,
@@ -1281,7 +1280,6 @@ impl SldprtLossCode {
             Self::WriterNativeSketchLaneOrphan => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterNativeBodyIdentityOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterProducerAttributesOmitted => LossTaxonomy::ParametricRecordOmitted,
-            Self::WriterNativeSketchProfileBodyKept => LossTaxonomy::MetadataNotTransferred,
             Self::WriterNativeSketchOriginRelationAdded => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterConfigurationIdentityAssigned => LossTaxonomy::MetadataNotTransferred,
             Self::WriterBodiesOmitted => LossTaxonomy::GeometryNotTransferred,
@@ -1292,6 +1290,7 @@ impl SldprtLossCode {
             Self::WriterActiveConfigurationAssumed => LossTaxonomy::MetadataNotTransferred,
             Self::WriterFeaturesOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterFeatureResultAbsent => LossTaxonomy::ParametricRecordOmitted,
+            Self::WriterDesignRecordsOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterSketchConstraintsOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterEdgeRangesOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::WriterPmiOmitted => LossTaxonomy::PmiOmitted,
@@ -1868,7 +1867,6 @@ mod tests {
                 "writer.native-sketch-lane-orphan",
                 "writer.native-body-identity-omitted",
                 "writer.producer-attributes-omitted",
-                "writer.native-sketch-profile-body-kept",
                 "writer.native-sketch-origin-relation-added",
                 "writer.configuration-identity-assigned",
                 "writer.bodies-omitted",
@@ -1879,6 +1877,7 @@ mod tests {
                 "writer.active-configuration-assumed",
                 "writer.features-omitted",
                 "writer.feature-result-absent",
+                "writer.design-records-omitted",
                 "writer.sketch-constraints-omitted",
                 "writer.edge-ranges-omitted",
                 "writer.pmi-omitted",

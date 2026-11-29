@@ -18,7 +18,6 @@ mod homogeneous_poles;
 mod lane_members;
 mod leaf_sweep;
 mod metadata_members;
-mod native_skeleton;
 mod normalization;
 mod parameters_extrude;
 mod patterns_history;
