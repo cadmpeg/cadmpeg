@@ -173,6 +173,7 @@ impl<T: JsonSchema, O: MemberOrder> JsonSchema for Members<T, O> {
 /// An operand that picks geometry or design entities.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{O}Selection"))]
 #[serde(deny_unknown_fields, bound = "")]
 pub struct Selection<O: MemberOrder> {
     /// The state the picks resolve in.
@@ -222,6 +223,7 @@ pub enum Anchor {
 /// The members of a selection.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{O}Picks"))]
 #[serde(
     tag = "kind",
     content = "value",
@@ -709,7 +711,7 @@ impl Witness {
     deny_unknown_fields
 )]
 pub enum PickDomain {
-    /// An interval of an edge.
+    /// An interval in the parameter of the edge's carrier.
     EdgeInterval {
         /// The start of the interval.
         start: FiniteReal,
@@ -813,6 +815,7 @@ impl Ord for PickDomainKey<'_> {
 /// propagation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{O}RuleTerm"))]
 #[serde(deny_unknown_fields, bound = "")]
 pub struct RuleTerm<O: MemberOrder> {
     /// The rule.

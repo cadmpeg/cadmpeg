@@ -226,10 +226,6 @@ fn arena_identity_types_enforce_the_entity_identity_grammar() {
         "fcstd:design:spreadsheet#Sheet"
     );
     check!(
-        crate::presentation::PresentationId,
-        "fcstd:presentation:document#0"
-    );
-    check!(
         crate::semantic_annotations::SemanticAnnotationId,
         "rhino:dimension:annotation#4"
     );

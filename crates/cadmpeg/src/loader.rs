@@ -55,7 +55,11 @@ fn print_load_notice(path: &Path, document: &LoadedDocument) {
     if let Some(loss) = &document.stale_sidecar {
         eprintln!("warning: {}: {}", loss.code, loss.message);
     }
-    for entry in &document.read_report {
+    for entry in document
+        .read_report
+        .iter()
+        .flat_map(|report| &report.losses)
+    {
         eprintln!("warning: {}: {}", entry.code, entry.message);
     }
     if let Some(note) = scope_note(document.ir.scope()) {
@@ -148,9 +152,15 @@ fn load(
         ReadFailure::ResourceLimit(limit) => {
             ApplicationError::from(cadmpeg_core::CodecError::ResourceLimit(limit))
         }
-        ReadFailure::StrictRejected { report, entry } => {
-            ConversionRefusal::StrictReadRejected { report, entry }.into()
+        ReadFailure::StrictRejected {
+            report,
+            entry,
+            depth,
+        } => ConversionRefusal::StrictReadRejected {
+            report: cadmpeg_ir::report::decode::DecodeReport::of_cadir_read(report, depth),
+            entry,
         }
+        .into(),
         _ if names_decode_sidecar(path) => anyhow!(
             "{} is a decode sidecar; pass the CADIR document beside it",
             path.display()
@@ -169,13 +179,14 @@ fn load(
             SidecarLoad::Stale(loss) => {
                 LoadedDocument::read(read, input_bytes).with_stale_sidecar(loss)
             }
-            SidecarLoad::Matching(sidecar) => {
+            SidecarLoad::Matching(sidecar, notes) => {
                 let DecodeSidecar {
                     report, fidelity, ..
                 } = *sidecar;
-                let (document, read_report, fidelity) = read
+                let (document, mut read_report, fidelity) = read
                     .with_sidecar(fidelity)
                     .map_err(|error| anyhow!("{}: {error}", path.display()))?;
+                read_report.extend(notes);
                 LoadedDocument::restored(document, report, fidelity, input_bytes)
                     .with_read_report(read_report)
             }
@@ -286,6 +297,54 @@ mod tests {
             .expect("the load reports the stale sidecar");
         assert_eq!(loss.code, cadmpeg_ir::source_fidelity::sidecar_stale_kind());
         assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+    }
+
+    #[test]
+    fn newer_report_and_root_member_keep_fidelity_but_unknown_fidelity_is_stale() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("part.cadir.json");
+        let text = CadIr::empty().to_canonical_json().unwrap();
+        std::fs::write(&path, &text).unwrap();
+        let report =
+            DecodeReport::of_cadir_read(Vec::new(), cadmpeg_core::decode::DecodeDepth::Full);
+        let fidelity =
+            SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b"source"));
+        let sidecar = DecodeSidecar::bind_sha256(
+            cadmpeg_ir::hash::digest::Sha256Digest::digest(text.as_bytes()),
+            report,
+            fidelity.clone(),
+        );
+        let sidecar_path = cadmpeg_ir::decode_sidecar_path(&path).unwrap();
+        let mut wire = json::to_value(sidecar).unwrap();
+        wire["report"]["future"] = cadmpeg_core::json!(true);
+        wire["future"] = cadmpeg_core::json!(true);
+        std::fs::write(&sidecar_path, wire.to_string()).unwrap();
+        let load = || {
+            load_artifact(
+                &InputCatalog::with_builtins(),
+                &path,
+                &DecodeOptions::default(),
+                Some(ForcedInput::Cadir),
+            )
+            .unwrap()
+        };
+        let loaded = load();
+        assert_eq!(loaded.fidelity(), Some(&fidelity));
+        let losses = &loaded.read_report.as_ref().unwrap().losses;
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == cadmpeg_ir::source_fidelity::sidecar_report_unread_kind()));
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "read/member.ignored"));
+        wire["fidelity"]["future"] = cadmpeg_core::json!(true);
+        std::fs::write(sidecar_path, wire.to_string()).unwrap();
+        let loaded = load();
+        assert!(loaded.fidelity().is_none());
+        assert_eq!(
+            loaded.stale_sidecar.unwrap().code,
+            cadmpeg_ir::source_fidelity::sidecar_stale_kind()
+        );
     }
     #[test]
     fn a_record_the_read_gives_up_takes_its_sidecar_annotations() {

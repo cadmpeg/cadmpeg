@@ -64,6 +64,7 @@ fn fixture_with_flags(
             geometry: None,
             planar_z_noise: None,
             tail_marker: None,
+            construction: None,
         });
     }
     let profiles = profile_entities

@@ -166,7 +166,6 @@ fn parameter_tolerances_need_a_quantity() {
     let mut ir = document();
     let mut text = parameter("text", ValueKind::Text);
     text.tolerance = Some(Tolerance::Basic);
-    text.decimals = Some(2);
     let mut angle = parameter("angle", ValueKind::Quantity(Quantity::ANGLE));
     angle.tolerance = Some(Tolerance::Fit {
         fit: LimitsAndFits {
@@ -185,7 +184,6 @@ fn parameter_tolerances_need_a_quantity() {
     }));
     ir.design.parameters.extend([angle, length, text]);
     assert_finding(&ir, "states a tolerance but its kind is no quantity");
-    assert_finding(&ir, "states `decimals` but its kind is no quantity");
     assert_finding(&ir, "states a fit but its kind is no length");
     assert_finding(&ir, "is not below its upper deviation");
 }

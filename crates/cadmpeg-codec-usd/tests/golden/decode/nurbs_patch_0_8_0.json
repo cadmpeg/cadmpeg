@@ -24,9 +24,9 @@
         {
           "color": {
             "a": 1.0,
-            "b": 0.800000011920929,
-            "g": 0.4000000059604645,
-            "r": 0.20000000298023224
+            "b": 0.9063317593127924,
+            "g": 0.6651850891023338,
+            "r": 0.48452920783154513
           },
           "id": "usd:stage:body#/Surfaces/Bilinear",
           "kind": "sheet",
@@ -963,7 +963,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -977,7 +976,6 @@
             "usd:stage:occurrence#/Surfaces/Bilinear",
             "usd:stage:occurrence#/Surfaces/Trimmed"
           ],
-          "representations": [],
           "source_name": "Surfaces",
           "storage": {
             "kind": "embedded"
@@ -993,7 +991,6 @@
           "kind": "object",
           "native_ref": "/Surfaces/Bilinear",
           "occurrences": [],
-          "representations": [],
           "source_name": "Bilinear",
           "storage": {
             "kind": "embedded"
@@ -1009,7 +1006,6 @@
           "kind": "object",
           "native_ref": "/Surfaces/Trimmed",
           "occurrences": [],
-          "representations": [],
           "source_name": "Trimmed",
           "storage": {
             "kind": "embedded"
@@ -1023,7 +1019,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Surfaces"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -1033,8 +1028,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {},
     "scope": {

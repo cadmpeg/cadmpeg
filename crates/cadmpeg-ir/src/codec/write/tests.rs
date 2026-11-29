@@ -160,7 +160,6 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
             value: None,
             display: None,
             tolerance: None,
-            decimals: None,
             comment: None,
             native_options: std::collections::BTreeMap::new(),
             source_settings: std::collections::BTreeMap::new(),
@@ -1723,7 +1722,6 @@ fn negated_parameter(key: &str, depth: usize) -> crate::design::parameter::Desig
         value: None,
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: std::collections::BTreeMap::default(),
         source_settings: std::collections::BTreeMap::default(),
@@ -1793,48 +1791,4 @@ fn the_cadir_writer_restates_an_expression_past_its_bound() {
             crate::design::expr::Expression::Source { tokens, .. }
         ) if tokens.is_empty()
     ));
-}
-
-/// `repro` outside every record is written unstated where it passes the
-/// document bound.
-#[test]
-fn the_cadir_writer_writes_repro_past_the_document_bound_unstated() {
-    let mut ir = unit_cube().unwrap();
-    let finding = Finding {
-        rule: crate::rule_name!("test.unresolved-link"),
-        check: Check::NativeLinks,
-        severity: Severity::Error,
-        entity: None,
-        related: Vec::new(),
-        message: "unresolved link".into(),
-    };
-    ir.repro = Some(Box::new(crate::repro::BundleMetadata {
-        signature: crate::repro::Signature::new(
-            &finding,
-            crate::codec_id!("cadir"),
-            crate::repro::Stage::Check,
-        ),
-        roots: Vec::new(),
-        context: (0..crate::bounds::MAX_DOCUMENT_DEPTH)
-            .fold(crate::attributes::AttributeJson::Null, |inner, _| {
-                crate::attributes::AttributeJson::Array(vec![inner])
-            }),
-        manifest: Vec::new(),
-        incomplete_reason: None,
-    }));
-    let plan = CadirEncoder
-        .plan(EncodeInput::new(&ir, None))
-        .expect("repro past the bound does not refuse the write");
-    assert!(
-        plan.report()
-            .losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "value.unwritable"
-                && loss.message.contains("repro"))
-    );
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    let read = CadIr::from_json(std::str::from_utf8(&written).unwrap())
-        .expect("the written bytes read back");
-    assert!(read.repro.is_none());
 }

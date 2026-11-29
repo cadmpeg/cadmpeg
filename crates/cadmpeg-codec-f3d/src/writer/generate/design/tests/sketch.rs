@@ -7,7 +7,7 @@ use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, FrameValue, InputReference, InputRole, Relation,
     Subject,
 };
-use cadmpeg_ir::design::container::Container;
+use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
@@ -65,7 +65,6 @@ pub(super) fn feature(name: &str, operation: FeatureOperation) -> Feature {
         },
         placement: None,
         component: None,
-        driven_by: None,
         native_ref: None,
     }
 }
@@ -510,6 +509,150 @@ pub(super) fn decoded_points(decoded: &CadIr) -> Vec<[f64; 3]> {
 
 pub(super) fn near(a: [f64; 3], b: [f64; 3]) -> bool {
     (0..3).all(|axis| (a[axis] - b[axis]).abs() <= TOLERANCE)
+}
+
+fn make_unordered(ir: &mut CadIr) {
+    for container in &mut ir.design.containers {
+        if let Container::Ordered { id, members, .. } = container {
+            *container = Container::Unordered {
+                id: id.clone(),
+                kind: UnorderedKind::Group,
+                members: members.iter().cloned().collect(),
+            };
+        }
+    }
+    for scope in &mut ir.design.scopes {
+        scope.current.clear();
+    }
+}
+
+fn timeline_less_sketches() -> CadIr {
+    let (source, _) = scoped_sketches();
+    let (_, mut ir) = write(&source);
+    make_unordered(&mut ir);
+    let wire = serde_json::to_vec(&ir).expect("CADIR serializes");
+    cadmpeg_core::serde_erase::json::from_slice(&wire).expect("CADIR deserializes")
+}
+
+#[test]
+fn sketches_are_written_beside_an_empty_native_namespace() {
+    let (mut ir, _) = scoped_sketches();
+    make_unordered(&mut ir);
+    crate::test_support::native_fixture::add_empty_f3d_native(&mut ir);
+    let (report, decoded) = write(&ir);
+    for sketch in &ir.design.sketches {
+        assert!(!report.losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted" && loss.message.contains(sketch.id.as_str())
+        }));
+    }
+    assert!(decoded.model.sketch_entities.iter().any(|entity| matches!(
+        entity.geometry.definition(),
+        cadmpeg_ir::sketches::SketchGeometryDefinition::Circle { radius, .. }
+            if (radius.get() - 20.0).abs() < TOLERANCE
+    )));
+}
+
+#[test]
+fn sketches_without_a_body_are_reported_when_unwritten() {
+    let (mut ir, _) = scoped_sketches();
+    make_unordered(&mut ir);
+    ir.geometry = CadIr::empty().geometry;
+    crate::test_support::native_fixture::add_empty_f3d_native(&mut ir);
+    let sketch = ir.design.sketches[0].id.to_string();
+    let (report, _) = write(&ir);
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted" && loss.message.contains(&sketch)
+        }),
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
+fn unwritten_timeline_less_sketches_are_reported() {
+    let ir = timeline_less_sketches();
+    assert!(!ir.design.sketches.is_empty());
+    let (report, decoded) = write(&ir);
+    for sketch in &ir.design.sketches {
+        let written = decoded
+            .design
+            .sketches
+            .iter()
+            .any(|item| item.id == sketch.id);
+        let charged = report.losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted" && loss.message.contains(sketch.id.as_str())
+        });
+        assert_eq!(charged, !written, "{}: {:#?}", sketch.id, report.losses);
+    }
+    for entity in &ir.design.sketch_entities {
+        let written = decoded
+            .design
+            .sketch_entities
+            .iter()
+            .any(|item| item.id == entity.id);
+        let charged = report.losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted" && loss.message.contains(entity.id.as_str())
+        });
+        assert_eq!(charged, !written, "{}: {:#?}", entity.id, report.losses);
+    }
+    for constraint in &ir.design.sketch_constraints {
+        let written = decoded
+            .design
+            .sketch_constraints
+            .iter()
+            .any(|item| item.id == constraint.id);
+        let charged = report.losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted"
+                && loss.message.contains(constraint.id.as_str())
+        });
+        assert_eq!(charged, !written, "{}: {:#?}", constraint.id, report.losses);
+    }
+}
+
+#[test]
+fn edited_timeline_less_sketch_is_reported_as_omitted() {
+    let mut ir = timeline_less_sketches();
+    let circle = ir.design.sketch_entities.iter_mut().find(|entity| {
+        matches!(&entity.definition, EntityDefinition::Free(PlanarCurve::Circle { radius, .. }) if (radius.get() - 20.0).abs() < TOLERANCE)
+    }).expect("decoded circle");
+    if let EntityDefinition::Free(PlanarCurve::Circle { radius, .. }) = &mut circle.definition {
+        *radius = PositiveLength::new(25.0).expect("a radius");
+    }
+    let entity = circle.id.clone();
+    let sketch = circle.sketch.clone();
+    let (report, decoded) = write(&ir);
+    assert!(!decoded.design.sketches.iter().any(|item| item.id == sketch));
+    for id in [sketch.as_str(), entity.as_str()] {
+        assert!(
+            report
+                .losses
+                .iter()
+                .any(|loss| loss.code.local_code() == "arena.omitted" && loss.message.contains(id)),
+            "{id}: {:#?}",
+            report.losses
+        );
+    }
+}
+
+#[test]
+fn unwritten_sketches_are_named_when_model_arenas_are_held() {
+    let (source, _) = scoped_sketches();
+    let (_, mut ir) = write(&source);
+    make_unordered(&mut ir);
+    assert!(ir.model.omitted_arenas_held());
+    let (report, decoded) = write(&ir);
+    for sketch in &ir.design.sketches {
+        let written = decoded
+            .design
+            .sketches
+            .iter()
+            .any(|item| item.id == sketch.id);
+        let named = report.losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted" && loss.message.contains(sketch.id.as_str())
+        });
+        assert_eq!(named, !written, "{}: {:#?}", sketch.id, report.losses);
+    }
 }
 
 #[test]

@@ -523,12 +523,12 @@ fn distinguishes_absent_and_malformed_part_extrusion_flags() {
             extrusion_definition(result),
             FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "Part::Extrusion"
         ));
-        assert_eq!(result.report().losses.len(), 1);
-        assert!(result.report().losses.iter().all(|loss| {
-            loss.code.namespace() == "fcstd"
-                && loss.code.local_code() == "feature.native-kind-retained"
-                && loss.severity == cadmpeg_ir::report::Severity::Blocking
-        }));
+        crate::test_support::assert_native_feature_losses(
+            result,
+            &["Extrusion"],
+            "feature.native-kind-retained",
+            false,
+        );
     };
 
     for target in ["Solid", "Reversed", "Symmetric"] {
@@ -698,12 +698,12 @@ fn distinguishes_absent_and_malformed_revolution_flags() {
         assert!(
             matches!(definition(result, name), FeatureDefinition::Operation(FeatureOperation::Native { kind: value, .. }) if value.as_str() == kind)
         );
-        assert_eq!(result.report().losses.len(), 1);
-        assert!(result.report().losses.iter().all(|loss| {
-            loss.code.namespace() == "fcstd"
-                && loss.code.local_code() == "feature.revolution-not-transferred"
-                && loss.severity == cadmpeg_ir::report::Severity::Blocking
-        }));
+        crate::test_support::assert_native_feature_losses(
+            result,
+            &[name],
+            "feature.revolution-not-transferred",
+            false,
+        );
     };
 
     for (name, target) in [
@@ -1513,12 +1513,12 @@ fn distinguishes_absent_and_malformed_helix_carriers() {
             matches!(actual, FeatureDefinition::Operation(FeatureOperation::Native { kind: value, .. }) if value.as_str() == kind),
             "{name} expected native {kind}, got {actual:?}"
         );
-        assert_eq!(result.report().losses.len(), 1);
-        assert!(result.report().losses.iter().all(|loss| {
-            loss.code.namespace() == "fcstd"
-                && loss.code.local_code() == "feature.native-kind-retained"
-                && loss.severity == cadmpeg_ir::report::Severity::Blocking
-        }));
+        crate::test_support::assert_native_feature_losses(
+            result,
+            &[name],
+            "feature.native-kind-retained",
+            false,
+        );
     };
 
     for (object, name) in [
