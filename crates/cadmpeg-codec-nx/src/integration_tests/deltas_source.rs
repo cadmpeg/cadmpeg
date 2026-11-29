@@ -117,7 +117,7 @@ fn deltas_round_trip_compares_inflated_source_at_nonzero_container_offset() {
         .unwrap();
     assert!(sidecar.matches(json.as_bytes()));
     let reopened = CadIr::from_json(&json).unwrap();
-    assert!(findings(&reopened, Some(&sidecar.fidelity)).is_empty());
+    assert!(findings(&reopened, sidecar.fidelity.as_ref()).is_empty());
 }
 
 #[test]

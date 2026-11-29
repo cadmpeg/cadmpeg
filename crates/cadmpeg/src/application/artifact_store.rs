@@ -438,6 +438,7 @@ pub(super) fn persist_decode_sidecar(
         ));
     };
     let mut fidelity = fidelity.as_ref().clone();
+    fidelity.discard_cadir_read_records();
     fidelity.annotations = annotations;
     let sidecar = DecodeSidecar::bind_sha256(cadir_sha256.clone(), report, fidelity);
     let mut bytes = sidecar.to_canonical_json()?.into_bytes();
