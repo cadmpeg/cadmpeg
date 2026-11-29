@@ -1038,8 +1038,11 @@ impl ParameterPlan {
             .written
             .iter()
             .zip(indices.iter().copied())
-            .zip(last_ordinal.saturating_add(1)..)
-            .map(|((parameter, record_index), ordinal)| {
+            .zip(1..)
+            .map(|((parameter, record_index), position)| {
+                let ordinal = last_ordinal.checked_add(position).ok_or_else(|| {
+                    CodecError::NotImplemented("F3D parameter ordinal exceeds u32".into())
+                })?;
                 parameter.record(
                     class_tag.clone(),
                     record_index,
