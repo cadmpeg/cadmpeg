@@ -77,6 +77,8 @@ cadmpeg_ir::loss_codes! {
     ExpressionParameterIncomplete => ("expression.parameter-incomplete", Warning, FeatureHistoryRetained),
     /// Feature-history operations remain native-only without neutral semantics.
     FeatureNativeKindRetained => ("feature.native-kind-retained", Warning, FeatureHistoryRetained),
+    /// A native operation value cannot be stated in the design layer.
+    FeatureNativeValueOmitted => ("feature.native-value-omitted", Warning, FeatureHistoryRetained),
     /// Feature family identities transferred; construction semantics unresolved.
     FeatureFamilyConstructionUnresolved => ("feature.family-construction-unresolved", Warning, FeatureHistoryRetained),
     /// Typed feature output lineage is missing, duplicated, or unresolved.
@@ -237,6 +239,7 @@ mod tests {
                 "configuration.state-unresolved",
                 "expression.parameter-incomplete",
                 "feature.native-kind-retained",
+                "feature.native-value-omitted",
                 "feature.family-construction-unresolved",
                 "feature.output-lineage-incomplete",
                 "feature.construction-incomplete",

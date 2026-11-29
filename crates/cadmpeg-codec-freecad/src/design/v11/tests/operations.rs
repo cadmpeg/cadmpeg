@@ -8,6 +8,124 @@ use super::{cadir_round_trip, decode, CORE_OPERATIONS, DESIGN_HISTORY};
 use crate::test_support::test_archive::{archive, archive_entries};
 
 #[test]
+fn native_features_keep_scalar_values_binder_controls_and_import_source() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::options::{BlankText, NativeOption};
+    use cadmpeg_ir::{Codec, DecodeOptions};
+    use std::io::Cursor;
+
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4"><Object type="PartDesign::FeatureBase" name="Base"/><Object type="PartDesign::SubShapeBinder" name="Bind"/><Object type="PartDesign::SubShapeBinder" name="External"/><Object type="Part::ImportStep" name="Import"/></Objects>
+<ObjectData Count="4">
+<Object name="Base"><Properties Count="7"><Property name="Length" type="App::PropertyLength"><Float value="12"/></Property><Property name="Enabled" type="App::PropertyBool"><Bool value="true"/></Property><Property name="LabelText" type="App::PropertyString"><String value=" "/></Property><Property name="CustomWidth" type="App::PropertyLength"><Float value="3"/></Property><Property name="CustomAngle" type="App::PropertyAngle"><Float value="90"/></Property><Property name="Unsupported" type="App::PropertyArea"><Float value="5"/></Property><Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Length" expression="6 mm * 2"/></ExpressionEngine></Property></Properties></Object>
+<Object name="Bind"><Properties Count="4"><Property name="Support" type="App::PropertyXLinkSubList"><XLinkSubList count="1"><XLink name="Base" sub="Edge1"/></XLinkSubList></Property><Property name="Offset" type="App::PropertyFloat"><Float value="-2.5"/></Property><Property name="Fuse" type="App::PropertyBool"><Bool value="true"/></Property><Property name="MakeFace" type="App::PropertyBool"><Bool value="false"/></Property></Properties></Object>
+<Object name="External"><Properties Count="1"><Property name="Support" type="App::PropertyXLinkSubList"><XLinkSubList count="1"><XLink file="external.FCStd" name="Part" sub="Face1"/></XLinkSubList></Property></Properties></Object>
+<Object name="Import"><Properties Count="1"><Property name="FileName" type="App::PropertyString"><String value="source.step"/></Property></Properties></Object>
+</ObjectData></Document>"#;
+    let result = crate::FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let ir = result.ir();
+    let feature = |name: &str| {
+        ir.design
+            .features
+            .iter()
+            .find(|feature| feature.id.as_str().ends_with(name))
+            .unwrap()
+    };
+    let options = |name: &str| {
+        let FeatureOperation::Native { native_options, .. } = &feature(name).definition.operation
+        else {
+            panic!("native {name}")
+        };
+        native_options
+    };
+    let base = options("#Base");
+    let length = ir
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| {
+            parameter.owner
+                == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+                    feature("#Base").id.clone(),
+                ))
+                && parameter
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == "Length")
+        })
+        .unwrap();
+    assert_eq!(
+        base["fcstd:Length"],
+        NativeOption::Length(Dimension::Parameter(length.id.clone()))
+    );
+    assert!(ir
+        .model
+        .parameters
+        .iter()
+        .any(|parameter| parameter.id == length.id && parameter.expression == "6 mm * 2"));
+    assert_eq!(
+        base["fcstd:Enabled"],
+        NativeOption::Bool(Dimension::Literal(true))
+    );
+    assert_eq!(
+        base["fcstd:LabelText"],
+        NativeOption::Blank(BlankText::new(" ".to_owned()).unwrap())
+    );
+    assert!(!base.contains_key("fcstd:Unsupported"));
+    assert_eq!(
+        base["fcstd:CustomWidth"],
+        NativeOption::Length(Dimension::Literal(
+            cadmpeg_ir::scalar::Length::new(3.0).unwrap()
+        ))
+    );
+    assert_eq!(
+        base["fcstd:CustomAngle"],
+        NativeOption::Angle(Dimension::Literal(
+            cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_2).unwrap()
+        ))
+    );
+    let binder = options("#Bind");
+    assert_eq!(
+        binder["fcstd:Fuse"],
+        NativeOption::Bool(Dimension::Literal(true))
+    );
+    assert_eq!(
+        binder["fcstd:MakeFace"],
+        NativeOption::Bool(Dimension::Literal(false))
+    );
+    assert!(binder.contains_key("fcstd:Offset"));
+    assert!(
+        matches!(&binder["fcstd:Support"], NativeOption::OrderedSelection(selection)
+        if matches!(&selection.picks, cadmpeg_ir::design::selection::Picks::Named(picks)
+            if matches!(picks.as_slice(), [pick] if matches!(&pick.target,
+                cadmpeg_ir::design::selection::PickTarget::Native { within: Some(cadmpeg_ir::design::selection::NativeOwner::Feature(id)) } if id == &feature("#Base").id))))
+    );
+    let imported = options("#Import");
+    assert!(
+        matches!(&imported["fcstd:FileName"], NativeOption::Text(Dimension::Literal(value)) if value.as_str() == "source.step")
+    );
+    assert!(
+        matches!(&imported["fcstd:format"], NativeOption::Text(Dimension::Literal(value)) if value.as_str() == "step")
+    );
+    let omitted_code = crate::loss::FreecadLossCode::FeatureNativeValueOmitted
+        .note("")
+        .code;
+    for (name, missing) in [("#Base", "Unsupported"), ("#External", "binder support")] {
+        assert!(result.report().losses.iter().any(|loss| {
+            loss.code == omitted_code
+                && loss.message.contains(feature(name).id.as_str())
+                && loss.message.contains(missing)
+        }));
+    }
+    crate::test_support::test_archive::assert_valid_document(ir);
+}
+
+#[test]
 fn pad_and_pocket_state_their_profiles_and_bound_extents() {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};

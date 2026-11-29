@@ -24,6 +24,13 @@ A saved `.cadir.json` holds the neutral layers `geometry`, `model`, and `design`
 - A `native_ref` with a format prefix must name a native record when the document holds that format's native namespace. A key without a prefix, or a key whose namespace is absent, is accepted.
 - A semantic annotation has no `order`; its `native_ref` is optional. Its stated tolerances are nonzero and use canonical units.
 
+Some version 10 feature operands have no version 11 operation yet. A saved document states these operations as `Unresolved` with their family and reports the omitted definition. The affected families are:
+
+- **Fusion:** work planes, axes and points; unthreaded holes; combine, mirror, circular and path patterns; shell; body and face moves, offsets, replacement and deletion; split, draft and thicken; loft and sweep; primitives and coils; edge flanges and hems; patch, stitch, trim, extend and ruled surfaces; decals, boundary fill, and mesh imports. Some extrudes, revolves, fillets and chamfers also remain unresolved when their operands cannot be projected.
+- **SolidWorks:** holes and cosmetic threads; linear, mirror and curve patterns; chamfers; drafted and up-to extrudes; some revolves and fillets; shell, draft, rib, sweep, loft, combine and delete body; body and face moves, thicken, offset, knit, trim, extend, fill, split, cut with surface, dome and helix.
+- **NX:** holes, symbolic threads, blocks, trim body, extract, sew, thicken, offset and delete body.
+- **FreeCAD:** datum planes, lines, points and coordinate systems; sweep and helical sweep, helix, shell, thickness, offsets, scale, ruled and section curves, wire primitives and face making. Some extrudes, revolutions, fillets, chamfers, primitives, lofts, Booleans, drafts, holes and patterns remain unresolved when their operands cannot be projected.
+
 ## Document layout
 
 | Version 10 | Version 11 |
