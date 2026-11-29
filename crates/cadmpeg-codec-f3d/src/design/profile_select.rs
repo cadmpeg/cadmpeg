@@ -5234,6 +5234,7 @@ fn resolve_profile_curve_regions(
         .iter()
         .find(|source| source.id == sketch)?;
     let mut regions = Vec::new();
+    let mut unions = Vec::new();
     let mut curve_cursor = 0usize;
     for (ordinal, record_index) in group.members().iter().enumerate() {
         let selection = resolution.profile_curves.iter().find(|selection| {
@@ -5246,52 +5247,66 @@ fn resolve_profile_curve_regions(
         if !selection.valid_layout() {
             return None;
         }
-        for loops in selection.regions() {
-            let mut outer = None;
-            let mut holes = Vec::new();
-            let mut used = HashSet::new();
-            for loop_ in loops {
-                let end = curve_cursor.checked_add(loop_.entries.len())?;
-                let selected = curves.get(curve_cursor..end)?;
-                curve_cursor = end;
-                let mut distinct = HashSet::new();
-                if selected
-                    .iter()
-                    .flatten()
-                    .any(|curve| !distinct.insert(curve))
-                {
-                    return None;
-                }
-                let mut matches = source
-                    .profiles
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, profile)| profile_matches_entry_candidates(profile, selected));
-                let (index, _) = matches.next()?;
-                if matches.next().is_some() {
-                    return None;
-                }
-                let index = u32::try_from(index).ok()?;
-                if !used.insert(index) {
-                    return None;
-                }
-                if loop_.outer {
-                    if outer.replace(index).is_some() {
+        for stored_group in &selection.groups {
+            let mut group_regions = Vec::new();
+            for loops in std::iter::once(&stored_group.region).chain(&stored_group.further) {
+                let mut outer = None;
+                let mut holes = Vec::new();
+                let mut used = HashSet::new();
+                for loop_ in loops {
+                    let end = curve_cursor.checked_add(loop_.entries.len())?;
+                    let selected = curves.get(curve_cursor..end)?;
+                    curve_cursor = end;
+                    let mut distinct = HashSet::new();
+                    if selected
+                        .iter()
+                        .flatten()
+                        .any(|curve| !distinct.insert(curve))
+                    {
                         return None;
                     }
-                } else {
-                    holes.push(index);
+                    let mut matches =
+                        source.profiles.iter().enumerate().filter(|(_, profile)| {
+                            profile_matches_entry_candidates(profile, selected)
+                        });
+                    let (index, _) = matches.next()?;
+                    if matches.next().is_some() {
+                        return None;
+                    }
+                    let index = u32::try_from(index).ok()?;
+                    if !used.insert(index) {
+                        return None;
+                    }
+                    if loop_.outer {
+                        if outer.replace(index).is_some() {
+                            return None;
+                        }
+                    } else {
+                        holes.push(index);
+                    }
                 }
+                group_regions.push(SketchProfileRegion::loops(outer?, holes).ok()?);
             }
-            let region = SketchProfileRegion::loops(outer?, holes).ok()?;
-            if !regions.contains(&region) {
-                regions.push(region);
+            let (first, further) = group_regions.split_first()?;
+            let selected = if group_union::further_loop_regions_compose_first(further, first) {
+                unions.push(first.clone());
+                further
+            } else {
+                group_regions.as_slice()
+            };
+            for region in selected {
+                if !regions.contains(region) {
+                    regions.push(region.clone());
+                }
             }
         }
     }
     if curve_cursor != curves.len() {
         return None;
     }
+    // A later member can repeat a group whose first region is the union of
+    // its further regions; the further regions still cover it.
+    regions.retain(|region| !unions.contains(region));
     PlanarProfileRef::sketch_regions(sketch, regions)
         .ok()
         .map(ProfileRef::Planar)
