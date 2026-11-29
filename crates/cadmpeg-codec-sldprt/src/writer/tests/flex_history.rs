@@ -1395,7 +1395,7 @@ fn semantic_writer_round_trips_flex_operations() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Flex Name="Bend" Type="Flex" id="44" Mode="Bending" Axis="0,1,0"><Dimension Name="Angle">30deg</Dimension></Flex></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -1459,7 +1459,7 @@ fn semantic_writer_round_trips_all_flex_modes() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Flex Name="Bend" Type="Flex" id="1" Mode="Bending" Axis="1,0,0"><Dimension Name="Angle">10deg</Dimension></Flex>
             <Flex Name="Twist" Type="Flex" id="2" Mode="Twisting" Axis="0,1,0"><Dimension Name="Angle">20deg</Dimension></Flex>
@@ -1550,7 +1550,7 @@ fn semantic_writer_retains_partial_native_flex_construction() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Flex Name="Axis" Type="Flex" id="1" Mode="Bending" Axis="0,0,0"><Dimension Name="Angle">10deg</Dimension></Flex>
             <Flex Name="Angle" Type="Flex" id="2" Mode="Twisting" Axis="0,1,0"><Dimension Name="Angle">NaNrad</Dimension></Flex>
@@ -1626,7 +1626,7 @@ fn semantic_writer_preserves_native_feature_leaf_text() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><MacroFeature Name="Custom" Type="Macro" id="70">prefix<Dimension Name="A">1</Dimension><Definition Name="Payload" Type="Definition" Language="expr">a &amp; b &lt; c</Definition>suffix<Dimension Name="B">2</Dimension></MacroFeature></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -1744,7 +1744,7 @@ fn semantic_writer_removes_deleted_history_records() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Keep" SourceIndex="0"/><Configuration Name="Delete" SourceIndex="1"/><Feature Name="Keep" Type="Custom" id="80"/><Feature Name="Delete" Type="Custom" id="81"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -1791,7 +1791,7 @@ fn semantic_writer_reorders_nested_history_records() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Folder Name="Parent" Type="Folder" id="90">prefix<Item Name="A" Type="Custom" id="91"/>middle<Item Name="B" Type="Custom" id="92"/></Folder></Keywords>"#,
     ));
     let decoded = SldprtCodec

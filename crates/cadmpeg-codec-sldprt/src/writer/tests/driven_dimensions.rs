@@ -229,7 +229,7 @@ fn a_kept_history_writes_a_reader_of_a_driven_parameter_with_its_value() {
     );
     source.extend(crate::test_support::container::make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="7"><Dimension Name="Input">2</Dimension><Dimension Name="Result">Input + 1</Dimension><Dimension Name="Spare">Input * 3</Dimension></Feature></Keywords>"#,
     ));
     let decoded = SldprtCodec

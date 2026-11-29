@@ -44,7 +44,7 @@ fn part_with_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> CadIr {
 }
 
 fn with_history(mut source: Vec<u8>, keywords: &[u8], classes: &[(&str, &str, u32)]) -> Vec<u8> {
-    source.extend(make_block(0x42, "Contents/Keywords", keywords));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source.extend(make_block(
         0x42,
         "Contents/Config-0-ResolvedFeatures",

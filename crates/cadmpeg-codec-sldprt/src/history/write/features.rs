@@ -1229,7 +1229,7 @@ mod tests {
         let mut source = sldprt_with_body(&triangle_body());
         source.extend(make_block(
             0x42,
-            "Contents/Keywords",
+            "swXmlContents/KeyWords",
             br#"<Keywords><Feature Name="MatrizL1" Type="MatrizL" id="132"><Dimension Name="D1">15</Dimension></Feature></Keywords>"#,
         ));
         source.extend(make_block(
@@ -1485,7 +1485,7 @@ mod tests {
             let mut source = sldprt_with_body(&triangle_body());
             source.extend(make_block(
                 0x42,
-                "Contents/Keywords",
+                "swXmlContents/KeyWords",
                 br#"<Keywords><Feature Name="MatrizL1" Type="MatrizL" id="132"><Dimension Name="D1">15</Dimension></Feature></Keywords>"#,
             ));
             source.extend(make_block(
@@ -1530,7 +1530,7 @@ mod tests {
         let mut source = sldprt_with_body(&triangle_body());
         source.extend(make_block(
             0x42,
-            "Contents/Keywords",
+            "swXmlContents/KeyWords",
             br#"<Keywords><Feature Name="MatrizL1" Type="MatrizL" id="132"><Dimension Name="D1">15</Dimension></Feature></Keywords>"#,
         ));
         source.extend(make_block(
@@ -1550,7 +1550,7 @@ mod tests {
         let mut source = sldprt_with_body(&triangle_body());
         source.extend(make_block(
             0x42,
-            "Contents/Keywords",
+            "swXmlContents/KeyWords",
             br#"<Keywords><Feature Name="Low" Type="MatrizL" id="1"><Dimension Name="D1">15</Dimension></Feature><Feature Name="High" Type="MatrizL" id="4294967294"><Dimension Name="D1">15</Dimension></Feature></Keywords>"#,
         ));
         let written = written_with_an_added_datum_point(&source);

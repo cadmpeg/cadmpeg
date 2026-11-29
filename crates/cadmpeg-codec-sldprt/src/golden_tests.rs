@@ -633,7 +633,7 @@ fn assert_legacy_history_preconditions(bytes: &[u8]) {
     let keywords = scan
         .blocks
         .iter()
-        .find(|block| block.section.name() == Some("Contents/Keywords"))
+        .find(|block| block.section.name() == Some("swXmlContents/KeyWords"))
         .expect("frozen Keywords block");
     assert_eq!(keywords.payload.as_slice(), br#"<Keywords Name="Bracket"><Configuration Name="Default" Material="Steel" DisplayState="Shaded"/><Extrusion Name="Boss" Type="BossExtrude" id="7" Scope="Body1"><Dimension Name="Depth">12.5mm</Dimension><EquationDrivenCurve Name="Profile" id="8"/></Extrusion></Keywords>"#);
     let partition = scan

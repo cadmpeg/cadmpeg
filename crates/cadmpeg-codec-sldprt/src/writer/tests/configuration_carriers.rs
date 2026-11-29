@@ -376,7 +376,7 @@ fn semantic_writer_round_trips_active_configuration() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default"/><Configuration Name="Manufacturing &amp; QA"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -567,7 +567,7 @@ fn semantic_writer_remaps_partition_without_remapping_resolved_features() {
     let mut source = outer_header();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -646,7 +646,7 @@ fn semantic_writer_allocates_partition_index_without_remapping_resolved_features
     let mut source = outer_header();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -1679,7 +1679,7 @@ fn semantic_writer_preserves_idless_feature_tree_nodes() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Root" Type="Folder" id="1"><Folder Name="Group"><Sketch Name="Profile" Type="Sketch" id="2"/></Folder></Feature></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -1860,7 +1860,7 @@ fn semantic_writer_preserves_dimension_attributes() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth" Driven="true" EquationId="D1@Boss">12mm</Dimension></Extrusion></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -1902,7 +1902,7 @@ fn semantic_writer_preserves_evaluated_equation_values() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth" Value="24mm" EquationId="D1@Boss">Width * 2</Dimension></Extrusion></Keywords>"#,
     ));
     let decoded = SldprtCodec

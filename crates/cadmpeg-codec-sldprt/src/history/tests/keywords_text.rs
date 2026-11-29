@@ -265,7 +265,7 @@ fn a_nested_application_element_decodes_and_its_document_reads_back() {
         let mut source = sldprt_with_body(&triangle_body());
         source.extend(make_block(
             0x42,
-            "Contents/Keywords",
+            "swXmlContents/KeyWords",
             nested_application(depth).as_bytes(),
         ));
         let decoded = SldprtCodec
