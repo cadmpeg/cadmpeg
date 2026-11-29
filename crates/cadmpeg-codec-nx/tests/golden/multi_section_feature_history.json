@@ -42,9 +42,36 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "combine",
                 "value": {
-                  "family": "combine"
+                  "native_options": {},
+                  "op": {
+                    "kind": "join"
+                  },
+                  "source_settings": {},
+                  "target": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-index#6466"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-indices#6476,127"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },

@@ -38,6 +38,136 @@ fn sketch() -> LegacyOperation {
     }
 }
 
+#[test]
+fn extrude_preserves_native_profile_and_output() {
+    use cadmpeg_ir::design::options::{BodyForm, Boolean};
+    use cadmpeg_ir::design::selection::Picks;
+    use cadmpeg_ir::features::extents::{
+        ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
+    };
+    use cadmpeg_ir::features::operation_settings::BooleanOp;
+    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
+
+    let source = feature(
+        "extrude",
+        1,
+        LegacyOperation::Extrude {
+            profile: ProfileRef::Planar(PlanarProfileRef::Native("nx:profile#1".to_owned())),
+            direction: ExtrudeDirection::Unresolved {},
+            start: ExtrudeStart::Unresolved {},
+            extent: ExtrudeExtent::OneSided {
+                side: ExtrudeSide {
+                    termination: LinearTermination::Unresolved {},
+                    draft: None,
+                },
+            },
+            op: BooleanOp::NewBody,
+            solid: Some(true),
+            face_maker: None,
+            inner_wire_taper: None,
+            length_along_profile_normal: None,
+            allow_multi_profile_faces: None,
+        },
+    );
+    let FeatureOperation::Extrude(projected) = operation(&source).unwrap() else {
+        panic!("extrude")
+    };
+    assert!(matches!(projected.profile.picks, Picks::Unread));
+    assert_eq!(
+        projected.profile.native.unwrap().as_slice()[0].as_str(),
+        "nx:profile#1"
+    );
+    assert_eq!(projected.output.body, Some(BodyForm::Solid));
+    assert_eq!(projected.output.boolean, Some(Boolean::NewBody));
+    assert!(projected.direction.is_none());
+    assert!(projected.span.is_none());
+}
+
+#[test]
+fn combine_preserves_operation_and_input_local_selections() {
+    use cadmpeg_ir::design::ops::shared::ToolDisposition;
+    use cadmpeg_ir::design::options::BooleanOp;
+    use cadmpeg_ir::design::selection::Picks;
+    use cadmpeg_ir::features::operation_settings::{BooleanKind, CombineDestination};
+    use cadmpeg_ir::features::CombineOperands;
+
+    let target = BodySelection::Native("nx:target#1".to_owned());
+    let tools = BodySelection::local(
+        vec!["nx:body#2".to_owned(), "nx:body#3".to_owned()],
+        "nx:tools#1".to_owned(),
+    )
+    .unwrap();
+    let mut ir = CadIr::empty();
+    ir.model.features.push(feature(
+        "combine",
+        1,
+        LegacyOperation::Combine {
+            operands: CombineOperands::new(target, tools).unwrap(),
+            op: BooleanKind::Cut,
+            keep_tools: false,
+            destination: CombineDestination::TargetComponent,
+        },
+    ));
+    project_ir(&mut ir);
+    let FeatureOperation::Combine(combine) = &ir.design.features[0].definition.operation else {
+        panic!("combine")
+    };
+    assert_eq!(combine.op, Some(BooleanOp::Cut));
+    assert_eq!(
+        combine
+            .target
+            .as_ref()
+            .unwrap()
+            .native
+            .as_ref()
+            .unwrap()
+            .as_slice(),
+        ["nx:target#1"]
+    );
+    assert!(matches!(&combine.tools.picks, Picks::Named(members) if members.as_slice().len() == 2));
+    assert_eq!(
+        combine.tools.native.as_ref().unwrap().as_slice(),
+        ["nx:tools#1"]
+    );
+    assert_eq!(combine.tools_after, Some(ToolDisposition::Consumed));
+    assert_eq!(design_findings(&ir), Vec::<String>::new());
+}
+
+#[test]
+fn combine_with_current_tool_leaves_disposition_unstated_and_charges_loss() {
+    use cadmpeg_ir::features::operation_settings::{BooleanKind, CombineDestination};
+    use cadmpeg_ir::features::CombineOperands;
+
+    let tool = body("tool");
+    let mut ir = CadIr::empty();
+    ir.geometry.bodies.push(tool.clone());
+    ir.model.features.push(feature(
+        "combine",
+        1,
+        LegacyOperation::Combine {
+            operands: CombineOperands::new(
+                BodySelection::Native("nx:target#1".to_owned()),
+                BodySelection::Resolved {
+                    bodies: vec![tool.id].try_into().unwrap(),
+                    native: "nx:tools#1".to_owned(),
+                },
+            )
+            .unwrap(),
+            op: BooleanKind::Cut,
+            keep_tools: false,
+            destination: CombineDestination::TargetComponent,
+        },
+    ));
+    let (_, losses) = project_charging(&mut ir);
+    let FeatureOperation::Combine(combine) = &ir.design.features[0].definition.operation else {
+        panic!("combine")
+    };
+    assert!(combine.tools_after.is_none());
+    assert!(losses.iter().any(|loss| loss.code
+        == NxLossCode::CombineToolDispositionUnresolved.kind()
+        && loss.message.contains("nx:feature-history:feature#combine")));
+}
+
 fn equations() -> LegacyOperation {
     LegacyOperation::TreeNode {
         role: FeatureTreeNodeRole::Equations,
