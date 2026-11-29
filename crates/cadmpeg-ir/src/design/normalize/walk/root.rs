@@ -251,6 +251,7 @@ impl Walk for FeatureOperation {
             Self::Sketch(_)
             | Self::SpatialSketch(_)
             | Self::Spreadsheet(_)
+            | Self::MaterialRemoval
             | Self::Unresolved { family: _ } => Ok(()),
         }
     }

@@ -358,6 +358,7 @@ pub(super) fn operation_families() -> Vec<OperationFamily> {
         RigidGroup,
         ComponentPattern,
         MirrorComponents,
+        MaterialRemoval,
     ]
 }
 
@@ -373,6 +374,7 @@ pub(super) fn feature_operations() -> Vec<FeatureOperation> {
         FeatureOperation::Sketch(id("sketch", 1)),
         FeatureOperation::SpatialSketch(id("spatial-sketch", 1)),
         FeatureOperation::Spreadsheet(id("spreadsheet", 1)),
+        FeatureOperation::MaterialRemoval,
         FeatureOperation::Stored {
             bodies: Some(vec![id("body", 1)]),
             tessellations: vec![id("tessellation", 1)],

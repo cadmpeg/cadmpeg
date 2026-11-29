@@ -794,6 +794,7 @@ impl WireWalk for FeatureOperation {
             Self::MirrorComponents(v0) => {
                 v0.walk_wire(owner, out);
             }
+            Self::MaterialRemoval => {}
             Self::Stored {
                 tessellations: _,
                 origin,
