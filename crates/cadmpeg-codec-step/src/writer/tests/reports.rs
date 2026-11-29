@@ -176,7 +176,7 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
                     .try_into()
                     .expect("identity grammar"),
                 cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Text,
-                "TextNote".into(),
+                Some("TextNote".into()),
                 Some("native-note".into()),
             )
         });

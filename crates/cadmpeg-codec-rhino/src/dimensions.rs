@@ -1503,6 +1503,7 @@ pub(crate) fn project(
     key: &str,
     name: Option<&str>,
     object: &str,
+    model_space: bool,
 ) -> Result<
     (
         cadmpeg_ir::semantic_annotations::SemanticAnnotation,
@@ -1724,7 +1725,7 @@ pub(crate) fn project(
     }
 
     // Model-space text point via the dimension plane (stored UV, not world xyz).
-    let position = (!dimension.use_default_text_point)
+    let position = (model_space && !dimension.use_default_text_point)
         .then(|| {
             let [u, v] = dimension.user_text_point.get();
             let origin = dimension.plane.origin.get();
@@ -1805,7 +1806,7 @@ pub(crate) fn project(
             cadmpeg_ir::ids::Identity::try_from(object)
                 .map_err(|error| cadmpeg_core::CodecError::malformed(error.to_string()))?,
             SemanticAnnotationKind::Dimension,
-            runtime_type.to_owned(),
+            Some(runtime_type.to_owned()),
             Some(object.to_owned()),
         )
     };
@@ -1834,6 +1835,7 @@ pub(crate) fn semantic_json(dimension: &Dimension) -> Result<String, cadmpeg_cor
         "embedded-history-dimension",
         None,
         "rhino:dimension:annotation#embedded-history-dimension",
+        false,
     )?;
     crate::wire::canonical_json(&DimensionJson(&annotation))
 }
@@ -2464,6 +2466,53 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn text_position_requires_model_space() {
+        let family = [3.0_f64, 4.0, 8.0, 9.0]
+            .into_iter()
+            .flat_map(f64::to_le_bytes)
+            .collect::<Vec<_>>();
+        let plane = plane_bytes(
+            [10.0, 20.0, 30.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0, -30.0],
+        );
+        let bytes = dimension_payload(1, &family, [0; 16], &plane, Some([2.0, 3.0]));
+        let dimension = test_decode(
+            &bytes,
+            LINEAR,
+            0..bytes.len(),
+            MillimeterScale::IDENTITY,
+            ArchiveVersion::V8,
+        )
+        .unwrap();
+        let project = |model_space| {
+            super::project(
+                &dimension,
+                "test",
+                None,
+                "rhino:dimension:annotation#test",
+                model_space,
+            )
+            .unwrap()
+            .0
+        };
+        let model = project(true);
+        let page = project(false);
+        assert_eq!(model.position.unwrap().get(), [12.0, 23.0, 30.0]);
+        assert!(page.position.is_none());
+        for key in [
+            "user_text_point",
+            "plane_origin",
+            "plane_x_axis",
+            "plane_y_axis",
+        ] {
+            assert_eq!(page.parameters.get(key), model.parameters.get(key));
+            assert!(page.parameters.contains_key(key));
+        }
+    }
+
+    #[test]
     fn dimension_semantic_json_matches_the_projection() {
         let family = [3.0_f64, 4.0, 8.0, 9.0]
             .into_iter()
@@ -2483,6 +2532,7 @@ pub(crate) mod tests {
             "embedded-history-dimension",
             None,
             "rhino:dimension:annotation#embedded-history-dimension",
+            false,
         )
         .expect("dimension projection");
         let baseline = cadmpeg_core::json!({
