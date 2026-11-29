@@ -33,6 +33,7 @@ mod persistence;
 mod placement;
 mod product;
 mod topology_transfer;
+mod visibility;
 mod writer;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1208,6 +1209,7 @@ impl CodecBackend for FcstdCodec {
             } else {
                 gui::Graph::default()
             };
+            visibility::project(&mut ir, &gui_graph, &products.parents);
             design::hide_intermediate_bodies(&mut ir, &intermediate);
             if ctx.depth() >= DecodeDepth::Design {
                 design::v11::project(
