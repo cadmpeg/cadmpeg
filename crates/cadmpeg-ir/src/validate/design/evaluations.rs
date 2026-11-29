@@ -370,7 +370,11 @@ pub(super) fn check_evaluations(
                             crate::rule!("design.state-base-names-stated-rollback-position", "state base names {position}; a stated rollback position is spelled through its member"),
                         );
                     }
-                    if !current_positions(index, scope).contains(&position) {
+                    let stated = index
+                        .scopes
+                        .get(scope)
+                        .is_none_or(|scope| scope.unstated.is_none());
+                    if stated && !current_positions(index, scope).contains(&position) {
                         super::error(
                             findings,
                             id,
@@ -575,6 +579,7 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
     for scope in &ir.design.scopes {
         let entity = scope.definition.as_str();
         let spanned = index.spanned_definitions(entity);
+        let marked = index.spans_marked(&spanned);
         let spanned: Vec<&ProductDefinition> = spanned
             .iter()
             .filter_map(|definition| index.definitions.get(definition).copied())
@@ -632,7 +637,7 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
                     ),
                 );
             }
-            if !owned.contains(body.as_str()) {
+            if !marked && !owned.contains(body.as_str()) {
                 super::error(
                     findings,
                     entity,
@@ -651,7 +656,8 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
             .chain(&scope.unproduced)
             .map(crate::ids::BodyId::as_str)
             .collect();
-        for body in required.difference(&here) {
+        let stated = scope.unstated.is_none();
+        for body in required.difference(&here).filter(|_| stated) {
             super::error(
                 findings,
                 body,
@@ -756,9 +762,7 @@ fn check_stored_features(index: &DesignRecords<'_>, findings: &mut Vec<Finding>)
         else {
             continue;
         };
-        let spanned = index
-            .scope_of(MemberKey::Feature(feature))
-            .map(|scope| index.spanned_definitions(scope));
+        let scope = index.scope_of(MemberKey::Feature(feature));
         for tessellation in named {
             let id = tessellation.as_str();
             match tessellations.get(id) {
@@ -771,10 +775,7 @@ fn check_stored_features(index: &DesignRecords<'_>, findings: &mut Vec<Finding>)
                     ),
                 ),
                 Some(Meshed::Definition { definition, .. }) => {
-                    if spanned
-                        .as_ref()
-                        .is_some_and(|spanned| !spanned.contains(definition.as_str()))
-                    {
+                    if scope.is_some_and(|scope| !index.may_span(scope, definition.as_str())) {
                         super::error(
                             findings,
                             holder,

@@ -687,6 +687,22 @@ impl<'a> DesignRecords<'a> {
         spanned
     }
 
+    /// Whether the document lets the scope span `definition` (§5.1): it spans
+    /// it, or spans a marked definition, which may place it.
+    pub(in crate::validate) fn may_span(&self, scope: &str, definition: &str) -> bool {
+        let spanned = self.spanned_definitions(scope);
+        spanned.contains(definition) || self.spans_marked(&spanned)
+    }
+
+    /// Whether `spanned` holds a marked definition, which may own a body or
+    /// an occurrence that the document does not state.
+    pub(in crate::validate) fn spans_marked(&self, spanned: &BTreeSet<&str>) -> bool {
+        spanned
+            .iter()
+            .filter_map(|definition| self.definitions.get(definition))
+            .any(|definition| definition.unstated.is_some())
+    }
+
     /// The occurrences whose owner some state restates, whose membership the
     /// current listing does not decide.
     pub(in crate::validate) fn moved_occurrences(&self) -> &BTreeSet<&'a str> {

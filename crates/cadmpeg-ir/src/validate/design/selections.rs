@@ -832,7 +832,7 @@ fn check_principal<'a>(
     let scope = index.scope_of(MemberKey::Container(container.as_str()));
     let elsewhere = matches!((definition, scope), (Some(definition), Some(scope))
         if definition != scope.as_str()
-            && !index.records.spanned_definitions(scope.as_str()).contains(definition));
+            && !index.records.may_span(scope.as_str(), definition));
     if !ordered || elsewhere {
         super::error(findings, site.holder.record(), crate::rule!("design.principal-pick-names-container-not-ordered", "a Principal pick names container {}, which is not an ordered container of the scope that spans its definition", container.as_str()),
         );

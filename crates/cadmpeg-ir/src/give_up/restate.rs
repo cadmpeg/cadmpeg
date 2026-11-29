@@ -9,7 +9,8 @@
 //! leaves its entry's native name alone (§5.7), and a collection whose order
 //! carries no meaning loses the member that names one. A record whose type
 //! has the mark `unstated` loses each list entry and each optional value that
-//! names one, and is marked.
+//! names one, and is marked. A value that is one arm of several needs what it
+//! holds, so the mark covers nothing inside it.
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -337,8 +338,8 @@ pub(crate) struct Restate<'a> {
     dialect: Option<Value>,
     /// The target of a pick restated `Native`.
     native: Value,
-    /// Whether the record being rewritten holds the mark, and whether the
-    /// rewrite removed a member or a value of it.
+    /// Whether the mark of the record being rewritten covers the value, and
+    /// whether the rewrite removed a member or a value of the record.
     marks: Cell<bool>,
     removed: Cell<bool>,
 }
@@ -415,10 +416,13 @@ impl<'a> Restate<'a> {
             .iter()
             .find_map(|key| node.get(*key).and_then(Value::as_array))
         {
-            return match self.branch(branches, value) {
+            let marks = self.marks.replace(false);
+            let fate = match self.branch(branches, value) {
                 Some(branch) => self.walk(branch, value),
                 None => self.opaque(value),
             };
+            self.marks.set(marks);
+            return fate;
         }
         match value {
             Value::String(text) if self.gone.contains(text.as_str()) => Fate::Lost,

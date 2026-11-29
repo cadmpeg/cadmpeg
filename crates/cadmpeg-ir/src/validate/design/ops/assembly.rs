@@ -83,7 +83,7 @@ fn check_owned(
     let Some(scope) = site.scope else {
         return;
     };
-    if !index.spanned_definitions(scope).contains(owner) {
+    if !index.may_span(scope, owner) {
         error(
             findings,
             site.entity,
@@ -1013,7 +1013,8 @@ pub(super) fn check_component(
         return;
     };
     let spanned = index.spanned_definitions(scope);
-    if spanned.len() < 2 || !spanned.contains(component.as_str()) {
+    if !index.spans_marked(&spanned) && (spanned.len() < 2 || !spanned.contains(component.as_str()))
+    {
         error(
             findings,
             feature.id.as_str(),
@@ -1145,7 +1146,7 @@ fn check_own_occurrence(
             && occurrence.prototype.as_str() == prototype
             && owner(index, id).is_some_and(|owner| spanned.contains(owner))
     });
-    if !own {
+    if !own && !index.spans_marked(&spanned) {
         error(
             findings,
             site.entity,
