@@ -622,9 +622,9 @@ pub(crate) fn auxiliary_channels_are_consistent(
     channels: &[TessellationChannel],
 ) -> bool {
     let [b, c, d] = channels else { return false };
-    if (b.item_size(), b.kind(), b.flags()) != (4, 8, 2)
-        || (c.item_size(), c.kind(), c.flags()) != (4, 8, 2)
-        || (d.item_size(), d.kind(), d.flags()) != (1, 8, 2)
+    if (b.item_size(), b.kind(), b.flags()) != (4, "sldprt:8", Some(2))
+        || (c.item_size(), c.kind(), c.flags()) != (4, "sldprt:8", Some(2))
+        || (d.item_size(), d.kind(), d.flags()) != (1, "sldprt:8", Some(2))
     {
         return false;
     }
@@ -790,11 +790,14 @@ fn probe_table(
     for (&(data, end, item_size_field, _), &(_, kind, flags)) in
         ranges.iter().zip(&TABLE_DESCRIPTORS)
     {
+        let Ok(name) = format!("sldprt:{kind}").try_into() else {
+            return Ok(None);
+        };
         let Ok(channel) = TessellationChannel::new(
             cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
             item_size_field,
-            kind,
-            flags,
+            name,
+            Some(flags),
             bytes[data..end].to_vec(),
         ) else {
             return Ok(None);

@@ -53174,13 +53174,11 @@
           "minimum": 0
         },
         "kind": {
-          "description": "Source channel-kind tag.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
+          "description": "Codec-qualified channel kind, `codec:name`.",
+          "$ref": "#/$defs/CodecName"
         },
         "flags": {
-          "description": "Source per-channel flag word.",
+          "description": "Source flag word. Absent when the source states none.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
@@ -53195,7 +53193,6 @@
         "addressing",
         "item_size",
         "kind",
-        "flags",
         "data"
       ]
     },
