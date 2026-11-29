@@ -735,6 +735,17 @@ fn encode_sketch_curve_identity(
         }
     }
     write_reference(&mut record, owner_reference);
+    if let Some(construction) = curve.construction.filter(|_| {
+        matches!(
+            curve.geometry,
+            Some(SketchCurveGeometry::Line { .. } | SketchCurveGeometry::Arc { .. })
+        )
+    }) {
+        record.extend_from_slice(&[0; 9]);
+        record.extend_from_slice(&u32::from(construction).to_le_bytes());
+        record.push(1);
+        write_reference(&mut record, owner_reference);
+    }
     out.extend_from_slice(&record);
     Ok(())
 }

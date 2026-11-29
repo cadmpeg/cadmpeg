@@ -2,6 +2,7 @@
 //! A CAD document together with its load origin.
 
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::source_fidelity::SidecarReport;
 use cadmpeg_ir::{report::decode::DecodeReport, CadIr, CadirRead, DecodeResult, SourceFidelity};
 use cadmpeg_registry::Selection;
 use serde::Serialize;
@@ -75,7 +76,7 @@ pub(crate) enum LoadOrigin {
     /// Decode metadata restored from a neutral document sidecar.
     Restored {
         /// What the decoder transferred and omitted.
-        report: DecodeReport,
+        report: SidecarReport,
         /// Decode-time annotations and retained native records.
         fidelity: Box<SourceFidelity>,
     },
@@ -136,7 +137,7 @@ impl LoadedDocument {
     /// Creates a neutral load whose matching sidecar restores decode origin.
     pub(crate) fn restored(
         ir: CadIr,
-        report: DecodeReport,
+        report: SidecarReport,
         fidelity: SourceFidelity,
         input_bytes: u64,
     ) -> Self {
@@ -191,12 +192,11 @@ impl LoadedDocument {
     }
 
     /// Returns the native decode report, when this document has decoded origin.
-    pub(crate) const fn decode_report(&self) -> Option<&DecodeReport> {
+    pub(crate) fn decode_report(&self) -> Option<&DecodeReport> {
         match &self.origin {
             LoadOrigin::Neutral | LoadOrigin::Read { .. } => None,
-            LoadOrigin::Decoded { report, .. } | LoadOrigin::Restored { report, .. } => {
-                Some(report)
-            }
+            LoadOrigin::Decoded { report, .. } => Some(report),
+            LoadOrigin::Restored { report, .. } => report.typed(),
         }
     }
 
