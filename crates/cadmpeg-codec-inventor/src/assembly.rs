@@ -206,9 +206,8 @@ pub(crate) struct AssemblyProjection {
     /// One definition of external storage per document the occurrences place.
     pub(crate) definitions: Vec<ProductDefinition>,
     pub(crate) occurrences: Vec<Occurrence>,
-    /// Occurrences whose assembly record grounds them and whose placement was built.
+    /// Occurrences whose assembly record grounds them.
     pub(crate) grounded: BTreeSet<OccurrenceId>,
-    pub(crate) grounding_without_placement: usize,
     /// Hidden occurrences below a root occurrence; they stay in native records.
     pub(crate) nested_hidden: usize,
     pub(crate) unresolved_placements: BTreeMap<UnresolvedCause, NonZeroUsize>,
@@ -269,7 +268,6 @@ pub(crate) fn project_occurrences(
     let mut definitions = BTreeMap::<u32, ProductDefinition>::new();
     let mut occurrences = Vec::new();
     let mut grounded = BTreeSet::new();
-    let mut grounding_without_placement = 0;
     let mut unresolved_placements = BTreeMap::new();
     let mut unbuilt_placements = Vec::new();
 
@@ -365,10 +363,6 @@ pub(crate) fn project_occurrences(
         occurrence.native_ref = Some(source.id.clone());
         occurrences.push(occurrence);
         if grounded_record(occurrence_record, &grounding_records).is_some() {
-            if transform.is_none() {
-                grounding_without_placement += 1;
-                continue;
-            }
             ctx.charge_entities(1, "project Inventor occurrence grounding")?;
             grounded.insert(id);
         }
@@ -394,7 +388,6 @@ pub(crate) fn project_occurrences(
         definitions: definitions.into_values().collect(),
         occurrences,
         grounded,
-        grounding_without_placement,
         nested_hidden,
         unresolved_placements,
         unbuilt_placements,
@@ -1554,7 +1547,7 @@ mod tests {
     }
 
     #[test]
-    fn suppressed_grounded_occurrence_without_placement_has_no_invented_joint() {
+    fn suppressed_grounded_occurrence_without_placement_is_grounded() {
         let mut occurrence = assembly_occurrence(7);
         occurrence.related_references = vec![0x8000_0009];
         let projection = project_under_service_full(
@@ -1573,8 +1566,10 @@ mod tests {
         );
         assert_eq!(projection.occurrences[0].suppressed, Some(true));
         assert_eq!(projection.occurrences[0].transform, None);
-        assert!(projection.grounded.is_empty());
-        assert_eq!(projection.grounding_without_placement, 1);
+        assert_eq!(
+            projection.grounded,
+            std::collections::BTreeSet::from([projection.occurrences[0].id.clone()])
+        );
     }
 
     #[test]
