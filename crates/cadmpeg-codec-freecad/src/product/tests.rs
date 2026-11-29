@@ -255,7 +255,7 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
         122.0
     );
     assert_eq!(link_occurrences[0].visible, None);
-    assert_eq!(link_occurrences[1].visible, None);
+    assert_eq!(link_occurrences[1].visible, Some(false));
     assert!(link_occurrences[0].prototype.as_str().contains("Prototype"));
     let prototype = result
         .ir()
