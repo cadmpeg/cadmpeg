@@ -463,6 +463,7 @@ pub(super) struct UserParameter<'a> {
     pub(super) record: &'a crate::records::parameters::DesignParameter,
     pub(super) family_discriminator: crate::records::parameters::DesignParameterDiscriminator,
     pub(super) source_ordinal: u32,
+    pub(super) name: &'a str,
     pub(super) expression: &'a str,
     pub(super) evaluated: f64,
     /// The design comment, where it differs from the record. `None` keeps
@@ -483,6 +484,7 @@ pub(super) fn encode_document_parameters(
         record: parameter,
         family_discriminator,
         source_ordinal,
+        name,
         expression,
         evaluated,
         comment,
@@ -520,7 +522,7 @@ pub(super) fn encode_document_parameters(
         } else {
             out.extend_from_slice(&0u32.to_le_bytes());
         }
-        native_lp_utf16(&mut out, parameter.name())?;
+        native_lp_utf16(&mut out, name)?;
         out.extend_from_slice(&evaluated.to_le_bytes());
         out.extend_from_slice(&[0, 1]);
         out.extend_from_slice(&collection_record_index.to_le_bytes());

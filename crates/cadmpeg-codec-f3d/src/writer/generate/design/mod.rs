@@ -1186,7 +1186,6 @@ impl NeutralDesign<'_> {
     /// timeline holds no body").
     pub(super) fn archive(
         &mut self,
-        decode: &cadmpeg_core::decode::DecodeContext<'_>,
         target: &CadIr,
         configuration_source: &configurations::Source,
         rebased: Option<&crate::design_v11::configurations::rebase::Rebased>,
@@ -1231,7 +1230,6 @@ impl NeutralDesign<'_> {
         let mut records = DesignRecords::default();
         BaseFeaturePlan::roster_records(&ctx, &self.parameters, &mut records)?;
         let mut configurations = configurations::write(
-            decode,
             target,
             (configuration_source, rebased),
             &mut ctx,
@@ -1308,7 +1306,7 @@ fn sketch_plan<'a>(
 
 /// The design scope of the root definition: the document's one scope, or
 /// the scope whose definition no occurrence places.
-pub(super) fn root_scope(target: &CadIr) -> Option<&DesignScope> {
+pub(in crate::writer::generate) fn root_scope(target: &CadIr) -> Option<&DesignScope> {
     root_scope_at(target).map(|at| &target.design.scopes[at])
 }
 

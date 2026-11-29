@@ -16,7 +16,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::design_v11::configurations::rebase::{rebased, Rebased};
 use crate::design_v11::configurations::ActiveRows;
 use crate::manifest::{self, GENERATED_DESIGN_ASSET_FOLDER as DESIGN_FOLDER};
-use crate::writer::primitives::{configuration_targets, decoded_configurations, f3d_native};
+use crate::writer::primitives::f3d_native;
 mod attributes;
 pub(in crate::writer) mod configuration_root;
 pub(in crate::writer) mod configuration_table;
@@ -331,7 +331,7 @@ fn attempt(
         }
         None => (smbh, Vec::new()),
     };
-    let projected = if write_design {
+    if write_design {
         if let Some(unwritable) = unowned_sketch_records(&native)
             .or_else(|| sketch_records_naming(&native, &gone))
             .or_else(|| unwritable_sketch_records(&native))
@@ -342,44 +342,13 @@ fn attempt(
         }
         let native_design = || {
             validate_source_less_history_graph(target, &native)?;
-            let projected = design::parameters::native_projection(ctx, &native)?;
             validate_source_less_design_ownership(&native)?;
-            validate_source_less_recipes(&native)?;
-            Ok(projected)
+            validate_source_less_recipes(&native)
         };
-        Some(native_design().map_err(Failure::design)?)
-    } else {
-        None
-    };
-    let mut stated_parameters = projected
-        .as_ref()
-        .map(|projected| projected.parameters.clone())
-        .unwrap_or_default();
-    let stated_features = projected
-        .as_ref()
-        .map(|projected| projected.features.clone())
-        .unwrap_or_default();
-    if let Some(rebased) = rebased.filter(|_| projected.is_some()) {
-        rebased.apply(&mut stated_parameters);
-        let names = target
-            .design
-            .parameters
-            .iter()
-            .filter(|parameter| rebased.parameters.contains_key(&parameter.id))
-            .filter_map(|parameter| Some((&parameter.id, parameter.name.as_ref()?)))
-            .collect::<BTreeMap<_, _>>();
-        for parameter in &mut stated_parameters {
-            if let Some(name) = names
-                .get(&parameter.id)
-                .filter(|name| parameter.name != name.as_str())
-            {
-                parameter.name = name.to_string();
-            }
-        }
+        native_design().map_err(Failure::design)?;
     }
-    let mut native_parameters = projected
-        .as_ref()
-        .map(|_| design::parameters::native_or_neutral(target, &native))
+    let mut native_parameters = write_design
+        .then(|| design::parameters::native_or_neutral(target, &native))
         .transpose()
         .map_err(Failure::design)?;
     let selection = if neutral.is_some() {
@@ -405,7 +374,6 @@ fn attempt(
         };
         let (members, configurations) = design
             .archive(
-                ctx,
                 target,
                 configuration_source,
                 rebased,
@@ -422,9 +390,7 @@ fn attempt(
             destination.read_back(
                 ctx.policy(),
                 staged.get_ref(),
-                &configurations.expected,
-                &configurations.expected.model.parameters,
-                &[],
+                target,
                 &mut configuration_losses,
             );
         }
@@ -500,47 +466,50 @@ fn attempt(
     let mut table_losses = Vec::new();
     let mut destination = None;
     if write_design {
-        let targets = configuration_targets(&native, &stated_parameters, &stated_features);
-        let destinations = match &native_parameters {
-            Some(design::parameters::ParameterSource::Native(parameters)) => {
-                parameters.destinations(&native)
-            }
-            Some(design::parameters::ParameterSource::Neutral(plan)) => {
-                plan.destinations(&parameter_records.indices)
-            }
-            None => BTreeMap::new(),
+        let destinations = configuration_table::Destinations {
+            parameters: match &native_parameters {
+                Some(design::parameters::ParameterSource::Native(parameters)) => {
+                    parameters.destinations()
+                }
+                Some(design::parameters::ParameterSource::Neutral(plan)) => {
+                    plan.destinations(&parameter_records.indices)
+                }
+                None => BTreeMap::new(),
+            },
+            features: None,
         };
-        let decoded = decoded_configurations(&native.design_configurations, &targets)
+        let mut columns = configuration_table::columns::Columns::new(&native, &target.design);
+        if let Some(rebased) = rebased {
+            columns.rebase(rebased);
+        }
+        columns.place(&destinations.parameters);
+        let decoded = columns
+            .decoded(&native.design_configurations)
             .map_err(Failure::design)?;
         let mut stated = configuration_table::stated_rows(
             target,
             &decoded.configurations,
-            &targets,
+            &columns,
             &rebased
                 .map(|rebased| rebased.parameters.keys().cloned().collect())
                 .unwrap_or_default(),
             ActiveRows::Design,
             &mut table_losses,
         );
-        if matches!(
-            &native_parameters,
-            Some(design::parameters::ParameterSource::Neutral(_))
-        ) {
-            stated.place_expressions(
-                target,
-                targets.neutral_parameters,
-                &destinations,
-                &mut table_losses,
-            );
-        }
+        stated.place_expressions(
+            target,
+            &columns,
+            &destinations.parameters,
+            &mut table_losses,
+        );
         let part_numbers = std::mem::take(&mut stated.part_numbers);
         let (written, plan) = configuration_table::generated(
             target,
             &native.design_configurations,
             &decoded,
             &stated,
-            &targets,
-            Some(&destinations),
+            &columns,
+            &destinations,
             &mut table_losses,
         )
         .map_err(Failure::design)?;
@@ -568,11 +537,11 @@ fn attempt(
         }
         let planned = configuration_table::read_back::Destination::synthesized(
             written,
+            &columns,
             placed,
             &plan,
             part_numbers,
             &destinations,
-            design::root_scope(target).map(|scope| scope.definition.clone()),
             DESIGN_BULK,
         )
         .map_err(Failure::design)?;
@@ -638,8 +607,6 @@ fn attempt(
             ctx.policy(),
             staged.get_ref(),
             target,
-            &stated_parameters,
-            &native.design_parameter_scopes,
             &mut configuration_losses,
         );
     }

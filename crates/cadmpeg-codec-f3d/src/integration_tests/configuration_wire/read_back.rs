@@ -235,11 +235,7 @@ fn seed(active_cell: bool) -> CadIr {
         .unwrap()
         .parameters
     });
-    let targets = wire::targets(&ir, &native);
-    ir.model.configurations =
-        crate::design::configurations::project(&native.design_configurations, &targets)
-            .unwrap()
-            .configurations;
+    ir.model.configurations = crate::test_support::configuration_table::project(&ir);
     ir
 }
 
@@ -297,7 +293,7 @@ fn generator_rebinds_a_resolved_column_and_uses_the_written_parameter_name() {
     let (back, losses) = write_and_decode(&ir, None);
     let native = f3d_native(&back);
     let width = &native.design_parameters[0];
-    assert_ne!(width.record_index, 700);
+    assert_eq!(width.record_index, 700);
     assert_eq!(width.name(), "RenamedWidth");
     let width = crate::ids::neutral_parameter_id(width);
     let row = back
@@ -614,6 +610,51 @@ fn generator_spells_references_to_renamed_parameters_in_configuration_cells() {
     let (expression, cache) = wire::parameter_cell(&back, ENTRY, "b", &height.id);
     assert_eq!(expression, "_Width", "{losses:#?}");
     assert!((cache - 0.7).abs() < 1e-9, "{cache}");
+}
+
+/// A design parameter with no stored record takes a new record beside the
+/// stored ones, and the column of its override names that record: the same
+/// file from memory and from CADIR JSON.
+#[test]
+fn generator_writes_a_new_record_that_a_column_names() {
+    let mut ir = seed(false);
+    let width = authored_width(&mut ir, false);
+    let mut depth = ir.design.parameters[0].clone();
+    depth.id = cadmpeg_ir::features::ParameterId::mint("test:design:parameter#depth").unwrap();
+    depth.native_ref = None;
+    depth.name = Some(cadmpeg_core::nonblank_literal!("Depth"));
+    ir.design.parameters.push(depth.clone());
+    wire::named_mut(&mut ir, "B")
+        .overrides
+        .parameters
+        .insert(depth.id.clone(), wire::length_override(11.0));
+    let mut read = ir.clone();
+    read.model.drop_omitted_arenas();
+    let written = |ir: &CadIr| {
+        crate::test_support::configuration_table::written_on(ir, None, &["synthesized"])
+    };
+    let (memory, json) = (written(&ir), written(&read));
+    assert_eq!(memory.1, json.1);
+
+    let (back, losses) = write_and_decode(&read, None);
+    let native = f3d_native(&back);
+    assert_eq!(native.design_parameters.len(), 2);
+    let stored = &native.design_parameters[0];
+    assert_eq!((stored.record_index, stored.name()), (700, "Width"));
+    let added = native
+        .design_parameters
+        .iter()
+        .find(|record| record.name() == "Depth")
+        .unwrap();
+    assert_ne!(added.record_index, 700);
+    assert!(added.source_ordinal > stored.source_ordinal);
+    let depth = crate::ids::neutral_parameter_id(added);
+    assert_eq!(wire::parameter_cell(&back, ENTRY, "b", &depth).0, "11 mm");
+    assert_eq!(
+        wire::parameter_cell(&back, ENTRY, "b", &width).0,
+        "7 mm",
+        "{losses:#?}"
+    );
 }
 
 #[test]
