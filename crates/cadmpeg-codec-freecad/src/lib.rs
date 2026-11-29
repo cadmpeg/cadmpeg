@@ -1221,7 +1221,10 @@ impl CodecBackend for FcstdCodec {
                     ctx,
                     &mut ir,
                     product::document_definition_id()?,
-                    &graph,
+                    &design::v11::Document {
+                        graph: &graph,
+                        entries: &entry_records,
+                    },
                     &design::v11::Assembly {
                         nodes: &product_layer,
                         joints: &joint_records,

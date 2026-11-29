@@ -181,7 +181,13 @@ pub(crate) fn transfers_branch_complete_threaded_counterdrill_hole() {
         } if actual_depth.get() == 12.0
     ));
     assert_eq!(hole.dependencies.len(), 1);
-    assert!(result.report().losses.is_empty());
+    assert_eq!(result.report().losses.len(), 1);
+    assert_eq!(
+        result.report().losses[0].code,
+        crate::loss::FreecadLossCode::FeatureOperandNotTransferred
+            .note("")
+            .code
+    );
     let findings = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
         .expect("validate the neutral model")
         .findings;
@@ -601,7 +607,15 @@ fn distinguishes_absent_and_malformed_hole_flags() {
     ];
     for (target, replacement) in valid {
         let result = decode(&hole_document(target, Some(replacement)));
-        assert!(result.report().losses.is_empty(), "{target}");
+        if target == "Tapered" {
+            assert_eq!(result.report().losses.len(), 1);
+            assert_eq!(
+                result.report().losses[0].code.local_code(),
+                "feature.operand-not-transferred"
+            );
+        } else {
+            assert!(result.report().losses.is_empty(), "{target}");
+        }
         let FeatureDefinition::Operation(FeatureOperation::Hole {
             profile_filter,
             bottom,

@@ -6112,7 +6112,7 @@
       "type": "object",
       "properties": {
         "target": {
-          "description": "The body the result keeps the identity of, anchored `Input`. `None`\nstates that the source names no target.",
+          "description": "The body the result keeps the identity of, anchored `Input` in an\nordered container or `Current` in a group. `None` states that the\nsource names no target.",
           "$ref": "#/$defs/UnorderedSelection"
         },
         "tools": {

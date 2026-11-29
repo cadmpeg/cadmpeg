@@ -75,6 +75,8 @@ pub(crate) enum FreecadLossCode {
     FeatureCyclicHistory,
     /// Feature retains its native kind without a complete neutral operation.
     FeatureNativeKindRetained,
+    /// A decoded operation operand cannot be stated in the design layer.
+    FeatureOperandNotTransferred,
     /// A revolution has no complete admitted angular construction.
     FeatureRevolutionNotTransferred,
     /// A removal feature starts from an empty body.
@@ -236,6 +238,7 @@ impl FreecadLossCode {
             Self::FeatureJointValueUnbound => "feature.joint-value-unbound",
             Self::AssemblyPlacementAliasNoncanonical => "assembly.placement-alias-noncanonical",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
+            Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
             Self::ParameterExpressionEmpty => "parameter.expression-empty",
@@ -331,6 +334,7 @@ impl FreecadLossCode {
             | Self::FeatureJointDistanceUnsatisfiable
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
+            | Self::FeatureOperandNotTransferred
             | Self::AssemblyPlacementAliasNoncanonical
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved
@@ -394,7 +398,8 @@ impl FreecadLossCode {
             | Self::FeatureJointDistanceUnresolved
             | Self::FeatureJointDistanceUnsatisfiable
             | Self::FeatureJointValueUnbound
-            | Self::FeatureJointFlagUnread => LossTaxonomy::FeatureHistoryRetained,
+            | Self::FeatureJointFlagUnread
+            | Self::FeatureOperandNotTransferred => LossTaxonomy::FeatureHistoryRetained,
             Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::SketchNativeGeometry
@@ -507,6 +512,7 @@ mod tests {
                 "metadata.persistence-property-repeated",
                 "feature.cyclic-history",
                 "feature.native-kind-retained",
+                "feature.operand-not-transferred",
                 "feature.revolution-not-transferred",
                 "feature.removal-without-base",
                 "feature.primitive-placement-unresolved",
