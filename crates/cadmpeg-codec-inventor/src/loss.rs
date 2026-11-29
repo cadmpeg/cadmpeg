@@ -300,6 +300,8 @@ pub(crate) enum InventorLossCode {
     /// Grounding joints leave a design-depth decode as grounded occurrences,
     /// without their joint ids and native records.
     AssemblyGroundingJointDropped,
+    /// A grounding cannot be transferred without a placement frame.
+    AssemblyGroundingPlacementMissing,
     /// The document was read with a grammar its own declarations do not select.
     SourceDialectUnverified,
     /// The active kernel carrier used an unverified Spatial ACIS grammar band.
@@ -526,6 +528,7 @@ impl InventorLossCode {
             Self::AssemblyPlacementNotTransferred => "assembly.placement-not-transferred",
             Self::AssemblyVisibilityNestedNative => "assembly.visibility-nested-native",
             Self::AssemblyGroundingJointDropped => "assembly.grounding-joint-dropped",
+            Self::AssemblyGroundingPlacementMissing => "assembly.grounding-placement-missing",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
@@ -703,7 +706,8 @@ impl InventorLossCode {
             Self::MetadataPropertyUnmapped
             | Self::FeatureLabelUnusable
             | Self::FeatureLabelNameReplaced
-            | Self::AssemblyGroundingJointDropped => LossTaxonomy::MetadataNotTransferred,
+            | Self::AssemblyGroundingJointDropped
+            | Self::AssemblyGroundingPlacementMissing => LossTaxonomy::MetadataNotTransferred,
             Self::ProteinAppearanceAbsent
             | Self::AppearanceDefaultUnresolved
             | Self::ProteinGuidAmbiguous
@@ -895,6 +899,7 @@ mod tests {
                 "assembly.placement-not-transferred",
                 "assembly.visibility-nested-native",
                 "assembly.grounding-joint-dropped",
+                "assembly.grounding-placement-missing",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",

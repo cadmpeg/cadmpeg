@@ -4,6 +4,45 @@
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{report::decode::DecodeReport, CadIr, CadirRead, DecodeResult, SourceFidelity};
 use cadmpeg_registry::Selection;
+use serde::Serialize;
+
+/// Reports of the loads that produced one input document.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub(crate) struct LoadReports<'a> {
+    pub(crate) decode_report: Option<&'a DecodeReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) read_report: Option<&'a DecodeReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) sidecar_stale: Option<&'a LossNote>,
+}
+
+/// Owned load reports retained by a refusal after the document is dropped.
+#[derive(Debug)]
+pub(crate) struct OwnedLoadReports {
+    decode_report: Option<DecodeReport>,
+    read_report: Option<DecodeReport>,
+    sidecar_stale: Option<LossNote>,
+}
+
+impl OwnedLoadReports {
+    pub(crate) fn as_ref(&self) -> LoadReports<'_> {
+        LoadReports {
+            decode_report: self.decode_report.as_ref(),
+            read_report: self.read_report.as_ref(),
+            sidecar_stale: self.sidecar_stale.as_ref(),
+        }
+    }
+}
+
+impl From<LoadReports<'_>> for OwnedLoadReports {
+    fn from(reports: LoadReports<'_>) -> Self {
+        Self {
+            decode_report: reports.decode_report.cloned(),
+            read_report: reports.read_report.cloned(),
+            sidecar_stale: reports.sidecar_stale.cloned(),
+        }
+    }
+}
 
 /// A neutral document and the source information available for later export.
 #[derive(Debug, Clone, PartialEq)]
@@ -17,7 +56,7 @@ pub(crate) struct LoadedDocument {
     /// The `sidecar.stale` loss of a decode sidecar the load ignored.
     pub(crate) stale_sidecar: Option<LossNote>,
     /// The report of the CADIR read that loaded the document.
-    pub(crate) read_report: Vec<LossNote>,
+    pub(crate) read_report: Option<DecodeReport>,
 }
 
 /// Source information attached to a loaded document.
@@ -59,7 +98,7 @@ impl LoadedDocument {
             origin: LoadOrigin::Neutral,
             input_bytes,
             stale_sidecar: None,
-            read_report: Vec::new(),
+            read_report: None,
         }
     }
 
@@ -90,7 +129,7 @@ impl LoadedDocument {
             },
             input_bytes,
             stale_sidecar: None,
-            read_report: Vec::new(),
+            read_report: None,
         }
     }
 
@@ -109,7 +148,7 @@ impl LoadedDocument {
             },
             input_bytes,
             stale_sidecar: None,
-            read_report: Vec::new(),
+            read_report: None,
         }
     }
 
@@ -123,8 +162,32 @@ impl LoadedDocument {
     /// Records the report of the CADIR read that loaded the document.
     #[must_use]
     pub(crate) fn with_read_report(mut self, report: Vec<LossNote>) -> Self {
-        self.read_report = report;
+        self.read_report = Some(DecodeReport::of_cadir_read(report, self.ir.scope().depth()));
         self
+    }
+
+    /// The decode report for a command, including a nonempty CADIR read report.
+    pub(crate) fn reported_decode(&self) -> Option<&DecodeReport> {
+        self.decode_report().or_else(|| {
+            self.read_report
+                .as_ref()
+                .filter(|report| !report.losses.is_empty())
+        })
+    }
+
+    /// The current read's report when a sidecar supplies an earlier decode report.
+    pub(crate) fn reported_read(&self) -> Option<&DecodeReport> {
+        self.decode_report()
+            .and(self.read_report.as_ref())
+            .filter(|report| !report.losses.is_empty())
+    }
+
+    pub(crate) fn load_reports(&self) -> LoadReports<'_> {
+        LoadReports {
+            decode_report: self.reported_decode(),
+            read_report: self.reported_read(),
+            sidecar_stale: self.stale_sidecar.as_ref(),
+        }
     }
 
     /// Returns the native decode report, when this document has decoded origin.

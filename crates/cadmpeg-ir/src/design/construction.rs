@@ -76,6 +76,7 @@ pub mod kinds {
 /// do.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{K}Construction"))]
 #[cfg_attr(
     feature = "schema",
     schemars(

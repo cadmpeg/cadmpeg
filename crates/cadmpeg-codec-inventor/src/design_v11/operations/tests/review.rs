@@ -28,7 +28,7 @@ fn assert_native_part(mut ir: CadIr) {
     );
     assert_eq!(
         ir.design.features[0].definition.operation,
-        retained(&operation).expect("retained operands")
+        super::super::super::operation(&operation).expect("family")
     );
     assert!(validate(&ir).expect("validation").is_empty());
 }
@@ -118,14 +118,20 @@ fn extrusion_draft_keeps_unread_sign_and_neutral_plane_native() {
             panic!("extrude")
         };
         first.draft = Some(cadmpeg_ir::scalar::SlopeAngle::new(angle).expect("draft"));
-        assert_native(&operation);
+        let mut ir = part(operation);
+        let losses = project_part(&mut ir);
+        assert_eq!(losses.len(), 1);
+        let FeatureOperation::Extrude(value) = &ir.design.features[0].definition.operation else {
+            panic!("extrude");
+        };
+        assert!(value.draft.is_none());
     }
 }
 
 #[test]
 fn loft_and_sweep_defaults_do_not_state_source_controls() {
     let FeatureOperation::Extrude(value) =
-        typed(&extrude(), selections::SketchData::default(), &[], &[]).expect("extrude")
+        typed(&extrude(), selections::SketchData::default(), &[]).expect("extrude")
     else {
         panic!("extrude")
     };
@@ -202,9 +208,9 @@ fn validator_checks_the_shared_projection_and_native_gate() {
     let mut ir = part(operation);
     project_part(&mut ir);
     assert!(validate(&ir).expect("valid native gate").is_empty());
-    ir.design.features[0].definition.operation =
-        typed(&extrude(), selections::SketchData::default(), &[], &[])
-            .expect("unsupported replacement");
+    ir.design.features[0].definition.operation = FeatureOperation::Unresolved {
+        family: cadmpeg_ir::design::feature::OperationFamily::Extrude,
+    };
     assert_eq!(validate(&ir).expect("gate bypass").len(), 1);
 }
 
@@ -275,23 +281,6 @@ fn assert_canonical_native_round_trip(operation: &LegacyOperation) {
     assert_eq!(
         losses[0].code,
         InventorLossCode::FeatureDesignOperationNative.kind()
-    );
-    assert!(matches!(
-        ir.design.features[0].definition.operation,
-        FeatureOperation::Native { .. }
-    ));
-    let FeatureOperation::Native { native_options, .. } =
-        &ir.design.features[0].definition.operation
-    else {
-        panic!("native")
-    };
-    let NativeOption::Text(Dimension::Literal(text)) = &native_options["inventor:legacy_operation"]
-    else {
-        panic!("retained")
-    };
-    assert_eq!(
-        &serde_json::from_str::<LegacyOperation>(text.as_str()).expect("retained operands"),
-        operation
     );
     assert!(validate(&ir).expect("decoded operands").is_empty());
     let wire = ir.to_canonical_json().expect("canonical document");

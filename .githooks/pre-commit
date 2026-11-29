@@ -96,4 +96,6 @@ if staged_matches '^crates/cadmpeg-fuzz/.*(\.rs|Cargo\.(toml|lock))$'; then
         ;;
     esac
   done
+  echo "pre-commit: cargo clippy -q --locked --manifest-path crates/cadmpeg-fuzz/Cargo.toml --all-targets"
+  cargo clippy -q --locked --manifest-path crates/cadmpeg-fuzz/Cargo.toml --all-targets
 fi
