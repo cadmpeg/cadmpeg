@@ -265,6 +265,8 @@ pub(crate) enum CreoLossCode {
     SectionDimensionValueUnresolved,
     /// A native radius cannot form a finite neutral diameter value.
     SectionDiameterValueUnresolved,
+    /// A section distance parameter disagrees with its solved operand distance.
+    SectionDimensionBindingContradiction,
     /// Referenced configuration driver tables retain unresolved traversal.
     ConfigurationDriverUnresolved,
     /// Active curve-equation records with prohibited constructs were not evaluated.
@@ -444,6 +446,7 @@ impl CreoLossCode {
             Self::SectionVariableScalarOpaque => "section.variable-scalar-opaque",
             Self::SectionSolverVariableMissing => "section.solver-variable-missing",
             Self::SectionDimensionValueUnresolved => "section.dimension-value-unresolved",
+            Self::SectionDimensionBindingContradiction => "section.dimension-binding-contradiction",
             Self::SectionDiameterValueUnresolved => "section.diameter-value-unresolved",
             Self::ConfigurationDriverUnresolved => "configuration.driver-unresolved",
             Self::CurveExpressionProhibited => "curve-expression.prohibited",
@@ -588,6 +591,7 @@ impl CreoLossCode {
             | Self::SectionVariableScalarOpaque
             | Self::SectionSolverVariableMissing
             | Self::SectionDimensionValueUnresolved
+            | Self::SectionDimensionBindingContradiction
             | Self::SectionDiameterValueUnresolved
             | Self::ConfigurationDriverUnresolved
             | Self::CurveExpressionProhibited
@@ -733,6 +737,7 @@ impl CreoLossCode {
             | Self::SectionVariableScalarOpaque
             | Self::SectionSolverVariableMissing
             | Self::SectionDimensionValueUnresolved
+            | Self::SectionDimensionBindingContradiction
             | Self::SectionDiameterValueUnresolved
             | Self::ConfigurationDriverUnresolved
             | Self::CurveExpressionProhibited
@@ -931,6 +936,7 @@ mod tests {
                 "section.solver-variable-missing",
                 "section.dimension-value-unresolved",
                 "section.diameter-value-unresolved",
+                "section.dimension-binding-contradiction",
                 "configuration.driver-unresolved",
                 "curve-expression.prohibited",
                 "curve-expression.solve-unresolved",

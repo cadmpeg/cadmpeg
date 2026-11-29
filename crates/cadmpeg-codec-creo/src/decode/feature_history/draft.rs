@@ -268,6 +268,55 @@ pub(super) fn linear_extrusion_extent_and_direction(
     Ok(extent)
 }
 
+fn section_datum_frame(
+    features: &crate::container::FeatureScan,
+    feature_id: u32,
+) -> Option<cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame> {
+    let owner_id = feature_id.checked_sub(1)?;
+    let plane_id = feature_id.checked_add(1)?;
+    let mut operations = features.operations.iter().collect::<Vec<_>>();
+    operations.sort_by_key(|operation| operation.offset);
+    exactly_one(operations.windows(2).filter(|pair| {
+        pair[0].feature_id == owner_id
+            && pair[0].offset < pair[1].offset
+            && pair[0].recipe.resolved().is_some()
+            && pair[1].feature_id == feature_id
+            && pair[1].recipe.resolved().is_none()
+    }))?;
+    let definition = exactly_one(features.definitions.iter().filter(|definition| {
+        definition
+            .section_3d
+            .as_ref()
+            .is_some_and(|section| section.sketch_plane_entity_id == Some(plane_id))
+    }))?;
+    if definition.identity.owner_feature_id() != Some(owner_id) {
+        return None;
+    }
+    let table = exactly_one(
+        features
+            .entity_tables
+            .iter()
+            .filter(|table| table.feature_id == feature_id),
+    )?;
+    if table.table_class_id != 29
+        || table.entries.len() != 1
+        || table.entries[0].entity_id != plane_id
+    {
+        return None;
+    }
+    let section = definition.section_3d.as_ref()?;
+    let transform = unique_feature_section_transform(
+        &features.section_transforms,
+        definition.identity.id(),
+        section.offset,
+    )?;
+    cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
+        Point3::from(transform.origin()),
+        transform.normal_vector(),
+        transform.u_axis_vector(),
+    )
+}
+
 pub(in super::super) fn schema_feature_definition(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -811,6 +860,11 @@ pub(in super::super) fn schema_feature_definition(
         ));
     }
     if schema_class == Some(SchemaClass::DatumPlane) {
+        if let Some(frame) = section_datum_frame(&scan.features, feature_id) {
+            return Ok(IrFeatureDefinition::Operation(
+                IrFeatureOperation::DatumPlane { frame },
+            ));
+        }
         if let Some(datum) = unique_feature_datum_plane(&scan.planes.datums, feature_id) {
             return Ok(datum_plane_feature_definition(&datum.plane()));
         }

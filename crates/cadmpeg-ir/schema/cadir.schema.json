@@ -3303,7 +3303,7 @@
       ]
     },
     "AxisLimits": {
-      "description": "The limits of one degree of freedom a motion leaves; it states `limits`,\n`rest`, or both.",
+      "description": "Limits or rest in the coordinate of connector 1 in connector 0's motion frame.\nThe coordinate is zero where the frames coincide up to alignment; offset is not subtracted.\nA record states limits, rest, or both.",
       "oneOf": [
         {
           "description": "A rotation about an axis.",
@@ -4445,7 +4445,7 @@
           "$ref": "#/$defs/HoleHead"
         },
         "taper": {
-          "description": "The taper that makes the bore conical.",
+          "description": "The angle of the bore wall to its axis; positive narrows toward the bottom.",
           "$ref": "#/$defs/Dimension_SlopeAngle_ParameterId"
         },
         "bottom": {
@@ -4618,9 +4618,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "normal_map",
-        "depth",
-        "normal_scale"
+        "normal_map"
       ]
     },
     "CacheContract_CacheFirstCurveForm": {
@@ -6059,7 +6057,7 @@
       ]
     },
     "Color": {
-      "description": "RGBA color, components in `[0, 1]`.",
+      "description": "RGBA color in `[0, 1]`: sRGB-encoded red, green, and blue; linear opacity.",
       "type": "object",
       "properties": {
         "r": {
@@ -6261,7 +6259,7 @@
           "type": "boolean"
         },
         "transition": {
-          "description": "Required continuity from the preceding segment to this segment.",
+          "description": "Continuity from this segment to the next, or to the first for the last segment.",
           "$ref": "#/$defs/CompositeCurveTransition"
         }
       },
@@ -7850,7 +7848,7 @@
               "type": "object",
               "properties": {
                 "pitch": {
-                  "description": "The pitch.",
+                  "description": "Axial travel per positive revolution; positive pitch is right-handed.",
                   "$ref": "#/$defs/Dimension_Length_ParameterId"
                 }
               },
@@ -8067,7 +8065,7 @@
           "$ref": "#/$defs/CurveGeometry"
         },
         "parameter_range": {
-          "description": "Finite source interval of the carrier, independent of topology trims.\nThe underlying mathematical curve can still be used outside this interval.",
+          "description": "Finite source interval of the carrier, independent of topology trims.\nA non-composite carrier can still be used outside this interval.\nFor a composite, pieces occupy consecutive intervals of their own domain\nlengths from this interval's start, reversed where `same_sense` is false.\nA composite without this interval has no stated parameterization.",
           "$ref": "#/$defs/IncreasingParameterInterval"
         },
         "source_object": {
@@ -9198,7 +9196,7 @@
           "minimum": 0
         },
         "modifiers": {
-          "description": "Source-defined material-condition and translation modifiers.",
+          "description": "Datum-reference modifiers: AP242 names, `name:value`, or `codec:name`.",
           "type": "array",
           "items": {
             "type": "string"
@@ -12954,7 +12952,7 @@
       ]
     },
     "DraftAngle": {
-      "description": "The angle of a draft set.",
+      "description": "The angle of a draft set; positive removes material on the pull side of the neutral element.",
       "oneOf": [
         {
           "description": "One angle.",
@@ -13117,12 +13115,6 @@
           "description": "Exact runtime type for extension-safe classification.",
           "type": "string"
         },
-        "order": {
-          "description": "Source order among drawing entities.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
         "visible": {
           "description": "Whether the source explicitly displays this drawing entity.",
           "type": "boolean"
@@ -13156,7 +13148,7 @@
           "$ref": "#/$defs/DrawingId"
         },
         "position": {
-          "description": "View origin on its page.",
+          "description": "Origin in millimetres from the page lower-left corner, x right and y up.\nAbsent where the source origin is relative to another record.",
           "$ref": "#/$defs/FiniteCoordinates2"
         },
         "scale": {
@@ -13164,7 +13156,7 @@
           "$ref": "#/$defs/PositiveReal"
         },
         "direction": {
-          "description": "Nonzero model projection direction.",
+          "description": "Nonzero direction from the model toward the viewer.",
           "$ref": "#/$defs/NonzeroVector3"
         },
         "rotation": {
@@ -13233,8 +13225,6 @@
         "id",
         "object",
         "kind",
-        "runtime_type",
-        "order",
         "relationships",
         "views",
         "curves",
@@ -20250,7 +20240,7 @@
               "$ref": "#/$defs/HoleHead"
             },
             "taper": {
-              "description": "The taper that makes the bore conical.",
+              "description": "The angle of the bore wall to its axis; positive narrows toward the bottom.",
               "$ref": "#/$defs/Dimension_SlopeAngle_ParameterId"
             },
             "bottom": {
@@ -21800,7 +21790,7 @@
           "$ref": "#/$defs/DriveMode"
         },
         "target_position": {
-          "description": "The target position.",
+          "description": "Target coordinate of connector 1 in connector 0's motion frame.",
           "$ref": "#/$defs/FiniteReal"
         },
         "target_velocity": {
@@ -21933,7 +21923,7 @@
               "type": "object",
               "properties": {
                 "offset": {
-                  "description": "The offset of the planes.",
+                  "description": "The second plane's offset from the first, positive along the first axis.",
                   "$ref": "#/$defs/Dimension_Length_ParameterId"
                 }
               },
@@ -21987,7 +21977,7 @@
               "type": "object",
               "properties": {
                 "angle": {
-                  "description": "The angle.",
+                  "description": "The angle whose cosine is the dot product of the two connector axes.",
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 },
                 "limits": {
@@ -22462,19 +22452,19 @@
       "type": "object",
       "properties": {
         "x": {
-          "description": "Along x.",
+          "description": "Connector 1's x coordinate in connector 0's motion frame.",
           "$ref": "#/$defs/Dimension_Length_ParameterId"
         },
         "y": {
-          "description": "Along y.",
+          "description": "Connector 1's y coordinate in connector 0's motion frame.",
           "$ref": "#/$defs/Dimension_Length_ParameterId"
         },
         "z": {
-          "description": "Along z.",
+          "description": "Connector 1's z coordinate in connector 0's motion frame.",
           "$ref": "#/$defs/Dimension_Length_ParameterId"
         },
         "angle": {
-          "description": "About z.",
+          "description": "Connector 1's right-handed rotation about the motion frame's z axis.",
           "$ref": "#/$defs/Dimension_Angle_ParameterId"
         }
       },
@@ -31244,7 +31234,7 @@
       "description": "The part of an entity that a pick is restricted to.",
       "oneOf": [
         {
-          "description": "An interval of an edge.",
+          "description": "An interval in the parameter of the edge's carrier.",
           "type": "object",
           "properties": {
             "kind": {
@@ -34358,7 +34348,7 @@
               "$ref": "#/$defs/PmiValue"
             },
             "defined_area_unit": {
-              "description": "Explicit area-unit shape for the tolerance zone.",
+              "description": "AP242 area-unit shape name, or `codec:name` for another source value.",
               "type": "string"
             },
             "defined_area_second_unit": {
@@ -34370,7 +34360,7 @@
               "$ref": "#/$defs/PmiId"
             },
             "modifiers": {
-              "description": "Source-defined geometric-tolerance modifiers.",
+              "description": "AP242 tolerance modifier names, `all_around`, or `codec:name`.",
               "type": "array",
               "items": {
                 "type": "string"
@@ -35997,7 +35987,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 },
                 "angle": {
-                  "description": "The angle about z of a partial cylinder.",
+                  "description": "Sweep from +x about +z, right-handed, for a partial cylinder.",
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
@@ -36039,7 +36029,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 },
                 "angle": {
-                  "description": "The angle about z of a partial cone.",
+                  "description": "Sweep from +x about +z, right-handed, for a partial cone.",
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
@@ -36072,7 +36062,7 @@
                   "$ref": "#/$defs/RadialDimension_PositiveLength_ParameterId"
                 },
                 "latitudes": {
-                  "description": "The latitudes that bound a partial sphere.",
+                  "description": "Latitudes from the xy plane toward +z, in increasing order.",
                   "type": "array",
                   "items": {
                     "$ref": "#/$defs/Dimension_Angle_ParameterId"
@@ -36081,7 +36071,7 @@
                   "maxItems": 2
                 },
                 "longitude": {
-                  "description": "The longitude that bounds a partial sphere.",
+                  "description": "Sweep from +x about +z, right-handed, for a partial sphere.",
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
@@ -36109,7 +36099,7 @@
               "type": "object",
               "properties": {
                 "radii": {
-                  "description": "The major and minor radii.",
+                  "description": "The major radius followed by the minor radius.",
                   "type": "array",
                   "items": {
                     "$ref": "#/$defs/RadialDimension_PositiveLength_ParameterId"
@@ -36118,7 +36108,7 @@
                   "maxItems": 2
                 },
                 "latitudes": {
-                  "description": "The latitudes that bound a partial torus.",
+                  "description": "Minor-circle angles from the outward radial direction toward +z, in increasing order.",
                   "type": "array",
                   "items": {
                     "$ref": "#/$defs/Dimension_Angle_ParameterId"
@@ -36127,7 +36117,7 @@
                   "maxItems": 2
                 },
                 "longitude": {
-                  "description": "The longitude that bounds a partial torus.",
+                  "description": "Sweep from +x about +z, right-handed, for a partial torus.",
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
@@ -39765,7 +39755,7 @@
           "additionalProperties": false
         },
         {
-          "description": "The subject lies at a signed distance from the reference.",
+          "description": "The subject lies at a signed distance from the reference; positive is along\na reference plane's normal or a face's outward normal.",
           "type": "object",
           "properties": {
             "kind": {
@@ -43383,7 +43373,7 @@
           "$ref": "#/$defs/FiniteReal"
         },
         "reference_anchors": {
-          "description": "Ordered page-space reference points, empty or one pair, in millimetres.",
+          "description": "At most one page-space point, or two on a dimension with a dimension kind, in millimetres.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/FiniteCoordinates2"
@@ -43402,7 +43392,7 @@
           "$ref": "#/$defs/NumberFormat"
         },
         "position": {
-          "description": "Persisted model- or page-space annotation position.",
+          "description": "Persisted annotation position in model space, in millimetres.",
           "$ref": "#/$defs/FiniteCoordinates3"
         },
         "dimension_kind": {
@@ -43468,7 +43458,6 @@
         "id",
         "object",
         "kind",
-        "runtime_type",
         "text",
         "references",
         "reference_anchors",
@@ -50360,22 +50349,22 @@
           "$ref": "#/$defs/SubdUserKnot"
         },
         "sector_coefficients": {
-          "description": "Sector coefficients at the two endpoints.",
+          "description": "openNURBS sector coefficients at the start and end vertices.",
           "type": "array",
           "items": {
             "type": "number",
             "format": "double"
           },
           "minItems": 2,
-          "maxItems": 2
+          "maxItems": 2,
+          "default": null
         }
       },
       "additionalProperties": false,
       "required": [
         "vertices",
         "sharpness",
-        "tag",
-        "sector_coefficients"
+        "tag"
       ]
     },
     "SubdEdgeTag": {
@@ -53644,19 +53633,13 @@
       },
       "additionalProperties": false,
       "required": [
-        "map_channel",
-        "uvw_source",
         "u_offset",
         "v_offset",
         "u_scale",
         "v_scale",
         "rotation",
         "repeat_u",
-        "repeat_v",
-        "real_world_offset_x",
-        "real_world_offset_y",
-        "real_world_scale_x",
-        "real_world_scale_y"
+        "repeat_v"
       ]
     },
     "TextureRef": {
@@ -53664,7 +53647,7 @@
       "type": "object",
       "properties": {
         "asset_guid": {
-          "description": "Stable source asset GUID.",
+          "description": "Source texture asset GUID or the id of its record in the document assets.",
           "type": "string"
         },
         "slot": {

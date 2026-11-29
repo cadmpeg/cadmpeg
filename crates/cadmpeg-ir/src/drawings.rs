@@ -60,9 +60,12 @@ pub struct Drawing {
     /// Format-neutral semantic role.
     pub kind: DrawingKind,
     /// Exact runtime type for extension-safe classification.
-    pub runtime_type: String,
-    /// Source order among drawing entities.
-    pub order: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_runtime_type"
+    )]
+    pub runtime_type: Option<String>,
     /// Whether the source explicitly displays this drawing entity.
     #[serde(
         default,
@@ -90,7 +93,8 @@ pub struct Drawing {
         deserialize_with = "deserialize_base_view"
     )]
     pub base_view: Option<DrawingId>,
-    /// View origin on its page.
+    /// Origin in millimetres from the page lower-left corner, x right and y up.
+    /// Absent where the source origin is relative to another record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "deserialize_position")]
     pub position: Option<crate::units::FiniteVector<2>>,
@@ -98,7 +102,7 @@ pub struct Drawing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "deserialize_scale")]
     pub scale: Option<crate::scalar::PositiveReal>,
-    /// Nonzero model projection direction.
+    /// Nonzero direction from the model toward the viewer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "deserialize_direction")]
     pub direction: Option<crate::units::NonzeroVector<3>>,
@@ -180,8 +184,7 @@ impl Drawing {
         id: DrawingId,
         object: crate::ids::Identity,
         kind: DrawingKind,
-        runtime_type: String,
-        order: u32,
+        runtime_type: Option<String>,
         native_ref: Option<String>,
     ) -> Self {
         Self {
@@ -189,7 +192,6 @@ impl Drawing {
             object,
             kind,
             runtime_type,
-            order,
             native_ref,
             visible: None,
             relationships: BTreeMap::new(),
@@ -237,6 +239,7 @@ cadmpeg_core::named_optional_field!(
     "perspective"
 );
 cadmpeg_core::named_optional_field!(deserialize_hidden_line, HiddenLineMethod, "hidden_line");
+cadmpeg_core::named_optional_field!(deserialize_runtime_type, String, "runtime_type");
 cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 /// Where a view's scale comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
@@ -298,7 +301,7 @@ mod tests {
 
     #[test]
     fn sheet_and_curves_wire_admission() {
-        let wire = cadmpeg_core::json!({"id": "synthetic:test:drawing#view", "object": "test:source:object#source", "kind": "view", "runtime_type": "View", "order": 0, "native_ref": "native",
+        let wire = cadmpeg_core::json!({"id": "synthetic:test:drawing#view", "object": "test:source:object#source", "kind": "view", "runtime_type": "View", "native_ref": "native",
         "sheet": {"width_mm": 210.0, "height_mm": 297.0, "fields": [{"name": "Title", "value": "Test"}]},
         "curves": [
             {"geometry": {"kind": "line", "start": [0.0, 1.0], "end": [2.0, 3.0]}, "visibility": "hidden", "source": "projected_model_edge"},
@@ -334,7 +337,7 @@ mod tests {
 
     #[test]
     fn template_reference_preserves_string_wire_and_rejects_invalid_ids() {
-        let value = cadmpeg_core::json!({"id": "synthetic:test:drawing#page", "object": "test:source:object#source", "kind": "page", "runtime_type": "Page", "order": 0, "template": "synthetic:test:drawing#template", "native_ref": "native", "relationships": {}, "curves": [], "parameters": {}, "views": [], "assets": []});
+        let value = cadmpeg_core::json!({"id": "synthetic:test:drawing#page", "object": "test:source:object#source", "kind": "page", "runtime_type": "Page", "template": "synthetic:test:drawing#template", "native_ref": "native", "relationships": {}, "curves": [], "parameters": {}, "views": [], "assets": []});
         let drawing: Drawing = json::from_value(value.clone()).expect("valid drawing");
         assert_eq!(
             drawing.template.as_ref().map(DrawingId::as_str),
@@ -349,8 +352,7 @@ mod tests {
     }
     #[test]
     fn views_are_required_and_a_base_view_is_written_only_where_stated() {
-        let wire = cadmpeg_core::json!({"id": "synthetic:test:drawing#section", "object": "test:source:object#source", "kind": "section", "runtime_type": "Section", "order": 0,
-            "relationships": {}, "views": ["synthetic:test:drawing#a", "synthetic:test:drawing#b"], "base_view": "synthetic:test:drawing#front",
+        let wire = cadmpeg_core::json!({"id": "synthetic:test:drawing#section", "object": "test:source:object#source", "kind": "section", "runtime_type": "Section", "relationships": {}, "views": ["synthetic:test:drawing#a", "synthetic:test:drawing#b"], "base_view": "synthetic:test:drawing#front",
             "curves": [], "parameters": {}, "assets": []});
         let drawing: Drawing = json::from_value(wire.clone()).expect("valid drawing");
         assert_eq!(drawing.views.len(), 2);
@@ -378,7 +380,7 @@ mod tests {
 
     #[test]
     fn numeric_admission_names_fields_and_preserves_valid_values() {
-        let wire = cadmpeg_core::json!({"id": "synthetic:test:drawing#view", "object": "test:source:object#source", "kind": "view", "runtime_type": "View", "order": 0, "native_ref": "native", "position": [-2.0, 0.0], "scale": 0.5, "direction": [0.0, 0.0, 2.0], "rotation": -0.5, "relationships": {}, "curves": [], "parameters": {}, "views": [], "assets": []});
+        let wire = cadmpeg_core::json!({"id": "synthetic:test:drawing#view", "object": "test:source:object#source", "kind": "view", "runtime_type": "View", "native_ref": "native", "position": [-2.0, 0.0], "scale": 0.5, "direction": [0.0, 0.0, 2.0], "rotation": -0.5, "relationships": {}, "curves": [], "parameters": {}, "views": [], "assets": []});
         let drawing: Drawing = json::from_value(wire.clone()).expect("valid drawing");
         assert_eq!(json::to_value(drawing).expect("serialize"), wire);
         for (field, invalid) in [
@@ -395,8 +397,7 @@ mod tests {
 
     #[test]
     fn view_projection_fields_round_trip_and_name_their_fields() {
-        let wire = cadmpeg_core::json!({"id": "synthetic:test:drawing#view", "object": "test:source:object#source", "kind": "view", "runtime_type": "View", "order": 0,
-            "scale_from": "fit", "projection": "third", "perspective": 250.0, "hidden_line": "polygonal",
+        let wire = cadmpeg_core::json!({"id": "synthetic:test:drawing#view", "object": "test:source:object#source", "kind": "view", "runtime_type": "View", "scale_from": "fit", "projection": "third", "perspective": 250.0, "hidden_line": "polygonal",
             "relationships": {}, "curves": [], "parameters": {}, "views": [], "assets": []});
         let drawing: Drawing = json::from_value(wire.clone()).expect("valid drawing");
         assert!(drawing.native_ref.is_none());
@@ -426,7 +427,6 @@ mod tests {
             "object": "test:source:object#source",
             "kind": "view",
             "runtime_type": "View",
-            "order": 0,
             "native_ref": "native",
             "parameters": {"   ": "value"}, "relationships": {}, "curves": [], "views": [], "assets": []
         });
@@ -438,7 +438,6 @@ mod tests {
             "object": "test:source:object#source",
             "kind": "view",
             "runtime_type": "View",
-            "order": 0,
             "native_ref": "native",
             "relationships": {"": []}, "curves": [], "parameters": {}, "views": [], "assets": []
         });
@@ -451,7 +450,6 @@ mod tests {
             "object": "test:source:object#source",
             "kind": "view",
             "runtime_type": "View",
-            "order": 0,
             "native_ref": "native",
             "parameters": {" scale ": "value"}, "relationships": {}, "curves": [], "views": [], "assets": []
         });
