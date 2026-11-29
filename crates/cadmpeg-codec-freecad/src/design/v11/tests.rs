@@ -1584,3 +1584,59 @@ fn an_app_link_array_places_its_elements_in_one_feature() {
         (None, None, None)
     );
 }
+
+#[test]
+fn missing_unreadable_and_empty_tip_have_distinct_rollback() {
+    let template = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="PartDesign::Body" name="Body" id="1"/><Object type="Part::Feature" name="First" id="2"/></Objects><ObjectData Count="2"><Object name="Body"><Properties><Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="First"/></LinkList></Property>TIP</Properties></Object><Object name="First"><Properties Count="0"/></Object></ObjectData></Document>"#;
+    for (tip, empty) in [
+        ("", false),
+        (
+            r#"<Property name="Tip" type="App::PropertyLink"><Link/></Property>"#,
+            false,
+        ),
+        (
+            r#"<Property name="Tip" type="App::PropertyLink"><Link value=""/></Property>"#,
+            true,
+        ),
+    ] {
+        let decoded = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&template.replace("TIP", tip))),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        let ir = decoded.ir();
+        let Container::Ordered { id, rollback, .. } = ir
+            .design
+            .containers
+            .iter()
+            .find(|c| c.id().as_str() == "fcstd:design:container#Body")
+            .unwrap()
+        else {
+            panic!("body")
+        };
+        if empty {
+            assert_eq!(
+                *rollback,
+                Some(Rollback::Before(feature("fcstd:design:feature#First")))
+            );
+            assert_eq!(
+                ir.design.scopes[0].current[0].at,
+                Position::Start(id.clone())
+            );
+        } else {
+            assert_eq!(*rollback, None);
+            assert_eq!(
+                ir.design.scopes[0].current[0].at,
+                Position::After(Member::Container(id.clone()))
+            );
+        }
+        if tip.contains("<Link/>") {
+            assert!(decoded
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code.to_string().contains("persistence")));
+        }
+    }
+}
