@@ -35,7 +35,7 @@ mod datum;
 pub(crate) mod joint;
 mod operation;
 pub(crate) mod parameters;
-mod pattern;
+pub(crate) mod pattern;
 mod sheet_metal;
 mod sketch;
 mod split;
@@ -279,6 +279,20 @@ pub(crate) fn project(
             &features,
             losses,
         );
+        drop(features);
+        pattern::bind_all(
+            scopes
+                .values_mut()
+                .flat_map(|(_, projected)| &mut projected.features),
+            &scope_records,
+            &mut scoped_parameters,
+            &places,
+        );
+        let features = scopes
+            .values()
+            .flat_map(|(_, projected)| &projected.features)
+            .map(|feature| feature.id.as_str())
+            .collect::<BTreeSet<_>>();
         scoped_configurations = configurations::project(
             &ir.model.configurations,
             &definitions,
