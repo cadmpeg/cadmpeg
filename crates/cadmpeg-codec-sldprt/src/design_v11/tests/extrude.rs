@@ -30,7 +30,7 @@ fn an_extrude_keeps_a_native_profile_and_explicit_direction() {
         .unwrap()
         .evaluation
         .edit(|current, _| *current = definition);
-    let (timeline, _, _) = typed_timeline(&ir, &native);
+    let (timeline, _, typed) = typed_timeline(&ir, &native);
     let FeatureOperation::Extrude(extrude) =
         &timeline_feature(&timeline, "Boss").definition.operation
     else {
@@ -42,6 +42,15 @@ fn an_extrude_keeps_a_native_profile_and_explicit_direction() {
         panic!("expected explicit direction");
     };
     assert_eq!(direction.resolved.unwrap().as_raw().z, 1.0);
+    assert!(
+        matches!(direction.inputs.as_slice(), [cadmpeg_ir::design::construction::ConstructionInput {
+        role: None, reference: Some(cadmpeg_ir::design::construction::InputReference::Picks(selection)), ..
+    }] if matches!(selection.picks, Picks::Unread))
+    );
+    assert_eq!(
+        typed.direction_reference_unread.unwrap().code,
+        SldprtLossCode::DesignExtrudeDirectionReferenceUnread.kind()
+    );
 }
 
 #[test]

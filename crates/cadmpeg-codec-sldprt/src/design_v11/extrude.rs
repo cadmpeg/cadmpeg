@@ -53,10 +53,15 @@ pub(super) struct Extrudes {
     pub(super) draft_sense_unread: Vec<FeatureId>,
     pub(super) offset_sense_unread: Vec<FeatureId>,
     pub(super) through_next_unmapped: Vec<FeatureId>,
+    pub(super) direction_reference_unread: Vec<FeatureId>,
 }
 
 /// What a typed extrude adds to the notes.
 #[derive(Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "loss conditions are independent"
+)]
 struct Notes {
     /// The dimension its blind depth binds as its record's only one.
     assumed: Option<ParameterId>,
@@ -66,6 +71,7 @@ struct Notes {
     draft_sense_unread: bool,
     offset_sense_unread: bool,
     through_next_unmapped: bool,
+    direction_reference_unread: bool,
 }
 
 /// Type each `Unresolved` extrude of `features`, in member order.
@@ -87,6 +93,9 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Extrud
                 }
                 if notes.through_next_unmapped {
                     out.through_next_unmapped.push(feature.id.clone());
+                }
+                if notes.direction_reference_unread {
+                    out.direction_reference_unread.push(feature.id.clone());
                 }
                 out.assumed.extend(
                     notes
@@ -168,20 +177,32 @@ fn extrude(
         cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
             vector,
             source: None,
-        } => ExtrudeDirection::Along {
-            direction: Box::new(Construction {
-                inputs: Vec::new(),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: Some(
-                    UnitVector3::normalized_nonzero((*vector).into())
-                        .ok_or("the extrude's direction is degenerate")?,
-                ),
-                resolved_in: BTreeMap::new(),
-            }),
-            lengths_along_normal: None,
-        },
+        } => {
+            notes.direction_reference_unread = true;
+            ExtrudeDirection::Along {
+                direction: Box::new(Construction {
+                    inputs: vec![ConstructionInput {
+                        role: None,
+                        reference: Some(InputReference::Picks(Selection {
+                            at: Anchor::Input,
+                            picks: Picks::Unread,
+                            native: None,
+                        })),
+                        value: None,
+                        reversed: None,
+                    }],
+                    after: Vec::new(),
+                    solution: None,
+                    mode: None,
+                    resolved: Some(
+                        UnitVector3::normalized_nonzero((*vector).into())
+                            .ok_or("the extrude's direction is degenerate")?,
+                    ),
+                    resolved_in: BTreeMap::new(),
+                }),
+                lengths_along_normal: None,
+            }
+        }
         _ => return Err("the extrude's direction is not the profile normal"),
     };
     if !matches!(

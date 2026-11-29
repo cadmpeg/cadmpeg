@@ -636,6 +636,8 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeOffsetSenseUnread,
     /// Extrude through-next limits without an equivalent neutral limit.
     DesignExtrudeThroughNextUnmapped,
+    /// Extrude directions whose source reference is unread.
+    DesignExtrudeDirectionReferenceUnread,
     /// Chamfer dimensions whose reference face is not established.
     DesignChamferReferenceUnread,
     /// Typed extrudes whose sketch holds no profile curve, so their `Sketch`
@@ -974,6 +976,9 @@ impl SldprtLossCode {
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
             Self::DesignExtrudeThroughNextUnmapped => "design.extrude-through-next-unmapped",
+            Self::DesignExtrudeDirectionReferenceUnread => {
+                "design.extrude-direction-reference-unread"
+            }
             Self::DesignChamferReferenceUnread => "design.chamfer-reference-unread",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
@@ -1217,6 +1222,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignExtrudeThroughNextUnmapped
+            | Self::DesignExtrudeDirectionReferenceUnread
             | Self::DesignChamferReferenceUnread
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignSketchDimensionCircle
@@ -1362,6 +1368,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignExtrudeThroughNextUnmapped
+            | Self::DesignExtrudeDirectionReferenceUnread
             | Self::DesignChamferReferenceUnread
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
@@ -1917,6 +1924,7 @@ mod tests {
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
                 "design.extrude-through-next-unmapped",
+                "design.extrude-direction-reference-unread",
                 "design.chamfer-reference-unread",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",

@@ -245,7 +245,7 @@ fn a_chamfer_states_its_distance_and_edges() {
                     distance: PositiveLength::new(2.0).unwrap(),
                 },
             }),
-            flip_direction: true,
+            flip_direction: false,
         });
     });
     let (timeline, entries, typed) = typed_timeline(&ir, &native);
@@ -265,7 +265,7 @@ fn a_chamfer_states_its_distance_and_edges() {
             parameter.clone()
         )))
     );
-    assert_eq!(set.flip, Some(Dimension::Literal(true)));
+    assert_eq!(set.flip, None);
     assert_eq!(
         typed.bound.get(parameter),
         Some(&cadmpeg_ir::design::units::Quantity::LENGTH)
@@ -303,6 +303,7 @@ fn a_chamfer_with_two_distances_retains_dimensions_when_its_reference_is_unread(
         panic!("expected typed chamfer")
     };
     assert_eq!(chamfer.sets[0].size, None);
+    assert_eq!(chamfer.sets[0].flip, None);
     for (name, key) in [
         ("Distance1", cadmpeg_ir::codec_name!("sldprt:chamfer_first")),
         (
@@ -316,8 +317,10 @@ fn a_chamfer_with_two_distances_retains_dimensions_when_its_reference_is_unread(
             Some(&NativeOption::Length(Dimension::Parameter(id.clone())))
         );
     }
+    let loss = typed.chamfer_reference_unread.unwrap();
+    assert!(loss.message.contains("flip"));
     assert_eq!(
-        typed.chamfer_reference_unread.unwrap().code,
+        loss.code,
         crate::loss::SldprtLossCode::DesignChamferReferenceUnread.kind()
     );
 }
@@ -352,6 +355,7 @@ fn a_distance_angle_chamfer_retains_both_bindings() {
     let FeatureOperation::Chamfer(chamfer) = &feature.definition.operation else {
         panic!("expected typed chamfer")
     };
+    assert_eq!(chamfer.sets[0].flip, None);
     let distance = entries.owned(&feature.id, "Distance").unwrap();
     let angle = entries.owned(&feature.id, "Angle").unwrap();
     assert_eq!(

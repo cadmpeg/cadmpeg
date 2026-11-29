@@ -120,10 +120,8 @@ fn chamfer(
         .features
         .iter()
         .find(|source| source.id == feature.id)?;
-    let FeatureDefinition::Operation(OldOperation::Chamfer {
-        groups,
-        flip_direction,
-    }) = source.evaluation.definition()
+    let FeatureDefinition::Operation(OldOperation::Chamfer { groups, .. }) =
+        source.evaluation.definition()
     else {
         return None;
     };
@@ -282,7 +280,7 @@ fn chamfer(
                 edges,
                 size,
                 reference: None,
-                flip: Some(Dimension::Literal(*flip_direction)),
+                flip: None,
                 measure: None,
             }],
             controls: controls(),

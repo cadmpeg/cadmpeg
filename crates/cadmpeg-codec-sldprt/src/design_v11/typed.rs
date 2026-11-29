@@ -41,6 +41,7 @@ pub(super) struct Typed {
     pub(super) draft_sense_unread: Option<LossNote>,
     pub(super) offset_sense_unread: Option<LossNote>,
     pub(super) through_next_unmapped: Option<LossNote>,
+    pub(super) direction_reference_unread: Option<LossNote>,
     pub(super) chamfer_reference_unread: Option<LossNote>,
     /// The note of the sketch curves stated construction for the state of
     /// their curve record.
@@ -162,7 +163,7 @@ pub(super) fn project(
     let assumed = assumed(&extrudes.assumed);
     let chamfer_reference_unread = (!dressups.reference_unread.is_empty()).then(|| {
         SldprtLossCode::DesignChamferReferenceUnread.note(format!(
-            "{} chamfers retain their dimensions as native options because their reference face is not established: {}",
+            "{} chamfers retain their dimensions as native options because their reference face and flip are not established: {}",
             dressups.reference_unread.len(),
             listed(dressups.reference_unread.iter().map(|id| id.as_str().to_owned()))
         ))
@@ -186,6 +187,18 @@ pub(super) fn project(
             "{} extrudes retain their through-next limit as a native kind because it has no equivalent neutral limit: {}",
             extrudes.through_next_unmapped.len(),
             listed(extrudes.through_next_unmapped.iter().map(|id| id.as_str().to_owned()))
+        ))
+    });
+    let direction_reference_unread = (!extrudes.direction_reference_unread.is_empty()).then(|| {
+        SldprtLossCode::DesignExtrudeDirectionReferenceUnread.note(format!(
+            "{} extrudes retain their resolved direction with an unread source reference: {}",
+            extrudes.direction_reference_unread.len(),
+            listed(
+                extrudes
+                    .direction_reference_unread
+                    .iter()
+                    .map(|id| id.as_str().to_owned())
+            )
         ))
     });
     let state_construction = state_construction(&sketches.outside_profile);
@@ -246,6 +259,7 @@ pub(super) fn project(
         draft_sense_unread,
         offset_sense_unread,
         through_next_unmapped,
+        direction_reference_unread,
         chamfer_reference_unread,
         state_construction,
         dimension_circles,
