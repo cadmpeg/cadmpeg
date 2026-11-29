@@ -1311,15 +1311,14 @@ pub(crate) fn resolve(
         if denominator <= EPS_PLACEMENT_EXACT_GEOMETRY {
             continue;
         }
-        let reference_axis = scale(
+        let u_axis = scale(
             add(reference_normal, scale(normal, -cosine)),
             denominator.sqrt().recip(),
         );
-        let u_axis = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(reference_axis)
-                .cross(cadmpeg_ir::math::Vector3::from(normal)),
+        let v_axis = <[f64; 3]>::from(
+            cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(u_axis)),
         );
-        if (dot(u_axis, u_axis) - 1.0).abs() > EPS_PLACEMENT_EXACT_GEOMETRY {
+        if (dot(v_axis, v_axis) - 1.0).abs() > EPS_PLACEMENT_EXACT_GEOMETRY {
             continue;
         }
         let sketch_factor = (sketch_offset - cosine * reference_offset) / denominator;
@@ -1340,7 +1339,7 @@ pub(crate) fn resolve(
                         offset: sketch_offset,
                     },
                     u_axis,
-                    reference_axis,
+                    v_axis,
                     sources,
                     entity_tables,
                 )
@@ -1351,7 +1350,7 @@ pub(crate) fn resolve(
             definition.identity.owner_feature_id(),
             origin,
             u_axis,
-            reference_axis,
+            v_axis,
             section.offset,
         );
         if let Some(transform) = carrier_transform.or(direct_transform) {
