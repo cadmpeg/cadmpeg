@@ -245,13 +245,13 @@ A source's encoding of content the document states (kernel delta chains, byte la
 
 **Unrepresented.** `SourceFidelity.unrepresented` is the union of the `untyped` classes of retained records. A decoder marks a retained record `untyped`, with the classes its bytes can hold, where it keeps the record without decoding it: an unknown record type, a skipped region, a part of a class the request excluded, or a given-up part. Where the undecoded bytes have no retained record of their own and lie in a retained record that the decoder decodes in part, such as a whole-file source image, that retained record is marked `untyped`, with the classes those bytes can hold. The mark is set with `RetainedSourceRecord::with_untyped` or `SourceFidelity::mark_untyped`, never derived from a loss or from scope.
 
-**Rule B: no source layout in neutral records.** A neutral record holds no source byte offset, length, record size, or digest of source bytes. A native record keeps the offsets and lengths that its writer's patch path uses, as typed fields, and no others. A count of source records is not stored. The sidecar holds one digest per file of the decode: `SourceFidelity.decode_digest: Sha256Digest` is the root file's, and `SourceFidelity.file_digests: BTreeMap<ProductDefinitionId, Sha256Digest>` holds the digest of each component file, keyed by its `File` definition; the root definition, whose file `decode_digest` covers, has no entry (§8.1). A sidecar is stale when `decode_digest` or an entry of `file_digests` differs from its file. `SourceFidelity.content_digest: Option<Sha256Digest>` is the SHA-256 of the canonical JSON (§2.5) of the whole document the decode returned, `scope` and `repro` included, taken by the decode wrapper after it sets `scope` and normalizes (§2.1). A document is edited when `content_digest` is absent or differs from the SHA-256 of its canonical JSON. Neither the document nor `SourceMeta.attributes` holds a digest of the document. `SourceFidelity.codec_digests: BTreeMap<NonBlankString, Sha256Digest>` holds the narrower digests by which a codec's patch path finds what changed, under keys its format specification lists; only that codec reads them. Writers that replay (F3D, SolidWorks, IGES) keep each file's source image for replay; the FreeCAD writer patches from the archive entries its native records hold and keeps no image; decode-only codecs keep none.
+**Rule B: no source layout in neutral records.** A neutral record holds no source byte offset, length, record size, or digest of source bytes. A native record keeps the offsets and lengths that its writer's patch path uses, as typed fields, and no others. A count of source records is not stored. The sidecar holds one digest per file of the decode: `SourceFidelity.decode_digest: Sha256Digest` is the root file's, and `SourceFidelity.file_digests: BTreeMap<ProductDefinitionId, Sha256Digest>` holds the digest of each component file, keyed by its `File` definition; the root definition, whose file `decode_digest` covers, has no entry (§8.1). `SourceFidelity.content_digest: Option<Sha256Digest>` is the SHA-256 of the canonical JSON (§2.5) of the whole document the decode returned, `scope` and `repro` included, taken by the decode wrapper after it sets `scope` and normalizes (§2.1). A document is edited when `content_digest` is absent or differs from the SHA-256 of its canonical JSON. Neither the document nor `SourceMeta.attributes` holds a digest of the document. `SourceFidelity.codec_digests: BTreeMap<NonBlankString, Sha256Digest>` holds the narrower digests by which a codec's patch path finds what changed, under keys its format specification lists; only that codec reads them. Writers that replay (F3D, SolidWorks, IGES) keep each file's source image for replay; the FreeCAD writer patches from the archive entries its native records hold and keeps no image; decode-only codecs keep none.
 
 **The sidecar file.** A decode sidecar is one JSON object with four fields, in this order: `ir_version`, the `IrVersion` (§2.7); `ir_sha256`, the `Sha256Digest` of the exact CADIR bytes it describes; `report`, the decode's report, a JSON object whose form is the CLI's report contract and is no part of the wire; and `fidelity`, the decode's `SourceFidelity`, whose types Annex B states. A reader ignores a sidecar that it cannot read or whose `ir_sha256` differs from the SHA-256 of the CADIR bytes it reads with it, and charges `sidecar.stale`.
 
 ### 3.2 Report
 
-Losses are typed per codec (`*LossCode` in each codec's `loss.rs`) and constructed with `code.note(message)`. A loss names a record when its message contains the record's id as a whole token, and a span when it gives stream, offset, and length. `arena.omitted` and `native.records-omitted` list every omitted id, sorted, after the count. A decoded document holds its earlier design records in memory beside the `design` arenas, and the CADIR wire does not carry them. A CADIR write charges `arena.omitted` for each arena of them that holds a record no written `design` record restates in full. A `design` record restates the earlier record of its ID. A container restates under another ID the tree node of the Body or the folder whose members it lists, an arrangement the configuration it is made from, and the name table the result topologies whose faces and edges it names. A restater restates a record without each field whose content it does not hold, found by comparing the two records. The decoder states what a restater leaves out where it compares the two records; the write compares a record with the written `design` record of its ID where the decoder states nothing for that record, and omits a record that no written restater compares. A feature leaves out `definition`, and `dependencies` with it where the record lists some (D26), where its operation is `unresolved` and the record's operation holds content, where it is `native` and does not hold each native parameter of the record by name, or where it does not hold a reference of the record's definition. A feature holds a reference of the record's definition where it holds the referenced ID, or where it restates the referenced record. A container leaves out `definition` and `dependencies` where its members or its rollback differ from the node's children or active child. The children that a `Folder` states are the nodes of its run that no other node of the run holds: the run holds the members of a folder nested in it and the sketch that a feature of it absorbs. A parameter leaves out `product_definition` where neither its `scope` nor the `component` of the written feature that owns it is the record's definition; `owner` where it states another feature, a container that is unwritten or leaves out the record's owner, or no owner where the record's owner is not an equations node that no `design` record restates (a parameter with no owner is a user parameter of its scope, §5.12); `ordinal` where its definition and owner hold another parameter and the design does not hold the record's position among them: a written spreadsheet orders parameters by the order of its cells, so the position is held where each of them is a cell and their order by `ordinal` is their order by cell; `name` where the record's name is not blank and it states neither that name nor the stored name the record's `source_name` property holds; `display` where it states another display, or none where no written radial dimension of the same measure binds it (D7); `value` where the parameter's cache, the base value of its neutral definition where it has no cache, and the canonical literal value of the `f3d:literal` source setting of a driven parameter all differ from the record's value or are absent. Each reference of a neutral definition reads a written parameter's cache or, where that has none, the value its own neutral definition evaluates to. A number states the value where it is in the quantity of the value's kind and equal to 15 significant digits. The parameter leaves out `expression`, and `dependencies` with it where the record lists some, where it does not hold each parameter the record references or does not state the record's text: source tokens that spell the text, white space aside, a tree of one literal whose literal is the text's number, a tree of more than a literal where the text is not a literal, or another definition where a native option or a source setting holds the text or the text is the bare number of the value; `properties` where the record's driven flag (`is_driving`, `driven`) differs from whether its definition is `driven`, or where neither record has a `native_ref`; `pmi` where the record holds one; and `native_ref` where it states another one or none. A sketch leaves out `name` and `native_ref` where it states another one or none; `placement` where the record's frame is resolved and the resolved frame of its plane does not have the record's origin and, as unit vectors, its normal and first axis; and `configuration`, `visible` and `profiles` where the record holds them. A sketch entity leaves out `sketch` where it states another sketch; `construction` where the flag it states, false where it states none, differs from the record's flag; `native_ref` where it states another one or none; `geometry_ref` where the record holds one; `endpoint_refs` where the record lists some and they are not two native records of points of its sketch that it states are its `start` and its `end`; and `geometry` where neither its free curve nor its solved curve is the record's curve, or, for a record curve that no planar curve holds, where its form is not the native form of the record's native kind, alone or in the namespace of a codec (`<codec>:<kind>`). A sketch constraint leaves out `driving` where the record's flag differs from whether its relation binds no `driven` parameter, `active` where it does not state the record's flag as a literal, and `orientation` where no native option `<codec>:orientation` holds the record's value as a literal; it leaves out each other field as a restater of another kind does. A restater of another kind leaves out each field of the record whose value it does not hold under the same name; it holds a `product_definition` as `scope`. A restater leaves out `outputs` where the feature leaves a recorded output body out of `Stored.bodies` and every state after the feature (a `Generated` name, a delta of an evaluation after it, or a current state after it), `name` or `suppressed` where it states another name or suppression or none, and the source fields where neither record has a `native_ref`. A configuration leaves out `ordinal` where the earlier records hold another configuration, since no design record orders configurations, `active` where the record's flag differs from whether it is the active configuration, `source_index` where it has no `native_ref`, `native_ref` where it states another one or none, and `properties` where the record holds some. A configuration other than the base leaves out each field of its record that differs from the base's record and that it does not state. An override states only its stated fields: a `ParameterOverride.value` the parameter value, an `expression` the stored expression text where it spells that text, a `FeatureStateOverride.suppressed` the suppression, and its `definition` the definition and dependencies. Each restater states its own fields left out. A write charges the fields that each restater it writes leaves out, and omits the record where it writes none of them. The loss lists the omitted ids after their count, then `M record(s) stated in part:` and each record stated in part with the fields it leaves out, as field paths of the earlier record in parentheses, `id (field, field)`. Ids and fields are sorted. A loss for an arena whose records are all stated in part holds that clause alone. Each listed id is a whole token, so the loss names each record of both clauses. Shared codes: `record.unreadable` (Error, strict floor Error), `record.undecoded` (Warning), `read/spelling.normalized` (Info), `read/value.normalized` (Warning), `read/record.repeated` (Error), `read/member.ignored` (Warning), `decode/id.repeated` (Error, strict floor Error), `decode/normalize.incomplete` (Warning), `decode/depth.not-delivered` (Error), `decode/geometry.vertex-tolerance-widened` (Info), `decode/geometry.vertex-tolerance-unmeasured` (Warning, charged when the vertex tolerance pass of §2.3 meets a resource ceiling of its own session, which then widens no tolerance in the geometry or resolved states it has not measured, when it does not resolve the state of an evaluation with content, and when a geometry still widens after one measure more than it holds vertices), `sidecar.stale` (Warning), `geometry.vertex-tolerance-widened` (Info), `topology.face-boundary-unstated` (Warning), `export:native.records-omitted` (Warning), `export:record.residual-unavailable` (Warning), `export:value.quantized` (Info), `export:output.empty` (Warning), `export:face.partial` (Warning), `export:solid.partial` (Warning), `export:source.carried` (Info), `export:source.unchecked` (Warning), `export:source.dropped` (Warning), `export:edit.dropped` (Error), `export:edit.unverified` (Warning), `export:link.unwritten` (Error), `export:record.invalid` (Error), `export:value.unwritable` (Warning), `export:definition.placed` (Warning), `export:output.unwritten` (Error), `export:record.unheld` (Warning), `measure:output.empty` (Warning), `export:evaluation.stale` (Warning), `export:evaluation.missing` (Warning), `export:parameter.flattened` (Warning), `export:parameter.renamed` (Info), `export:fit.restated` (Info), `export:fit.dropped` (Warning), `export:feature.lowered` (Info), `export:dependency.cycle-broken` (Warning), `target.source-dialect-displaced` (Warning), `target.request-displaced` (Warning). A code has a strict floor only where this section, for a shared code, or its codec's format specification, for a codec's code, states one separately from its severity. A report entry of that code carries it as `strict_floor`. Each `read/` code has strict floor Info. `record.unreadable` and `decode/id.repeated` have strict floor Error, so a decode under `pinned` (`--no-salvage`, §3.5) that gives a part up as unreadable (§3.3, §2.8) is refused. `record.undecoded` has no strict floor, so a decode under `pinned` keeps a part given up as undecoded. A codec's code has a strict floor only where it reports a recovery from input that breaks a rule of its format: the decoder keeps output that the input does not state as its format requires.
+Losses are typed per codec (`*LossCode` in each codec's `loss.rs`) and constructed with `code.note(message)`. A loss names a record when its message contains the record's id as a whole token, and a span when it gives stream, offset, and length. `arena.omitted` and `native.records-omitted` list every omitted id, sorted, after the count. A decoded document holds its earlier design records in memory beside the `design` arenas, and the CADIR wire does not carry them. A CADIR write charges `arena.omitted` for each arena of them that holds a record no written `design` record restates in full. A `design` record restates the earlier record of its ID. A container restates under another ID the tree node of the Body or the folder whose members it lists, an arrangement the configuration it is made from, and the name table the result topologies whose faces and edges it names. A restater restates a record without each field whose content it does not hold, found by comparing the two records. The decoder states what a restater leaves out where it compares the two records; the write compares a record with the written `design` record of its ID where the decoder states nothing for that record, and omits a record that no written restater compares. A feature leaves out `definition`, and `dependencies` with it where the record lists some (D26), where its operation is `unresolved` and the record's operation holds content, where it is `native` and does not hold each native parameter of the record by name, or where it does not hold a reference of the record's definition. A feature holds a reference of the record's definition where it holds the referenced ID, or where it restates the referenced record. A container leaves out `definition` and `dependencies` where its members or its rollback differ from the node's children or active child. The children that a `Folder` states are the nodes of its run that no other node of the run holds: the run holds the members of a folder nested in it and the sketch that a feature of it absorbs. A parameter leaves out `product_definition` where neither its `scope` nor the `component` of the written feature that owns it is the record's definition; `owner` where it states another feature, a container that is unwritten or leaves out the record's owner, or no owner where the record's owner is not an equations node that no `design` record restates (a parameter with no owner is a user parameter of its scope, §5.12); `ordinal` where its definition and owner hold another parameter and the design does not hold the record's position among them: a written spreadsheet orders parameters by the order of its cells, so the position is held where each of them is a cell and their order by `ordinal` is their order by cell; `name` where the record's name is not blank and it states neither that name nor the stored name the record's `source_name` property holds; `display` where it states another display, or none where no written radial dimension of the same measure binds it (D7); `value` where the parameter's cache, the base value of its neutral definition where it has no cache, and the canonical literal value of the `f3d:literal` source setting of a driven parameter all differ from the record's value or are absent. Each reference of a neutral definition reads a written parameter's cache or, where that has none, the value its own neutral definition evaluates to. A number states the value where it is in the quantity of the value's kind and equal to 15 significant digits. The parameter leaves out `expression`, and `dependencies` with it where the record lists some, where it does not hold each parameter the record references or does not state the record's text: source tokens that spell the text, white space aside, a tree of one literal whose literal is the text's number, a tree of more than a literal where the text is not a literal, or another definition where a native option or a source setting holds the text or the text is the bare number of the value; `properties` where the record's driven flag (`is_driving`, `driven`) differs from whether its definition is `driven`, or where neither record has a `native_ref`; `pmi` where the record holds one; and `native_ref` where it states another one or none. A sketch leaves out `name` and `native_ref` where it states another one or none; `placement` where the record's frame is resolved and the resolved frame of its plane does not have the record's origin and, as unit vectors, its normal and first axis; and `configuration`, `visible` and `profiles` where the record holds them. A sketch entity leaves out `sketch` where it states another sketch; `construction` where the flag it states, false where it states none, differs from the record's flag; `native_ref` where it states another one or none; `geometry_ref` where the record holds one; `endpoint_refs` where the record lists some and they are not two native records of points of its sketch that it states are its `start` and its `end`; and `geometry` where neither its free curve nor its solved curve is the record's curve, or, for a record curve that no planar curve holds, where its form is not the native form of the record's native kind, alone or in the namespace of a codec (`<codec>:<kind>`). A sketch constraint leaves out `driving` where the record's flag differs from whether its relation binds no `driven` parameter, `active` where it does not state the record's flag as a literal, and `orientation` where no native option `<codec>:orientation` holds the record's value as a literal; it leaves out each other field as a restater of another kind does. A restater of another kind leaves out each field of the record whose value it does not hold under the same name; it holds a `product_definition` as `scope`. A restater leaves out `outputs` where the feature leaves a recorded output body out of `Stored.bodies` and every state after the feature (a `Generated` name, a delta of an evaluation after it, or a current state after it), `name` or `suppressed` where it states another name or suppression or none, and the source fields where neither record has a `native_ref`. A configuration leaves out `ordinal` where the earlier records hold another configuration, since no design record orders configurations, `active` where the record's flag differs from whether it is the active configuration, `source_index` where it has no `native_ref`, `native_ref` where it states another one or none, and `properties` where the record holds some. A configuration other than the base leaves out each field of its record that differs from the base's record and that it does not state. An override states only its stated fields: a `ParameterOverride.value` the parameter value, an `expression` the stored expression text where it spells that text, a `FeatureStateOverride.suppressed` the suppression, and its `definition` the definition and dependencies. Each restater states its own fields left out. A write charges the fields that each restater it writes leaves out, and omits the record where it writes none of them. The loss lists the omitted ids after their count, then `M record(s) stated in part:` and each record stated in part with the fields it leaves out, as field paths of the earlier record in parentheses, `id (field, field)`. Ids and fields are sorted. A loss for an arena whose records are all stated in part holds that clause alone. Each listed id is a whole token, so the loss names each record of both clauses. Shared codes: `record.unreadable` (Error, strict floor Error), `record.undecoded` (Warning), `read/spelling.normalized` (Info), `read/value.normalized` (Warning), `read/record.repeated` (Error), `read/member.ignored` (Warning), `decode/id.repeated` (Error, strict floor Error), `decode/normalize.incomplete` (Warning), `decode/depth.not-delivered` (Error), `decode/xml.external-subset-unread` (Info), `decode/xml.attribute-defaults-unapplied` (Warning), `decode/xml.external-entity-unexpanded` (Warning), `decode/geometry.vertex-tolerance-widened` (Info), `decode/geometry.vertex-tolerance-unmeasured` (Warning, charged when the vertex tolerance pass of §2.3 meets a resource ceiling of its own session, which then widens no tolerance in the geometry or resolved states it has not measured, when it does not resolve the state of an evaluation with content, and when a geometry still widens after one measure more than it holds vertices), `sidecar.stale` (Warning), `geometry.vertex-tolerance-widened` (Info), `topology.face-boundary-unstated` (Warning), `export:native.records-omitted` (Warning), `export:record.residual-unavailable` (Warning), `export:value.quantized` (Info), `export:output.empty` (Warning), `export:face.partial` (Warning), `export:solid.partial` (Warning), `export:source.carried` (Info), `export:source.unchecked` (Warning), `export:source.dropped` (Warning), `export:edit.dropped` (Error), `export:edit.unverified` (Warning), `export:link.unwritten` (Error), `export:record.invalid` (Error), `export:value.unwritable` (Warning), `export:definition.placed` (Warning), `export:output.unwritten` (Error), `export:record.unheld` (Warning), `measure:output.empty` (Warning), `export:evaluation.stale` (Warning), `export:evaluation.missing` (Warning), `export:parameter.flattened` (Warning), `export:parameter.renamed` (Info), `export:fit.restated` (Info), `export:fit.dropped` (Warning), `export:feature.lowered` (Info), `export:dependency.cycle-broken` (Warning), `target.source-dialect-displaced` (Warning), `target.request-displaced` (Warning). A code has a strict floor only where this section, for a shared code, or its codec's format specification, for a codec's code, states one separately from its severity. A report entry of that code carries it as `strict_floor`. Each `read/` code has strict floor Info. `record.unreadable` and `decode/id.repeated` have strict floor Error, so a decode under `pinned` (`--no-salvage`, §3.5) that gives a part up as unreadable (§3.3, §2.8) is refused. `record.undecoded` has no strict floor, so a decode under `pinned` keeps a part given up as undecoded. A codec's code has a strict floor only where it reports a recovery from input that breaks a rule of its format: the decoder keeps output that the input does not state as its format requires.
 
 `SourceFidelity.annotations` carries stream names, provenance (stream, offset, optional source tag per entity), and exactness (`byte_exact`, `derived`, `inferred`, `unknown`, per entity with field overrides). Absence means `byte_exact` for a decoded value. A record inside an evaluation's delta shares its id with the other versions of that record (§2.2), so its annotation key is qualified by the evaluation id. The key of a top-level entity is its id. The key of a delta record is `<qualifier id> <record id>`: the id of the evaluation, one ASCII space (U+0020), and the record's id. Ids hold no whitespace (§2.2), so a key that holds a space is a qualified key and every other key is an entity id. Field overrides inside an exactness note have the same form for both kinds of key. A key whose qualifier names no evaluation with a delta, or whose record that delta does not hold, is a dangling key. A key may name a record of any arena or a record the sidecar retains (§3.3). The sidecar reader accepts a dangling key it is given, and validation reports it as it reports a key that names no entity. A record that a give-up (§3.3) or a writer's drop or scope cut (§3.4) removes takes its annotations with it: the key that names it, and each key that names a record of its delta.
 
@@ -1243,14 +1243,6 @@ pub enum FuzzyTolerance { KernelDefault, Automatic, Explicit(Dimension<PositiveL
 - A feature changes the bodies its selections reach, in any definition. An assembly feature states what it changes by `assembly.participants`, whose picks carry occurrence contexts (§6.7); its results are instance bodies of the assembly's definition (§8.1) or features of the participants' definitions, as the effect of each participant states.
 - A feature holds no copy of its source record's child sequence (a SolidWorks feature record's text between its child records, the positions of its dimension records, and its nested feature records). Each fact of it has a home (D4): a dimension's parameter is owned by the feature (`DesignParameter.owner`, §5.12); a nested feature is a member of its container (§5.2), a sketch its owner's (§6.1), a pattern or template member its generator's (part 6); and the sequence itself, its text and the order of its children, is layout and stays in the feature's native record (Rule N case (b)), which a writer to the same codec re-emits under W2.
 
-`FeatureInputTopology.edge_geometry` states samples of edges in the feature's input state. A `HistoricalEdgeGeometry.carrier` holds the edge's curve and its finite ordered parameter interval in the frame of `interior`. The curve is a line, circle, ellipse, parabola, hyperbola, or NURBS. The interval's lower endpoint is first; it does not state edge traversal direction. An absent carrier leaves the samples available.
-
-`FeatureInputTopology.face_owners` states the body of the input state that holds a face of that state, for faces the state's features select where the state has more than one body. A `HistoricalFaceOwner` names a face of `faces` and a body of `bodies`, and a face has at most one entry. A face with no entry has an owner the state does not state.
-
-`FeatureInputTopology.face_geometry` states the carrier surfaces of faces in the feature's input state. A `HistoricalFaceGeometry` names a face of `faces`, and a face has at most one entry. Its `surface` is a plane, cylinder, cone, sphere, torus, or NURBS surface in the frame of the body that the feature evaluates, before the feature applies. `reversed` is true when the face normal is opposite to the natural normal of `surface`.
-
-`FeatureInputTopology.body_writers` states the feature whose result last inserts or updates a body of the input state before that state. A `HistoricalBodyWriter` names a body of `bodies` and a feature of the model, and a body has at most one entry. A body with no entry has a writer the state does not state.
-
 A feature defined by stored geometry has the operation `FeatureOperation::Stored { bodies, tessellations, origin }` (part 6), whose origin types are:
 
 ```rust
@@ -1420,8 +1412,8 @@ pub enum LimitSide { Minimum, Maximum }
 - **Value.** `value` is the cache of the definition (D5) in canonical units, as the source stores it, converted (Fusion stores centimetres and radians). The variant follows `kind`: `Number` for a quantity, and the variant of the same name for `Integer`, `Boolean`, and `Text` (D37). A `Native` kind's value is in the variant that holds it as the source stores it: a real as `Number`, unscaled, an integer as `Integer`, a Boolean as `Boolean`, a string as `Text`. Where the source stores it as none of these (an NX point expression, a FreeCAD vector property), `value` is `None` and the stored value is the parameter's native option `<codec>:value` (Rule N case (a)). Which variant holds a stored value is the decoder's reading, and no rule of part 10 reads it. A decoder never computes a value the source does not store.
 - **Definition.** `Expression(e)` states the value by an expression; a literal parameter holds a one-literal expression. Where the source stores a parameter's value and no text for it (a SolidWorks or Creo dimension that no equation or relation sets, a CATIA or FreeCAD literal), the literal is in the unit the source declares for the parameter, else in the definition's authoring unit for its quantity (§5.15), else in the unit in which the source stores the number. Its number is the shortest decimal whose value in the canonical unit equals the stored value to 15 significant digits, so a length typed as 0.3 in an inch document and stored as 0.00762 metres is `0.3[in]`. The unit is one the source states, for the parameter, for the definition, or by its own storage; a decoder never chooses a unit because a number agrees in it, and never reads a number from text it rendered itself. `Driven` states that geometry determines the value: a reference dimension (a SolidWorks driven dimension, a FreeCAD reference constraint, an Inventor reference parameter). The `Dimension` that binds a driven parameter (a sketch constraint, a PMI annotation) states what it measures (D11). `Unset` states that the source holds the parameter with no value and no definition of it (a CATIA parameter whose stored evaluation is unset and that no formula, rule, or table sets): it has no `value`, a reference to it has no value (§5.13), and `set_dimension` gives it a literal. A parameter whose formula, rule, or table the source stores, and whose evaluation it stores unset, is that definition with no `value`. A definition the source stores and the decoder does not read (a Creo dimension whose stored value is a token form the decoder does not decode) is `Source` with no tokens, the partial form of an expression from which nothing was read (§3.3); a writer of the same codec re-emits it from the native record, and any other writer writes the parameter as unstated (§5.13). A parameter whose expression references other parameters is driven by them; `set_dimension` refuses it with `DrivenParameter` and its references, and refuses `Driven` parameters the same way (§4).
 - **Minted parameters.** A decoder emits a parameter for every value an expression or a driven dimension needs and the source stores no parameter for. A driven dimension binds a `Driven` parameter; where the source names none (FreeCAD reference constraints, addressable by index), the parameter takes a positional key (§2.2). A feature property that any expression references (FreeCAD `Box.Height`, `Sketch.Constraints.Width`) is a parameter owned by the feature, and the feature's `Dimension` binds it (§5.14 folding); a container property that an expression binds (FreeCAD `Body.Placement.Base.z = Spreadsheet.height / 2`) is a parameter owned by the container, which its `placement` construction binds. A parameter minted for a reference to a parameter of an unread document (§5.13) is a parameter of the referencing scope with no owner, named by the source's text for the reference (`d7:2`) where that name is free among the scope's parameters with no owner, whose expression is the `External` reference. Its `value` is the number the source stores beside the reference where it stores one, and `None` otherwise. A scope holds one such parameter for each reference, its `through` path included, that its expressions read so. It is no user parameter of the source, and a writer writes none for it (§5.13).
-- `display` states the source's diameter or radius presentation of the value (D7) only where it differs from what the dimension that binds the parameter measures: the parameter of a `RadialMeasure::Diameter` dimension has no `display`. A SolidWorks `Ordinate` semantic dimension supplies a length as a linear one does; that it is measured from an ordinate datum is not stated, so its subtype is the parameter's native option `sldprt:dimension_subtype` (Rule N case (a), part 11). `comment` is the source's comment on the parameter. A parameter keeps the source facts no field holds (D3) in two `NativeOptions` maps by Rule N case, as an operation keeps them (§3.4, §6): `native_options` holds the facts whose meaning no stored file known to the project settles (case (a)) and the typed facts whose carrier is unread, which a writer of another codec charges a loss for, and `source_settings` the case (b) facts, which only a writer of the codec writes: the Fusion favourite flag `f3d:favorite`, a UI marking, and the role string Fusion stores on a model parameter, `f3d:role` (`"Linear Dimension-1"`), read as the label Fusion generates for the dimension that creates the parameter, which the `Dimension` that binds it states (both case (b)), the literal that the record of a Fusion driven dimension's parameter stores, `f3d:literal`, which can differ from the measured value that is the parameter's `value` (case (b): the geometry determines the value), and the tolerance's display, places, and order keys (below). Each value takes the `NativeOption` arm of its kind: `Text` for a name, a code, or a record the source stores as one string, kept whole; `Length`, `Angle`, or `Real` for a number with that quantity; `Integer` for a count or an index; and `Bool` for a flag.
-- **Tolerance.** `tolerance` is the tolerance of the dimension that the parameter's value drives, a fact of the dimension and not of its display, in the parameter's canonical unit (its `kind` gives the quantity). `Tolerance` is the document's one tolerance type: a PMI dimension's `tolerance` takes the same arms with the same meanings, in the canonical unit of the dimension's quantity (§8). Each arm is what the source states; `None` is a tolerance not stated or not read, and takes nothing. `Deviations` holds the deviations in force, each the limit less the nominal (`lower` negative where the lower limit lies below the nominal, `upper` positive where the upper limit lies above it). The type has no limits or symmetric form: limits and a symmetric tolerance are displays of the two deviations about the nominal, one tolerance, so the display stays the source's (Creo's `creo:tol_type` in `source_settings`, below; on a PMI dimension in the annotation's `source_settings`, §8). A decoder states the two deviations in order, and keeps the source's stored order as `<codec>:tol_order`, the Text `upper_lower`, in `source_settings` wherever it is not the lower then the upper (case (b): the two limits are the tolerance, and the order is how the source stores them), as a CATIA record that stores +0.1 before −0.1 does, and a SolidWorks record that stores +0.05 as its lower deviation and +0.02 as its upper. A `Deviations` has `lower` below `upper` (part 10): a source record whose two deviations are equal and that stores no designation states no `tolerance` and keeps the two deviations as the native options `<codec>:lower_deviation` and `<codec>:upper_deviation`, each in the arm of the dimension's quantity (`Length`, `Angle`, or `Real`), as a SolidWorks kind-2 record that holds 0 and 0 does (below). `Fit` holds a limits-and-fits designation, as §8's `LimitsAndFits`: `fit` is the designation of the feature the dimension sizes, and `mate` the mating feature's, since ISO 286-1 makes a fit's designation the pair of a hole's and a shaft's at one size; `mate`'s `zone` is the other zone than `fit`'s (part 10). The designation is the intent, and a writer to a format that holds fits writes it. Where a source record stores both designations, the first in its stored order is the dimension's own (inferred: the Inventor record's fields are `hole_fit` then `shaft_fit`); an Inventor annotation can store a pair, `H7` and `h7` (§8). `deviations` holds the deviations the source stores beside the designation, in one of three arms, by one rule for every format. `Cell`: they equal the designation's cell at the nominal in the published table of a standard the decoder holds (ISO 286 or ANSI B4.1, §8), a table the file stores counting only where it equals that cell; they are a cache (K2, D58) of the designation and the nominal's value, which an edit of the value clears and a configuration that overrides the value does not restate. `Own`: the source stores deviations that differ from that cell; they are the source's own and in force, and an edit keeps them. `Unchecked`: the decoder holds no published table for the designation's standard; an edit clears them, as for `Cell`. The decoder separates `Cell` from `Own` under Rule H1, the cell being the stored result it sets the deviations against. `deviations` is `None` where the source stores no deviations beside the designation (STEP's fit; a designation Creo stores as text), or stores 0 and 0, which is not the designation's cell and states no deviations (above). Where both are stored the deviations do not determine the designation, so `fit` is stated and not derived. `fit.source` is stated only where the source names the standard, and a cell match fills nothing (§2.4); no SolidWorks or Inventor dimension record names one, so their fits state `source: None` (§8). The arm of `deviations` is read against the decoder's table and fills no `source`, so a fit with no `source` may state `Cell`. `Basic` states that the dimension is theoretically exact: it has no tolerance of its own and the general tolerance does not apply to it. `SingleLimit` states one limit only: the nominal is that limit, the least permitted value under `Minimum` and the greatest under `Maximum`, and the value may lie anywhere beyond it on the other side. Both are defined by ASME Y14.5 and ISO 129-1, the basic dimension and the single-limit dimension, and STEP AP242 carries both. SolidWorks names them in the vendor's list of kinds: basic (kind 1), minimum (kind 5), and maximum (kind 6). Kind 1 is a basic dimension, though not every basic dimension stores kind 1, and no stored file known to the project holds a genuine kind 5 or 6 record (part 11). `SingleLimit` therefore carries no offset from the nominal, since no stored file known to the project gives one, and the SolidWorks decoder states it only under Rule H1 (below). A configuration states no tolerance of its own: no stored file known to the project gives a configuration one (§5.11, part 11), though SolidWorks stores a dimension's tolerance record once per configuration lane (part 11). A writer whose target holds fits writes `fit` and `mate`, and writes the deviations as the target's override of the fit where they are `Own`, or where the target's own cell at the nominal differs from `Cell` or `Unchecked` deviations; where the target cannot hold that override it writes the deviations as the dimension's, keeps the designation where the target can, and charges `export:fit.restated` naming the parameter. One whose target holds no fit writes the deviations as the dimension's and charges `export:fit.restated` naming the parameter, and where `deviations` is `None`, or a configuration's value differs from the base value under `Cell` or `Unchecked`, it writes no tolerance there and charges `export:fit.dropped` naming the parameter (D58). Where a PMI dimension's `nominal` binds the parameter, the parameter's `tolerance` is canonical: the PMI dimension states a `tolerance` of its own only where it differs from the parameter's, whatever the arm, compared as values, and an equal one is a Warning (D61).
+- `display` states the source's diameter or radius presentation of the value (D7) only where it differs from what the dimension that binds the parameter measures: the parameter of a `RadialMeasure::Diameter` dimension has no `display`. A SolidWorks `Ordinate` semantic dimension supplies a length as a linear one does; that it is measured from an ordinate datum is not stated, so its subtype is the parameter's native option `sldprt:dimension_subtype` (Rule N case (a), part 11). `comment` is the source's comment on the parameter. A parameter keeps the source facts no field holds (D3) in two `NativeOptions` maps by Rule N case, as an operation keeps them (§3.4, §6): `native_options` holds the facts whose meaning no stored file known to the project settles (case (a)) and the typed facts whose carrier is unread, which a writer of another codec charges a loss for, and `source_settings` the case (b) facts, which only a writer of the codec writes: the Fusion favourite flag `f3d:favorite`, a UI marking, and the role string Fusion stores on a model parameter, `f3d:role` (`"Linear Dimension-1"`), read as the label Fusion generates for the dimension that creates the parameter, which the `Dimension` that binds it states (both case (b)), the literal that the record of a Fusion driven dimension's parameter stores, `f3d:literal`, which can differ from the measured value that is the parameter's `value` (case (b): the geometry determines the value). Each value takes the `NativeOption` arm of its kind: `Text` for a name, a code, or a record the source stores as one string, kept whole; `Length`, `Angle`, or `Real` for a number with that quantity; `Integer` for a count or an index; and `Bool` for a flag.
+- **Tolerance.** `tolerance` is the tolerance of the dimension that the parameter's value drives, a fact of the dimension and not of its display, in the parameter's canonical unit (its `kind` gives the quantity). `Tolerance` is the document's one tolerance type: a PMI dimension's `tolerance` takes the same arms with the same meanings, in the canonical unit of the dimension's quantity (§8). Each arm is what the source states; `None` is a tolerance not stated or not read, and takes nothing. `Deviations` holds the deviations in force, each the limit less the nominal (`lower` negative where the lower limit lies below the nominal, `upper` positive where the upper limit lies above it). The type has no limits or symmetric form: limits and a symmetric tolerance are displays of the two deviations about the nominal, one tolerance, so the display stays the source's. A `Deviations` has `lower` below `upper` (part 10): a source record whose two deviations are equal and that stores no designation states no `tolerance`. `Fit` holds a limits-and-fits designation, as §8's `LimitsAndFits`: `fit` is the designation of the feature the dimension sizes, and `mate` the mating feature's, since ISO 286-1 makes a fit's designation the pair of a hole's and a shaft's at one size; `mate`'s `zone` is the other zone than `fit`'s (part 10). The designation is the intent, and a writer to a format that holds fits writes it. Where a source record stores both designations, the first in its stored order is the dimension's own (inferred: the Inventor record's fields are `hole_fit` then `shaft_fit`); an Inventor annotation can store a pair, `H7` and `h7` (§8). `deviations` holds the deviations the source stores beside the designation, in one of three arms, by one rule for every format. `Cell`: they equal the designation's cell at the nominal in the published table of a standard the decoder holds (ISO 286 or ANSI B4.1, §8), a table the file stores counting only where it equals that cell; they are a cache (K2, D58) of the designation and the nominal's value, which an edit of the value clears and a configuration that overrides the value does not restate. `Own`: the source stores deviations that differ from that cell; they are the source's own and in force, and an edit keeps them. `Unchecked`: the decoder holds no published table for the designation's standard; an edit clears them, as for `Cell`. The decoder separates `Cell` from `Own` under Rule H1, the cell being the stored result it sets the deviations against. `deviations` is `None` where the source stores no deviations beside the designation (STEP's fit; a designation Creo stores as text), or stores 0 and 0, which is not the designation's cell and states no deviations (above). Where both are stored the deviations do not determine the designation, so `fit` is stated and not derived. `fit.source` is stated only where the source names the standard, and a cell match fills nothing (§2.4); no SolidWorks or Inventor dimension record names one, so their fits state `source: None` (§8). The arm of `deviations` is read against the decoder's table and fills no `source`, so a fit with no `source` may state `Cell`. `Basic` states that the dimension is theoretically exact: it has no tolerance of its own and the general tolerance does not apply to it. `SingleLimit` states one limit only: the nominal is that limit, the least permitted value under `Minimum` and the greatest under `Maximum`, and the value may lie anywhere beyond it on the other side. Both are defined by ASME Y14.5 and ISO 129-1, the basic dimension and the single-limit dimension, and STEP AP242 carries both. SolidWorks names them in the vendor's list of kinds: basic (kind 1), minimum (kind 5), and maximum (kind 6). Kind 1 is a basic dimension, though not every basic dimension stores kind 1, and no stored file known to the project holds a genuine kind 5 or 6 record (part 11). `SingleLimit` therefore carries no offset from the nominal, since no stored file known to the project gives one, and the SolidWorks decoder states it only under Rule H1 (below). A configuration states no tolerance of its own: no stored file known to the project gives a configuration one (§5.11, part 11), though SolidWorks stores a dimension's tolerance record once per configuration lane (part 11). A writer whose target holds fits writes `fit` and `mate`, and writes the deviations as the target's override of the fit where they are `Own`, or where the target's own cell at the nominal differs from `Cell` or `Unchecked` deviations; where the target cannot hold that override it writes the deviations as the dimension's, keeps the designation where the target can, and charges `export:fit.restated` naming the parameter. One whose target holds no fit writes the deviations as the dimension's and charges `export:fit.restated` naming the parameter, and where `deviations` is `None`, or a configuration's value differs from the base value under `Cell` or `Unchecked`, it writes no tolerance there and charges `export:fit.dropped` naming the parameter (D58). Where a PMI dimension's `nominal` binds the parameter, the parameter's `tolerance` is canonical: the PMI dimension states a `tolerance` of its own only where it differs from the parameter's, whatever the arm, compared as values, and an equal one is a Warning (D61).
 - **Creo tolerances.** A Creo dimension's tolerance record holds a form code and two slots. In binary files, the codes are 1 nominal, 2 plus-minus, 3 limits, 4 symmetric, and 8 symmetric superscript. Slot 0 is the deviation below the nominal, stored positive, and slot 1 is the deviation above. An angle dimension's slots are in degrees. The model parameter decoder does not state their tolerance. A nominal code states no parameter tolerance.
 - **Other sources' tolerances.** SolidWorks, Inventor, and CATIA store tolerance information on model dimensions. SolidWorks stores a tolerance kind and two values. An Inventor parameter's tolerance code goes with a designation record that holds deviations and hole and shaft designations. CATIA's `Tolerance` holds a mode and two signed slots, in millimetres or degrees. No decoder states a model parameter's `tolerance` from those records.
 - **Native record.** Where a source stores a parameter in two records (a SolidWorks dimension and the equation row that drives it), `native_ref` names the record that gives the parameter its identity, the dimension; the writer of the same codec finds the equation through its own native records.
@@ -1649,7 +1641,6 @@ pub enum FeatureOperation {
     RigidGroup(RigidGroup),
     ComponentPattern(ComponentPattern),
     MirrorComponents(MirrorComponents),
-    MaterialRemoval,
     Stored { bodies: Option<Vec<BodyId>>, tessellations: Vec<TessellationId>, origin: StoredOrigin },
     Unresolved { family: OperationFamily },
     Native { kind: CodecName, native_options: NativeOptions, source_settings: NativeOptions },
@@ -1668,7 +1659,7 @@ pub enum NativeOption {
 }
 ```
 
-- **Definitions.** `FeatureDefinition` (§5.10) holds one `FeatureOperation`, the context of an assembly feature (`assembly`, §6.7), and the cleanup the source states for its result, `refine` and `fuzzy_tolerance` (FreeCAD `Refine` and `FuzzyTolerance`). `Sketch` and `SpatialSketch` name the sketch record the feature owns and carry no other operand (§6.1). `Spreadsheet` names the sheet record the feature owns (a FreeCAD spreadsheet or VarSet, §5.12) and carries no other operand. `Unresolved` states an operation known without its operands; `OperationFamily` is the fieldless discriminant of `FeatureOperation`, one variant per arm except `Unresolved`, `Native`, and `Stored`, which are not operations known without their operands. `MaterialRemoval` is a design feature whose removed volume is the volume a manufacturing operation machines. `Native` holds an operation whose meaning is not established (Rule N case (a), each listed in part 11), its kind written `codec:kind`, and its options, in the two maps an operation's options take (below). `CadIr::is_stateless` names the operations whose kind cannot change a state, and the suppressed features, which have no evaluation in a configuration (§5.4).
+- **Definitions.** `FeatureDefinition` (§5.10) holds one `FeatureOperation`, the context of an assembly feature (`assembly`, §6.7), and the cleanup the source states for its result, `refine` and `fuzzy_tolerance` (FreeCAD `Refine` and `FuzzyTolerance`). `Sketch` and `SpatialSketch` name the sketch record the feature owns and carry no other operand (§6.1). `Spreadsheet` names the sheet record the feature owns (a FreeCAD spreadsheet or VarSet, §5.12) and carries no other operand. `Unresolved` states an operation known without its operands; `OperationFamily` is the fieldless discriminant of `FeatureOperation`, one variant per arm except `Unresolved`, `Native`, and `Stored`, which are not operations known without their operands. `Native` holds an operation whose meaning is not established (Rule N case (a), each listed in part 11), its kind written `codec:kind`, and its options, in the two maps an operation's options take (below). `CadIr::is_stateless` names the operations whose kind cannot change a state, and the suppressed features, which have no evaluation in a configuration (§5.4).
 - **Native options and source settings.** Every operation struct carries two maps of one shape, `NativeOptions`, for the source options that Rule N leaves native, and the decoder files each key by its case: `native_options` holds options whose meaning is not established (case (a), each listed in part 11 with the typed home it takes) and the values of typed facts whose carrier is unread (§3.1); `source_settings` holds options with no design meaning (case (b)). A writer of another codec writes neither: it charges a loss naming the record for each `native_options` key, and ignores `source_settings` and charges nothing (§3.4). Sketches, sketch entities, sketch constraints, datums, sheet-metal rules, a `Native` operation, and a construction's `mode` carry the same two maps; a fillet's or chamfer's `Transition` (§6.4) carries `native_options` only. Each entry holds the option's key and its value. A key is `codec:name`, and `name` is the first of these that exists: the source's own name for the option, where the stored form names it (its property, attribute, or parameter name, as in `fcstd:Transition`); else the snake_case name this document gives the option, where it states the option (`sldprt:auto_select`); else the snake_case of the option's name in the format's public API (an option the SolidWorks API names `KeepFeatures`, which a SolidWorks fillet stores in a class field with no name, is `sldprt:keep_features`). Every native option and source setting this document states names its key and its map, and a format's specification under `docs/formats/` lists every key its codec writes, with its map and its case and, for a typed fact whose carrier is unread, the field the fact takes once read, so two decoders of one codec write one key in one map. A value a parameter can drive is a `Dimension`, so an entry of either map keeps its binding (D2): CATIA Knowledge parameters, NX flags, a FreeCAD enumeration bound by expression. `Blank` holds a text value the source stores with white space only, the empty text included. Neither map holds a fact that a typed field holds (D3), and no key is in both. A key that keeps a typed fact whose carrier is unread occurs only where that fact's field is `None` or its `Native` arm, and no key bundles a fact that a typed field states. This is the decoder's duty, held by the codec's own tests against its key list: validation checks a key's form and that no key is in both maps (§10), and does not judge what a codec's key means.
 - An operation whose meaning no stored file known to the project establishes (a sheet-metal stamp, an NX untrim) is `Native` (Rule N case (a)); part 11 names the typed home each takes and what kind of file would settle it. An operation whose operands are established is typed, and where its result is a construction of the source's own that no rule states (a SolidWorks dome's fitted cap), that result is its evaluation (K2), as a smoothed curve's is (§6.6). The value an open arm holds is the source's kind identifier, a class id, record type, or type code (Inventor `InventorClass:<id>`, NX record kinds), never a localized display name or an instance name (a SolidWorks combine feature's German, Portuguese, or English display word, a Korean Fusion feature name, or a dimension's instance name such as `Linear Dimension-2`). A decoder that meets a value whose kind the vocabulary types emits the typed arm (the Inventor face draft `0009faf4`; an Inventor `ellipse`; Creo sketch lines, points, arcs, circles, and conics).
 - A FreeCAD `Part::Compound` gathers its links into one compound with no Boolean: overlapping links stay separate solids, a repeated link is dropped, and link order sets the result's face numbering and the material it takes from its first link (from `FeatureCompound.cpp`). It is a `Combine` with `op: Compound` (§6.5).
@@ -3794,7 +3785,7 @@ A joint is a design feature: a SolidWorks mate, an Inventor, CATIA, or NX constr
 - **Frames.** A connector's `resolved` value is in the coordinates of the definition its picks resolve in: the prototype at the end of the context path, or the joint's own definition. Its assembly placement is that value under the path's composed placement. The construction's `after` steps are the source's connector offset (FreeCAD `Offset1`/`Offset2`, a USD local frame relative to its body). A connector that the source detaches from its reference (FreeCAD `Detach1`/`Detach2`) is a `Component` pick of the referenced occurrence with `after = [Fixed(placement)]`, where the placement is the connector's stored frame in that occurrence (FreeCAD `Placement1`/`Placement2`); its reference element names and offset are native options. A motion kind that names an axis holds `axis`, the axis of the first connector's frame about or along which it moves (a Fusion revolute about the joint origin's X, Y, or Z axis); a format that always uses z states `Z`. Where the motion's axis is no axis of that frame, `axes` is the frame whose axes the motion, its limits, and its drives name: a Fusion joint whose direction is custom, "defined by an entity" (API `JointDirections.CustomJointDirection`, and for a revolute `customRotationAxisEntity`, a linear edge, sketch line, planar face, or cylindrical face), has a frame whose z axis lies on that entity's line, and its motion names `Z`.
 - **Kinds.** `Motion` states the degrees of freedom the joint leaves (Fusion, Inventor, FreeCAD, USD joints): `Rigid` none, `Revolute` rotation about `axis`, `Slider` translation along `axis`, `Cylindrical` both, `Planar` translation in the plane normal to `axis` and rotation about it, `Ball` rotation about the origin, `PinSlot` rotation about `axis` and translation along `slide`, another axis of the same frame (Fusion pin-slot). `Rigid` fixes the current relative placement of the two connectors and needs no frame, so its connectors may be any variant: SolidWorks lock and in-place mates pick faces or geometry labels as `Entity` connectors. A writer whose target requires joint origins for a rigid joint uses the occurrences' origins. `Slot` puts a pin in a slot: the axis of the second element (a cylindrical face or an axis) stays on the slot's centre path between the first element's side faces, free to slide along it and to turn about itself, as `PinSlot` leaves the same two freedoms (SolidWorks slot mate). Its connectors are `Entity` picks of the slot faces and the pin, because the source stores no frame and a decoder does not invent one. `position` states where the pin lies along the slot: `Free` anywhere, `Centered` at the middle of the slot's centre path; a SolidWorks position at a distance or a percent of the slot's length from an end is `SlotPosition::Native` with its value as the native option `sldprt:slot_position`, since no stored file known to the project settles whether the end is the end arc's centre or its tangent end (Rule N case (a), part 11). `lock_rotation` stops the pin turning (SolidWorks slot mate, `swSlotMateConstraintOptions_e` and Lock Rotation). Every other `Motion` kind leaves a degree of freedom and relates `Frame` connectors. Fusion's as-built creation mode (`f3d:joint_mode`) is no case (b): the solved connectors state its outcome, and after an edit of the geometry the connectors pick, whether the joint keeps the components where they stand or moves the second onto the first decides the placement. Which it does is not settled: no stored file known to the project holds an as-built joint whose pick a later feature moved, so it stays in `native_options` (Rule N case (a), part 11). A SolidWorks mirror orientation is `MirrorResult.orientation` (Component patterns and mirrors, below). An axis limit's `rest` is the joint coordinate at which that degree of freedom rests within its range, in its axis's quantity (Fusion's rest value, enabled by its own flag: API `JointLimits.restValue` and `isRestValueEnabled`, and the joint help, "Sets the resting position for components within the range of motion"); a value Fusion stores with its flag cleared is the source setting `f3d:rest_value_disabled`, an inactive setting that no edit of the joint's inputs brings into effect (Rule N case (b)). `offset` displaces the second connector from the first. `Coincident` puts the second element on the first, with `offset` signed along the first element's normal; `Distance` is an unsigned separation; `Concentric` makes two axes coincide; `Insert` makes two circles coaxial with coincident or offset planes; `PointOnAxis` puts the first point at `distance` from the second axis; `Symmetric` makes the two elements mirror images in `plane`; `Width` holds the second element between the two elements of `pair`: `Centered` (and `mode: None`) centres it, so the two gaps are equal, and `Free` lets it move between them (SolidWorks width mate centred and free). `Gap` places the held element so that the distance from the `from` element of `pair` (`PairElement`, §6.6) to the held element's face that faces it is `distance`; `from: None` does not state which, and a writer of another codec then charges a loss naming the joint. SolidWorks' width mate in dimension mode is `Gap`, typed from SolidWorks' Width Mates page ("a distance or angle dimension from one selection set to the closest opposing selection set of faces or planes"); no stored file known to the project holds a width mate with a value, and which element its flip selects is not read, so the decoder states `from: None` and keeps the flip native (typed, carrier unread; part 11). An angle dimension stays native, and the percent mode is `WidthMode::Native("sldprt:percent")` (Rule N case (a), part 11). SolidWorks states each mate's kind twice, as the record's class and as the API's `swMateType_e` code of its `moBCMate_c`entry. `Path` keeps a point of the second element on a path, the chain its first connector picks: `position` places it anywhere (`Free`), at a `Distance` along the path, or at a `Percent` of the path's length, from the path's start, or from its end where `from_end` is true; `pitch_yaw` holds one axis of the second element's definition frame tangent to the path (`FollowPath`, reversed by `flip`), and `roll` holds one axis along a constructed direction (`UpVector`), never the axis `pitch_yaw` holds (SolidWorks path mate, Path Mate help). `from_end` decides how the stored distance or percent is read, so where it is `None` a writer of another codec does not write the value and charges a loss naming the feature (§2.4). Which end SolidWorks measures an unflipped value from is typed, carrier unread (part 11). A writer whose target has no path joint writes the solved placement as a `Rigid` motion and charges a loss naming the feature.
 - **Alignment** states the relative sense of the connectors' z axes or normals: `Opposed` is `z₁ = −z₀`. `Nearest` states that the source fixes no sense and the solver keeps the nearer one (CATIA undefined orientation, SolidWorks closest); the solved sense is in the connectors' resolved frames. It is the only home of the sense (SolidWorks mate alignment, Inventor mate versus flush, CATIA `CstAttr_Orientation`, Fusion's frame-sense byte).
-- **Bounds** hold at least one bound. `AxisLimits` names a degree of freedom the motion leaves, at most once per axis, and states `limits`, `rest`, or both. `Distance` and `Angle` limits are SolidWorks limit mates.
+- **Bounds** hold at least one bound. `AxisLimits` names a degree of freedom the motion leaves, at most once per axis, and states `limits`, `rest`, or both. On a native motion, a range of `[0, 0]` states a locked axis. `Distance` and `Angle` limits are SolidWorks limit mates.
 - **Couplings** relate the rotations or translations of the two connectors. `ratio` is the second member's rotation per rotation of the first, each about its own axis, negative when they turn opposite ways (`Gear`, `Belt`), or the pinion rotation in radians per millimetre of rack travel, positive when the rack moves along its axis as the pinion turns positively about its own (`RackPinion`). `radii`, `pitch_radius`, and `pitch` are the lengths the source states instead (FreeCAD `Distance`, `Distance2`). Where the coupling acts on two other joints (USD coupled hinges, Fusion motion links), `joints` picks them as `Feature` targets, gear or pinion first.
 - **Dimensions and state.** Every value is a `Dimension` (D1), so a design parameter drives it (Creo `dim_id`, Inventor `d0`, SolidWorks mate dimensions). Suppression is `Feature.suppressed`; a configuration overrides it (D14), and a different mate value per configuration is a parameter override (D16). The joint feature is canonical over any copy of its suppression (D30).
 - **Containers.** Joints are members of the scope's containers in source order. A mates folder is a `Folder`. Sources that solve constraints with no order (CATIA, NX, FreeCAD `JointGroup`) put them in an unordered `Group`. A source with joints and no history (USD, STEP) holds them in an unordered `Group` root container of the root definition's scope (§8.1); a joint the source lists under a product below the root names that product as its `component` (§5.1). A body of a definition that scope spans, which no member of the scope produces, is unproduced (§5.5).
@@ -5195,195 +5186,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `CacheContract`
-
-```json
-{
-  "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
-  "oneOf": [
-    {
-      "description": "Legacy layout, which states its own solved-cache tolerance.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "legacy"
-        },
-        "cache": {
-          "description": "Solved-cache fit contract, absent when the record stated none.",
-          "$ref": "#/$defs/LegacyCache"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind"
-      ]
-    },
-    {
-      "description": "Revision-gated layout, which states the tolerance in its cache form.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "revision"
-        },
-        "form": {
-          "description": "Revision-gated form.",
-          "$ref": "#/$defs/RevisionSurfaceForm"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "form"
-      ]
-    }
-  ]
-}
-```
-
-### `CacheContract2`
-
-```json
-{
-  "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
-  "oneOf": [
-    {
-      "description": "Legacy layout, which states its own solved-cache tolerance.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "legacy"
-        },
-        "cache": {
-          "description": "Solved-cache fit contract, absent when the record stated none.",
-          "$ref": "#/$defs/LegacyCache"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind"
-      ]
-    },
-    {
-      "description": "Revision-gated layout, which states the tolerance in its cache form.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "revision"
-        },
-        "form": {
-          "description": "Revision-gated form.",
-          "$ref": "#/$defs/LoftRevisionForm"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "form"
-      ]
-    }
-  ]
-}
-```
-
-### `CacheContract3`
-
-```json
-{
-  "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
-  "oneOf": [
-    {
-      "description": "Legacy layout, which states its own solved-cache tolerance.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "legacy"
-        },
-        "cache": {
-          "description": "Solved-cache fit contract, absent when the record stated none.",
-          "$ref": "#/$defs/LegacyCache"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind"
-      ]
-    },
-    {
-      "description": "Revision-gated layout, which states the tolerance in its cache form.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "revision"
-        },
-        "form": {
-          "description": "Revision-gated form.",
-          "$ref": "#/$defs/SweepRevisionForm"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "form"
-      ]
-    }
-  ]
-}
-```
-
-### `CacheContract4`
-
-```json
-{
-  "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
-  "oneOf": [
-    {
-      "description": "Legacy layout, which states its own solved-cache tolerance.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "legacy"
-        },
-        "cache": {
-          "description": "Solved-cache fit contract, absent when the record stated none.",
-          "$ref": "#/$defs/LegacyCache"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind"
-      ]
-    },
-    {
-      "description": "Revision-gated layout, which states the tolerance in its cache form.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "revision"
-        },
-        "form": {
-          "description": "Revision-gated form.",
-          "$ref": "#/$defs/RollingBallConstruction"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "form"
-      ]
-    }
-  ]
-}
-```
-
-### `CacheContract5`
+### `CacheContract_CacheFirstCurveForm`
 
 ```json
 {
@@ -5430,6 +5233,194 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
+### `CacheContract_LoftRevisionForm`
+
+```json
+{
+  "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
+  "oneOf": [
+    {
+      "description": "Legacy layout, which states its own solved-cache tolerance.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "legacy"
+        },
+        "cache": {
+          "description": "Solved-cache fit contract, absent when the record stated none.",
+          "$ref": "#/$defs/LegacyCache"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "description": "Revision-gated layout, which states the tolerance in its cache form.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "revision"
+        },
+        "form": {
+          "description": "Revision-gated form.",
+          "$ref": "#/$defs/LoftRevisionForm"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "form"
+      ]
+    }
+  ]
+}
+```
+
+### `CacheContract_RevisionSurfaceForm_VariableFlags_Real`
+
+```json
+{
+  "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
+  "oneOf": [
+    {
+      "description": "Legacy layout, which states its own solved-cache tolerance.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "legacy"
+        },
+        "cache": {
+          "description": "Solved-cache fit contract, absent when the record stated none.",
+          "$ref": "#/$defs/LegacyCache"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "description": "Revision-gated layout, which states the tolerance in its cache form.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "revision"
+        },
+        "form": {
+          "description": "Revision-gated form.",
+          "$ref": "#/$defs/RevisionSurfaceForm_VariableFlags_Real"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "form"
+      ]
+    }
+  ]
+}
+```
+
+### `CacheContract_RollingBallConstruction`
+
+```json
+{
+  "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
+  "oneOf": [
+    {
+      "description": "Legacy layout, which states its own solved-cache tolerance.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "legacy"
+        },
+        "cache": {
+          "description": "Solved-cache fit contract, absent when the record stated none.",
+          "$ref": "#/$defs/LegacyCache"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "description": "Revision-gated layout, which states the tolerance in its cache form.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "revision"
+        },
+        "form": {
+          "description": "Revision-gated form.",
+          "$ref": "#/$defs/RollingBallConstruction"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "form"
+      ]
+    }
+  ]
+}
+```
+
+### `CacheContract_SweepRevisionForm`
+
+```json
+{
+  "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
+  "oneOf": [
+    {
+      "description": "Legacy layout, which states its own solved-cache tolerance.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "legacy"
+        },
+        "cache": {
+          "description": "Solved-cache fit contract, absent when the record stated none.",
+          "$ref": "#/$defs/LegacyCache"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "description": "Revision-gated layout, which states the tolerance in its cache form.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "revision"
+        },
+        "form": {
+          "description": "Revision-gated form.",
+          "$ref": "#/$defs/SweepRevisionForm"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "form"
+      ]
+    }
+  ]
+}
+```
+
 ### `CacheFirstCurveForm`
 
 ```json
@@ -5443,7 +5434,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Approximation-cache form selected by the shared context enum.",
-      "$ref": "#/$defs/RevisionCacheForm2"
+      "$ref": "#/$defs/RevisionCacheForm_CacheFirstCurveParameterization"
     },
     "support_bounds": {
       "description": "Optional U/V bound fields following each ordered support surface.",
@@ -5560,56 +5551,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "type": "string",
       "const": "cont_same_gradient_same_curvature"
     }
-  ]
-}
-```
-
-### `CompoundComponent`
-
-```json
-{
-  "description": "One component and its native construction scalar.",
-  "type": "object",
-  "properties": {
-    "parameter": {
-      "description": "Scalar paired with this component.",
-      "type": "number",
-      "format": "double"
-    },
-    "component": {
-      "description": "Component geometry or its resolved identity.",
-      "$ref": "#/$defs/SurfaceId"
-    }
-  },
-  "additionalProperties": false,
-  "required": [
-    "parameter",
-    "component"
-  ]
-}
-```
-
-### `CompoundComponent2`
-
-```json
-{
-  "description": "One component and its native construction scalar.",
-  "type": "object",
-  "properties": {
-    "parameter": {
-      "description": "Scalar paired with this component.",
-      "type": "number",
-      "format": "double"
-    },
-    "component": {
-      "description": "Component geometry or its resolved identity.",
-      "$ref": "#/$defs/CurveId"
-    }
-  },
-  "additionalProperties": false,
-  "required": [
-    "parameter",
-    "component"
   ]
 }
 ```
@@ -6358,7 +6299,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Cache contract: the revision-gated fields surrounding the support and\nshared surface tail, or the legacy solved-cache tolerance this\nconstruction states instead.",
-      "$ref": "#/$defs/CacheContract"
+      "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
     },
     "discontinuities": {
       "description": "Six ordered solved-surface discontinuity arrays.",
@@ -7000,7 +6941,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "form": {
           "description": "Required revision-gated form.",
-          "$ref": "#/$defs/RevisionSurfaceForm"
+          "$ref": "#/$defs/RevisionSurfaceForm_VariableFlags_Real"
         }
       },
       "additionalProperties": false,
@@ -7466,6 +7407,45 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 {
   "type": "string",
   "pattern": "^[a-z0-9]+:[^:#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+:[^:#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+#[^#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+(?![\\s\\S])"
+}
+```
+
+### `InlineTSplineSubtransform`
+
+```json
+{
+  "description": "An inline T-spline program and its non-empty companion values.",
+  "oneOf": [
+    {
+      "description": "Inline line-oriented T-spline program and companion values.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "inline"
+        },
+        "program": {
+          "description": "Line-oriented topology and geometry program.",
+          "type": "string"
+        },
+        "separator": {
+          "description": "Optional native separator boolean.",
+          "type": "boolean",
+          "default": null
+        },
+        "values": {
+          "description": "Companion values program.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "program",
+        "values"
+      ]
+    }
+  ]
 }
 ```
 
@@ -8617,7 +8597,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Approximation-cache form selected by the shared tail enum.",
-      "$ref": "#/$defs/RevisionCacheForm"
+      "$ref": "#/$defs/RevisionCacheForm_RevisionSurfaceParameterization"
     },
     "discontinuities": {
       "description": "Six ordered discontinuity arrays following the fit tolerance.",
@@ -8907,32 +8887,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `NonEmptyMembers`
-
-```json
-{
-  "description": "A nonempty sequence of members in source order.\n\nThe members stay contiguous: the sequence is read through slice patterns\nand slice methods. The mint refuses an empty list, `push` only grows, and\n`DerefMut` hands out `&mut [T]`, which cannot shorten the sequence, so no\nreader has to ask whether a member is there.",
-  "type": "array",
-  "items": {
-    "$ref": "#/$defs/Point3"
-  },
-  "minItems": 1
-}
-```
-
-### `NonEmptyMembers2`
-
-```json
-{
-  "description": "A nonempty sequence of members in source order.\n\nThe members stay contiguous: the sequence is read through slice patterns\nand slice methods. The mint refuses an empty list, `push` only grows, and\n`DerefMut` hands out `&mut [T]`, which cannot shorten the sequence, so no\nreader has to ask whether a member is there.",
-  "type": "array",
-  "items": {
-    "$ref": "#/$defs/PolylineVertex"
-  },
-  "minItems": 1
-}
-```
-
 ### `NurbsCurve`
 
 ```json
@@ -9194,7 +9148,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "form": {
           "description": "Revision-gated form whose carrier run is exactly four booleans.",
-          "$ref": "#/$defs/RevisionSurfaceForm2"
+          "$ref": "#/$defs/RevisionSurfaceForm_FourFlags_Real"
         }
       },
       "additionalProperties": false,
@@ -9914,6 +9868,19 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
+### `Point3NonEmptyMembers`
+
+```json
+{
+  "description": "A nonempty sequence of members in source order.\n\nThe members stay contiguous: the sequence is read through slice patterns\nand slice methods. The mint refuses an empty list, `push` only grows, and\n`DerefMut` hands out `&mut [T]`, which cannot shorten the sequence, so no\nreader has to ask whether a member is there.",
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/Point3"
+  },
+  "minItems": 1
+}
+```
+
 ### `PolarNurbsPole`
 
 ```json
@@ -10048,7 +10015,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "points": {
           "description": "Ordered model-space samples.",
-          "$ref": "#/$defs/NonEmptyMembers"
+          "$ref": "#/$defs/Point3NonEmptyMembers"
         }
       },
       "additionalProperties": false,
@@ -10067,7 +10034,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "vertices": {
           "description": "Ordered samples, each with its source parameter.",
-          "$ref": "#/$defs/NonEmptyMembers2"
+          "$ref": "#/$defs/PolylineVertexNonEmptyMembers"
         }
       },
       "additionalProperties": false,
@@ -10102,6 +10069,19 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     "parameter",
     "point"
   ]
+}
+```
+
+### `PolylineVertexNonEmptyMembers`
+
+```json
+{
+  "description": "A nonempty sequence of members in source order.\n\nThe members stay contiguous: the sequence is read through slice patterns\nand slice methods. The mint refuses an empty list, `push` only grows, and\n`DerefMut` hands out `&mut [T]`, which cannot shorten the sequence, so no\nreader has to ask whether a member is there.",
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/PolylineVertex"
+  },
+  "minItems": 1
 }
 ```
 
@@ -10203,7 +10183,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "description": "Component curves in construction order.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/CompoundComponent2"
+            "$ref": "#/$defs/CompoundComponent_CurveId"
           }
         },
         "cache": {
@@ -10479,7 +10459,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "cache": {
           "description": "Cache contract: the cache-first shared-context fields, or the legacy\nsolved-cache tolerance the context-first layout states instead.",
-          "$ref": "#/$defs/CacheContract5"
+          "$ref": "#/$defs/CacheContract_CacheFirstCurveForm"
         },
         "distance": {
           "description": "Signed model-space offset distance.",
@@ -10920,7 +10900,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "description": "Component surfaces in construction order.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/CompoundComponent"
+            "$ref": "#/$defs/CompoundComponent_SurfaceId"
           }
         },
         "cache": {
@@ -11001,7 +10981,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "cache": {
           "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.",
-          "$ref": "#/$defs/CacheContract"
+          "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
         }
       },
       "additionalProperties": false,
@@ -11069,7 +11049,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "cache": {
           "description": "Cache contract: the revision-gated loft form, or the legacy solved-cache tolerance this construction states instead.",
-          "$ref": "#/$defs/CacheContract2"
+          "$ref": "#/$defs/CacheContract_LoftRevisionForm"
         }
       },
       "additionalProperties": false,
@@ -11329,7 +11309,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "cache": {
           "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.\nThe directrix parameter interval is `parameter_interval`.",
-          "$ref": "#/$defs/CacheContract"
+          "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
         }
       },
       "additionalProperties": false,
@@ -11420,7 +11400,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "cache": {
           "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.\nThe profile curve's optional endpoints are `reference_endpoints`.",
-          "$ref": "#/$defs/CacheContract"
+          "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
         }
       },
       "additionalProperties": false,
@@ -11485,7 +11465,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "cache": {
           "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.",
-          "$ref": "#/$defs/CacheContract"
+          "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
         }
       },
       "additionalProperties": false,
@@ -11848,7 +11828,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "cache": {
           "description": "Cache contract: the native rolling-ball construction, which states its\nown cache form, or the legacy solved-cache tolerance stated instead.",
-          "$ref": "#/$defs/CacheContract4"
+          "$ref": "#/$defs/CacheContract_RollingBallConstruction"
         }
       },
       "additionalProperties": false,
@@ -11998,7 +11978,70 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `RevisionCacheForm`
+### `RevisionCacheForm_CacheFirstCurveParameterization`
+
+```json
+{
+  "description": "Mutually exclusive payloads of a revision-gated approximation cache.",
+  "oneOf": [
+    {
+      "description": "A solved cache followed by its carrier-specific cache contract.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "solved_cache"
+        },
+        "fit_tolerance": {
+          "description": "Carrier-specific solved-cache contract.",
+          "$ref": "#/$defs/FitTolerance"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "fit_tolerance"
+      ]
+    },
+    {
+      "description": "Parameterization stored in place of a solved cache.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "parameterization"
+        },
+        "interval": {
+          "description": "Curve interval, an ordered `[lo, hi]` pair of optional bounds. `None` is\na false bound-presence flag.",
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "closed_form": {
+          "description": "Closed-form enum following the interval.",
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "interval",
+        "closed_form"
+      ]
+    }
+  ]
+}
+```
+
+### `RevisionCacheForm_RevisionSurfaceParameterization`
 
 ```json
 {
@@ -12093,69 +12136,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `RevisionCacheForm2`
-
-```json
-{
-  "description": "Mutually exclusive payloads of a revision-gated approximation cache.",
-  "oneOf": [
-    {
-      "description": "A solved cache followed by its carrier-specific cache contract.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "solved_cache"
-        },
-        "fit_tolerance": {
-          "description": "Carrier-specific solved-cache contract.",
-          "$ref": "#/$defs/FitTolerance"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "fit_tolerance"
-      ]
-    },
-    {
-      "description": "Parameterization stored in place of a solved cache.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "parameterization"
-        },
-        "interval": {
-          "description": "Curve interval, an ordered `[lo, hi]` pair of optional bounds. `None` is\na false bound-presence flag.",
-          "type": "array",
-          "items": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "closed_form": {
-          "description": "Closed-form enum following the interval.",
-          "type": "integer",
-          "format": "int64"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "interval",
-        "closed_form"
-      ]
-    }
-  ]
-}
-```
-
 ### `RevisionCompoundLoftConstruction`
 
 ```json
@@ -12169,7 +12149,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Approximation-cache form selected by the shared tail enum.",
-      "$ref": "#/$defs/RevisionCacheForm"
+      "$ref": "#/$defs/RevisionCacheForm_RevisionSurfaceParameterization"
     },
     "discontinuities": {
       "description": "Six ordered discontinuity arrays following the fit tolerance.",
@@ -12403,7 +12383,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "radius_selector": {
       "description": "Integer-valued optional-radius selector following the radii.",
-      "$ref": "#/$defs/RollingBallRadiusSelector"
+      "$ref": "#/$defs/RollingBallRadiusSelector_PositiveInteger"
     },
     "u_range": {
       "description": "Native optional U interval endpoints.",
@@ -12453,7 +12433,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Approximation-cache form selected by the shared tail enum.",
-      "$ref": "#/$defs/RevisionCacheForm"
+      "$ref": "#/$defs/RevisionCacheForm_RevisionSurfaceParameterization"
     },
     "discontinuities": {
       "description": "Six ordered discontinuity arrays following the fit tolerance.",
@@ -12506,7 +12486,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `RevisionSurfaceForm`
+### `RevisionSurfaceForm_FourFlags_Real`
 
 ```json
 {
@@ -12561,11 +12541,13 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "type": "array",
       "items": {
         "type": "boolean"
-      }
+      },
+      "minItems": 4,
+      "maxItems": 4
     },
     "cache": {
       "description": "Approximation-cache form selected by the shared tail enum.",
-      "$ref": "#/$defs/RevisionCacheForm"
+      "$ref": "#/$defs/RevisionCacheForm_RevisionSurfaceParameterization"
     },
     "discontinuities": {
       "description": "Six ordered discontinuity arrays following the fit tolerance.",
@@ -12607,7 +12589,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `RevisionSurfaceForm2`
+### `RevisionSurfaceForm_VariableFlags_Real`
 
 ```json
 {
@@ -12662,13 +12644,11 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "type": "array",
       "items": {
         "type": "boolean"
-      },
-      "minItems": 4,
-      "maxItems": 4
+      }
     },
     "cache": {
       "description": "Approximation-cache form selected by the shared tail enum.",
-      "$ref": "#/$defs/RevisionCacheForm"
+      "$ref": "#/$defs/RevisionCacheForm_RevisionSurfaceParameterization"
     },
     "discontinuities": {
       "description": "Six ordered discontinuity arrays following the fit tolerance.",
@@ -12825,7 +12805,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "radius_selector": {
       "description": "Optional-radius selector field.",
-      "$ref": "#/$defs/RollingBallRadiusSelector2"
+      "$ref": "#/$defs/RollingBallRadiusSelector_Real"
     },
     "u_range": {
       "description": "Native optional U interval endpoints.",
@@ -12875,7 +12855,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Approximation-cache form selected by the shared tail enum.",
-      "$ref": "#/$defs/RevisionCacheForm"
+      "$ref": "#/$defs/RevisionCacheForm_RevisionSurfaceParameterization"
     },
     "discontinuities": {
       "description": "Six ordered ASM discontinuity arrays closing the shared tail.",
@@ -13042,7 +13022,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `RollingBallRadiusSelector`
+### `RollingBallRadiusSelector_PositiveInteger`
 
 ```json
 {
@@ -13085,7 +13065,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `RollingBallRadiusSelector2`
+### `RollingBallRadiusSelector_Real`
 
 ```json
 {
@@ -14765,31 +14745,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `SurfaceCurveCacheFirst`
-
-```json
-{
-  "description": "Cache-first surface-curve tail paired with its family-specific flags.",
-  "type": "object",
-  "properties": {
-    "form": {
-      "description": "Family-independent cache-first fields.",
-      "$ref": "#/$defs/SurfaceCurveTail"
-    },
-    "flags": {
-      "description": "Flags admitted by the selected surface-curve family.",
-      "type": "boolean"
-    }
-  },
-  "additionalProperties": false,
-  "required": [
-    "form",
-    "flags"
-  ]
-}
-```
-
-### `SurfaceCurveCacheFirst2`
+### `SurfaceCurveCacheFirst_ParametricFlags`
 
 ```json
 {
@@ -14803,6 +14759,30 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     "flags": {
       "description": "Flags admitted by the selected surface-curve family.",
       "$ref": "#/$defs/ParametricSurfaceCurveFlags"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "form",
+    "flags"
+  ]
+}
+```
+
+### `SurfaceCurveCacheFirst_SingleFlag`
+
+```json
+{
+  "description": "Cache-first surface-curve tail paired with its family-specific flags.",
+  "type": "object",
+  "properties": {
+    "form": {
+      "description": "Family-independent cache-first fields.",
+      "$ref": "#/$defs/SurfaceCurveTail"
+    },
+    "flags": {
+      "description": "Flags admitted by the selected surface-curve family.",
+      "type": "boolean"
     }
   },
   "additionalProperties": false,
@@ -14833,7 +14813,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "tail": {
           "description": "Cache-first fields, when this is not the prefix-first layout.",
-          "$ref": "#/$defs/SurfaceCurveCacheFirst"
+          "$ref": "#/$defs/SurfaceCurveCacheFirst_SingleFlag"
         }
       },
       "additionalProperties": false,
@@ -14856,7 +14836,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "tail": {
           "description": "Cache-first fields, when this is not the prefix-first layout.",
-          "$ref": "#/$defs/SurfaceCurveCacheFirst"
+          "$ref": "#/$defs/SurfaceCurveCacheFirst_SingleFlag"
         }
       },
       "additionalProperties": false,
@@ -14879,7 +14859,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "tail": {
           "description": "Cache-first fields with the parametric-only second flag.",
-          "$ref": "#/$defs/SurfaceCurveCacheFirst2"
+          "$ref": "#/$defs/SurfaceCurveCacheFirst_ParametricFlags"
         }
       },
       "additionalProperties": false,
@@ -14902,7 +14882,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "tail": {
           "description": "Cache-first fields, when this is not the prefix-first layout.",
-          "$ref": "#/$defs/SurfaceCurveCacheFirst"
+          "$ref": "#/$defs/SurfaceCurveCacheFirst_SingleFlag"
         }
       },
       "additionalProperties": false,
@@ -14933,7 +14913,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Approximation-cache form selected by the shared context enum.",
-      "$ref": "#/$defs/RevisionCacheForm2"
+      "$ref": "#/$defs/RevisionCacheForm_CacheFirstCurveParameterization"
     },
     "support_bounds": {
       "description": "Optional U/V bound fields following each ordered support surface.",
@@ -15021,7 +15001,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Approximation-cache form selected by the shared tail enum.",
-      "$ref": "#/$defs/RevisionCacheForm"
+      "$ref": "#/$defs/RevisionCacheForm_RevisionSurfaceParameterization"
     }
   },
   "additionalProperties": false,
@@ -15049,7 +15029,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Cache contract: the revision-gated form, or the legacy solved-cache\ntolerance this construction states instead.",
-      "$ref": "#/$defs/CacheContract3"
+      "$ref": "#/$defs/CacheContract_SweepRevisionForm"
     },
     "layout": {
       "description": "Structurally selected sweep layout.",
@@ -15683,7 +15663,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         },
         "resolved": {
           "description": "Resolved shared program.",
-          "$ref": "#/$defs/inline"
+          "$ref": "#/$defs/InlineTSplineSubtransform"
         }
       },
       "additionalProperties": false,
@@ -15752,7 +15732,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     },
     "cache": {
       "description": "Cache contract: the revision-gated form, or the legacy solved-cache\ntolerance this construction states instead. The revision layout stores\nthe shared tail first, then four optional parameter values\n(`support_bounds`), the type code as an enum, the nested subtransform\nscope, and the trailing integer.",
-      "$ref": "#/$defs/CacheContract"
+      "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
     }
   },
   "additionalProperties": false,
@@ -17474,45 +17454,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "required": [
     "point",
     "weight"
-  ]
-}
-```
-
-### `inline`
-
-```json
-{
-  "description": "An inline T-spline program and its non-empty companion values.",
-  "oneOf": [
-    {
-      "description": "Inline line-oriented T-spline program and companion values.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "inline"
-        },
-        "program": {
-          "description": "Line-oriented topology and geometry program.",
-          "type": "string"
-        },
-        "separator": {
-          "description": "Optional native separator boolean.",
-          "type": "boolean",
-          "default": null
-        },
-        "values": {
-          "description": "Companion values program.",
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "program",
-        "values"
-      ]
-    }
   ]
 }
 ```

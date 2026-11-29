@@ -268,8 +268,7 @@ fn effect<'a>(index: &DesignIndex<'_>, operation: &'a FeatureOperation) -> Effec
         | FeatureOperation::Combine(_)
         | FeatureOperation::Split(_)
         | FeatureOperation::Extract(_)
-        | FeatureOperation::TransformBodies(_)
-        | FeatureOperation::MaterialRemoval => Effect::Reshapes,
+        | FeatureOperation::TransformBodies(_) => Effect::Reshapes,
         FeatureOperation::SheetMetal(sheet) => Effect::Sheet(thicknesses(index, &sheet.kind)),
         _ => Effect::Unknown,
     }

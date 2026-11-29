@@ -268,7 +268,6 @@ fn check_operation(
         | FeatureOperation::DeleteBodies(_)
         | FeatureOperation::Extract(_)
         | FeatureOperation::UnsewFaces(_)
-        | FeatureOperation::MaterialRemoval
         | FeatureOperation::Stored { .. }
         | FeatureOperation::Unresolved { .. }
         | FeatureOperation::Native { .. } => {}

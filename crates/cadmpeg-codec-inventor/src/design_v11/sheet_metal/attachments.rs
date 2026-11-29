@@ -177,6 +177,9 @@ pub(crate) fn project(ir: &mut CadIr, inventory: &FeatureInventory) -> Result<()
                 && matches!(
                     feature.definition.operation,
                     FeatureOperation::Native { .. }
+                        | FeatureOperation::Unresolved {
+                            family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal
+                        }
                 )
         }) else {
             continue;

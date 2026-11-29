@@ -1269,6 +1269,9 @@ fn project(
                 let mut occurrence = Occurrence::new(id, prototype.clone(), transform);
                 occurrence.name = Some(record.object.clone());
                 occurrence.native_ref = Some(record.object.clone());
+                if is_array && record.element_visibility().get(index) == Some(&false) {
+                    occurrence.visible = Some(false);
+                }
                 occurrences.push(occurrence);
                 containers.push(container);
             }

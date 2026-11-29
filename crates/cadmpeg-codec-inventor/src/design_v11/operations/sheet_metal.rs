@@ -115,13 +115,8 @@ fn contour(
     else {
         return Err("the contour extent requires additional v11 limits or drafts");
     };
-    let amount = Length::new(if reversed {
-        -length.get()
-    } else {
-        length.get()
-    })
-    .ok_or("the contour span is invalid")?;
-    let (start, end) = if amount.get() < 0.0 {
+    let amount = Length::new(length.get()).ok_or("the contour span is invalid")?;
+    let (start, end) = if reversed {
         (Limit::Amount(Dimension::Literal(amount)), Limit::AtOrigin)
     } else {
         (Limit::AtOrigin, Limit::Amount(Dimension::Literal(amount)))
