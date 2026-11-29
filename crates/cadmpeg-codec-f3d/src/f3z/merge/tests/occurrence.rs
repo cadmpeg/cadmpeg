@@ -935,14 +935,10 @@ fn imported_definition_bodies_keep_their_definition_frame() {
             bom_properties: std::collections::BTreeMap::new(),
             sketches: Vec::new(),
             native_ref: None,
-            generated_from: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
-            representations: Vec::new(),
             units: None,
-            general_tolerance: None,
-            active: None,
         });
     let original = ir.geometry.bodies[0].transform;
     let mut free_body = ir.geometry.bodies[0].clone();
@@ -1091,7 +1087,6 @@ fn a_repeated_member_states_its_joints_once() {
             transform: Some(Transform::identity()),
             suppressed: None,
             visible: None,
-            representation: None,
             overrides: Vec::new(),
             name: None,
             native_ref: None,

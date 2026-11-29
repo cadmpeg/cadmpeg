@@ -529,7 +529,10 @@ fn edge_admission_preserves_signed_coefficients_and_optional_intervals() {
         assert_eq!(edge.vertices, [1, 0]);
         assert_eq!(edge.sharpness.map(NonNegativeReal::get), [0.0, f64::MAX]);
         assert_eq!(edge.knot_interval.map(PositiveReal::get), interval);
-        assert_eq!(edge.sector_coefficients.map(FiniteReal::get), [-2.0, 3.0]);
+        assert_eq!(
+            edge.sector_coefficients.unwrap().map(FiniteReal::get),
+            [-2.0, 3.0]
+        );
         let wire = json::to_value(&edge).unwrap();
         assert_eq!(json::from_value::<SubdEdge>(wire).unwrap(), edge);
     }
@@ -742,4 +745,12 @@ fn cage_user_knots_follow_edges_and_preserve_extension_presence() {
     .unwrap();
     assert_ne!(cage, inherited);
     assert!(cage.edges().iter().all(|edge| edge.user_knot.is_none()));
+}
+
+#[test]
+fn absent_sector_coefficients_are_omitted_from_wire() {
+    let edge = SubdEdge::new([0, 1], [0.0, 0.0], SubdEdgeTag::Smooth, None, None).unwrap();
+    let wire = json::to_value(&edge).unwrap();
+    assert!(wire.get("sector_coefficients").is_none());
+    assert_eq!(json::from_value::<SubdEdge>(wire).unwrap(), edge);
 }

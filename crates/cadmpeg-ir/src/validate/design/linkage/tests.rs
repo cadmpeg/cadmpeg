@@ -246,3 +246,27 @@ fn a_datum_link_native_ref_resolves() {
     members.insert(0, Member::Feature(feature("datum")));
     assert_no_design_finding(&ir);
 }
+
+#[test]
+fn a_design_native_ref_to_a_missing_record_in_a_held_namespace_is_reported() {
+    let mut ir = document();
+    ir.native.namespace_mut(crate::codec_id!("sldprt"));
+    let mut feature = unresolved("missing-native", OperationFamily::Datum);
+    feature.native_ref = Some("sldprt:native:feature#missing".to_owned());
+    ir.design.features.push(feature);
+    assert!(design_findings(&ir).iter().any(|finding| {
+        finding.rule.as_str() == "design.native-ref-does-not-resolve"
+            && finding.message.contains("sldprt:native:feature#missing")
+    }));
+}
+
+#[test]
+fn a_design_native_ref_with_no_held_namespace_is_accepted() {
+    let mut ir = document();
+    let mut feature = unresolved("external-native", OperationFamily::Datum);
+    feature.native_ref = Some("usd:native:feature#external".to_owned());
+    ir.design.features.push(feature);
+    assert!(design_findings(&ir)
+        .iter()
+        .all(|finding| finding.rule.as_str() != "design.native-ref-does-not-resolve"));
+}

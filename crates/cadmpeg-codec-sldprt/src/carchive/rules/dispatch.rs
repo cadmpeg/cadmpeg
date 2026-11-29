@@ -235,6 +235,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moUnBendSurfIdRep_c" => |r| idrep::rep(r),
         "moUnitComponent_c" => |r| feature::unitcomponent(r),
         "moVertexRef_c" => |r| refs::vertexref(r),
+        "moWeldmentFeature_c" => |r| feature::weldment(r),
         "moWireContact_c" => |r| sketch::wirecontact(r),
         "moWireEdgeIdRep_c" => |r| idrep::rep(r),
         "moWzdHoleSurfIdRep_c" => |r| idrep::rep(r),

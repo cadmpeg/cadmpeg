@@ -84,7 +84,7 @@ pub(crate) fn start_sharpness_cage(
                     edge.tag,
                     None,
                     edge.sector_coefficients()
-                        .map(cadmpeg_ir::scalar::FiniteReal::get),
+                        .map(|values| values.map(cadmpeg_ir::scalar::FiniteReal::get)),
                 )?;
             }
             Ok(())

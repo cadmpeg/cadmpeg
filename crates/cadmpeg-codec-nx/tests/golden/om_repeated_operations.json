@@ -69,9 +69,36 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "combine",
                 "value": {
-                  "family": "combine"
+                  "native_options": {},
+                  "op": {
+                    "kind": "join"
+                  },
+                  "source_settings": {},
+                  "target": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-index#6466"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-indices#6476,127"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -82,9 +109,36 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "combine",
                 "value": {
-                  "family": "combine"
+                  "native_options": {},
+                  "op": {
+                    "kind": "join"
+                  },
+                  "source_settings": {},
+                  "target": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-index#6466"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-indices#6476,127"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -95,9 +149,36 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "combine",
                 "value": {
-                  "family": "combine"
+                  "native_options": {},
+                  "op": {
+                    "kind": "join"
+                  },
+                  "source_settings": {},
+                  "target": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-index#6466"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-indices#6476,127"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -108,9 +189,36 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "combine",
                 "value": {
-                  "family": "combine"
+                  "native_options": {},
+                  "op": {
+                    "kind": "join"
+                  },
+                  "source_settings": {},
+                  "target": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-index#6466"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-indices#6476,127"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -121,9 +229,36 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "combine",
                 "value": {
-                  "family": "combine"
+                  "native_options": {},
+                  "op": {
+                    "kind": "join"
+                  },
+                  "source_settings": {},
+                  "target": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-index#6466"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-indices#6476,127"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -134,9 +269,36 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "combine",
                 "value": {
-                  "family": "combine"
+                  "native_options": {},
+                  "op": {
+                    "kind": "join"
+                  },
+                  "source_settings": {},
+                  "target": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-index#6466"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-indices#6476,127"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -147,9 +309,36 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "combine",
                 "value": {
-                  "family": "combine"
+                  "native_options": {},
+                  "op": {
+                    "kind": "join"
+                  },
+                  "source_settings": {},
+                  "target": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-index#6466"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-indices#6476,127"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -160,9 +349,36 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "combine",
                 "value": {
-                  "family": "combine"
+                  "native_options": {},
+                  "op": {
+                    "kind": "join"
+                  },
+                  "source_settings": {},
+                  "target": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-index#6466"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-indices#6476,127"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -173,9 +389,36 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "combine",
                 "value": {
-                  "family": "combine"
+                  "native_options": {},
+                  "op": {
+                    "kind": "join"
+                  },
+                  "source_settings": {},
+                  "target": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-index#6466"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-indices#6476,127"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -186,9 +429,36 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "combine",
                 "value": {
-                  "family": "combine"
+                  "native_options": {},
+                  "op": {
+                    "kind": "join"
+                  },
+                  "source_settings": {},
+                  "target": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-index#6466"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-indices#6476,127"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -199,9 +469,36 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "combine",
                 "value": {
-                  "family": "combine"
+                  "native_options": {},
+                  "op": {
+                    "kind": "join"
+                  },
+                  "source_settings": {},
+                  "target": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-index#6466"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-indices#6476,127"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -212,9 +509,36 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "combine",
                 "value": {
-                  "family": "combine"
+                  "native_options": {},
+                  "op": {
+                    "kind": "join"
+                  },
+                  "source_settings": {},
+                  "target": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-index#6466"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-indices#6476,127"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -225,8 +549,6 @@
         ],
         "names": [],
         "parameters": [],
-        "programs": [],
-        "publications": [],
         "scopes": [
           {
             "active_arrangements": [],
@@ -295,7 +617,6 @@
         "physics_scenes": [],
         "pmi": [],
         "point_clouds": [],
-        "presentation_documents": [],
         "presentation_layers": [],
         "product_definitions": [
           {
@@ -305,7 +626,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -315,8 +635,7 @@
         "rigid_bodies": [],
         "semantic_annotations": [],
         "solver_settings": [],
-        "tessellations": [],
-        "view_presentations": []
+        "tessellations": []
       },
       "native": {
         "nx": {
@@ -1236,23 +1555,9 @@
           ]
         }
       },
-      "process": {
-        "features": [],
-        "groups": [],
-        "machines": [],
-        "operations": [],
-        "parameters": [],
-        "presets": [],
-        "programs": [],
-        "setups": [],
-        "states": [],
-        "toolpaths": [],
-        "tools": []
-      },
       "scope": {
         "design": true,
-        "model": true,
-        "process": true
+        "model": true
       },
       "source": {
         "attributes": {},

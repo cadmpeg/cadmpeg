@@ -261,7 +261,12 @@ pub(crate) fn transfer_neutral(
     properties: &[PropertyRecord],
     targets: &LinkTargets,
 ) -> Result<(), CodecError> {
-    for (order, record) in records.iter().enumerate() {
+    let relative_views: BTreeSet<_> = records
+        .iter()
+        .filter(|record| !is_page_type(record.kind.as_str()))
+        .flat_map(|record| TypedLinks::of(record, &classify(record.kind.as_str()), targets).views)
+        .collect();
+    for record in records {
         let mut owned = Vec::new();
         owned.extend(
             properties
@@ -304,12 +309,16 @@ pub(crate) fn transfer_neutral(
         } else {
             None
         };
-        let position = if classify(record.kind.as_str()) == DrawingKind::Dimension {
+        let kind = classify(record.kind.as_str());
+        let drawing_id = neutral_drawing_id(&record.object)?;
+        let position = if matches!(kind, DrawingKind::Dimension | DrawingKind::Balloon)
+            || record.kind.as_str() == "TechDraw::DrawProjGroupItem"
+            || relative_views.contains(&drawing_id)
+        {
             None
         } else {
             position.map(FiniteVector::from)
         };
-        let kind = classify(record.kind.as_str());
         let fields = TypedLinks::of(record, &kind, targets);
         let mut relationships = BTreeMap::new();
         for (role, links) in &record.relationships {
@@ -351,14 +360,11 @@ pub(crate) fn transfer_neutral(
             parameters: cadmpeg_core::text::named_entries(&record.object, parameters)?,
             assets,
             ..Drawing::new(
-                neutral_drawing_id(&record.object)?,
+                drawing_id,
                 cadmpeg_ir::ids::Identity::try_from(record.object.as_str())
                     .map_err(CodecError::malformed)?,
                 kind,
-                record.kind.as_str().to_owned(),
-                u32::try_from(order).map_err(|_| {
-                    CodecError::malformed(format_args!("FreeCAD ordinal {order} exceeds u32"))
-                })?,
+                Some(record.kind.as_str().to_owned()),
                 Some(record.id.clone()),
             )
         });

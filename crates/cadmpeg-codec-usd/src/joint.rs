@@ -199,6 +199,63 @@ fn translation(axis: FrameAxis, limits: Option<&JointLimits>) -> Option<AxisLimi
     })
 }
 
+/// Maps the six USD generic-joint freedoms to a design motion.
+pub(crate) fn generic_motion(
+    source: &[crate::schema::physics::Limit],
+    scale: f64,
+    drives: Vec<JointDrive>,
+) -> JointKind {
+    let axes = [FrameAxis::X, FrameAxis::Y, FrameAxis::Z];
+    let names = ["transX", "transY", "transZ", "rotX", "rotY", "rotZ"];
+    let values = names.map(|name| source.iter().find(|limit| limit.instance == name));
+    let free = values.map(|limit| !limit.is_some_and(crate::schema::physics::Limit::locks));
+    let translations: Vec<_> = (0..3).filter(|&i| free[i]).collect();
+    let rotations: Vec<_> = (0..3).filter(|&i| free[i + 3]).collect();
+    let kind = match (translations.as_slice(), rotations.as_slice()) {
+        ([], []) => JointMotion::Rigid,
+        ([], [r]) => JointMotion::Revolute { axis: axes[*r] },
+        ([t], []) => JointMotion::Slider { axis: axes[*t] },
+        ([t], [r]) if t == r => JointMotion::Cylindrical { axis: axes[*r] },
+        ([t], [r]) => JointMotion::PinSlot {
+            axis: axes[*r],
+            slide: axes[*t],
+        },
+        ([], [_, _, _]) => JointMotion::Ball,
+        ([a, b], [r]) if a != r && b != r => JointMotion::Planar { axis: axes[*r] },
+        _ => JointMotion::Native(cadmpeg_core::nonblank_const!("usd:PhysicsJoint")),
+    };
+    let native = matches!(kind, JointMotion::Native(_));
+    let mut limits = Vec::new();
+    for (i, value) in values.into_iter().enumerate() {
+        let range = if free[i] {
+            value.and_then(|value| {
+                let factor = if i < 3 {
+                    scale
+                } else {
+                    std::f64::consts::PI / 180.0
+                };
+                JointLimits::new(
+                    value.low.filter(|v| v.is_finite()).map(|v| v * factor),
+                    value.high.filter(|v| v.is_finite()).map(|v| v * factor),
+                )
+            })
+        } else {
+            if !native {
+                continue;
+            }
+            JointLimits::new(Some(0.0), Some(0.0))
+        };
+        let axis = axes[i % 3];
+        let limit = if i < 3 {
+            translation(axis, range.as_ref())
+        } else {
+            rotation(axis, range.as_ref())
+        };
+        limits.extend(limit);
+    }
+    motion(kind, limits, drives)
+}
+
 /// The `Feature` picks of the joints a coupling acts on.
 fn coupled(
     joints: &[JointId],
@@ -245,8 +302,8 @@ fn motion(motion: JointMotion, limits: Vec<AxisLimits>, drives: Vec<JointDrive>)
 /// The design joint of assembly joint `joint`, read from a joint whose
 /// frames turn to `axis`, with `sides` its bodies and unturned frames in
 /// source order. `feature` names the feature of a coupled joint. `None`
-/// where the joint has no design form here: a coupling that names no two
-/// joint features and has a world side.
+/// where the joint has no design form here: a coupling whose named joints
+/// have no features, or a world coupling that names no two joint features.
 pub(crate) fn design(
     joint: &AssemblyJoint,
     axis: FrameAxis,
@@ -326,7 +383,7 @@ pub(crate) fn design(
                 coupled_joints,
             } => {
                 let joints = coupled(coupled_joints, feature);
-                if joints.is_none() && world {
+                if joints.is_none() && (world || !coupled_joints.is_empty()) {
                     return None;
                 }
                 let radius = |value: &Option<FiniteReal>| {
@@ -350,7 +407,7 @@ pub(crate) fn design(
                 ..
             } => {
                 let joints = coupled(coupled_joints, feature);
-                if joints.is_none() && world {
+                if joints.is_none() && (world || !coupled_joints.is_empty()) {
                     return None;
                 }
                 JointKind::Coupling {
@@ -439,6 +496,18 @@ fn limits<Q: Copy>(
     JointLimits::new(min, max)
 }
 
+fn nonliteral_bounds<Q>(bounds: Option<&Bounds<Q>>) -> usize {
+    bounds
+        .into_iter()
+        .flat_map(|bounds| [&bounds.min, &bounds.max])
+        .filter(|value| {
+            value
+                .as_ref()
+                .is_some_and(|value| !matches!(value, Dimension::Literal(_)))
+        })
+        .count()
+}
+
 /// An assembly joint that the writer writes, and the count of the joint's
 /// values it has no place for.
 pub(crate) struct Assembly {
@@ -489,15 +558,49 @@ pub(crate) fn assembly(id: &FeatureId, joint: &Joint) -> Option<Assembly> {
             .into_iter()
             .filter(|stated| *stated)
             .count();
-            let axis = match motion {
-                JointMotion::Revolute { axis }
-                | JointMotion::Slider { axis }
-                | JointMotion::Cylindrical { axis } => *axis,
-                _ => FrameAxis::Z,
+            let generic = matches!(joint.native_options.get("usd:jointType"),
+                Some(cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(name))) if name.as_str() == "PhysicsJoint")
+                || matches!(
+                    motion,
+                    JointMotion::Planar { .. } | JointMotion::PinSlot { .. }
+                )
+                || matches!(motion, JointMotion::Native(name) if name.as_str() == "usd:PhysicsJoint")
+                || matches!(motion, JointMotion::Ball) && !axis_limits.is_empty();
+            let axis = if generic {
+                FrameAxis::Z
+            } else {
+                match motion {
+                    JointMotion::Revolute { axis }
+                    | JointMotion::Slider { axis }
+                    | JointMotion::Cylindrical { axis } => *axis,
+                    _ => FrameAxis::Z,
+                }
             };
+            if generic {
+                for limit in axis_limits {
+                    match limit {
+                        AxisLimits::Rotation {
+                            limits: bounds,
+                            rest,
+                            ..
+                        } => {
+                            dropped += usize::from(rest.is_some());
+                            dropped += nonliteral_bounds(bounds.as_ref());
+                        }
+                        AxisLimits::Translation {
+                            limits: bounds,
+                            rest,
+                            ..
+                        } => {
+                            dropped += usize::from(rest.is_some());
+                            dropped += nonliteral_bounds(bounds.as_ref());
+                        }
+                    }
+                }
+            }
             let mut angular = None;
             let mut linear = None;
-            for limit in axis_limits {
+            for limit in axis_limits.iter().filter(|_| !generic) {
                 match limit {
                     AxisLimits::Rotation {
                         axis: limited,
@@ -518,43 +621,65 @@ pub(crate) fn assembly(id: &FeatureId, joint: &Joint) -> Option<Assembly> {
                     _ => dropped += 1,
                 }
             }
-            let kind = match motion {
-                JointMotion::Rigid => PairedJointKind::Fixed {
-                    angle: None,
-                    translation_offset: None,
-                    angular_limits: None,
-                    linear_limits: None,
-                },
-                JointMotion::Revolute { .. } => PairedJointKind::Revolute {
-                    angle: None,
-                    angular_limits: angular,
-                },
-                JointMotion::Slider { .. } => PairedJointKind::Slider {
-                    distance: None,
-                    translation_offset: None,
-                    linear_limits: linear,
-                },
-                JointMotion::Cylindrical { .. } => PairedJointKind::Cylindrical {
-                    angle: None,
-                    distance: None,
-                    angular_limits: angular,
-                    linear_limits: linear,
-                },
-                JointMotion::Ball => PairedJointKind::Ball {},
-                JointMotion::Native(name) => PairedJointKind::Native {
-                    name: name
-                        .as_str()
-                        .strip_prefix(NATIVE)
-                        .unwrap_or(name.as_str())
-                        .to_owned(),
+            let kind = if generic {
+                PairedJointKind::Native {
+                    name: "PhysicsJoint".to_owned(),
                     angle: None,
                     translation_offset: None,
                     distance: None,
                     distance2: None,
                     angular_limits: None,
                     linear_limits: None,
-                },
-                JointMotion::Planar { .. } | JointMotion::PinSlot { .. } => return None,
+                }
+            } else {
+                match motion {
+                    JointMotion::Rigid => PairedJointKind::Fixed {
+                        angle: None,
+                        translation_offset: None,
+                        angular_limits: None,
+                        linear_limits: None,
+                    },
+                    JointMotion::Revolute { .. } => PairedJointKind::Revolute {
+                        angle: None,
+                        angular_limits: angular,
+                    },
+                    JointMotion::Slider { .. } => PairedJointKind::Slider {
+                        distance: None,
+                        translation_offset: None,
+                        linear_limits: linear,
+                    },
+                    JointMotion::Cylindrical { .. } => PairedJointKind::Cylindrical {
+                        angle: None,
+                        distance: None,
+                        angular_limits: angular,
+                        linear_limits: linear,
+                    },
+                    JointMotion::Ball if !generic => PairedJointKind::Ball {},
+                    JointMotion::Ball
+                    | JointMotion::Planar { .. }
+                    | JointMotion::PinSlot { .. } => PairedJointKind::Native {
+                        name: "PhysicsJoint".to_owned(),
+                        angle: None,
+                        translation_offset: None,
+                        distance: None,
+                        distance2: None,
+                        angular_limits: None,
+                        linear_limits: None,
+                    },
+                    JointMotion::Native(name) => PairedJointKind::Native {
+                        name: name
+                            .as_str()
+                            .strip_prefix(NATIVE)
+                            .unwrap_or(name.as_str())
+                            .to_owned(),
+                        angle: None,
+                        translation_offset: None,
+                        distance: None,
+                        distance2: None,
+                        angular_limits: None,
+                        linear_limits: None,
+                    },
+                }
             };
             (kind, axis, drives.as_slice())
         }

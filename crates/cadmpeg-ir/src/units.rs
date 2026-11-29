@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "CanonicalUnits"))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CanonicalUnitsWire {
     length: CanonicalLengthUnitWire,
@@ -27,6 +28,7 @@ pub(crate) struct CanonicalUnitsWire {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "CanonicalLengthUnit"))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 enum CanonicalLengthUnitWire {
@@ -36,6 +38,7 @@ enum CanonicalLengthUnitWire {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "CanonicalAngleUnit"))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 enum CanonicalAngleUnitWire {
@@ -45,6 +48,7 @@ enum CanonicalAngleUnitWire {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "CanonicalMassUnit"))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 enum CanonicalMassUnitWire {
@@ -54,6 +58,7 @@ enum CanonicalMassUnitWire {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "CanonicalTimeUnit"))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 enum CanonicalTimeUnitWire {

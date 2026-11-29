@@ -1015,8 +1015,6 @@ fn coverage(
         assembly_joints: Dropped,
         drawings: Omitted,
         semantic_annotations: Omitted,
-        presentation_documents: Omitted,
-        view_presentations: Omitted,
         tessellations: Dropped,
         point_clouds: Omitted,
         history_bodies: Ignored,
@@ -1045,6 +1043,5 @@ fn coverage(
         } else {
             cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted)
         },
-        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }
 }
