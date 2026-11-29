@@ -197,21 +197,22 @@ impl PolygonalSurface {
     }
 }
 
+/// The read form of a polygonal surface, before its layout is checked.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PolygonalSurfaceWire {
+    vertices: Vec<Point3>,
+    triangles: Vec<[u32; 3]>,
+    #[serde(default, deserialize_with = "deserialize_chordal_deflection")]
+    chordal_deflection: Option<f64>,
+}
+
 impl<'de> Deserialize<'de> for PolygonalSurface {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
     {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Wire {
-            vertices: Vec<Point3>,
-            triangles: Vec<[u32; 3]>,
-            #[serde(default, deserialize_with = "deserialize_chordal_deflection")]
-            chordal_deflection: Option<f64>,
-        }
-
-        let wire = Wire::deserialize(deserializer)?;
+        let wire = PolygonalSurfaceWire::deserialize(deserializer)?;
         Self::build(wire.vertices, wire.triangles, admit_finite_vertices, || {
             admit_stated_deflection(wire.chordal_deflection)
         })

@@ -20,6 +20,12 @@ use crate::{
 /// and optional writing variant. The writing type resolves from the reading
 /// type's own module.
 const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
+    (
+        "crates/cadmpeg-ir/src/geometry/sampled.rs",
+        "PolylineCurveWire",
+        "PolylineCurveWriteWire",
+        None,
+    ),
     // `Feature` writes through `serialization::FeatureWriteWire` on both
     // routes: the standalone `Serialize` impl builds one, and the model route
     // builds a `Vec<FeatureWriteWire>` beside the `Vec<FeatureRowWire>` it
