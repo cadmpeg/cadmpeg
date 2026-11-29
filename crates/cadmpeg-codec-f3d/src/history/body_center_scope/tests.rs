@@ -235,3 +235,113 @@ fn collect_names_the_model_body_or_the_first_holder_of_each_slot() {
         ]
     );
 }
+
+#[test]
+fn collect_reads_unqualified_bodies_of_a_history_without_a_brep_name() {
+    let features = [
+        feature("first", 1, "a", &[("body_centers", "1:0,0,0")]),
+        feature("second", 2, "b", &[("body_centers", "1:0,0,0;2:5,0,0")]),
+    ];
+    let history = crate::test_support::history::history(
+        "f3d:asm-history#0000000001".into(),
+        0,
+        None,
+        false,
+        Vec::new(),
+    );
+    let placed = |state_id| {
+        Some(PlacedState {
+            history: 0,
+            state_id,
+        })
+    };
+    let mut active = cadmpeg_ir::examples::unit_cube()
+        .unwrap()
+        .geometry
+        .bodies
+        .remove(0);
+    active.id = BodyId::mint("f3d:brep:entity#1").unwrap();
+    let scopes = collect(
+        &features,
+        &[history],
+        &[placed(5), placed(6)],
+        &[active],
+        None,
+    );
+    assert_eq!(
+        scopes.features[1].slots,
+        [
+            (
+                1,
+                SlotOwner::Body(BodyId::mint("f3d:brep:entity#1").unwrap())
+            ),
+            (2, SlotOwner::Creator(features[1].id.clone())),
+        ]
+    );
+}
+
+#[test]
+fn a_body_that_no_definition_lists_stays_listed() {
+    let mut model = two_component_model(&[("body_centers", "1:0,0,0;2:5,0,0;7:1,0,0")]);
+    let mut losses = Vec::new();
+    apply(
+        &mut model,
+        &scopes(
+            "second",
+            vec![
+                (1, SlotOwner::Body(body(1))),
+                (2, SlotOwner::Body(body(2))),
+                (7, SlotOwner::Body(body(7))),
+            ],
+        ),
+        &mut losses,
+    );
+    assert_eq!(
+        property(&model.features[1], "body_centers"),
+        Some("2:5,0,0;7:1,0,0")
+    );
+    assert_eq!(
+        losses
+            .iter()
+            .map(|note| note.code.clone())
+            .collect::<Vec<_>>(),
+        [crate::loss::F3dLossCode::HistoricalBodyCenterOwnerAssumed.kind()]
+    );
+}
+
+#[test]
+fn collect_includes_bodies_that_have_no_centre() {
+    let features = [feature(
+        "first",
+        1,
+        "a",
+        &[
+            ("body_centers", "1:0,0,0"),
+            ("body_centers_incomplete", "1;4"),
+        ],
+    )];
+    let history = crate::test_support::history::history(
+        format!("f3d:Breps.BlobParts/BREP.{BLOB}:asm-history#0000000001"),
+        0,
+        None,
+        false,
+        Vec::new(),
+    );
+    let scopes = collect(
+        &features,
+        &[history],
+        &[Some(PlacedState {
+            history: 0,
+            state_id: 5,
+        })],
+        &[],
+        None,
+    );
+    assert_eq!(
+        scopes.features[0].slots,
+        [
+            (1, SlotOwner::Creator(features[0].id.clone())),
+            (4, SlotOwner::Creator(features[0].id.clone())),
+        ]
+    );
+}

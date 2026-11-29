@@ -3340,7 +3340,8 @@ enum SessionPath {
 /// Store a bodyless design's records and attach its owners. The body history
 /// tails collected for the design are reported here, as the geometry path
 /// reports them through the consumed-history fill. Returns the ASM history
-/// of each parameter scope that binds one, by scope id.
+/// of each parameter scope that binds one, by scope id, and the owner sources
+/// of the features' body-centre slots.
 fn store_bodyless_design(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -3348,13 +3349,18 @@ fn store_bodyless_design(
     native: &mut F3dNative,
     ir: &mut CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<std::collections::HashMap<String, String>, CodecError> {
+) -> Result<
+    (
+        std::collections::HashMap<String, String>,
+        crate::history::body_center_scope::BodyCenterScopes,
+    ),
+    CodecError,
+> {
     let consumers = std::mem::take(&mut design.history_body_consumers);
     design.store(native);
     attach_design(ctx, scan, native, ir, losses)?;
-    crate::history::body_center_scope::apply(&mut ir.model, &consumers.body_centers, losses);
     crate::history::body_history_tail::append(&mut ir.model, &consumers.tails, losses)?;
-    Ok(consumers.bindings)
+    Ok((consumers.bindings, consumers.body_centers))
 }
 
 /// Bind the stored design's sketches and features to their product
@@ -3456,6 +3462,8 @@ struct F3dDecodeSession<'a> {
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The owner sources of the body-centre slots of each feature.
+    body_centers: crate::history::body_center_scope::BodyCenterScopes,
 }
 
 impl<'a> F3dDecodeSession<'a> {
@@ -3578,6 +3586,7 @@ impl<'a> F3dDecodeSession<'a> {
                 component_definitions_by_record: std::collections::BTreeMap::new(),
                 scope_histories: std::collections::HashMap::new(),
                 history_owners: std::collections::HashMap::new(),
+                body_centers: crate::history::body_center_scope::BodyCenterScopes::default(),
             },
             SessionPath::Geometry(Box::new(GeometrySessionPath {
                 index: GeometryIndex {
@@ -3643,6 +3652,7 @@ impl<'a> F3dDecodeSession<'a> {
                 component_definitions_by_record: std::collections::BTreeMap::new(),
                 scope_histories: std::collections::HashMap::new(),
                 history_owners: std::collections::HashMap::new(),
+                body_centers: crate::history::body_center_scope::BodyCenterScopes::default(),
             },
             SessionPath::Bodyless {
                 mesh_projection,
@@ -4271,11 +4281,6 @@ impl<'a> F3dDecodeSession<'a> {
                         &mut self.ir,
                         &mut self.report.losses,
                     )?;
-                    crate::history::body_center_scope::apply(
-                        &mut self.ir.model,
-                        &consumers.body_centers,
-                        &mut self.report.losses,
-                    );
                     report_unresolved_configuration_rules(
                         &mut self.report,
                         &self.native.design_configurations,
@@ -4291,6 +4296,7 @@ impl<'a> F3dDecodeSession<'a> {
                         &consumers,
                         &mut self.report.losses,
                     )?;
+                    self.body_centers = consumers.body_centers;
                     self.scope_histories = consumers.bindings;
                     report_design_projection_gaps(&mut self.report, ctx, &self.ir, &self.native)?;
                 }
@@ -4308,7 +4314,7 @@ impl<'a> F3dDecodeSession<'a> {
                 let projected = match design {
                     DesignState::Projected(design) => {
                         let roots_unbound = design.configuration_roots_unbound;
-                        self.scope_histories = store_bodyless_design(
+                        (self.scope_histories, self.body_centers) = store_bodyless_design(
                             ctx,
                             scan,
                             *design,
@@ -4417,6 +4423,7 @@ impl<'a> F3dDecodeSession<'a> {
                         source_attributes: self.source_attributes,
                         scope_histories: self.scope_histories,
                         history_owners: self.history_owners,
+                        body_centers: self.body_centers,
                     },
                     &mut admitted_entities,
                 );
@@ -4476,6 +4483,7 @@ impl<'a> F3dDecodeSession<'a> {
                 source_attributes: self.source_attributes,
                 scope_histories: self.scope_histories,
                 history_owners: self.history_owners,
+                body_centers: self.body_centers,
             },
             &mut admitted_entities,
         )
@@ -4562,6 +4570,11 @@ pub(crate) fn decode_scanned(
             crate::design::owners::release_unbound(&mut decoded.ir.model);
             let root_identity = crate::tree::state_root_definition(ctx, &mut decoded.ir)?;
             decoded.body.losses.extend(root_identity);
+            crate::history::body_center_scope::apply(
+                &mut decoded.ir.model,
+                &decoded.body_centers,
+                &mut decoded.body.losses,
+            );
             crate::design::decode::units::state_document_units(scan, &mut decoded.ir);
             let depth = decoded.body.transfer.depth();
             let mut carried = Vec::new();
@@ -4615,6 +4628,11 @@ pub(crate) fn decode_archive_member<'a>(
     decoded.operation_poses =
         crate::xref::operation_pose::collect(ctx, scan, &decoded.ir, &mut decoded.body.losses)?;
     decoded.scene_sources = crate::scene::sources(ctx, scan, &decoded.ir)?;
+    crate::history::body_center_scope::apply(
+        &mut decoded.ir.model,
+        &decoded.body_centers,
+        &mut decoded.body.losses,
+    );
     Ok(decoded)
 }
 
@@ -4685,6 +4703,7 @@ fn decode_scanned_document<'a>(
                 source_attributes,
                 scope_histories: std::collections::HashMap::new(),
                 history_owners: std::collections::HashMap::new(),
+                body_centers: crate::history::body_center_scope::BodyCenterScopes::default(),
             },
             &mut admitted_entities,
         );
@@ -5870,6 +5889,8 @@ pub(crate) struct AuthoredDecoded {
     /// body-map pair, by pair id.
     pub(crate) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The owner sources of the body-centre slots of each feature.
+    pub(crate) body_centers: crate::history::body_center_scope::BodyCenterScopes,
 }
 
 impl AuthoredDecoded {
@@ -5896,6 +5917,8 @@ struct RetainedArtifacts {
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The owner sources of the body-centre slots of each feature.
+    body_centers: crate::history::body_center_scope::BodyCenterScopes,
 }
 
 fn decode_result(
@@ -5960,6 +5983,7 @@ fn decode_result(
         source_fidelity,
         scope_histories: retained.scope_histories,
         history_owners: retained.history_owners,
+        body_centers: retained.body_centers,
     })
 }
 

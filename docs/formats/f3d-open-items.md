@@ -4325,16 +4325,6 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Note.** The decoder omits the body from the model and reports `feature.pattern-copy-body-omitted` (`f3d.md` "Each copy that a feature pattern or a feature Mirror makes").
 
-### DR-1130. Product owner of a history body slot with no model body
-
-**Question.** Which product definition owns a solid body slot of an ASM history state when no active model body occupies the slot?
-
-**Known.** One `.smbh` history can hold the body slots of several product definitions. Each feature state of that history lists every solid body slot of the state in `body_centers`. A slot that a later transition deletes, or that a Combine or Join merges, has no active model body and no body-map pair. The parameter scope of the first feature whose state holds the slot has a product owner through its component naming space.
-
-**Need.** A save with two components in one design. Each component has a New Body Extrude, and the first component's body is then joined into a second body of that component. Compare each feature's history state, the component of each scope, and the Fusion browser body list of each component after each feature.
-
-**Note.** The decoder takes the owner of the first feature whose `body_centers` lists the slot (`f3d.md` "One ASM history can hold the bodies of several product definitions").
-
 ### DR-1094. Default name of a construction feature
 
 **Question.** Which name does the timeline give a `WorkPlane`, `WorkAxis`, or `WorkPoint` feature whose scope stores no display name and no label?
@@ -4346,3 +4336,13 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 **Conflict.** None.
 
 **Note.** The decoder names the feature with the kind spelling directly followed by the ordinal and charges `feature.construction-name-composed`.
+
+### DR-1130. Product owner of a history body slot with no model body
+
+**Question.** Which product definition owns a solid body slot of an ASM history state when no active model body occupies the slot?
+
+**Known.** One `.smbh` history can hold the body slots of several product definitions. Each feature state of that history lists every solid body slot of the state in `body_centers`. A slot that a later transition deletes, or that a Combine or Join merges, has no active model body and no body-map pair. The parameter scope of the first feature whose state holds the slot has a product owner through its component naming space.
+
+**Need.** A save with two components in one design. Each component has a New Body Extrude, and the first component's body is then joined into a second body of that component. Compare each feature's history state, the component of each scope, and the Fusion browser body list of each component after each feature.
+
+**Note.** The decoder takes the owner of the first feature whose `body_centers` lists the slot (`f3d.md` "One ASM history can hold the bodies of several product definitions").

@@ -64,27 +64,46 @@ pub(crate) fn collect(
     let mut out = Vec::new();
     for index in order {
         let feature = &features[index];
-        let (Some(placement), Some(centers)) = (
-            placements.get(index).and_then(Option::as_ref),
-            feature.source_properties.get(&body_centers()),
-        ) else {
+        let Some(placement) = placements.get(index).and_then(Option::as_ref) else {
             continue;
         };
         let history = placement.history;
-        let Some(source) = histories
-            .get(history)
-            .and_then(|history| super::face_resolution::historical_brep_source(&history.id))
-        else {
+        let Some(history_record) = histories.get(history) else {
             continue;
         };
-        let Some(slots) = center_slots(centers).collect::<Option<Vec<_>>>() else {
+        let source = super::face_resolution::historical_brep_source(&history_record.id);
+        let centers = feature
+            .source_properties
+            .get(&body_centers())
+            .map(|value| center_slots(value).collect::<Option<Vec<_>>>());
+        let incomplete = feature
+            .source_properties
+            .get(&cadmpeg_core::nonblank_literal!("body_centers_incomplete"))
+            .map(|value| {
+                value
+                    .split(';')
+                    .map(|slot| slot.parse().ok())
+                    .collect::<Option<Vec<i64>>>()
+            });
+        if centers.is_none() && incomplete.is_none() {
+            continue;
+        }
+        let (Some(mut slots), Some(incomplete)) = (
+            centers.unwrap_or(Some(Vec::new())),
+            incomplete.unwrap_or(Some(Vec::new())),
+        ) else {
             continue;
         };
+        for slot in incomplete {
+            if !slots.contains(&slot) {
+                slots.push(slot);
+            }
+        }
         let slots = slots
             .into_iter()
             .map(|slot| {
                 let creator = *creators.entry((history, slot)).or_insert(&feature.id);
-                let owner = active.owner_body(slot, Some(source)).map_or_else(
+                let owner = active.owner_body(slot, source).map_or_else(
                     || SlotOwner::Creator(creator.clone()),
                     |body| SlotOwner::Body(body.clone()),
                 );
