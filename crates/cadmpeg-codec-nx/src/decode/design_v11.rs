@@ -77,6 +77,13 @@ pub(super) fn project(
                 operation(feature)?
             }
         };
+        if matches!(&operation, FeatureOperation::Combine(combine) if combine.tools_after.is_none())
+        {
+            losses.push(NxLossCode::CombineToolDispositionUnresolved.note(format!(
+                "NX combine {} has a tool body in current geometry; its tool disposition is unstated.",
+                feature.id
+            )));
+        }
         features.push(Feature {
             id: feature.id.clone(),
             name: feature.name.clone(),

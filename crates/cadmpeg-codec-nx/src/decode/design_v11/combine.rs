@@ -7,6 +7,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::body::Combine;
+use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::options::BooleanOp;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
@@ -80,7 +81,11 @@ pub(super) fn operation(value: &LegacyOperation) -> Option<FeatureOperation> {
             BooleanKind::Cut => BooleanOp::Cut,
             BooleanKind::Intersect => BooleanOp::Intersect,
         }),
-        tools_after: None,
+        tools_after: if matches!(operands.tools(), BodySelection::Resolved { .. }) {
+            None
+        } else {
+            Some(ToolDisposition::Consumed)
+        },
         new_component: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),

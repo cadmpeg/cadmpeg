@@ -97,7 +97,8 @@
                     "picks": {
                       "kind": "unread"
                     }
-                  }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -136,7 +137,8 @@
                     "picks": {
                       "kind": "unread"
                     }
-                  }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -175,7 +177,8 @@
                     "picks": {
                       "kind": "unread"
                     }
-                  }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -214,7 +217,8 @@
                     "picks": {
                       "kind": "unread"
                     }
-                  }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -253,7 +257,8 @@
                     "picks": {
                       "kind": "unread"
                     }
-                  }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -292,7 +297,8 @@
                     "picks": {
                       "kind": "unread"
                     }
-                  }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -331,7 +337,8 @@
                     "picks": {
                       "kind": "unread"
                     }
-                  }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -370,7 +377,8 @@
                     "picks": {
                       "kind": "unread"
                     }
-                  }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -409,7 +417,8 @@
                     "picks": {
                       "kind": "unread"
                     }
-                  }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -448,7 +457,8 @@
                     "picks": {
                       "kind": "unread"
                     }
-                  }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -487,7 +497,8 @@
                     "picks": {
                       "kind": "unread"
                     }
-                  }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -526,7 +537,8 @@
                     "picks": {
                       "kind": "unread"
                     }
-                  }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },

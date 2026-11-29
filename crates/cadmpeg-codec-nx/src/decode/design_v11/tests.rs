@@ -85,6 +85,7 @@ fn extrude_preserves_native_profile_and_output() {
 
 #[test]
 fn combine_preserves_operation_and_input_local_selections() {
+    use cadmpeg_ir::design::ops::shared::ToolDisposition;
     use cadmpeg_ir::design::options::BooleanOp;
     use cadmpeg_ir::design::selection::Picks;
     use cadmpeg_ir::features::operation_settings::{BooleanKind, CombineDestination};
@@ -128,8 +129,43 @@ fn combine_preserves_operation_and_input_local_selections() {
         combine.tools.native.as_ref().unwrap().as_slice(),
         ["nx:tools#1"]
     );
-    assert!(combine.tools_after.is_none());
+    assert_eq!(combine.tools_after, Some(ToolDisposition::Consumed));
     assert_eq!(design_findings(&ir), Vec::<String>::new());
+}
+
+#[test]
+fn combine_with_current_tool_leaves_disposition_unstated_and_charges_loss() {
+    use cadmpeg_ir::features::operation_settings::{BooleanKind, CombineDestination};
+    use cadmpeg_ir::features::CombineOperands;
+
+    let tool = body("tool");
+    let mut ir = CadIr::empty();
+    ir.geometry.bodies.push(tool.clone());
+    ir.model.features.push(feature(
+        "combine",
+        1,
+        LegacyOperation::Combine {
+            operands: CombineOperands::new(
+                BodySelection::Native("nx:target#1".to_owned()),
+                BodySelection::Resolved {
+                    bodies: vec![tool.id].try_into().unwrap(),
+                    native: "nx:tools#1".to_owned(),
+                },
+            )
+            .unwrap(),
+            op: BooleanKind::Cut,
+            keep_tools: false,
+            destination: CombineDestination::TargetComponent,
+        },
+    ));
+    let (_, losses) = project_charging(&mut ir);
+    let FeatureOperation::Combine(combine) = &ir.design.features[0].definition.operation else {
+        panic!("combine")
+    };
+    assert!(combine.tools_after.is_none());
+    assert!(losses.iter().any(|loss| loss.code
+        == NxLossCode::CombineToolDispositionUnresolved.kind()
+        && loss.message.contains("nx:feature-history:feature#combine")));
 }
 
 fn equations() -> LegacyOperation {

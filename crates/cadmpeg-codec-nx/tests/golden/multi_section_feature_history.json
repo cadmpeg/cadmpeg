@@ -70,7 +70,8 @@
                     "picks": {
                       "kind": "unread"
                     }
-                  }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
