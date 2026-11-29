@@ -6773,31 +6773,44 @@ impl<'a> Builder<'a> {
                 ),
             );
         }
+        // Count `design`, which a CADIR JSON rewrite keeps. The old model
+        // arenas are not on that wire, so a count of them made a direct write
+        // and a JSON write disagree. Feature input and result topologies have
+        // no design arena.
+        let joints = self
+            .ir
+            .design
+            .features
+            .iter()
+            .filter(|feature| {
+                matches!(
+                    feature.definition.operation,
+                    cadmpeg_ir::design::feature::FeatureOperation::Joint(_)
+                )
+            })
+            .count();
         let design_arenas = [
-            ("feature", self.ir.model.features.len()),
-            (
-                "feature input topology",
-                self.ir.model.feature_input_topologies.len(),
-            ),
-            (
-                "feature result topology",
-                self.ir.model.feature_result_topologies.len(),
-            ),
-            ("configuration", self.ir.model.configurations.len()),
-            ("parameter", self.ir.model.parameters.len()),
-            ("sketch", self.ir.model.sketches.len()),
-            ("sketch entity", self.ir.model.sketch_entities.len()),
-            ("sketch constraint", self.ir.model.sketch_constraints.len()),
-            ("spatial sketch", self.ir.model.spatial_sketches.len()),
+            ("scope", self.ir.design.scopes.len()),
+            ("container", self.ir.design.containers.len()),
+            ("feature", self.ir.design.features.len() - joints),
+            ("sketch", self.ir.design.sketches.len()),
+            ("sketch entity", self.ir.design.sketch_entities.len()),
+            ("sketch constraint", self.ir.design.sketch_constraints.len()),
+            ("spatial sketch", self.ir.design.spatial_sketches.len()),
             (
                 "spatial sketch entity",
-                self.ir.model.spatial_sketch_entities.len(),
+                self.ir.design.spatial_sketch_entities.len(),
             ),
             (
                 "spatial sketch constraint",
-                self.ir.model.spatial_sketch_constraints.len(),
+                self.ir.design.spatial_sketch_constraints.len(),
             ),
-            ("spreadsheet", self.ir.model.spreadsheets.len()),
+            ("parameter", self.ir.design.parameters.len()),
+            ("spreadsheet", self.ir.design.spreadsheets.len()),
+            ("sheet metal rule", self.ir.design.sheet_metal_rules.len()),
+            ("configuration", self.ir.design.configurations.len()),
+            ("arrangement", self.ir.design.arrangements.len()),
+            ("evaluation", self.ir.design.evaluations.len()),
         ];
         let design_record_count = design_arenas.iter().map(|(_, count)| count).sum::<usize>();
         if design_record_count > 0 {
@@ -6851,13 +6864,10 @@ impl<'a> Builder<'a> {
                 ),
             );
         }
-        if !self.ir.model.assembly_joints.is_empty() {
+        if joints > 0 {
             self.loss(
                 StepLossCode::AssemblyJointOmitted,
-                format!(
-                    "{} assembly joint(s) were not represented in STEP",
-                    self.ir.model.assembly_joints.len()
-                ),
+                format!("{joints} joint(s) were not represented in STEP"),
             );
         }
         let non_part_products = self
@@ -7351,6 +7361,8 @@ fn is_identity(rows: &[[f64; 4]; 4]) -> bool {
 mod accounting_tests;
 #[cfg(test)]
 mod construction_tests;
+#[cfg(test)]
+mod design_counts;
 #[cfg(test)]
 mod non_manifold_tests;
 #[cfg(test)]

@@ -41,6 +41,30 @@ fn canonical_text_reads_with_an_empty_report() {
 }
 
 #[test]
+fn an_unreadable_name_entry_leaves_the_other_names() {
+    let (ir, mut value) = wire();
+    let faces = &ir.geometry.faces;
+    let entry = |id: &str, kind: &str| {
+        json!([
+            {"kind": "face", "value": id},
+            {"native": {"codec": "test", "value": {"kind": kind, "value": "name"}}}
+        ])
+    };
+    let names = vec![
+        entry(faces[0].id.as_str(), "future"),
+        entry(faces[1].id.as_str(), "text"),
+    ];
+    value["design"]["names"] = json!(names);
+    let result = read(value.to_string().as_bytes());
+    let written = json::to_value(&result.document).unwrap();
+    assert_eq!(
+        written["design"]["names"],
+        json!([entry(faces[1].id.as_str(), "text")])
+    );
+    assert_eq!(codes(&result.report), ["decode/record.unreadable"]);
+}
+
+#[test]
 fn removed_process_members_are_ignored_and_reported() {
     let (ir, mut value) = wire();
     value["scope"]["process"] = json!(true);
