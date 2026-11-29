@@ -632,7 +632,10 @@ fn untyped_records(fidelity: Option<&SourceFidelity>) -> Vec<String> {
     fidelity
         .into_iter()
         .flat_map(SourceFidelity::retained_records)
-        .filter(|(_, record)| !record.untyped().is_empty())
+        .filter(|(id, record)| {
+            !record.untyped().is_empty()
+                && !fidelity.is_some_and(|source| source.cadir_stubs.contains(id.as_str()))
+        })
         .map(|(id, record)| format!("{id} ({})", class_list(record.untyped())))
         .collect()
 }

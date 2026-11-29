@@ -382,7 +382,7 @@ struct FindingProbe {
     entity: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct LossProbe {
     #[serde(default)]
     code: Option<LossCodeProbe>,
@@ -394,12 +394,12 @@ struct LossProbe {
 
 /// Wire loss code: `{ kind, value: { namespace, code, kind } }`; the loss
 /// kind is not projected.
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct LossCodeProbe {
     value: NamespacedLossCodeProbe,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct NamespacedLossCodeProbe {
     namespace: String,
     code: String,
@@ -1287,7 +1287,13 @@ fn losses(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
                         has_stage = true;
                     }
                     if let Some(loss) = stale {
-                        rows.push(loss);
+                        if ![decode, read]
+                            .into_iter()
+                            .flatten()
+                            .any(|section| section.losses.contains(loss))
+                        {
+                            rows.push(loss);
+                        }
                         has_stage = true;
                     }
                 }
