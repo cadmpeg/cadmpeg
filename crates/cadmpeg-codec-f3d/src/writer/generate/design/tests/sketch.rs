@@ -690,6 +690,22 @@ fn unwritten_constraint_activity_edit_is_reported() {
 }
 
 #[test]
+fn unwritten_sketch_name_edit_is_reported() {
+    let mut ir = timeline_less_sketches();
+    let sketch = ir.design.sketches.first_mut().expect("a sketch");
+    sketch.name = Some("Changed sketch".to_owned());
+    let id = sketch.id.clone();
+    let (report, _) = write(&ir);
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.local_code() == "edit.dropped" && loss.message.contains(id.as_str())
+        }),
+        "{id}: {:#?}",
+        report.losses
+    );
+}
+
+#[test]
 fn unwritten_geometric_constraint_edit_is_reported() {
     let mut ir = timeline_less_sketches();
     let constraint = ir

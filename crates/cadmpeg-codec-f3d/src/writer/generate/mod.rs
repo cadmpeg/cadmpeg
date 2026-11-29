@@ -203,6 +203,17 @@ fn unwritten_sketch_edits(
         .iter()
         .map(|entity| entity.sketch.to_string())
         .collect::<BTreeSet<_>>();
+    let names = crate::design::sketch_names::retained_planar_names(
+        &native.design_parameter_scopes,
+        &native.design_feature_timelines,
+        &native.design_sketch_placements,
+    );
+    sketches.extend(target.design.sketches.iter().filter_map(|sketch| {
+        names
+            .get(&sketch.id)
+            .filter(|name| sketch.name.as_ref() != Some(*name))
+            .map(|_| sketch.id.to_string())
+    }));
     let constraints = crate::design::constraints::project_sketch_constraints(
         ctx,
         &native.design_sketch_placements,
