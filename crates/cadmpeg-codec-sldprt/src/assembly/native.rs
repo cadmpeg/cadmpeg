@@ -181,6 +181,7 @@ impl NativeAssembly {
                 Occurrence::new(placement.id, prototype, Some(placement.transform));
             occurrence.name = placement.name;
             occurrence.visible = placement.visible;
+            occurrence.suppressed = placement.suppressed;
             occurrence.native_ref = Some(placement.native_ref);
             occurrences.push(occurrence);
         }
@@ -322,6 +323,7 @@ pub(super) struct NativePlacement {
     transform: Transform,
     name: Option<String>,
     visible: Option<bool>,
+    suppressed: Option<bool>,
     native_ref: String,
 }
 
@@ -352,6 +354,7 @@ impl NativePlacement {
             transform: Transform::identity(),
             name: None,
             visible: None,
+            suppressed: None,
             native_ref: format!(
                 "sldprt:tree:swReference#{}",
                 IdentityKey::encode_segment(reference).as_str()
@@ -372,6 +375,17 @@ impl NativePlacement {
         self.name = Some(name);
         self.visible = visible;
         self
+    }
+
+    /// State whether the source holds the instance out of the product.
+    pub(super) fn with_suppression(mut self, suppressed: Option<bool>) -> Self {
+        self.suppressed = suppressed;
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn suppressed(&self) -> Option<bool> {
+        self.suppressed
     }
 
     #[cfg(test)]
