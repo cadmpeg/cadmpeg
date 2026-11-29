@@ -505,10 +505,14 @@ impl CadIr {
         let matches_state = |bound_state: &Option<StateRef>,
                              bound_path: &Option<OccurrencePath>| {
             bound_state == &resolved_target.state
-                || (target.state.is_none()
-                    && bound_state.is_none()
-                    && bound_path.is_some()
-                    && bound_path == &target.path)
+                || (target.state.is_none() && bound_state.is_none() && bound_path.is_some())
+        };
+        let outer_state = |bound_state: &Option<StateRef>, bound_path: &Option<OccurrencePath>| {
+            if target.state.is_some() {
+                matches_state(bound_state, bound_path)
+            } else {
+                bound_state.is_none()
+            }
         };
         let owner = self.target_definition(&resolved_target)?;
         let color_of = |id: &crate::ids::AppearanceId| {
@@ -590,7 +594,11 @@ impl CadIr {
                     for binding in &self.model.appearance_bindings {
                         if binding.target.entity == AppearanceTarget::Definition(definition.clone())
                             && binding.target.path.is_none()
-                            && matches_state(&binding.target.state, &binding.target.path)
+                            && (if at == steps.len() {
+                                matches_state(&binding.target.state, &binding.target.path)
+                            } else {
+                                outer_state(&binding.target.state, &binding.target.path)
+                            })
                         {
                             consider(ColorStatement {
                                 target: 3 + 2 * (steps.len() - at),
@@ -610,7 +618,7 @@ impl CadIr {
                     let relative = (end > at + 1).then_some(&steps[at..end - 1]);
                     for binding in &self.model.appearance_bindings {
                         if binding.target.entity == AppearanceTarget::Occurrence(occurrence.clone())
-                            && matches_state(&binding.target.state, &binding.target.path)
+                            && outer_state(&binding.target.state, &binding.target.path)
                             && binding.target.path.as_ref().map(|path| path.0.as_slice())
                                 == relative
                         {

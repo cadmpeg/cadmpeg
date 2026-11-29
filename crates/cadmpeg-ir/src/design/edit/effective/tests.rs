@@ -1562,3 +1562,123 @@ fn display_statements_follow_the_instance_selected_state() {
     );
     assert!(!document.effective_visibility(&target).unwrap());
 }
+
+#[test]
+fn colours_from_placing_definitions_follow_an_inactive_selected_configuration() {
+    use crate::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
+    use crate::design::refs::{Evaluated, StateRef};
+
+    let mut document = cube();
+    let body = document.geometry.bodies[0].id.clone();
+    let face = document.geometry.faces[0].id.clone();
+    document.geometry.bodies[0].color = None;
+    for face in &mut document.geometry.faces {
+        face.color = None;
+    }
+    document.model.product_definitions[2]
+        .bodies
+        .push(body.clone());
+    document.design.scopes.push(scope(3, Some(31)));
+    document
+        .design
+        .configurations
+        .extend([configuration_of(31, 3), configuration_of(32, 3)]);
+    let at = Position::After(Member::Feature(id("feature", 1)));
+    let state = StateRef {
+        configuration: Some(configuration(32)),
+        of: Evaluated::State(at.clone()),
+    };
+    document.design.scopes[2].current.push(CurrentState {
+        at,
+        bodies: vec![body.clone()],
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    });
+    document.design.evaluations.push(Evaluation {
+        id: id("evaluation", 1),
+        scope: definition(3),
+        configuration: Some(configuration(32)),
+        of: state.of.clone(),
+        status: EvaluationStatus::Current,
+        content: Some(StateContent {
+            base: StateBase::Empty,
+            delta: StateDelta {
+                records: document.geometry.clone(),
+                ..StateDelta::default()
+            },
+        }),
+        native_ref: None,
+    });
+    document.design.scopes[1].occurrences.insert(
+        occurrence(2),
+        OccurrenceDesign {
+            configuration: Some(ConfigurationRef::Local(configuration(32))),
+            arrangements: Vec::new(),
+            grounded: None,
+            flexible: None,
+            parameters: BTreeMap::new(),
+        },
+    );
+    document
+        .model
+        .appearances
+        .push(appearance(1, Some(color(0.7))));
+    let target = InstanceTarget {
+        entity: AppearanceTarget::Face(face.clone()),
+        path: Some(path(&[1, 2])),
+        state: None,
+    };
+    let cases = [
+        (AppearanceTarget::Occurrence(occurrence(2)), None),
+        (AppearanceTarget::Occurrence(occurrence(1)), None),
+        (
+            AppearanceTarget::Occurrence(occurrence(2)),
+            Some(path(&[1])),
+        ),
+        (AppearanceTarget::Definition(definition(2)), None),
+        (AppearanceTarget::Definition(definition(1)), None),
+        (AppearanceTarget::Face(face), Some(path(&[2]))),
+        (AppearanceTarget::Body(body), Some(path(&[2]))),
+    ];
+    for (entity, path) in cases {
+        document.model.appearance_bindings = vec![binding(
+            1,
+            InstanceTarget {
+                entity,
+                path,
+                state: None,
+            },
+            1,
+        )];
+        assert_eq!(
+            document.effective_display_color(&target).unwrap(),
+            Some(color(0.7))
+        );
+    }
+    document.model.appearance_bindings = vec![binding(
+        1,
+        InstanceTarget::new(AppearanceTarget::Definition(definition(3))),
+        1,
+    )];
+    assert_eq!(document.effective_display_color(&target).unwrap(), None);
+    let mut explicit = target.clone();
+    explicit.state = Some(state);
+    document.model.appearance_bindings = vec![binding(
+        1,
+        InstanceTarget::new(AppearanceTarget::Occurrence(occurrence(1))),
+        1,
+    )];
+    assert_eq!(document.effective_display_color(&explicit).unwrap(), None);
+    let mut one_step = target;
+    one_step.path = Some(path(&[2]));
+    document.model.appearance_bindings = vec![binding(
+        1,
+        InstanceTarget::new(AppearanceTarget::Occurrence(occurrence(2))),
+        1,
+    )];
+    assert_eq!(
+        document.effective_display_color(&one_step).unwrap(),
+        Some(color(0.7))
+    );
+}
