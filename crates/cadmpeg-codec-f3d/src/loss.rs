@@ -4609,6 +4609,7 @@ mod tests {
                 "cam.structure-assumed",
                 "cam.setup-assumed",
                 "cam.tool-reference-last-assumed",
+                "cam.native-only",
                 "cam.document-unreadable",
                 "cam.setup-scope-unresolved",
                 "cam.setup-unreadable",

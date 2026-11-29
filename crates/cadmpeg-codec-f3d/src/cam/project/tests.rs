@@ -31,7 +31,7 @@ fn json<T: serde::Serialize>(value: &T) -> Value {
 
 /// The id and cached number of the native parameter `name` of `owner`.
 fn parameter(ir: &CadIr, owner: &str, name: &str) -> (String, f64) {
-    json(&projection(&ir).parameters)
+    json(&projection(ir).parameters)
         .as_array()
         .unwrap()
         .iter()

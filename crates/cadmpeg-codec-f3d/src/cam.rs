@@ -45,11 +45,7 @@ fn read(
     target: &mut Manufacturing,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    if !ctx
-        .depth()
-        .scope()
-        .holds(cadmpeg_core::decode::ArenaClass::Design)
-    {
+    if ctx.depth() < cadmpeg_core::decode::DecodeDepth::Full {
         return Ok(());
     }
     for entry in &scan.entries {

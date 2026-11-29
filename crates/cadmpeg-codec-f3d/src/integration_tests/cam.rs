@@ -360,7 +360,7 @@ fn cam_dangling_setup_is_a_reference_finding() {
     let operation = cam.operations[0].id.to_string();
     cam.setups.clear();
     crate::test_support::with_decode_context(|ctx| {
-        crate::cam::project::store(ctx, &mut ir, &cam).unwrap()
+        crate::cam::project::store(ctx, &mut ir, &cam).unwrap();
     });
     let findings = crate::test_support::with_decode_context(|ctx| {
         crate::validate::validate_native(ctx, &ir).unwrap()
