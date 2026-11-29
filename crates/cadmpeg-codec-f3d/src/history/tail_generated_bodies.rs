@@ -57,12 +57,34 @@ fn generated_selection(
                 [only] => only.as_str().to_owned(),
                 _ => return None,
             },
-            None => pair.id().clone(),
+            None => inserted_slot(creator, inputs)
+                .map(|slot| slot.to_string())
+                .unwrap_or_else(|| pair.id().clone()),
         };
         refs.push(GeneratedBodyRef::new(generator.clone(), local_id).ok()?);
         generators.push(generator.clone());
     }
     Some((BodySelection::generated(refs, native).ok()?, generators))
+}
+
+fn inserted_slot(
+    creator: &crate::records::feature::scope::DesignParameterScope,
+    inputs: &FeatureBodySelectionInputs<'_>,
+) -> Option<i64> {
+    let history =
+        super::generated_bodies::scope_history(creator, inputs.scope_histories, inputs.histories)?;
+    let state_id = creator.history_state_id()?;
+    let mut states = history
+        .states()
+        .iter()
+        .filter(|state| state.state_id == state_id);
+    let (Some(state), None) = (states.next(), states.next()) else {
+        return None;
+    };
+    let [slot] = &state.transition.as_ref()?.topology.bodies.inserted[..] else {
+        return None;
+    };
+    Some(*slot)
 }
 
 /// Bind the Remove Body selections that name history-only bodies, after the

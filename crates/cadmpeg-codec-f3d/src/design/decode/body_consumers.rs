@@ -266,13 +266,13 @@ fn owner(bytes: &[u8], frame: PrimaryRecordFrame, owners: &HashSet<u64>) -> Opti
 
 /// The references of a browser node: its hidden flag, its body entity, and
 /// the creating scope that it names next.
-struct NodeReferences {
+pub(super) struct NodeReferences {
     hidden: bool,
-    entity: u64,
-    creating_scope: Option<u64>,
+    pub(super) entity: u64,
+    pub(super) creating_scope: Option<u64>,
 }
 
-fn node_references(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<NodeReferences> {
+pub(super) fn node_references(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<NodeReferences> {
     let record = bytes.get(frame.start..frame.member_end)?;
     let guid_end = fixed_guid_end(record, node_prefix::GUID_CODE_UNIT_COUNT)?;
     let mut cursor = guid_end.checked_add(2)?;
@@ -289,20 +289,6 @@ fn node_references(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<NodeRefere
         entity,
         creating_scope,
     })
-}
-
-/// The Design entity suffix of the body that a body browser node names, and
-/// the record index of the scope that creates it.
-pub(super) fn node_references(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<(u64, u64)> {
-    let record = bytes.get(frame.start..frame.member_end)?;
-    let guid_end = fixed_guid_end(record, node_prefix::GUID_CODE_UNIT_COUNT)?;
-    let mut cursor = guid_end.checked_add(2)?;
-    if !matches!(record.get(guid_end..cursor)?, [0 | 1, 0 | 1]) {
-        return None;
-    }
-    let body = take_reference(record, &mut cursor)?.into_local()?.0;
-    let creator = take_reference(record, &mut cursor)?.into_local()?.0;
-    Some((body, creator))
 }
 
 #[cfg(test)]

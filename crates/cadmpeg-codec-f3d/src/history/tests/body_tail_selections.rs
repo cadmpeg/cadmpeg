@@ -595,3 +595,69 @@ fn a_mirror_seed_binds_through_the_pattern_seed_binder() {
     let feature = bind_pattern_with(PLAIN, true);
     assert_eq!(seed_slots(&feature), Some(vec![input_body(&feature, 3)]));
 }
+
+#[test]
+fn a_remove_body_of_a_split_half_names_the_lone_inserted_slot_without_a_result_state() {
+    let remove_scope = scope(10, DesignFeatureKind::RemoveBody, None);
+    let creator_scope = scope(3, DesignFeatureKind::Split, Some((10, 9)));
+    let group = group(&[21]);
+    let mut creator = feature(
+        &creator_scope,
+        FeatureOperation::SplitBody {
+            extend_tool: None,
+            targets: BodySelection::Unresolved,
+            tool: cadmpeg_ir::features::direct_edit::SplitBodyTool::Faces(
+                cadmpeg_ir::features::selections::FaceSelection::Faces(vec![]),
+            ),
+        },
+    );
+    creator.id = FeatureId::mint("f3d:test:feature#creator").unwrap();
+    creator.ordinal = 1;
+    let mut remove = feature(
+        &remove_scope,
+        FeatureOperation::DeleteBody {
+            bodies: BodySelection::Native(group.id.clone()),
+            mode: cadmpeg_ir::features::operation_settings::BodyRetentionMode::DeleteSelected,
+        },
+    );
+    remove.ordinal = 2;
+    let mut features = vec![creator, remove];
+    let scopes = [creator_scope, remove_scope];
+    let tails = [tail(21, 7, 3)];
+    let bindings = [history_only_binding(7)];
+    let history = crate::test_support::history::history(
+        HISTORY.into(),
+        0,
+        None,
+        false,
+        vec![
+            history_state(11, vec![1]),
+            history_state(10, vec![1, 2]),
+            history_state(9, vec![1]),
+        ],
+    );
+    let inputs = FeatureBodySelectionInputs {
+        scopes: &scopes,
+        groups: std::slice::from_ref(&group),
+        body_recipe_operands: &[],
+        construction_recipes: &[],
+        persistent_design_links: &[],
+        histories: std::slice::from_ref(&history),
+        scope_histories: &std::collections::HashMap::new(),
+        bodies: &[],
+        regions: &[],
+        shells: &[],
+        faces: &[],
+        body_tail_nodes: &tails,
+        body_bindings: &bindings,
+    };
+    crate::history::tail_generated_bodies::bind(&mut features, &inputs, &[]);
+    let BodySelection::Generated { bodies, .. } = remove_selection(&features[1]) else {
+        panic!("generated Split half");
+    };
+    let selected = bodies.iter().next().unwrap();
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(selected.feature, features[0].id);
+    assert_eq!(selected.local_id.as_str(), "2");
+    assert!(features[1].dependencies.contains(&features[0].id));
+}

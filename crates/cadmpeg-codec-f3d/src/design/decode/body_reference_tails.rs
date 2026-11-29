@@ -238,8 +238,9 @@ pub(crate) fn decode(
                                     return None;
                                 }
                                 let frame = by_entity.get(target).copied()?;
-                                let (body, creator) =
+                                let node =
                                     super::body_consumers::node_references(root.window(), frame)?;
+                                let (body, creator) = (node.entity, node.creating_scope?);
                                 Some(DesignCombineBodyNode {
                                     record_index: u32::try_from(*target).ok()?,
                                     body_entity_suffix: u32::try_from(body).ok()?,
