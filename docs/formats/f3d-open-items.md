@@ -1127,6 +1127,14 @@ option `2`, and side extents `[1, 0]`.
 
 **Need.** A writer must store the extents, the radius, and the target. The displayed tessellation of the body, projected on the view plane, against the extents would settle the rule.
 
+### DR-1163. `AssetSettings` slot separator
+
+**Question.** What does the byte between the named-view slot and the lighting slot of the `AssetSettings` record state, and which fields form the six-byte run that the 494-byte form stores there?
+
+**Known.** `f3d.md` §3.1 "**`AssetSettings` forms.**" gives the reference, slot, and separator forms. The separator byte is `0` or `1`. A record can store, between the two slots, a zero byte, a plain reference, four zero bytes, and a second plain reference; the decoder reports that record with `settings.up-axis-record-unreadable`.
+
+**Need.** Saves that differ in one view or display setting, compared at the separator, and the type registrations of the two references of the long run.
+
 ### DR-914. Layout of the OGS display scene
 
 **Question.** What is the layout of the members of `OGS.BlobFolder/OGS/DefaultScene/` (`world`, `stream_mesh_<n>`, `Fusion_mesh_<n>`), and what selects the numbers `<n>` in their names?

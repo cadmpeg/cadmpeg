@@ -5,13 +5,15 @@
 //! direction and the up direction, and stores the same pair a second time
 //! later in the record. A Z-up document stores `(0, 1, 0)` and `(0, 0, 1)`; a
 //! Y-up document stores `(0, 0, -1)` and `(0, 1, 0)`. The second vector of the
-//! pair is the up axis.
+//! pair is the up axis. The unit-system reference and the two reference slots
+//! between the pairs have several widths, so the pairs move with them.
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::up_axis::UpAxis;
 
+use crate::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
 use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::layout::base_feature_asset_settings as settings;
@@ -19,6 +21,10 @@ use crate::loss::F3dLossCode;
 
 /// The record index of `AssetSettings`.
 const RECORD_INDEX: u32 = 0;
+/// Byte width of a plain local reference.
+const PLAIN_REFERENCE_LEN: usize = 11;
+/// Each of the three stored scene-scale values.
+const SCENE_SCALE: f64 = 1.8;
 /// The stored (front, up) pair of a Z-up document.
 pub(crate) const Z_UP_PAIR: ([f64; 3], [f64; 3]) = ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
 /// The stored (front, up) pair of a Y-up document.
@@ -38,8 +44,8 @@ pub(crate) fn stored_pair(axis: Option<UpAxis>) -> ([f64; 3], [f64; 3]) {
 pub(crate) enum UpAxisRead {
     /// No design stream holds a record 0.
     Absent,
-    /// A design stream holds a record 0 that is not a whole `AssetSettings`
-    /// record of the 494-byte form, or that holds another key.
+    /// A design stream holds a record 0 that closes no `AssetSettings` form,
+    /// or that holds another key.
     RecordUnreadable,
     /// Both stored pairs agree and are one of the two stored forms.
     Stated(UpAxis),
@@ -69,23 +75,76 @@ fn same(a: [f64; 3], b: [f64; 3]) -> bool {
         .all(|(x, y)| (x + 0.0).to_bits() == (y + 0.0).to_bits())
 }
 
+fn pair_at(record: &[u8], at: usize) -> Option<Pair> {
+    Some((
+        vector_at(record, at)?,
+        vector_at(record, at.checked_add(settings::UP_A - settings::FRONT_A)?)?,
+    ))
+}
+
+/// The width of each reference form that fits at `at`: a plain reference, a
+/// typed reference, and, where `nullable`, a null reference of one zero byte.
+fn reference_widths(record: &[u8], at: usize, nullable: bool) -> impl Iterator<Item = usize> {
+    [
+        (nullable && record.get(at) == Some(&0)).then_some(1),
+        local_reference_target(record, at, false).map(|_| PLAIN_REFERENCE_LEN),
+        local_reference_target(record, at, true).map(|_| TYPED_LOCAL_REFERENCE_LEN),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// The width of each separator form that fits at `at` between the two
+/// reference slots: one byte `0` or `1`, and the six zero bytes of the
+/// 494-byte form.
+fn separator_widths(record: &[u8], at: usize) -> impl Iterator<Item = usize> {
+    let wide = settings::LIGHTING - settings::NAMED_VIEWS - PLAIN_REFERENCE_LEN;
+    [
+        matches!(record.get(at), Some(0 | 1)).then_some(1),
+        at.checked_add(wide)
+            .and_then(|end| record.get(at..end))
+            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
+            .then_some(wide),
+    ]
+    .into_iter()
+    .flatten()
+}
+
 /// The two stored pairs of the record whose header starts at `at`, when the
-/// record is whole and holds the `AssetSettings` key.
+/// record holds the `AssetSettings` key and exactly one choice of reference,
+/// slot, and separator forms puts the three scene-scale values before the
+/// scene radius.
 fn pairs(bytes: &[u8], at: usize) -> Option<(Pair, Pair)> {
-    let end = at.checked_add(settings::TEMPLATE.len())?;
-    let record = bytes.get(at..end)?;
+    let record = bytes.get(at..)?;
     let key_end = settings::KEY.checked_add(settings::KEY_VALUE.len())?;
     (record.get(settings::KEY..key_end)? == settings::KEY_VALUE).then_some(())?;
-    Some((
-        (
-            vector_at(record, settings::FRONT_A)?,
-            vector_at(record, settings::UP_A)?,
-        ),
-        (
-            vector_at(record, settings::FRONT_B)?,
-            vector_at(record, settings::UP_B)?,
-        ),
-    ))
+    let mut closed = reference_widths(record, settings::UNIT_SYSTEM, false).flat_map(|unit| {
+        let shift = unit - PLAIN_REFERENCE_LEN;
+        let first_slot = settings::NAMED_VIEWS + shift;
+        reference_widths(record, first_slot, true).flat_map(move |first| {
+            let separator = first_slot + first;
+            separator_widths(record, separator).flat_map(move |gap| {
+                let second_slot = separator + gap;
+                reference_widths(record, second_slot, true).filter_map(move |second| {
+                    let centre = second_slot + second;
+                    let scale = vector_at(
+                        record,
+                        centre + (settings::SCENE_SCALE - settings::SCENE_CENTRE),
+                    )?;
+                    same(scale, [SCENE_SCALE; 3]).then_some(())?;
+                    Some((
+                        pair_at(record, settings::FRONT_A + shift)?,
+                        pair_at(
+                            record,
+                            centre + (settings::FRONT_B - settings::SCENE_CENTRE),
+                        )?,
+                    ))
+                })
+            })
+        })
+    });
+    let pairs = closed.next()?;
+    closed.next().is_none().then_some(pairs)
 }
 
 /// Whether the record whose header starts at `at` holds the `AssetSettings`
@@ -180,8 +239,8 @@ pub(crate) fn apply(read: UpAxisRead, up_axis: &mut Option<UpAxis>, losses: &mut
         UpAxisRead::RecordUnreadable => {
             *up_axis = None;
             losses.push(F3dLossCode::SettingsUpAxisRecordUnreadable.note(
-                "record 0 is not a whole AssetSettings record of the 494-byte form with the \
-             AssetSettings key, so the document states no up axis",
+                "record 0 closes no AssetSettings form with the AssetSettings key, so the \
+             document states no up axis",
             ));
         }
         UpAxisRead::Unrecognized {

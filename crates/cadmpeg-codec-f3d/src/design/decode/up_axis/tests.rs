@@ -140,3 +140,116 @@ fn a_record_zero_candidate_inside_another_record_states_nothing() {
     bytes.extend_from_slice(&[0xAA; 40]);
     assert_eq!(read_stream(&bytes), None);
 }
+
+/// The stored forms of a reference field.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Reference {
+    Null,
+    Plain,
+    Typed,
+}
+
+impl Reference {
+    fn bytes(self) -> Vec<u8> {
+        match self {
+            Self::Null => vec![0],
+            Self::Plain => {
+                let mut out = vec![1];
+                out.extend_from_slice(&0x96u32.to_le_bytes());
+                out.extend_from_slice(&[0; 6]);
+                out
+            }
+            Self::Typed => {
+                let mut out = vec![1];
+                out.extend_from_slice(&0x96u64.to_le_bytes());
+                out.extend_from_slice(&36u32.to_le_bytes());
+                out.extend_from_slice(b"21086CE3-0000-4000-8000-0000000000AA");
+                out.extend_from_slice(&[0; 2]);
+                out
+            }
+        }
+    }
+}
+
+/// A Y-up `AssetSettings` record with the given unit-system reference,
+/// reference slots, and separator between the slots.
+fn settings_form(unit: Reference, first: Reference, separator: &[u8], second: Reference) -> Vec<u8> {
+    let template = stream(0, Y_UP_PAIR, Y_UP_PAIR);
+    let mut out = template[..settings::UNIT_SYSTEM].to_vec();
+    out.extend_from_slice(&unit.bytes());
+    out.extend_from_slice(&template[settings::UNIT_SYSTEM + 11..settings::NAMED_VIEWS]);
+    out.extend_from_slice(&first.bytes());
+    out.extend_from_slice(separator);
+    out.extend_from_slice(&second.bytes());
+    out.extend_from_slice(&template[settings::SCENE_CENTRE..]);
+    out
+}
+
+#[test]
+fn every_reference_slot_and_separator_form_reads() {
+    let slots = [Reference::Null, Reference::Plain, Reference::Typed];
+    for unit in [Reference::Plain, Reference::Typed] {
+        for first in slots {
+            for separator in [&[0u8][..], &[1], &[0; 6]] {
+                for second in slots {
+                    let bytes = settings_form(unit, first, separator, second);
+                    assert_eq!(
+                        read_stream(&bytes),
+                        Some(UpAxisRead::Stated(UpAxis::Y)),
+                        "{unit:?} {first:?} {separator:?} {second:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_pairs_move_with_the_reference_widths() {
+    let bytes = settings_form(Reference::Typed, Reference::Null, &[1], Reference::Typed);
+    let shift = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - 11;
+    assert_eq!(bytes.len(), settings::TEMPLATE.len() + shift - 10 - 5 + shift);
+    let mut first = bytes.clone();
+    first[settings::FRONT_A + shift + 8] = 0xFF;
+    assert!(matches!(
+        read_stream(&first),
+        Some(UpAxisRead::Unrecognized {
+            copies_agree: false,
+            ..
+        })
+    ));
+    let mut second = bytes;
+    second[settings::FRONT_B + shift - 10 - 5 + shift + 8] = 0xFF;
+    assert!(matches!(
+        read_stream(&second),
+        Some(UpAxisRead::Unrecognized {
+            copies_agree: false,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn an_unstored_form_is_unreadable() {
+    let separator = settings_form(Reference::Plain, Reference::Plain, &[2], Reference::Plain);
+    assert_eq!(read_stream(&separator), Some(UpAxisRead::RecordUnreadable));
+
+    let null_unit = settings_form(Reference::Null, Reference::Plain, &[0], Reference::Plain);
+    assert_eq!(read_stream(&null_unit), Some(UpAxisRead::RecordUnreadable));
+
+    let mut marker = settings_form(Reference::Plain, Reference::Plain, &[0], Reference::Plain);
+    marker[settings::NAMED_VIEWS] = 2;
+    assert_eq!(read_stream(&marker), Some(UpAxisRead::RecordUnreadable));
+
+    let plain = settings_form(Reference::Plain, Reference::Plain, &[0], Reference::Null);
+    let scale_at = settings::SCENE_SCALE - 5 - 10;
+    for value in 0..3 {
+        let mut scale = plain.clone();
+        scale[scale_at + 8 * value..scale_at + 8 * value + 8].copy_from_slice(&1.0f64.to_le_bytes());
+        assert_eq!(
+            read_stream(&scale),
+            Some(UpAxisRead::RecordUnreadable),
+            "scale value {value}"
+        );
+    }
+}
