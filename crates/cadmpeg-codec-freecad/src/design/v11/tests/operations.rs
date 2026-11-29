@@ -112,16 +112,15 @@ fn native_features_keep_scalar_values_binder_controls_and_import_source() {
     assert!(
         matches!(&imported["fcstd:format"], NativeOption::Text(Dimension::Literal(value)) if value.as_str() == "step")
     );
+    let omitted_code = crate::loss::FreecadLossCode::FeatureNativeValueOmitted
+        .note("")
+        .code;
     for (name, missing) in [("#Base", "Unsupported"), ("#External", "binder support")] {
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(
-                |loss| loss.code.local_code() == "feature.native-value-omitted"
-                    && loss.message.contains(feature(name).id.as_str())
-                    && loss.message.contains(missing)
-            ));
+        assert!(result.report().losses.iter().any(|loss| {
+            loss.code == omitted_code
+                && loss.message.contains(feature(name).id.as_str())
+                && loss.message.contains(missing)
+        }));
     }
     crate::test_support::test_archive::assert_valid_document(ir);
 }
