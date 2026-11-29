@@ -282,10 +282,6 @@ pub enum FeatureOperation {
     ComponentPattern(Box<ComponentPattern>),
     /// Components mirrored across a plane (§6.7).
     MirrorComponents(Box<MirrorComponents>),
-    /// A design feature whose removed volume is the volume a manufacturing
-    /// operation machines.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    MaterialRemoval,
     /// A feature defined by stored geometry.
     Stored {
         /// The bodies the feature contributes, whose records are in the state
@@ -593,8 +589,6 @@ pub enum OperationFamily {
     ComponentPattern,
     /// A mirror of components.
     MirrorComponents,
-    /// A material removal.
-    MaterialRemoval,
 }
 
 cadmpeg_core::named_optional_field!(deserialize_assembly<T>, T, "assembly");
