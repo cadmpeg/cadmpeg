@@ -470,7 +470,6 @@ fn places(
             },
             placement: None,
             component: None,
-            driven_by: None,
             native_ref: Some(link.object.clone()),
         });
     }
@@ -506,7 +505,6 @@ fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) ->
             },
             placement: link.placement.and_then(fixed).map(Box::new),
             component: None,
-            driven_by: None,
             native_ref: Some(link.object.clone()),
         });
     }
@@ -877,7 +875,6 @@ fn feature(
         },
         placement,
         component: None,
-        driven_by: None,
         native_ref: legacy.native_ref.clone(),
     }
 }

@@ -160,7 +160,7 @@ fn same_record(item: &PresentationItem, entity: &AppearanceTarget) -> bool {
 }
 
 impl CadIr {
-    /// Whether the instance is suppressed or a definition it uses is inactive.
+    /// Whether an occurrence in the instance path is suppressed.
     ///
     /// # Errors
     ///
@@ -172,21 +172,14 @@ impl CadIr {
         let resolver = PathResolver::of(self);
         if let Some(path) = &target.path {
             if let Some((levels, ids)) = resolver.levels(path)? {
-                for (at, level) in levels.iter().enumerate() {
-                    if resolver.resolve_level(&levels, &ids, at)?.suppressed == Some(true)
-                        || self.definition_inactive(level.prototype)
-                    {
+                for at in 0..levels.len() {
+                    if resolver.resolve_level(&levels, &ids, at)?.suppressed == Some(true) {
                         return Ok(true);
                     }
                 }
             }
         }
-        let mut resolved_target = target.clone();
-        resolved_target.state = self.display_state(target)?;
-        Ok(self
-            .target_definition(&resolved_target)?
-            .as_ref()
-            .is_some_and(|owner| self.definition_inactive(owner)))
+        Ok(false)
     }
 
     fn target_definition(
@@ -247,13 +240,6 @@ impl CadIr {
             }
         };
         Ok(owner)
-    }
-
-    fn definition_inactive(&self, id: &ProductDefinitionId) -> bool {
-        self.model
-            .product_definitions
-            .iter()
-            .any(|definition| &definition.id == id && definition.active == Some(false))
     }
 
     fn body_owner_in_state(

@@ -69,8 +69,6 @@ pub struct PresentationDocument {
     pub id: PresentationId,
     /// Persisted GUI schema version.
     pub schema_version: Option<u32>,
-    /// Active view name or identity.
-    pub active_view: Option<String>,
     /// Ordered document-level GUI states.
     states: Vec<PresentationState>,
     /// Native GUI document record supplying this state.
@@ -90,13 +88,6 @@ struct PresentationDocumentWire {
         deserialize_with = "deserialize_schema_version"
     )]
     schema_version: Option<u32>,
-    /// Active view name or identity.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_active_view"
-    )]
-    active_view: Option<String>,
     /// Ordered document-level GUI states.
     states: Vec<PresentationState>,
     /// Native GUI document record supplying this state.
@@ -115,7 +106,6 @@ impl PresentationDocument {
         Self {
             id,
             schema_version: None,
-            active_view: None,
             states: Vec::new(),
             native_ref: None,
         }
@@ -147,7 +137,6 @@ impl From<PresentationDocument> for PresentationDocumentWire {
         Self {
             id: document.id,
             schema_version: document.schema_version,
-            active_view: document.active_view,
             states: document.states,
             native_ref: document.native_ref,
         }
@@ -160,7 +149,6 @@ impl TryFrom<PresentationDocumentWire> for PresentationDocument {
     fn try_from(wire: PresentationDocumentWire) -> Result<Self, Self::Error> {
         let mut document = Self {
             schema_version: wire.schema_version,
-            active_view: wire.active_view,
             native_ref: wire.native_ref,
             ..Self::new(wire.id)
         };
@@ -791,7 +779,6 @@ mod tests {
 
 // Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_schema_version, u32, "schema_version");
-cadmpeg_core::named_optional_field!(deserialize_active_view, String, "active_view");
 cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_object, crate::ids::Identity, "object");
 cadmpeg_core::named_optional_field!(deserialize_expanded, bool, "expanded");

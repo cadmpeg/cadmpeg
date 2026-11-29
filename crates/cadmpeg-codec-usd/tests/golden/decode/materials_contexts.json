@@ -215,7 +215,6 @@
             "usd:stage:occurrence#/Root/Plate",
             "usd:stage:occurrence#/Root/Cover"
           ],
-          "representations": [],
           "source_name": "Root",
           "storage": {
             "kind": "embedded"
@@ -229,7 +228,6 @@
           "kind": "object",
           "native_ref": "/Root/Cover",
           "occurrences": [],
-          "representations": [],
           "source_name": "Cover",
           "storage": {
             "kind": "embedded"
@@ -243,7 +241,6 @@
           "kind": "object",
           "native_ref": "/Root/Plate",
           "occurrences": [],
-          "representations": [],
           "source_name": "Plate",
           "storage": {
             "kind": "embedded"
@@ -257,7 +254,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Root"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"

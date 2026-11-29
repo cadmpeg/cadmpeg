@@ -79,14 +79,10 @@ fn placed_point_product() -> CadIr {
         bom_properties: std::collections::BTreeMap::new(),
         bodies: vec![body],
         native_ref: None,
-        generated_from: None,
         storage: cadmpeg_ir::products::Storage::Embedded,
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
-        representations: Vec::new(),
         units: None,
-        general_tolerance: None,
-        active: None,
     });
     let mut root = ProductDefinition::root(
         "cadir:model:product#root".try_into().expect("identity"),
@@ -108,7 +104,6 @@ fn placed_point_product() -> CadIr {
             )),
             suppressed: None,
             visible: None,
-            representation: None,
             overrides: Vec::new(),
             name: None,
             native_ref: None,

@@ -1236,7 +1236,6 @@
             "usd:stage:occurrence#/Scene/Shelf",
             "usd:stage:occurrence#/Scene/Box"
           ],
-          "representations": [],
           "source_name": "Scene",
           "storage": {
             "kind": "embedded"
@@ -1252,7 +1251,6 @@
           "kind": "group",
           "native_ref": "/Scene/Box",
           "occurrences": [],
-          "representations": [],
           "source_name": "Box",
           "storage": {
             "kind": "embedded"
@@ -1268,7 +1266,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Scene/Robot:arc0"
           ],
-          "representations": [],
           "source_name": "Robot",
           "storage": {
             "kind": "embedded"
@@ -1284,7 +1281,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Scene/Shelf:arc0"
           ],
-          "representations": [],
           "source_name": "Shelf",
           "storage": {
             "kind": "embedded"
@@ -1296,7 +1292,6 @@
           "id": "usd:stage:external#%40./robot/payload.usd%40/Robot",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "source_name": "./robot/payload.usd",
           "storage": {
             "kind": "external",
@@ -1310,7 +1305,6 @@
           "id": "usd:stage:external#%40shelf.usda%40",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "source_name": "shelf.usda",
           "storage": {
             "kind": "external",
@@ -1325,7 +1319,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Scene"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"

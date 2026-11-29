@@ -482,7 +482,7 @@ mod tests {
             json::from_value(cadmpeg_core::json!({
                 "id": "test:model:product#owner", "bom_properties": {},
                 "storage": {"kind": "embedded"}, "bodies": [], "occurrences": [],
-                "instance_bodies": [], "representations": []
+                "instance_bodies": []
             }))
             .unwrap();
         definition.sketches = vec!["test:model:sketch#omitted".try_into().unwrap()];
@@ -550,14 +550,10 @@ mod tests {
                 bom_properties: std::collections::BTreeMap::new(),
                 bodies: vec![target.try_into().unwrap(), target.try_into().unwrap()],
                 native_ref: None,
-                generated_from: None,
                 storage: crate::products::Storage::Embedded,
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
-                representations: Vec::new(),
                 units: None,
-                general_tolerance: None,
-                active: None,
             });
         let identities = crate::index::identities::BorrowedIdentities::<()>::new();
         let arena = DecodeArena::new();

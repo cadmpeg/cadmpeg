@@ -302,7 +302,6 @@ pub(crate) fn retains_ordered_document_level_gui_state() {
     assert_eq!(result.ir().model.presentation_documents.len(), 1);
     let presentation = &result.ir().model.presentation_documents[0];
     assert_eq!(presentation.schema_version, Some(1));
-    assert_eq!(presentation.active_view, None);
     let camera = presentation
         .states()
         .iter()
