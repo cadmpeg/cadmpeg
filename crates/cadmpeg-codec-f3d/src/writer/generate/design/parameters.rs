@@ -633,9 +633,6 @@ pub(in crate::writer::generate) fn native_or_neutral(
             |scope| plan_beside(target, &scope.definition, held),
         )
     };
-    if native.design_parameters.is_empty() {
-        return Ok(ParameterSource::Neutral(planned(&Held::default())));
-    }
     let parameters = target
         .design
         .parameters
@@ -670,6 +667,17 @@ pub(in crate::writer::generate) fn native_or_neutral(
         })
         .map(|parameter| parameter.id.to_string())
         .collect::<Vec<_>>();
+    let unplaced = named_loss(
+        F3dLossCode::WriterParameterOmitted,
+        "parameter",
+        "the written Design stream holds the user parameters of the root scope only",
+        unplaced,
+    );
+    if native.design_parameters.is_empty() {
+        let mut plan = planned(&Held::default());
+        plan.losses.extend(unplaced);
+        return Ok(ParameterSource::Neutral(plan));
+    }
     let mut edits = RecordEdits::default();
     let mut held = Held::default();
     for record in &native.design_parameters {
@@ -822,12 +830,7 @@ pub(in crate::writer::generate) fn native_or_neutral(
         "renames these parameters to legal, unique Fusion names",
         renamed,
     ));
-    losses.extend(named_loss(
-        F3dLossCode::WriterParameterOmitted,
-        "parameter",
-        "the written Design stream holds the user parameters of the root scope only",
-        unplaced,
-    ));
+    losses.extend(unplaced);
     losses.extend(edit_dropped(
         EntityKind::DesignParameter,
         "F3D",
