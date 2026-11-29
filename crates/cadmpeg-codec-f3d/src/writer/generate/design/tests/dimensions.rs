@@ -1114,6 +1114,24 @@ fn a_driven_parameter_of_another_quantity_is_named_with_its_dimension() {
 }
 
 #[test]
+fn a_written_driven_parameter_reports_unwritten_tolerance_and_decimals() {
+    let mut ir = on_xy();
+    drive(&mut ir, "gap");
+    let gap = parameter_mut(&mut ir, "gap");
+    gap.tolerance = Some(cadmpeg_ir::design::parameter::Tolerance::Basic);
+    gap.decimals = Some(2);
+    let (report, _) = write(&ir);
+    for code in [
+        F3dLossCode::WriterParameterToleranceOmitted,
+        F3dLossCode::WriterParameterDecimalsOmitted,
+    ] {
+        assert!(loss(&report, &code.kind().to_string())
+            .iter()
+            .any(|message| message.contains(parameter_id("gap").as_str())));
+    }
+}
+
+#[test]
 fn a_driven_parameter_keeps_its_comment_and_its_rename_is_reported() {
     let mut ir = on_xy();
     drive(&mut ir, "gap");
