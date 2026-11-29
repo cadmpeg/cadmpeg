@@ -314,6 +314,7 @@ name = "cadmpeg-codec-freecad"
 version = "0.6.12"
 dependencies = [
  "cadmpeg-codec-step",
+ "cadmpeg-codec-usd",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-derive",
