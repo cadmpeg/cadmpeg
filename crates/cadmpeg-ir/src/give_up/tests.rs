@@ -1523,7 +1523,6 @@ fn cube_with_model_records() -> CadIr {
                 "id": id,
                 "kind": kind,
                 "object": "test:native:body#1",
-                "order": 0,
                 "parameters": {},
                 "relationships": relationships,
                 "runtime_type": kind,

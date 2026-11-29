@@ -694,6 +694,18 @@
         },
         "message": "component placement constraints are not decoded; 3 occurrence(s) carry their stored placements",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "geometry.length-unit-assumed",
+            "kind": "decode_diagnostic",
+            "namespace": "creo"
+          }
+        },
+        "message": "The model length unit is unread; length values are interpreted as millimetres",
+        "severity": "warning"
       }
     ],
     "notes": [

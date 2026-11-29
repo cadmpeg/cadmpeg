@@ -806,7 +806,7 @@ fn primitive_shapes_preserve_their_released_forms() {
         ),
         (
             "Torus",
-            "Radius1=8 Radius2=2 Angle1=-60 Angle2=60 Angle3=180",
+            "Radius1=8 Radius2=2 Angle1=-30 Angle2=60 Angle3=180",
         ),
         ("Prism", "Polygon=6 Circumradius=3 Height=5"),
         (
@@ -856,6 +856,36 @@ fn primitive_shapes_preserve_their_released_forms() {
                 | ("Prism", PrimitiveShape::Prism { .. })
                 | ("Wedge", PrimitiveShape::Wedge { .. })
         ));
+    }
+    let torus = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id.as_str().ends_with("#Torus"))
+        .unwrap();
+    let FeatureOperation::Primitive(primitive) = &torus.definition.operation else {
+        panic!("torus")
+    };
+    let PrimitiveShape::Torus {
+        latitudes: Some(latitudes),
+        ..
+    } = &primitive.shape
+    else {
+        panic!("torus bounds")
+    };
+    for (dimension, name) in latitudes.iter().zip(["Angle2", "Angle1"]) {
+        let cadmpeg_ir::design::dimension::Dimension::Negated(id) = dimension else {
+            panic!("negated binding")
+        };
+        assert!(ir
+            .design
+            .parameters
+            .iter()
+            .any(|parameter| &parameter.id == id
+                && parameter
+                    .name
+                    .as_ref()
+                    .is_some_and(|value| value.as_str() == name)));
     }
     let (written, _) = cadir_round_trip(&ir);
     assert_eq!(written.design.features, ir.design.features);

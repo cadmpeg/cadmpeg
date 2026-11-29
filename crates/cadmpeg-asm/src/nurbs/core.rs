@@ -153,27 +153,61 @@ pub(super) fn surface_cache(toks: &[Token]) -> Option<NurbsSurface> {
 /// every spline-surface subtype stores directly after its solved surface.
 fn surface_cache_with_stored_fit(toks: &[Token]) -> Option<NurbsSurface> {
     let (mut surface, fit) = surface_cache_block(toks)?;
-    if let Some(Token::Double(value)) = fit {
+    if let Some(value) = fit {
         surface.set_cache_fit_tolerance(
-            cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(value * LEN_TO_MM).ok(),
+            cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(value).ok(),
         );
     }
     Some(surface)
 }
 
-/// The face-surface cache that [`surface_cache`] selects and the token after
-/// its block.
-fn surface_cache_block(toks: &[Token]) -> Option<(NurbsSurface, Option<&Token>)> {
+/// The fit tolerance that follows the face-surface cache chosen by
+/// [`surface_cache`], in millimetres.
+pub fn surface_cache_fit_tolerance(toks: &[Token]) -> Option<f64> {
+    let (_, tolerance) = surface_cache_block(toks)?;
+    tolerance
+}
+
+/// [`surface_cache_fit_tolerance`], following subtype-table references to the
+/// scope that holds the cache.
+pub fn surface_cache_fit_tolerance_resolving_refs(
+    toks: &[Token],
+    table: &toks::SubtypeTable,
+) -> Option<f64> {
+    if surface_cache(toks).is_some() {
+        return surface_cache_fit_tolerance(toks);
+    }
+    cache_from_subtype_refs(toks, table, |scope| {
+        Ok::<_, std::convert::Infallible>(
+            surface_cache_block(scope.tokens()).map_or(CacheLookup::Missing, |(_, tolerance)| {
+                CacheLookup::Found(tolerance)
+            }),
+        )
+    })
+    .and_then(Result::ok)
+    .flatten()
+}
+
+/// The face-surface cache and the double that follows its block.
+fn surface_cache_block(toks: &[Token]) -> Option<(NurbsSurface, Option<f64>)> {
     let scope = toks::cache_scope(toks)?;
     let positions = toks::owned_marker_positions(scope)?;
     let compound = scope.iter().any(|token| {
         matches!(token, Token::Ident(name) | Token::SubIdent(name) if name == "comp_spl_sur")
     });
-    let block = |pos| surface_block(scope, pos).map(|(surface, end)| (surface, scope.get(end)));
+    let decode = |pos: usize| {
+        surface_block(scope, pos).map(|(surface, end)| {
+            let tolerance = match scope.get(end) {
+                Some(Token::Double(value)) => Some(*value * LEN_TO_MM),
+                _ => None,
+            };
+            (surface, tolerance)
+        })
+    };
     if compound {
-        positions.into_iter().find_map(block)
+        positions.into_iter().find_map(decode)
     } else {
-        positions.into_iter().rev().find_map(block)
+        positions.into_iter().rev().find_map(decode)
     }
 }
 

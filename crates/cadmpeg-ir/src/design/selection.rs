@@ -711,7 +711,7 @@ impl Witness {
     deny_unknown_fields
 )]
 pub enum PickDomain {
-    /// An interval of an edge.
+    /// An interval in the parameter of the edge's carrier.
     EdgeInterval {
         /// The start of the interval.
         start: FiniteReal,
