@@ -94,7 +94,6 @@
           "id": "step:product:product#document",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"

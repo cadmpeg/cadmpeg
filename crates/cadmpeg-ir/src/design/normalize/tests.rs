@@ -262,7 +262,6 @@ fn datum(key: &str, element: DatumElement) -> Feature {
         },
         placement: None,
         component: None,
-        driven_by: None,
         native_ref: None,
     }
 }
@@ -377,7 +376,6 @@ fn document() -> CadIr {
         value: None,
         display: None,
         tolerance: Some(fit(designation("JS10", FitZone::Hole, ""), None)),
-        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),

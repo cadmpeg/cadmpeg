@@ -451,7 +451,6 @@ fn outside(
             },
             placement: None,
             component: None,
-            driven_by: None,
             native_ref: source.and_then(|feature| feature.native_ref.clone()),
             id,
         });
@@ -491,7 +490,6 @@ fn outside(
             },
             placement: None,
             component: None,
-            driven_by: None,
             native_ref: source.and_then(|feature| feature.native_ref.clone()),
             id,
         });

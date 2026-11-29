@@ -740,7 +740,6 @@
             "usd:stage:occurrence#/Arm/Link",
             "usd:stage:occurrence#/Arm/Finger"
           ],
-          "representations": [],
           "source_name": "Arm",
           "storage": {
             "kind": "embedded"
@@ -756,7 +755,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Arm/Base/Geom"
           ],
-          "representations": [],
           "source_name": "Base",
           "storage": {
             "kind": "embedded"
@@ -770,7 +768,6 @@
           "kind": "object",
           "native_ref": "/Arm/Base/Geom",
           "occurrences": [],
-          "representations": [],
           "source_name": "Geom",
           "storage": {
             "kind": "embedded"
@@ -784,7 +781,6 @@
           "kind": "group",
           "native_ref": "/Arm/Finger",
           "occurrences": [],
-          "representations": [],
           "source_name": "Finger",
           "storage": {
             "kind": "embedded"
@@ -798,7 +794,6 @@
           "kind": "group",
           "native_ref": "/Arm/Link",
           "occurrences": [],
-          "representations": [],
           "source_name": "Link",
           "storage": {
             "kind": "embedded"
@@ -812,7 +807,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Arm"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"

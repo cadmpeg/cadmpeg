@@ -1175,63 +1175,6 @@
         }
       ]
     },
-    "AngularGeneral": {
-      "description": "The general rule for angles.",
-      "oneOf": [
-        {
-          "description": "The deviations by the dimension's `decimals`, the key the rule looks\na dimension up by.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "by_decimals"
-            },
-            "value": {
-              "type": "array",
-              "items": {
-                "type": "array",
-                "prefixItems": [
-                  {
-                    "type": "integer",
-                    "format": "uint8",
-                    "minimum": 0,
-                    "maximum": 255
-                  },
-                  {
-                    "$ref": "#/$defs/Deviations"
-                  }
-                ],
-                "minItems": 2,
-                "maxItems": 2
-              }
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "One pair of deviations for every angle.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "uniform"
-            },
-            "value": {
-              "$ref": "#/$defs/Deviations"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
     "AnnotationDimensionKind": {
       "description": "The kind of a drawing dimension; an extension type keeps its native\nselector.",
       "oneOf": [
@@ -2591,161 +2534,6 @@
       "description": "Identifies a linked [`crate::attributes::SourceAttribute`] record.",
       "$ref": "#/$defs/Identity"
     },
-    "AttributeJson": {
-      "description": "A typed JSON value.\n\nIts nesting has no ceiling of its own: the JSON depth limit bounds it.",
-      "oneOf": [
-        {
-          "description": "`null`.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "null"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "A Boolean.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "boolean"
-            },
-            "value": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "A signed integer.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "integer"
-            },
-            "value": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "An unsigned integer.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "unsigned"
-            },
-            "value": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "A finite number.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "float"
-            },
-            "value": {
-              "type": "number",
-              "format": "double"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "A text.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "string"
-            },
-            "value": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "An array.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "array"
-            },
-            "value": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/AttributeJson"
-              }
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "An object, each key once.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "object"
-            },
-            "value": {
-              "type": "object",
-              "additionalProperties": {
-                "$ref": "#/$defs/AttributeJson"
-              }
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
     "AttributeMapEntry": {
       "description": "One entry of an ordered attribute map.",
       "type": "object",
@@ -3477,24 +3265,6 @@
           },
           "required": [
             "kind"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "A typed JSON tree.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "json"
-            },
-            "value": {
-              "$ref": "#/$defs/AttributeJson"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
           ],
           "additionalProperties": false
         }
@@ -7449,7 +7219,7 @@
           "additionalProperties": false
         },
         {
-          "description": "The participants' definitions: each changed definition's scope holds a\nresulting feature with `driven_by` naming the feature whose definition\nstates the context.",
+          "description": "The participants' definitions.",
           "type": "object",
           "properties": {
             "kind": {
@@ -11519,13 +11289,6 @@
           "description": "The tolerance of the dimension that the parameter's value drives, in\nthe parameter's canonical unit. `None` is a tolerance not stated or not\nread.",
           "$ref": "#/$defs/Tolerance"
         },
-        "decimals": {
-          "description": "The key by which a definition's general tolerance by decimal places\nlooks up the dimension's entry.",
-          "type": "integer",
-          "format": "uint8",
-          "minimum": 0,
-          "maximum": 255
-        },
         "comment": {
           "description": "The source's comment on the parameter.",
           "type": "string"
@@ -13485,10 +13248,6 @@
           "description": "The focus distance of a perspective view.",
           "$ref": "#/$defs/PositiveLength"
         },
-        "edge_classes": {
-          "description": "The edge classes a view's hidden-line projection draws besides its\nvisible hard edges.",
-          "$ref": "#/$defs/EdgeClasses"
-        },
         "hidden_line": {
           "description": "How a view's hidden-line projection computes its curves.",
           "$ref": "#/$defs/HiddenLineMethod"
@@ -13847,47 +13606,6 @@
         }
       ]
     },
-    "Driver": {
-      "description": "The feature that defines a feature generated in another scope.",
-      "oneOf": [
-        {
-          "description": "A feature of this document.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "feature"
-            },
-            "value": {
-              "$ref": "#/$defs/FeatureId"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "A feature of a document that was not read, by the source's name.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "native"
-            },
-            "value": {
-              "$ref": "#/$defs/NativeName"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
     "Edge": {
       "description": "An edge with an optional curve carrier and the vertices that bound it.",
       "type": "object",
@@ -13939,70 +13657,6 @@
         }
       },
       "additionalProperties": false
-    },
-    "EdgeClass": {
-      "description": "An edge class a hidden-line projection can draw.",
-      "oneOf": [
-        {
-          "description": "Visible edges between tangent faces.",
-          "type": "string",
-          "const": "visible_smooth"
-        },
-        {
-          "description": "Visible seam edges of closed faces.",
-          "type": "string",
-          "const": "visible_seam"
-        },
-        {
-          "description": "Visible iso-parameter lines.",
-          "type": "string",
-          "const": "visible_iso"
-        },
-        {
-          "description": "Hidden edges between faces that meet at an angle.",
-          "type": "string",
-          "const": "hidden_hard"
-        },
-        {
-          "description": "Hidden edges between tangent faces.",
-          "type": "string",
-          "const": "hidden_smooth"
-        },
-        {
-          "description": "Hidden seam edges of closed faces.",
-          "type": "string",
-          "const": "hidden_seam"
-        },
-        {
-          "description": "Hidden iso-parameter lines.",
-          "type": "string",
-          "const": "hidden_iso"
-        }
-      ]
-    },
-    "EdgeClasses": {
-      "description": "The edge classes a hidden-line projection draws besides its visible hard\nedges, which every projection draws.",
-      "type": "object",
-      "properties": {
-        "drawn": {
-          "description": "Each class drawn; a class the set does not hold is not drawn.",
-          "type": "array",
-          "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/EdgeClass"
-          }
-        },
-        "iso_count": {
-          "description": "The number of iso-parameter lines.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "drawn"
-      ]
     },
     "EdgeEnds": {
       "description": "The start and end vertices of an edge.",
@@ -15744,10 +15398,6 @@
         "component": {
           "description": "The definition under which the source lists the feature, in a scope\nthat spans several definitions. `None` in a scope that spans one, or\nwhere the decoder did not establish the owner.",
           "$ref": "#/$defs/ProductDefinitionId"
-        },
-        "driven_by": {
-          "description": "The feature that defines this one, where the source generates a\nfeature in one scope from a feature in another.",
-          "$ref": "#/$defs/Driver"
         },
         "native_ref": {
           "description": "The feature's native record.",
@@ -18665,39 +18315,6 @@
         "curve",
         "pcurves",
         "direction"
-      ]
-    },
-    "GeneralTolerance": {
-      "description": "The tolerance of a dimension that states `Tolerance::General`: one rule\nin force for lengths and one for angles.",
-      "type": "object",
-      "properties": {
-        "linear": {
-          "description": "The rule for lengths, radii, and diameters.",
-          "$ref": "#/$defs/LinearGeneral"
-        },
-        "angular": {
-          "description": "The rule for angles.",
-          "$ref": "#/$defs/AngularGeneral"
-        }
-      },
-      "additionalProperties": false
-    },
-    "GeneratedFrom": {
-      "description": "The configuration of another definition that a definition was generated\nfrom.",
-      "type": "object",
-      "properties": {
-        "definition": {
-          "description": "The factory definition; `None` only where the member's own record\nproves its membership and names no factory.",
-          "$ref": "#/$defs/ProductDefinitionId"
-        },
-        "configuration": {
-          "description": "The factory's configuration the definition was generated from.",
-          "$ref": "#/$defs/ConfigurationRef"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "configuration"
       ]
     },
     "GenerationRole": {
@@ -25200,106 +24817,6 @@
         }
       ]
     },
-    "LinearGeneral": {
-      "description": "The general rule for lengths, radii, and diameters.",
-      "oneOf": [
-        {
-          "description": "ISO 2768-1 table 1 applied to every length, radius, and diameter: the\nsymmetric deviation by the class and the nominal size's range.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "iso2768"
-            },
-            "value": {
-              "$ref": "#/$defs/LinearGeneralClass"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "The deviations by the dimension's `decimals`, the key the rule looks\na dimension up by.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "by_decimals"
-            },
-            "value": {
-              "type": "array",
-              "items": {
-                "type": "array",
-                "prefixItems": [
-                  {
-                    "type": "integer",
-                    "format": "uint8",
-                    "minimum": 0,
-                    "maximum": 255
-                  },
-                  {
-                    "$ref": "#/$defs/Deviations"
-                  }
-                ],
-                "minItems": 2,
-                "maxItems": 2
-              }
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "One pair of deviations for every length, radius, and diameter.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "uniform"
-            },
-            "value": {
-              "$ref": "#/$defs/Deviations"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "LinearGeneralClass": {
-      "description": "An ISO 2768-1 tolerance class.",
-      "oneOf": [
-        {
-          "description": "Class f.",
-          "type": "string",
-          "const": "fine"
-        },
-        {
-          "description": "Class m.",
-          "type": "string",
-          "const": "medium"
-        },
-        {
-          "description": "Class c.",
-          "type": "string",
-          "const": "coarse"
-        },
-        {
-          "description": "Class v.",
-          "type": "string",
-          "const": "very_coarse"
-        }
-      ]
-    },
     "LinearLayout": {
       "description": "One or two runs, each along its own direction.",
       "type": "object",
@@ -26706,135 +26223,6 @@
           ],
           "additionalProperties": false
         }
-      ]
-    },
-    "MemberAction": {
-      "description": "What a representation does with an instance.",
-      "oneOf": [
-        {
-          "description": "The representation includes the instance.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "include"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "The representation excludes the instance.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "exclude"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "The instance shows the named representation of its prototype.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "substitute"
-            },
-            "value": {
-              "$ref": "#/$defs/NonBlankString"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "The instance shows as these other occurrences of the definition.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "replace_by"
-            },
-            "value": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/OccurrencePath"
-              }
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "The instance shows at a reduced level of detail.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "detail"
-            },
-            "value": {
-              "$ref": "#/$defs/RepresentationDetail"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "An action whose stored code is not read.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "native"
-            },
-            "value": {
-              "$ref": "#/$defs/NonBlankString"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "MemberRule": {
-      "description": "A rule over the instances inside a definition.",
-      "type": "object",
-      "properties": {
-        "unlisted": {
-          "description": "The action applied to an instance no member names; `None` does not\nstate it.",
-          "$ref": "#/$defs/MemberAction"
-        },
-        "members": {
-          "description": "The instances the rule names.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/RepresentationMember"
-          }
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "members"
       ]
     },
     "MergedName": {
@@ -28256,10 +27644,6 @@
         "visible": {
           "description": "Whether the nested occurrence is visible.",
           "type": "boolean"
-        },
-        "representation": {
-          "description": "The representation of its prototype that the nested occurrence shows.",
-          "$ref": "#/$defs/NonBlankString"
         }
       },
       "additionalProperties": false,
@@ -28757,10 +28141,6 @@
           "description": "The instance's display state.",
           "type": "boolean"
         },
-        "representation": {
-          "description": "The representation of the prototype the occurrence shows.",
-          "$ref": "#/$defs/NonBlankString"
-        },
         "overrides": {
           "description": "Changes to instances nested inside the prototype, for this occurrence\nonly, in every configuration.",
           "type": "array",
@@ -28859,10 +28239,6 @@
         "flexible": {
           "description": "Whether the occurrence is flexible.",
           "type": "boolean"
-        },
-        "representation": {
-          "description": "The representation of its prototype that the occurrence shows.",
-          "$ref": "#/$defs/NonBlankString"
         },
         "nested": {
           "description": "The configuration's nested overrides of the occurrences below this\none.",
@@ -35117,7 +34493,7 @@
               "$ref": "#/$defs/Tolerance"
             },
             "decimals": {
-              "description": "The key a general tolerance by decimal places looks the dimension up\nby; not the places it displays.",
+              "description": "The number of decimal places the source stores for the dimension.",
               "type": "integer",
               "format": "uint8",
               "minimum": 0,
@@ -36286,10 +35662,6 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0
-        },
-        "active_view": {
-          "description": "Active view name or identity.",
-          "type": "string"
         },
         "states": {
           "description": "Ordered document-level GUI states.",
@@ -39101,10 +38473,6 @@
             }
           }
         },
-        "generated_from": {
-          "description": "The configuration of another definition this definition is a saved\ncopy of: a table-driven member's factory, family, or generic.",
-          "$ref": "#/$defs/GeneratedFrom"
-        },
         "storage": {
           "description": "Where the definition is stored.",
           "$ref": "#/$defs/Storage"
@@ -39130,24 +38498,9 @@
             "$ref": "#/$defs/InstanceBodies"
           }
         },
-        "representations": {
-          "description": "Named contents an occurrence can show in place of the full content.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Representation"
-          }
-        },
         "units": {
           "description": "The unit system the definition's source document is authored and\ndisplayed in.",
           "$ref": "#/$defs/UnitSystem"
-        },
-        "general_tolerance": {
-          "description": "The rule for every dimension that states no tolerance of its own.",
-          "$ref": "#/$defs/GeneralTolerance"
-        },
-        "active": {
-          "description": "`Some(false)` where the source deactivates the definition wherever it\nis placed.",
-          "type": "boolean"
         },
         "native_ref": {
           "description": "Format-native object supplying this definition.",
@@ -39161,8 +38514,7 @@
         "storage",
         "bodies",
         "occurrences",
-        "instance_bodies",
-        "representations"
+        "instance_bodies"
       ]
     },
     "ProductDefinitionId": {
@@ -40928,171 +40280,6 @@
         "replacement",
         "native_options",
         "source_settings"
-      ]
-    },
-    "Representation": {
-      "description": "A named content of a definition.",
-      "type": "object",
-      "properties": {
-        "name": {
-          "description": "The representation's name, by which an occurrence names it.",
-          "$ref": "#/$defs/NonBlankString"
-        },
-        "content": {
-          "description": "What the representation shows.",
-          "$ref": "#/$defs/RepresentationContent"
-        },
-        "features": {
-          "description": "The datum and curve features the representation also shows.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/FeatureId"
-          }
-        },
-        "default": {
-          "description": "`Some(true)` for the one the source shows by default.",
-          "type": "boolean"
-        },
-        "native_ref": {
-          "description": "Format-native object supplying this representation.",
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "name",
-        "content",
-        "features"
-      ]
-    },
-    "RepresentationContent": {
-      "description": "What a representation shows.",
-      "oneOf": [
-        {
-          "description": "A subset of the definition's bodies.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "bodies"
-            },
-            "value": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/BodyId"
-              }
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "A rule over the instances inside the definition.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "members"
-            },
-            "value": {
-              "$ref": "#/$defs/MemberRule"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "An alternate document that stands for the definition.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "document"
-            },
-            "value": {
-              "$ref": "#/$defs/ExternalDocument"
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "A content the decoder did not read.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "unread"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "RepresentationDetail": {
-      "description": "A reduced level of detail of an instance.",
-      "oneOf": [
-        {
-          "description": "Its complete geometry.",
-          "type": "string",
-          "const": "geometry"
-        },
-        {
-          "description": "Display data only.",
-          "type": "string",
-          "const": "graphics"
-        },
-        {
-          "description": "Light-weight display data.",
-          "type": "string",
-          "const": "light_graphics"
-        },
-        {
-          "description": "A symbol.",
-          "type": "string",
-          "const": "symbol"
-        },
-        {
-          "description": "Its bounding box.",
-          "type": "string",
-          "const": "bounding_box"
-        },
-        {
-          "description": "Its default envelope.",
-          "type": "string",
-          "const": "envelope"
-        }
-      ]
-    },
-    "RepresentationMember": {
-      "description": "One instance a member rule names, and what the rule does with it.",
-      "type": "object",
-      "properties": {
-        "path": {
-          "description": "The instance, by its path from the definition.",
-          "$ref": "#/$defs/OccurrencePath"
-        },
-        "action": {
-          "description": "What the representation does with it.",
-          "$ref": "#/$defs/MemberAction"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "path",
-        "action"
       ]
     },
     "Retention": {
@@ -55149,20 +54336,6 @@
           "required": [
             "kind",
             "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "The dimension has no tolerance of its own; the definition's general\ntolerance applies.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "general"
-            }
-          },
-          "required": [
-            "kind"
           ],
           "additionalProperties": false
         },

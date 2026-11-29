@@ -183,7 +183,6 @@ pub(super) fn project(
                 value,
                 display: None,
                 tolerance: None,
-                decimals: None,
                 comment: ordinal
                     .and_then(|ordinal| {
                         sources.values().find(|source| {

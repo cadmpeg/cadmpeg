@@ -977,7 +977,6 @@
             "usd:stage:occurrence#/Surfaces/Bilinear",
             "usd:stage:occurrence#/Surfaces/Trimmed"
           ],
-          "representations": [],
           "source_name": "Surfaces",
           "storage": {
             "kind": "embedded"
@@ -993,7 +992,6 @@
           "kind": "object",
           "native_ref": "/Surfaces/Bilinear",
           "occurrences": [],
-          "representations": [],
           "source_name": "Bilinear",
           "storage": {
             "kind": "embedded"
@@ -1009,7 +1007,6 @@
           "kind": "object",
           "native_ref": "/Surfaces/Trimmed",
           "occurrences": [],
-          "representations": [],
           "source_name": "Trimmed",
           "storage": {
             "kind": "embedded"
@@ -1023,7 +1020,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Surfaces"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"

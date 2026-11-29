@@ -123,7 +123,6 @@
             "step:product:occurrence#13"
           ],
           "part_number": "ROOT",
-          "representations": [],
           "source_name": "Root assembly",
           "storage": {
             "document": {},
@@ -140,7 +139,6 @@
           "native_ref": "#10",
           "occurrences": [],
           "part_number": "CHILD",
-          "representations": [],
           "source_name": "Child part",
           "storage": {
             "kind": "embedded"

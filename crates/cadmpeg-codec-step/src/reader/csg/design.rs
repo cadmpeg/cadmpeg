@@ -111,7 +111,6 @@ pub(in crate::reader) fn attach(
                 },
                 placement: swept_placement(item),
                 component: None,
-                driven_by: None,
                 native_ref: Some(format!("#{member}")),
             });
             container_members.insert(Member::Feature(feature.clone()));
@@ -155,7 +154,6 @@ pub(in crate::reader) fn attach(
                 },
                 placement: None,
                 component: None,
-                driven_by: None,
                 native_ref: None,
             });
             container_members.insert(Member::Feature(stored.clone()));
