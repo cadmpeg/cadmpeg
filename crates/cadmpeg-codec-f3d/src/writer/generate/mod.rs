@@ -117,12 +117,16 @@ pub(super) fn write_new(
     if reduction.drops_neutral_design() {
         coverage.design = design::DROPPED;
     }
-    let sketch_edits = if coverage.design.sketch_entities == ArenaDisposition::Omitted
+    let planar_omitted = coverage.design.sketch_entities == ArenaDisposition::Omitted
         && (!target.design.sketches.is_empty()
             || !target.design.sketch_entities.is_empty()
-            || !target.design.sketch_constraints.is_empty())
-    {
-        sketch_edits::unwritten_sketch_edits(ctx, target)?
+            || !target.design.sketch_constraints.is_empty());
+    let spatial_omitted = coverage.design.spatial_sketch_entities == ArenaDisposition::Omitted
+        && (!target.design.spatial_sketches.is_empty()
+            || !target.design.spatial_sketch_entities.is_empty()
+            || !target.design.spatial_sketch_constraints.is_empty());
+    let sketch_edits = if planar_omitted || spatial_omitted {
+        sketch_edits::unwritten_sketch_edits(ctx, target, planar_omitted, spatial_omitted)?
     } else {
         Vec::new()
     };

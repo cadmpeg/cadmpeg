@@ -849,6 +849,118 @@ fn unwritten_dimension_edit_is_reported() {
 }
 
 #[test]
+fn unwritten_spatial_entity_edit_is_reported() {
+    let mut ir = timeline_less_sketches();
+    let curve_id = {
+        let mut native = crate::test_support::native_fixture::f3d_native_mut(&mut ir);
+        let curve = native
+            .sketch_curve_identities
+            .iter_mut()
+            .find(|curve| {
+                matches!(
+                    curve.geometry,
+                    Some(crate::records::sketch_geometry::SketchCurveGeometry::Line { .. })
+                )
+            })
+            .expect("a line");
+        curve.geometry = Some(
+            crate::records::sketch_geometry::SketchCurveGeometry::line(
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 1.0).unit().unwrap(),
+                Vector3::new(0.0, 1.0, 0.0),
+            )
+            .expect("a spatial line"),
+        );
+        curve.id.clone()
+    };
+    let native = crate::test_support::native_fixture::f3d_native(&ir);
+    let (spatial, native_design) = crate::test_support::with_decode_context(|ctx| {
+        let spatial = crate::design::sketch_project::project_spatial_sketch_design(
+            ctx,
+            &native.design_sketch_placements,
+            &native.sketch_points,
+            &native.sketch_curve_identities,
+            &native.sketch_surfaces,
+            &native.sketch_relations,
+            crate::design::feature_project::SpatialProfileSearch {
+                linear_tolerance: ir.tolerances.linear.get(),
+                work: crate::design::feature_project::SPATIAL_PROFILE_SEARCH_WORK,
+            },
+        )?;
+        let design = crate::writer::generate::design::parameters::native_projection(ctx, &native)?;
+        Ok::<_, cadmpeg_core::CodecError>((spatial, design))
+    })
+    .expect("native projection");
+    let mut model = cadmpeg_ir::document::Model::default();
+    model.spatial_sketches = spatial.sketches;
+    model.spatial_sketch_entities = spatial.entities;
+    drop(crate::design::sketch_names::bind_sketch_names(
+        &native_design.features,
+        &native.design_parameter_scopes,
+        &native.design_sketch_placements,
+        &mut [],
+        &mut model.spatial_sketches,
+    ));
+    let entity = model
+        .spatial_sketch_entities
+        .iter()
+        .find(|entity| entity.native_ref.as_deref() == Some(curve_id.as_str()))
+        .expect("projected line");
+    let spatial_id = entity.sketch.clone();
+    let record = model
+        .spatial_sketches
+        .iter()
+        .find(|sketch| sketch.id == spatial_id)
+        .expect("projected sketch");
+    let owner = ir.design.sketches[0].owner.clone();
+    let restated = cadmpeg_ir::design::projection::spatial_sketch::restate(
+        &cadmpeg_core::nonblank_literal!("f3d"),
+        &owner,
+        record,
+        &model,
+        &Anchor::Input,
+        |_, _| false,
+    );
+    let mut entity = restated
+        .entities
+        .into_iter()
+        .find(|entity| entity.native_ref.as_deref() == Some(curve_id.as_str()))
+        .expect("restated line");
+    let entity_id = entity.id.clone();
+    ir.design.spatial_sketches.push(restated.sketch);
+    ir.design.spatial_sketch_entities.push(entity.clone());
+    let (unchanged, _) = write(&ir);
+    assert!(
+        !unchanged
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "edit.dropped"
+                && loss.message.contains(entity_id.as_str())),
+        "{:#?}",
+        unchanged.losses
+    );
+    entity.construction = Some(true);
+    ir.design.spatial_sketch_entities[0] = entity;
+    let (report, decoded) = write(&ir);
+    assert!(!decoded
+        .design
+        .spatial_sketch_entities
+        .iter()
+        .any(|entity| entity.id == entity_id));
+    for id in [spatial_id.as_str(), entity_id.as_str()] {
+        assert!(
+            report
+                .losses
+                .iter()
+                .any(|loss| loss.code.local_code() == "edit.dropped" && loss.message.contains(id)),
+            "{id}: {:#?}",
+            report.losses
+        );
+    }
+}
+
+#[test]
 fn sketches_on_origin_planes_decode_back() {
     let (ir, frames) = scoped_sketches();
     let (_, decoded) = write(&ir);

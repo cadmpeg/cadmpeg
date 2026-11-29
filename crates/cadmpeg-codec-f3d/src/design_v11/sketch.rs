@@ -309,23 +309,26 @@ pub(super) struct Scope<'a> {
     pub(super) parameters: &'a [&'a DesignParameter],
 }
 
-pub(crate) struct RetainedPlanar {
+pub(crate) struct RetainedSketches {
     pub(crate) entities: Vec<SketchEntity<Planar>>,
     pub(crate) constraints: Vec<SketchConstraint<Planar>>,
+    pub(crate) spatial: Vec<SpatialSketch>,
+    pub(crate) spatial_entities: Vec<SketchEntity<Spatial>>,
+    pub(crate) spatial_constraints: Vec<SketchConstraint<Spatial>>,
 }
 
-pub(crate) fn retained_planar_constraints<'a>(
+pub(crate) fn retained_sketches<'a>(
     ctx: &'a DecodeContext<'a>,
     model: &'a Model,
     (curves, points): (
         &[crate::records::sketch_geometry::SketchCurveIdentity],
         &[crate::records::sketch_geometry::SketchPoint],
     ),
-    sketches: &[Sketch],
+    (sketches, spatial_sketches): (&[Sketch], &[SpatialSketch]),
     definition: &'a ProductDefinitionId,
     parameters: &'a [DesignParameter],
     linear: f64,
-) -> Result<RetainedPlanar, CodecError> {
+) -> Result<RetainedSketches, CodecError> {
     let incidence = Incidence::from_records(curves, points);
     let unordered = BTreeSet::new();
     let parameters = parameters
@@ -367,9 +370,29 @@ pub(crate) fn retained_planar_constraints<'a>(
             &mut losses,
         )?;
     }
-    Ok(RetainedPlanar {
+    for sketch in spatial_sketches {
+        let Some(record) = model
+            .spatial_sketches
+            .iter()
+            .find(|record| record.id == sketch.id)
+        else {
+            continue;
+        };
+        restate_spatial(
+            &sketch.owner,
+            record,
+            &scope,
+            &Anchor::Input,
+            &mut projected,
+            &mut losses,
+        );
+    }
+    Ok(RetainedSketches {
         entities: projected.entities,
         constraints: projected.constraints,
+        spatial: projected.spatial,
+        spatial_entities: projected.spatial_entities,
+        spatial_constraints: projected.spatial_constraints,
     })
 }
 

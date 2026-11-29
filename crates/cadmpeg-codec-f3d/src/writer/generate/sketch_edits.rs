@@ -13,6 +13,8 @@ use crate::writer::primitives::f3d_native;
 pub(super) fn unwritten_sketch_edits(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     target: &CadIr,
+    planar: bool,
+    spatial: bool,
 ) -> Result<Vec<LossNote>, CodecError> {
     let Some(native) = f3d_native(ctx, target)? else {
         return Ok(Vec::new());
@@ -33,15 +35,25 @@ pub(super) fn unwritten_sketch_edits(
         Err(error) if crate::design::decode::record::is_fatal(&error) => return Err(error),
         Err(_) => None,
     };
-    planar_edits(ctx, target, &native, native_design.as_ref(), projected)
+    compare(
+        ctx,
+        target,
+        &native,
+        native_design.as_ref(),
+        projected,
+        planar,
+        spatial,
+    )
 }
 
-fn planar_edits(
+fn compare(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     target: &CadIr,
     native: &crate::native::F3dNative,
     native_design: Option<&crate::design::feature_project::ProjectedParameterDesign>,
     mut projected: crate::design::sketch_project::SketchDesign,
+    planar: bool,
+    spatial: bool,
 ) -> Result<Vec<LossNote>, CodecError> {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SketchPlane, SketchRelation};
@@ -122,7 +134,7 @@ fn planar_edits(
         }
         model.sketches.clone_from(&projected.sketches);
         model.sketch_entities.clone_from(&projected.entities);
-        let spatial = crate::design::sketch_project::project_spatial_sketch_design(
+        let spatial_projection = crate::design::sketch_project::project_spatial_sketch_design(
             ctx,
             &native.design_sketch_placements,
             &native.sketch_points,
@@ -134,8 +146,28 @@ fn planar_edits(
                 work: crate::design::feature_project::SPATIAL_PROFILE_SEARCH_WORK,
             },
         )?;
-        model.spatial_sketches = spatial.sketches;
-        model.spatial_sketch_entities = spatial.entities;
+        model.spatial_sketches = spatial_projection.sketches;
+        model.spatial_sketch_entities = spatial_projection.entities;
+        if let Some(design) = native_design.filter(|_| spatial) {
+            drop(crate::design::sketch_names::bind_sketch_names(
+                &design.features,
+                &native.design_parameter_scopes,
+                &native.design_sketch_placements,
+                &mut [],
+                &mut model.spatial_sketches,
+            ));
+        }
+        if spatial {
+            model.spatial_sketch_constraints =
+                crate::design::sketch_project::project_spatial_sketch_constraints(
+                    &native.design_sketch_placements,
+                    &native.sketch_relations,
+                    &native.sketch_points,
+                    &native.sketch_curve_identities,
+                    &native.sketch_surfaces,
+                    &model.spatial_sketch_entities,
+                );
+        }
         let inputs = crate::design::dimensions::DimensionConstraintInputs {
             placements: &native.design_sketch_placements,
             parameters: &native.design_parameters,
@@ -163,6 +195,16 @@ fn planar_edits(
             &inputs,
             &native.design_dimension_presentation_frames,
         );
+        if spatial {
+            model.spatial_sketch_constraints.extend(
+                crate::design::dimensions::project_spatial_dimension_constraints(
+                    &inputs,
+                    &model.spatial_sketches,
+                    &model.spatial_sketch_entities,
+                    target.tolerances.linear.get(),
+                ),
+            );
+        }
         crate::design::dimensions::bind_offset_dimension_parameters(
             &mut constraints,
             &native.design_parameters,
@@ -188,11 +230,11 @@ fn planar_edits(
             &features,
             &mut Vec::new(),
         );
-        Some(crate::design_v11::sketch::retained_planar_constraints(
+        Some(crate::design_v11::sketch::retained_sketches(
             ctx,
             &model,
             (&native.sketch_curve_identities, &native.sketch_points),
-            &target.design.sketches,
+            (&target.design.sketches, &target.design.spatial_sketches),
             &root.definition,
             &baseline_parameters,
             target.tolerances.linear.get(),
@@ -271,25 +313,103 @@ fn planar_edits(
     );
     let reason = "cannot write these sketch edits with the native Design records";
     let mut losses = Vec::new();
-    losses.extend(cadmpeg_ir::codec::write::edit_dropped(
-        EntityKind::DesignSketch,
-        "F3D",
-        reason,
-        sketches,
-    ));
-    losses.extend(cadmpeg_ir::codec::write::edit_dropped(
-        EntityKind::DesignSketchEntity,
-        "F3D",
-        reason,
-        edited.values().map(|entity| entity.id.to_string()),
-    ));
-    losses.extend(cadmpeg_ir::codec::write::edit_dropped(
-        EntityKind::DesignSketchConstraint,
-        "F3D",
-        reason,
-        edited_constraints
+    if planar {
+        losses.extend(cadmpeg_ir::codec::write::edit_dropped(
+            EntityKind::DesignSketch,
+            "F3D",
+            reason,
+            sketches,
+        ));
+        losses.extend(cadmpeg_ir::codec::write::edit_dropped(
+            EntityKind::DesignSketchEntity,
+            "F3D",
+            reason,
+            edited.values().map(|entity| entity.id.to_string()),
+        ));
+        losses.extend(cadmpeg_ir::codec::write::edit_dropped(
+            EntityKind::DesignSketchConstraint,
+            "F3D",
+            reason,
+            edited_constraints
+                .iter()
+                .map(|constraint| constraint.id.to_string()),
+        ));
+    }
+    if spatial {
+        let original_sketches = retained
             .iter()
-            .map(|constraint| constraint.id.to_string()),
-    ));
+            .flat_map(|retained| &retained.spatial)
+            .map(|sketch| (&sketch.id, sketch))
+            .collect::<BTreeMap<_, _>>();
+        let original_entities = retained
+            .iter()
+            .flat_map(|retained| &retained.spatial_entities)
+            .map(|entity| (&entity.id, entity))
+            .collect::<BTreeMap<_, _>>();
+        let original_constraints = retained
+            .iter()
+            .flat_map(|retained| &retained.spatial_constraints)
+            .map(|constraint| (&constraint.id, constraint))
+            .collect::<BTreeMap<_, _>>();
+        let mut sketches = BTreeSet::new();
+        for sketch in &target.design.spatial_sketches {
+            let changed = match original_sketches.get(&sketch.id) {
+                Some(stored) => *stored != sketch,
+                None => {
+                    retained.is_some() && native_design.is_some() && sketch.native_ref.is_none()
+                }
+            };
+            if changed {
+                sketches.insert(sketch.id.to_string());
+            }
+        }
+        let mut entities = Vec::new();
+        for entity in &target.design.spatial_sketch_entities {
+            let changed = match original_entities.get(&entity.id) {
+                Some(stored) => *stored != entity,
+                None => {
+                    retained.is_some() && native_design.is_some() && entity.native_ref.is_none()
+                }
+            };
+            if changed {
+                sketches.insert(entity.sketch.to_string());
+                entities.push(entity.id.to_string());
+            }
+        }
+        let mut constraints = Vec::new();
+        for constraint in &target.design.spatial_sketch_constraints {
+            let changed = match original_constraints.get(&constraint.id) {
+                Some(stored) => {
+                    !matches!(stored.relation, SketchRelation::Native { .. })
+                        && *stored != constraint
+                }
+                None => {
+                    retained.is_some() && native_design.is_some() && constraint.native_ref.is_none()
+                }
+            };
+            if changed {
+                sketches.insert(constraint.sketch.to_string());
+                constraints.push(constraint.id.to_string());
+            }
+        }
+        losses.extend(cadmpeg_ir::codec::write::edit_dropped(
+            EntityKind::DesignSpatialSketch,
+            "F3D",
+            reason,
+            sketches,
+        ));
+        losses.extend(cadmpeg_ir::codec::write::edit_dropped(
+            EntityKind::DesignSpatialSketchEntity,
+            "F3D",
+            reason,
+            entities,
+        ));
+        losses.extend(cadmpeg_ir::codec::write::edit_dropped(
+            EntityKind::DesignSpatialSketchConstraint,
+            "F3D",
+            reason,
+            constraints,
+        ));
+    }
     Ok(losses)
 }
