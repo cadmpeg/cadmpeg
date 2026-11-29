@@ -527,7 +527,7 @@ pub(super) fn planar(
                     .iter()
                     .map(|index| {
                         let holes = nesting
-                            .get(*index as usize)
+                            .get(usize::try_from(*index).map_err(|_| "profile loop overflow")?)
                             .ok_or("profile loop absent")?
                             .iter()
                             .map(|hole| u32::try_from(*hole).map_err(|_| "profile loop overflow"))
