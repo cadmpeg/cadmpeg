@@ -243,7 +243,7 @@ fn definition(
                     }
                 }
                 *inner_wire_taper = None;
-                match typed(&partial, sketches, inputs) {
+                match typed(&partial, sketches, inputs, features) {
                     Ok(value) if reason == "the extrusion draft sign and neutral plane require a source reading" => (value, Some(reason)),
                     _ => (super::operation(operation)?, Some(reason)),
                 }
@@ -260,7 +260,7 @@ fn definition(
                     }
                     _ => false,
                 };
-                match (removed, typed(&partial, sketches, inputs)) {
+                match (removed, typed(&partial, sketches, inputs, features)) {
                     (true, Ok(value)) => (value, Some(reason)),
                     _ => (super::operation(operation)?, Some(reason)),
                 }

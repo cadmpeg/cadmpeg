@@ -595,6 +595,7 @@ fn shell_and_sheet_metal_wall_bind_their_thickness() {
         ),
         selections::SketchData::default(),
         &[],
+        &[],
     )
     .expect("shell");
     bind_operands(&mut shell, Some("shell"), &binding);
@@ -611,6 +612,7 @@ fn shell_and_sheet_metal_wall_bind_their_thickness() {
         ),
         selections::SketchData::default(),
         &[],
+        &[],
     )
     .expect("wall");
     bind_operands(&mut wall, Some("sheet_metal_face"), &binding);
@@ -621,7 +623,7 @@ fn shell_and_sheet_metal_wall_bind_their_thickness() {
         matches!(wall.kind, SheetMetalKind::Wall { thickness: Some(Dimension::Parameter(ref p)), .. } if p == &id)
     );
     let binding = |slot| (slot == 6).then(|| id.clone());
-    let mut thicken = typed(&legacy("thicken", json!({"faces":native_selection(),"thickness":2.0,"side":"both","result":{"kind":"new_body"}})), selections::SketchData::default(), &[]).expect("thicken");
+    let mut thicken = typed(&legacy("thicken", json!({"faces":native_selection(),"thickness":2.0,"side":"both","result":{"kind":"new_body"}})), selections::SketchData::default(), &[], &[]).expect("thicken");
     bind_operands(&mut thicken, Some("thicken"), &binding);
     let FeatureOperation::Thicken(thicken) = thicken else {
         panic!("thicken")
