@@ -85,7 +85,14 @@ fn run(ir: &mut CadIr) {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     crate::design_v11::project_history(&ctx, ir, &BTreeMap::default(), false).expect("history");
-    project(&ctx, ir).expect("sketches");
+    project(
+        &ctx,
+        ir,
+        &model.sketches,
+        &model.sketch_entities,
+        &model.sketch_constraints,
+    )
+    .expect("sketches");
     crate::design_v11::datums::project(&ctx, ir).expect("datums");
     assert_eq!(ir.model, model);
     assert_eq!(

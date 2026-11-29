@@ -34,12 +34,35 @@ pub(crate) struct ParameterRecords<'a> {
     pub(crate) tables: &'a [crate::design::scope::PmDcParameterTable],
 }
 
+/// Parameters and sketches just read from the part's records.
+///
+/// The old arenas are filled from this same read. Design does not read them
+/// back.
+#[derive(Clone, Copy)]
+pub(crate) struct Stated<'a> {
+    pub(crate) parameters: &'a [cadmpeg_ir::features::parameters::DesignParameter],
+    pub(crate) sketches: &'a [cadmpeg_ir::sketches::Sketch],
+    pub(crate) entities: &'a [cadmpeg_ir::sketches::SketchEntity],
+    pub(crate) constraints: &'a [cadmpeg_ir::sketches::SketchConstraint],
+}
+
+impl Stated<'static> {
+    /// No parameters and no sketches. A test that builds neither passes this.
+    pub(crate) const EMPTY: Self = Self {
+        parameters: &[],
+        sketches: &[],
+        entities: &[],
+        constraints: &[],
+    };
+}
+
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     features: &crate::feature::FeatureInventory,
     sketches: &crate::sketch::SketchInventory,
     records: ParameterRecords<'_>,
+    stated: Stated<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let parameters = records.parameters;
@@ -67,8 +90,14 @@ pub(crate) fn project(
         )
         .collect();
     project_history(ctx, ir, &flags, !features.sheet_metal_styles.is_empty())?;
-    parameters::project(ctx, ir, records)?;
-    losses.extend(sketches::project(ctx, ir)?);
+    parameters::project(ctx, ir, stated.parameters, records)?;
+    losses.extend(sketches::project(
+        ctx,
+        ir,
+        stated.sketches,
+        stated.entities,
+        stated.constraints,
+    )?);
     datums::project(ctx, ir)?;
     sheet_metal::project(ctx, ir, features, parameters, losses)?;
     operations::project(ctx, ir, &features.features, parameters, losses)?;
@@ -212,12 +241,24 @@ pub(crate) fn validate_operations(
         .feature_input_topologies
         .clone_from(&ir.model.feature_input_topologies);
     expected.geometry.bodies.clone_from(&ir.geometry.bodies);
+    // The mirror compares a second projection. It still reads the arenas
+    // this call filled. The production path states the record read instead.
+    let admitted_parameters = expected.model.parameters.clone();
+    let admitted_sketches = expected.model.sketches.clone();
+    let admitted_entities = expected.model.sketch_entities.clone();
+    let admitted_constraints = expected.model.sketch_constraints.clone();
     project(
         ctx,
         &mut expected,
         features,
         sketches,
         records,
+        Stated {
+            parameters: &admitted_parameters,
+            sketches: &admitted_sketches,
+            entities: &admitted_entities,
+            constraints: &admitted_constraints,
+        },
         &mut Vec::new(),
     )?;
     // The evaluations and the current states' native records come from the

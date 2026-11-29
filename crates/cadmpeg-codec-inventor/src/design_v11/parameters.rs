@@ -24,12 +24,14 @@ use cadmpeg_ir::CadIr;
 use crate::design::scope::PmDcParameterTable;
 use crate::design::{PmDcParameter, PmDcUnitDimension, PmDcUnitKind};
 
-/// Projects the part's parameters. Each takes its place in the member list
-/// of the one parameter table of `records` that names it, where the
-/// parameters of its owner come from one table.
+/// States the part's parameters from `admitted`, the parameters just read
+/// from the records. Each takes its place in the member list of the one
+/// parameter table of `records` that names it, where the parameters of its
+/// owner come from one table. The parameter arena is not read.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
+    admitted: &[LegacyParameter],
     records: super::ParameterRecords<'_>,
 ) -> Result<(), CodecError> {
     let super::ParameterRecords {
@@ -54,15 +56,11 @@ pub(super) fn project(
             .iter()
             .map(|parameter| (parameter.id(), parameter)),
     );
-    let by_id = ir
-        .model
-        .parameters
+    let by_id = admitted
         .iter()
         .map(|parameter| (parameter.id.clone(), parameter))
         .collect::<BTreeMap<_, _>>();
-    let kinds = ir
-        .model
-        .parameters
+    let kinds = admitted
         .iter()
         .map(|parameter| {
             (
@@ -71,8 +69,8 @@ pub(super) fn project(
             )
         })
         .collect();
-    let positions = positions(&ir.model.parameters, &raw, tables);
-    for parameter in &ir.model.parameters {
+    let positions = positions(admitted, &raw, tables);
+    for parameter in admitted {
         ctx.charge_entities(1, "project Inventor v11 parameter")?;
         let declared = parameter
             .native_ref

@@ -205,6 +205,7 @@ fn native_validation_rejects_an_altered_attachment_pick() {
         &inventory,
         &sketches,
         crate::design_v11::ParameterRecords::default(),
+        crate::design_v11::Stated::EMPTY,
         &mut Vec::new(),
     )
     .expect("projection");
@@ -345,6 +346,7 @@ fn attached_plate(parent: Flange) -> CadIr {
         &inventory,
         &sketches,
         crate::design_v11::ParameterRecords::default(),
+        crate::design_v11::Stated::EMPTY,
         &mut Vec::new(),
     )
     .expect("projection");
