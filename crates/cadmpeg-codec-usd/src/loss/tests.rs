@@ -65,6 +65,7 @@ fn code_strings_are_pinned() {
             "export.joint-not-written",
             "export.solver-property-not-written",
             "export.design-not-written",
+            "export.bom-exclusion-not-written",
             "export.physics-not-written",
             "export.group-face-not-written",
             "export.occurrence-state-not-written",

@@ -34186,6 +34186,10 @@
           "description": "The instance's display state.",
           "type": "boolean"
         },
+        "excluded_from_bom": {
+          "description": "Whether the source leaves the instance out of the bill of materials.",
+          "type": "boolean"
+        },
         "representation": {
           "description": "The content of the prototype the occurrence shows. `None` means the\nsource does not state it: the prototype's default representation,\nelse its full content.",
           "$ref": "#/$defs/RepresentationRef"

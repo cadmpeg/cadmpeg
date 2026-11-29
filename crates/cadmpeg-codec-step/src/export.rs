@@ -1576,6 +1576,17 @@ impl<'a> Builder<'a> {
                 );
             }
         }
+        for occurrence in &graph.occurrences {
+            if occurrence.excluded_from_bom == Some(true) {
+                self.loss(
+                    StepLossCode::OccurrenceMetadataOmitted,
+                    format!(
+                        "bill-of-materials exclusion of occurrence '{}' was not represented in STEP",
+                        occurrence.id
+                    ),
+                );
+            }
+        }
         for path in &graph.metadata {
             self.loss(
                 StepLossCode::OccurrenceMetadataOmitted,
