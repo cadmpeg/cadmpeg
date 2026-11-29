@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solved geometry of a current spatial sketch against its point and line
-//! constraints (part 10, Sketches). A miss is an Error. A constraint whose
-//! geometry or value the stored points and lines do not decide is left
-//! unchecked, and an inactive constraint is not checked.
+//! constraints (K2). A constraint whose geometry or value the stored points and
+//! lines do not decide is left unchecked, and an inactive constraint is not
+//! checked.
 
 use std::collections::BTreeMap;
 
@@ -207,7 +207,7 @@ pub(super) fn check(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
                 Measure::Angle(spread) => linear.mul_add(spread, index.ir.tolerances.angular.get()),
             };
             if residual > within {
-                crate::validate::design::error(
+                crate::validate::design::warning(
                     findings,
                     constraint.id.as_str(),
                     crate::rule!(

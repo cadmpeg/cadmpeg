@@ -314,24 +314,24 @@ fn spatial_constraints_check_current_active_geometry() {
             source_settings: BTreeMap::new(),
             native_ref: None,
         });
-    let errors = |ir: &CadIr| {
+    let warnings = |ir: &CadIr| {
         design_findings(ir)
             .iter()
             .filter(|f| {
                 f.rule.as_str() == "design.solved-spatial-sketch-geometry-misses-constraint"
-                    && f.severity == Severity::Error
+                    && f.severity == Severity::Warning
             })
             .count()
     };
-    assert_eq!(errors(&ir), 1);
+    assert_eq!(warnings(&ir), 1);
     ir.design.spatial_sketch_constraints[0].active = Some(Dimension::Literal(false));
-    assert_eq!(errors(&ir), 0);
+    assert_eq!(warnings(&ir), 0);
     ir.design.spatial_sketch_constraints[0].active = None;
     ir.design.spatial_sketch_entities[1] = entity("b", 0.0);
-    assert_eq!(errors(&ir), 0);
+    assert_eq!(warnings(&ir), 0);
     ir.design.spatial_sketch_entities[1] = entity("b", 1.0);
     ir.design.spatial_sketches[0].solve.status = EvaluationStatus::Stale;
-    assert_eq!(errors(&ir), 0);
+    assert_eq!(warnings(&ir), 0);
 
     ir.design.spatial_sketches[0].solve.status = EvaluationStatus::Current;
     ir.design.spatial_sketch_entities[0].definition =
@@ -346,12 +346,12 @@ fn spatial_constraints_check_current_active_geometry() {
         of: vec![id("spatial-sketch-entity", "a")],
         value: Dimension::Literal(Length::new(3.0).unwrap()),
     };
-    assert_eq!(errors(&ir), 1);
+    assert_eq!(warnings(&ir), 1);
     ir.design.spatial_sketch_constraints[0].relation = SketchRelation::Length {
         of: vec![id("spatial-sketch-entity", "a")],
         value: Dimension::Literal(Length::new(2.0).unwrap()),
     };
-    assert_eq!(errors(&ir), 0);
+    assert_eq!(warnings(&ir), 0);
 
     let line = |key, along_y: bool| SketchEntity::<Spatial> {
         id: id("spatial-sketch-entity", key),
@@ -383,12 +383,12 @@ fn spatial_constraints_check_current_active_geometry() {
         a: Operand::Entity(id("spatial-sketch-entity", "a")),
         b: Operand::Entity(id("spatial-sketch-entity", "b")),
     };
-    assert_eq!(errors(&ir), 1);
+    assert_eq!(warnings(&ir), 1);
     ir.design.spatial_sketch_constraints[0].relation = SketchRelation::Perpendicular {
         a: Operand::Entity(id("spatial-sketch-entity", "a")),
         b: Operand::Entity(id("spatial-sketch-entity", "b")),
     };
-    assert_eq!(errors(&ir), 0);
+    assert_eq!(warnings(&ir), 0);
 
     ir.design.spatial_sketch_entities = vec![entity("a", 0.0), entity("b", 1.0)];
     let mut span = parameter("span", ValueKind::Quantity(Quantity::LENGTH));
@@ -401,10 +401,10 @@ fn spatial_constraints_check_current_active_geometry() {
         doubled: None,
         value: Dimension::Parameter(id("parameter", "span")),
     };
-    assert_eq!(errors(&ir), 0);
+    assert_eq!(warnings(&ir), 0);
     ir.design.parameters.last_mut().unwrap().value =
         Some(ParameterValue::Number(FiniteReal::new(5.0).unwrap()));
-    assert_eq!(errors(&ir), 1);
+    assert_eq!(warnings(&ir), 1);
     ir.design.configurations[0].overrides.parameters.insert(
         id("parameter", "span"),
         crate::design::configuration::ParameterOverride {
@@ -412,7 +412,7 @@ fn spatial_constraints_check_current_active_geometry() {
             value: Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap())),
         },
     );
-    assert_eq!(errors(&ir), 0);
+    assert_eq!(warnings(&ir), 0);
     ir.design.spatial_sketch_constraints[0].relation = SketchRelation::Equal {
         members: vec![
             Operand::Entity(id("spatial-sketch-entity", "a")),
@@ -420,11 +420,11 @@ fn spatial_constraints_check_current_active_geometry() {
         ],
     };
     ir.design.spatial_sketch_entities = vec![line("a", false), line("b", false)];
-    assert_eq!(errors(&ir), 0);
+    assert_eq!(warnings(&ir), 0);
     if let EntityDefinition::Free(SpatialCurve::Bounded(curve)) =
         &mut ir.design.spatial_sketch_entities[1].definition
     {
         curve.range = Some(IncreasingParameterInterval::new([0.0, 4.0]).unwrap());
     }
-    assert_eq!(errors(&ir), 1);
+    assert_eq!(warnings(&ir), 1);
 }
