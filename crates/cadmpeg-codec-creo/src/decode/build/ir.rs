@@ -818,11 +818,19 @@ pub(in super::super) fn build_ir(
         && (!ir.geometry.vertices.is_empty()
             || !ir.geometry.curves.is_empty()
             || !ir.geometry.surfaces.is_empty()
-            || !ir.model.tessellations.is_empty())
+            || !ir.model.tessellations.is_empty()
+            || !ir.model.sketches.is_empty()
+            || ir
+                .model
+                .occurrences
+                .iter()
+                .any(|occurrence| occurrence.transform.is_some()))
     {
-        transfer_losses.push(crate::loss::CreoLossCode::GeometryLengthUnitAssumed.note(
-            "The model length unit is unread; geometry coordinates are interpreted as millimetres",
-        ));
+        transfer_losses.push(
+            crate::loss::CreoLossCode::GeometryLengthUnitAssumed.note(
+                "The model length unit is unread; length values are interpreted as millimetres",
+            ),
+        );
     }
     collect_feature_coverage(
         scan,

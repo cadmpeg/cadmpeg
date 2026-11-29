@@ -1079,7 +1079,7 @@
             "namespace": "creo"
           }
         },
-        "message": "The model length unit is unread; geometry coordinates are interpreted as millimetres",
+        "message": "The model length unit is unread; length values are interpreted as millimetres",
         "severity": "warning"
       }
     ],
