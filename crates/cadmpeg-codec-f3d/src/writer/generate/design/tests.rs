@@ -694,6 +694,71 @@ fn sidecarless_parameter_edit_wins_without_a_timeline() {
 }
 
 #[test]
+fn a_native_record_takes_the_design_comment_and_keeps_its_record() {
+    let (_, mut ir) = write(&scoped_cube());
+    for scope in &mut ir.design.scopes {
+        scope.roots.clear();
+        scope.current.clear();
+    }
+    ir.design.containers.clear();
+    let stored = f3d_native(&ir)
+        .design_parameters
+        .iter()
+        .find(|parameter| parameter.name() == "Width")
+        .expect("stored width")
+        .record_index;
+    let width = ir
+        .design
+        .parameters
+        .iter_mut()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "Width")
+        })
+        .expect("decoded width");
+    let width_id = width.id.clone();
+    width.comment = Some("overall width".into());
+    width.display = Some(cadmpeg_ir::design::parameter::DimensionDisplay::Radius);
+    width.definition = neutral(number(70.0, Some(UnitSymbol::Mm)));
+    width.value = Some(ParameterValue::Number(crate::test_support::real(70.0)));
+    let wire = serde_json::to_vec(&ir).expect("CADIR serializes");
+    let saved: CadIr =
+        cadmpeg_core::serde_erase::json::from_slice(&wire).expect("CADIR deserializes");
+    let mut results = Vec::new();
+    for target in [ir, saved] {
+        let (report, decoded_ir, bytes) = write_bytes(&target);
+        assert_length(&decoded_ir, "Width", "70 mm", 70.0);
+        assert_length(&decoded_ir, "Half", "(Width / 2)", 30.0);
+        let native = f3d_native(&decoded_ir);
+        let width = native
+            .design_parameters
+            .iter()
+            .find(|parameter| parameter.name() == "Width")
+            .expect("written width");
+        assert_eq!(width.record_index, stored);
+        assert_eq!(width.comment(), Some("overall width"));
+        let losses = report
+            .losses
+            .iter()
+            .map(|loss| loss.message.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            losses.contains(width_id.as_str()) && losses.contains("Radius"),
+            "{losses}"
+        );
+        results.push((bytes, report.losses));
+    }
+    assert!(
+        results[0].0 == results[1].0,
+        "direct and CADIR JSON output differ"
+    );
+    assert_eq!(results[0].1, results[1].1);
+}
+
+#[test]
 fn edited_design_parameters_replace_the_native_records() {
     let mut ir = scoped_cube();
     ir.design.parameters.retain(|parameter| {

@@ -465,6 +465,9 @@ pub(super) struct UserParameter<'a> {
     pub(super) source_ordinal: u32,
     pub(super) expression: &'a str,
     pub(super) evaluated: f64,
+    /// The design comment, where it differs from the record. `None` keeps
+    /// the record's comment.
+    pub(super) comment: Option<&'a str>,
 }
 
 /// The document parameters as Design records whose tails name the parameter
@@ -482,6 +485,7 @@ pub(super) fn encode_document_parameters(
         source_ordinal,
         expression,
         evaluated,
+        comment,
     } in parameters
     {
         if !parameter_indices.insert(parameter.record_index)
@@ -501,7 +505,10 @@ pub(super) fn encode_document_parameters(
         out.extend_from_slice(&[0; 11]);
         out.extend_from_slice(&family_discriminator.code().to_le_bytes());
         out.push(0);
-        native_lp_utf16(&mut out, parameter.comment().unwrap_or_default())?;
+        native_lp_utf16(
+            &mut out,
+            comment.unwrap_or_else(|| parameter.comment().unwrap_or_default()),
+        )?;
         out.extend_from_slice(&source_ordinal.to_le_bytes());
         out.push(0);
         native_lp_utf16(&mut out, expression)?;

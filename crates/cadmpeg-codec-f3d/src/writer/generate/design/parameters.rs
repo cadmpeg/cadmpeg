@@ -565,6 +565,16 @@ pub(in crate::writer::generate) fn plan(
 }
 
 /// Write native parameter records with the values stated by their design parameters.
+///
+/// Each native record is emitted. A design parameter that names one, by
+/// `native_ref`, replaces that record's expression, cached value and comment
+/// where they differ. A difference of unit or display is a loss: the record
+/// keeps the unit it stores, and it holds no display flag. A tolerance is
+/// named by the synthesis. A name difference, two design parameters naming
+/// one record, or a design parameter that names no record, is written by the
+/// neutral plan: configuration cells spell parameter names, and a parameter
+/// with no record has to be created. The neutral plan also writes the design
+/// parameters where the document holds no native parameter record.
 pub(in crate::writer::generate) fn native_or_neutral(
     target: &CadIr,
     native: &F3dNative,
@@ -575,34 +585,8 @@ pub(in crate::writer::generate) fn native_or_neutral(
         .map(|record| (record.id.as_str(), record))
         .collect::<BTreeMap<_, _>>();
     let root = super::root_scope(target);
-    let mut sources = BTreeMap::new();
-    let unplaced = target.design.parameters.iter().any(|parameter| {
-        parameter
-            .native_ref
-            .as_deref()
-            .and_then(|id| records.get(id))
-            .is_none_or(|record| {
-                sources
-                    .insert(record.id.clone(), parameter.id.clone())
-                    .is_some()
-                    || parameter
-                        .name
-                        .as_ref()
-                        .map(cadmpeg_core::text::NonBlankString::as_str)
-                        != Some(record.name())
-                    || parameter.comment.as_deref() != record.comment()
-                    || parameter.unit.as_ref().is_some_and(|unit| {
-                        Form::of(&parameter.kind)
-                            .and_then(|form| expression::fusion_unit(unit, form.quantity()))
-                            .map(UnitSymbol::name)
-                            != record.unit().map(|unit| unit.value.as_str())
-                    })
-                    || parameter.display.is_some()
-                    || parameter.tolerance.is_some()
-            })
-    });
-    if unplaced {
-        return Ok(ParameterSource::Neutral(root.map_or_else(
+    let neutral = |scope: Option<&cadmpeg_ir::design::scope::DesignScope>| {
+        ParameterSource::Neutral(scope.map_or_else(
             || ParameterPlan {
                 written: Vec::new(),
                 claimed: Vec::new(),
@@ -611,7 +595,60 @@ pub(in crate::writer::generate) fn native_or_neutral(
                 losses: Vec::new(),
             },
             |scope| plan(target, &scope.definition),
-        )));
+        ))
+    };
+    if records.is_empty() {
+        return Ok(neutral(root));
+    }
+    let mut seen = BTreeSet::new();
+    let replan = target.design.parameters.iter().any(|parameter| {
+        let Some(record) = parameter
+            .native_ref
+            .as_deref()
+            .and_then(|id| records.get(id))
+        else {
+            return true;
+        };
+        !seen.insert(record.id.as_str())
+            || parameter
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+                != Some(record.name())
+    });
+    if replan {
+        return Ok(neutral(root));
+    }
+    let mut sources = BTreeMap::new();
+    let mut comments = BTreeMap::new();
+    let mut units = Vec::new();
+    let mut displayed = Vec::new();
+    for parameter in &target.design.parameters {
+        let Some(record) = parameter
+            .native_ref
+            .as_deref()
+            .and_then(|id| records.get(id))
+        else {
+            continue;
+        };
+        sources.insert(record.id.clone(), parameter.id.clone());
+        if parameter.comment.as_deref() != record.comment() {
+            comments.insert(
+                record.id.clone(),
+                parameter.comment.clone().unwrap_or_default(),
+            );
+        }
+        if parameter.unit.as_ref().is_some_and(|unit| {
+            Form::of(&parameter.kind)
+                .and_then(|form| expression::fusion_unit(unit, form.quantity()))
+                .map(UnitSymbol::name)
+                != record.unit().map(|unit| unit.value.as_str())
+        }) {
+            units.push(parameter.id.to_string());
+        }
+        if let Some(display) = parameter.display {
+            displayed.push(format!("{} ({display:?})", parameter.id));
+        }
     }
     let names = target
         .design
@@ -667,16 +704,10 @@ pub(in crate::writer::generate) fn native_or_neutral(
             {
                 expression
             } else {
-                if let Some(scope) = root {
-                    return Ok(ParameterSource::Neutral(plan(target, &scope.definition)));
-                }
                 unwritable.push(parameter.id.to_string());
                 continue;
             };
         if cached(parameter).is_none() && expression != record.expression() {
-            if let Some(scope) = root {
-                return Ok(ParameterSource::Neutral(plan(target, &scope.definition)));
-            }
             unwritable.push(parameter.id.to_string());
             continue;
         }
@@ -697,11 +728,21 @@ pub(in crate::writer::generate) fn native_or_neutral(
             edits.insert(record.id.clone(), (expression, evaluated));
         }
     }
-    let (form, mut losses) = user_form(native, &edits)?;
+    let (form, mut losses) = user_form(native, &edits, &comments)?;
     losses.extend(value_unwritable(
         "F3D",
         "cannot write the stated expression or value of these parameters",
         unwritable,
+    ));
+    losses.extend(value_unwritable(
+        "F3D",
+        "keeps the stored unit of these parameters where the design states another",
+        units,
+    ));
+    losses.extend(value_unwritable(
+        "F3D",
+        "writes these parameters without their diameter or radius display presentation: a Fusion user parameter holds no display flag",
+        displayed,
     ));
     let records = encode_document_parameters(&form, NATIVE_PARAMETER_COLLECTION)?;
     Ok(ParameterSource::Native(NativeParameters {
@@ -765,6 +806,7 @@ pub(in crate::writer::generate) fn native_projection(
 fn user_form<'a>(
     native: &'a F3dNative,
     edits: &'a ValueEdits,
+    comments: &'a BTreeMap<String, String>,
 ) -> Result<(Vec<UserParameter<'a>>, Vec<LossNote>), CodecError> {
     let parameters = &native.design_parameters;
     let mut stored = parameters.iter().filter_map(|parameter| {
@@ -811,6 +853,7 @@ fn user_form<'a>(
             source_ordinal,
             expression,
             evaluated,
+            comment: comments.get(&record.id).map(String::as_str),
         });
     }
     let losses = value_unwritable(
@@ -983,6 +1026,7 @@ impl ParameterPlan {
                 source_ordinal: record.source_ordinal,
                 expression: record.expression(),
                 evaluated: record.evaluated_value().get(),
+                comment: None,
             })
             .collect::<Vec<_>>();
         encode_document_parameters(&records, collection)
@@ -1011,6 +1055,7 @@ impl ParameterPlan {
                 source_ordinal: record.source_ordinal,
                 expression: record.expression(),
                 evaluated: record.evaluated_value().get(),
+                comment: None,
             };
             out.bytes
                 .extend(encode_document_parameters(&[record], collection)?.bytes);
