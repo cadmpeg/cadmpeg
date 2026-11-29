@@ -302,8 +302,8 @@ fn motion(motion: JointMotion, limits: Vec<AxisLimits>, drives: Vec<JointDrive>)
 /// The design joint of assembly joint `joint`, read from a joint whose
 /// frames turn to `axis`, with `sides` its bodies and unturned frames in
 /// source order. `feature` names the feature of a coupled joint. `None`
-/// where the joint has no design form here: a coupling that names no two
-/// joint features and has a world side.
+/// where the joint has no design form here: a coupling whose named joints
+/// have no features, or a world coupling that names no two joint features.
 pub(crate) fn design(
     joint: &AssemblyJoint,
     axis: FrameAxis,
@@ -383,7 +383,7 @@ pub(crate) fn design(
                 coupled_joints,
             } => {
                 let joints = coupled(coupled_joints, feature);
-                if joints.is_none() && world {
+                if joints.is_none() && (world || !coupled_joints.is_empty()) {
                     return None;
                 }
                 let radius = |value: &Option<FiniteReal>| {
@@ -407,7 +407,7 @@ pub(crate) fn design(
                 ..
             } => {
                 let joints = coupled(coupled_joints, feature);
-                if joints.is_none() && world {
+                if joints.is_none() && (world || !coupled_joints.is_empty()) {
                     return None;
                 }
                 JointKind::Coupling {
