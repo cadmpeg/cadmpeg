@@ -10,7 +10,7 @@ use cadmpeg_ir::products::{
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use crate::test_support::native_test::f3d_native_mut;
+use crate::test_support::native_fixture::f3d_native_mut;
 
 const MESSAGE: &str = "Fusion joint operand occurrence path names no single child occurrence";
 
