@@ -171,3 +171,99 @@ fn a_chamfer_states_its_distance_and_edges() {
         Some(&cadmpeg_ir::design::units::Quantity::LENGTH)
     );
 }
+
+#[test]
+fn a_chamfer_with_two_distances_retains_dimensions_when_its_reference_is_unread() {
+    use cadmpeg_ir::design::options::NativeOption;
+    let mut ir = part_with_history(
+        br#"<Keywords Name="Part"><Chamfer Name="Chamfer1" id="9"><Dimension Name="Distance1">2mm</Dimension><Dimension Name="Distance2">3mm</Dimension></Chamfer></Keywords>"#,
+        &[("moChamfer_c", "Chamfer1", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let source = ir
+        .model
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Chamfer1"))
+        .unwrap();
+    source.evaluation.edit(|definition, _| {
+        let FeatureDefinition::Operation(OldOperation::Chamfer { groups, .. }) = definition else {
+            panic!("expected chamfer")
+        };
+        groups[0].edges = EdgeSelection::Native("edges".into());
+    });
+    let (timeline, entries, typed) = typed_timeline(&ir, &native);
+    let feature = timeline_feature(&timeline, "Chamfer1");
+    let FeatureOperation::Chamfer(chamfer) = &feature.definition.operation else {
+        panic!("expected typed chamfer")
+    };
+    assert_eq!(chamfer.sets[0].size, None);
+    for (name, key) in [
+        ("Distance1", cadmpeg_ir::codec_name!("sldprt:chamfer_first")),
+        (
+            "Distance2",
+            cadmpeg_ir::codec_name!("sldprt:chamfer_second"),
+        ),
+    ] {
+        let id = entries.owned(&feature.id, name).unwrap();
+        assert_eq!(
+            chamfer.native_options.get(&key),
+            Some(&NativeOption::Length(Dimension::Parameter(id.clone())))
+        );
+    }
+    assert!(typed.chamfer_reference_unread.is_some());
+}
+
+#[test]
+fn a_distance_angle_chamfer_retains_both_bindings() {
+    use cadmpeg_ir::design::options::NativeOption;
+    let mut ir = part_with_history(
+        br#"<Keywords Name="Part"><Chamfer Name="Chamfer1" id="9"><Dimension Name="Distance">2mm</Dimension><Dimension Name="Angle">45deg</Dimension></Chamfer></Keywords>"#,
+        &[("moChamfer_c", "Chamfer1", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let source = ir
+        .model
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Chamfer1"))
+        .unwrap();
+    source.evaluation.edit(|definition, _| {
+        let FeatureDefinition::Operation(OldOperation::Chamfer { groups, .. }) = definition else {
+            panic!("expected chamfer")
+        };
+        groups[0].edges = EdgeSelection::Native("edges".into());
+    });
+    let (timeline, entries, typed) = typed_timeline(&ir, &native);
+    let feature = timeline_feature(&timeline, "Chamfer1");
+    let FeatureOperation::Chamfer(chamfer) = &feature.definition.operation else {
+        panic!("expected typed chamfer")
+    };
+    let distance = entries.owned(&feature.id, "Distance").unwrap();
+    let angle = entries.owned(&feature.id, "Angle").unwrap();
+    assert_eq!(
+        chamfer
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("sldprt:chamfer_distance")),
+        Some(&NativeOption::Length(Dimension::Parameter(
+            distance.clone()
+        )))
+    );
+    assert_eq!(
+        chamfer
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("sldprt:chamfer_angle")),
+        Some(&NativeOption::Angle(Dimension::Parameter(angle.clone())))
+    );
+    assert!(typed.chamfer_reference_unread.is_some());
+}

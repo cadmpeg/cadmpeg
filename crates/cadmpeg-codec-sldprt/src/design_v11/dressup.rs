@@ -10,6 +10,7 @@ use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Chamfer, ChamferSet, ChamferSize, Fillet, FilletSection, FilletSet,
     FilletSize, StationAt, Stations, ValueStation,
 };
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, NativeOwner, PickTarget, Picks, Selection,
 };
@@ -19,34 +20,39 @@ use cadmpeg_ir::features::selections::EdgeSelection;
 use cadmpeg_ir::features::{
     FeatureDefinition, FeatureId, FeatureOperation as OldOperation, ParameterId,
 };
+use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::swept::{self, Context};
 
-pub(super) fn project(
-    features: &mut [Feature],
-    context: &Context<'_>,
-) -> HashMap<ParameterId, Quantity> {
+#[derive(Default)]
+pub(super) struct Dressups {
+    pub(super) bound: HashMap<ParameterId, Quantity>,
+    pub(super) reference_unread: Vec<FeatureId>,
+}
+
+pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Dressups {
     let order = features
         .iter()
         .enumerate()
         .map(|(index, feature)| (feature.id.clone(), index))
         .collect::<HashMap<_, _>>();
-    let mut bound = HashMap::new();
+    let mut out = Dressups::default();
     swept::walk(features, OperationFamily::Fillet, |feature, _| {
         if let Some((fillet, dimensions)) = fillet(feature, context, &order) {
             feature.definition.operation = FeatureOperation::Fillet(Box::new(fillet));
-            bound.extend(dimensions);
+            out.bound.extend(dimensions);
         }
     });
     swept::walk(features, OperationFamily::Chamfer, |feature, _| {
-        if let Some((chamfer, parameter)) = chamfer(feature, context, &order) {
+        if let Some((chamfer, dimensions, reference_unread)) = chamfer(feature, context, &order) {
             feature.definition.operation = FeatureOperation::Chamfer(Box::new(chamfer));
-            if let Some(parameter) = parameter {
-                bound.insert(parameter, Quantity::LENGTH);
+            out.bound.extend(dimensions);
+            if reference_unread {
+                out.reference_unread.push(feature.id.clone());
             }
         }
     });
-    bound
+    out
 }
 
 fn edges<O: MemberOrder>(
@@ -108,7 +114,7 @@ fn chamfer(
     feature: &Feature,
     context: &Context<'_>,
     order: &HashMap<FeatureId, usize>,
-) -> Option<(Chamfer, Option<ParameterId>)> {
+) -> Option<(Chamfer, HashMap<ParameterId, Quantity>, bool)> {
     let source = context
         .model
         .features
@@ -124,9 +130,6 @@ fn chamfer(
     let [group] = groups.as_slice() else {
         return None;
     };
-    let ChamferSpec::Distance { distance } = group.spec else {
-        return None;
-    };
     let edges = edges(&group.edges, &feature.id, order)?;
     let record = feature.native_ref.as_deref().and_then(|native| {
         context
@@ -135,36 +138,159 @@ fn chamfer(
             .flat_map(|history| &history.features)
             .find(|record| record.id == native)
     });
-    if record.is_some_and(|record| record.parameters.len() > 1) {
-        return None;
-    }
-    let parameter = record.and_then(|record| {
-        let mut values = record.parameters.iter();
-        let (name, value) = values.next().filter(|_| values.next().is_none())?;
-        let parsed = crate::history::literals::parse_positive_length_mm(value)
-            .or_else(|| crate::history::literals::parse_positive_dimension_length_mm(value))?;
-        (parsed == distance)
-            .then(|| context.entries.owned(&feature.id, name.as_str()))
-            .flatten()
-            .cloned()
-    });
-    let size = parameter
-        .clone()
-        .map_or(Dimension::Literal(distance), Dimension::Parameter);
+    let mut bound = HashMap::new();
+    let mut options = BTreeMap::new();
+    let parameter = |distance| {
+        record.and_then(|record| {
+            let mut values = record.parameters.iter();
+            let (name, value) = values.next().filter(|_| values.next().is_none())?;
+            let parsed = crate::history::literals::parse_positive_length_mm(value)
+                .or_else(|| crate::history::literals::parse_positive_dimension_length_mm(value))?;
+            (parsed == distance)
+                .then(|| context.entries.owned(&feature.id, name.as_str()))
+                .flatten()
+                .cloned()
+        })
+    };
+    let (size, reference_unread) = match group.spec {
+        ChamferSpec::Distance { distance } => {
+            if record.is_some_and(|record| record.parameters.len() > 1) {
+                return None;
+            }
+            let parameter = parameter(distance);
+            if let Some(id) = &parameter {
+                bound.insert(id.clone(), Quantity::LENGTH);
+            }
+            (
+                Some(ChamferSize::Distance(
+                    parameter.map_or(Dimension::Literal(distance), Dimension::Parameter),
+                )),
+                false,
+            )
+        }
+        ChamferSpec::TwoDistances { first, second } => {
+            let record = record?;
+            let FeatureDefinition::Operation(OldOperation::Chamfer { groups, .. }) =
+                crate::history::project::modify::project_chamfer(record)
+            else {
+                return None;
+            };
+            if groups[0].spec != group.spec || record.parameters.len() != 2 {
+                return None;
+            }
+            let names = if record.parameters.contains_key("Distance1")
+                && record.parameters.contains_key("Distance2")
+            {
+                ["Distance1", "Distance2"]
+            } else if record.parameters.contains_key("D1") && record.parameters.contains_key("D2") {
+                ["D1", "D2"]
+            } else {
+                return None;
+            };
+            for (name, value) in [(names[0], first), (names[1], second)] {
+                let parsed = record.parameters.get(name).and_then(|text| {
+                    crate::history::literals::parse_positive_dimension_length_mm(text)
+                })?;
+                if parsed != value {
+                    return None;
+                }
+            }
+            for (name, key, value) in [
+                (
+                    names[0],
+                    cadmpeg_ir::codec_name!("sldprt:chamfer_first"),
+                    first,
+                ),
+                (
+                    names[1],
+                    cadmpeg_ir::codec_name!("sldprt:chamfer_second"),
+                    second,
+                ),
+            ] {
+                let id = context.entries.owned(&feature.id, name).cloned();
+                if let Some(id) = &id {
+                    bound.insert(id.clone(), Quantity::LENGTH);
+                }
+                options.insert(
+                    key,
+                    NativeOption::Length(id.map_or(
+                        Dimension::Literal(Length::from(value)),
+                        Dimension::Parameter,
+                    )),
+                );
+            }
+            (None, true)
+        }
+        ChamferSpec::DistanceAngle { distance, angle } => {
+            let record = record?;
+            let FeatureDefinition::Operation(OldOperation::Chamfer { groups, .. }) =
+                crate::history::project::modify::project_chamfer(record)
+            else {
+                return None;
+            };
+            if groups[0].spec != group.spec || record.parameters.len() != 2 {
+                return None;
+            }
+            let names = if record.parameters.contains_key("Distance")
+                && record.parameters.contains_key("Angle")
+            {
+                ["Distance", "Angle"]
+            } else if record.parameters.contains_key("D1") && record.parameters.contains_key("D2") {
+                ["D1", "D2"]
+            } else {
+                return None;
+            };
+            let parsed_distance = record.parameters.get(names[0]).and_then(|text| {
+                crate::history::literals::parse_positive_dimension_length_mm(text)
+            })?;
+            let parsed_angle = record
+                .parameters
+                .get(names[1])
+                .and_then(|text| crate::history::literals::parse_bounded_angle_rad(text))?;
+            if parsed_distance != distance || parsed_angle != angle {
+                return None;
+            }
+            let distance_id = context.entries.owned(&feature.id, names[0]).cloned();
+            let angle_id = context.entries.owned(&feature.id, names[1]).cloned();
+            if let Some(id) = &distance_id {
+                bound.insert(id.clone(), Quantity::LENGTH);
+            }
+            if let Some(id) = &angle_id {
+                bound.insert(id.clone(), Quantity::ANGLE);
+            }
+            options.insert(
+                cadmpeg_ir::codec_name!("sldprt:chamfer_distance"),
+                NativeOption::Length(distance_id.map_or(
+                    Dimension::Literal(Length::from(distance)),
+                    Dimension::Parameter,
+                )),
+            );
+            options.insert(
+                cadmpeg_ir::codec_name!("sldprt:chamfer_angle"),
+                NativeOption::Angle(angle_id.map_or(
+                    Dimension::Literal(Angle::new(angle.get())?),
+                    Dimension::Parameter,
+                )),
+            );
+            (None, true)
+        }
+        ChamferSpec::Unresolved { .. } => return None,
+    };
     Some((
         Chamfer {
             sets: vec![ChamferSet {
                 edges,
-                size: Some(ChamferSize::Distance(size)),
+                size,
                 reference: None,
                 flip: Some(Dimension::Literal(*flip_direction)),
                 measure: None,
             }],
             controls: controls(),
-            native_options: BTreeMap::new(),
+            native_options: options,
             source_settings: BTreeMap::new(),
         },
-        parameter,
+        bound,
+        reference_unread,
     ))
 }
 

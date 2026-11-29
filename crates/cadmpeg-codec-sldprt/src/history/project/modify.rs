@@ -515,7 +515,7 @@ pub(super) fn project_scale(feature: &Feature) -> FeatureDefinition {
     })
 }
 
-pub(super) fn project_chamfer(feature: &Feature) -> FeatureDefinition {
+pub(crate) fn project_chamfer(feature: &Feature) -> FeatureDefinition {
     let length = |name, positional| {
         feature
             .parameters

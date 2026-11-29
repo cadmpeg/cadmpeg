@@ -632,6 +632,8 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeProfileDiffers,
     /// Extrude draft angles whose taper sense is not established.
     DesignExtrudeDraftSenseUnread,
+    /// Chamfer dimensions whose reference face is not established.
+    DesignChamferReferenceUnread,
     /// Typed extrudes whose sketch holds no profile curve, so their `Sketch`
     /// pick takes no region.
     DesignExtrudeSketchEmpty,
@@ -966,6 +968,7 @@ impl SldprtLossCode {
             Self::DesignSketchConstructionAssumed => "design.sketch-construction-assumed",
             Self::DesignExtrudeProfileDiffers => "design.extrude-profile-differs",
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
+            Self::DesignChamferReferenceUnread => "design.chamfer-reference-unread",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
@@ -1206,6 +1209,7 @@ impl SldprtLossCode {
             | Self::DesignSketchConstructionAssumed
             | Self::DesignExtrudeProfileDiffers
             | Self::DesignExtrudeDraftSenseUnread
+            | Self::DesignChamferReferenceUnread
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignSketchDimensionCircle
             | Self::DesignSketchLocusUnplaced
@@ -1348,6 +1352,7 @@ impl SldprtLossCode {
             | Self::DesignSketchConstructionAssumed
             | Self::DesignExtrudeProfileDiffers
             | Self::DesignExtrudeDraftSenseUnread
+            | Self::DesignChamferReferenceUnread
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
@@ -1900,6 +1905,7 @@ mod tests {
                 "design.sketch-construction-assumed",
                 "design.extrude-profile-differs",
                 "design.extrude-draft-sense-unread",
+                "design.chamfer-reference-unread",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",

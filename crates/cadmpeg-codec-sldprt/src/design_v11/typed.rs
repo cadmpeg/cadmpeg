@@ -39,6 +39,7 @@ pub(super) struct Typed {
     /// dimension, whatever its name.
     pub(super) assumed: Option<LossNote>,
     pub(super) draft_sense_unread: Option<LossNote>,
+    pub(super) chamfer_reference_unread: Option<LossNote>,
     /// The note of the sketch curves stated construction for the state of
     /// their curve record.
     pub(super) state_construction: Option<LossNote>,
@@ -132,7 +133,7 @@ pub(super) fn project(
     let datums = datum::project(&mut timeline.features, &context, lanes, scope.angular);
     let extrudes = extrude::project(&mut timeline.features, &context);
     let revolves = revolve::project(&mut timeline.features, &context);
-    let fillets = dressup::project(&mut timeline.features, &context);
+    let dressups = dressup::project(&mut timeline.features, &context);
     pattern::project(&mut timeline.features, &context);
     let mut bound = HashMap::<ParameterId, Option<Quantity>>::new();
     for (parameter, quantity) in sketches
@@ -140,7 +141,7 @@ pub(super) fn project(
         .iter()
         .chain(&extrudes.bound)
         .chain(&revolves.bound)
-        .chain(&fillets)
+        .chain(&dressups.bound)
     {
         bound
             .entry(parameter.clone())
@@ -157,6 +158,13 @@ pub(super) fn project(
         &revolves.unprojected,
     );
     let assumed = assumed(&extrudes.assumed);
+    let chamfer_reference_unread = (!dressups.reference_unread.is_empty()).then(|| {
+        SldprtLossCode::DesignChamferReferenceUnread.note(format!(
+            "{} chamfers retain their dimensions as native options because their reference face is not established: {}",
+            dressups.reference_unread.len(),
+            listed(dressups.reference_unread.iter().map(|id| id.as_str().to_owned()))
+        ))
+    });
     let draft_sense_unread = (!extrudes.draft_sense_unread.is_empty()).then(|| {
         SldprtLossCode::DesignExtrudeDraftSenseUnread.note(format!(
             "{} extrudes retain their draft angle as a native option because its taper sense is not established: {}",
@@ -220,6 +228,7 @@ pub(super) fn project(
         loss,
         assumed,
         draft_sense_unread,
+        chamfer_reference_unread,
         state_construction,
         dimension_circles,
         profile_differs,
