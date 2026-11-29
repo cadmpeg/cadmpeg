@@ -58,7 +58,7 @@ impl Inputs<'_> {
         let mut candidates = self.legacy.iter().copied().filter(|parameter| {
             if let Some(owner) = owner {
                 place(parameter).is_some_and(|place| {
-                    place.record == Some(owner)
+                    place.owner_index == owner
                         && self.scope.is_some_and(|scope| {
                             crate::ids::native_stream(&scope.id) == Some(place.list.0.as_str())
                                 && scope.record_index == place.list.1
@@ -74,9 +74,7 @@ impl Inputs<'_> {
         }
         let Some(source) = first else {
             if self.legacy.iter().copied().any(|parameter| {
-                relevant(&parameter)
-                    && (owner.is_none()
-                        || place(parameter).and_then(|place| place.record).is_none())
+                relevant(&parameter) && (owner.is_none() || place(parameter).is_none())
             }) {
                 return Err("an unbound parameter");
             }
@@ -232,7 +230,7 @@ fn fillet_size(
                 } else if let Some((_, _, middle)) = owners {
                     let mut candidates = middle.iter().filter(|candidate| inputs.parameters.iter().any(|parameter| {
                         let Some(native) = &parameter.native_ref else { return false };
-                        inputs.places.get(native).is_some_and(|place| place.record == Some(candidate.position_owner_record_index))
+                        inputs.places.get(native).is_some_and(|place| place.owner_index == candidate.position_owner_record_index)
                             && matches!(&parameter.value, Some(ParameterValue::Number(value)) if (value.get() - point.parameter.get()).abs() <= EPS_STATION_POSITION_MATCH)
                     }));
                     let (Some(owner), None) = (candidates.next(), candidates.next()) else {
@@ -860,6 +858,61 @@ mod tests {
             ))
         );
         assert!(losses.is_empty());
+
+        let native = "f3d:Design/BulkStream.dat:parameter#one";
+        let other_native = "f3d:Design/BulkStream.dat:parameter#two";
+        model.parameters[0].native_ref = Some(native.into());
+        let mut other = model.parameters[0].clone();
+        other.id = cadmpeg_ir::features::ParameterId::mint("f3d:model:parameter#other").unwrap();
+        other.native_ref = Some(other_native.into());
+        model.parameters.push(other);
+        let mut other_parameter = parameter.clone();
+        other_parameter.id = model.parameters[1].id.clone();
+        let scope = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:scope#test",
+            crate::records::feature::scope::DesignFeatureKind::Fillet,
+            10,
+        );
+        let places = HashMap::from([
+            (
+                native.to_owned(),
+                OwnerPlace {
+                    list: ("f3d:Design/BulkStream.dat".into(), 10),
+                    ordinal: 0,
+                    owner_index: 11,
+                    evaluated: FiniteReal::new(2.0).unwrap(),
+                },
+            ),
+            (
+                other_native.to_owned(),
+                OwnerPlace {
+                    list: ("f3d:Design/BulkStream.dat".into(), 10),
+                    ordinal: 1,
+                    owner_index: 12,
+                    evaluated: FiniteReal::new(2.0).unwrap(),
+                },
+            ),
+        ]);
+        let inputs = Inputs {
+            legacy: &[&model.parameters[0], &model.parameters[1]],
+            parameters: &[&parameter, &other_parameter],
+            places: &places,
+            scope: Some(&scope),
+            groups: &HashMap::new(),
+            single: false,
+        };
+        assert_eq!(
+            inputs
+                .dimension(
+                    Length::new(2.0).unwrap(),
+                    2.0,
+                    Quantity::LENGTH,
+                    &["EdgeOffset1"],
+                    Some(12)
+                )
+                .unwrap(),
+            Dimension::Parameter(other_parameter.id)
+        );
     }
 
     #[test]
