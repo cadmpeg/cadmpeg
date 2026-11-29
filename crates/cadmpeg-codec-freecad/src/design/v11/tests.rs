@@ -251,6 +251,51 @@ fn pad_and_pocket_state_their_profiles_and_bound_extents() {
 }
 
 #[test]
+fn draft_states_faces_neutral_plane_pull_and_angle() {
+    use cadmpeg_ir::design::construction::{InputReference, Relation};
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::dressup::DraftAngle;
+    let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="4"><Object type="Part::Box" name="Base"/><Object type="PartDesign::Plane" name="Neutral"/><Object type="PartDesign::Line" name="Pull"/><Object type="PartDesign::Draft" name="Draft"/></Objects><ObjectData Count="4">
+<Object name="Base"><Properties Count="3"><Property name="Length" type="App::PropertyLength"><Float value="10"/></Property><Property name="Width" type="App::PropertyLength"><Float value="10"/></Property><Property name="Height" type="App::PropertyLength"><Float value="10"/></Property></Properties></Object>
+<Object name="Neutral"><Properties Count="1"><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="2" Q0="0" Q1="0" Q2="0" Q3="1"/></Property></Properties></Object>
+<Object name="Pull"><Properties Count="1"><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0.7071067811865476" Q1="0" Q2="0" Q3="0.7071067811865476"/></Property></Properties></Object>
+<Object name="Draft"><Properties Count="5"><Property name="Base" type="App::PropertyLinkSub"><LinkSub value="Base" count="1"><Sub value="Face1 Face3"/></LinkSub></Property><Property name="NeutralPlane" type="App::PropertyLinkSub"><LinkSub value="Neutral" count="1"><Sub value=""/></LinkSub></Property><Property name="PullDirection" type="App::PropertyLinkSub"><LinkSub value="Pull" count="1"><Sub value=""/></LinkSub></Property><Property name="Angle" type="App::PropertyAngle"><Float value="5"/></Property><Property name="Reversed" type="App::PropertyBool"><Bool value="true"/></Property></Properties></Object></ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#Draft"))
+        .unwrap();
+    let FeatureOperation::Draft(value) = &feature.definition.operation else {
+        panic!("draft")
+    };
+    assert_eq!(value.sets.len(), 1);
+    let faces = value.sets[0].faces.as_ref().unwrap();
+    assert!(faces
+        .native
+        .as_ref()
+        .unwrap()
+        .iter()
+        .any(|n| n.ends_with(":Base")));
+    assert!(matches!(
+        &value.sets[0].angle,
+        Some(DraftAngle::One(Dimension::Negated(_)))
+    ));
+    let plane = value.neutral.as_ref().unwrap();
+    assert!(
+        matches!(&plane.inputs[0].reference, Some(InputReference::Picks(picks)) if picks.native.as_ref().unwrap().iter().any(|n| n.ends_with(":NeutralPlane")))
+    );
+    let pull = value.pull.as_ref().unwrap();
+    assert!(
+        matches!(&pull.inputs[0].role, Some(role) if matches!(role.relation, Relation::Parallel))
+    );
+    assert!((pull.resolved.unwrap().as_raw().y + 1.0).abs() < 1e-9);
+    let (written, _) = cadir_round_trip(&ir);
+    assert_eq!(written.design.features, ir.design.features);
+}
+
+#[test]
 fn body_boolean_uses_input_target_and_keeps_tool_selection() {
     use cadmpeg_ir::design::options::BooleanOp;
     use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};

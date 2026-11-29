@@ -7499,9 +7499,101 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "draft",
               "value": {
-                "family": "draft"
+                "native_options": {
+                  "fcstd:Reversed": {
+                    "kind": "bool",
+                    "value": {
+                      "kind": "literal",
+                      "value": true
+                    }
+                  }
+                },
+                "neutral": {
+                  "after": [],
+                  "inputs": [
+                    {
+                      "reference": {
+                        "kind": "picks",
+                        "value": {
+                          "at": {
+                            "kind": "input"
+                          },
+                          "native": [
+                            "fcstd:native:property#Draft:NeutralPlane"
+                          ],
+                          "picks": {
+                            "kind": "unread"
+                          }
+                        }
+                      },
+                      "role": {
+                        "relation": {
+                          "kind": "coincident"
+                        },
+                        "subject": "whole"
+                      }
+                    }
+                  ],
+                  "resolved_in": {}
+                },
+                "pull": {
+                  "after": [],
+                  "inputs": [
+                    {
+                      "reference": {
+                        "kind": "picks",
+                        "value": {
+                          "at": {
+                            "kind": "input"
+                          },
+                          "native": [
+                            "fcstd:native:property#Draft:PullDirection"
+                          ],
+                          "picks": {
+                            "kind": "unread"
+                          }
+                        }
+                      },
+                      "role": {
+                        "relation": {
+                          "kind": "parallel"
+                        },
+                        "subject": "whole"
+                      }
+                    }
+                  ],
+                  "resolved": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 1.0
+                  },
+                  "resolved_in": {}
+                },
+                "sets": [
+                  {
+                    "angle": {
+                      "kind": "one",
+                      "value": {
+                        "kind": "negated",
+                        "value": "fcstd:design:parameter#Draft:Angle"
+                      }
+                    },
+                    "faces": {
+                      "at": {
+                        "kind": "input"
+                      },
+                      "native": [
+                        "fcstd:native:property#Draft:Base"
+                      ],
+                      "picks": {
+                        "kind": "unread"
+                      }
+                    }
+                  }
+                ],
+                "source_settings": {}
               }
             },
             "refine": true

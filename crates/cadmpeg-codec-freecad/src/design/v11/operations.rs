@@ -359,6 +359,9 @@ pub(super) fn project(
     if matches!(value, OldOperation::Combine { .. }) {
         return combine(feature, value, ordered, context, losses);
     }
+    if matches!(value, OldOperation::Draft { .. }) {
+        return draft(feature, value, parameters, source, ordered, losses);
+    }
     if matches!(
         value,
         OldOperation::Fillet { .. } | OldOperation::Chamfer { .. }
@@ -1630,6 +1633,129 @@ fn combine(
         ),
         new_component: None,
         native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    })))
+}
+fn draft(
+    feature: &Feature,
+    value: &OldOperation,
+    parameters: &[DesignParameter],
+    source: &super::Source<'_>,
+    ordered: bool,
+    losses: &mut Vec<LossNote>,
+) -> Option<FeatureOperation> {
+    use cadmpeg_ir::design::construction::{InputRole, Relation, Subject};
+    use cadmpeg_ir::design::ops::dressup::{Draft, DraftAngle, DraftSet};
+    use cadmpeg_ir::features::direct_edit::DraftAnchor;
+    let OldOperation::Draft {
+        faces,
+        anchor: old_anchor,
+        angle,
+        outward,
+        second_side,
+    } = value
+    else {
+        return None;
+    };
+    if second_side.is_some() {
+        return None;
+    }
+    let DraftAnchor::NeutralPlane { plane, pull } = old_anchor else {
+        return None;
+    };
+    let anchor = if ordered {
+        Anchor::Input
+    } else {
+        Anchor::Current
+    };
+    let (faces, partial_faces) = face(faces, &anchor);
+    let plane_native = match plane {
+        FaceSelection::Native(value) | FaceSelection::Resolved { native: value, .. } => {
+            Some(value.as_str())
+        }
+        FaceSelection::Historical { native, .. }
+        | FaceSelection::HistoricalPartial { native, .. } => Some(native.as_str()),
+        _ => None,
+    };
+    let partial_plane = !matches!(plane, FaceSelection::Native(_) | FaceSelection::Unresolved);
+    let neutral_input = ConstructionInput {
+        role: Some(InputRole {
+            subject: Subject::Whole,
+            relation: Relation::Coincident,
+        }),
+        reference: Some(InputReference::Picks(unread(plane_native, &anchor))),
+        value: None,
+        reversed: None,
+    };
+    let neutral = Some(Construction::<kinds::Plane> {
+        inputs: vec![neutral_input],
+        after: Vec::new(),
+        solution: None,
+        mode: None,
+        resolved: None,
+        resolved_in: BTreeMap::new(),
+    });
+    let pull = pull.as_ref().and_then(|pull| {
+        let direction = UnitVector3::normalized_nonzero(pull.direction.into())?;
+        let explicit = feature
+            .native_ref
+            .as_deref()
+            .and_then(|owner| source.property(owner, "PullDirection"))
+            .filter(|p| {
+                p.links()
+                    .iter()
+                    .flatten()
+                    .any(|link| link.object().is_some())
+            });
+        let reference = explicit.map_or(plane_native, |p| Some(p.id.as_str()));
+        let relation = if explicit.is_some() {
+            Relation::Parallel
+        } else {
+            Relation::Perpendicular
+        };
+        Some(Construction::<kinds::Direction> {
+            inputs: vec![ConstructionInput {
+                role: Some(InputRole {
+                    subject: Subject::Whole,
+                    relation,
+                }),
+                reference: Some(InputReference::Picks(unread(reference, &anchor))),
+                value: None,
+                reversed: None,
+            }],
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved: Some(direction),
+            resolved_in: BTreeMap::new(),
+        })
+    });
+    if partial_faces || partial_plane {
+        losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
+            "{}: draft references have no complete design projection",
+            feature.id
+        )));
+    }
+    let mut native_options = BTreeMap::new();
+    if let Some(outward) = outward {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:Reversed"),
+            NativeOption::Bool(flag(feature, parameters, "Reversed", *outward)),
+        );
+    }
+    Some(FeatureOperation::Draft(Box::new(Draft {
+        sets: vec![DraftSet {
+            faces: Some(faces),
+            fixed: None,
+            angle: angle.map(|value| {
+                DraftAngle::One(dimension(feature, parameters, "Angle", value, value.get()))
+            }),
+        }],
+        pull,
+        neutral,
+        parting: None,
+        steps: None,
+        native_options,
         source_settings: BTreeMap::new(),
     })))
 }
