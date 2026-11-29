@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Neutral feature synchronization into native history records.
 
-use crate::records::{Feature, FeatureContent, FeatureHistory, HistoryContent};
+use crate::records::{Feature, FeatureContent, HistoryContent};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::parameters::DesignParameter;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation, FeatureSourceContent};
@@ -200,18 +200,14 @@ pub(in crate::history) fn sync_neutral_features(
         }
         return Ok(PreparedFeatures::default());
     }
-    let native = native.get_or_insert_with(|| crate::native::SldprtNative {
-        feature_histories: vec![FeatureHistory {
-            id: "sldprt:generated:feature-history#0".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: Vec::new(),
-        }],
-        feature_input_lanes: Vec::new(),
-        pmi_dimensions: Vec::new(),
-    });
+    let native = native
+        .as_mut()
+        .filter(|native| !native.feature_histories.is_empty())
+        .ok_or_else(|| {
+            CodecError::NotImplemented(
+                "the SLDPRT source holds no Keywords history to write the features in".into(),
+            )
+        })?;
     let contradicted_travel = crate::history::extrude_direction::contradicted_features(ir);
     let original_parameters = native
         .feature_histories
@@ -252,16 +248,6 @@ pub(in crate::history) fn sync_neutral_features(
         .flat_map(|history| &history.features)
         .map(|feature| (feature.id.clone(), feature.parameters.clone()))
         .collect::<HashMap<_, _>>();
-    if native.feature_histories.is_empty() {
-        native.feature_histories.push(FeatureHistory {
-            id: "sldprt:generated:feature-history#0".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: Vec::new(),
-        });
-    }
 
     let renames = synchronize_feature_input_names(features, native)?;
     // The millimetre value of each length parameter of the decoded source,

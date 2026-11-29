@@ -379,20 +379,13 @@ fn omits_every_body(
 fn brep_free_text(bytes: &[u8], decoded: &DecodeResult) -> String {
     let mut ir = decoded.ir().clone();
     ir.geometry = cadmpeg_ir::document::Topology::default();
-    let configured = !ir.model.configurations.is_empty();
     for definition in &mut ir.model.product_definitions {
         definition.bodies.clear();
-        if configured && definition.id.as_str() == ROOT_DEFINITION {
-            definition.kind = Some(cadmpeg_ir::products::ProductDefinitionKind::Part);
-        }
     }
     let scan = crate::test_support::container::scan(bytes);
     let sections = section_identities(&scan).expect("unique admitted source member identities");
     snapshot_text(&normalized_document(&ir, &sections))
 }
-
-/// The id of a part's root definition, the part file itself.
-const ROOT_DEFINITION: &str = "sldprt:model:product-definition#root";
 
 /// Whether `message` names record `id` as a whole token.
 fn names_record(message: &str, id: &str) -> bool {
