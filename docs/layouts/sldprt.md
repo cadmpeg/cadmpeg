@@ -2869,6 +2869,20 @@ Parsed by:
 | 0 | 4 | `word` | `u32` | little | spec | u32 `0` or `1`, six zero bytes |
 | 4 | 6 | `zeros` | `bytes[6]` | little | spec | six zero bytes and a `moCutListSortOptions_c` · value `[0, 0, 0, 0, 0, 0]` |
 
+## `weldment_feature_own_bytes`
+
+Spec §2.3 · layout: byte offsets · size: 8 B
+
+The bytes a weldment feature writes after its feature-object block.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `zero` | `u32` | little | spec | writes little-endian u32 `0` · value `0` |
+| 4 | 4 | `one` | `u32` | little | spec | u32 `1` of its own · value `1` |
+
 ## `revolution_turn_block`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 9 B

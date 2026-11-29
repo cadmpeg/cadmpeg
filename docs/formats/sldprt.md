@@ -1899,6 +1899,8 @@ A `moOriginProfileFeature_c` object writes ten zero bytes of its own.
 
 A `moHelix_c` helix writes little-endian u16 `0` and u16 `1` of its own.
 
+A `moWeldmentFeature_c` weldment feature writes little-endian u32 `0` and u32 `1` of its own; the next object follows them (open item EV-42).
+
 After the feature-object block, a `moAmbientLight_c` ambient light writes these bytes of its own:
 
 | Offset | Field |
@@ -2411,6 +2413,7 @@ The table lists the classes whose bodies this specification describes, the strea
 | `moVertDim_c` | `ResolvedFeatures` | no | §2 |
 | `moTemplateFlatPattern_c` | `ResolvedFeatures` | yes | §2 |
 | `moVisualProperties_c` | `Config-N` | no | §8 |
+| `moWeldmentFeature_c` | `ResolvedFeatures` | yes | §2 |
 | `moWireContact_c` | `ResolvedFeatures` | no | §2 |
 | `moWireEdgeIdRep_c` | `ResolvedFeatures` | no | §2 |
 | `moWzdHoleSurfIdRep_c` | `ResolvedFeatures` | no | §2 |
