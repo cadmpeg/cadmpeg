@@ -36,6 +36,7 @@ use self::native::{
     NativeAssembly, NativeDefinition, NativePlacement, NativePrototype, TreeSection,
 };
 
+mod mates;
 mod native;
 
 /// Section that holds the component instance tree.
@@ -59,6 +60,8 @@ pub(crate) struct AssemblyProjection {
     losses: Vec<LossNote>,
     /// The component tree sections the decode gives up.
     given_up: Vec<GivenUpPart>,
+    /// The mate records, which the native namespace keeps.
+    mates: Vec<mates::MateRecord>,
     /// Whether a section outside the embedded documents carries a Parasolid
     /// stream, or a capped probe left that open.
     carries_parasolid: bool,
@@ -131,6 +134,13 @@ impl AssemblyProjection {
                 .retain(|loss| !absent.contains(&loss.code));
         }
         decoded.ir.model.occurrences.extend(self.occurrences);
+        if !self.mates.is_empty() {
+            decoded
+                .ir
+                .native
+                .namespace_mut(cadmpeg_ir::codec_id!("sldprt"))
+                .set_arena(ctx, mates::ARENA, &self.mates)?;
+        }
         decoded.body.losses.extend(self.losses);
         for part in self.given_up {
             decoded.body.losses.push(part.commit(
@@ -168,6 +178,11 @@ impl AssemblyProjection {
     }
 
     #[cfg(test)]
+    fn mates(&self) -> &[mates::MateRecord] {
+        &self.mates
+    }
+
+    #[cfg(test)]
     pub(crate) fn given_up(&self) -> &[GivenUpPart] {
         &self.given_up
     }
@@ -189,6 +204,7 @@ pub(crate) fn read(
     let mut tree = None;
     let mut trees = Vec::new();
     let mut mate_lists = Vec::new();
+    let mut mate_sections = Vec::new();
     let mut is_assembly = false;
     let mut carries_parasolid = false;
     let mut embedded = Vec::new();
@@ -230,10 +246,11 @@ pub(crate) fn read(
                 stream: section.source_stream().clone(),
                 stored: section.stored_payload(),
             });
-        } else if is_mate_list(unwrapped) {
+        } else if let Some(index) = mate_list_index(unwrapped) {
             is_assembly = true;
             if contains(section.payload(), MATE_CLASS_TOKEN) {
                 mate_lists.push(name.to_string());
+                mate_sections.push((index, section.payload()));
             }
         }
     }
@@ -279,24 +296,66 @@ pub(crate) fn read(
             )),
         );
     }
+    let mates = read_mates(ctx, mate_sections, &native.root_instance_names())?;
     if !mate_lists.is_empty() {
         native.push_loss(SldprtLossCode::AssemblyMatesNotTransferred.note(format!(
-            "{} configuration mate list(s) hold mate records that are not transferred: {}.",
+            "{} configuration mate list(s) hold mate records that are not transferred as \
+             assembly joints: {}. The {} record(s) read are kept as native records, without \
+             their reference geometry or a reference to geometry of the assembly itself.",
             mate_lists.len(),
-            named(&mate_lists)
+            named(&mate_lists),
+            mates.records.len()
+        )));
+    }
+    if !mates.unread.is_empty() {
+        native.push_loss(SldprtLossCode::AssemblyMateUnread.note(format!(
+            "{} fact(s) of the mate lists are not read: {}.",
+            mates.unread.len(),
+            named(&mates.unread)
         )));
     }
     let mut projection = native.into_projection();
+    projection.mates = mates.records;
     projection.carries_parasolid = carries_parasolid;
     Ok(Some(projection))
 }
 
-/// Whether a section name is a `Contents/Config-N-MatesList` section.
-fn is_mate_list(name: &str) -> bool {
+/// `N` of a `Contents/Config-N-MatesList` section name, or `None` for another
+/// name.
+fn mate_list_index(name: &str) -> Option<u32> {
     let name = unwrapped_name(name).replace('\\', "/").to_ascii_lowercase();
     name.strip_prefix(MATES_PREFIX)
         .and_then(|rest| rest.strip_suffix(MATES_SUFFIX))
-        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
+        .filter(|index| index.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|index| index.parse().ok())
+}
+
+/// Read the mate records of the mate-list sections, in configuration order.
+/// Sections of one configuration hold one list.
+fn read_mates(
+    ctx: &DecodeContext<'_>,
+    mut sections: Vec<(u32, &[u8])>,
+    instances: &mates::InstanceNames,
+) -> Result<mates::Mates, CodecError> {
+    sections.sort_by_key(|(index, _)| *index);
+    let mut mates = mates::Mates::default();
+    let mut read = None;
+    for (index, payload) in sections {
+        match read {
+            Some((last, first)) if last == index => {
+                if first != payload {
+                    mates.unread.push(format!(
+                        "mate list {index}: a further section of this configuration differs"
+                    ));
+                }
+            }
+            _ => {
+                mates::read_list(ctx, index, payload, instances, &mut mates)?;
+                read = Some((index, payload));
+            }
+        }
+    }
+    Ok(mates)
 }
 
 struct Model<'a> {

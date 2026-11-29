@@ -3109,6 +3109,82 @@ pub(crate) mod wide_spatial_marker_coordinate_prefix {
     pub(crate) const COORDINATES: usize = 66;
 }
 
+/// Byte offsets for the `mate_list_header` record.
+///
+/// Spec §11.3. Record length 6 B.
+///
+/// ```text
+/// The head of a Contents/Config-N-MatesList section.
+/// ```
+pub(crate) mod mate_list_header {
+    /// Record length in bytes. Spec §11.3.
+    pub(crate) const LEN: usize = 6;
+    /// Offset of `class_map_base` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const CLASS_MAP_BASE: usize = 0;
+    /// Offset of `mate_count` (`u16`, little-endian). Spec §11.3.
+    pub(crate) const MATE_COUNT: usize = 4;
+}
+
+/// Byte offsets for the `mate_name_tail` record.
+///
+/// Spec §11.3. Record length 163 B.
+///
+/// ```text
+/// Offsets are from the end of the mate name. A D1 parameter name has the same first 16 bytes.
+/// ```
+pub(crate) mod mate_name_tail {
+    /// Record length in bytes. Spec §11.3.
+    pub(crate) const LEN: usize = 163;
+    /// Offset of `mark` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const MARK: usize = 4;
+    /// Stated value of `mark` (`u32`). Spec §11.3.
+    pub(crate) const MARK_VALUE: u32 = 0x4000_0000;
+    /// Offset of `source_id` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const SOURCE_ID: usize = 8;
+    /// Offset of `zero` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const ZERO: usize = 12;
+    /// Stated value of `zero` (`u32`). Spec §11.3.
+    pub(crate) const ZERO_VALUE: u32 = 0x0000_0000;
+    /// Offset of `suppressed` (`u8`). Spec §11.3.
+    pub(crate) const SUPPRESSED: usize = 32;
+}
+
+/// Byte offsets for the `mate_operand_head` record.
+///
+/// Spec §11.3. Record length 13 B.
+///
+/// ```text
+/// Offsets are from the end of the name tail.
+/// ```
+pub(crate) mod mate_operand_head {
+    /// Record length in bytes. Spec §11.3.
+    pub(crate) const LEN: usize = 13;
+    /// Offset of `alignment` (`u16`, little-endian). Spec §11.3.
+    pub(crate) const ALIGNMENT: usize = 0;
+    /// Offset of `marker` (`bytes[3]`). Spec §11.3.
+    pub(crate) const MARKER: usize = 2;
+    /// Stated value of `marker` (`bytes[3]`). Spec §11.3.
+    pub(crate) const MARKER_VALUE: [u8; 3] = [0x01, 0x00, 0x00];
+    /// Offset of `count` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const COUNT: usize = 5;
+    /// Offset of `zero` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const ZERO: usize = 9;
+    /// Stated value of `zero` (`u32`). Spec §11.3.
+    pub(crate) const ZERO_VALUE: u32 = 0x0000_0000;
+}
+
+/// Byte offsets for the `mate_parameter_value` record.
+///
+/// Spec §11.3. Record length 30 B.
+///
+/// ```text
+/// Offsets are from the end of the D1 parameter name.
+/// ```
+pub(crate) mod mate_parameter_value {
+    /// Offset of `value` (`f64`, little-endian). Spec §11.3.
+    pub(crate) const VALUE: usize = 22;
+}
+
 /// Byte offsets for the `swift_gtol_display_head` record.
 ///
 /// Spec §2.1. Record length 10 B.

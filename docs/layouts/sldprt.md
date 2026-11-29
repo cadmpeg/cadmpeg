@@ -3326,6 +3326,75 @@ Unstated regions:
 - `29..48` (19 B): Marker state, selector, and reserved bytes precede the state value.
 - `56..64` (8 B): Zero bytes before the coordinate tag.
 
+## `mate_list_header`
+
+Spec §11.3 · layout: byte offsets · size: 6 B
+
+The head of a Contents/Config-N-MatesList section.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/mates.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `class_map_base` | `u32` | little | spec | the u32 class-map count |
+| 4 | 2 | `mate_count` | `u16` | little | spec | then the u16 number of mates |
+
+## `mate_name_tail`
+
+Spec §11.3 · layout: byte offsets · size: 163 B
+
+Offsets are from the end of the mate name. A D1 parameter name has the same first 16 bytes.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/mates.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 4 | `mark` | `u32` | little | spec | the u32 `0x40000000` is at +4 · value `1073741824` |
+| 8 | 4 | `source_id` | `u32` | little | spec | the u32 mate identifier is at +8 |
+| 12 | 4 | `zero` | `u32` | little | spec | a u32 zero is at +12 · value `0` |
+| 32 | 1 | `suppressed` | `u8` | little | spec | the suppression byte is at +32 |
+
+Unstated regions:
+
+- `0..4` (4 B): The byte at +1 is open (AS-07).
+- `16..32` (16 B): The specification states no field.
+- `33..163` (130 B): The specification states no field.
+
+## `mate_operand_head`
+
+Spec §11.3 · layout: byte offsets · size: 13 B
+
+Offsets are from the end of the name tail.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/mates.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `alignment` | `u16` | little | spec | the u16 alignment |
+| 2 | 3 | `marker` | `bytes[3]` | n/a | spec | the bytes `01 00 00` · value `[1, 0, 0]` |
+| 5 | 4 | `count` | `u32` | little | spec | the u32 operand count |
+| 9 | 4 | `zero` | `u32` | little | spec | a u32 zero. The first operand follows the head · value `0` |
+
+## `mate_parameter_value`
+
+Spec §11.3 · layout: byte offsets · size: 30 B
+
+Offsets are from the end of the D1 parameter name.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/mates.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 22 | 8 | `value` | `f64` | little | spec | its f64 value is at +22 from the end of the name |
+
+Unstated regions:
+
+- `0..22` (22 B): The name tail head, as in mate_name_tail, and bytes with no stated field.
+
 ## `swift_gtol_display_head`
 
 Spec §2.1 · layout: byte offsets · size: 10 B
