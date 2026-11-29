@@ -969,7 +969,9 @@ fn named_trim_vertex_resolves_a_shared_point_only_with_unique_segments() {
         .expect("named vertex table");
         let expected = (!ambiguous).then_some(cadmpeg_ir::math::Point2::new(6.25, -3.5));
         assert_eq!(
-            table.rows[0].section_coordinates.map(|point| point.get()),
+            table.rows[0]
+                .section_coordinates
+                .map(cadmpeg_ir::units::FinitePoint2::get),
             expected
         );
     }
