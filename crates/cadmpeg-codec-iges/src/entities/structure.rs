@@ -1985,6 +1985,7 @@ struct LostHole {
 
 /// The child of a [`LostHole`].
 enum LostChild {
+    Malformed,
     /// The child pointer names no Directory entry.
     Dangling(i64),
     /// The child at this Directory sequence bounds no hole, and why.
@@ -2008,7 +2009,6 @@ fn legacy_single_parent_face(
     ctx: &DecodeContext<'_>,
     sequences: &mut super::geometry::SourceSequences,
 ) -> Result<Option<LegacyFace>, LegacyPlaneError> {
-    const INVALID_CHILD: &str = "legacy single-parent plane hole has an invalid child pointer";
     let LegacyPlaneSource {
         entry,
         record,
@@ -2020,17 +2020,24 @@ fn legacy_single_parent_face(
     };
     let mut children = Vec::new();
     for offset in 0..child_count {
-        let Some(pointer) = record.integer(4 + offset) else {
-            return Err(INVALID_CHILD.into());
-        };
-        children.push((pointer, existing_pointer(record, 4 + offset, entries)));
+        children.push((
+            record.integer(4 + offset),
+            existing_pointer(record, 4 + offset, entries),
+        ));
     }
     let has_plane_child = children.iter().any(|(_, sequence)| {
         sequence
             .and_then(|sequence| entries.get(&sequence))
-            .is_some_and(|child| child.entity_type == 108)
+            .is_some_and(|child| child.entity_type == 108 && child.form == -1)
     });
-    if !has_plane_child && children.iter().all(|(_, sequence)| sequence.is_some()) {
+    let has_independent_plane = children.iter().any(|(_, sequence)| {
+        sequence
+            .and_then(|sequence| entries.get(&sequence))
+            .is_some_and(|child| child.entity_type == 108 && child.form == 1)
+    });
+    if !has_plane_child
+        && (has_independent_plane || children.iter().all(|(_, sequence)| sequence.is_some()))
+    {
         return Ok(None);
     }
 
@@ -2064,16 +2071,17 @@ fn legacy_single_parent_face(
     // Each child bounds its own hole: one that does not leaves the holes of
     // the others stated (§3.3).
     let mut lost = Vec::new();
-    for (offset, (pointer, child)) in children
-        .into_iter()
-        .enumerate()
-        .filter(|(_, (_, child))| has_plane_child || child.is_none())
-    {
+    for (offset, (pointer, child)) in children.into_iter().enumerate().filter(|(_, (_, child))| {
+        !child
+            .and_then(|id| entries.get(&id))
+            .is_some_and(|entry| entry.entity_type == 108 && entry.form == 1)
+            && (has_plane_child || child.is_none())
+    }) {
         let boundary_index = offset + 1;
         let Some(child) = child else {
             lost.push(LostHole {
                 loop_id: crate::ids::r#loop(&stem.slot(boundary_index)),
-                child: LostChild::Dangling(pointer),
+                child: pointer.map_or(LostChild::Malformed, LostChild::Dangling),
             });
             continue;
         };
@@ -3105,8 +3113,29 @@ pub(super) fn project(
                     trailing_pointer_analysis,
                 )
             };
-        if valid {
-            decoded.insert(entry.sequence);
+        let recoverable_plane_relation = entry.form == 9
+            && type402_structure_valid(entry, global.global_table())
+            && record.integer(1) == Some(1)
+            && record
+                .count(2)
+                .filter(|count| *count > 0)
+                .is_some_and(|count| record.parameter_end() == 4 + count)
+            && existing_pointer(record, 3, &entries).is_some_and(|parent| {
+                entries
+                    .get(&parent)
+                    .is_some_and(|parent| parent.entity_type == 108 && parent.form == 1)
+                    && records.get(&parent).is_some_and(|parent| {
+                        has_association_back_pointer(
+                            parent,
+                            entry.sequence,
+                            trailing_pointer_analysis,
+                        )
+                    })
+            });
+        if valid || recoverable_plane_relation {
+            if valid {
+                decoded.insert(entry.sequence);
+            }
             let parent = existing_pointer(record, 3, &entries).filter(|parent| {
                 entries
                     .get(parent)
@@ -3154,7 +3183,8 @@ pub(super) fn project(
                     )),
                 }
             }
-        } else {
+        }
+        if !valid {
             super::push_entity_finding(
                 &mut losses,
                 entry,
@@ -3329,6 +3359,17 @@ pub(super) fn project(
     }
     for (entry, face, hole) in lost_holes {
         let (cause, why) = match hole.child {
+            LostChild::Malformed => (
+                Cause::Unreadable,
+                super::attributed_note(
+                    entry,
+                    crate::loss::IgesLossCode::EntityNotProjected,
+                    format_args!(
+                        "IGES entity type {} form {} child pointer is unreadable",
+                        entry.entity_type, entry.form
+                    ),
+                ),
+            ),
             LostChild::Dangling(pointer) => (
                 Cause::Unreadable,
                 super::attributed_note(

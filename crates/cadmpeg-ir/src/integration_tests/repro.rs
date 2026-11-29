@@ -189,9 +189,11 @@ fn repro_native_feature_closure_keeps_numeric_joins_and_type_rows() {
     assert!(model_bundle.document.model.features.is_empty());
     assert!(!json::to_string(&model_bundle).unwrap().contains("PLANTED"));
     let bytes = json::to_vec(&bundle).unwrap();
-    let parsed: CadIr = json::from_slice(&bytes).unwrap();
+    let envelope: serde_json::Value = json::from_slice(&bytes).unwrap();
+    let parsed: CadIr = json::from_value(envelope["document"].clone()).unwrap();
     assert!(parsed.fragment);
-    assert!(parsed.repro.is_some());
+    assert!(envelope["document"].get("repro").is_none());
+    assert!(envelope["metadata"]["signature"].is_object());
     let read: Bundle = json::from_slice(&bytes).unwrap();
     assert_eq!(read.context, bundle.context);
 }
