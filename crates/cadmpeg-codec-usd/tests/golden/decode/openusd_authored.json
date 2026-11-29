@@ -725,9 +725,9 @@
         {
           "base_color": {
             "a": 1.0,
-            "b": 0.6499999761581421,
-            "g": 0.6200000047683716,
-            "r": 0.6000000238418579
+            "b": 0.8266570506430202,
+            "g": 0.8094681526358262,
+            "r": 0.7977377471499069
           },
           "id": "usd:stage:appearance#/Plant/Looks/Steel",
           "name": "Steel",
@@ -944,7 +944,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -960,7 +959,6 @@
             "usd:stage:occurrence#/Plant/Leg0",
             "usd:stage:occurrence#/Plant/Leg1"
           ],
-          "representations": [],
           "source_name": "Plant",
           "storage": {
             "kind": "embedded"
@@ -977,7 +975,6 @@
             "usd:stage:occurrence#/Plant/Frame/Tube",
             "usd:stage:occurrence#/Plant/Frame/Rail"
           ],
-          "representations": [],
           "source_name": "Frame",
           "storage": {
             "kind": "embedded"
@@ -993,7 +990,6 @@
           "kind": "object",
           "native_ref": "/Plant/Frame/Rail",
           "occurrences": [],
-          "representations": [],
           "source_name": "Rail",
           "storage": {
             "kind": "embedded"
@@ -1007,7 +1003,6 @@
           "kind": "object",
           "native_ref": "/Plant/Frame/Tube",
           "occurrences": [],
-          "representations": [],
           "source_name": "Tube",
           "storage": {
             "kind": "embedded"
@@ -1023,7 +1018,6 @@
           "kind": "object",
           "native_ref": "/Plant/Roof",
           "occurrences": [],
-          "representations": [],
           "source_name": "Roof",
           "storage": {
             "kind": "embedded"
@@ -1037,7 +1031,6 @@
           "kind": "object",
           "native_ref": "/Plant/Leg0",
           "occurrences": [],
-          "representations": [],
           "source_name": "Leg",
           "storage": {
             "kind": "embedded"
@@ -1051,7 +1044,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Plant"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -1238,8 +1230,7 @@
           "texture_coordinates": [],
           "triangle_groups": []
         }
-      ],
-      "view_presentations": []
+      ]
     },
     "native": {},
     "scope": {

@@ -672,9 +672,9 @@ impl<'a> Matchers<'a> {
         }
     }
 
-    pub(in crate::validate) fn owned(states: States<'a>) -> Self {
+    pub(in crate::validate) fn shared(states: Rc<States<'a>>) -> Self {
         Self {
-            states: StatesRef::Owned(Rc::new(states)),
+            states: StatesRef::Owned(states),
             built: std::cell::RefCell::new(BTreeMap::new()),
         }
     }

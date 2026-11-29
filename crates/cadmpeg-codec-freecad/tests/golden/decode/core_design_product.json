@@ -47,9 +47,37 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "primitive",
               "value": {
-                "family": "primitive"
+                "native_options": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "shape": {
+                  "kind": "box",
+                  "value": {
+                    "size": [
+                      {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#Box:Length"
+                      },
+                      {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#Box:Width"
+                      },
+                      {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#Box:Height"
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {}
               }
             }
           },
@@ -60,9 +88,52 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "combine",
               "value": {
-                "family": "combine"
+                "native_options": {},
+                "op": {
+                  "kind": "cut"
+                },
+                "source_settings": {},
+                "target": {
+                  "at": {
+                    "kind": "current"
+                  },
+                  "native": [
+                    "fcstd:native:property#Cut:Base"
+                  ],
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "feature_result",
+                          "value": "fcstd:design:feature#Box"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "tools": {
+                  "at": {
+                    "kind": "current"
+                  },
+                  "native": [
+                    "fcstd:native:property#Cut:Tool"
+                  ],
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "feature_result",
+                          "value": "fcstd:design:feature#Cylinder"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "tools_after": "kept"
               }
             },
             "refine": true
@@ -74,9 +145,89 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "primitive",
               "value": {
-                "family": "primitive"
+                "native_options": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "placement": {
+                  "after": [
+                    {
+                      "kind": "fixed",
+                      "value": [
+                        [
+                          1.0,
+                          0.0,
+                          0.0,
+                          15.0
+                        ],
+                        [
+                          0.0,
+                          1.0,
+                          0.0,
+                          10.0
+                        ],
+                        [
+                          0.0,
+                          0.0,
+                          1.0,
+                          0.0
+                        ]
+                      ]
+                    }
+                  ],
+                  "inputs": [],
+                  "resolved": {
+                    "origin": {
+                      "x": 15.0,
+                      "y": 10.0,
+                      "z": 0.0
+                    },
+                    "x_axis": {
+                      "x": 1.0,
+                      "y": 0.0,
+                      "z": 0.0
+                    },
+                    "y_axis": {
+                      "x": 0.0,
+                      "y": 1.0,
+                      "z": 0.0
+                    },
+                    "z_axis": {
+                      "x": 0.0,
+                      "y": 0.0,
+                      "z": 1.0
+                    }
+                  },
+                  "resolved_in": {}
+                },
+                "shape": {
+                  "kind": "cylinder",
+                  "value": {
+                    "angle": {
+                      "kind": "parameter",
+                      "value": "fcstd:design:parameter#Cylinder:Angle"
+                    },
+                    "height": {
+                      "kind": "parameter",
+                      "value": "fcstd:design:parameter#Cylinder:Height"
+                    },
+                    "radius": {
+                      "kind": "radius",
+                      "value": {
+                        "kind": "parameter",
+                        "value": "fcstd:design:parameter#Cylinder:Radius"
+                      }
+                    }
+                  }
+                },
+                "source_settings": {}
               }
             }
           },
@@ -208,6 +359,43 @@
               "value": {
                 "measures": [],
                 "refs": [],
+                "text": "10[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#Box:Height",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Height",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Box:Height",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Box"
+          },
+          "position": 5,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 10.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
                 "text": "30[mm]"
               }
             }
@@ -245,6 +433,43 @@
               "value": {
                 "measures": [],
                 "refs": [],
+                "text": "20[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#Box:Width",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Width",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Box:Width",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Box"
+          },
+          "position": 16,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 20.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
                 "text": "360[deg]"
               }
             }
@@ -272,6 +497,43 @@
           "value": {
             "kind": "number",
             "value": 6.283185307179586
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "16[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#Cylinder:Height",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Height",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Cylinder:Height",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Cylinder"
+          },
+          "position": 7,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 16.0
           }
         },
         {
@@ -8678,7 +8940,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -8694,7 +8955,6 @@
           "label": "Box",
           "native_ref": "fcstd:native:object#Box",
           "occurrences": [],
-          "representations": [],
           "source_name": "Box",
           "storage": {
             "kind": "embedded"
@@ -8713,7 +8973,6 @@
           "label": "Cut",
           "native_ref": "fcstd:native:object#Cut",
           "occurrences": [],
-          "representations": [],
           "source_name": "Cut",
           "storage": {
             "kind": "embedded"
@@ -8732,7 +8991,6 @@
           "label": "Cylinder",
           "native_ref": "fcstd:native:object#Cylinder",
           "occurrences": [],
-          "representations": [],
           "source_name": "Cylinder",
           "storage": {
             "kind": "embedded"
@@ -8751,7 +9009,6 @@
           "label": "DesignedFeature",
           "native_ref": "fcstd:native:object#DesignedFeature",
           "occurrences": [],
-          "representations": [],
           "source_name": "DesignedFeature",
           "storage": {
             "kind": "embedded"
@@ -8774,7 +9031,6 @@
             "fcstd:model:occurrence#Profile:container",
             "fcstd:model:occurrence#DesignedFeature:container"
           ],
-          "representations": [],
           "source_name": "Product",
           "storage": {
             "kind": "embedded"
@@ -8793,7 +9049,6 @@
           "label": "Profile",
           "native_ref": "fcstd:native:object#Profile",
           "occurrences": [],
-          "representations": [],
           "source_name": "Profile",
           "storage": {
             "kind": "embedded"
@@ -8808,7 +9063,6 @@
             "fcstd:model:occurrence#Occurrence:instance",
             "fcstd:model:occurrence#Product:container"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -8818,8 +9072,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "__arena_counts": {

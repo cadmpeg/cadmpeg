@@ -434,6 +434,112 @@ fn a_projected_constraint_carries_its_driving_active_and_orientation_flags() {
     );
 }
 
+#[test]
+fn equivalent_coincident_constraint_carries_its_definition() {
+    use crate::design::ops::sketch::Operand;
+    let mut ir = constraint_fixture(ParameterDefinition::Driven, true, 3);
+    ir.design.sketch_constraints[0].relation = SketchRelation::Coincident {
+        a: Operand::Entity(entity_id(START)),
+        b: Operand::Entity(entity_id(END)),
+    };
+    ir.model.sketch_constraints[0].driving = None;
+    assert_eq!(cuts(&ir)[CONSTRAINT], fields([]));
+    ir.design.sketch_constraints[0].relation = SketchRelation::Coincident {
+        a: Operand::Entity(entity_id(START)),
+        b: Operand::Entity(entity_id(LINE)),
+    };
+    assert_eq!(cuts(&ir)[CONSTRAINT], fields(["definition"]));
+}
+
+#[test]
+fn equivalent_horizontal_distance_carries_its_definition() {
+    use crate::design::ops::sketch::{DistanceAxis, Operand};
+    use crate::sketches::SketchLocus;
+
+    let mut ir = constraint_fixture(ParameterDefinition::Driven, true, 3);
+    ir.model.sketch_constraints[0].definition =
+        SketchConstraintDefinition::try_from(SketchConstraintDefinitionInput::HorizontalDistance {
+            first: SketchLocus::Entity(entity_id(START)),
+            second: SketchLocus::Entity(entity_id(END)),
+            parameter: parameter_id("length"),
+        })
+        .unwrap();
+    ir.design.sketch_constraints[0].relation = SketchRelation::Distance {
+        a: Operand::Entity(entity_id(START)),
+        b: Operand::Entity(entity_id(END)),
+        along: Some(DistanceAxis::Horizontal),
+        doubled: None,
+        value: Dimension::Parameter(parameter_id("length")),
+    };
+    assert_eq!(cuts(&ir)[CONSTRAINT], fields([]));
+    ir.design
+        .sketch_entities
+        .retain(|entity| entity.id != entity_id(END));
+    assert_eq!(cuts(&ir)[CONSTRAINT], fields(["definition"]));
+}
+
+#[test]
+fn fusion_origin_constraint_carries_its_definition() {
+    use crate::design::ops::sketch::Operand;
+    use crate::design::selection::PrincipalEntity;
+    use crate::native::NativeRecord;
+
+    let mut ir = constraint_fixture(ParameterDefinition::Driven, true, 3);
+    ir.model.sketch_constraints[0].driving = None;
+    ir.design
+        .sketch_entities
+        .retain(|entity| entity.id != entity_id(START));
+    ir.design.sketch_constraints[0].relation = SketchRelation::Coincident {
+        a: Operand::Frame(PrincipalEntity::Origin),
+        b: Operand::Entity(entity_id(END)),
+    };
+    ir.model
+        .sketch_entities
+        .iter_mut()
+        .find(|entity| entity.id().as_str() == START)
+        .unwrap()
+        .native_ref = Some("f3d:native:sketch-point#start".to_owned());
+    let record = NativeRecord::new(
+        "f3d:native:sketch-point#start".try_into().unwrap(),
+        cadmpeg_core::json!({"flags": "0000000000010000"})
+            .as_object()
+            .unwrap()
+            .clone(),
+    )
+    .unwrap();
+    ir.native
+        .namespace_mut(crate::codec_id!("f3d"))
+        .arenas_mut()
+        .insert(
+            NonBlankString::new("sketch_points".to_owned()).unwrap(),
+            vec![record],
+        );
+    assert_eq!(cuts(&ir)[CONSTRAINT], fields([]));
+    ir.native
+        .namespace_mut(crate::codec_id!("f3d"))
+        .arenas_mut()
+        .clear();
+    assert_eq!(cuts(&ir)[CONSTRAINT], fields(["definition"]));
+}
+
+#[test]
+fn equivalent_radial_constraint_carries_its_definition() {
+    use crate::design::ops::sketch::RadialMeasure;
+    let mut ir = constraint_fixture(ParameterDefinition::Driven, true, 3);
+    ir.model.sketch_constraints[0].definition =
+        SketchConstraintDefinition::try_from(SketchConstraintDefinitionInput::Radius {
+            entity: entity_id(LINE),
+            parameter: parameter_id("length"),
+        })
+        .unwrap();
+    ir.design.sketch_constraints[0].relation = SketchRelation::Radial {
+        of: entity_id(LINE),
+        measure: RadialMeasure::Radius,
+        value: Dimension::Parameter(parameter_id("length")),
+    };
+    assert_eq!(cuts(&ir)[CONSTRAINT], fields([]));
+}
+
 const SCOPE: &str = "test:design:product-definition#root";
 const COMPONENT: &str = "test:design:product-definition#component";
 
@@ -473,7 +579,6 @@ fn design_parameter(key: &str, name: &str) -> DesignParameter {
         value: Some(ParameterValue::Number(FiniteReal::new(12.0).unwrap())),
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -705,7 +810,6 @@ fn a_parameter_definition_is_carried_by_its_owner_feature_component() {
         },
         placement: None,
         component: component.map(|key| ProductDefinitionId::mint(key).unwrap()),
-        driven_by: None,
         native_ref: None,
     };
     let id = model.id.as_str().to_owned();

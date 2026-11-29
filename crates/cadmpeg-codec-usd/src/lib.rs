@@ -15,6 +15,7 @@
 //! <!-- /generated: capability usd -->
 
 mod brep;
+mod color;
 mod decode;
 mod detect;
 mod dialect;

@@ -1643,12 +1643,11 @@ fn project_native_composite(
         segments.push(CompositeCurveSegment {
             curve: curve.clone(),
             same_sense: true,
-            transition: if position > 0
-                && close_with_tolerance(
-                    endpoints[position - 1].1.get(),
-                    endpoints[position].0.get(),
-                    Some(join_tolerance),
-                ) {
+            transition: if close_with_tolerance(
+                endpoints[position].1.get(),
+                endpoints[(position + 1) % endpoints.len()].0.get(),
+                Some(join_tolerance),
+            ) {
                 CompositeCurveTransition::Continuous
             } else {
                 CompositeCurveTransition::Discontinuous

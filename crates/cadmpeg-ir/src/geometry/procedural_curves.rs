@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 // component, whose scalar is a `FiniteReal`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "CompoundComponent_{T}"))]
 #[serde(deny_unknown_fields)]
 pub struct CompoundComponent<T, R = f64> {
     /// Scalar paired with this component.

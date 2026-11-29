@@ -548,7 +548,6 @@ impl WireWalk for DesignParameter {
             id,
             display: _,
             definition,
-            decimals: _,
             comment: _,
         } = self;
         let owner = id.as_str();
@@ -623,7 +622,6 @@ impl WireWalk for Feature {
             native_ref: _,
             name: _,
             id,
-            driven_by: _,
             definition,
             component: _,
         } = self;
@@ -796,7 +794,6 @@ impl WireWalk for FeatureOperation {
             Self::MirrorComponents(v0) => {
                 v0.walk_wire(owner, out);
             }
-            Self::MaterialRemoval => {}
             Self::Stored {
                 tessellations: _,
                 origin,

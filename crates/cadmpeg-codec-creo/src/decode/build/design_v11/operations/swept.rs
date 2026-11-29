@@ -83,16 +83,6 @@ fn angular(value: &AngularTermination) -> Option<Limit<Angle>> {
     })
 }
 
-fn opposite<Q>(limit: Limit<Q>, negate: impl FnOnce(Q) -> Option<Q>) -> Option<Limit<Q>> {
-    Some(match limit {
-        Limit::Amount(Dimension::Literal(value)) => {
-            Limit::Amount(Dimension::Literal(negate(value)?))
-        }
-        Limit::Amount(_) => return None,
-        value => value,
-    })
-}
-
 /// An unread construction input for a resolved element whose defining
 /// constraints the Creo decoder does not read yet (§5.9).
 pub(super) fn unread_input() -> ConstructionInput {
@@ -120,9 +110,7 @@ fn span(value: &ExtrudeExtent) -> Option<Span<Length>> {
             if first.draft.is_none() && second.draft.is_none() =>
         {
             Some(Span::Between {
-                start: Box::new(opposite(linear(&second.termination)?, |value| {
-                    Length::new(-value.get())
-                })?),
+                start: Box::new(linear(&second.termination)?),
                 end: Box::new(linear(&first.termination)?),
             })
         }
@@ -146,9 +134,7 @@ fn revolve_span(value: &RevolveExtent) -> Option<Span<Angle>> {
             end: Box::new(angular(termination)?),
         }),
         RevolveExtent::TwoSided { first, second } => Some(Span::Between {
-            start: Box::new(opposite(angular(second)?, |value| {
-                Angle::new(-value.get())
-            })?),
+            start: Box::new(angular(second)?),
             end: Box::new(angular(first)?),
         }),
         RevolveExtent::Symmetric { termination } => match angular(termination)? {

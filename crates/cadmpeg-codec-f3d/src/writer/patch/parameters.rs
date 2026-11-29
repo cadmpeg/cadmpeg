@@ -662,7 +662,9 @@ pub(super) fn adopt(supported: &mut CadIr, target: &CadIr) {
                 continue;
             };
             if let ParameterDefinition::Expression(expression) = &stated.definition {
-                if let Ok(mut editor) = replay.edit() {
+                if let Ok(mut editor) =
+                    replay.edit(&cadmpeg_ir::report::strictness::Strictness::default())
+                {
                     // Only matching derived state can be adopted below.
                     drop(editor.set_parameter_expression(&parameter.id, expression.clone()));
                 }

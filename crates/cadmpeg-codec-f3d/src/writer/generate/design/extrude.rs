@@ -218,6 +218,7 @@ fn direction(extrude: &Extrude) -> Result<bool, &'static str> {
     let established = matches!(extrude.origin, None | Some(ExtrudeOrigin::ProfilePlane))
         && extrude.loops.is_none()
         && extrude.draft.is_none()
+        && extrude.native_options.is_empty()
         && extrude.fit.is_none()
         && extrude.outside.is_none()
         && extrude.sheet_cut.is_none();

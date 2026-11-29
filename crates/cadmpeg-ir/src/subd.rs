@@ -944,8 +944,9 @@ pub struct SubdEdge {
     /// User-knot extension state. Absence means that the extension is absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_knot: Option<SubdUserKnot>,
-    /// Sector coefficients at the two endpoints.
-    sector_coefficients: [FiniteReal; 2],
+    /// openNURBS sector coefficients at the start and end vertices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sector_coefficients: Option<[FiniteReal; 2]>,
 }
 
 #[derive(Deserialize)]
@@ -964,8 +965,9 @@ struct SubdEdgeWire {
     /// User-knot extension state.
     #[serde(default, deserialize_with = "deserialize_user_knot")]
     user_knot: Option<SubdUserKnot>,
-    /// Sector coefficients at the two endpoints.
-    sector_coefficients: [f64; 2],
+    /// openNURBS sector coefficients at the start and end vertices.
+    #[serde(default, deserialize_with = "deserialize_sector_coefficients")]
+    sector_coefficients: Option<[f64; 2]>,
 }
 
 impl TryFrom<SubdEdgeWire> for SubdEdge {
@@ -1001,7 +1003,7 @@ impl SubdEdge {
 
     /// Sector coefficients at the start and at the end vertex.
     #[must_use]
-    pub const fn sector_coefficients(&self) -> [FiniteReal; 2] {
+    pub const fn sector_coefficients(&self) -> Option<[FiniteReal; 2]> {
         self.sector_coefficients
     }
 
@@ -1027,7 +1029,7 @@ impl SubdEdge {
         sharpness: [NonNegativeReal; 2],
         tag: SubdEdgeTag,
         knot_interval: Option<PositiveReal>,
-        sector_coefficients: [FiniteReal; 2],
+        sector_coefficients: impl Into<Option<[FiniteReal; 2]>>,
     ) -> Result<Self, SubdError> {
         if vertices[0] == vertices[1] {
             return Err(SubdError::Admission(
@@ -1040,7 +1042,7 @@ impl SubdEdge {
             tag,
             knot_interval,
             user_knot: None,
-            sector_coefficients,
+            sector_coefficients: sector_coefficients.into(),
         })
     }
 
@@ -1050,7 +1052,7 @@ impl SubdEdge {
         sharpness: [f64; 2],
         tag: SubdEdgeTag,
         knot_interval: Option<f64>,
-        sector_coefficients: [f64; 2],
+        sector_coefficients: impl Into<Option<[f64; 2]>>,
     ) -> Result<Self, SubdError> {
         Self::admit_raw_controls(
             vertices,
@@ -1067,7 +1069,7 @@ impl SubdEdge {
                     })
                     .transpose()
             },
-            sector_coefficients,
+            sector_coefficients.into(),
         )
     }
 
@@ -1077,14 +1079,14 @@ impl SubdEdge {
         sharpness: [f64; 2],
         tag: SubdEdgeTag,
         knot_interval: Option<PositiveReal>,
-        sector_coefficients: [f64; 2],
+        sector_coefficients: impl Into<Option<[f64; 2]>>,
     ) -> Result<Self, SubdError> {
         Self::admit_raw_controls(
             vertices,
             sharpness,
             tag,
             || Ok(knot_interval),
-            sector_coefficients,
+            sector_coefficients.into(),
         )
     }
 
@@ -1093,7 +1095,7 @@ impl SubdEdge {
         sharpness: [f64; 2],
         tag: SubdEdgeTag,
         interval: impl FnOnce() -> Result<Option<PositiveReal>, SubdError>,
-        sector_coefficients: [f64; 2],
+        sector_coefficients: Option<[f64; 2]>,
     ) -> Result<Self, SubdError> {
         let error = |message: &str| SubdError::Admission(message.to_owned());
         if vertices[0] == vertices[1] {
@@ -1104,17 +1106,22 @@ impl SubdEdge {
             return Err(error("sharpness must be finite and non-negative"));
         };
         let knot_interval = interval()?;
-        let [first, second] = sector_coefficients.map(FiniteReal::new);
-        let (Some(first), Some(second)) = (first, second) else {
-            return Err(error("sector_coefficients must be finite"));
-        };
+        let sector_coefficients = sector_coefficients
+            .map(|values| {
+                let [first, second] = values.map(FiniteReal::new);
+                first
+                    .zip(second)
+                    .map(|(first, second)| [first, second])
+                    .ok_or_else(|| error("sector_coefficients must be finite"))
+            })
+            .transpose()?;
         Ok(Self {
             vertices,
             sharpness: [start, end],
             tag,
             knot_interval,
             user_knot: None,
-            sector_coefficients: [first, second],
+            sector_coefficients,
         })
     }
 }
@@ -1271,3 +1278,9 @@ mod serialization;
 
 cadmpeg_core::named_optional_field!(deserialize_sector_face, u32, "sector_face");
 cadmpeg_core::named_optional_field!(deserialize_edge, u32, "edge");
+
+cadmpeg_core::named_optional_field!(
+    deserialize_sector_coefficients,
+    [f64; 2],
+    "sector_coefficients"
+);

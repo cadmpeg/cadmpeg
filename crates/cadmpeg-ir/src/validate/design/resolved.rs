@@ -59,7 +59,7 @@ macro_rules! declare_arenas {
         }
 
         impl Arena {
-            const fn label(self) -> &'static str {
+            pub(super) const fn label(self) -> &'static str {
                 match self {
                     $(Self::$arena => stringify!($field),)*
                 }
@@ -119,21 +119,6 @@ impl Arena {
             EntityRef::Curve(id) => (Self::Curve, id.as_str()),
             EntityRef::Subd(id) => (Self::Subd, id.as_str()),
         }
-    }
-
-    /// Whether the arena holds nameable entities: an `EntityRef` names its
-    /// records.
-    pub(super) const fn is_entity(self) -> bool {
-        matches!(
-            self,
-            Self::Body
-                | Self::Face
-                | Self::Edge
-                | Self::Vertex
-                | Self::Surface
-                | Self::Curve
-                | Self::Subd
-        )
     }
 
     /// The name kind of an entity of this arena; a subdivision cage and a

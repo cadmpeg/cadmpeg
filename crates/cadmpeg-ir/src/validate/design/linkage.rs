@@ -137,7 +137,7 @@ pub(super) fn check_identities(ir: &CadIr, findings: &mut Vec<Finding>) {
     });
 }
 
-/// Every `native_ref` of a design record resolves.
+/// Checks design references against native namespaces the document holds.
 fn check_native_refs(index: &DesignRecords<'_>, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
     let ir = index.ir;
     let mut check = |owner: &str, native_ref: Option<&String>| {

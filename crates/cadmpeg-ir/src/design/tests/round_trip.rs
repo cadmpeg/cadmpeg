@@ -361,13 +361,13 @@ fn every_design_type_round_trips() {
         vec![
             UnitSystem {
                 length: UnitSymbol::In,
-                angle: UnitSymbol::Deg,
+                angle: Some(UnitSymbol::Deg),
                 mass: Some(UnitSymbol::Lb),
                 time: Some(UnitSymbol::S),
             },
             UnitSystem {
                 length: UnitSymbol::Mm,
-                angle: UnitSymbol::Rad,
+                angle: None,
                 mass: None,
                 time: None,
             },
