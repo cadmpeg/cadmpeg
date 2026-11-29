@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Established sketch relations in the v11 operand vocabulary.
 
-use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::ScalarDimension;
@@ -10,9 +9,11 @@ use cadmpeg_ir::design::ops::sketch::{
     DistanceAxis, Operand, Planar, RadialMeasure, SketchConstraint, SketchRelation,
 };
 use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::projection::sketch::{self, Loci};
+use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::sketches::{
     SketchConstraint as LegacyConstraint, SketchConstraintDefinitionInput as Kind,
-    SketchCoordinateAxis, SketchEntityId, SketchLocus,
+    SketchCoordinateAxis, SketchEntity, SketchEntityId, SketchId, SketchLocus,
 };
 
 fn entity(id: &SketchEntityId) -> Operand<Planar> {
@@ -29,99 +30,125 @@ fn locus(value: &SketchLocus) -> Option<Operand<Planar>> {
 pub(super) fn project(
     source: &LegacyConstraint,
     kinds: &BTreeMap<cadmpeg_ir::features::ParameterId, cadmpeg_ir::design::units::ValueKind>,
-) -> Result<SketchConstraint<Planar>, cadmpeg_core::CodecError> {
-    let mut native_options = BTreeMap::new();
+    entities: &[SketchEntity],
+) -> SketchConstraint<Planar> {
+    let codec = cadmpeg_core::nonblank_literal!("inventor");
+    let kind = source.definition.kind();
+    let mut native_options = sketch::native_options(&codec, kind);
     if let Some(value) = source.orientation {
         native_options.insert(
             cadmpeg_ir::codec_name!("inventor:orientation"),
             NativeOption::Integer(Dimension::Literal(i64::from(value))),
         );
     }
-    if let Kind::Native {
-        native_state,
-        native_flags,
-        native_properties,
-        operands,
-        ..
-    } = source.definition.kind()
-    {
-        for (name, value) in [
-            (cadmpeg_ir::codec_name!("inventor:state"), native_state),
-            (cadmpeg_ir::codec_name!("inventor:flags"), native_flags),
-        ] {
-            if let Some(value) = value {
-                let text = cadmpeg_core::text::NonBlankString::new(value.to_string()).ok_or_else(
-                    || cadmpeg_core::CodecError::malformed("Inventor integer text is blank"),
-                )?;
-                native_options.insert(name, NativeOption::Text(Dimension::Literal(text)));
-            }
-        }
-        for (name, text) in [
-            (
-                cadmpeg_ir::codec_name!("inventor:properties"),
-                json::to_string(native_properties),
-            ),
-            (
-                cadmpeg_ir::codec_name!("inventor:operands"),
-                json::to_string(operands),
-            ),
-        ] {
-            let text =
-                text.map_err(|error| cadmpeg_core::CodecError::malformed(error.to_string()))?;
-            let text = cadmpeg_core::text::NonBlankString::new(text).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("Inventor native relation text is blank")
-            })?;
-            native_options.insert(name, NativeOption::Text(Dimension::Literal(text)));
-        }
-    }
-    if relation(source.definition.kind(), kinds).is_none() {
-        let text = cadmpeg_ir::hash::finite_json::to_canonical_json_string(&source.definition)
-            .map_err(|error| cadmpeg_core::CodecError::malformed(error.to_string()))?;
-        native_options.insert(
-            cadmpeg_ir::codec_name!("inventor:relation"),
-            NativeOption::Text(Dimension::Literal(
-                cadmpeg_core::text::NonBlankString::new(text).ok_or_else(|| {
-                    cadmpeg_core::CodecError::malformed("Inventor relation text is blank")
-                })?,
-            )),
-        );
-    }
-    Ok(SketchConstraint {
+    let relation = relation(kind).unwrap_or_else(|| {
+        let values = sketch::dimension_parameter(kind, |_, id| match kinds.get(id) {
+            Some(cadmpeg_ir::design::units::ValueKind::Quantity(quantity)) => Some(*quantity),
+            _ => None,
+        })
+        .and_then(|(id, quantity)| scalar_parameter(id, quantity))
+        .into_iter()
+        .collect();
+        sketch::native_relation(
+            &codec,
+            kind,
+            values,
+            &EntityLoci {
+                entities,
+                sketch: &source.sketch,
+            },
+            &Anchor::Input,
+        )
+    });
+    SketchConstraint {
         id: source.id.clone(),
         sketch: source.sketch.clone(),
-        relation: relation(source.definition.kind(), kinds).unwrap_or_else(|| {
-            SketchRelation::Native {
-                kind: cadmpeg_core::nonblank_literal!("inventor:sketch_constraint"),
-                operands: Vec::new(),
-                values: Vec::new(),
-            }
-        }),
+        relation,
         name: source.name.clone(),
         active: source.active.map(Dimension::Literal),
         native_options,
         source_settings: BTreeMap::default(),
         native_ref: source.native_ref.clone(),
-    })
+    }
 }
 
 pub(super) fn loss(
     source: &LegacyConstraint,
     kinds: &BTreeMap<cadmpeg_ir::features::ParameterId, cadmpeg_ir::design::units::ValueKind>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    relation(source.definition.kind(), kinds)
-        .is_none()
-        .then(|| {
-            crate::loss::InventorLossCode::SketchDesignConstraintNative.note(format!(
-                "Sketch constraint {} retains its relation operands in native options.",
-                source.id
-            ))
-        })
+    let kind = source.definition.kind();
+    if !matches!(kind, Kind::Native { .. }) && relation(kind).is_some() {
+        return None;
+    }
+    let missing_parameter = match kind {
+        Kind::Native {
+            parameter: Some(id),
+            ..
+        } => match kinds.get(id) {
+            Some(cadmpeg_ir::design::units::ValueKind::Quantity(quantity)) => {
+                scalar_parameter(id, *quantity).is_none()
+            }
+            _ => true,
+        },
+        _ => false,
+    };
+    let detail = if missing_parameter {
+        "The parameter binding is omitted because its quantity is not supported."
+    } else {
+        "Native relation semantics and source details without a typed home are not stated."
+    };
+    Some(
+        crate::loss::InventorLossCode::SketchDesignConstraintNative
+            .note(format!("Sketch constraint {}: {detail}", source.id)),
+    )
 }
 
-fn relation(
-    kind: &Kind,
-    kinds: &BTreeMap<cadmpeg_ir::features::ParameterId, cadmpeg_ir::design::units::ValueKind>,
-) -> Option<SketchRelation<Planar>> {
+struct EntityLoci<'a> {
+    entities: &'a [SketchEntity],
+    sketch: &'a SketchId,
+}
+
+impl Loci for EntityLoci<'_> {
+    fn operand(&self, value: &SketchLocus) -> Option<Operand<Planar>> {
+        locus(value)
+    }
+
+    fn position(&self, _: &SketchLocus) -> Option<[f64; 2]> {
+        None
+    }
+
+    fn record(
+        &self,
+        operand: &cadmpeg_ir::sketches::SketchNativeOperand,
+    ) -> Option<Operand<Planar>> {
+        let native = operand.native_ref.as_deref()?;
+        let mut named = self.entities.iter().filter(|entity| {
+            &entity.sketch == self.sketch && entity.native_ref.as_deref() == Some(native)
+        });
+        match (named.next(), named.next()) {
+            (Some(entity), None) => Some(self.entity(entity.id())),
+            _ => None,
+        }
+    }
+}
+
+fn scalar_parameter(
+    id: &cadmpeg_ir::features::ParameterId,
+    quantity: cadmpeg_ir::design::units::Quantity,
+) -> Option<ScalarDimension> {
+    use cadmpeg_ir::design::units::Quantity;
+    if quantity == Quantity::LENGTH {
+        Some(ScalarDimension::Length(Dimension::Parameter(id.clone())))
+    } else if quantity == Quantity::ANGLE {
+        Some(ScalarDimension::Angle(Dimension::Parameter(id.clone())))
+    } else if quantity == Quantity::REAL {
+        Some(ScalarDimension::Ratio(Dimension::Parameter(id.clone())))
+    } else {
+        None
+    }
+}
+
+fn relation(kind: &Kind) -> Option<SketchRelation<Planar>> {
     Some(match kind {
         Kind::Coincident { entities } if entities.len() == 2 => SketchRelation::Coincident {
             a: entity(&entities[0]),
@@ -240,34 +267,6 @@ fn relation(
             of: entity.clone(),
             measure: RadialMeasure::Diameter,
             value: Dimension::Parameter(parameter.clone()),
-        },
-        Kind::Native {
-            native_kind,
-            entities,
-            parameter,
-            ..
-        } => SketchRelation::Native {
-            kind: native_kind.clone(),
-            operands: entities.iter().map(entity).collect(),
-            values: match parameter {
-                None => Vec::new(),
-                Some(id) => {
-                    use cadmpeg_ir::design::units::{Quantity, ValueKind};
-                    let value = match kinds.get(id)? {
-                        ValueKind::Quantity(quantity) if *quantity == Quantity::LENGTH => {
-                            ScalarDimension::Length(Dimension::Parameter(id.clone()))
-                        }
-                        ValueKind::Quantity(quantity) if *quantity == Quantity::ANGLE => {
-                            ScalarDimension::Angle(Dimension::Parameter(id.clone()))
-                        }
-                        ValueKind::Quantity(quantity) if *quantity == Quantity::REAL => {
-                            ScalarDimension::Ratio(Dimension::Parameter(id.clone()))
-                        }
-                        _ => return None,
-                    };
-                    vec![value]
-                }
-            },
         },
         _ => return None,
     })
