@@ -3933,11 +3933,25 @@ fn tessellation_payload(
             &[]
         };
         for channel in auxiliary {
+            let Some(kind) = channel
+                .kind()
+                .strip_prefix("sldprt:")
+                .and_then(|text| text.parse().ok())
+            else {
+                return Err(CodecError::Malformed(
+                    "auxiliary tessellation channel kind is not this codec's".into(),
+                ));
+            };
+            let Some(flags) = channel.flags() else {
+                return Err(CodecError::Malformed(
+                    "auxiliary tessellation channel states no flag word".into(),
+                ));
+            };
             descriptor(
                 &mut out,
                 channel.item_size(),
-                channel.kind(),
-                channel.flags(),
+                kind,
+                flags,
                 index_from_u32(channel.count()),
                 channel.data(),
             )?;
@@ -3979,9 +3993,9 @@ fn has_core_tessellation_channels(
     channels: &[cadmpeg_ir::tessellation::TessellationChannel],
 ) -> bool {
     matches!(channels, [strips, positions, normals, ..]
-        if (strips.item_size(), strips.kind()) == (4, 8)
-            && (positions.item_size(), positions.kind()) == (12, 100)
-            && (normals.item_size(), normals.kind()) == (12, 100))
+        if (strips.item_size(), strips.kind()) == (4, "sldprt:8")
+            && (positions.item_size(), positions.kind()) == (12, "sldprt:100")
+            && (normals.item_size(), normals.kind()) == (12, "sldprt:100"))
 }
 
 fn sequential_tessellation(
@@ -4041,7 +4055,11 @@ fn sequential_tessellation(
             cadmpeg_ir::tessellation::TessellationChannel::new(
                 channel.addressing().clone(),
                 channel.item_size(),
-                channel.kind(),
+                channel
+                    .kind()
+                    .to_owned()
+                    .try_into()
+                    .map_err(|error: &str| CodecError::Malformed(error.into()))?,
                 channel.flags(),
                 data,
             )

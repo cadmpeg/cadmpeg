@@ -59,15 +59,16 @@ impl Serialize for TessellationChannel {
         struct Wire<'a> {
             addressing: &'a ChannelAddressing,
             item_size: u32,
-            kind: u32,
-            flags: u32,
+            kind: &'a crate::design::names::CodecName,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            flags: Option<u32>,
             #[serde(with = "crate::bytes")]
             data: &'a [u8],
         }
         Wire {
             addressing: &self.addressing,
             item_size: self.item_size,
-            kind: self.kind,
+            kind: &self.kind,
             flags: self.flags,
             data: &self.data,
         }

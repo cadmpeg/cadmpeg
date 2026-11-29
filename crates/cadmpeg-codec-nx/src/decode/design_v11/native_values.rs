@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Values of NX operations that remain native in the design layer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
@@ -18,6 +18,7 @@ use crate::loss::NxLossCode;
 pub(super) fn project(
     features: &mut [Feature],
     parameters: &[DesignParameter],
+    uses: &[crate::native::StatedParameterUse],
     model: &Model,
     losses: &mut Vec<LossNote>,
 ) {
@@ -25,28 +26,6 @@ pub(super) fn project(
         .iter()
         .map(|parameter| (&parameter.id, parameter))
         .collect::<BTreeMap<_, _>>();
-    let mut consumers = BTreeMap::<(&str, &str, &str), Option<&DesignParameter>>::new();
-    for parameter in &model.parameters {
-        let design = projected.get(&parameter.id).copied();
-        for (_, consumer) in parameter
-            .properties
-            .iter()
-            .filter(|(key, _)| key.as_str().starts_with("consumer."))
-        {
-            consumers
-                .entry((
-                    consumer.as_str(),
-                    parameter.name.as_str(),
-                    parameter.expression.as_str(),
-                ))
-                .and_modify(|known| {
-                    if known.map(|known| &known.id) != design.map(|design| &design.id) {
-                        *known = None;
-                    }
-                })
-                .or_insert(design);
-        }
-    }
     let mut legacy = BTreeMap::new();
     for feature in &model.features {
         legacy
@@ -55,42 +34,62 @@ pub(super) fn project(
             .or_insert(Some(feature));
     }
     for feature in features {
+        let feature_id = feature.id.clone();
         let FeatureOperation::Native { native_options, .. } = &mut feature.definition.operation
         else {
             continue;
         };
-        let Some(Some(source)) = legacy.get(&feature.id) else {
+        let mut bound = BTreeSet::new();
+        for parameter_use in uses
+            .iter()
+            .filter(|parameter_use| parameter_use.consumer == feature_id.as_str())
+        {
+            let Some(id) = crate::native::expression_parameter_id(&parameter_use.expression) else {
+                continue;
+            };
+            let Some(parameter) = projected.get(&id).copied() else {
+                continue;
+            };
+            let Some(option) = binding(parameter) else {
+                continue;
+            };
+            let Some(key) = consumer_key(&parameter_use.id) else {
+                continue;
+            };
+            if let Some(name) = parameter.name.as_ref() {
+                bound.insert(name.as_str());
+            }
+            native_options.insert(key, option);
+        }
+        let Some(Some(source)) = legacy.get(&feature_id) else {
             continue;
         };
         let operation = source.evaluation.definition().operation();
         if let LegacyOperation::Native { parameters, .. } = operation {
-            for (name, expression) in parameters {
-                let option = consumers
-                    .get(&(feature.id.as_str(), name.as_str(), expression.as_str()))
-                    .copied()
-                    .flatten()
-                    .and_then(binding);
-                let key = CodecName::new(&cadmpeg_ir::codec_id!("nx"), name.as_str());
-                match (key, option) {
-                    (Some(key), Some(option)) => {
-                        native_options.insert(key, option);
-                    }
-                    _ => losses.push(NxLossCode::FeatureNativeValueOmitted.note(format!(
-                        "feature {}: native parameter {} is not stated in the design operation.",
-                        feature.id, name
-                    ))),
+            for name in parameters.keys() {
+                if bound.contains(name.as_str()) {
+                    continue;
                 }
+                losses.push(NxLossCode::FeatureNativeValueOmitted.note(format!(
+                    "feature {feature_id}: native parameter {name} is not stated in the design operation."
+                )));
             }
         } else if !matches!(
             operation,
             LegacyOperation::TreeNode { .. } | LegacyOperation::StoredGeometry { .. }
         ) {
             losses.push(NxLossCode::FeatureNativeValueOmitted.note(format!(
-                "feature {}: the native design operation does not state its operands.",
-                feature.id
+                "feature {feature_id}: the native design operation does not state its operands."
             )));
         }
     }
+}
+
+/// `nx:` plus the use id. The id already starts with the codec, so the name
+/// passed to [`CodecName`] is the id without that prefix.
+fn consumer_key(id: &str) -> Option<CodecName> {
+    let name = id.strip_prefix("nx:").unwrap_or(id);
+    CodecName::new(&cadmpeg_ir::codec_id!("nx"), name)
 }
 
 fn binding(parameter: &DesignParameter) -> Option<NativeOption> {
