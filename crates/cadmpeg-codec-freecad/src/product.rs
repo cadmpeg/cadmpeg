@@ -1328,14 +1328,10 @@ fn project(
             bom_properties,
             bodies: definition_bodies,
             native_ref: Some((*object).to_owned()),
-            generated_from: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
-            representations: Vec::new(),
             units: None,
-            general_tolerance: None,
-            active: None,
         });
     }
 

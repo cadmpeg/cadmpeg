@@ -521,8 +521,7 @@ pub struct PmiDimension {
         deserialize_with = "deserialize_tolerance"
     )]
     pub tolerance: Option<Tolerance>,
-    /// The key a general tolerance by decimal places looks the dimension up
-    /// by; not the places it displays.
+    /// The number of decimal places the source stores for the dimension.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

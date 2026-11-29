@@ -56,6 +56,29 @@ fn removed_process_members_are_ignored_and_reported() {
     assert!(written["scope"].get("process").is_none());
 }
 
+#[test]
+fn removed_product_members_are_ignored_and_reported() {
+    let (ir, mut value) = wire();
+    let definition = &mut value["model"]["product_definitions"][0];
+    definition["general_tolerance"] = json!({"linear": {"kind": "uniform"}});
+    definition["generated_from"] = json!({"configuration": {"kind": "named", "value": "base"}});
+    definition["representations"] = json!([]);
+    definition["active"] = json!(false);
+    let read = read(value.to_string().as_bytes());
+    assert_eq!(read.document, ir);
+    assert_eq!(codes(&read.report), vec!["read/member.ignored"; 4]);
+    let written = json::to_value(&read.document).unwrap();
+    let definition = &written["model"]["product_definitions"][0];
+    for key in [
+        "general_tolerance",
+        "generated_from",
+        "representations",
+        "active",
+    ] {
+        assert!(definition.get(key).is_none(), "{key}");
+    }
+}
+
 /// A scope that breaks a rule of §2.1 is read and written as stated; the
 /// breach is a part 10 finding (§3.3).
 #[test]
@@ -668,7 +691,6 @@ fn a_record_past_the_expression_bound_is_given_up() {
         value: None,
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: std::collections::BTreeMap::new(),
         source_settings: std::collections::BTreeMap::new(),

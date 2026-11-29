@@ -834,15 +834,15 @@ impl super::Builder<'_, '_, '_, '_> {
             },
             placement: None,
             component: Some(component),
-            driven_by: None,
             native_ref: Some(path.to_owned()),
         });
         Some(id)
     }
 
     /// The definition a joint at `path` belongs to, with the occurrence path
-    /// from it to each body: the prototype of the nearest occurrence prim
-    /// above the joint that places both bodies, or the stage.
+    /// from it to each body: the stage for a world side, otherwise the
+    /// nearest occurrence prim above the joint that places both bodies, or
+    /// the stage. A shared ancestor cannot state a world joint per instance.
     fn joint_component(
         &self,
         path: &str,
@@ -862,6 +862,7 @@ impl super::Builder<'_, '_, '_, '_> {
             None
         };
         let mut candidates = Vec::new();
+        let world = bodies.iter().any(Option::is_none);
         let mut prefix = path;
         while let Some(end) = prefix.rfind('/').filter(|end| *end > 0) {
             prefix = &prefix[..end];
@@ -871,8 +872,16 @@ impl super::Builder<'_, '_, '_, '_> {
                 .iter()
                 .find(|record| record.id == occurrence)
             {
+                if world
+                    && products::sole_placement(&model.occurrences, &placed.prototype).is_none()
+                {
+                    return None;
+                }
                 candidates.push(placed.prototype.clone());
             }
+        }
+        if world {
+            candidates.clear();
         }
         candidates.push(crate::ids::stage());
         candidates.into_iter().find_map(|component| {

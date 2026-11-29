@@ -1317,7 +1317,7 @@ fn owner_conflict() -> (
             cadmpeg_core::serde_erase::json::from_value(json!({
                 "id": crate::ids::neutral_component_id(&space.context_uuid), "kind": "part",
                 "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [],
-                "instance_bodies": [], "representations": [], "bodies": []
+                "instance_bodies": [], "bodies": []
             }))
             .unwrap(),
         );

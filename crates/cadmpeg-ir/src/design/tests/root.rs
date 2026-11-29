@@ -45,7 +45,6 @@ fn every_design_root_type_round_trips() {
     check(f, "CurrentState", root::current_states());
     check(f, "OccurrenceDesign", root::occurrence_designs());
     check(f, "DesignScope", root::design_scopes());
-    check(f, "Driver", root::drivers());
     check(f, "FuzzyTolerance", root::fuzzy_tolerances());
     check(f, "LinkState", root::link_states());
     check(f, "Link", root::links());
