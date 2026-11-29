@@ -660,16 +660,20 @@ fn helix_starts() -> Vec<HelixStart> {
 fn helix_laws() -> Vec<HelixLaw> {
     vec![
         HelixLaw::PitchHeight {
-            pitch: lit(positive(2.0)),
-            height: lit(positive(10.0)),
+            pitch: Some(lit(positive(2.0))),
+            height: Some(lit(positive(10.0))),
         },
         HelixLaw::PitchTurns {
-            pitch: lit(positive(2.0)),
-            turns: lit(positive_real(5.0)),
+            pitch: Some(lit(positive(2.0))),
+            turns: Some(lit(positive_real(5.0))),
         },
         HelixLaw::HeightTurns {
-            height: bound(1),
-            turns: lit(positive_real(2.5)),
+            height: Some(bound(1)),
+            turns: Some(lit(positive_real(2.5))),
+        },
+        HelixLaw::PitchHeight {
+            pitch: None,
+            height: Some(lit(positive(10.0))),
         },
         HelixLaw::Native(text("inventor:coil_type:spiral")),
     ]
@@ -689,8 +693,8 @@ fn helix_tapers() -> Vec<HelixTaper> {
 fn spiral_laws() -> Vec<SpiralLaw> {
     vec![
         SpiralLaw::PitchTurns {
-            pitch: lit(NonZeroLength::new(-1.5).unwrap()),
-            turns: lit(positive_real(3.0)),
+            pitch: Some(lit(NonZeroLength::new(-1.5).unwrap())),
+            turns: Some(lit(positive_real(3.0))),
         },
         SpiralLaw::EndRadiusTurns {
             end: lit(positive(12.0)),
@@ -803,67 +807,83 @@ fn primitive_shapes() -> Vec<PrimitiveShape> {
     let latitudes = Some([lit(angle(-0.5)), lit(angle(0.5))]);
     vec![
         PrimitiveShape::Box {
-            size: [lit(positive(1.0)), lit(positive(2.0)), bound(1)],
+            size: [Some(lit(positive(1.0))), None, None],
         },
         PrimitiveShape::Cylinder {
-            radius: RadialDimension::Radius(lit(positive(2.0))),
-            height: lit(positive(5.0)),
+            radius: None,
+            height: None,
+            angle: None,
+        },
+        PrimitiveShape::Box {
+            size: [
+                Some(lit(positive(1.0))),
+                Some(lit(positive(2.0))),
+                Some(bound(1)),
+            ],
+        },
+        PrimitiveShape::Cylinder {
+            radius: Some(RadialDimension::Radius(lit(positive(2.0)))),
+            height: Some(lit(positive(5.0))),
             angle: Some(lit(angle(3.0))),
         },
         PrimitiveShape::Cylinder {
-            radius: RadialDimension::Diameter(lit(positive(4.0))),
-            height: lit(positive(5.0)),
+            radius: Some(RadialDimension::Diameter(lit(positive(4.0)))),
+            height: Some(lit(positive(5.0))),
             angle: None,
         },
         PrimitiveShape::Cone {
             radii: [
-                RadialDimension::Radius(lit(nonnegative(2.0))),
-                RadialDimension::Radius(lit(nonnegative(0.0))),
+                Some(RadialDimension::Radius(lit(nonnegative(2.0)))),
+                Some(RadialDimension::Radius(lit(nonnegative(0.0)))),
             ],
-            height: lit(positive(3.0)),
+            height: Some(lit(positive(3.0))),
             angle: Some(lit(angle(1.0))),
         },
         PrimitiveShape::Sphere {
-            radius: RadialDimension::Radius(lit(positive(5.0))),
+            radius: Some(RadialDimension::Radius(lit(positive(5.0)))),
             latitudes: latitudes.clone(),
             longitude: Some(lit(angle(6.0))),
         },
         PrimitiveShape::Sphere {
-            radius: RadialDimension::Diameter(lit(positive(10.0))),
+            radius: Some(RadialDimension::Diameter(lit(positive(10.0)))),
             latitudes: None,
             longitude: None,
         },
         PrimitiveShape::Torus {
             radii: [
-                RadialDimension::Radius(lit(positive(10.0))),
-                RadialDimension::Radius(lit(positive(2.0))),
+                Some(RadialDimension::Radius(lit(positive(10.0)))),
+                Some(RadialDimension::Radius(lit(positive(2.0)))),
             ],
             latitudes: latitudes.clone(),
             longitude: None,
         },
         PrimitiveShape::Ellipsoid {
-            radii: [lit(positive(3.0)), lit(positive(2.0)), lit(positive(1.0))],
+            radii: [
+                Some(lit(positive(3.0))),
+                Some(lit(positive(2.0))),
+                Some(lit(positive(1.0))),
+            ],
             latitudes,
             longitude: Some(lit(angle(2.0))),
         },
         PrimitiveShape::Prism {
-            sides: lit(6),
-            circumradius: lit(positive(2.0)),
-            height: lit(positive(10.0)),
+            sides: Some(lit(6)),
+            circumradius: Some(lit(positive(2.0))),
+            height: Some(lit(positive(10.0))),
         },
         PrimitiveShape::Wedge {
-            y: [lit(length(0.0)), lit(length(10.0))],
+            y: [Some(lit(length(0.0))), Some(lit(length(10.0)))],
             base: [
-                lit(length(0.0)),
-                lit(length(10.0)),
-                lit(length(0.0)),
-                lit(length(10.0)),
+                Some(lit(length(0.0))),
+                Some(lit(length(10.0))),
+                Some(lit(length(0.0))),
+                Some(lit(length(10.0))),
             ],
             top: [
-                lit(length(2.0)),
-                lit(length(8.0)),
-                lit(length(2.0)),
-                lit(length(8.0)),
+                Some(lit(length(2.0))),
+                Some(lit(length(8.0))),
+                Some(lit(length(2.0))),
+                Some(lit(length(8.0))),
             ],
         },
         PrimitiveShape::Plane {

@@ -1983,7 +1983,7 @@ fn keep_feature(ir: &mut CadIr, holder: &Holder, gone: &BTreeSet<String>) -> boo
     for feature in records_mut(&mut ir.design.features, &holder.id) {
         let operation = &mut feature.definition.operation;
         *operation = match operation.family() {
-            Some(family) => FeatureOperation::Unresolved { family },
+            Some(family) => FeatureOperation::unresolved(family),
             None => FeatureOperation::Native {
                 kind: crate::codec_name!("cadir:unread"),
                 native_options: BTreeMap::new(),

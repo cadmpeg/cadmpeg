@@ -140,7 +140,7 @@ fn an_assembly_context_is_pairs_beside_the_operation() {
     assert_eq!(
         wire,
         json!({
-            "operation": {"kind": "unresolved", "value": {"family": "hole"}},
+            "operation": {"kind": "unresolved", "value": {"family": "hole", "native_options": {}, "source_settings": {}}},
             "assembly": {"participants": [
                 [null, selections[0]],
                 [{"kind": "definitions"}, selections[1]],
@@ -169,10 +169,10 @@ fn the_operation_arms_take_the_adjacent_tag() {
     assert!(serde_json::from_str::<FeatureOperation>(r#"{"kind":"material_removal"}"#).is_err());
     assert!(serde_json::from_str::<OperationFamily>(r#""material_removal""#).is_err());
     assert_eq!(
-        to_value(&FeatureOperation::Unresolved {
-            family: OperationFamily::HelicalSweep
-        }),
-        json!({"kind": "unresolved", "value": {"family": "helical_sweep"}})
+        to_value(&FeatureOperation::unresolved(OperationFamily::HelicalSweep)),
+        json!({"kind": "unresolved", "value": {
+            "family": "helical_sweep", "native_options": {}, "source_settings": {},
+        }})
     );
     assert_eq!(
         to_value(&FeatureOperation::Stored {

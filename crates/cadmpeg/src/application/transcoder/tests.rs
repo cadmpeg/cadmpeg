@@ -1146,9 +1146,7 @@ fn the_sidecar_keeps_the_annotations_of_a_written_record_that_shares_an_omitted_
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Extrude,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,

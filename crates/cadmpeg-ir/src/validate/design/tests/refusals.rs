@@ -46,7 +46,7 @@ fn after_feature(name: &str) -> Value {
 fn rolled_back(pick: &Value) -> CadIr {
     let a = feature(
         "a",
-        json!({"kind": "unresolved", "value": {"family": "extrude"}}),
+        json!({"kind": "unresolved", "value": {"family": "extrude", "native_options": {}, "source_settings": {}}}),
     );
     let b = feature(
         "b",

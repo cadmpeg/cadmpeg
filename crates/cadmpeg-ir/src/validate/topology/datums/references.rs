@@ -139,6 +139,7 @@ impl References<'_, '_, '_> {
                 EntityKind::SpatialSketch,
                 "native owner must name a spatial sketch",
             ),
+            NativeOwner::Container(id) => self.undeclared(id.as_str(), "container"),
         }
     }
     fn name(&mut self, value: &TopoName) -> Result<(), CodecError> {
@@ -368,7 +369,8 @@ impl References<'_, '_, '_> {
                 EntityKind::SpatialSketchEntity,
                 "selection target must name a spatial sketch entity",
             ),
-            PickTarget::Principal {
+            PickTarget::ContainerResult(id)
+            | PickTarget::Principal {
                 container: Some(id),
                 ..
             } => self.undeclared(id.as_str(), "container"),

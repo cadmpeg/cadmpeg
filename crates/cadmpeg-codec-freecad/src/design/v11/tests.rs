@@ -506,7 +506,8 @@ fn a_part_section_states_its_placement() {
     assert!(matches!(
         section.definition.operation,
         FeatureOperation::Unresolved {
-            family: OperationFamily::Curve
+            family: OperationFamily::Curve,
+            ..
         }
     ));
     // A section applies its `Placement` to its result (§5.10).

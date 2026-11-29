@@ -386,13 +386,13 @@ impl<Q: Bound> Walk for Spacing<Q> {
                 Ok(())
             }
             Self::Pitch { count, pitch } => {
-                count.walk(into)?;
-                pitch.walk(into)?;
+                into.operand(count.as_ref(), "Spacing::Pitch.count")?;
+                into.operand(pitch.as_ref(), "Spacing::Pitch.pitch")?;
                 Ok(())
             }
             Self::Span { count, span } => {
-                count.walk(into)?;
-                span.walk(into)?;
+                into.operand(count.as_ref(), "Spacing::Span.count")?;
+                into.operand(span.as_ref(), "Spacing::Span.span")?;
                 Ok(())
             }
             Self::PitchSpan { pitch, span } => {

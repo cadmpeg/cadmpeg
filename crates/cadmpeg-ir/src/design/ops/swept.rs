@@ -915,23 +915,53 @@ pub enum HelixLaw {
     /// Pitch and height.
     PitchHeight {
         /// The pitch.
-        pitch: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_pitch"
+        )]
+        pitch: Option<Dimension<PositiveLength>>,
         /// The height.
-        height: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_height"
+        )]
+        height: Option<Dimension<PositiveLength>>,
     },
     /// Pitch and turns.
     PitchTurns {
         /// The pitch.
-        pitch: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_pitch"
+        )]
+        pitch: Option<Dimension<PositiveLength>>,
         /// The number of turns.
-        turns: Dimension<PositiveReal>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_turns"
+        )]
+        turns: Option<Dimension<PositiveReal>>,
     },
     /// Height and turns.
     HeightTurns {
         /// The height.
-        height: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_height"
+        )]
+        height: Option<Dimension<PositiveLength>>,
         /// The number of turns.
-        turns: Dimension<PositiveReal>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_turns"
+        )]
+        turns: Option<Dimension<PositiveReal>>,
     },
     /// A source law whose meaning is not established.
     Native(NonBlankString),
@@ -963,9 +993,19 @@ pub enum SpiralLaw {
     /// Pitch and turns.
     PitchTurns {
         /// The radial growth per turn.
-        pitch: Dimension<NonZeroLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_pitch"
+        )]
+        pitch: Option<Dimension<NonZeroLength>>,
         /// The number of turns.
-        turns: Dimension<PositiveReal>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_turns"
+        )]
+        turns: Option<Dimension<PositiveReal>>,
     },
     /// End radius and turns.
     EndRadiusTurns {
@@ -1139,14 +1179,24 @@ pub enum PrimitiveShape {
     /// A box spanning the frame's positive octant.
     Box {
         /// The sizes along x, y, and z.
-        size: [Dimension<PositiveLength>; 3],
+        size: [Option<Dimension<PositiveLength>>; 3],
     },
     /// A cylinder standing on the frame's xy plane about +z.
     Cylinder {
         /// The radius.
-        radius: RadialDimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_radius"
+        )]
+        radius: Option<RadialDimension<PositiveLength>>,
         /// The height.
-        height: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_height"
+        )]
+        height: Option<Dimension<PositiveLength>>,
         /// Sweep from +x about +z, right-handed, for a partial cylinder.
         #[serde(
             default,
@@ -1158,9 +1208,14 @@ pub enum PrimitiveShape {
     /// A cone standing on the frame's xy plane about +z.
     Cone {
         /// The radii at the base and at the top.
-        radii: [RadialDimension<NonNegativeLength>; 2],
+        radii: [Option<RadialDimension<NonNegativeLength>>; 2],
         /// The height.
-        height: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_height"
+        )]
+        height: Option<Dimension<PositiveLength>>,
         /// Sweep from +x about +z, right-handed, for a partial cone.
         #[serde(
             default,
@@ -1172,7 +1227,12 @@ pub enum PrimitiveShape {
     /// A sphere centred on the frame's origin.
     Sphere {
         /// The radius.
-        radius: RadialDimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_radius"
+        )]
+        radius: Option<RadialDimension<PositiveLength>>,
         /// Latitudes from the xy plane toward +z, in increasing order.
         #[serde(
             default,
@@ -1191,7 +1251,7 @@ pub enum PrimitiveShape {
     /// A torus centred on the frame's origin, about z.
     Torus {
         /// The major radius followed by the minor radius.
-        radii: [RadialDimension<PositiveLength>; 2],
+        radii: [Option<RadialDimension<PositiveLength>>; 2],
         /// Minor-circle angles from the outward radial direction toward +z, in increasing order.
         #[serde(
             default,
@@ -1211,7 +1271,7 @@ pub enum PrimitiveShape {
     /// `radii[1]` and along z to `radii[2]`.
     Ellipsoid {
         /// The radii along x, y, and z.
-        radii: [Dimension<PositiveLength>; 3],
+        radii: [Option<Dimension<PositiveLength>>; 3],
         /// The latitudes that bound it, as they bound the sphere before the
         /// scaling.
         #[serde(
@@ -1233,22 +1293,37 @@ pub enum PrimitiveShape {
     /// vertex lies on the frame's x axis.
     Prism {
         /// The number of vertices, at least 3.
-        sides: Dimension<u32>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_sides"
+        )]
+        sides: Option<Dimension<u32>>,
         /// The radius of the circle the vertices lie on.
-        circumradius: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_circumradius"
+        )]
+        circumradius: Option<Dimension<PositiveLength>>,
         /// The extrusion along z.
-        height: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_height"
+        )]
+        height: Option<Dimension<PositiveLength>>,
     },
     /// The solid between two rectangles normal to y.
     Wedge {
         /// The y of the base rectangle and of the top rectangle.
-        y: [Dimension<Length>; 2],
+        y: [Option<Dimension<Length>>; 2],
         /// The base rectangle at `y[0]`: x from `base[0]` to `base[1]`, z
         /// from `base[2]` to `base[3]`.
-        base: [Dimension<Length>; 4],
+        base: [Option<Dimension<Length>>; 4],
         /// The top rectangle at `y[1]`: x from `top[0]` to `top[1]`, z from
         /// `top[2]` to `top[3]`.
-        top: [Dimension<Length>; 4],
+        top: [Option<Dimension<Length>>; 4],
     },
     /// The rectangular face x in [0, `size[0]`], y in [0, `size[1]`] of the
     /// frame's xy plane, a sheet.
@@ -1762,6 +1837,7 @@ cadmpeg_core::named_optional_field!(deserialize_apex<T>, T, "apex");
 cadmpeg_core::named_optional_field!(deserialize_axis<T>, T, "axis");
 cadmpeg_core::named_optional_field!(deserialize_boolean<T>, T, "boolean");
 cadmpeg_core::named_optional_field!(deserialize_closed<T>, T, "closed");
+cadmpeg_core::named_optional_field!(deserialize_circumradius<T>, T, "circumradius");
 cadmpeg_core::named_optional_field!(deserialize_condition<T>, T, "condition");
 cadmpeg_core::named_optional_field!(deserialize_correspondence<T>, T, "correspondence");
 cadmpeg_core::named_optional_field!(deserialize_curvilinear<T>, T, "curvilinear");
@@ -1776,6 +1852,7 @@ cadmpeg_core::named_optional_field!(deserialize_flip<T>, T, "flip");
 cadmpeg_core::named_optional_field!(deserialize_flipped<T>, T, "flipped");
 cadmpeg_core::named_optional_field!(deserialize_growth<T>, T, "growth");
 cadmpeg_core::named_optional_field!(deserialize_hand<T>, T, "hand");
+cadmpeg_core::named_optional_field!(deserialize_height<T>, T, "height");
 cadmpeg_core::named_optional_field!(deserialize_holes<T>, T, "holes");
 cadmpeg_core::named_optional_field!(deserialize_influence<T>, T, "influence");
 cadmpeg_core::named_optional_field!(deserialize_inner<T>, T, "inner");
@@ -1800,7 +1877,9 @@ cadmpeg_core::named_optional_field!(deserialize_origin<T>, T, "origin");
 cadmpeg_core::named_optional_field!(deserialize_outer<T>, T, "outer");
 cadmpeg_core::named_optional_field!(deserialize_outer_join<T>, T, "outer_join");
 cadmpeg_core::named_optional_field!(deserialize_outside<T>, T, "outside");
+cadmpeg_core::named_optional_field!(deserialize_pitch<T>, T, "pitch");
 cadmpeg_core::named_optional_field!(deserialize_placement<T>, T, "placement");
+cadmpeg_core::named_optional_field!(deserialize_radius<T>, T, "radius");
 cadmpeg_core::named_optional_field!(deserialize_rebuild<T>, T, "rebuild");
 cadmpeg_core::named_optional_field!(deserialize_relimit<T>, T, "relimit");
 cadmpeg_core::named_optional_field!(deserialize_reversed<T>, T, "reversed");
@@ -1811,6 +1890,7 @@ cadmpeg_core::named_optional_field!(deserialize_seam<T>, T, "seam");
 cadmpeg_core::named_optional_field!(deserialize_section_law<T>, T, "section_law");
 cadmpeg_core::named_optional_field!(deserialize_sections<T>, T, "sections");
 cadmpeg_core::named_optional_field!(deserialize_sheet_cut<T>, T, "sheet_cut");
+cadmpeg_core::named_optional_field!(deserialize_sides<T>, T, "sides");
 cadmpeg_core::named_optional_field!(deserialize_smoothing<T>, T, "smoothing");
 cadmpeg_core::named_optional_field!(deserialize_span<T>, T, "span");
 cadmpeg_core::named_optional_field!(deserialize_spine<T>, T, "spine");
@@ -1827,6 +1907,7 @@ cadmpeg_core::named_optional_field!(deserialize_tolerance<T>, T, "tolerance");
 cadmpeg_core::named_optional_field!(deserialize_transition<T>, T, "transition");
 cadmpeg_core::named_optional_field!(deserialize_trim_support<T>, T, "trim_support");
 cadmpeg_core::named_optional_field!(deserialize_turn<T>, T, "turn");
+cadmpeg_core::named_optional_field!(deserialize_turns<T>, T, "turns");
 cadmpeg_core::named_optional_field!(deserialize_twist<T>, T, "twist");
 cadmpeg_core::named_optional_field!(deserialize_weight<T>, T, "weight");
 

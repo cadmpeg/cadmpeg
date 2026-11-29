@@ -152,8 +152,6 @@ fn a_partial_turn_circular_pattern_stays_unresolved() {
         timeline_feature(&timeline, "CirPattern1")
             .definition
             .operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Pattern
-        }
+        FeatureOperation::unresolved(OperationFamily::Pattern)
     );
 }

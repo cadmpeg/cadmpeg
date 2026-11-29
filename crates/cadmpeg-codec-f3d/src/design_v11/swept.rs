@@ -12,11 +12,8 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{
     DraftNeutral, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HoleDraft,
 };
-use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOption, SolidOutput, Targets,
-};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, NativeOption, SolidOutput};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
-use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::features::extents::{
     ExtrudeDirection as OldDirection, ExtrudeExtent, ExtrudeStart, LinearTermination,
 };
@@ -68,39 +65,6 @@ pub(super) fn project(
             .and_modify(|entry| *entry = None)
             .or_insert(Some(scope));
     }
-    let mut empty_inputs = BTreeMap::new();
-    for input in &model.feature_input_topologies {
-        let empty = input.native_ref.is_some()
-            && input.bodies.is_empty()
-            && input.faces.is_empty()
-            && input.edges.is_empty()
-            && input.vertices.is_empty();
-        empty_inputs
-            .entry(&input.input_of)
-            .and_modify(|value| *value = None)
-            .or_insert(Some(empty));
-    }
-    let first_solid =
-        |id: &FeatureId,
-         output: &mut SolidOutput,
-         settings: &mut cadmpeg_ir::design::options::NativeOptions| {
-            if empty_inputs.get(id) == Some(&Some(true))
-                && output.body == Some(BodyForm::Solid)
-                && matches!(
-                    output.boolean,
-                    Some(Boolean::Apply {
-                        op: BooleanOp::Join,
-                        ..
-                    })
-                )
-            {
-                output.boolean = Some(Boolean::NewBody);
-                settings.insert(
-                    cadmpeg_ir::codec_name!("f3d:operation"),
-                    NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!("join"))),
-                );
-            }
-        };
     for feature in features {
         let Some(Some(source)) = legacy.get(&feature.id) else {
             continue;
@@ -112,7 +76,7 @@ pub(super) fn project(
         let parameters = owned_parameters
             .get(&feature.id)
             .map_or(&[][..], Vec::as_slice);
-        if let Some((mut value, mut omitted, face_losses)) = extrude(
+        if let Some((value, mut omitted, face_losses)) = extrude(
             operation,
             &feature.id,
             model,
@@ -124,7 +88,6 @@ pub(super) fn project(
                 .as_deref()
                 .and_then(|id| scoped.get(id).copied().flatten()),
         ) {
-            first_solid(&feature.id, &mut value.output, &mut value.source_settings);
             for reason in face_losses {
                 losses.push(F3dLossCode::FeatureSweptDesignOperandOmitted.note(format!(
                     "feature {}: the design extrude does not state {}.",
@@ -143,7 +106,7 @@ pub(super) fn project(
                     omitted.join(", ")
                 )));
             }
-        } else if let Some((mut value, omitted, face_losses)) = super::revolve::project(
+        } else if let Some((value, omitted, face_losses)) = super::revolve::project(
             operation,
             &feature.id,
             model,
@@ -155,7 +118,6 @@ pub(super) fn project(
                 .as_deref()
                 .and_then(|id| scoped.get(id).copied().flatten()),
         ) {
-            first_solid(&feature.id, &mut value.output, &mut value.source_settings);
             feature.definition.operation = FeatureOperation::Revolve(Box::new(value));
             for reason in face_losses {
                 losses.push(F3dLossCode::FeatureSweptDesignOperandOmitted.note(format!(
@@ -175,14 +137,7 @@ pub(super) fn project(
 }
 
 pub(super) fn output(op: OldBoolean, solid: Option<bool>) -> SolidOutput {
-    let apply = |op| Boolean::Apply {
-        op,
-        targets: Some(Targets::Selected(Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: None,
-        })),
-    };
+    let apply = |op| Boolean::Apply { op, targets: None };
     SolidOutput {
         body: solid.map(|solid| {
             if solid {
@@ -1067,9 +1022,7 @@ mod tests {
                 name: None,
                 suppressed: None,
                 definition: FeatureDefinition {
-                    operation: FeatureOperation::Unresolved {
-                        family: OperationFamily::Extrude,
-                    },
+                    operation: FeatureOperation::unresolved(OperationFamily::Extrude),
                     assembly: None,
                     refine: None,
                     fuzzy_tolerance: None,
@@ -1239,7 +1192,7 @@ mod tests {
     fn feature_projection_states_the_section_and_extent() {
         use cadmpeg_ir::design::feature::{FeatureDefinition, OperationFamily};
         use cadmpeg_ir::design::selection::Picks;
-        use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureInputTopology};
+        use cadmpeg_ir::features::evaluation::FeatureEvaluation;
         use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
         use cadmpeg_ir::features::{
             Feature as LegacyFeature, FeatureContent, FeatureDefinition as LegacyDefinition,
@@ -1283,9 +1236,7 @@ mod tests {
             name: None,
             suppressed: None,
             definition: FeatureDefinition {
-                operation: FeatureOperation::Unresolved {
-                    family: OperationFamily::Extrude,
-                },
+                operation: FeatureOperation::unresolved(OperationFamily::Extrude),
                 assembly: None,
                 refine: None,
                 fuzzy_tolerance: None,
@@ -1319,82 +1270,5 @@ mod tests {
             })
         );
         assert!(losses.is_empty());
-        let mut definition = model.features[0].evaluation.definition().clone();
-        let LegacyDefinition::Operation(OldOperation::Extrude { op, .. }) = &mut definition else {
-            panic!("extrude")
-        };
-        *op = OldBoolean::Join;
-        model.features[0].evaluation.set_definition(definition);
-        let input = FeatureInputTopology {
-            id: cadmpeg_ir::ids::FeatureInputTopologyId::mint("f3d:history-input:state#empty")
-                .unwrap(),
-            input_of: features[0].id.clone(),
-            bodies: DistinctMembers::default(),
-            faces: DistinctMembers::default(),
-            edges: DistinctMembers::default(),
-            vertices: DistinctMembers::default(),
-            edge_geometry: Vec::new(),
-            face_owners: Vec::new(),
-            face_geometry: Vec::new(),
-            body_writers: Vec::new(),
-            native_ref: Some("f3d:history:state#empty".into()),
-        };
-        model.feature_input_topologies.push(input.clone());
-        project(
-            &mut features,
-            &model,
-            &super::super::sketch::Sketches::default(),
-            &[],
-            &[],
-            &mut Vec::new(),
-        );
-        let FeatureOperation::Extrude(extrude) = &features[0].definition.operation else {
-            panic!("extrude")
-        };
-        assert_eq!(extrude.output.boolean, Some(Boolean::NewBody));
-        assert_eq!(
-            extrude
-                .source_settings
-                .get(&cadmpeg_ir::codec_name!("f3d:operation")),
-            Some(&NativeOption::Text(Dimension::Literal(
-                cadmpeg_core::nonblank_literal!("join")
-            )))
-        );
-        model.feature_input_topologies.push(input);
-        project(
-            &mut features,
-            &model,
-            &super::super::sketch::Sketches::default(),
-            &[],
-            &[],
-            &mut Vec::new(),
-        );
-        let FeatureOperation::Extrude(extrude) = &features[0].definition.operation else {
-            panic!("extrude")
-        };
-        assert!(matches!(
-            extrude.output.boolean,
-            Some(Boolean::Apply {
-                op: BooleanOp::Join,
-                ..
-            })
-        ));
-    }
-
-    #[test]
-    fn unread_boolean_targets_are_not_implicit_body_targets() {
-        for operation in [OldBoolean::Join, OldBoolean::Cut, OldBoolean::Intersect] {
-            let result = output(operation, Some(true));
-            assert!(matches!(
-                result.boolean,
-                Some(Boolean::Apply {
-                    targets: Some(Targets::Selected(Selection {
-                        picks: Picks::Unread,
-                        ..
-                    })),
-                    ..
-                })
-            ));
-        }
     }
 }

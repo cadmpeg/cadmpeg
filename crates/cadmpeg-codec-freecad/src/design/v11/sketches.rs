@@ -199,7 +199,8 @@ pub(super) fn project(
         matches!(
             feature.definition.operation,
             FeatureOperation::Unresolved {
-                family: OperationFamily::Sketch
+                family: OperationFamily::Sketch,
+                ..
             }
         )
         .then(|| sketches.get(&feature.id).copied())
@@ -212,7 +213,8 @@ pub(super) fn project(
                 let datum = matches!(
                     feature.definition.operation,
                     FeatureOperation::Unresolved {
-                        family: OperationFamily::Datum
+                        family: OperationFamily::Datum,
+                        ..
                     }
                 );
                 Some((feature.native_ref.clone()?, (feature.id.clone(), datum)))

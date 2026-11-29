@@ -396,6 +396,7 @@ fn expression(
     Expression::Source {
         dialect: ExpressionDialect::Creo,
         tokens,
+        unplaced: Vec::new(),
     }
 }
 
@@ -419,6 +420,7 @@ fn whole_reference(
     Expression::Source {
         dialect: ExpressionDialect::Creo,
         tokens: vec![ExpressionToken::Text(text.to_owned())],
+        unplaced: Vec::new(),
     }
 }
 

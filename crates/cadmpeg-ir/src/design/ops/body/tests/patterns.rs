@@ -65,12 +65,12 @@ fn loci() -> Vec<Locus> {
 fn length_spacings() -> Vec<Spacing<Length>> {
     vec![
         Spacing::Pitch {
-            count: literal(4),
-            pitch: literal(length(2.5)),
+            count: Some(literal(4)),
+            pitch: Some(literal(length(2.5))),
         },
         Spacing::Span {
-            count: parameter(1),
-            span: parameter(2),
+            count: Some(parameter(1)),
+            span: Some(parameter(2)),
         },
         Spacing::PitchSpan {
             pitch: literal(length(2.0)),
@@ -97,12 +97,12 @@ fn length_spacings() -> Vec<Spacing<Length>> {
 fn angle_spacings() -> Vec<Spacing<Angle>> {
     vec![
         Spacing::Pitch {
-            count: literal(6),
-            pitch: literal(angle(1.0)),
+            count: Some(literal(6)),
+            pitch: Some(literal(angle(1.0))),
         },
         Spacing::Span {
-            count: literal(4),
-            span: literal(angle(3.0)),
+            count: Some(literal(4)),
+            span: Some(literal(angle(3.0))),
         },
         Spacing::Fit { count: literal(8) },
         Spacing::List(Vec::new()),
@@ -122,8 +122,8 @@ fn length_sides() -> Vec<RunSides<Length>> {
             extent: None,
         },
         RunSides::Reverse(Box::new(Spacing::Pitch {
-            count: literal(2),
-            pitch: literal(length(5.0)),
+            count: Some(literal(2)),
+            pitch: Some(literal(length(5.0))),
         })),
     ]
 }
@@ -143,8 +143,8 @@ fn length_runs() -> Vec<PatternRun<Length>> {
     vec![
         PatternRun {
             spacing: Spacing::Pitch {
-                count: literal(3),
-                pitch: literal(length(4.0)),
+                count: Some(literal(3)),
+                pitch: Some(literal(length(4.0))),
             },
             sides: Some(RunSides::Against),
             seed: Some(literal(1)),
@@ -163,8 +163,8 @@ fn angle_runs() -> Vec<PatternRun<Angle>> {
     vec![
         PatternRun {
             spacing: Spacing::Span {
-                count: literal(6),
-                span: literal(angle(std::f64::consts::TAU)),
+                count: Some(literal(6)),
+                span: Some(literal(angle(std::f64::consts::TAU))),
             },
             sides: Some(RunSides::Symmetric {
                 count: Some(SymmetricMeasure::PerSide),
@@ -175,8 +175,8 @@ fn angle_runs() -> Vec<PatternRun<Angle>> {
         },
         PatternRun {
             spacing: Spacing::Pitch {
-                count: literal(2),
-                pitch: literal(angle(0.5)),
+                count: Some(literal(2)),
+                pitch: Some(literal(angle(0.5))),
             },
             sides: None,
             seed: None,
@@ -414,6 +414,7 @@ fn expression_map() -> BTreeMap<ParameterId, Expression> {
             Expression::Source {
                 dialect: ExpressionDialect::SolidWorks,
                 tokens: vec![ExpressionToken::Text("12mm".to_owned())],
+                unplaced: Vec::new(),
             },
         ),
     ])
@@ -577,8 +578,8 @@ fn every_pattern_is_a_feature_operation_arm() {
 #[test]
 fn the_examples_of_section_2_5() {
     let pitch = Spacing::<Length>::Pitch {
-        count: literal(4),
-        pitch: literal(length(2.5)),
+        count: Some(literal(4)),
+        pitch: Some(literal(length(2.5))),
     };
     assert_eq!(
         to_value(&pitch),

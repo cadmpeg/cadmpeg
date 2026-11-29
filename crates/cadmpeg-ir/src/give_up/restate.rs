@@ -631,18 +631,20 @@ impl<'a> Restate<'a> {
             return Fate::Clean;
         }
         match value.get("kind").and_then(Value::as_str) {
-            Some("source") => match value.pointer_mut("/value/tokens") {
-                Some(tokens) => {
-                    *tokens = Value::Array(Vec::new());
-                    Fate::Kept
+            Some("source") => {
+                for list in ["/value/tokens", "/value/unplaced"] {
+                    let Some(list) = value.pointer_mut(list) else {
+                        return Fate::Lost;
+                    };
+                    *list = Value::Array(Vec::new());
                 }
-                None => Fate::Lost,
-            },
+                Fate::Kept
+            }
             Some("neutral") => match &self.dialect {
                 Some(dialect) => {
                     *value = cadmpeg_core::json!({
                         "kind": "source",
-                        "value": {"dialect": dialect, "tokens": []}
+                        "value": {"dialect": dialect, "tokens": [], "unplaced": []}
                     });
                     Fate::Kept
                 }

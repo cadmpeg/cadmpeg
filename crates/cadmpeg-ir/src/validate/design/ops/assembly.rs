@@ -339,6 +339,7 @@ pub(super) fn check_joint(
                         FeatureOperation::Joint(_)
                         | FeatureOperation::Unresolved {
                             family: OperationFamily::Joint,
+                            ..
                         }
                         | FeatureOperation::Native { .. },
                     ) => true,
@@ -911,51 +912,63 @@ fn excluded_operation(operation: &FeatureOperation) -> Option<&'static str> {
         Op::Place(_)
         | Op::Unresolved {
             family: Family::Place,
+            ..
         } => Some("Place"),
         Op::PlaceSet(_)
         | Op::Unresolved {
             family: Family::PlaceSet,
+            ..
         } => Some("PlaceSet"),
         Op::Joint(_)
         | Op::Unresolved {
             family: Family::Joint,
+            ..
         } => Some("Joint"),
         Op::RigidGroup(_)
         | Op::Unresolved {
             family: Family::RigidGroup,
+            ..
         } => Some("RigidGroup"),
         Op::ComponentPattern(_)
         | Op::Unresolved {
             family: Family::ComponentPattern,
+            ..
         } => Some("ComponentPattern"),
         Op::MirrorComponents(_)
         | Op::Unresolved {
             family: Family::MirrorComponents,
+            ..
         } => Some("MirrorComponents"),
         Op::Stored { .. } => Some("Stored"),
         Op::DeleteBodies(_)
         | Op::Unresolved {
             family: Family::DeleteBodies,
+            ..
         } => Some("DeleteBodies"),
         Op::TransformBodies(_)
         | Op::Unresolved {
             family: Family::TransformBodies,
+            ..
         } => Some("TransformBodies"),
         Op::Flex(_)
         | Op::Unresolved {
             family: Family::Flex,
+            ..
         } => Some("Flex"),
         Op::Graft(_)
         | Op::Unresolved {
             family: Family::Graft,
+            ..
         } => Some("Graft"),
         Op::Knit(_)
         | Op::Unresolved {
             family: Family::Knit,
+            ..
         } => Some("Knit"),
         Op::Mesh(_)
         | Op::Unresolved {
             family: Family::Mesh,
+            ..
         } => Some("Mesh"),
         Op::Split(split) if matches!(split.mode, SplitMode::Mutual { .. }) => {
             Some("a Split in Mutual mode")

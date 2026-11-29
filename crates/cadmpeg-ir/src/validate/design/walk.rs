@@ -76,6 +76,11 @@ pub(super) struct Collect<'a, 'c> {
     pub(super) expressions: Vec<(ExpressionPlace<'a>, &'a Expression)>,
     /// The dimensions that bind a parameter.
     pub(super) dimensions: Vec<BoundDimension<'a>>,
+    /// The operands an operation needs and the record does not state, each
+    /// with the feature whose configured definition holds the operation.
+    pub(super) unread: Vec<(Option<&'a str>, &'static str)>,
+    /// The feature whose configured definition the walk is inside.
+    configured: Option<&'a str>,
     /// Whether the walk is inside an assembly context's participants.
     in_participants: bool,
     /// Whether the walk is inside the angle of a rotation step.
@@ -91,6 +96,8 @@ impl<'a, 'c> Collect<'a, 'c> {
             native_frames: Vec::new(),
             expressions: Vec::new(),
             dimensions: Vec::new(),
+            unread: Vec::new(),
+            configured: None,
             in_participants: false,
             in_rotation: false,
         }
@@ -102,6 +109,20 @@ impl<'a, 'c> Collect<'a, 'c> {
         expression: &'a Expression,
     ) {
         self.expressions.push((place, expression));
+    }
+
+    /// Walks `value`, an operand that only a feature marked `unstated` leaves
+    /// out.
+    fn operand<T: Walk>(
+        &mut self,
+        value: Option<&'a T>,
+        operand: &'static str,
+    ) -> Result<(), CodecError> {
+        if let Some(value) = value {
+            return value.walk(self);
+        }
+        self.unread.push((self.configured, operand));
+        Ok(())
     }
 
     /// Walks the angle of a rotation step.

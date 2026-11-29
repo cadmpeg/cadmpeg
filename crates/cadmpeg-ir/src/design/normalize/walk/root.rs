@@ -243,7 +243,12 @@ impl Walk for FeatureOperation {
                 tessellations: _,
                 origin,
             } => origin.walk(into),
-            Self::Native {
+            Self::Unresolved {
+                family: _,
+                native_options,
+                source_settings,
+            }
+            | Self::Native {
                 kind: _,
                 native_options,
                 source_settings,
@@ -252,10 +257,7 @@ impl Walk for FeatureOperation {
                 source_settings.walk(into)?;
                 Ok(())
             }
-            Self::Sketch(_)
-            | Self::SpatialSketch(_)
-            | Self::Spreadsheet(_)
-            | Self::Unresolved { family: _ } => Ok(()),
+            Self::Sketch(_) | Self::SpatialSketch(_) | Self::Spreadsheet(_) => Ok(()),
         }
     }
 }

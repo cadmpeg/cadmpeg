@@ -366,6 +366,7 @@ fn expression(
     Expression::Source {
         dialect: ExpressionDialect::Nx,
         tokens: tokens_out,
+        unplaced: Vec::new(),
     }
 }
 

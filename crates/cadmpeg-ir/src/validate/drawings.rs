@@ -298,9 +298,9 @@ mod tests {
                 name: None,
                 suppressed: None,
                 definition: crate::design::feature::FeatureDefinition {
-                    operation: crate::design::feature::FeatureOperation::Unresolved {
-                        family: crate::design::feature::OperationFamily::Extrude,
-                    },
+                    operation: crate::design::feature::FeatureOperation::unresolved(
+                        crate::design::feature::OperationFamily::Extrude,
+                    ),
                     assembly: None,
                     refine: None,
                     fuzzy_tolerance: None,

@@ -562,16 +562,36 @@ pub enum Spacing<Q> {
     /// Count and spacing between neighbours.
     Pitch {
         /// The number of instances.
-        count: Dimension<u32>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_count"
+        )]
+        count: Option<Dimension<u32>>,
         /// The spacing between neighbours.
-        pitch: Dimension<Q>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_pitch"
+        )]
+        pitch: Option<Dimension<Q>>,
     },
     /// Count and the distance or angle from the first instance to the last.
     Span {
         /// The number of instances.
-        count: Dimension<u32>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_count"
+        )]
+        count: Option<Dimension<u32>>,
         /// The distance or angle from the first instance to the last.
-        span: Dimension<Q>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_span"
+        )]
+        span: Option<Dimension<Q>>,
     },
     /// Spacing and total extent, with the count derived.
     PitchSpan {
@@ -1531,6 +1551,7 @@ cadmpeg_core::named_optional_field!(deserialize_seed<T>, T, "seed");
 cadmpeg_core::named_optional_field!(deserialize_seed_axis<T>, T, "seed_axis");
 cadmpeg_core::named_optional_field!(deserialize_seed_only<T>, T, "seed_only");
 cadmpeg_core::named_optional_field!(deserialize_sides<T>, T, "sides");
+cadmpeg_core::named_optional_field!(deserialize_span<T>, T, "span");
 cadmpeg_core::named_optional_field!(deserialize_start<T>, T, "start");
 cadmpeg_core::named_optional_field!(deserialize_stiffness<T>, T, "stiffness");
 cadmpeg_core::named_optional_field!(deserialize_stitch_tolerance<T>, T, "stitch_tolerance");

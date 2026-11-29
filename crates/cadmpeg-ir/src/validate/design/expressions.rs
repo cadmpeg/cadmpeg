@@ -163,7 +163,14 @@ pub(super) fn check_expression(
     }
     match expression {
         Expression::Neutral(neutral) => check_tree(index, site, &neutral.0, findings),
-        Expression::Source { tokens, .. } => check_tokens(site.entity, tokens, findings),
+        Expression::Source {
+            dialect: _,
+            tokens,
+            unplaced,
+        } => {
+            check_tokens(site.entity, tokens, findings);
+            check_unplaced(site.entity, tokens, unplaced, findings);
+        }
     }
 }
 
@@ -198,6 +205,33 @@ fn check_tokens<R>(entity: &str, tokens: &[ExpressionToken<R>], findings: &mut V
             crate::rule!(
                 "design.source-expression-holds-no-text-token",
                 "source expression holds no text token"
+            ),
+        );
+    }
+}
+
+/// A reference whose place in the text is not read is stated once, and not
+/// beside a token that places it.
+fn check_unplaced<R: PartialEq>(
+    entity: &str,
+    tokens: &[ExpressionToken<R>],
+    unplaced: &[R],
+    findings: &mut Vec<Finding>,
+) {
+    let repeated = unplaced.iter().enumerate().any(|(index, reference)| {
+        unplaced[..index].contains(reference)
+            || tokens
+                .iter()
+                .filter_map(ExpressionToken::reference)
+                .any(|placed| placed == reference)
+    });
+    if repeated {
+        super::error(
+            findings,
+            entity,
+            crate::rule!(
+                "design.source-expression-repeats-unplaced-reference",
+                "source expression states an unplaced reference twice, or beside its token"
             ),
         );
     }

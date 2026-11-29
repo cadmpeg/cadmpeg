@@ -327,8 +327,8 @@ fn a_break_corner_edge_is_no_shorter_than_the_sheet() {
         });
         assert_eq!(ruled(&ir, rule).len(), found, "thickness {thickness}");
     }
-    with(&mut ir, |_| FeatureOperation::Unresolved {
-        family: crate::design::feature::OperationFamily::Extrude,
+    with(&mut ir, |_| {
+        FeatureOperation::unresolved(crate::design::feature::OperationFamily::Extrude)
     });
     assert!(ruled(&ir, rule).is_empty());
 }

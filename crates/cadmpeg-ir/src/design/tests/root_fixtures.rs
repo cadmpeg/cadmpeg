@@ -387,6 +387,8 @@ pub(super) fn feature_operations() -> Vec<FeatureOperation> {
         },
         FeatureOperation::Unresolved {
             family: OperationFamily::Fillet,
+            native_options: native_options(),
+            source_settings: NativeOptions::new(),
         },
         FeatureOperation::Native {
             kind: crate::codec_name!("nx:untrim"),
@@ -405,17 +407,13 @@ pub(super) fn feature_definitions() -> Vec<FeatureDefinition> {
             fuzzy_tolerance: None,
         },
         FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Extrude,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
             assembly: None,
             refine: Some(false),
             fuzzy_tolerance: Some(FuzzyTolerance::Automatic),
         },
         FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Hole,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Hole),
             assembly: Some(AssemblyContext {
                 participants: BTreeMap::from([
                     (None, selections().remove(0)),

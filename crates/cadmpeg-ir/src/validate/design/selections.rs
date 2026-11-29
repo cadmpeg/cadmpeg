@@ -392,7 +392,7 @@ fn check_pick<'a>(
         }
     }
     check_datum_part(index, pick, at, findings);
-    check_principal(index, site, pick, findings);
+    check_container_target(index, site, pick, findings);
     match &pick.context {
         Some(PickContext::Occurrence(path)) => check_path(
             &index.records,
@@ -640,6 +640,7 @@ fn target_kind(target: &PickTarget) -> &'static str {
         PickTarget::Principal { .. } => "principal container",
         PickTarget::Feature(_) => "feature",
         PickTarget::FeatureResult(_) => "result's feature",
+        PickTarget::ContainerResult(_) => "result's container",
         PickTarget::TemplateInput { .. } => "template instance",
         PickTarget::Component => "component",
     }
@@ -675,7 +676,13 @@ fn target_exists(index: &DesignIndex<'_>, target: &PickTarget) -> bool {
             Some(NativeOwner::Feature(feature)) => {
                 index.records.features.contains_key(feature.as_str())
             }
+            Some(NativeOwner::Container(container)) => {
+                index.records.containers.contains_key(container.as_str())
+            }
         },
+        PickTarget::ContainerResult(container) => {
+            index.records.containers.contains_key(container.as_str())
+        }
         PickTarget::Principal { container, .. } => container
             .as_ref()
             .is_none_or(|container| index.records.containers.contains_key(container.as_str())),
@@ -806,18 +813,19 @@ fn check_datum_part(index: &DesignIndex<'_>, pick: &Picked, at: &str, findings: 
     }
 }
 
-/// `Principal.container` names an ordered container of the scope that spans
-/// the definition the pick resolves in (§5.1, §5.2).
-fn check_principal<'a>(
+/// `Principal.container` and `ContainerResult` name an ordered container of
+/// the scope that spans the definition the pick resolves in (§5.1, §5.2).
+fn check_container_target<'a>(
     index: &DesignIndex<'a>,
     site: Site<'a>,
     pick: &'a Picked,
     findings: &mut Vec<Finding>,
 ) {
-    let PickTarget::Principal {
+    let (PickTarget::Principal {
         container: Some(container),
         ..
-    } = &pick.target
+    }
+    | PickTarget::ContainerResult(container)) = &pick.target
     else {
         return;
     };
@@ -834,7 +842,7 @@ fn check_principal<'a>(
         if definition != scope.as_str()
             && !index.records.may_span(scope.as_str(), definition));
     if !ordered || elsewhere {
-        super::error(findings, site.holder.record(), crate::rule!("design.principal-pick-names-container-not-ordered", "a Principal pick names container {}, which is not an ordered container of the scope that spans its definition", container.as_str()),
+        super::error(findings, site.holder.record(), crate::rule!("design.principal-pick-names-container-not-ordered", "a pick names container {}, which is not an ordered container of the scope that spans its definition", container.as_str()),
         );
     }
 }

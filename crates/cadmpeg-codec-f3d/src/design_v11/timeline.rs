@@ -534,7 +534,7 @@ fn resolved_item(
         .or_else(|| typed_pattern(losses))
         .or_else(|| super::split::project(operation, feature.native_ref.as_deref()?))
         .unwrap_or_else(|| match family(operation) {
-            Family::Typed(family) => FeatureOperation::Unresolved { family },
+            Family::Typed(family) => FeatureOperation::unresolved(family),
             Family::Native(kind) => native(&kind),
         });
     Feature {
@@ -666,7 +666,7 @@ fn unprojected_item(
         losses.extend(flags.assumption_notes(&format!("feature {id}")));
     }
     let operation = match types.guid(record).map(kind_family) {
-        Some(Family::Typed(family)) => FeatureOperation::Unresolved { family },
+        Some(Family::Typed(family)) => FeatureOperation::unresolved(family),
         Some(Family::Native(kind)) => native(&kind),
         None => native("timeline-item"),
     };

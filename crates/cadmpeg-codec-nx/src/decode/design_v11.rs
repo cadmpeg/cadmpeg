@@ -425,7 +425,7 @@ fn operation(feature: &LegacyFeature) -> Result<FeatureOperation, CodecError> {
         },
         _ => return native(kind.unwrap_or("operation")),
     };
-    Ok(FeatureOperation::Unresolved { family })
+    Ok(FeatureOperation::unresolved(family))
 }
 
 /// A feature defined by stored geometry whose result bodies the decoder

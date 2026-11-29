@@ -324,9 +324,7 @@ fn history_is_one_timeline_in_construction_order() {
     assert_eq!(ir.design.features[0].suppressed, None);
     assert_eq!(
         ir.design.features[0].definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Sketch
-        }
+        FeatureOperation::unresolved(OperationFamily::Sketch)
     );
     let [definition] = ir.model.product_definitions.as_slice() else {
         panic!("one root definition");
@@ -712,9 +710,7 @@ fn operations_keep_their_family_or_their_nx_kind() {
     );
     assert_eq!(
         operation(&datum).unwrap(),
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Datum
-        }
+        FeatureOperation::unresolved(OperationFamily::Datum)
     );
     let base = feature(
         "base",
@@ -744,9 +740,7 @@ fn operations_keep_their_family_or_their_nx_kind() {
     extract.source_tag = Some("EXTRACT_FACE".to_owned());
     assert_eq!(
         operation(&extract).unwrap(),
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Extract
-        }
+        FeatureOperation::unresolved(OperationFamily::Extract)
     );
     let mut snapshot = feature(
         "snapshot",

@@ -292,12 +292,12 @@ fn loci() -> Vec<Locus> {
 fn spacings<Q: Clone>(value: Q) -> Vec<Spacing<Q>> {
     vec![
         Spacing::Pitch {
-            count: literal(3),
-            pitch: literal(value.clone()),
+            count: Some(literal(3)),
+            pitch: Some(literal(value.clone())),
         },
         Spacing::Span {
-            count: parameter(1),
-            span: parameter(2),
+            count: Some(parameter(1)),
+            span: Some(parameter(2)),
         },
         Spacing::PitchSpan {
             pitch: literal(value.clone()),
@@ -334,8 +334,8 @@ fn run_sides<Q: Clone>(value: Q) -> Vec<RunSides<Q>> {
             extent: None,
         },
         RunSides::Reverse(Box::new(Spacing::Pitch {
-            count: literal(2),
-            pitch: literal(value),
+            count: Some(literal(2)),
+            pitch: Some(literal(value)),
         })),
     ]
 }
@@ -357,8 +357,8 @@ fn pattern_runs<Q: Clone>(value: Q) -> Vec<PatternRun<Q>> {
     vec![
         PatternRun {
             spacing: Spacing::Pitch {
-                count: literal(4),
-                pitch: literal(value.clone()),
+                count: Some(literal(4)),
+                pitch: Some(literal(value.clone())),
             },
             sides: Some(RunSides::Symmetric {
                 count: Some(SymmetricMeasure::Total),

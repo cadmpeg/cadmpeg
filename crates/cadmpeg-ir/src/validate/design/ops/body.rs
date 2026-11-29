@@ -73,9 +73,8 @@ pub(super) fn check_spacing<Q>(
 /// The count a spacing states.
 fn spacing_count<Q>(spacing: &Spacing<Q>) -> Option<&Dimension<u32>> {
     match spacing {
-        Spacing::Pitch { count, .. } | Spacing::Span { count, .. } | Spacing::Fit { count } => {
-            Some(count)
-        }
+        Spacing::Pitch { count, .. } | Spacing::Span { count, .. } => count.as_ref(),
+        Spacing::Fit { count } => Some(count),
         Spacing::UpTo {
             fill: UpToFill::Count(count),
             ..
@@ -955,6 +954,7 @@ fn check_follow(
             Some(
                 FeatureOperation::Unresolved {
                     family: OperationFamily::Pattern | OperationFamily::ComponentPattern,
+                    ..
                 }
                 | FeatureOperation::Native { .. },
             ) => return,

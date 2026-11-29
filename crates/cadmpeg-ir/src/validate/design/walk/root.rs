@@ -105,7 +105,11 @@ impl Walk for Overrides {
             definitions: _,
         } = self;
         parameters.walk(into)?;
-        features.walk(into)?;
+        for (feature, state) in features {
+            into.configured = Some(feature.as_str());
+            state.walk(into)?;
+        }
+        into.configured = None;
         Ok(())
     }
 }
@@ -247,7 +251,12 @@ impl Walk for FeatureOperation {
                 tessellations: _,
                 origin,
             } => origin.walk(into),
-            Self::Native {
+            Self::Unresolved {
+                family: _,
+                native_options,
+                source_settings,
+            }
+            | Self::Native {
                 kind: _,
                 native_options,
                 source_settings,
@@ -256,10 +265,7 @@ impl Walk for FeatureOperation {
                 source_settings.walk(into)?;
                 Ok(())
             }
-            Self::Sketch(_)
-            | Self::SpatialSketch(_)
-            | Self::Spreadsheet(_)
-            | Self::Unresolved { family: _ } => Ok(()),
+            Self::Sketch(_) | Self::SpatialSketch(_) | Self::Spreadsheet(_) => Ok(()),
         }
     }
 }

@@ -560,9 +560,7 @@ fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) ->
                 .map(|object| object.name().to_owned()),
             suppressed: None,
             definition: FeatureDefinition {
-                operation: FeatureOperation::Unresolved {
-                    family: OperationFamily::Place,
-                },
+                operation: FeatureOperation::unresolved(OperationFamily::Place),
                 assembly: None,
                 refine: None,
                 fuzzy_tolerance: None,
@@ -914,11 +912,13 @@ fn feature(
                     | OperationFamily::Datum
                     | OperationFamily::Sketch
                     | OperationFamily::SpatialSketch,
+                ..
             } => false,
             // A section (a `Part::Boolean`) and a projection on a surface
             // place their result; the other curves place their local frame.
             FeatureOperation::Unresolved {
                 family: OperationFamily::Curve,
+                ..
             } => matches!(kind, Some("Part::Section" | "Part::ProjectOnSurface")),
             _ => true,
         };
@@ -1047,7 +1047,7 @@ fn operation(legacy: &LegacyFeature, operation: &LegacyOperation) -> FeatureOper
         }
         _ => return native(kind),
     };
-    FeatureOperation::Unresolved { family }
+    FeatureOperation::unresolved(family)
 }
 
 #[cfg(test)]
