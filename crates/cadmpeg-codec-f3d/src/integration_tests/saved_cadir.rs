@@ -399,20 +399,6 @@ fn each_patched_edit_writes_the_same_file_from_the_decode_and_from_cadir() {
             }),
         ),
         (
-            "active row",
-            &configured,
-            Box::new(|ir| {
-                let row = wire::named(ir, "B").id.clone();
-                for scope in &mut ir.design.scopes {
-                    scope.active_configuration = Some(row.clone());
-                }
-            }),
-            Box::new(|read, stated| {
-                let active = |ir: &CadIr| ir.design.scopes[0].active_configuration.clone();
-                active(read) == active(stated)
-            }),
-        ),
-        (
             "point",
             &carriers,
             Box::new(|ir| {
@@ -485,4 +471,34 @@ fn each_patched_edit_writes_the_same_file_from_the_decode_and_from_cadir() {
             report.losses
         );
     }
+}
+
+#[test]
+fn an_active_row_edit_patches_the_same_file_and_is_named_once() {
+    use super::configuration_wire as wire;
+
+    let (decoded, _) = wire::fixture(true);
+    let activate = |ir: &mut CadIr| {
+        let row = wire::named(ir, "B").id.clone();
+        for scope in &mut ir.design.scopes {
+            scope.active_configuration = Some(row.clone());
+        }
+    };
+    let mut direct = decoded.ir().clone();
+    activate(&mut direct);
+    let mut read = saved(decoded.ir());
+    activate(&mut read);
+    let (from_decode, report) = write(&direct, &decoded);
+    let (from_saved, saved_report) = write(&read, &decoded);
+    let (from_edited, edited_report) = write(&saved(&direct), &decoded);
+    assert!(from_decode == from_saved, "the saved decode");
+    assert!(from_decode == from_edited, "the saved edit");
+    assert_eq!(report.losses, saved_report.losses);
+    assert_eq!(report.losses, edited_report.losses);
+    let named = report
+        .losses
+        .iter()
+        .map(|loss| loss.message.matches(" active in place of ").count())
+        .sum::<usize>();
+    assert_eq!(named, 1, "{:#?}", report.losses);
 }
