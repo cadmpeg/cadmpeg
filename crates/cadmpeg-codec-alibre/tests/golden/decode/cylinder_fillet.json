@@ -1944,7 +1944,6 @@
           "id": "alibre:model:product-definition#root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -2597,7 +2596,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "5c440ecdf9c1bb8ceb4e4a3323a179fae3319db6f822ba27a5bdbeff5241979d",
+    "content_digest": "2cad77fa73990e46885cfefb862cf189927943141145366c6db950c720539d32",
     "decode_digest": "a2d5b839460a8e33cd680fe58d5c48a436e6d3964538a51edb591f83bb6725ee",
     "file_digests": {},
     "retained_records": {},

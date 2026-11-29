@@ -346,7 +346,6 @@ pub fn driven_parameter(
         value: value.map(ParameterValue::Number),
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

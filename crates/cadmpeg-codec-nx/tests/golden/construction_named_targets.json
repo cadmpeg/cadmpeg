@@ -29,9 +29,22 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "extrude",
                 "value": {
-                  "family": "extrude"
+                  "native_options": {},
+                  "output": {},
+                  "profile": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:feature-history:extrude-construction-profile#0000000000-0000000000"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "source_settings": {}
                 }
               }
             },
@@ -133,7 +146,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"

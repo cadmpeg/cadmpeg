@@ -91,7 +91,6 @@
           "kind": "group",
           "native_ref": "/Legacy",
           "occurrences": [],
-          "representations": [],
           "source_name": "Legacy",
           "storage": {
             "kind": "embedded"
@@ -105,7 +104,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Legacy"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"

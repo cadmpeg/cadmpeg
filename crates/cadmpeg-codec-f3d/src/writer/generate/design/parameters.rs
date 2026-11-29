@@ -12,16 +12,14 @@
 //! (`f3d:writer.integer-as-real`). A parameter that closes a cycle of
 //! references is written as its cached value
 //! (`export:dependency.cycle-broken`). A Fusion user parameter holds no
-//! tolerance, so a fit is written as none (`export:fit.dropped`), and so is
-//! the general tolerance of a `General` parameter
-//! (`export:general_tolerance.dropped`).
+//! tolerance, so a fit is written as none (`export:fit.dropped`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    dependency_cycle_broken, fit_dropped, general_tolerance_dropped, parameter_flattened,
-    parameter_renamed, record_residual_unavailable, value_unwritable,
+    dependency_cycle_broken, fit_dropped, parameter_flattened, parameter_renamed,
+    record_residual_unavailable, value_unwritable,
 };
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
@@ -395,7 +393,6 @@ pub(in crate::writer::generate) fn plan(
     let mut integers = Vec::new();
     let mut broken = Vec::new();
     let mut fits = Vec::new();
-    let mut general = false;
     for index in order {
         let (parameter, form) = candidates[index];
         let mut unit = form.unit(parameter.unit.as_ref());
@@ -462,10 +459,8 @@ pub(in crate::writer::generate) fn plan(
         if matches!(parameter.kind, ValueKind::Integer) {
             integers.push(parameter.id.to_string());
         }
-        match parameter.tolerance {
-            Some(Tolerance::Fit { .. }) => fits.push(parameter.id.to_string()),
-            Some(Tolerance::General) => general = true,
-            _ => {}
+        if matches!(parameter.tolerance, Some(Tolerance::Fit { .. })) {
+            fits.push(parameter.id.to_string());
         }
         let references = references(&parameter.definition)
             .into_iter()
@@ -550,11 +545,6 @@ pub(in crate::writer::generate) fn plan(
         "writes these parameters without their fits: a Fusion user parameter holds no tolerance",
         fits,
     ));
-    losses.extend(general_tolerance_dropped(
-        "F3D",
-        "writes no general tolerance for the General parameters of this definition: a Fusion user parameter holds no tolerance",
-        general.then(|| definition.to_string()),
-    ));
     if !integers.is_empty() {
         integers.sort_unstable();
         losses.push(F3dLossCode::WriterIntegerAsReal.note(format!(
@@ -617,15 +607,30 @@ pub(in crate::writer::generate) fn native_or_neutral(
         Some(namespace) => crate::design_v11::parameters::owner_places(ctx, namespace)?,
         None => HashMap::default(),
     };
+    let pattern_scopes = match target.native.namespace("f3d") {
+        Some(namespace) => namespace
+            .arena_as_for_decode::<crate::records::feature::scope::DesignParameterScope>(
+                ctx,
+                "design_parameter_scopes",
+            )?,
+        None => Vec::new(),
+    };
     let matches_projection =
         |parameters: &[cadmpeg_ir::features::parameters::DesignParameter]| {
-            let scoped = crate::design_v11::parameters::project(
+            let mut scoped = crate::design_v11::parameters::project(
                 parameters,
                 &places,
                 &scopes,
                 &BTreeSet::new(),
                 &features,
                 &mut Vec::new(),
+            );
+            let mut projected_features = target.design.features.clone();
+            crate::design_v11::pattern::bind_all(
+                &mut projected_features,
+                &pattern_scopes,
+                &mut scoped,
+                &places,
             );
             let scoped = scoped
                 .iter()

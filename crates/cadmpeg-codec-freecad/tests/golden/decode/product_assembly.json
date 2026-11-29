@@ -3549,7 +3549,6 @@
             "fcstd:model:occurrence#PinOccurrence:instance",
             "fcstd:model:occurrence#OccurrenceGroup:container"
           ],
-          "representations": [],
           "source_name": "Assembly",
           "storage": {
             "kind": "embedded"
@@ -3566,7 +3565,6 @@
           "label": "BracketOccurrence",
           "native_ref": "fcstd:native:object#BracketOccurrence",
           "occurrences": [],
-          "representations": [],
           "source_name": "BracketOccurrence",
           "storage": {
             "kind": "embedded"
@@ -3586,7 +3584,6 @@
           "native_ref": "fcstd:native:object#BracketPrototype",
           "occurrences": [],
           "part_number": "CC0-BRACKET-01",
-          "representations": [],
           "source_name": "BracketPrototype",
           "storage": {
             "kind": "embedded"
@@ -3603,7 +3600,6 @@
           "label": "ExternalOccurrence",
           "native_ref": "fcstd:native:object#ExternalOccurrence",
           "occurrences": [],
-          "representations": [],
           "source_name": "ExternalOccurrence",
           "storage": {
             "kind": "embedded"
@@ -3620,7 +3616,6 @@
           "label": "NestedBracketOccurrence",
           "native_ref": "fcstd:native:object#NestedBracketOccurrence",
           "occurrences": [],
-          "representations": [],
           "source_name": "NestedBracketOccurrence",
           "storage": {
             "kind": "embedded"
@@ -3643,7 +3638,6 @@
             "fcstd:model:occurrence#PinArray:2",
             "fcstd:model:occurrence#ExternalOccurrence:instance"
           ],
-          "representations": [],
           "source_name": "OccurrenceGroup",
           "storage": {
             "kind": "embedded"
@@ -3660,7 +3654,6 @@
           "label": "PinArray",
           "native_ref": "fcstd:native:object#PinArray",
           "occurrences": [],
-          "representations": [],
           "source_name": "PinArray",
           "storage": {
             "kind": "embedded"
@@ -3677,7 +3670,6 @@
           "label": "PinArray_i0",
           "native_ref": "fcstd:native:object#PinArray_i0",
           "occurrences": [],
-          "representations": [],
           "source_name": "PinArray_i0",
           "storage": {
             "kind": "embedded"
@@ -3694,7 +3686,6 @@
           "label": "PinArray_i1",
           "native_ref": "fcstd:native:object#PinArray_i1",
           "occurrences": [],
-          "representations": [],
           "source_name": "PinArray_i1",
           "storage": {
             "kind": "embedded"
@@ -3711,7 +3702,6 @@
           "label": "PinArray_i2",
           "native_ref": "fcstd:native:object#PinArray_i2",
           "occurrences": [],
-          "representations": [],
           "source_name": "PinArray_i2",
           "storage": {
             "kind": "embedded"
@@ -3731,7 +3721,6 @@
           "native_ref": "fcstd:native:object#PinPrototype",
           "occurrences": [],
           "part_number": "CC0-PIN-01",
-          "representations": [],
           "source_name": "PinPrototype",
           "storage": {
             "kind": "embedded"
@@ -3748,7 +3737,6 @@
           "label": "Reusable prototypes",
           "native_ref": "fcstd:native:object#PrototypeGroup",
           "occurrences": [],
-          "representations": [],
           "source_name": "PrototypeGroup",
           "storage": {
             "kind": "embedded"
@@ -3765,7 +3753,6 @@
             "fcstd:model:occurrence#PinPrototype:container",
             "fcstd:model:occurrence#PrototypeGroup:container"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -3777,7 +3764,6 @@
           "id": "fcstd:model:product_definition#external:%7B%22path%22%3A%22external_component.FCStd%22%2C%22object%22%3A%22ExternalPrototype%22%7D",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "source_name": "ExternalPrototype",
           "storage": {
             "kind": "external",

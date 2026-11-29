@@ -52,52 +52,52 @@ pub(crate) struct States {
 /// targets of appearance bindings, attributes, PMI, presentation layers,
 /// physics and solver records, and the `Entity` arm of drawing and semantic
 /// annotation references. `$visit` takes the id of the record that holds
-/// the target, its path, and its `state`, borrowed with `$mutability`;
+/// the target and the target, borrowed with `$mutability`;
 /// `$definition_targets` lists the targets of a PMI definition with the same
 /// borrow.
 macro_rules! instance_targets {
     ($model:expr, $visit:ident, $definition_targets:ident $(, $mutability:tt)?) => {{
         let model = $model;
         for record in & $($mutability)? model.appearance_bindings {
-            $visit(record.id.as_str(), record.target.path.as_ref(), & $($mutability)? record.target.state);
+            $visit.visit(record.id.as_str(), & $($mutability)? record.target);
         }
         for record in & $($mutability)? model.attributes {
-            $visit(record.id.as_str(), record.target.path.as_ref(), & $($mutability)? record.target.state);
+            $visit.visit(record.id.as_str(), & $($mutability)? record.target);
         }
         for annotation in & $($mutability)? model.pmi {
             let owner = annotation.id.as_str();
             for target in & $($mutability)? annotation.targets {
-                $visit(owner, target.path.as_ref(), & $($mutability)? target.state);
+                $visit.visit(owner, target);
             }
             for target in $definition_targets(& $($mutability)? annotation.definition) {
-                $visit(owner, target.path.as_ref(), & $($mutability)? target.state);
+                $visit.visit(owner, target);
             }
         }
         for layer in & $($mutability)? model.presentation_layers {
             let owner = layer.id.as_str();
             for item in & $($mutability)? layer.items {
-                $visit(owner, item.path.as_ref(), & $($mutability)? item.state);
+                $visit.visit(owner, item);
             }
         }
         for record in & $($mutability)? model.mass_properties {
-            $visit(record.id.as_str(), record.target.path.as_ref(), & $($mutability)? record.target.state);
+            $visit.visit(record.id.as_str(), & $($mutability)? record.target);
         }
         for record in & $($mutability)? model.rigid_bodies {
-            $visit(record.id.as_str(), record.target.path.as_ref(), & $($mutability)? record.target.state);
+            $visit.visit(record.id.as_str(), & $($mutability)? record.target);
         }
         for record in & $($mutability)? model.colliders {
-            $visit(record.id.as_str(), record.target.path.as_ref(), & $($mutability)? record.target.state);
+            $visit.visit(record.id.as_str(), & $($mutability)? record.target);
         }
         for record in & $($mutability)? model.articulations {
-            $visit(record.id.as_str(), record.root.path.as_ref(), & $($mutability)? record.root.state);
+            $visit.visit(record.id.as_str(), & $($mutability)? record.root);
         }
         for settings in & $($mutability)? model.solver_settings {
             let owner = settings.id.as_str();
-            $visit(owner, settings.target.path.as_ref(), & $($mutability)? settings.target.state);
+            $visit.visit(owner, & $($mutability)? settings.target);
             for (_, value) in & $($mutability)? settings.values {
                 if let SolverValue::Targets { targets } = value {
                     for target in targets {
-                        $visit(owner, target.path.as_ref(), & $($mutability)? target.state);
+                        $visit.visit(owner, target);
                     }
                 }
             }
@@ -107,7 +107,7 @@ macro_rules! instance_targets {
             for (_, selections) in & $($mutability)? drawing.relationships {
                 for selection in selections {
                     if let ReferenceTarget::Entity(target) = & $($mutability)? selection.target {
-                        $visit(owner, target.path.as_ref(), & $($mutability)? target.state);
+                        $visit.visit(owner, target);
                     }
                 }
             }
@@ -117,7 +117,7 @@ macro_rules! instance_targets {
             for (_, selections) in & $($mutability)? annotation.references {
                 for selection in selections {
                     if let ReferenceTarget::Entity(target) = & $($mutability)? selection.target {
-                        $visit(owner, target.path.as_ref(), & $($mutability)? target.state);
+                        $visit.visit(owner, target);
                     }
                 }
             }
@@ -128,17 +128,93 @@ macro_rules! instance_targets {
 /// Visits every instance target of `model` (see [`instance_targets`]).
 pub(crate) fn each_target(
     model: &Model,
-    mut visit: impl FnMut(&str, Option<&OccurrencePath>, &Option<StateRef>),
+    visit: impl FnMut(&str, Option<&OccurrencePath>, &Option<StateRef>),
 ) {
+    let mut visit = TargetReader(visit);
     instance_targets!(model, visit, definition_targets);
 }
 
 /// Visits every instance target of `model`, its `state` mutably.
-fn each_target_mut(
+pub(crate) fn each_target_state_mut(
     model: &mut Model,
-    mut visit: impl FnMut(&str, Option<&OccurrencePath>, &mut Option<StateRef>),
+    visit: impl FnMut(&str, Option<&OccurrencePath>, &mut Option<StateRef>),
 ) {
+    let mut visit = TargetWriter(visit);
     instance_targets!(model, visit, definition_targets_mut, mut);
+}
+
+struct TargetReader<F>(F);
+impl<F: FnMut(&str, Option<&OccurrencePath>, &Option<StateRef>)> TargetReader<F> {
+    fn visit<E>(&mut self, owner: &str, target: &InstanceTarget<E>) {
+        (self.0)(owner, target.path.as_ref(), &target.state);
+    }
+}
+
+struct TargetWriter<F>(F);
+impl<F: FnMut(&str, Option<&OccurrencePath>, &mut Option<StateRef>)> TargetWriter<F> {
+    fn visit<E>(&mut self, owner: &str, target: &mut InstanceTarget<E>) {
+        (self.0)(owner, target.path.as_ref(), &mut target.state);
+    }
+}
+
+struct TargetEntityWriter<F> {
+    visit: F,
+    error: Option<serde_json::Error>,
+}
+
+struct TargetEntityReader<F> {
+    visit: F,
+    error: Option<serde_json::Error>,
+}
+impl<F: FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &Option<StateRef>)>
+    TargetEntityReader<F>
+{
+    fn visit<E: serde::Serialize>(&mut self, owner: &str, target: &InstanceTarget<E>) {
+        if self.error.is_some() || target.state.is_none() {
+            return;
+        }
+        match crate::hash::finite_json::to_json_value(&target.entity) {
+            Ok(entity) => (self.visit)(owner, &entity, target.path.as_ref(), &target.state),
+            Err(error) => self.error = Some(error),
+        }
+    }
+}
+
+pub(crate) fn each_target_entity(
+    model: &Model,
+    visit: impl FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &Option<StateRef>),
+) -> Result<(), serde_json::Error> {
+    let mut visit = TargetEntityReader { visit, error: None };
+    instance_targets!(model, visit, definition_targets);
+    match visit.error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+impl<F: FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &mut Option<StateRef>)>
+    TargetEntityWriter<F>
+{
+    fn visit<E: serde::Serialize>(&mut self, owner: &str, target: &mut InstanceTarget<E>) {
+        if self.error.is_some() {
+            return;
+        }
+        match crate::hash::finite_json::to_json_value(&target.entity) {
+            Ok(entity) => (self.visit)(owner, &entity, target.path.as_ref(), &mut target.state),
+            Err(error) => self.error = Some(error),
+        }
+    }
+}
+
+pub(crate) fn each_target_entity_mut(
+    model: &mut Model,
+    visit: impl FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &mut Option<StateRef>),
+) -> Result<(), serde_json::Error> {
+    let mut visit = TargetEntityWriter { visit, error: None };
+    instance_targets!(model, visit, definition_targets_mut, mut);
+    match visit.error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
 
 /// The instance targets a PMI definition holds: a datum target's basis and
@@ -401,7 +477,7 @@ impl States {
         if self.rollbacks.is_empty() && self.current.is_empty() {
             return;
         }
-        each_target_mut(&mut ir.model, |_, _, state| {
+        each_target_state_mut(&mut ir.model, |_, _, state| {
             if let Some(state) = state {
                 self.state_ref(state);
             }
@@ -429,7 +505,7 @@ impl States {
             reached
         };
         let mut reached = reached.into_iter();
-        each_target_mut(&mut ir.model, |_, _, state| {
+        each_target_state_mut(&mut ir.model, |_, _, state| {
             if reached.next() == Some(true) {
                 *state = None;
             }
