@@ -679,7 +679,7 @@ fn an_end_anchored_tail_reads_its_lane_flags_before_the_timestamp_reference() {
                 ..PlainTail::default()
             });
             let paired_at = bytes.len() - 11;
-            let at = end_anchored_scope_tail(&bytes, kind_end, paired_at)
+            let at = end_anchored_scope_tail(&bytes, kind_end, paired_at, false)
                 .unwrap_or_else(|| panic!("long form {long_form}, flags {flags:?}"));
             assert_eq!(at.state, 16);
             assert_eq!(bytes[kind_end + at.flags..][..2], [flags.0, flags.1]);
@@ -696,7 +696,8 @@ fn an_end_anchored_tail_requires_its_closing_bytes_and_a_zero_state_without_a_re
         ..PlainTail::default()
     });
     let paired_at = bytes.len() - 11;
-    let admitted = |bytes: &[u8]| end_anchored_scope_tail(bytes, kind_end, paired_at).is_some();
+    let admitted =
+        |bytes: &[u8]| end_anchored_scope_tail(bytes, kind_end, paired_at, false).is_some();
     assert!(admitted(&bytes));
     let mut flag = bytes.clone();
     flag[paired_at - 14] = 2;
@@ -711,7 +712,7 @@ fn an_end_anchored_tail_requires_its_closing_bytes_and_a_zero_state_without_a_re
     state[kind_end + 17] = 1;
     assert!(!admitted(&state), "state byte with no result flag");
     let (labeled, labeled_end) = plain_labeled_frame(&PlainTail::default());
-    assert!(end_anchored_scope_tail(&labeled, labeled_end, labeled.len() - 11).is_none());
+    assert!(end_anchored_scope_tail(&labeled, labeled_end, labeled.len() - 11, false).is_none());
 }
 
 #[test]
@@ -771,20 +772,20 @@ fn end_anchored_tail_rejects_invalid_prefix_flags_and_references() {
         let mut bad = bytes.clone();
         bad[at] = value;
         assert!(
-            end_anchored_scope_tail(&bad, kind_end, end).is_none(),
+            end_anchored_scope_tail(&bad, kind_end, end, false).is_none(),
             "offset {at}"
         );
     }
     let mut null = bytes.clone();
     null[end - 12..end - 4].fill(0);
-    assert!(end_anchored_scope_tail(&null, kind_end, end).is_none());
+    assert!(end_anchored_scope_tail(&null, kind_end, end, false).is_none());
     let mut typed = bytes.clone();
     let mut guid = 36u32.to_le_bytes().to_vec();
     guid.extend_from_slice(b"6CCF41D5-40BE-48ED-A834-18F3EAED6C57");
     typed.splice(end - 4..end - 4, guid);
-    assert!(end_anchored_scope_tail(&typed, kind_end, end + 40).is_none());
+    assert!(end_anchored_scope_tail(&typed, kind_end, end + 40, false).is_none());
     for length in 0..end {
-        assert!(end_anchored_scope_tail(&bytes[..length], kind_end, end).is_none());
+        assert!(end_anchored_scope_tail(&bytes[..length], kind_end, end, false).is_none());
     }
 }
 
@@ -818,7 +819,7 @@ fn class441_mirror_marked_reference_tail_keeps_built_and_rolled_back_flags_unrea
         bytes.extend_from_slice(&3u32.to_le_bytes());
         bytes.extend_from_slice(b"267");
         bytes.extend_from_slice(&12u32.to_le_bytes());
-        assert!(end_anchored_scope_tail(&bytes, kind_end, paired_at).is_none());
+        assert!(end_anchored_scope_tail(&bytes, kind_end, paired_at, true).is_none());
         let scope = parse_parameter_scope(
             &bytes,
             &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
@@ -831,4 +832,36 @@ fn class441_mirror_marked_reference_tail_keeps_built_and_rolled_back_flags_unrea
         assert_eq!(scope.kind(), DesignFeatureKind::Mirror);
         assert!(scope.tail_flags.is_none());
     }
+}
+
+#[test]
+fn extrude_76_byte_tail_reads_before_marker_flags_after_two_marked_references() {
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    let (mut bytes, draft_end) = plain_labeled_frame(&PlainTail {
+        label: "",
+        ..PlainTail::default()
+    });
+    let mut tail = bytes[draft_end..bytes.len() - 11].to_vec();
+    tail.remove(30);
+    tail.remove(61);
+    assert_eq!(tail.len(), 76);
+    assert_eq!(&tail[16..19], &[0; 3]);
+    assert_eq!(&tail[61..63], &[0; 2]);
+    assert_eq!(&tail[74..76], &[0; 2]);
+    bytes.truncate(draft_end - 14);
+    lp_utf16(&mut bytes, "Extrude");
+    let kind_end = bytes.len();
+    bytes.extend_from_slice(&tail);
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(b"261");
+    bytes.extend_from_slice(&12u32.to_le_bytes());
+    assert_eq!(tail[30], 9);
+    let scope = parse_plain(&bytes).expect("Extrude scope");
+    assert_eq!(scope.kind(), DesignFeatureKind::Extrude);
+    let flags = scope.tail_flags.expect("before-marker flags");
+    assert_eq!(flags.stored_state(), [0; 3]);
+    assert!(!flags.no_result && !flags.rolled_back);
+    assert_eq!(flags.state_offset, u64_from_index(kind_end + 16));
+    assert_eq!(flags.no_result_offset, u64_from_index(kind_end + 61));
 }

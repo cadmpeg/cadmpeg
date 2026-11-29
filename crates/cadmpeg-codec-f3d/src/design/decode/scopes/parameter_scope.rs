@@ -2421,7 +2421,15 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             ),
             ScopeTailForm::Fixed => plain_scope_tail(bytes, kind_end, paired_at)
                 .map(|plain| plain.state)
-                .or_else(|| end_anchored_scope_tail(bytes, kind_end, paired_at)),
+                .or_else(|| {
+                    end_anchored_scope_tail(
+                        bytes,
+                        kind_end,
+                        paired_at,
+                        matches!(class_tag.as_str(), "441" | "391" | "369" | "413" | "440")
+                            || kind == scope::DesignFeatureKind::Mirror,
+                    )
+                }),
         }
         .and_then(|at| {
             let state = kind_end.checked_add(at.state)?;
@@ -3052,6 +3060,7 @@ pub(super) fn end_anchored_scope_tail(
     bytes: &[u8],
     kind_end: usize,
     paired_at: usize,
+    mirror_operands: bool,
 ) -> Option<TailStateAt> {
     use crate::layout::end_anchored_scope_tail_suffix as suffix;
     const MARKED_REFERENCE_LEN: usize = 13;
@@ -3062,14 +3071,14 @@ pub(super) fn end_anchored_scope_tail(
         .checked_sub(2 * MARKED_REFERENCE_LEN)
         .and_then(|at| tail.get(at..))
     {
-        if references.len() == 2 * MARKED_REFERENCE_LEN
+        if mirror_operands
+            && references.len() == 2 * MARKED_REFERENCE_LEN
             && references
                 .chunks_exact(MARKED_REFERENCE_LEN)
                 .all(|reference| {
                     super::shared_frames::marked_record_reference(reference, 0).is_some()
                         && reference.get(11..) == Some(&[0, 0][..])
                 })
-            && plain_scope_tail(bytes, kind_end, paired_at).is_none()
         {
             return None;
         }
