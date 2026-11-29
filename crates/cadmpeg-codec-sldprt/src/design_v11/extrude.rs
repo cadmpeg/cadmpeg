@@ -28,6 +28,7 @@ use cadmpeg_ir::features as v10;
 use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
 use cadmpeg_ir::features::operation_settings::BooleanOp as DecodedOp;
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
+use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureId, ParameterId};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::UnitVector3;
@@ -296,7 +297,28 @@ fn limit(
             )),
         },
         LinearTermination::ThroughAll {} => Limit::ThroughAll,
-        _ => return Err("the extrude's limit is neither blind nor through all"),
+        LinearTermination::ToFace { face, offset: None } => {
+            let native = match face {
+                FaceSelection::Unresolved => None,
+                FaceSelection::Native(value) => Some(
+                    vec![value.clone()]
+                        .try_into()
+                        .map_err(|_| "the extrude's target is blank")?,
+                ),
+                _ => return Err("the extrude's target selection is not stated"),
+            };
+            Limit::ToGeometry {
+                target: Selection {
+                    at: Anchor::Input,
+                    picks: Picks::Unread,
+                    native,
+                },
+                offset: None,
+                extend: None,
+                far: None,
+            }
+        }
+        _ => return Err("the extrude's limit is not stated"),
     })
 }
 
@@ -359,5 +381,37 @@ fn boolean(op: DecodedOp, body_before: bool) -> Option<Boolean> {
         DecodedOp::Intersect => Some(apply(BooleanOp::Intersect)),
         DecodedOp::NewBody => Some(Boolean::NewBody),
         DecodedOp::Unresolved => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn face_limit_keeps_its_native_selection() {
+        let mut bound = Vec::new();
+        assert!(limit(&LinearTermination::ToFirst {}, None, &mut bound).is_err());
+        assert!(limit(&LinearTermination::ToLast {}, None, &mut bound).is_err());
+        let selected = LinearTermination::ToFace {
+            face: FaceSelection::Native("face".into()),
+            offset: None,
+        };
+        let Limit::ToGeometry { target, offset, .. } = limit(&selected, None, &mut bound).unwrap()
+        else {
+            panic!("expected face limit")
+        };
+        assert!(matches!(target.picks, Picks::Unread));
+        assert!(target.native.is_some());
+        assert_eq!(offset, None);
+        assert!(limit(
+            &LinearTermination::ToFace {
+                face: FaceSelection::Native("face".into()),
+                offset: Some(Length::new(2.0).unwrap())
+            },
+            None,
+            &mut bound
+        )
+        .is_err());
     }
 }
