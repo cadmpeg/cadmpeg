@@ -607,15 +607,30 @@ pub(in crate::writer::generate) fn native_or_neutral(
         Some(namespace) => crate::design_v11::parameters::owner_places(ctx, namespace)?,
         None => HashMap::default(),
     };
+    let pattern_scopes = match target.native.namespace("f3d") {
+        Some(namespace) => namespace
+            .arena_as_for_decode::<crate::records::feature::scope::DesignParameterScope>(
+                ctx,
+                "design_parameter_scopes",
+            )?,
+        None => Vec::new(),
+    };
     let matches_projection =
         |parameters: &[cadmpeg_ir::features::parameters::DesignParameter]| {
-            let scoped = crate::design_v11::parameters::project(
+            let mut scoped = crate::design_v11::parameters::project(
                 parameters,
                 &places,
                 &scopes,
                 &BTreeSet::new(),
                 &features,
                 &mut Vec::new(),
+            );
+            let mut projected_features = target.design.features.clone();
+            crate::design_v11::pattern::bind_all(
+                &mut projected_features,
+                &pattern_scopes,
+                &mut scoped,
+                &places,
             );
             let scoped = scoped
                 .iter()

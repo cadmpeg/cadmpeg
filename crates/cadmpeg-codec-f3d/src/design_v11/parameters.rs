@@ -22,7 +22,6 @@
 //! presentations stay in the parameter's `display`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::num::NonZeroI8;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
@@ -35,7 +34,7 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
 use cadmpeg_ir::features::parameters::{
     DesignParameter as LegacyParameter, DimensionDisplay as LegacyDisplay,
     ParameterValue as LegacyValue,
@@ -57,8 +56,9 @@ use crate::records::parameters::{
 const ROLE: &str = "source_kind";
 /// The v10 property that holds the source's comment.
 const COMMENT: &str = "comment";
-/// The v10 property that holds a unit the v10 value does not type.
+/// The v10 property that holds the source unit.
 const UNIT: &str = "unit";
+const EVALUATED_SCALAR: &str = "evaluated_scalar";
 /// The v10 property that marks a model parameter whose owner is unresolved.
 const UNRESOLVED_OWNER: &str = "owner_record_index";
 /// The v10 property that marks the parameter of a driven dimension.
@@ -71,10 +71,12 @@ pub(crate) const LITERAL: &str = "f3d:literal";
 
 /// Where the owner record that an owned native parameter names lists it: the
 /// owner's stream and parameter scope record, and its local ordinal there.
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone)]
 pub(crate) struct OwnerPlace {
     pub(super) list: (String, u32),
     pub(super) ordinal: u32,
+    pub(super) owner_index: u32,
+    pub(super) evaluated: FiniteReal,
 }
 
 /// The [`OwnerPlace`] of each owned native parameter, by the native
@@ -111,6 +113,8 @@ pub(crate) fn owner_places(
         let place = OwnerPlace {
             list: (stream.to_owned(), owner.scope_record_index()),
             ordinal: owner.local_ordinal(),
+            owner_index: owner.record_index(),
+            evaluated: parameter.evaluated_value(),
         };
         places.insert(parameter.id, place);
     }
@@ -275,15 +279,30 @@ fn record(
             .find(|(name, _)| name.as_str() == key)
             .map(|(_, value)| value.as_str())
     };
+    let declared = property(UNIT).and_then(parse_unit);
     let (kind, value) = parameter.value.as_ref().map_or_else(
         || {
-            let kind = property(UNIT)
-                .and_then(|unit| NonBlankString::new(format!("f3d:{unit}")))
-                .map_or(ValueKind::Quantity(Quantity::REAL), ValueKind::Native);
-            (kind, None)
+            let kind = declared.as_ref().map_or_else(
+                || {
+                    property(UNIT)
+                        .and_then(|unit| NonBlankString::new(format!("f3d:{unit}")))
+                        .map_or(ValueKind::Quantity(Quantity::REAL), ValueKind::Native)
+                },
+                |(_, quantity)| ValueKind::Quantity(*quantity),
+            );
+            let scale = declared
+                .as_ref()
+                .map_or(1.0, |(_, quantity)| quantity.factor(10.0, 1.0, 1.0, 1.0));
+            let value = property(EVALUATED_SCALAR)
+                .and_then(|text| text.parse::<f64>().ok())
+                .and_then(|value| FiniteReal::new(value * scale))
+                .map(ParameterValue::Number);
+            (kind, value)
         },
         cache,
     );
+    let unit = declared
+        .and_then(|(unit, quantity)| (kind == ValueKind::Quantity(quantity)).then_some(unit));
     let mut source_settings = NativeOptions::new();
     let (definition, value) = if property(DRIVEN) == Some("true") {
         if let Some(literal) = NonBlankString::new(parameter.expression.clone()) {
@@ -319,7 +338,7 @@ fn record(
         position: None,
         name: Some(name),
         kind,
-        unit: None,
+        unit,
         definition,
         value,
         display: parameter.display.map(|display| match display {
@@ -332,6 +351,26 @@ fn record(
         source_settings,
         native_ref: parameter.native_ref.clone(),
     }
+}
+
+fn parse_unit(text: &str) -> Option<(Unit, Quantity)> {
+    let Node::Number { ref unit, .. } =
+        cadmpeg_ir::design::expr::parse::<ParameterRef>(&format!("1[{text}]"), &[], &[]).ok()?
+    else {
+        return None;
+    };
+    let mut quantity = Quantity::REAL;
+    for factor in &unit.0 {
+        let (_, base) = factor.symbol.canonical();
+        let power = factor.power.get();
+        quantity.length = quantity
+            .length
+            .checked_add(base.length.checked_mul(power)?)?;
+        quantity.mass = quantity.mass.checked_add(base.mass.checked_mul(power)?)?;
+        quantity.angle = quantity.angle.checked_add(base.angle.checked_mul(power)?)?;
+        quantity.time = quantity.time.checked_add(base.time.checked_mul(power)?)?;
+    }
+    Some((unit.clone(), quantity))
 }
 
 /// The kind and canonical cache of a value the decoder read.
@@ -402,42 +441,17 @@ pub(crate) fn literal(text: &str, kind: &ValueKind) -> Option<Node<ParameterRef>
         .ok()
         .filter(|value| value.is_finite())?;
     let unit = if unit.is_empty() {
-        (kind == &ValueKind::Quantity(Quantity::REAL)).then(Unit::default)?
+        matches!(
+            kind,
+            ValueKind::Quantity(Quantity::REAL) | ValueKind::Integer
+        )
+        .then(Unit::default)?
     } else {
-        let symbol = UnitSymbol::ALL
-            .into_iter()
-            .find(|symbol| symbol.name() == unit)?;
-        let quantity = match symbol {
-            UnitSymbol::Nm
-            | UnitSymbol::Um
-            | UnitSymbol::Mm
-            | UnitSymbol::Cm
-            | UnitSymbol::M
-            | UnitSymbol::Km
-            | UnitSymbol::In
-            | UnitSymbol::Ft
-            | UnitSymbol::Yd
-            | UnitSymbol::Mi => Quantity::LENGTH,
-            UnitSymbol::Rad
-            | UnitSymbol::Deg
-            | UnitSymbol::Grad
-            | UnitSymbol::Arcmin
-            | UnitSymbol::Arcsec
-            | UnitSymbol::Rev => Quantity::ANGLE,
-            UnitSymbol::S
-            | UnitSymbol::Min
-            | UnitSymbol::H
-            | UnitSymbol::G
-            | UnitSymbol::Kg
-            | UnitSymbol::Lb => return None,
-        };
+        let (unit, quantity) = parse_unit(unit)?;
         if kind != &ValueKind::Quantity(quantity) {
             return None;
         }
-        Unit(vec![UnitFactor {
-            symbol,
-            power: NonZeroI8::new(1)?,
-        }])
+        unit
     };
     let number = Node::Number {
         value: NonNegativeReal::new(signed.abs())?,

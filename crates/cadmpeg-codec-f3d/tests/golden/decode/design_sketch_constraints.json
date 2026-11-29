@@ -1039,6 +1039,12 @@
               "time": 0
             }
           },
+          "unit": [
+            {
+              "symbol": "mm",
+              "power": 1
+            }
+          ],
           "definition": {
             "kind": "expression",
             "value": {
@@ -1084,6 +1090,12 @@
               "time": 0
             }
           },
+          "unit": [
+            {
+              "symbol": "mm",
+              "power": 1
+            }
+          ],
           "definition": {
             "kind": "expression",
             "value": {

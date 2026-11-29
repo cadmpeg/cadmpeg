@@ -640,6 +640,44 @@ fn a_reference_cycle_is_written_as_a_cached_value_where_it_is_broken() {
 }
 
 #[test]
+fn unwritten_parameter_tolerances_are_reported() {
+    use cadmpeg_ir::design::parameter::{Deviations, LimitSide};
+    use cadmpeg_ir::scalar::FiniteReal;
+    let mut ir = scoped_cube();
+    for (id, tolerance) in [
+        (
+            "deviations",
+            Tolerance::Deviations(Deviations {
+                lower: FiniteReal::new(-0.1).unwrap(),
+                upper: FiniteReal::new(0.2).unwrap(),
+            }),
+        ),
+        ("basic", Tolerance::Basic),
+        ("limit", Tolerance::SingleLimit(LimitSide::Minimum)),
+    ] {
+        ir.design.parameters.push(DesignParameter {
+            tolerance: Some(tolerance),
+            ..parameter(id, id, neutral(number(8.0, None)), Some(8.0))
+        });
+    }
+    ir.design.parameters.push(DesignParameter {
+        tolerance: Some(Tolerance::Basic),
+        ..parameter("unwritten", "Unwritten", ParameterDefinition::Driven, None)
+    });
+    let (report, _) = write(&ir);
+    let tolerance = loss(
+        &report,
+        &F3dLossCode::WriterParameterToleranceOmitted
+            .kind()
+            .to_string(),
+    )
+    .join(" ");
+    for id in ["deviations", "basic", "limit", "unwritten"] {
+        assert!(tolerance.contains(parameter_id(id).as_str()));
+    }
+}
+
+#[test]
 fn a_fit_is_written_as_no_tolerance() {
     let mut ir = scoped_cube();
     ir.design.parameters.extend([DesignParameter {

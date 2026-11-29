@@ -1426,6 +1426,8 @@ pub(crate) enum F3dLossCode {
     WriterJointOmitted,
     /// A parameter was not written.
     WriterParameterOmitted,
+    /// A parameter's tolerance was not written.
+    WriterParameterToleranceOmitted,
     /// A sketch entity or constraint was not written.
     WriterSketchContentOmitted,
     /// A sketch was written on a plane that stands for its source support.
@@ -2724,6 +2726,7 @@ impl F3dLossCode {
             Self::WriterAssetOmitted => "writer.asset-omitted",
             Self::WriterJointOmitted => "writer.joint-omitted",
             Self::WriterParameterOmitted => "writer.parameter-omitted",
+            Self::WriterParameterToleranceOmitted => "writer.parameter-tolerance-omitted",
             Self::WriterSketchContentOmitted => "writer.sketch-content-omitted",
             Self::WriterSketchSupportSubstituted => "writer.sketch-support-substituted",
             Self::WriterConfigurationOmitted => "writer.configuration-omitted",
@@ -2839,6 +2842,7 @@ impl F3dLossCode {
             Self::WriterAssetOmitted => Severity::Warning,
             Self::WriterJointOmitted => Severity::Warning,
             Self::WriterParameterOmitted => Severity::Warning,
+            Self::WriterParameterToleranceOmitted => Severity::Warning,
             Self::WriterSketchContentOmitted => Severity::Warning,
             Self::WriterSketchSupportSubstituted => Severity::Warning,
             Self::WriterConfigurationOmitted => Severity::Warning,
@@ -3699,6 +3703,7 @@ impl F3dLossCode {
             Self::WriterAssetOmitted => LossTaxonomy::AssetNotTransferred,
             Self::WriterJointOmitted => LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::WriterParameterOmitted => LossTaxonomy::ParametricRecordOmitted,
+            Self::WriterParameterToleranceOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterSketchContentOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterSketchSupportSubstituted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterConfigurationOmitted => LossTaxonomy::ParametricRecordOmitted,
@@ -5373,6 +5378,7 @@ mod tests {
                 "writer.asset-omitted",
                 "writer.joint-omitted",
                 "writer.parameter-omitted",
+                "writer.parameter-tolerance-omitted",
                 "writer.sketch-content-omitted",
                 "writer.sketch-support-substituted",
                 "writer.configuration-omitted",

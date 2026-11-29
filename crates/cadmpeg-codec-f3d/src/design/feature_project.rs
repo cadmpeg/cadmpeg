@@ -1684,6 +1684,9 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     comment.to_owned(),
                 );
             }
+            if let Some(unit) = parameter.unit().filter(|_| parameter.text_value().is_none()) {
+                properties.insert(cadmpeg_core::nonblank_literal!("unit"), unit.value.to_string());
+            }
             let value = match parameter.unit().map(|field| field.value.as_str()) {
                 _ if parameter.text_value().is_some() => parameter
                     .text_value()
@@ -1696,8 +1699,7 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     Angle::new(parameter.evaluated_value().get()).map(ParameterValue::Angle)
                 }
                 None => Some(ParameterValue::Real(parameter.evaluated_value())),
-                Some(unit) => {
-                    properties.insert(cadmpeg_core::nonblank_literal!("unit"), unit.to_owned());
+                Some(_) => {
                     properties.insert(
                         cadmpeg_core::nonblank_literal!("evaluated_scalar"),
                         format!("{}", parameter.evaluated_value().get()),
