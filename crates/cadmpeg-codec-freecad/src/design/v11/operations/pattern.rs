@@ -201,7 +201,7 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
             } else {
                 Dimension::Literal(*count)
             };
-            let total = Length::new(spacing.get() * f64::from(count.saturating_sub(1)))?;
+            let total = Length::new(spacing.get() * f64::from(count.checked_sub(1)?))?;
             let total = dimension(
                 feature,
                 context.parameters,

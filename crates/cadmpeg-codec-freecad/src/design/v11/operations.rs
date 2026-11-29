@@ -45,6 +45,8 @@ use cadmpeg_ir::units::UnitVector3;
 
 use crate::loss::FreecadLossCode;
 
+const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;
+
 fn boolean(op: cadmpeg_ir::features::operation_settings::BooleanOp) -> Option<Boolean> {
     match op {
         cadmpeg_ir::features::operation_settings::BooleanOp::NewBody => Some(Boolean::NewBody),
@@ -272,7 +274,8 @@ fn direction(
                 .and_then(|normal| {
                     let vector = UnitVector3::normalized_nonzero((*vector).into())?;
                     let dot = Vector3::from(normal).dot(Vector3::from(vector));
-                    ((dot.abs() - 1.0).abs() < 1e-9).then_some(Dimension::Literal(dot < 0.0))
+                    ((dot.abs() - 1.0).abs() < PROFILE_NORMAL_PARALLEL_TOLERANCE)
+                        .then_some(Dimension::Literal(dot < 0.0))
                 });
             if reverse.is_none() {
                 dropped.push("resolved extrusion direction");
