@@ -557,6 +557,8 @@ pub(crate) enum SldprtLossCode {
     /// Design features whose operation the decoder typed in its own records
     /// state their family without operands.
     DesignFeatureUnresolved,
+    /// A native operation value cannot be stated in the design layer.
+    DesignNativeValueOmitted,
     /// User datums whose decoded definition the design types no
     /// construction for state their family without geometry.
     DesignDatumUnresolved,
@@ -950,6 +952,7 @@ impl SldprtLossCode {
             }
             Self::AssemblyBomExclusionNotTransferred => "assembly.bom-exclusion-not-transferred",
             Self::DesignFeatureUnresolved => "design.feature-unresolved",
+            Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
             Self::DesignFolderDropped => "design.folder-dropped",
             Self::DesignStateNameNative => "design.state-name-native",
@@ -1245,6 +1248,7 @@ impl SldprtLossCode {
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyBomExclusionNotTransferred
             | Self::DesignFeatureUnresolved
+            | Self::DesignNativeValueOmitted
             | Self::DesignDatumUnresolved
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
@@ -1356,6 +1360,7 @@ impl SldprtLossCode {
             | Self::DesignConfigurationDefinitionUnstated
             | Self::DesignConfigurationParameterUnread
             | Self::DesignFeatureOutsideTimeline
+            | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignParameterDisplayRounded
             | Self::DesignParameterValueUnread
@@ -1900,6 +1905,7 @@ mod tests {
                 "assembly.embedded-documents-not-transferred",
                 "assembly.bom-exclusion-not-transferred",
                 "design.feature-unresolved",
+                "design.native-value-omitted",
                 "design.datum-unresolved",
                 "design.folder-dropped",
                 "design.state-name-native",
