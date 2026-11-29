@@ -13,6 +13,15 @@ fn has_loss(report: &cadmpeg_ir::report::export::ExportReport, code: UsdLossCode
     report.losses.iter().any(|loss| loss.code == code.kind())
 }
 
+fn nested_override(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::products::NestedOverride {
+    use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+    let path = OccurrencePath(vec![PathStep {
+        occurrence: StepRef::Occurrence(id),
+        configuration: None,
+    }]);
+    serde_json::from_value(serde_json::json!({"path": path})).unwrap()
+}
+
 #[test]
 fn the_layer_states_metres_and_one_root() {
     let source = decode(&format!(
@@ -83,9 +92,6 @@ fn a_joint_does_not_target_a_suppressed_occurrence() {
 
 #[test]
 fn nested_override_changes_only_one_use_of_a_shared_definition() {
-    use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
-    use cadmpeg_ir::products::NestedOverride;
-
     let source = decode(&format!(
         "#usda 1.0\nclass \"Proto\"\n{{\n    def Mesh \"Part\"\n    {{\n        {MESH}\n    }}\n}}\ndef Xform \"Asm\"\n{{\n    def \"I1\" (\n        instanceable = true\n        references = </Proto>\n    )\n    {{\n    }}\n    def \"I2\" (\n        instanceable = true\n        references = </Proto>\n    )\n    {{\n    }}\n}}\n"
     ));
@@ -104,16 +110,10 @@ fn nested_override_changes_only_one_use_of_a_shared_definition() {
         .iter_mut()
         .find(|item| item.name.as_deref() == Some("I1"))
         .unwrap();
-    first.overrides.push(NestedOverride {
-        path: OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(child),
-            configuration: None,
-        }]),
-        transform: None,
-        suppressed: Some(true),
-        visible: Some(false),
-        representation: None,
-    });
+    let mut nested = nested_override(child);
+    nested.suppressed = Some(true);
+    nested.visible = Some(false);
+    first.overrides.push(nested);
     let (text, report) = encode(&ir);
     let first = text
         .split("\"I1\"")
@@ -159,6 +159,70 @@ fn nested_override_changes_only_one_use_of_a_shared_definition() {
         &report,
         UsdLossCode::ExportOccurrenceStateNotWritten
     ));
+
+    let child = ir
+        .model
+        .occurrences
+        .iter()
+        .find(|item| item.name.as_deref() == Some("Part"))
+        .unwrap()
+        .id
+        .clone();
+    ir.model.assembly_joints.push(grounded_joint(child));
+    let (text, report) = encode(&ir);
+    assert!(!text.contains("PhysicsFixedJoint"), "{text}");
+    assert!(has_loss(&report, UsdLossCode::ExportJointNotWritten));
+}
+
+fn grounded_joint(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::products::AssemblyJoint {
+    use cadmpeg_ir::products::{AssemblyJoint, JointConnector, JointOperand, OperandContainer};
+    AssemblyJoint::grounded(
+        cadmpeg_ir::products::JointId::mint("test:model:joint#ground").unwrap(),
+        JointConnector {
+            operand: JointOperand {
+                container: OperandContainer::Occurrence {
+                    occurrence: id,
+                    occurrence_path: Vec::new(),
+                },
+                object: String::new(),
+                subelements: Vec::new(),
+            },
+            frame: cadmpeg_ir::transform::Transform::identity(),
+            detached: false,
+        },
+        None,
+    )
+}
+
+#[test]
+fn grounded_joint_does_not_use_a_stale_overridden_world_placement() {
+    let source = decode(&format!("#usda 1.0\ndef Xform \"Parent\"\n{{\n    def Mesh \"Part\"\n    {{\n        {MESH}\n    }}\n}}\n"));
+    let mut ir = source.ir().clone();
+    let child = ir
+        .model
+        .occurrences
+        .iter()
+        .find(|item| item.name.as_deref() == Some("Part"))
+        .unwrap()
+        .id
+        .clone();
+    let mut nested = nested_override(child.clone());
+    nested.transform = cadmpeg_ir::transform::Transform::affine([
+        [1.0, 0.0, 0.0, 5.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+    ir.model
+        .occurrences
+        .iter_mut()
+        .find(|item| item.name.as_deref() == Some("Parent"))
+        .unwrap()
+        .overrides
+        .push(nested);
+    ir.model.assembly_joints.push(grounded_joint(child));
+    let (text, report) = encode(&ir);
+    assert!(!text.contains("PhysicsFixedJoint"), "{text}");
+    assert!(has_loss(&report, UsdLossCode::ExportJointNotWritten));
 }
 
 #[test]

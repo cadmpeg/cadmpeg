@@ -162,7 +162,7 @@ pub(crate) enum UsdLossCode {
     ExportPhysicsNotWritten,
     /// The face that a triangle group names was not written.
     ExportGroupFaceNotWritten,
-    /// An occurrence representation or nested override was not written.
+    /// A nested occurrence override was not written.
     ExportOccurrenceStateNotWritten,
 }
 }

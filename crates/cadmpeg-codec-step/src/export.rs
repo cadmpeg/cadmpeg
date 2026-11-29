@@ -1551,12 +1551,21 @@ impl<'a> Builder<'a> {
             );
         }
         for occurrence in &graph.occurrences {
-            if occurrence.visible == Some(false) || occurrence.representation.is_some() {
+            if occurrence.visible == Some(false) {
                 self.loss(
                     StepLossCode::OccurrenceMetadataOmitted,
-                    format!("visibility or representation of occurrence '{}' was not represented in STEP", occurrence.id),
+                    format!(
+                        "visibility of occurrence '{}' was not represented in STEP",
+                        occurrence.id
+                    ),
                 );
             }
+        }
+        for path in &graph.metadata {
+            self.loss(
+                StepLossCode::OccurrenceMetadataOmitted,
+                format!("visibility of instance '{path}' was not represented in STEP"),
+            );
         }
         for (_, path) in &graph.split {
             self.loss(

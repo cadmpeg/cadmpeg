@@ -689,6 +689,21 @@ fn path(occurrences: &[&str]) -> cadmpeg_ir::design::selection::OccurrencePath {
     )
 }
 
+fn nested_override(
+    transform: Option<Transform>,
+    suppressed: Option<bool>,
+    visible: Option<bool>,
+) -> cadmpeg_ir::products::NestedOverride {
+    let mut value: cadmpeg_ir::products::NestedOverride = serde_json::from_value(
+        serde_json::json!({"path": path(&["test:model:occurrence#component"])}),
+    )
+    .unwrap();
+    value.transform = transform;
+    value.suppressed = suppressed;
+    value.visible = visible;
+    value
+}
+
 /// The reused sub-assembly with the assemblies at `(10, 0, 0)` and
 /// `(0, 20, 0)` and the component at `(1, 2, 3)` in its assembly.
 fn placed_subassembly() -> CadIr {
@@ -802,17 +817,61 @@ fn writer_places_a_nested_override_in_a_definition_of_its_own() {
         .find(|row| row.id.as_str() == "test:model:occurrence#second-assembly")
         .expect("second assembly")
         .overrides
-        .push(cadmpeg_ir::products::NestedOverride {
-            path: path(&["test:model:occurrence#component"]),
-            transform: Some(translation(5.0, 0.0, 0.0)),
-            suppressed: None,
-            visible: None,
-            representation: None,
-        });
+        .push(nested_override(
+            Some(translation(5.0, 0.0, 0.0)),
+            None,
+            None,
+        ));
     let (report, translations) = written_body_translations(&ir);
     assert_eq!(translations, [[5.0, 20.0, 0.0], [11.0, 2.0, 3.0]]);
     assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 1);
     assert_eq!(losses(&report, StepLossCode::OccurrenceMetadataOmitted), 0);
+}
+
+#[test]
+fn metadata_and_unchanged_nested_values_do_not_split_the_definition() {
+    let mut ir = placed_subassembly();
+    let occurrence = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|row| row.id.as_str() == "test:model:occurrence#second-assembly")
+        .unwrap();
+    occurrence.overrides.push(nested_override(
+        Some(translation(1.0, 2.0, 3.0)),
+        Some(false),
+        Some(false),
+    ));
+    let (report, decoded) = written_and_read(&ir);
+    assert_eq!(decoded.model.occurrences.len(), 4);
+    assert_eq!(decoded.model.product_definitions.len(), 4);
+    assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 0);
+    assert!(report.losses.iter().any(|loss| loss.code
+        == StepLossCode::OccurrenceMetadataOmitted.kind()
+        && loss.message.contains("second-assembly")
+        && loss.message.contains("component")));
+}
+
+#[test]
+fn nested_override_rows_merge_the_fields_they_state() {
+    let mut ir = placed_subassembly();
+    let occurrence = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|row| row.id.as_str() == "test:model:occurrence#second-assembly")
+        .unwrap();
+    occurrence.overrides.push(nested_override(
+        Some(translation(5.0, 0.0, 0.0)),
+        None,
+        None,
+    ));
+    occurrence
+        .overrides
+        .push(nested_override(None, None, Some(false)));
+    let (report, translations) = written_body_translations(&ir);
+    assert_eq!(translations, [[5.0, 20.0, 0.0], [11.0, 2.0, 3.0]]);
+    assert_eq!(losses(&report, StepLossCode::OccurrenceMetadataOmitted), 1);
 }
 
 #[test]
@@ -862,13 +921,7 @@ fn nested_override_reactivates_only_one_use_of_a_suppressed_child() {
         .find(|occurrence| occurrence.id.as_str() == "test:model:occurrence#second-assembly")
         .unwrap()
         .overrides
-        .push(cadmpeg_ir::products::NestedOverride {
-            path: path(&["test:model:occurrence#component"]),
-            transform: None,
-            suppressed: Some(false),
-            visible: None,
-            representation: None,
-        });
+        .push(nested_override(None, Some(false), None));
     let (report, translations) = written_body_translations(&ir);
     assert_eq!(translations, [[1.0, 22.0, 3.0]]);
     assert_eq!(
@@ -1090,13 +1143,11 @@ fn writer_does_not_leave_a_once_placed_prototype_beside_its_nested_override() {
         .find(|row| row.id.as_str() == "test:model:occurrence#assembly")
         .expect("assembly occurrence")
         .overrides
-        .push(cadmpeg_ir::products::NestedOverride {
-            path: path(&["test:model:occurrence#component"]),
-            transform: Some(translation(5.0, 0.0, 0.0)),
-            suppressed: None,
-            visible: None,
-            representation: None,
-        });
+        .push(nested_override(
+            Some(translation(5.0, 0.0, 0.0)),
+            None,
+            None,
+        ));
     let (report, translations) = written_body_translations(&ir);
     assert_eq!(translations, [[15.0, 0.0, 0.0]]);
     assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 1);

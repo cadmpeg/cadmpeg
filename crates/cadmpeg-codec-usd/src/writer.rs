@@ -431,9 +431,10 @@ struct Writer<'ir> {
     owned: BTreeSet<BodyId>,
     /// Names of the prims that enclose the prim being written.
     stack: Vec<String>,
-    occurrence_path: Vec<OccurrenceId>,
     occurrence_active: Vec<bool>,
-    occurrence_losses: BTreeSet<String>,
+    overridden_world: Vec<bool>,
+    ambiguous_occurrences: BTreeSet<OccurrenceId>,
+    unknown_world: BTreeSet<OccurrenceId>,
     /// The prim path of each written occurrence.
     paths: BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
     /// The prim path of each relationship-target placeholder.
@@ -530,7 +531,7 @@ impl<'ir> Writer<'ir> {
             *uses.entry(&occurrence.prototype).or_default() += 1;
         }
         let mut names = Names::default();
-        let shared = ir
+        let shared: BTreeMap<ProductDefinitionId, String> = ir
             .model
             .product_definitions
             .iter()
@@ -551,6 +552,34 @@ impl<'ir> Writer<'ir> {
                 (definition.id.clone(), name)
             })
             .collect();
+        let definitions: BTreeMap<_, _> = ir
+            .model
+            .product_definitions
+            .iter()
+            .map(|item| (&item.id, item))
+            .collect();
+        let occurrences: BTreeMap<_, _> = ir
+            .model
+            .occurrences
+            .iter()
+            .map(|item| (&item.id, item))
+            .collect();
+        let mut pending: Vec<_> = shared.keys().collect();
+        let mut visited = BTreeSet::new();
+        let mut ambiguous_occurrences = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            if let Some(definition) = definitions.get(id) {
+                for id in &definition.occurrences {
+                    ambiguous_occurrences.insert(id.clone());
+                    if let Some(occurrence) = occurrences.get(id) {
+                        pending.push(&occurrence.prototype);
+                    }
+                }
+            }
+        }
         // The document root's bodies are the layer's own.
         let owned = cadmpeg_ir::products::stated_definitions(&ir.model.product_definitions)
             .flat_map(|definition| definition.bodies.iter().cloned())
@@ -592,9 +621,10 @@ impl<'ir> Writer<'ir> {
             shared,
             owned,
             stack: Vec::new(),
-            occurrence_path: Vec::new(),
             occurrence_active: Vec::new(),
-            occurrence_losses: BTreeSet::new(),
+            overridden_world: Vec::new(),
+            ambiguous_occurrences,
+            unknown_world: BTreeSet::new(),
             paths: BTreeMap::new(),
             target_paths: BTreeMap::new(),
             physics: physics::Plan::new(ir, millimetres_per_unit),
@@ -711,7 +741,7 @@ impl<'ir> Writer<'ir> {
             [root] if !orphans && !self.is_leaf(root) => {
                 let name = text::identifier(root.name.as_deref().unwrap_or(ROOT));
                 self.physics.set_parent(&format!("/{name}"));
-                self.occurrence(root, &mut names, Some(&name));
+                self.occurrence(root, &mut names, Some(&name), &[]);
                 Some(name)
             }
             _ => {
@@ -723,7 +753,7 @@ impl<'ir> Writer<'ir> {
                     self.looks(None);
                 }
                 for occurrence in roots {
-                    self.occurrence(occurrence, &mut names, None);
+                    self.occurrence(occurrence, &mut names, None, &[]);
                 }
                 if root_prim.is_none() {
                     if let Some(definition) = root_definition {
@@ -856,16 +886,19 @@ impl<'ir> Writer<'ir> {
 
     /// Writes an occurrence and its descendants. The root occurrence names
     /// the root prim `root` and holds the `Looks` scope.
-    fn occurrence(&mut self, occurrence: &Occurrence, names: &mut Names, root: Option<&str>) {
-        let mut effective = occurrence.clone();
-        let mut path = self.occurrence_path.clone();
-        path.push(occurrence.id.clone());
+    fn occurrence(
+        &mut self,
+        occurrence: &Occurrence,
+        names: &mut Names,
+        root: Option<&str>,
+        ancestors: &[&Occurrence],
+    ) {
+        let mut effective = std::borrow::Cow::Borrowed(occurrence);
+        let mut path = ancestors.to_vec();
+        path.push(occurrence);
         let mut expand = !occurrence.overrides.is_empty();
-        for (at, id) in self.occurrence_path.iter().enumerate().rev() {
-            let Some(ancestor) = self.ir.model.occurrences.iter().find(|item| &item.id == id)
-            else {
-                continue;
-            };
+        let mut overridden = self.overridden_world.last().copied().unwrap_or(false);
+        for (at, ancestor) in ancestors.iter().enumerate().rev() {
             for nested in &ancestor.overrides {
                 let ids = nested
                     .path
@@ -878,36 +911,31 @@ impl<'ir> Writer<'ir> {
                     .collect::<Option<Vec<_>>>();
                 let Some(ids) = ids else { continue };
                 let below = &path[at + 1..];
-                if ids.len() > below.len() && ids.iter().zip(below).all(|(a, b)| *a == b) {
+                if ids.len() > below.len() && ids.iter().zip(below).all(|(a, b)| *a == &b.id) {
                     expand = true;
                 }
-                if ids.len() == below.len() && ids.iter().zip(below).all(|(a, b)| *a == b) {
+                if ids.len() == below.len() && ids.iter().zip(below).all(|(a, b)| *a == &b.id) {
                     if nested.transform.is_some() {
-                        effective.transform = nested.transform;
+                        effective.to_mut().transform = nested.transform;
+                        overridden = true;
                     }
                     if nested.suppressed.is_some() {
-                        effective.suppressed = nested.suppressed;
+                        effective.to_mut().suppressed = nested.suppressed;
                     }
                     if nested.visible.is_some() {
-                        effective.visible = nested.visible;
-                    }
-                    if nested.representation.is_some() {
-                        effective.representation.clone_from(&nested.representation);
+                        effective.to_mut().visible = nested.visible;
                     }
                 }
             }
         }
-        let occurrence = &effective;
-        self.occurrence_path.push(occurrence.id.clone());
+        let occurrence = effective.as_ref();
+        self.overridden_world.push(overridden);
+        if overridden {
+            self.unknown_world.insert(occurrence.id.clone());
+        }
         let active = self.occurrence_active.last().copied().unwrap_or(true)
             && occurrence.suppressed != Some(true);
         self.occurrence_active.push(active);
-        if let Some(representation) = occurrence.representation.as_ref().filter(|_| active) {
-            self.occurrence_losses.insert(format!(
-                "representation '{representation}' of occurrence '{}' was not written",
-                occurrence.id
-            ));
-        }
         let name = match root {
             Some(root) => {
                 names.reserve(root);
@@ -916,7 +944,7 @@ impl<'ir> Writer<'ir> {
             None => names.unique(occurrence.name.as_deref().unwrap_or("Occurrence")),
         };
         self.stack.push(name.clone());
-        if active {
+        if active && !self.ambiguous_occurrences.contains(&occurrence.id) {
             self.paths
                 .insert(occurrence.id.clone(), format!("/{}", self.stack.join("/")));
         }
@@ -1026,7 +1054,7 @@ impl<'ir> Writer<'ir> {
                     if named_as(body, occurrence.name.as_deref().unwrap_or("Occurrence")) {
                         self.body(body, names, &placement, Some(&name));
                         self.stack.pop();
-                        self.occurrence_path.pop();
+                        self.overridden_world.pop();
                         self.occurrence_active.pop();
                         return;
                     }
@@ -1036,7 +1064,7 @@ impl<'ir> Writer<'ir> {
                 {
                     self.mesh(mesh, &name, None, &placement, &[]);
                     self.stack.pop();
-                    self.occurrence_path.pop();
+                    self.overridden_world.pop();
                     self.occurrence_active.pop();
                     return;
                 }
@@ -1078,14 +1106,14 @@ impl<'ir> Writer<'ir> {
         }
         self.definition_mesh_prims(&meshes, &mut child_names);
         for child in children {
-            self.occurrence(child, &mut child_names, None);
+            self.occurrence(child, &mut child_names, None, &path);
         }
         if root.is_some() {
             self.joints(&mut child_names);
         }
         self.out.close();
         self.stack.pop();
-        self.occurrence_path.pop();
+        self.overridden_world.pop();
         self.occurrence_active.pop();
     }
 
@@ -1210,7 +1238,6 @@ impl<'ir> Writer<'ir> {
             transform.affine_rows() != Transform::identity().affine_rows()
         }) || child.visible.is_some()
             || child.suppressed == Some(true)
-            || child.representation.is_some()
             || !child.overrides.is_empty();
         if placed || !self.children(child).is_empty() {
             return None;
@@ -2158,7 +2185,7 @@ impl<'ir> Writer<'ir> {
             }
             self.definition_mesh_prims(&meshes, &mut names);
             for occurrence in occurrences {
-                self.occurrence(occurrence, &mut names, None);
+                self.occurrence(occurrence, &mut names, None, &[]);
             }
             self.stack.pop();
             self.stack.pop();
@@ -2173,11 +2200,6 @@ impl<'ir> Writer<'ir> {
             "USD",
             &self.index.ir().geometry,
             "it is written as its complete faces, with no B-rep solid",
-        );
-        losses.extend(
-            self.occurrence_losses
-                .iter()
-                .map(|message| UsdLossCode::ExportOccurrenceStateNotWritten.note(message.clone())),
         );
         for occurrence in &self.ir.model.occurrences {
             for nested in &occurrence.overrides {
