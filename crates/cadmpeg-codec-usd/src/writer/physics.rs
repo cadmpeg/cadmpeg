@@ -662,6 +662,9 @@ impl Writer<'_> {
 
     /// The model-space placement of an occurrence.
     fn world(&self, occurrence: &OccurrenceId) -> Option<Transform> {
+        if self.unknown_world.contains(occurrence) {
+            return None;
+        }
         let model = &self.ir.model;
         let mut current = model
             .occurrences
