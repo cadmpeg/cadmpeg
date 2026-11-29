@@ -309,6 +309,7 @@ fn circular_pattern_count_keeps_its_integer_kind() {
         &mut Vec::new(),
     );
     let feature = Feature {
+        unstated: None,
         id: feature_id,
         name: None,
         suppressed: None,

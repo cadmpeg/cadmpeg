@@ -538,6 +538,7 @@ fn resolved_item(
             Family::Native(kind) => native(&kind),
         });
     Feature {
+        unstated: None,
         id: feature.id.clone(),
         name: feature.name.clone(),
         suppressed: suppressed.map(Dimension::Literal),
@@ -670,6 +671,7 @@ fn unprojected_item(
         None => native("timeline-item"),
     };
     Ok(Feature {
+        unstated: None,
         id,
         name: None,
         suppressed: flags

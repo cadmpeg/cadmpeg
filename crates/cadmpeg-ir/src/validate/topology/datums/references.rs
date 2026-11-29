@@ -471,10 +471,12 @@ impl References<'_, '_, '_> {
         Ok(())
     }
     fn options(&mut self, values: &NativeOptions) -> Result<(), CodecError> {
-        for value in values.values() {
+        let mut pending: Vec<_> = values.values().rev().collect();
+        while let Some(value) = pending.pop() {
             match value {
                 NativeOption::Selection(value) => self.selection(value)?,
                 NativeOption::OrderedSelection(value) => self.selection(value)?,
+                NativeOption::List(values) => pending.extend(values.iter().rev()),
                 _ => {}
             }
         }

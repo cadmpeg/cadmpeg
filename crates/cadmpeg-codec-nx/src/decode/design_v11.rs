@@ -86,6 +86,7 @@ pub(super) fn project(
             )));
         }
         features.push(Feature {
+            unstated: None,
             id: feature.id.clone(),
             name: feature.name.clone(),
             suppressed: feature.suppressed.map(Dimension::Literal),
@@ -165,7 +166,7 @@ fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
             ModelFeatureField::SourceTag,
         ],
         FeatureField::NativeRef => &[ModelFeatureField::NativeRef],
-        FeatureField::Placement | FeatureField::Component => &[],
+        FeatureField::Placement | FeatureField::Component | FeatureField::Unstated => &[],
     }
 }
 

@@ -44,6 +44,7 @@ pub(in crate::validate) fn after(key: &str) -> Position {
 
 pub(in crate::validate) fn unresolved(key: &str, family: OperationFamily) -> Feature {
     Feature {
+        unstated: None,
         id: feature(key),
         name: None,
         suppressed: None,

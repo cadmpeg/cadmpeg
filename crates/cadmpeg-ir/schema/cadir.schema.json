@@ -639,6 +639,20 @@
             "value"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "A limit the source states but the decoder did not read.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unread"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -15343,6 +15357,10 @@
           "description": "The definition under which the source lists the feature, in a scope\nthat spans several definitions. `None` in a scope that spans one, or\nwhere the decoder did not establish the owner.",
           "$ref": "#/$defs/ProductDefinitionId"
         },
+        "unstated": {
+          "description": "The source states operation operands that this feature does not state.",
+          "$ref": "#/$defs/Unstated"
+        },
         "native_ref": {
           "description": "The feature's native record.",
           "type": "string"
@@ -23782,6 +23800,20 @@
             "value"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "A limit the source states but the decoder did not read.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unread"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -27444,6 +27476,81 @@
             },
             "value": {
               "$ref": "#/$defs/OrderedSelection"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A point.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "point"
+            },
+            "value": {
+              "$ref": "#/$defs/FinitePoint3"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A vector.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "vector"
+            },
+            "value": {
+              "$ref": "#/$defs/FiniteVector3"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A coordinate frame.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "frame"
+            },
+            "value": {
+              "$ref": "#/$defs/FrameValue"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Values in source order.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "list"
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/NativeOption"
+              }
             }
           },
           "required": [
@@ -55972,10 +56079,10 @@
       ]
     },
     "Unstated": {
-      "description": "The child kind a record does not state in full (§5.6, Unstated children).",
+      "description": "What a record does not state in full.",
       "oneOf": [
         {
-          "description": "A shell's face, wire edge, free vertex, or cage, or a body's region.",
+          "description": "A record or value the source states and this record does not.",
           "type": "string",
           "const": "members"
         }

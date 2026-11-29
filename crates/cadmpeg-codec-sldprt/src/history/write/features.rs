@@ -192,6 +192,13 @@ pub(in crate::history) fn sync_neutral_features(
     edits: &mut super::edits::SourceEdits<'_>,
 ) -> Result<PreparedFeatures, CodecError> {
     let features = &ir.model.features;
+    let marked: HashSet<_> = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| feature.unstated.is_some())
+        .map(|feature| &feature.id)
+        .collect();
     if features.is_empty() {
         if let Some(native) = native {
             for history in &mut native.feature_histories {
@@ -400,6 +407,10 @@ pub(in crate::history) fn sync_neutral_features(
     // a source feature, each with whether it moves no record field.
     let mut edited_constructions = HashMap::<FeatureId, Vec<(ConstructionEdit, bool)>>::new();
     for feature in features {
+        if marked.contains(&feature.id) {
+            content_kept.insert(feature.id.clone());
+            continue;
+        }
         let mut existing = native
             .feature_histories
             .iter_mut()
@@ -854,7 +865,8 @@ pub(in crate::history) fn sync_neutral_features(
     // reads back as the source is named above. With a decoded source, the
     // full decoder reads the written part back and judges its dependencies.
     for feature in features.iter().filter(|feature| {
-        !edits.has_source()
+        !marked.contains(&feature.id)
+            && !edits.has_source()
             && !edits.operands_kept(&feature.id)
             && !dependencies_unwritten.contains(&feature.id)
             && !edits.feature_construction_unedited(feature)

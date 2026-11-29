@@ -202,6 +202,7 @@ fn project_feature(
         } => (operation, Some(*refine)),
     };
     Ok(Feature {
+        unstated: None,
         id: feature.id.clone(),
         name: feature.name.clone(),
         suppressed: None,

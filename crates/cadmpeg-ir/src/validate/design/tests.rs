@@ -43,6 +43,7 @@ fn from<T: DeserializeOwned>(value: Value) -> T {
 
 fn feature(name: &str, operation: Value) -> Feature {
     Feature {
+        unstated: None,
         id: id("feature", name),
         name: None,
         suppressed: None,

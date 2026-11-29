@@ -214,6 +214,10 @@ fn joint_list(ir: &CadIr) -> (Vec<WrittenJoint>, usize, usize) {
             continue;
         };
         restated.insert(feature.id.as_str());
+        if feature.unstated.is_some() {
+            unconverted += 1;
+            continue;
+        }
         let Some(assembly) = crate::joint::assembly(&feature.id, joint) else {
             unconverted += 1;
             continue;

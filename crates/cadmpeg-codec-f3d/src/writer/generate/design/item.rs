@@ -11,7 +11,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, TopoName};
 use cadmpeg_ir::design::ops::swept::{Extrude, Revolve};
 use cadmpeg_ir::design::options::ProfileRef;
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, SolidOutput};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
@@ -220,6 +220,9 @@ impl Typed<'_> {
 
 fn typed<'a>(target: &'a CadIr, feature: &FeatureId) -> Option<Typed<'a>> {
     let record = target.design.features.iter().find(|f| &f.id == feature)?;
+    if record.unstated.is_some() {
+        return None;
+    }
     match &record.definition.operation {
         FeatureOperation::Extrude(extrude) => Some(Typed::Extrude(extrude.as_ref())),
         FeatureOperation::Revolve(revolve) => Some(Typed::Revolve(revolve.as_ref())),
@@ -682,16 +685,7 @@ pub(super) fn after_the_run(at: &Position, run: &[&FeatureId]) -> bool {
 
 /// One new solid; the one-body row leaves no body for a join to act on.
 pub(super) fn new_solid(output: &SolidOutput) -> Result<(), &'static str> {
-    let new = matches!(
-        output.boolean,
-        Some(
-            Boolean::NewBody
-                | Boolean::Apply {
-                    op: BooleanOp::Join,
-                    ..
-                }
-        )
-    );
+    let new = matches!(output.boolean, Some(Boolean::NewBody));
     if new && matches!(output.body, None | Some(BodyForm::Solid)) {
         Ok(())
     } else {

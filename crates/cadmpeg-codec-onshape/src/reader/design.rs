@@ -534,6 +534,7 @@ pub(super) fn project(
             preceding.insert(sketch.as_str().to_owned());
         }
         designed.push(Feature {
+            unstated: None,
             id: model.id.clone(),
             name: model.name.clone(),
             suppressed: model.suppressed.map(Dimension::Literal),

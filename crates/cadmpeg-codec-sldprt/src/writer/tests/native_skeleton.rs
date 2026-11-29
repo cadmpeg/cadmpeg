@@ -67,6 +67,48 @@ fn five_flex_features() -> cadmpeg_ir::CadIr {
 }
 
 #[test]
+fn a_marked_feature_is_not_generated_from_its_legacy_definition() {
+    let mut ir = five_flex_features();
+    let marked = ir
+        .model
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Bend1"))
+        .expect("first flex")
+        .id
+        .clone();
+    let record = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|feature| feature.id == marked)
+        .expect("design feature");
+    record.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+    let (bytes, losses) = write(&ir);
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.message.contains(marked.as_str()) && loss.message.contains("operand")),
+        "{losses:#?}"
+    );
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    assert!(decoded
+        .ir()
+        .model
+        .features
+        .iter()
+        .all(|feature| feature.name != Some("Bend1".to_owned())));
+    assert!(decoded
+        .ir()
+        .model
+        .features
+        .iter()
+        .any(|feature| feature.name == Some("Bend2".to_owned())));
+}
+
+#[test]
 fn skeleton_identifiers_bind_no_summary_feature_to_a_default_tree_node() {
     let ir = five_flex_features();
     assert_eq!(ir.model.features.len(), 5);

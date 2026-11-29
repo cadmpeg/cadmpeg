@@ -12,8 +12,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SymmetricMeasure};
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SymmetricMeasure, Targets};
+use cadmpeg_ir::design::selection::{PickTarget, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::Severity;
@@ -560,13 +560,16 @@ fn a_join_after_a_body_joins_and_a_cut_cuts() {
         typed(&ir, &native, "Revolve1").unwrap().output.boolean,
         Some(Boolean::NewBody)
     );
-    assert_eq!(
+    assert!(matches!(
         typed(&ir, &native, "Revolve2").unwrap().output.boolean,
         Some(Boolean::Apply {
             op: BooleanOp::Join,
-            targets: None
+            targets: Some(Targets::Selected(Selection {
+                picks: Picks::Unread,
+                ..
+            }))
         })
-    );
+    ));
     let (ir, native) = part(
         "",
         &with_centreline(),
@@ -577,13 +580,16 @@ fn a_join_after_a_body_joins_and_a_cut_cuts() {
             "cut",
         )],
     );
-    assert_eq!(
+    assert!(matches!(
         typed(&ir, &native, "Revolve1").unwrap().output.boolean,
         Some(Boolean::Apply {
             op: BooleanOp::Cut,
-            targets: None
+            targets: Some(Targets::Selected(Selection {
+                picks: Picks::Unread,
+                ..
+            }))
         })
-    );
+    ));
 }
 
 #[test]

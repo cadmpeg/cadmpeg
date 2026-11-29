@@ -518,6 +518,7 @@ fn places(
             continue;
         };
         features.push(Feature {
+            unstated: None,
             id,
             name: names
                 .get(link.object.as_str())
@@ -550,6 +551,7 @@ fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) ->
             continue;
         };
         features.push(Feature {
+            unstated: None,
             id,
             name: objects
                 .iter()
@@ -925,6 +927,7 @@ fn feature(
         .filter(|_| placed)
         .and_then(|object| source.placement(object));
     Feature {
+        unstated: None,
         id: legacy.id.clone(),
         name: legacy.name.clone(),
         suppressed: legacy.suppressed.map(Dimension::Literal),

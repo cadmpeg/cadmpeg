@@ -624,6 +624,7 @@ impl WireWalk for Feature {
             id,
             definition,
             component: _,
+            unstated: _,
         } = self;
         let owner = id.as_str();
         placement.walk_wire(owner, out);
@@ -865,19 +866,22 @@ impl WireWalk for MaterialOverride {
 
 impl WireWalk for NativeOption {
     fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Bool(_) => {}
-            Self::Integer(_) => {}
-            Self::Real(_) => {}
-            Self::Length(_) => {}
-            Self::Angle(_) => {}
-            Self::Text(_) => {}
-            Self::Blank(_) => {}
-            Self::Selection(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::OrderedSelection(v0) => {
-                v0.walk_wire(owner, out);
+        let mut pending = vec![self];
+        while let Some(value) = pending.pop() {
+            match value {
+                Self::Selection(v0) => v0.walk_wire(owner, out),
+                Self::OrderedSelection(v0) => v0.walk_wire(owner, out),
+                Self::List(values) => pending.extend(values.iter().rev()),
+                Self::Bool(_)
+                | Self::Integer(_)
+                | Self::Real(_)
+                | Self::Length(_)
+                | Self::Angle(_)
+                | Self::Text(_)
+                | Self::Blank(_)
+                | Self::Point(_)
+                | Self::Vector(_)
+                | Self::Frame(_) => {}
             }
         }
     }

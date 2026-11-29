@@ -265,6 +265,7 @@ fn a_given_up_face_marks_its_shell_and_a_given_up_region_marks_its_body() {
 /// A design feature named `name` with `operation`.
 fn feature(name: &str, operation: serde_json::Value) -> Feature {
     Feature {
+        unstated: None,
         id: crate::features::FeatureId::mint(format!("test:design:feature#{name}")).unwrap(),
         name: None,
         suppressed: None,

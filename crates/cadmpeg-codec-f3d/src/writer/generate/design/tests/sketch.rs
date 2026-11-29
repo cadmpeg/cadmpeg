@@ -54,6 +54,7 @@ pub(super) fn constraint_id(sketch: &str, name: &str) -> SketchConstraintId {
 
 pub(super) fn feature(name: &str, operation: FeatureOperation) -> Feature {
     Feature {
+        unstated: None,
         id: feature_id(name),
         name: None,
         suppressed: None,

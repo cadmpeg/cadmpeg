@@ -670,6 +670,7 @@ mod tests {
             native_ref: None,
         });
         let features = vec![Feature {
+            unstated: None,
             id,
             name: None,
             suppressed: None,

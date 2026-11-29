@@ -79,6 +79,7 @@ fn timeline_features() -> Vec<Feature> {
     ["Boss", "Cut", "Fillet"]
         .into_iter()
         .map(|name| Feature {
+            unstated: None,
             id: FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
             name: Some(name.to_owned()),
             suppressed: None,

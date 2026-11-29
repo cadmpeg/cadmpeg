@@ -160,6 +160,7 @@ impl Walk for Feature {
             definition,
             placement,
             component: _,
+            unstated: _,
             native_ref: _,
         } = self;
         definition.walk(into)?;
@@ -292,17 +293,25 @@ impl Walk for Boolean {
 
 impl Walk for NativeOption {
     fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Selection(f0) => f0.walk(into),
-            Self::OrderedSelection(f0) => f0.walk(into),
-            Self::Bool(_)
-            | Self::Integer(_)
-            | Self::Real(_)
-            | Self::Length(_)
-            | Self::Angle(_)
-            | Self::Text(_)
-            | Self::Blank(_) => Ok(()),
+        let mut pending = vec![self];
+        while let Some(value) = pending.pop() {
+            match value {
+                Self::Selection(f0) => f0.walk(into)?,
+                Self::OrderedSelection(f0) => f0.walk(into)?,
+                Self::List(values) => pending.extend(values.iter_mut().rev()),
+                Self::Bool(_)
+                | Self::Integer(_)
+                | Self::Real(_)
+                | Self::Length(_)
+                | Self::Angle(_)
+                | Self::Text(_)
+                | Self::Blank(_)
+                | Self::Point(_)
+                | Self::Vector(_)
+                | Self::Frame(_) => {}
+            }
         }
+        Ok(())
     }
 }
 

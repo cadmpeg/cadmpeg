@@ -437,6 +437,7 @@ fn outside(
         };
         restate(&id, record, context, holder, out)?;
         owners.push(Feature {
+            unstated: None,
             name: source
                 .and_then(|feature| feature.name.clone())
                 .or_else(|| record.name.clone()),
@@ -476,6 +477,7 @@ fn outside(
             });
         spatial(&id, record, context, &Anchor::Current, out);
         owners.push(Feature {
+            unstated: None,
             name: source
                 .and_then(|feature| feature.name.clone())
                 .or_else(|| record.name.clone()),

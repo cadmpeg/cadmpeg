@@ -313,6 +313,28 @@ fn plan_output<E: EncoderBackend>(
         .iter()
         .any(|loss| loss.code.local_code() == target::SOURCE_DIALECT_DISPLACED);
     losses.extend(body_losses);
+    if identity.is_some() {
+        let marked = input
+            .ir
+            .design
+            .features
+            .iter()
+            .filter(|feature| feature.unstated.is_some())
+            .map(|feature| feature.id.as_str());
+        losses.extend(if matches!(write_path, WritePath::Synthesized { .. }) {
+            evaluation_missing(
+                E::NAME,
+                "does not state all operands of these features",
+                marked,
+            )
+        } else {
+            value_unwritable(
+                E::NAME,
+                "cannot state the unread operands of these features",
+                marked,
+            )
+        });
+    }
     if E::REPORT_STALE_CURRENT {
         use crate::design::evaluation::EvaluationStatus;
         use crate::design::refs::{Member, Position};

@@ -83,6 +83,13 @@ pub struct Feature {
         deserialize_with = "deserialize_component"
     )]
     pub component: Option<ProductDefinitionId>,
+    /// The source states operation operands that this feature does not state.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// The feature's native record.
     #[serde(
         default,
@@ -582,3 +589,4 @@ cadmpeg_core::named_optional_field!(deserialize_source<T>, T, "source");
 cadmpeg_core::named_optional_field!(deserialize_state<T>, T, "state");
 cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_transform<T>, T, "transform");
+cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");

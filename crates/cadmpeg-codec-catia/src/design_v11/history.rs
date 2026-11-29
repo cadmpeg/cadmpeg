@@ -490,6 +490,7 @@ fn native_operation(class: &str) -> Result<FeatureOperation, CodecError> {
 
 fn feature(id: FeatureId, operation: FeatureOperation, native_ref: Option<String>) -> Feature {
     Feature {
+        unstated: None,
         id,
         name: None,
         suppressed: None,

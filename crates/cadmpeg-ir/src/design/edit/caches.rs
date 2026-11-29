@@ -361,6 +361,7 @@ impl CadIr {
             .find(|candidate| &candidate.id == feature)
             .ok_or_else(|| EditError::UnknownFeature(feature.clone()))?;
         record.definition = definition;
+        record.unstated = None;
         self.after_edit([Node::Feature(feature.clone())])
     }
 

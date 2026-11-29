@@ -184,6 +184,7 @@ fn owner(
     operation: FeatureOperation,
 ) -> Feature {
     Feature {
+        unstated: None,
         id,
         name: source
             .and_then(|feature| feature.name.clone())

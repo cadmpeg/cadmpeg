@@ -145,6 +145,7 @@ fn model() -> Model {
 
 fn unresolved_sketch(id: &str) -> Feature {
     Feature {
+        unstated: None,
         id: FeatureId::mint(id).unwrap(),
         name: Some("Sketch1".to_owned()),
         suppressed: None,

@@ -188,7 +188,12 @@ impl<Q: Bound> Walk for Limit<Q> {
             Self::ToPlane(f0) => f0.walk(into),
             Self::ToPoint(f0) => f0.walk(into),
             Self::Amount(f0) => f0.walk(into),
-            Self::AtOrigin | Self::ThroughAll | Self::Next | Self::Last | Self::Native(_) => Ok(()),
+            Self::AtOrigin
+            | Self::ThroughAll
+            | Self::Next
+            | Self::Last
+            | Self::Unread
+            | Self::Native(_) => Ok(()),
         }
     }
 }

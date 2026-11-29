@@ -9,10 +9,11 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::construction::{kinds, Construction};
+use super::construction::{kinds, Construction, FrameValue};
 use super::dimension::Dimension;
 use super::names::CodecName;
 use super::selection::{OrderedSelection, SetSelection};
+use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 
 /// Source options that Rule N leaves native, by key. A key is `codec:name`.
@@ -60,6 +61,14 @@ pub enum NativeOption {
     Selection(SetSelection),
     /// A selection that keeps source order.
     OrderedSelection(OrderedSelection),
+    /// A position, a length per coordinate.
+    Point(FinitePoint3),
+    /// Three components with no unit.
+    Vector(FiniteVector3),
+    /// A right-handed orthonormal frame.
+    Frame(FrameValue),
+    /// Values in source order.
+    List(Vec<NativeOption>),
 }
 
 /// A text of white space only, the empty text included.

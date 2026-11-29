@@ -229,6 +229,28 @@ fn an_unread_profile_and_an_unresolved_operation_are_not_checked() {
 // ----------------------------------------------------------------- shared option types
 
 #[test]
+fn a_native_option_frame_is_checked_in_a_nested_list() {
+    let frame = crate::design::construction::FrameValue {
+        origin: crate::features::geometry::FinitePoint3::ZERO,
+        x_axis: UnitVector3::X_AXIS,
+        y_axis: UnitVector3::X_AXIS,
+        z_axis: UnitVector3::Z_AXIS,
+    };
+    let ir = extruding(|extrude| {
+        extrude.native_options.insert(
+            crate::codec_name!("fcstd:frame"),
+            NativeOption::List(vec![NativeOption::List(vec![NativeOption::Frame(
+                frame.clone(),
+            )])]),
+        );
+    });
+    assert_finding(
+        &ir,
+        "native option frame is not right-handed and orthonormal",
+    );
+}
+
+#[test]
 fn a_native_key_is_in_one_map() {
     let option = NativeOption::Bool(Dimension::Literal(true));
     let key = crate::codec_name!("sldprt:flag");
@@ -1437,6 +1459,11 @@ fn a_symmetric_contour_flange_extent_is_admitted() {
         end: Box::new(Limit::Amount(Dimension::Literal(length(-1.0)))),
     };
     assert_finding(&with(flange(negative)), "a ContourFlange.extent end");
+    let unread_end = Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Unread),
+    };
+    assert_no_finding_containing(&with(flange(unread_end)), "ContourFlange.extent end");
 }
 
 #[test]
@@ -1557,6 +1584,25 @@ fn a_helix_start_circle_picks_a_circle_or_arc() {
     assert_finding(&ir, "whose curve is no circle or arc");
     ir.design.features[1].definition.operation = helical("circle");
     assert_no_finding_containing(&ir, "HelixStart::Circle");
+}
+
+#[test]
+fn a_datum_can_state_its_kind_with_an_unread_construction() {
+    use crate::design::construction::{ConstructionInput, InputReference};
+    let mut plane = empty_construction();
+    plane.inputs.push(ConstructionInput {
+        role: None,
+        reference: Some(InputReference::Picks(unread())),
+        value: None,
+        reversed: None,
+    });
+    let datum = FeatureOperation::Datum(Box::new(Datum {
+        element: DatumElement::Plane(plane),
+        link: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }));
+    assert_no_finding_containing(&with(datum), "construction has");
 }
 
 #[test]

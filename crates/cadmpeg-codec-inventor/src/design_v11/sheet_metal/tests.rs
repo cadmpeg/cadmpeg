@@ -723,6 +723,7 @@ fn equal_style_relief_forms_admit_both_boolean_values() {
     }));
     let mut source = root_part_ir();
     source.design.features.push(Feature {
+        unstated: None,
         id: crate::feature::history_feature_id(&fixture.plate.identity).expect("id"),
         name: None,
         suppressed: None,

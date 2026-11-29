@@ -53,17 +53,34 @@ fn options(
     scale: PositiveReal,
 ) -> Result<(), CodecError> {
     for value in values.values_mut() {
-        match value {
-            NativeOption::Length(value) => dimension(value, scale)?,
-            NativeOption::Selection(value) => selection(ctx, value, scale)?,
-            NativeOption::OrderedSelection(value) => selection(ctx, value, scale)?,
-            NativeOption::Bool(_)
-            | NativeOption::Integer(_)
-            | NativeOption::Real(_)
-            | NativeOption::Angle(_)
-            | NativeOption::Text(_)
-            | NativeOption::Blank(_) => {}
+        option(ctx, value, scale)?;
+    }
+    Ok(())
+}
+fn option(
+    ctx: &DecodeContext<'_>,
+    value: &mut NativeOption,
+    scale: PositiveReal,
+) -> Result<(), CodecError> {
+    match value {
+        NativeOption::Length(value) => dimension(value, scale)?,
+        NativeOption::Selection(value) => selection(ctx, value, scale)?,
+        NativeOption::OrderedSelection(value) => selection(ctx, value, scale)?,
+        NativeOption::Point(value) => scale_finite_point3(value, scale)?,
+        NativeOption::Frame(value) => scale_finite_point3(&mut value.origin, scale)?,
+        NativeOption::List(values) => {
+            let _depth = ctx.enter_nested("native option length conversion")?;
+            for value in values {
+                option(ctx, value, scale)?;
+            }
         }
+        NativeOption::Bool(_)
+        | NativeOption::Integer(_)
+        | NativeOption::Real(_)
+        | NativeOption::Angle(_)
+        | NativeOption::Text(_)
+        | NativeOption::Blank(_)
+        | NativeOption::Vector(_) => {}
     }
     Ok(())
 }

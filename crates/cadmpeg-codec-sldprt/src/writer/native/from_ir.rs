@@ -103,6 +103,17 @@ pub(in crate::writer) fn features(
             )));
         }
         let owner = unique_planar_sketch_owner(ir, &sketch.id)?;
+        if ir
+            .design
+            .features
+            .iter()
+            .any(|feature| feature.id == owner.id && feature.unstated.is_some())
+        {
+            return Ok(Features::Native {
+                features: Vec::new(),
+                unwritten_extrusion: Some(format!("feature {} has unread operands", owner.id)),
+            });
+        }
         let record = generated_sketch_owner_record(native, owner, sketch.id.as_str())?;
         let feature_id = generated_sketch_owner_id(record, sketch.id.as_str())?;
         let name = if record.name.is_empty() {
@@ -213,6 +224,14 @@ fn extrusion(
         return Ok(None);
     };
     let id = feature.id.as_str();
+    if ir
+        .design
+        .features
+        .iter()
+        .any(|record| record.id == feature.id && record.unstated.is_some())
+    {
+        return Err(format!("feature {id} has unread operands"));
+    }
     let made = ir
         .geometry
         .bodies
