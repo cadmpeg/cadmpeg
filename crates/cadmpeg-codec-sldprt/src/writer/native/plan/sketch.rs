@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A planar sketch of the design as a native sketch on a default plane.
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension as Value;
 use cadmpeg_ir::design::ops::sketch::{
@@ -14,8 +15,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::units::FinitePoint2;
 
 use super::super::sketch::{Curve, Dimension, DimensionClass, Operand, Point, Relation, Sketch};
 use super::super::tree::Plane;
@@ -63,7 +65,7 @@ pub(super) fn sketch<'a>(
         .filter(|entity| entity.sketch == sketch.id)
         .collect::<Vec<_>>();
     entities.sort_by(|left, right| left.id.cmp(&right.id));
-    let geometry = Geometry::of(&frame, &entities)?;
+    let geometry = Geometry::of(&frame, &entities, ir.tolerances.linear)?;
     let mut written = Written {
         sketch: Sketch {
             name: String::new(),
@@ -186,6 +188,13 @@ struct Geometry<'a> {
     /// The point entity that is each role of each curve; `None` where several
     /// are.
     roles: BTreeMap<(&'a SketchEntityId, u8), Option<usize>>,
+    /// The sketch coordinates of each point entity, whose records come first.
+    positions: Vec<Point2>,
+    /// The point entities that disagree with a curve they define, past the
+    /// document's linear tolerance.
+    moved: BTreeSet<usize>,
+    /// That tolerance, in metres.
+    tolerance: f64,
 }
 
 const START: u8 = 0;
@@ -193,13 +202,20 @@ const END: u8 = 1;
 const CENTRE: u8 = 2;
 
 impl<'a> Geometry<'a> {
-    fn of(frame: &Frame, entities: &[&'a SketchEntity<Planar>]) -> Result<Self, String> {
+    fn of(
+        frame: &Frame,
+        entities: &[&'a SketchEntity<Planar>],
+        tolerance: PositiveLength,
+    ) -> Result<Self, String> {
         let mut geometry = Self {
             points: Vec::new(),
             lines: Vec::new(),
             arcs: Vec::new(),
             handles: BTreeMap::new(),
             roles: BTreeMap::new(),
+            positions: Vec::new(),
+            moved: BTreeSet::new(),
+            tolerance: tolerance.get() * METRES_PER_MILLIMETRE,
         };
         let mut curves = Vec::new();
         for &entity in entities {
@@ -233,13 +249,14 @@ impl<'a> Geometry<'a> {
         &mut self,
         frame: &Frame,
         entity: &'a SketchEntity<Planar>,
-        position: cadmpeg_ir::units::FinitePoint2,
+        position: FinitePoint2,
     ) {
         let index = self.points.len();
         self.points.push(Point {
             at: frame.place(position.get()),
             kind: 0,
         });
+        self.positions.push(position.get());
         self.handles.insert(&entity.id, Operand::Point(index));
         for role in &entity.roles {
             let key = match role.role {
@@ -277,6 +294,10 @@ impl<'a> Geometry<'a> {
                     ));
                 }
                 point.kind = kind;
+                let [across, up] = [point.at[0] - at[0], point.at[1] - at[1]];
+                if across.portable_hypot(up) > self.tolerance {
+                    self.moved.insert(index);
+                }
                 Ok(index)
             }
         }
@@ -303,8 +324,8 @@ impl<'a> Geometry<'a> {
             PlanarCurve::Circle { center, radius } => {
                 // The centre's record precedes the circle's point, as in
                 // native sketches.
-                let at = frame.place(center.get());
-                let centre = self.point(id, CENTRE, at, 1)?;
+                let centre = self.point(id, CENTRE, frame.place(center.get()), 1)?;
+                let at = self.points[centre].at;
                 let radius = radius.get() * METRES_PER_MILLIMETRE;
                 let (sin, cos) = CIRCLE_POINT_DEGREES.to_radians().portable_sin_cos();
                 let on = self.own_point([at[0] + radius * cos, at[1] + radius * sin], 1);
@@ -340,6 +361,63 @@ impl<'a> Geometry<'a> {
         }
     }
 
+    /// `curve` through its point records: as stated where no point entity
+    /// moves it, else through those that do. `None` where no such curve runs
+    /// through them.
+    fn walked<'c>(
+        &self,
+        id: &SketchEntityId,
+        curve: &'c PlanarCurve,
+    ) -> Option<Cow<'c, PlanarCurve>> {
+        let moved = |role| {
+            let index = self.roles.get(&(id, role)).copied().flatten()?;
+            self.moved.contains(&index).then(|| self.positions[index])
+        };
+        let (start, end, centre) = (moved(START), moved(END), moved(CENTRE));
+        if start.is_none() && end.is_none() && centre.is_none() {
+            return Some(Cow::Borrowed(curve));
+        }
+        let place = |moved: Option<Point2>, stated: Point2| moved.unwrap_or(stated);
+        Some(Cow::Owned(match curve {
+            PlanarCurve::Line {
+                start: from,
+                end: to,
+            } => PlanarCurve::Line {
+                start: FinitePoint2::new(place(start, from.get()))?,
+                end: FinitePoint2::new(place(end, to.get()))?,
+            },
+            PlanarCurve::Circle { center, radius } => PlanarCurve::Circle {
+                center: FinitePoint2::new(place(centre, center.get()))?,
+                radius: *radius,
+            },
+            PlanarCurve::Arc {
+                center,
+                radius,
+                start: from,
+                end: to,
+            } => {
+                let stated = |angle: &Angle| {
+                    let (sin, cos) = angle.get().portable_sin_cos();
+                    Point2::new(
+                        center.get().u + radius.get() * cos,
+                        center.get().v + radius.get() * sin,
+                    )
+                };
+                let centre = place(centre, center.get());
+                let out = |point: Point2| [point.u - centre.u, point.v - centre.v];
+                let [across, up] = out(place(start, stated(from)));
+                let [to_across, to_up] = out(place(end, stated(to)));
+                PlanarCurve::Arc {
+                    center: FinitePoint2::new(centre)?,
+                    radius: PositiveLength::new(across.portable_hypot(up))?,
+                    start: Angle::new(up.portable_atan2(across))?,
+                    end: Angle::new(to_up.portable_atan2(to_across))?,
+                }
+            }
+            _ => return None,
+        }))
+    }
+
     /// The closed chains of the sketch's curves by the positions of their
     /// curve records; none where the curves are no such chains, as a native
     /// sketch's chain list can be empty.
@@ -349,9 +427,20 @@ impl<'a> Geometry<'a> {
             Some(Operand::Arc(position)) => Some(self.lines.len() + position),
             Some(Operand::Point(_)) | None => None,
         };
-        profile_check::curves(&sketch.id, &ir.design.sketch_entities)
+        let walked = profile_check::curves(&sketch.id, &ir.design.sketch_entities)
             .ok()
-            .and_then(|curves| profile_check::whole_chains(&curves))
+            .and_then(|curves| {
+                curves
+                    .into_iter()
+                    .map(|(id, curve)| Some((id, self.walked(id, curve)?)))
+                    .collect::<Option<Vec<_>>>()
+            })
+            .unwrap_or_default();
+        let curves = walked
+            .iter()
+            .map(|(id, curve)| (*id, curve.as_ref()))
+            .collect();
+        profile_check::whole_chains(&curves)
             .and_then(|chains| {
                 chains
                     .into_iter()
