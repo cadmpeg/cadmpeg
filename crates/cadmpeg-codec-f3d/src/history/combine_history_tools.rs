@@ -17,7 +17,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::history_records::AsmHistory;
 use crate::loss::F3dLossCode;
 use crate::records::bodies::DesignBodyBinding;
-use crate::records::feature::combine::{DesignCombineBodySelection, DesignCombineForm};
+use crate::records::feature::combine::{
+    DesignCombineBodyNode, DesignCombineBodySelection, DesignCombineForm,
+};
 use crate::records::feature::scope::DesignParameterScope;
 
 /// The body of one proven tool.
@@ -39,6 +41,174 @@ struct ResolvedTool {
     body: ToolBody,
     results: Vec<ToolResultState>,
     pair_identity: Option<&'static str>,
+    copy_slot: Option<CopySlot>,
+}
+
+/// The body slot that one tool browser node names among the several body
+/// slots that the creating state of its creating scope inserts, in the
+/// history of that scope.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct CopySlot {
+    slot: i64,
+    /// The slot follows from the order of the Design entity suffixes of the
+    /// tool browser nodes.
+    by_suffix_order: bool,
+}
+
+/// The selected slot of a creating state that inserts `inserted`: its one
+/// slot, else the slot of `copy`.
+fn creating_slot(
+    inserted: &[i64],
+    copy: Option<&Result<CopySlot, &'static str>>,
+) -> Result<(i64, Option<CopySlot>), &'static str> {
+    match (inserted, copy) {
+        ([slot], _) => Ok((*slot, None)),
+        ([_, _, ..], Some(Ok(copy))) => Ok((copy.slot, Some(*copy))),
+        ([_, _, ..], Some(Err(reason))) => Err(*reason),
+        _ => Err("its creating state does not insert exactly one body"),
+    }
+}
+
+/// The number of the `brep:entity#` identity of the solved body of `pair`
+/// when the pair names the BREP blob of `history`.
+fn solved_body_number(pair: &DesignBodyBinding, history: &AsmHistory) -> Option<i64> {
+    if super::face_resolution::historical_brep_source(&history.id)
+        != pair.blob_name().strip_prefix("BREP.")
+    {
+        return None;
+    }
+    pair.body
+        .as_ref()?
+        .as_str()
+        .rsplit_once("brep:entity#")
+        .and_then(|(_, number)| number.parse().ok())
+}
+
+/// The history of one creating scope, the body slots that its creating state
+/// inserts, and the tool browser nodes that name it.
+type CopyGroup<'a> = (&'a AsmHistory, &'a [i64], Vec<DesignCombineBodyNode>);
+
+/// The copy slot of each tool browser node whose creating state inserts
+/// several body slots, by node record index.
+///
+/// A node whose body-map pair names a solved body of the history's BREP blob
+/// takes the inserted slot of that body number; a node whose pair names
+/// another solved body takes no slot. The other nodes of one
+/// creating scope take the remaining inserted slots in increasing order of
+/// their Design entity suffixes when the tools name as many such nodes as
+/// slots remain.
+fn copy_slots(
+    operation: &crate::records::feature::combine::DesignCombineOperation,
+    stream: Option<&str>,
+    inputs: &Inputs<'_>,
+) -> HashMap<u32, Result<CopySlot, &'static str>> {
+    let mut groups = std::collections::BTreeMap::<&str, CopyGroup<'_>>::new();
+    let mut seen = std::collections::HashSet::new();
+    for node in operation.tools.iter().filter_map(|tool| tool.body_node) {
+        if !seen.insert(node.record_index) {
+            continue;
+        }
+        let mut creators = inputs.scopes.iter().filter(|candidate| {
+            candidate.record_index == node.creating_scope_record_index
+                && crate::ids::native_stream(&candidate.id) == stream
+        });
+        let (Some(creator), None) = (creators.next(), creators.next()) else {
+            continue;
+        };
+        let Some(history) = super::generated_bodies::scope_history(
+            creator,
+            inputs.scope_histories,
+            inputs.histories,
+        ) else {
+            continue;
+        };
+        let Some(state_id) = creator.history_state_id() else {
+            continue;
+        };
+        let mut states = history
+            .states()
+            .iter()
+            .filter(|state| state.state_id == state_id);
+        let (Some(state), None) = (states.next(), states.next()) else {
+            continue;
+        };
+        let inserted = state.transition.as_ref().map_or(&[][..], |transition| {
+            &transition.topology.bodies.inserted[..]
+        });
+        if inserted.len() < 2 {
+            continue;
+        }
+        groups
+            .entry(creator.id.as_str())
+            .or_insert_with(|| (history, inserted, Vec::new()))
+            .2
+            .push(node);
+    }
+    let mut out = HashMap::new();
+    for (history, inserted, nodes) in groups.into_values() {
+        let mut taken = Vec::new();
+        let mut rest = Vec::new();
+        for node in nodes {
+            let mut pairs = inputs.bindings.iter().filter(|binding| {
+                crate::ids::native_stream(binding.id()) == stream
+                    && binding.entity_suffix == u64::from(node.body_entity_suffix)
+            });
+            let pair = match (pairs.next(), pairs.next()) {
+                (Some(pair), None) => Some(pair),
+                _ => None,
+            };
+            match pair.map(|pair| (pair.body.is_some(), solved_body_number(pair, history))) {
+                Some((_, Some(slot))) if inserted.contains(&slot) => taken.push((node, slot)),
+                Some((_, Some(_))) => {
+                    out.insert(
+                        node.record_index,
+                        Err("its solved body is no body that its creating state inserts"),
+                    );
+                }
+                Some((true, None)) => {
+                    out.insert(
+                        node.record_index,
+                        Err("its solved body names no body slot of its history"),
+                    );
+                }
+                Some((false, None)) | None => rest.push(node),
+            }
+        }
+        for (node, slot) in &taken {
+            let shared = taken.iter().filter(|(_, other)| other == slot).count() > 1;
+            out.insert(
+                node.record_index,
+                if shared {
+                    Err("two tool browser nodes name one inserted body")
+                } else {
+                    Ok(CopySlot {
+                        slot: *slot,
+                        by_suffix_order: false,
+                    })
+                },
+            );
+        }
+        let mut free = inserted
+            .iter()
+            .copied()
+            .filter(|slot| !taken.iter().any(|(_, used)| used == slot))
+            .collect::<Vec<_>>();
+        free.sort_unstable();
+        rest.sort_by_key(|node| node.body_entity_suffix);
+        let by_suffix_order = rest.len() > 1;
+        for (index, node) in rest.iter().enumerate() {
+            let entry = if rest.len() == free.len() {
+                Ok(CopySlot {
+                    slot: free[index],
+                    by_suffix_order,
+                })
+            } else {
+                Err("its creating state inserts several bodies, and the tools name a different number of them")
+            };
+            out.insert(node.record_index, entry);
+        }
+    }
+    out
 }
 
 /// The result state of a feature that writes a generated tool body: the
@@ -56,11 +226,13 @@ fn resolve_tool(
     tool: &DesignCombineBodySelection,
     stream: Option<&str>,
     (combine_ordinal, combine_history): (u64, Option<&str>),
+    copies: &HashMap<u32, Result<CopySlot, &'static str>>,
     inputs: &Inputs<'_>,
 ) -> Result<ResolvedTool, &'static str> {
     let Some(node) = tool.body_node else {
         return Err("it stores no browser node");
     };
+    let copy = copies.get(&node.record_index);
     let mut pairs = inputs.bindings.iter().filter(|binding| {
         crate::ids::native_stream(binding.id()) == stream
             && binding.entity_suffix == u64::from(node.body_entity_suffix)
@@ -82,45 +254,52 @@ fn resolve_tool(
         return Err("its generating feature does not precede the Combine");
     }
     if !pair.history_only {
+        let (body, copy_slot) = live_tool_body(
+            pair,
+            creator,
+            (combine_ordinal, combine_history),
+            copy,
+            inputs,
+        )?;
         return Ok(ResolvedTool {
             generator: feature.id.clone(),
-            body: ToolBody::Model(live_tool_body(
-                pair,
-                creator,
-                (combine_ordinal, combine_history),
-                inputs,
-            )?),
+            body: ToolBody::Model(body),
             results: Vec::new(),
             pair_identity: None,
+            copy_slot,
         });
     }
     Ok(
-        match generated_tool_states(creator, feature, combine_ordinal, inputs) {
-            Ok((slot, results)) => ResolvedTool {
+        match generated_tool_states(creator, feature, combine_ordinal, copy, inputs) {
+            Ok((slot, copy_slot, results)) => ResolvedTool {
                 generator: feature.id.clone(),
                 body: ToolBody::Generated(slot.to_string()),
                 results,
                 pair_identity: None,
+                copy_slot,
             },
             Err(reason) => ResolvedTool {
                 generator: feature.id.clone(),
                 body: ToolBody::Generated(pair.id().clone()),
                 results: Vec::new(),
                 pair_identity: Some(reason),
+                copy_slot: None,
             },
         },
     )
 }
 
 /// The body slot that the creating state of `creator` inserts in its history,
-/// with the result states of `generator` and of each feature between it and
-/// the `Combine` whose transition in that history updates the slot.
+/// or the slot of `copy` among several inserted slots, with the result states
+/// of `generator` and of each feature between it and the `Combine` whose
+/// transition in that history updates the slot.
 fn generated_tool_states(
     creator: &DesignParameterScope,
     generator: &Feature,
     combine_ordinal: u64,
+    copy: Option<&Result<CopySlot, &'static str>>,
     inputs: &Inputs<'_>,
-) -> Result<(i64, Vec<ToolResultState>), &'static str> {
+) -> Result<(i64, Option<CopySlot>, Vec<ToolResultState>), &'static str> {
     let history =
         super::generated_bodies::scope_history(creator, inputs.scope_histories, inputs.histories)
             .ok_or("its creating scope has no one ASM history")?;
@@ -134,22 +313,23 @@ fn generated_tool_states(
     let (Some(state), None) = (states.next(), states.next()) else {
         return Err("its creating history state is not unique");
     };
-    let [slot] = state.transition.as_ref().map_or(&[][..], |transition| {
-        &transition.topology.bodies.inserted[..]
-    }) else {
-        return Err("its creating state does not insert exactly one body");
-    };
+    let (slot, copy_slot) = creating_slot(
+        state.transition.as_ref().map_or(&[][..], |transition| {
+            &transition.topology.bodies.inserted[..]
+        }),
+        copy,
+    )?;
     let mut results = vec![ToolResultState {
         feature: generator.id.clone(),
         state_id,
-        slots: vec![*slot],
+        slots: vec![slot],
     }];
     for writer in history.states() {
         let Some(transition) = writer.transition.as_ref() else {
             continue;
         };
         let bodies = &transition.topology.bodies;
-        if !bodies.updated.contains(slot) {
+        if !bodies.updated.contains(&slot) {
             continue;
         }
         let Some(feature) = state_feature(history, writer.state_id, inputs) else {
@@ -172,7 +352,7 @@ fn generated_tool_states(
             slots,
         });
     }
-    Ok((*slot, results))
+    Ok((slot, copy_slot, results))
 }
 
 /// The feature of the one scope of `history` whose result state is `state_id`.
@@ -223,16 +403,17 @@ fn owns_transition(
 }
 
 /// The solved body of a live pair whose creating scope reads a history other
-/// than `combine_history`, when the creating state inserts one body slot and
-/// every later update belongs to a feature between its generator and the
-/// Combine, and later transitions preserve the slot. The solved body is then
-/// the body that the Combine reads.
+/// than `combine_history`, when the creating state inserts one body slot, or
+/// several with the slot of `copy`, every later update belongs to a feature
+/// between its generator and the Combine, and later transitions preserve the
+/// slot. The solved body is then the body that the Combine reads.
 fn live_tool_body(
     pair: &DesignBodyBinding,
     creator: &DesignParameterScope,
     (combine_ordinal, combine_history): (u64, Option<&str>),
+    copy: Option<&Result<CopySlot, &'static str>>,
     inputs: &Inputs<'_>,
-) -> Result<cadmpeg_ir::ids::BodyId, &'static str> {
+) -> Result<(cadmpeg_ir::ids::BodyId, Option<CopySlot>), &'static str> {
     let history = super::history_states::bound_scope_history(
         &creator.id,
         inputs.scope_histories,
@@ -252,12 +433,13 @@ fn live_tool_body(
     let (Some(state), None) = (states.next(), states.next()) else {
         return Err("its creating history state is not unique");
     };
-    let [slot] = state.transition.as_ref().map_or(&[][..], |transition| {
-        &transition.topology.bodies.inserted[..]
-    }) else {
-        return Err("its creating state does not insert exactly one body");
-    };
-    let later = super::generated_bodies::later_slot_change_states(history, creator, *slot)
+    let (slot, copy_slot) = creating_slot(
+        state.transition.as_ref().map_or(&[][..], |transition| {
+            &transition.topology.bodies.inserted[..]
+        }),
+        copy,
+    )?;
+    let later = super::generated_bodies::later_slot_change_states(history, creator, slot)
         .ok_or("its creating state has no unique place in the history's state order")?;
     let stream = crate::ids::native_stream(&creator.id);
     let generator = inputs
@@ -291,6 +473,7 @@ fn live_tool_body(
     }
     pair.body
         .clone()
+        .map(|body| (body, copy_slot))
         .ok_or("its live body-map pair names no solved body")
 }
 
@@ -303,6 +486,7 @@ fn resolve_tools(
     (combine_ordinal, combine_history): (u64, Option<&str>),
     inputs: &Inputs<'_>,
 ) -> Vec<(usize, Result<ResolvedTool, &'static str>)> {
+    let copies = copy_slots(operation, stream, inputs);
     let mut resolved = Vec::<(usize, Result<ResolvedTool, &'static str>)>::new();
     let mut tool_nodes = std::collections::HashSet::new();
     for (ordinal, tool) in operation.tools.iter().enumerate() {
@@ -312,7 +496,13 @@ fn resolve_tools(
         {
             continue;
         }
-        let mut entry = resolve_tool(tool, stream, (combine_ordinal, combine_history), inputs);
+        let mut entry = resolve_tool(
+            tool,
+            stream,
+            (combine_ordinal, combine_history),
+            &copies,
+            inputs,
+        );
         if let Ok(candidate) = &entry {
             let repeated = resolved.iter().any(|(_, existing)| {
                 existing.as_ref().is_ok_and(|existing| {
@@ -460,10 +650,14 @@ pub(crate) fn bind(
         };
         let mut tool_results = Vec::new();
         let mut pair_identities = Vec::new();
+        let mut ordered_copies = Vec::new();
         for (ordinal, tool) in &tools {
             if let Ok(tool) = tool {
                 if let Some(reason) = tool.pair_identity {
                     pair_identities.push(format!("tool {ordinal}: {reason}"));
+                }
+                if let Some(copy) = tool.copy_slot.filter(|copy| copy.by_suffix_order) {
+                    ordered_copies.push(format!("tool {ordinal}: slot {}", copy.slot));
                 }
             }
         }
@@ -522,6 +716,13 @@ pub(crate) fn bind(
                 feature.id
             )));
             continue;
+        }
+        if !ordered_copies.is_empty() {
+            losses.push(F3dLossCode::FeatureCombineToolCopyOrderAssumed.note(format!(
+                "feature {} binds tools to body slots that one creating state inserts, in the order of the Design entity suffixes of their browser nodes (DR-1120); {}",
+                feature.id,
+                ordered_copies.join("; ")
+            )));
         }
         if !pair_identities.is_empty() {
             losses.push(

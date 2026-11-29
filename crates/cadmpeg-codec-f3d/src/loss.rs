@@ -1090,6 +1090,10 @@ pub(crate) enum F3dLossCode {
     /// tools, and these bodies replace the tools that the browser-node slots
     /// bind.
     FeatureCombineToolRecipeReplacementAssumed,
+    /// The creating state of several tools of an operand-list Combine inserts
+    /// several body slots, and the tools take these slots in the order of the
+    /// Design entity suffixes of their browser nodes.
+    FeatureCombineToolCopyOrderAssumed,
     /// A Combine frame that matches the fixed fields of the operand-list
     /// prologue, and whose lists do not complete that prologue, is read in the
     /// standard prologue.
@@ -2498,6 +2502,7 @@ impl F3dLossCode {
             Self::FeatureCombineToolRecipeReplacementAssumed => {
                 "feature.combine-tool-recipe-replacement-assumed"
             }
+            Self::FeatureCombineToolCopyOrderAssumed => "feature.combine-tool-copy-order-assumed",
             Self::FeatureCombinePrologueAssumed => "feature.combine-prologue-assumed",
             Self::FeatureCombineOperationEntriesAssumed => {
                 "feature.combine-operation-entries-assumed"
@@ -3465,6 +3470,7 @@ impl F3dLossCode {
             | Self::FeatureCombineToolResultStateUnbound
             | Self::FeatureCombineOperandBodyUnbound
             | Self::FeatureCombineToolRecipeReplacementAssumed
+            | Self::FeatureCombineToolCopyOrderAssumed
             | Self::FeatureCombinePrologueAssumed
             | Self::FeatureCombineOperationEntriesAssumed
             | Self::FeatureCombineKeptToolsCutAssumed
@@ -4268,6 +4274,7 @@ impl F3dLossCode {
             | Self::FeatureCombineToolResultStateUnbound
             | Self::FeatureCombineOperandBodyUnbound
             | Self::FeatureCombineToolRecipeReplacementAssumed
+            | Self::FeatureCombineToolCopyOrderAssumed
             | Self::FeatureCombinePrologueAssumed
             | Self::FeatureCombineOperationEntriesAssumed
             | Self::FeatureCombineKeptToolsCutAssumed
@@ -5214,6 +5221,7 @@ mod tests {
                 "feature.combine-tool-result-state-unbound",
                 "feature.combine-operand-body-unbound",
                 "feature.combine-tool-recipe-replacement-assumed",
+                "feature.combine-tool-copy-order-assumed",
                 "feature.combine-prologue-assumed",
                 "feature.combine-operation-entries-assumed",
                 "feature.combine-kept-tools-cut-assumed",

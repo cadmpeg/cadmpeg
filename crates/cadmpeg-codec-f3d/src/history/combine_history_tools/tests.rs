@@ -1014,3 +1014,161 @@ fn a_live_tool_change_in_an_intermediate_feature_state_selects_its_model_body() 
     assert!(losses.is_empty(), "{losses:?}");
     assert_live_tool(&features);
 }
+
+/// A pattern (state 2) inserts copy slots 8, 9 and 10 of the seed body that
+/// a new-body feature (state 1) inserts as slot 7. A Combine takes the tool
+/// browser nodes `tools` of the pattern, whose body-map pairs are `pairs`.
+fn bind_pattern_copies(
+    tools: &[(u32, u32)],
+    pairs: &[DesignBodyBinding],
+) -> (
+    Vec<Feature>,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+    Vec<cadmpeg_ir::features::evaluation::FeatureResultTopology>,
+) {
+    let history = versioned_history(&[
+        (2, &[(7, 1), (8, 2), (9, 2), (10, 2)]),
+        (1, &[(7, 1)]),
+        (0, &[]),
+    ]);
+    let scopes = vec![
+        state_scope(DesignFeatureKind::Extrude, 100, 1, 0),
+        state_scope(DesignFeatureKind::CPattern, 300, 2, 1),
+        combine_scope(tools),
+    ];
+    let mut features = vec![
+        feature("seed", 1, &scope_id(100)),
+        feature("pattern", 2, &scope_id(300)),
+        feature("combine", 3, &scope_id(400)),
+    ];
+    let scope_histories = std::collections::HashMap::from([
+        (scope_id(100), TOOL_HISTORY.to_owned()),
+        (scope_id(300), TOOL_HISTORY.to_owned()),
+    ]);
+    let (mut losses, replaced, results) = bind(
+        &mut features,
+        &scopes,
+        pairs,
+        (std::slice::from_ref(&history), &scope_histories),
+    );
+    let mut states = Vec::new();
+    losses.extend(super::apply_result_states(
+        &mut features,
+        &mut states,
+        (results, replaced),
+    ));
+    (features, losses, states)
+}
+
+/// The live pair of `entity_suffix` whose solved body is `brep:entity#number`.
+fn solved_pair(entity_suffix: u64, number: u32) -> DesignBodyBinding {
+    body_pair(entity_suffix, &format!("f3d:brep:entity#{number}"))
+}
+
+/// The live pair of `entity_suffix` whose solved body is `body`.
+fn body_pair(entity_suffix: u64, body: &str) -> DesignBodyBinding {
+    let mut value = json::to_value(pair(entity_suffix, false)).unwrap();
+    value["body"] = body.into();
+    json::from_value(value).unwrap()
+}
+
+#[test]
+fn history_only_pattern_copies_take_the_inserted_slots_in_entity_suffix_order() {
+    let tools = [(380, 300), (360, 300), (370, 300)];
+    let pairs = [pair(360, true), pair(370, true), pair(380, true)];
+    let (features, losses, states) = bind_pattern_copies(&tools, &pairs);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert_eq!(
+        losses[0].code.local_code(),
+        "feature.combine-tool-copy-order-assumed"
+    );
+    assert_eq!(
+        losses[0].code,
+        crate::loss::F3dLossCode::FeatureCombineToolCopyOrderAssumed.kind()
+    );
+    let BodySelection::Generated { bodies, .. } = tools_of(&features[2]) else {
+        panic!("generated tools: {:?}", tools_of(&features[2]));
+    };
+    let tools = bodies
+        .iter()
+        .map(|body| (body.feature.as_str(), body.local_id.as_str()))
+        .collect::<Vec<_>>();
+    let pattern = features[1].id.as_str();
+    assert_eq!(tools, [(pattern, "10"), (pattern, "8"), (pattern, "9")]);
+    let mut listed = result_bodies(&states, &features[1]);
+    listed.sort_unstable();
+    assert_eq!(listed, ["10", "8", "9"]);
+    assert!(features[2].dependencies.contains(&features[1].id));
+}
+
+#[test]
+fn tools_that_name_fewer_copies_than_the_pattern_inserts_keep_pair_identities() {
+    let tools = [(360, 300), (370, 300)];
+    let pairs = [pair(360, true), pair(370, true)];
+    let (features, losses, states) = bind_pattern_copies(&tools, &pairs);
+    assert_result_state_unbound(&losses);
+    assert!(
+        losses[0].message.contains("a different number of them"),
+        "{losses:?}"
+    );
+    let BodySelection::Generated { bodies, .. } = tools_of(&features[2]) else {
+        panic!("generated tools: {:?}", tools_of(&features[2]));
+    };
+    assert_eq!(bodies[0].local_id.as_str(), pairs[0].id());
+    assert_eq!(bodies[1].local_id.as_str(), pairs[1].id());
+    assert!(states.is_empty(), "{states:?}");
+}
+
+#[test]
+fn live_pattern_copies_of_another_history_take_the_slots_of_their_solved_bodies() {
+    let tools = [(360, 300), (370, 300)];
+    let pairs = [solved_pair(360, 10), solved_pair(370, 8)];
+    let (features, losses, _) = bind_pattern_copies(&tools, &pairs);
+    assert!(losses.is_empty(), "{losses:?}");
+    let BodySelection::Resolved { bodies, .. } = tools_of(&features[2]) else {
+        panic!("model-body tools: {:?}", tools_of(&features[2]));
+    };
+    assert_eq!(
+        bodies
+            .iter()
+            .map(cadmpeg_ir::ids::BodyId::as_str)
+            .collect::<Vec<_>>(),
+        ["f3d:brep:entity#10", "f3d:brep:entity#8"]
+    );
+}
+
+#[test]
+fn a_solved_copy_body_outside_the_inserted_slots_stays_native() {
+    let tools = [(360, 300)];
+    let pairs = [solved_pair(360, 7)];
+    let (features, losses, _) = bind_pattern_copies(&tools, &pairs);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(
+        losses[0]
+            .message
+            .contains("no body that its creating state inserts"),
+        "{losses:?}"
+    );
+    assert!(matches!(
+        tools_of(&features[2]),
+        BodySelection::NativeSet(_)
+    ));
+}
+
+#[test]
+fn a_solved_copy_body_without_a_slot_number_stays_native() {
+    let tools = [(360, 300), (370, 300)];
+    let pairs = [body_pair(360, "f3d:brep/other:body#1"), solved_pair(370, 8)];
+    let (features, losses, _) = bind_pattern_copies(&tools, &pairs);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(
+        losses[0]
+            .message
+            .contains("names no body slot of its history"),
+        "{losses:?}"
+    );
+    assert!(matches!(
+        tools_of(&features[2]),
+        BodySelection::NativeSet(_)
+    ));
+}
