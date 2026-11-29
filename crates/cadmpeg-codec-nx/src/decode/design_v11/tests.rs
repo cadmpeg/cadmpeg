@@ -472,7 +472,7 @@ fn native_operation_binds_consumed_expression_and_charges_omissions() {
         .iter()
         .filter(|loss| loss.code == NxLossCode::FeatureNativeValueOmitted.kind())
         .collect::<Vec<_>>();
-    assert_eq!(omitted.len(), 2);
+    assert_eq!(omitted.len(), 1);
     assert!(omitted
         .iter()
         .all(|loss| loss.message.contains(feature.id.as_str())));

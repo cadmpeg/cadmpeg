@@ -289,7 +289,7 @@ pub(crate) fn project(
     native_values::project(
         &mut features,
         &history.features,
-        &history.contained,
+        &sketches.targets,
         &parameters,
         &ir.model.parameters,
         &source,

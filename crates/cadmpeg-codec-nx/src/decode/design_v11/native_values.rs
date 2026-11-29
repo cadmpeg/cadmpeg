@@ -90,18 +90,6 @@ pub(super) fn project(
                 feature.id
             )));
         }
-        if !source.source_properties.is_empty() {
-            let names = source
-                .source_properties
-                .keys()
-                .map(cadmpeg_core::text::NonBlankString::as_str)
-                .collect::<Vec<_>>()
-                .join(", ");
-            losses.push(NxLossCode::FeatureNativeValueOmitted.note(format!(
-                "feature {}: source properties {} are not stated in the design operation.",
-                feature.id, names
-            )));
-        }
     }
 }
 

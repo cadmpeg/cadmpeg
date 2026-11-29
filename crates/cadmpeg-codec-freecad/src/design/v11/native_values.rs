@@ -26,13 +26,13 @@ use cadmpeg_ir::features::{
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
-use super::Source;
+use super::{sketches, Source};
 use crate::loss::FreecadLossCode;
 
 pub(super) fn project(
     features: &mut [Feature],
     legacy: &BTreeMap<&FeatureId, &LegacyFeature>,
-    contained: &BTreeSet<FeatureId>,
+    targets: &sketches::Targets,
     parameters: &[DesignParameter],
     model_parameters: &[LegacyParameter],
     source: &Source<'_>,
@@ -79,6 +79,18 @@ pub(super) fn project(
             continue;
         };
         let mut omitted = Vec::new();
+        let anchor = |ids: &[&FeatureId]| {
+            let links = ids
+                .iter()
+                .map(|id| {
+                    if *id == &feature.id {
+                        return None;
+                    }
+                    Some((legacy.get(*id)?.native_ref.clone()?, Vec::new()))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            sketches::anchor(targets, &feature.id, &links)
+        };
         let operation = source_feature.evaluation.definition().operation();
         if let LegacyOperation::Native { parameters, .. } = operation {
             for (name, value) in parameters {
@@ -123,13 +135,20 @@ pub(super) fn project(
                             omitted.push(name.to_owned());
                         }
                     }
-                    let anchor = if contained.contains(&feature.id) {
-                        Anchor::Input
-                    } else {
-                        Anchor::Current
-                    };
                     if !sources.is_empty() {
-                        let (selection, missing) = binder_sources(sources, &stated, anchor.clone());
+                        let ids = sources
+                            .iter()
+                            .filter_map(|source| match &source.target {
+                                BinderTarget::Feature { feature } if stated.contains(feature) => {
+                                    Some(feature)
+                                }
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>();
+                        let (selection, missing) = match anchor(&ids) {
+                            Some(at) => binder_sources(sources, &stated, legacy, at),
+                            None => (None, true),
+                        };
                         if let Some(selection) = selection {
                             native_options
                                 .insert(cadmpeg_ir::codec_name!("fcstd:Support"), selection);
@@ -139,7 +158,13 @@ pub(super) fn project(
                         }
                     }
                     if let Some(context) = context {
-                        if let Some(selection) = binder_context(context, &stated, anchor) {
+                        let at = match context {
+                            BinderTarget::Feature { feature } => anchor(&[feature]),
+                            _ => None,
+                        };
+                        if let Some(selection) =
+                            at.and_then(|at| binder_context(context, &stated, at))
+                        {
                             native_options
                                 .insert(cadmpeg_ir::codec_name!("fcstd:Context"), selection);
                         } else {
@@ -170,12 +195,9 @@ pub(super) fn project(
                     }
                 }
                 LegacyOperation::DerivedGeometry { source } => {
-                    let at = if contained.contains(&feature.id) {
-                        Anchor::Input
-                    } else {
-                        Anchor::Current
-                    };
-                    if let Some(selection) = feature_selection(source, &stated, at) {
+                    if let Some(selection) =
+                        anchor(&[source]).and_then(|at| feature_selection(source, &stated, at))
+                    {
                         native_options
                             .insert(cadmpeg_ir::codec_name!("fcstd:BaseFeature"), selection);
                     } else {
@@ -184,11 +206,6 @@ pub(super) fn project(
                 }
                 LegacyOperation::RefineShape { source: selection }
                 | LegacyOperation::ReverseShape { source: selection } => {
-                    let at = if contained.contains(&feature.id) {
-                        Anchor::Input
-                    } else {
-                        Anchor::Current
-                    };
                     let target = match selection {
                         BodySelection::Native(id) => source_feature
                             .native_ref
@@ -207,9 +224,9 @@ pub(super) fn project(
                             .and_then(|object| by_native.get(object).copied().flatten()),
                         _ => None,
                     };
-                    if let Some(selection) =
-                        target.and_then(|target| feature_selection(target, &stated, at))
-                    {
+                    if let Some(selection) = target.and_then(|target| {
+                        anchor(&[target]).and_then(|at| feature_selection(target, &stated, at))
+                    }) {
                         native_options.insert(cadmpeg_ir::codec_name!("fcstd:Source"), selection);
                     } else {
                         omitted.push("Source".to_owned());
@@ -409,19 +426,51 @@ fn binder(
 fn binder_sources(
     sources: &[BinderSource],
     stated: &BTreeSet<FeatureId>,
+    legacy: &BTreeMap<&FeatureId, &LegacyFeature>,
     at: Anchor,
 ) -> (Option<NativeOption>, bool) {
     let mut picks = Vec::new();
     let mut missing = false;
     for source in sources {
-        let BinderTarget::Feature { feature } = &source.target else {
+        let feature = match &source.target {
+            BinderTarget::Feature { feature } if stated.contains(feature) => Some(feature),
+            _ => None,
+        };
+        let Some(feature) = feature else {
             missing = true;
+            let name = match &source.target {
+                BinderTarget::Feature { feature } => {
+                    legacy.get(feature).and_then(|item| item.native_ref.clone())
+                }
+                BinderTarget::External { object, .. } => Some(object.to_string()),
+                BinderTarget::Native { reference } => Some(reference.to_string()),
+            };
+            let Some(name) = name else {
+                return (None, true);
+            };
+            let names = if source.subelements.is_empty() {
+                vec![name]
+            } else {
+                source
+                    .subelements
+                    .iter()
+                    .map(|part| format!("{name}.{part}"))
+                    .collect()
+            };
+            for name in names {
+                let Some(name) = NonBlankString::new(name) else {
+                    return (None, true);
+                };
+                picks.push(pick(
+                    PickTarget::Native { within: None },
+                    Some(NativeName {
+                        codec: cadmpeg_ir::codec_id!("fcstd"),
+                        value: NativeNameValue::Text(name),
+                    }),
+                ));
+            }
             continue;
         };
-        if !stated.contains(feature) {
-            missing = true;
-            continue;
-        }
         if source.subelements.is_empty() {
             picks.push(pick(PickTarget::FeatureResult(feature.clone()), None));
         } else {
