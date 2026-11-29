@@ -3144,9 +3144,13 @@ line records (§2). The records of the polygon's lines are in contour order: the
 line of each record shares a corner with the line of the next record, and the
 order can run in either rotational direction. In a line record whose u32 at
 marker +80 is zero, the u32 at marker +84 is the local identifier of the side
-face that the next line record sweeps, except that u32 `1` at +84 with a
-nonzero, non-null identity at +88 is the direct-form selector of the §2
-current-prefix direct profile line and names no side face. A record of a
+face that the next line record sweeps. A u32 `1` at +84 with a nonzero,
+non-null identity at +88 is also the direct-form selector of the §2
+current-prefix direct profile line: it names side face 1 where 1 is one of the
+feature's side-class identifiers and no other +84 value of the profile is 1,
+and names no side face otherwise. In a centre rectangle whose second record
+stores `1` this way, a fillet path that lists faces 1 and 4 rounds the corner
+of the third and fourth lines. A record of a
 construction line is not a line of the polygon. The last line record whose u32
 at +80 is zero stores zero at +84.
 The first line record sweeps the one side identifier among the feature's
@@ -3165,6 +3169,13 @@ end-face class. A path of an edge along a side face between the two end faces
 lists the two side faces, then the end-face entries 1 and 0. A path of an edge
 on the end face with local identifier 1 lists that face, the side face beside
 the edge, then the two side faces at the edge's ends.
+An entry's instance cell is the tag of its class in the feature-input stream.
+The classes of this family that the stream declares take, in stream order, the
+cells that its identities carry, in ascending order. A class takes its cell in
+its turn also where the stream holds no first identity of the class inline
+after the declaration: a part whose end-face class is declared before its
+side-face class and holds no inline end-face identity pairs the lower cell with
+the end faces.
 Wrapping classes are `moLPatternSurfIdRep_c` (57: two instance indices),
 `moCirPatternSurfIdRep2_c` (124: instance, 0), `moCurvePatternSurfIdRep_c` (54:
 instance, 0), `moMirPatternSurfIdRep_c` (59: none), `moMirPatternSurfIdRep2_c`
