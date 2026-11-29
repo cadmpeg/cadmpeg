@@ -112,7 +112,7 @@ const COVERAGE: ArenaDispositions = {
         spreadsheets: Omitted,
         product_definitions: Written,
         occurrences: Written,
-        assembly_joints: Ignored,
+        assembly_joints: Omitted,
         drawings: Omitted,
         semantic_annotations: Omitted,
         tessellations: Reported,
@@ -141,16 +141,9 @@ const COVERAGE: ArenaDispositions = {
 };
 
 /// The loss of the design records the writer does not write: design
-/// features other than joints, except those that restate a model feature,
-/// whose arena the write omits, and the design state of scopes. A
+/// features other than joints, and the design state of scopes. A
 /// container only groups features, so its features account for it.
 fn design_losses(ir: &CadIr) -> Option<LossNote> {
-    let restated: BTreeSet<&str> = ir
-        .model
-        .features
-        .iter()
-        .map(|feature| feature.id.as_str())
-        .collect();
     let features = ir
         .design
         .features
@@ -159,7 +152,7 @@ fn design_losses(ir: &CadIr) -> Option<LossNote> {
             !matches!(
                 feature.definition.operation,
                 cadmpeg_ir::design::feature::FeatureOperation::Joint(_)
-            ) && !restated.contains(feature.id.as_str())
+            )
         })
         .count();
     let scopes = ir
@@ -2258,8 +2251,8 @@ impl<'ir> Writer<'ir> {
         }
         if unwritten.joints > 0 {
             losses.push(UsdLossCode::ExportJointNotWritten.note(format!(
-                "{} assembly joints have no UsdPhysics joint type, or connect a body that is \
-                 not a written prim, and were not written",
+                "{} joints have no UsdPhysics joint type, or connect a body that is not a \
+                 written prim, and were not written",
                 unwritten.joints
             )));
         }

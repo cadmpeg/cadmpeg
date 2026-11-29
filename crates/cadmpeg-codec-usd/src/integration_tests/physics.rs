@@ -469,6 +469,45 @@ def Xform "Second" (
 }
 
 #[test]
+fn an_assembly_joint_without_a_design_feature_is_named_omitted() {
+    let mut ir = decode("#usda 1.0\ndef Xform \"A\" {}\n").ir().clone();
+    let id = cadmpeg_ir::products::JointId::mint("test:model:joint#orphan").unwrap();
+    ir.model
+        .assembly_joints
+        .push(cadmpeg_ir::products::AssemblyJoint::grounded(
+            id.clone(),
+            cadmpeg_ir::products::JointConnector {
+                operand: cadmpeg_ir::products::JointOperand::root("/", Vec::new()),
+                frame: cadmpeg_ir::transform::Transform::identity(),
+                detached: false,
+            },
+            None,
+        ));
+    let (direct, report) = encode(&ir);
+    assert!(
+        !direct.contains("Physics"),
+        "the old joint arena is not written: {direct}"
+    );
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.to_string().ends_with("arena.omitted")
+                && loss.message.contains("assembly_joints")
+                && loss.message.contains(id.as_str())
+        }),
+        "{:#?}",
+        report.losses
+    );
+    let saved = cadmpeg_ir::CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
+    assert!(saved.model.assembly_joints.is_empty());
+    let (through_json, json_report) = encode(&saved);
+    assert_eq!(direct, through_json);
+    assert!(json_report
+        .losses
+        .iter()
+        .all(|loss| !loss.message.contains("assembly_joints")));
+}
+
+#[test]
 fn physics_records_decode_in_ir_units() {
     let result = decode(LAYER);
     let model = &result.ir().model;
