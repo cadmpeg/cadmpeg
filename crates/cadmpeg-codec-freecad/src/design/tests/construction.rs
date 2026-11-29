@@ -2,6 +2,7 @@
 //! Design construction transfer unit tests.
 
 use crate::design::tests::definition;
+use crate::test_support::assert_native_feature_losses as assert_losses;
 use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
 use crate::{test_support::non_placement_losses, FcstdCodec};
 use cadmpeg_ir::features::{operation_settings, surface_inputs, sweeps};
@@ -10,6 +11,7 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 use cadmpeg_test_support::wire;
 use std::io::Cursor;
 mod binders;
+const RETAINED: &str = "feature.native-kind-retained";
 
 #[test]
 fn transfers_partdesign_refine_and_fuzzy_post_processing() {
@@ -182,7 +184,7 @@ fn retains_native_for_malformed_post_process_controls() {
             FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "PartDesign::AdditiveBox"
         ));
     }
-    crate::test_support::assert_native_feature_losses(
+    assert_losses(
         &result,
         &[
             "WrongRefine",
@@ -191,7 +193,7 @@ fn retains_native_for_malformed_post_process_controls() {
             "DuplicateFuzzy",
             "NonFiniteFuzzy",
         ],
-        "feature.native-kind-retained",
+        RETAINED,
         true,
     );
 }
@@ -1417,12 +1419,7 @@ fn rejects_noncanonical_subshape_binder_context_carrier() {
             FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "PartDesign::SubShapeBinder"
         ));
     }
-    crate::test_support::assert_native_feature_losses(
-        &result,
-        &["SubBind", "SubBindSelector"],
-        "feature.native-kind-retained",
-        true,
-    );
+    assert_losses(&result, &["SubBind", "SubBindSelector"], RETAINED, true);
 }
 
 #[test]
@@ -1581,12 +1578,7 @@ fn distinguishes_absent_and_malformed_shell_and_surface_selectors() {
             definition(result, "Target"),
             FeatureDefinition::Operation(FeatureOperation::Native { kind: actual, .. }) if actual.as_str() == kind
         ));
-        crate::test_support::assert_native_feature_losses(
-            result,
-            &["Target"],
-            "feature.native-kind-retained",
-            true,
-        );
+        assert_losses(result, &["Target"], RETAINED, true);
     }
 
     let shell_document = |kind: &str, mode: &str, join: &str| {
