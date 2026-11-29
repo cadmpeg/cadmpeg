@@ -159,7 +159,7 @@ pub(in crate::design) fn resolve_rings(
             };
             let Some(face) = faces
                 .iter()
-                .find(|face| &face.ring.boundary == outer_boundary)
+                .find(|face| face.ring.boundary.as_slice() == outer_boundary.as_slice())
             else {
                 return Ok(None);
             };
@@ -190,7 +190,10 @@ pub(in crate::design) fn resolve_rings(
         else {
             return Ok(None);
         };
-        hole_boundaries.push(hole.ring.boundary.clone());
+        let Ok(boundary) = hole.ring.boundary.clone().try_into() else {
+            return Ok(None);
+        };
+        hole_boundaries.push(boundary);
     }
     Ok(Some(regions))
 }
