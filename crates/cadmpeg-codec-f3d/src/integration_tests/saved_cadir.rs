@@ -332,8 +332,9 @@ type Arm<'a> = (
     Stated,
 );
 
-/// Each edit that the patch writes gives the same file from the decode and
-/// from its CADIR JSON, and the file reads back with the edit.
+/// Each edit that the patch writes gives the same file from the decode, from
+/// its CADIR JSON, and from the CADIR JSON of the edited decode, and the file
+/// reads back with the edit.
 #[test]
 fn each_patched_edit_writes_the_same_file_from_the_decode_and_from_cadir() {
     use super::configuration_wire as wire;
@@ -398,12 +399,27 @@ fn each_patched_edit_writes_the_same_file_from_the_decode_and_from_cadir() {
             }),
         ),
         (
+            "active row",
+            &configured,
+            Box::new(|ir| {
+                let row = wire::named(ir, "B").id.clone();
+                for scope in &mut ir.design.scopes {
+                    scope.active_configuration = Some(row.clone());
+                }
+            }),
+            Box::new(|read, stated| {
+                let active = |ir: &CadIr| ir.design.scopes[0].active_configuration.clone();
+                active(read) == active(stated)
+            }),
+        ),
+        (
             "point",
             &carriers,
             Box::new(|ir| {
+                // CADIR JSON holds the negative zero as zero.
                 let at = ir.geometry.points[0].position().get();
                 ir.geometry.points[0].set_position(
-                    FinitePoint3::new(Point3::new(at.x + 1.0, at.y, at.z)).expect("finite"),
+                    FinitePoint3::new(Point3::new(at.x + 1.0, at.y, -0.0)).expect("finite"),
                 );
             }),
             Box::new(|read, stated| read.geometry.points == stated.geometry.points),
@@ -451,15 +467,18 @@ fn each_patched_edit_writes_the_same_file_from_the_decode_and_from_cadir() {
         );
         let (from_decode, report) = write(&direct, decoded);
         let (from_saved, saved_report) = write(&read, decoded);
-        for report in [&report, &saved_report] {
+        let (from_edited, edited_report) = write(&saved(&direct), decoded);
+        for report in [&report, &saved_report, &edited_report] {
             assert!(
                 matches!(report.write_path(), WritePath::Patched { .. }),
                 "{name}: {:?}",
                 report.synthesis_cause().map(ToString::to_string)
             );
         }
-        assert_eq!(from_decode, from_saved, "{name}");
+        assert!(from_decode == from_saved, "{name}: the saved decode");
+        assert!(from_decode == from_edited, "{name}: the saved edit");
         assert_eq!(report.losses, saved_report.losses, "{name}");
+        assert_eq!(report.losses, edited_report.losses, "{name}");
         assert!(
             stated(decode(&from_saved).ir(), &direct),
             "{name} does not read back: {:#?}",

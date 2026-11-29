@@ -105,6 +105,25 @@ fn a_field_with_no_byte_patch_is_named_once() {
 }
 
 #[test]
+fn a_removed_cached_value_is_named() {
+    let (decoded, fixture) = fixture(true);
+    let mut after = decoded.ir().clone();
+    let parameter = after
+        .design
+        .parameters
+        .iter_mut()
+        .find(|parameter| parameter.id == fixture.width)
+        .unwrap();
+    assert!(parameter.value.take().is_some());
+    let (found, dropped) = edits(decoded.ir(), &after).unwrap();
+    assert_eq!(found, []);
+    assert_eq!(
+        paths(&dropped),
+        [format!("design.parameters[{}].value", fixture.width)]
+    );
+}
+
+#[test]
 fn an_edited_joint_is_named() {
     let decoded = cadmpeg_ir::codec::Codec::decode(
         &crate::F3dCodec,

@@ -172,6 +172,22 @@ fn unstated(before: &Design, after: &Design, derived: &Design) -> Result<Vec<Dro
         parameter.definition = ParameterDefinition::Unset;
         parameter.value = None;
     });
+    // No record stores the absence of a cached value.
+    let [stored, replayed] = [before, derived].map(|design| by_id(&design.parameters));
+    for parameter in after.parameters.iter().filter(|it| it.value.is_none()) {
+        let id = parameter.record_identity();
+        let cached = |records: &BTreeMap<&str, &DesignParameter>| {
+            records.get(id).is_some_and(|record| {
+                record.value.is_some() && record.definition == parameter.definition
+            })
+        };
+        if cached(&stored) && cached(&replayed) {
+            out.push(Dropped {
+                kind: EntityKind::DesignParameter,
+                path: format!("design.parameters[{id}].value"),
+            });
+        }
+    }
     compare!(spreadsheets, |_| {});
     compare!(sheet_metal_rules, |_| {});
     compare!(arrangements, |_| {});

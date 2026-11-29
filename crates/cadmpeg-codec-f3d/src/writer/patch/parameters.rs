@@ -404,7 +404,7 @@ fn replacement(
         let range = at..at.checked_add(size_of::<f64>())?;
         Some(Field {
             range,
-            bytes: stored.to_le_bytes().to_vec(),
+            bytes: (stored + 0.0).to_le_bytes().to_vec(),
             value,
         })
     });
