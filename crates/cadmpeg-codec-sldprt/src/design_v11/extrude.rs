@@ -9,21 +9,24 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_ir::design::construction::Construction;
+use cadmpeg_ir::design::construction::{
+    Construction, ConstructionInput, InputReference, InputRole, Relation, Subject,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
 };
-use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picks, Selection};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features as v10;
 use cadmpeg_ir::features::extents::{ExtrudeExtent, LinearTermination};
 use cadmpeg_ir::features::operation_settings::BooleanOp as DecodedOp;
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::selections::FaceSelection;
+use cadmpeg_ir::features::selections::{FaceSelection, VertexSelection};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::UnitVector3;
@@ -340,6 +343,41 @@ fn limit(
                 far: None,
             }
         }
+        LinearTermination::ToVertex {
+            vertex: VertexSelection::Native(native),
+        } => {
+            let mut pick = super::sketch::pick(PickTarget::Native { within: None });
+            pick.native = Some(NativeName {
+                codec: cadmpeg_ir::codec_id!("sldprt"),
+                value: NativeNameValue::Text(
+                    cadmpeg_core::text::NonBlankString::new(native.as_str())
+                        .ok_or("the extrude's vertex is blank")?,
+                ),
+            });
+            Limit::ToPoint(Construction {
+                inputs: vec![ConstructionInput {
+                    role: Some(InputRole {
+                        subject: Subject::Whole,
+                        relation: Relation::Coincident,
+                    }),
+                    reference: Some(InputReference::Picks(Selection {
+                        at: Anchor::Input,
+                        picks: Picks::Named(
+                            Members::new(vec![pick])
+                                .map_err(|_| "the extrude's vertex is invalid")?,
+                        ),
+                        native: None,
+                    })),
+                    value: None,
+                    reversed: None,
+                }],
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: None,
+                resolved_in: BTreeMap::new(),
+            })
+        }
         _ => return Err("the extrude's limit is not stated"),
     })
 }
@@ -435,5 +473,30 @@ mod tests {
             &mut bound
         )
         .is_err());
+    }
+
+    #[test]
+    fn vertex_limit_keeps_its_native_name() {
+        let vertex = VertexSelection::native("vertex".to_owned()).unwrap();
+        let Limit::ToPoint(point) = limit(
+            &LinearTermination::ToVertex { vertex },
+            None,
+            &mut Vec::new(),
+        )
+        .unwrap() else {
+            panic!("expected point limit")
+        };
+        let [input] = point.inputs.as_slice() else {
+            panic!("expected one input")
+        };
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            panic!("expected selection")
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("expected named vertex")
+        };
+        assert!(
+            matches!(&picks.as_slice()[0].native, Some(NativeName { value: NativeNameValue::Text(name), .. }) if name.as_str() == "vertex")
+        );
     }
 }
