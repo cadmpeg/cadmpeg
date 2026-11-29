@@ -1853,3 +1853,13 @@ mod revolve;
 mod rollback;
 mod sketch_kinds;
 pub(crate) mod state_zero;
+
+#[test]
+fn root_states_length_without_an_unread_angle() {
+    use cadmpeg_ir::design::units::UnitSymbol;
+    let id = cadmpeg_ir::ids::ProductDefinitionId::mint(ROOT.to_owned()).unwrap();
+    let root = super::root(id, Some(UnitSymbol::In), Vec::new());
+    let units = root.units.unwrap();
+    assert_eq!(units.length, UnitSymbol::In);
+    assert_eq!(units.angle, None);
+}

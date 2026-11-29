@@ -2812,6 +2812,13 @@ impl<'a> DecodeContext<'a> {
             crate::product::root_definition_id(),
             cadmpeg_ir::products::ExternalDocument::default(),
         )? {
+            root.units = self
+                .scan
+                .metadata
+                .settings
+                .units
+                .as_ref()
+                .and_then(|units| units.unit.cadir_units());
             let root = root.id.clone();
             for mesh in &mut document.model.tessellations {
                 if let Some(body) = self.mesh_bodies.remove(mesh.id.as_str()) {
