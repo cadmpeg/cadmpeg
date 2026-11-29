@@ -183,7 +183,10 @@ fn the_decode_wrapper_keeps_a_scope_that_holds_an_expression_past_its_bound() {
         .expect("a decode context");
     let decoded = Decoded {
         ir: ir.clone(),
-        body: DecodeBody::new(DecodeTransfer::full(true)),
+        body: DecodeBody::new(DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        )),
         source_fidelity: SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(
             b"test source",
         )),

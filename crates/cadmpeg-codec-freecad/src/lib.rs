@@ -1386,7 +1386,7 @@ impl CodecBackend for FcstdCodec {
         // Only the FCStd writer reads this digest. Below `Full` it patches
         // without one and reports the edits unverified, so the serialization and
         // hash are not paid there.
-        if ctx.depth() == DecodeDepth::Full {
+        if ctx.depth() == DecodeDepth::Design {
             let digest = writer::target::uncarried_digest(ctx, &ir)?;
             source_fidelity.codec_digests.insert(
                 cadmpeg_core::nonblank_const!(writer::target::UNCARRIED_DIGEST),
@@ -1419,7 +1419,7 @@ impl EncoderBackend for FcstdCodec {
     const NAME: &'static str = "FCStd";
     /// Writes the feature tree and patches retained sources, so it plans from
     /// the design records.
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = true;
     const REPORT_STALE_CURRENT: bool = false;
     type Target = Catalog;

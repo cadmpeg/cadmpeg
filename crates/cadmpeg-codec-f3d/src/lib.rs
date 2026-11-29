@@ -244,7 +244,7 @@ impl EncoderBackend for F3dCodec {
     const NAME: &'static str = "F3D";
     /// Patches the retained source, so it plans from the history and design
     /// records it rewrites.
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = true;
     const REPORT_STALE_CURRENT: bool = false;
     type Target = Catalog;

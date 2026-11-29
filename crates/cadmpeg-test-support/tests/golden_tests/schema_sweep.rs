@@ -38,7 +38,7 @@ fn every_sidecar_schema_position_has_one_spelling() {
     use cadmpeg_ir::{DecodeSidecar, RetainedSourceRecord, SourceFidelity};
 
     let digest = Sha256Digest::digest(b"schema sweep");
-    let report = DecodeReport::of_cadir_read(Vec::new(), DecodeDepth::Full);
+    let report = DecodeReport::of_cadir_read(Vec::new(), DecodeDepth::Design);
     let mut fidelity = SourceFidelity::new(digest.clone());
     fidelity
         .insert_retained_record(

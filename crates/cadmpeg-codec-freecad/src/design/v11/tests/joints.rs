@@ -954,7 +954,7 @@ fn a_joint_flag_of_another_type_is_charged() {
         for depth in [
             DecodeDepth::Geometry,
             DecodeDepth::Design,
-            DecodeDepth::Full,
+            DecodeDepth::Design,
         ] {
             let decoded = FcstdCodec
                 .decode(

@@ -499,7 +499,7 @@ fn duplicate_physical_metadata_owners_are_carried_and_their_excess_named() {
     let ctx = cadmpeg_core::decode::DecodeContext::new(
         &arena,
         &policy,
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     );
     let opaque = crate::writer::opaque_blocks(
         decoded.ir(),

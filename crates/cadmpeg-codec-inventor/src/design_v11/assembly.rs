@@ -150,7 +150,7 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut body = decode_body(DecodeDepth::Full);
+        let mut body = decode_body(DecodeDepth::Design);
         project(&ctx, &mut ir, &mut body).expect("projection");
         assert!(ir.model.assembly_joints.is_empty());
         assert_eq!(
@@ -195,7 +195,7 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        project(&ctx, &mut ir, &mut decode_body(DecodeDepth::Full)).expect("projection");
+        project(&ctx, &mut ir, &mut decode_body(DecodeDepth::Design)).expect("projection");
         assert_eq!(
             ir.design.scopes[0].unproduced,
             BTreeSet::from([body("embedded"), body("root")])
@@ -229,7 +229,7 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        project(&ctx, &mut ir, &mut decode_body(DecodeDepth::Full)).expect("projection");
+        project(&ctx, &mut ir, &mut decode_body(DecodeDepth::Design)).expect("projection");
         let design_errors = |ir: &CadIr| {
             cadmpeg_ir::validate::validate_neutral(ir, Vec::new())
                 .expect("validation")

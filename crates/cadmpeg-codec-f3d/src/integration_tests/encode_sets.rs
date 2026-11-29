@@ -33,7 +33,7 @@ struct PlannedDocuments(Mutex<Vec<CadIr>>);
 impl EncoderBackend for PlannedDocuments {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;

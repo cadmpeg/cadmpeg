@@ -254,7 +254,7 @@ mod tests {
         std::fs::write(&path, &text).unwrap();
         let report: DecodeReport = json::from_value(cadmpeg_core::json!({
             "identity": {"kind": "unclassified", "format": "test"},
-            "transfer": {"kind": "full", "geometry_transferred": false},
+            "transfer": {"kind": "design", "geometry_transferred": false},
             "coverage": {},
             "losses": [],
             "notes": [],
@@ -306,7 +306,7 @@ mod tests {
         let text = CadIr::empty().to_canonical_json().unwrap();
         std::fs::write(&path, &text).unwrap();
         let report =
-            DecodeReport::of_cadir_read(Vec::new(), cadmpeg_core::decode::DecodeDepth::Full);
+            DecodeReport::of_cadir_read(Vec::new(), cadmpeg_core::decode::DecodeDepth::Design);
         let fidelity =
             SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b"source"));
         let sidecar = DecodeSidecar::bind_sha256(
@@ -359,7 +359,7 @@ mod tests {
         std::fs::write(&path, &text).unwrap();
         let report: DecodeReport = json::from_value(cadmpeg_core::json!({
             "identity": {"kind": "unclassified", "format": "test"},
-            "transfer": {"kind": "full", "geometry_transferred": false},
+            "transfer": {"kind": "design", "geometry_transferred": false},
             "coverage": {},
             "losses": [],
             "notes": [],

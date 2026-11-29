@@ -403,7 +403,7 @@ pub(crate) fn write_semantic_with_records(
     let policy = cadmpeg_core::decode::DecodePolicy {
         limits: ResourceLimits::desktop(),
     };
-    let ctx = DecodeContext::new(&arena, &policy, cadmpeg_core::decode::DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, cadmpeg_core::decode::DecodeDepth::Design);
     let source = SourceInput::of(retained_records);
     let source = source
         .as_ref()
@@ -1481,6 +1481,7 @@ fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
         solver_settings: Omitted,
         declared_measures: Omitted,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted),
+        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }
 }
 
@@ -1540,6 +1541,7 @@ pub(crate) fn stored_part_coverage() -> ArenaDispositions {
         solver_settings: Reported,
         declared_measures: Reported,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Reported),
+        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Reported),
     }
 }
 

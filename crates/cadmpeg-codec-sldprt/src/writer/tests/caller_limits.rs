@@ -16,7 +16,7 @@ fn a_baseline_is_reused_under_equal_limits_and_not_under_tighter_ones() {
     let limits = ResourceLimits::desktop();
     let arena = DecodeArena::new();
     let policy = DecodePolicy { limits };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let input = SourceInput::new(&image);
     let source = input.image(&ctx).unwrap();
     let mut write = SemanticWriteCache::default();
@@ -40,7 +40,7 @@ fn a_baseline_is_reused_under_equal_limits_and_not_under_tighter_ones() {
         .source_baseline
         .is_none());
     let policy = DecodePolicy { limits: tight };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     assert!(matches!(
         SourceInput::new(&image).baseline(&ctx).map(drop),
         Err(CodecError::ResourceLimit(_))

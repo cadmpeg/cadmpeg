@@ -40,7 +40,7 @@ Some version 10 feature operands have no version 11 operation yet. A saved docum
 
 | Version 10 | Version 11 |
 |---|---|
-| `decode_depth` | `scope`: `{ "model": bool, "design": bool }` |
+| `decode_depth` | `scope`: `{ "model": bool, "design": bool, "process": bool }` |
 | `units`: `{ "length": … }` | `units` with `length`, `angle`, `mass`, and `time` |
 | — | `fragment`, always written |
 | `model.bodies`, `regions`, `shells`, `faces`, `loops`, `coedges`, `edges`, `vertices`, `points`, `surfaces`, `curves`, `subds`, `pcurves`, `procedural_surfaces`, `procedural_curves` | the same arenas under `geometry` |

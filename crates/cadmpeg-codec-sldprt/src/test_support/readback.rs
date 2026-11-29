@@ -300,7 +300,7 @@ pub(crate) fn baseline_with_bytes(
     let ctx = cadmpeg_core::decode::DecodeContext::new(
         &arena,
         &policy,
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     );
     let mut cache = crate::writer::SemanticWriteCache::of_source(source, policy.limits);
     let mut bytes = Vec::new();

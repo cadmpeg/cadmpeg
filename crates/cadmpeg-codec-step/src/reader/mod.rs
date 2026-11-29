@@ -163,7 +163,10 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
         let mut body = DecodeBody::new(if ctx.container_only() {
             cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {}
         } else {
-            cadmpeg_ir::report::decode::DecodeTransfer::full(false)
+            cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                false,
+            )
         });
         body.coverage
             .record(crate::coverage::DATA_SECTIONS, exchange.data().len());
@@ -520,7 +523,10 @@ fn decode_exchange_mode(
         || !session.ir.geometry.bodies.is_empty()
         || !session.ir.model.tessellations.is_empty()
     {
-        session.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::full(true);
+        session.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        );
     }
 
     // Keep the established report order while every pass contributes through

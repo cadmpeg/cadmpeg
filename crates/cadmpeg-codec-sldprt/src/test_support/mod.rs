@@ -489,7 +489,7 @@ pub(crate) fn write_in_native_envelope(
     let ctx = cadmpeg_core::decode::DecodeContext::new(
         &arena,
         &policy,
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     );
     let input = crate::writer::SourceInput::of(&records);
     let source = input.as_ref().map(|input| input.image(&ctx)).transpose()?;

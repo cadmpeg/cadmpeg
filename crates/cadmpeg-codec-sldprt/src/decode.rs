@@ -5353,7 +5353,10 @@ fn build_geometry_report(
     append_swift_pmi_losses(ctx, scan, &mut losses)?;
     classification.append_losses(&mut losses);
     Ok(DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        ),
         coverage: crate::archive::coverage(scan, ctx)?,
         losses,
         notes,
@@ -7456,7 +7459,10 @@ fn build_container_report(
     classification.append_losses(&mut losses);
 
     Ok(DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(false),
+        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            false,
+        ),
         coverage: crate::archive::coverage(scan, ctx)?,
         losses,
         notes,

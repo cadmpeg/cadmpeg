@@ -60,7 +60,10 @@ pub mod subset_lowering;
 pub mod target;
 
 use carried::{EntityLocation, FindingLocator};
-pub use coverage::{ArenaCoverage, ArenaDisposition, ArenaDispositions, DesignArenaDispositions};
+pub use coverage::{
+    ArenaCoverage, ArenaDisposition, ArenaDispositions, DesignArenaDispositions,
+    ProcessArenaDispositions,
+};
 pub use native::{NativeDisposition, NativeDispositions};
 pub use scene::SceneOptions;
 use target::{DialectFree, TargetDomain, TargetRequest, TargetResolution};
@@ -225,7 +228,7 @@ impl<E: EncoderBackend> Encoder for E {
         let policy = DecodePolicy {
             limits: input.limits,
         };
-        let session = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+        let session = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
         let planned = if let [_] = outputs.as_slice() {
             plan_output(self, &session, unchecked).map(|(report, coverage, bytes, annotations)| {
                 let census = report.census.clone();
@@ -1322,7 +1325,7 @@ impl EncoderBackend for CadirEncoder {
     const NAME: &'static str = "CADIR";
     /// The document states its own depth, so a container-only dump is a
     /// faithful CADIR document.
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     const REPORT_STALE_CURRENT: bool = false;
 

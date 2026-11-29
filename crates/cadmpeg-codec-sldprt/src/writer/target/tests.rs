@@ -33,7 +33,7 @@ fn stored_losses_read_the_held_source_as_a_full_decode_does() {
     let policy = DecodePolicy {
         limits: ResourceLimits::desktop(),
     };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let input = SourceInput::new(&image);
     input.baseline(&ctx).unwrap();
     let Err(CodecError::ResourceLimit(count)) =
@@ -48,7 +48,7 @@ fn stored_losses_read_the_held_source_as_a_full_decode_does() {
             ..ResourceLimits::desktop()
         },
     };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let input = SourceInput::new(&image);
     let held = input.baseline(&ctx).unwrap();
     let losses = stored_losses(&ctx, &edited, &input, None, "the test").unwrap();
@@ -67,7 +67,7 @@ fn stored_losses_read_the_held_source_as_a_full_decode_does() {
             ..ResourceLimits::desktop()
         },
     };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     assert!(matches!(
         stored_losses(&ctx, &edited, &SourceInput::new(&image), None, "the test"),
         Err(CodecError::ResourceLimit(_))
