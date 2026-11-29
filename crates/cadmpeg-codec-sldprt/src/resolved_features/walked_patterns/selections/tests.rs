@@ -2,7 +2,8 @@
 
 use super::*;
 use cadmpeg_ir::features::{
-    patterns::PatternKind, DistinctMembers, FeatureContent, FeatureEvaluation,
+    evaluation::FeatureEvaluation, patterns::PatternKind, selections::DistinctMembers,
+    FeatureContent,
 };
 use std::collections::BTreeMap;
 
@@ -52,7 +53,7 @@ fn fixture() -> (Vec<Feature>, Vec<FeatureHistory>) {
                     }
                 } else {
                     FeatureOperation::BaseFeature {
-                        bodies: cadmpeg_ir::features::BodySelection::Unresolved,
+                        bodies: cadmpeg_ir::features::selections::BodySelection::Unresolved,
                     }
                 },
             )),
@@ -163,8 +164,8 @@ fn repeated_native_binding_keeps_the_source_identifier() {
 
 #[test]
 fn seed_installation_preserves_both_pattern_transforms() {
+    use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
     use cadmpeg_ir::features::patterns::PatternTransform;
-    use cadmpeg_ir::features::{FeatureDirection3, FinitePoint3};
     use cadmpeg_ir::scalar::PositiveLength;
     let direction = FeatureDirection3::new(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)).unwrap();
     for transform in [
@@ -211,11 +212,10 @@ fn configuration(
     slot: u32,
     active: bool,
     features: &[Feature],
-) -> cadmpeg_ir::features::DesignConfiguration {
-    use cadmpeg_ir::features::{
-        ConfigurationEvaluation, ConfigurationFeatureState, ConfigurationId,
-    };
-    cadmpeg_ir::features::DesignConfiguration {
+) -> cadmpeg_ir::features::parameters::DesignConfiguration {
+    use cadmpeg_ir::features::parameters::{ConfigurationEvaluation, ConfigurationFeatureState};
+    use cadmpeg_ir::features::ConfigurationId;
+    cadmpeg_ir::features::parameters::DesignConfiguration {
         id: ConfigurationId::mint(format!("test:model:configuration#{slot}")).unwrap(),
         ordinal: slot,
         active,

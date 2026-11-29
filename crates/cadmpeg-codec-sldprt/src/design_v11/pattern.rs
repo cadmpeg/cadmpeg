@@ -207,7 +207,7 @@ fn layout(transform: &PatternTransform) -> Result<PatternLayout, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::features::{FeatureDirection3, FinitePoint3};
+    use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::PositiveLength;
 
