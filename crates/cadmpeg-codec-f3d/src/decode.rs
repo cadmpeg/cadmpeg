@@ -3681,6 +3681,10 @@ impl<'a> F3dDecodeSession<'a> {
     ) -> Result<DesignState, CodecError> {
         if self.ctx.depth() < DecodeDepth::Design {
             if self.cuts_design_intent(path, prereqs) {
+                if !self.ir.model.assembly_joints.is_empty() {
+                    self.report.source_holds(ArenaClass::Design);
+                    self.ir.model.assembly_joints.clear();
+                }
                 self.note_undecoded_design()?;
                 return Ok(DesignState::Absent);
             }
