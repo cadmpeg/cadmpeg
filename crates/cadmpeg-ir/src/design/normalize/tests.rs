@@ -246,6 +246,7 @@ fn points() -> Vec<Construction<kinds::Point>> {
 
 fn datum(key: &str, element: DatumElement) -> Feature {
     Feature {
+        unstated: None,
         id: feature(key),
         name: None,
         suppressed: None,

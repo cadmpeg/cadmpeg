@@ -162,6 +162,7 @@ impl Walk for Feature {
             definition,
             placement,
             component: _,
+            unstated: _,
             native_ref: _,
         } = self;
         suppressed.walk(into)?;
@@ -296,17 +297,23 @@ impl Walk for Boolean {
 
 impl Walk for NativeOption {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Selection(f0) => f0.walk(into),
-            Self::OrderedSelection(f0) => f0.walk(into),
-            Self::Bool(f0) => f0.walk(into),
-            Self::Integer(f0) => f0.walk(into),
-            Self::Real(f0) => f0.walk(into),
-            Self::Length(f0) => f0.walk(into),
-            Self::Angle(f0) => f0.walk(into),
-            Self::Text(f0) => f0.walk(into),
-            Self::Blank(_) => Ok(()),
+        let mut pending = vec![self];
+        while let Some(value) = pending.pop() {
+            match value {
+                Self::Selection(f0) => f0.walk(into)?,
+                Self::OrderedSelection(f0) => f0.walk(into)?,
+                Self::Bool(f0) => f0.walk(into)?,
+                Self::Integer(f0) => f0.walk(into)?,
+                Self::Real(f0) => f0.walk(into)?,
+                Self::Length(f0) => f0.walk(into)?,
+                Self::Angle(f0) => f0.walk(into)?,
+                Self::Text(f0) => f0.walk(into)?,
+                Self::List(values) => pending.extend(values.iter().rev()),
+                Self::Frame(frame) => into.native_frames.push(frame),
+                Self::Blank(_) | Self::Point(_) | Self::Vector(_) => {}
+            }
         }
+        Ok(())
     }
 }
 

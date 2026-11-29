@@ -429,6 +429,7 @@ pub(super) fn feature_definitions() -> Vec<FeatureDefinition> {
 pub(super) fn features() -> Vec<Feature> {
     vec![
         Feature {
+            unstated: None,
             id: feature(1),
             name: Some("Boss-Extrude1".to_owned()),
             suppressed: Some(Dimension::Parameter(id("parameter", 1))),
@@ -438,6 +439,7 @@ pub(super) fn features() -> Vec<Feature> {
             native_ref: Some("sldprt:feature#1".to_owned()),
         },
         Feature {
+            unstated: None,
             id: feature(2),
             name: None,
             suppressed: None,

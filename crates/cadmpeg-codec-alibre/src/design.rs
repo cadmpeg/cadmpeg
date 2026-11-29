@@ -932,6 +932,7 @@ pub(crate) fn project(
             sketch_constraints.extend(constraints);
         }
         features.push(Feature {
+            unstated: None,
             id: projection.features[at].clone(),
             name: Some(feature.name.clone()),
             suppressed: None,

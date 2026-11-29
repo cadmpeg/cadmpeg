@@ -60,6 +60,7 @@ fn fixture(ctx: &DecodeContext<'_>, rule_thickness: Option<f64>) -> CadIr {
         native_ref: Some(scope.id.clone()),
     });
     ir.design.features.push(Feature {
+        unstated: None,
         id,
         name: Some("BaseFlange".into()),
         suppressed: None,

@@ -109,6 +109,7 @@ struct Held<'a> {
     holder: Holder<'a>,
     selections: Vec<SelectionView<'a>>,
     constructions: Vec<ConstructionView<'a>>,
+    native_frames: Vec<&'a crate::design::construction::FrameValue>,
     dimensions: Vec<BoundDimension<'a>>,
 }
 
@@ -178,12 +179,14 @@ fn collect<'a>(
         record.walk(&mut into)?;
         if !into.selections.is_empty()
             || !into.constructions.is_empty()
+            || !into.native_frames.is_empty()
             || !into.dimensions.is_empty()
         {
             held.push(Held {
                 holder,
                 selections: into.selections,
                 constructions: into.constructions,
+                native_frames: into.native_frames,
                 dimensions: into.dimensions,
             });
         }

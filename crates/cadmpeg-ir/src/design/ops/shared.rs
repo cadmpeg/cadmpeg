@@ -138,6 +138,9 @@ pub enum Limit<Q> {
     ToPoint(Construction<kinds::Point>),
     /// A source limit kind whose meaning is not established.
     Native(NonBlankString),
+    /// A limit the source states but the decoder did not read.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Unread,
 }
 
 /// A function of a quantity along a path parameter from 0 to 1.

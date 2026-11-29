@@ -166,6 +166,7 @@ fn legacy(key: &str, joint: &AssemblyJoint) -> LegacyFeature {
 
 fn design(key: &str, operation: FeatureOperation) -> Feature {
     Feature {
+        unstated: None,
         id: FeatureId::mint(format!("f3d:model:feature#{key}")).unwrap(),
         name: None,
         suppressed: None,

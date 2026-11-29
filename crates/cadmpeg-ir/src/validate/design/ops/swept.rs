@@ -401,7 +401,11 @@ pub(super) fn check_rib(
     if let Some(extent) = &rib.extent {
         if !matches!(
             extent,
-            Limit::Next | Limit::Amount(_) | Limit::ToGeometry { .. } | Limit::ToPlane(_)
+            Limit::Unread
+                | Limit::Next
+                | Limit::Amount(_)
+                | Limit::ToGeometry { .. }
+                | Limit::ToPlane(_)
         ) {
             error(
                 findings,

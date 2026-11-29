@@ -260,6 +260,7 @@ pub(super) fn check_sheet_metal(
                     let message = "a ContourFlange.extent end is other than AtOrigin, a positive Amount, ToPoint, ToPlane, or ToGeometry";
                     match &**limit {
                         Limit::AtOrigin
+                        | Limit::Unread
                         | Limit::ToPoint(_)
                         | Limit::ToPlane(_)
                         | Limit::ToGeometry { .. } => {}

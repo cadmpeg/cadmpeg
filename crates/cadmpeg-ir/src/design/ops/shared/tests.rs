@@ -544,6 +544,7 @@ pub(in crate::design::ops) fn limit_length_samples() -> Vec<Limit<Length>> {
         Limit::ToPlane(plane()),
         Limit::ToPoint(point_construction()),
         Limit::Native(text("codec:native")),
+        Limit::Unread,
     ]
 }
 

@@ -513,6 +513,10 @@ pub(super) fn plan<'a>(
         let FeatureOperation::Sketch(sketch_id) = &feature.definition.operation else {
             continue;
         };
+        if feature.unstated.is_some() {
+            out.unwritten.insert(id, "has unread operands".into());
+            continue;
+        }
         let Some(sketch) = target.design.sketches.iter().find(|s| &s.id == sketch_id) else {
             out.unwritten.insert(id, "has no sketch record".into());
             continue;
@@ -688,6 +692,9 @@ fn picks(input: &ConstructionInput) -> Option<&Picks<cadmpeg_ir::design::selecti
 /// pick of a principal plane.
 fn datum_plane(target: &CadIr, feature: &FeatureId) -> Option<OriginPlane> {
     let datum = target.design.features.iter().find(|f| &f.id == feature)?;
+    if datum.unstated.is_some() {
+        return None;
+    }
     let FeatureOperation::Datum(datum) = &datum.definition.operation else {
         return None;
     };

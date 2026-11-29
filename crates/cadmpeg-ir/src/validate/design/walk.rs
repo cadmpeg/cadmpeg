@@ -28,8 +28,8 @@ use cadmpeg_core::decode::{DecodeContext, DepthGuard};
 use cadmpeg_core::CodecError;
 
 use crate::design::construction::{
-    kinds, AnyConstruction, Construction, ConstructionInput, ConstructionKind, InputReference,
-    PostStep, ScalarDimension,
+    kinds, AnyConstruction, Construction, ConstructionInput, ConstructionKind, FrameValue,
+    InputReference, PostStep, ScalarDimension,
 };
 use crate::design::dimension::Dimension;
 use crate::design::expr::{Expression, MeasureTarget, Neutral, Node};
@@ -70,6 +70,8 @@ pub(super) struct Collect<'a, 'c> {
     pub(super) selections: Vec<SelectionView<'a>>,
     /// The constructions, nested ones included, in walk order.
     pub(super) constructions: Vec<ConstructionView<'a>>,
+    /// Native option frames, including frames in lists.
+    pub(super) native_frames: Vec<&'a FrameValue>,
     /// The expressions held inside feature operations and sheet-metal rules.
     pub(super) expressions: Vec<(ExpressionPlace<'a>, &'a Expression)>,
     /// The dimensions that bind a parameter.
@@ -86,6 +88,7 @@ impl<'a, 'c> Collect<'a, 'c> {
             ctx,
             selections: Vec::new(),
             constructions: Vec::new(),
+            native_frames: Vec::new(),
             expressions: Vec::new(),
             dimensions: Vec::new(),
             in_participants: false,

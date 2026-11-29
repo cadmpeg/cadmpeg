@@ -100,6 +100,7 @@ pub(in crate::reader) fn attach(
             let item = &csg.items[&member];
             let feature = feature_id(member);
             ir.design.features.push(Feature {
+                unstated: None,
                 id: feature.clone(),
                 name: item.name.clone(),
                 suppressed: None,
@@ -139,6 +140,7 @@ pub(in crate::reader) fn attach(
                 crate::ids::key_word!("stored").dash(definition_step),
             ));
             ir.design.features.push(Feature {
+                unstated: None,
                 id: stored.clone(),
                 name: None,
                 suppressed: None,

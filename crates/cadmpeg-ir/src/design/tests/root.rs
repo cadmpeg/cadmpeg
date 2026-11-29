@@ -32,6 +32,19 @@ fn check<T: Serialize + DeserializeOwned>(failures: &mut Vec<String>, name: &str
 }
 
 #[test]
+fn a_feature_marks_unstated_operands_and_refuses_null() {
+    let mut feature = root::features().remove(1);
+    assert!(to_value(&feature).get("unstated").is_none());
+    feature.unstated = Some(crate::topology::Unstated::Members);
+    let wire = to_value(&feature);
+    assert_eq!(wire["unstated"], json!("members"));
+    round_trip(&feature).unwrap();
+    let mut null = wire;
+    null["unstated"] = json!(null);
+    refuses::<crate::design::feature::Feature>(&null.to_string());
+}
+
+#[test]
 fn every_design_root_type_round_trips() {
     let mut failures = Vec::new();
     let f = &mut failures;

@@ -104,6 +104,7 @@ fn root() -> ProductDefinitionId {
 
 fn feature(id: &str, family: OperationFamily) -> Feature {
     Feature {
+        unstated: None,
         id: FeatureId::mint(id).expect("identity grammar"),
         name: None,
         suppressed: None,

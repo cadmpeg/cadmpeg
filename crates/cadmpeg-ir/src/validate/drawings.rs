@@ -293,6 +293,7 @@ mod tests {
             .design
             .features
             .push(crate::design::feature::Feature {
+                unstated: None,
                 id,
                 name: None,
                 suppressed: None,

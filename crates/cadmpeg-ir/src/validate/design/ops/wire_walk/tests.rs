@@ -267,6 +267,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
     }));
 
     ir.design.features.push(Feature {
+        unstated: None,
         id: fid.clone(),
         name: None,
         suppressed: None,
@@ -308,6 +309,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
     });
 
     ir.design.features.push(Feature {
+        unstated: None,
         id: fid2.clone(),
         name: None,
         suppressed: None,

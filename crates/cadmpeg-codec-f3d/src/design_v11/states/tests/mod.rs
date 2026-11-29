@@ -139,6 +139,7 @@ fn design(names: &[&str], at: &str, bodies: Vec<Body>) -> Design {
     for (record, name) in (10..).zip(names) {
         let id = feature_id(name);
         ir.design.features.push(Feature {
+            unstated: None,
             id: id.clone(),
             name: None,
             suppressed: None,

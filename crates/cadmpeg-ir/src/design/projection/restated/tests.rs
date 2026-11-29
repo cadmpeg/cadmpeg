@@ -797,6 +797,7 @@ fn a_parameter_definition_is_carried_by_its_owner_feature_component() {
     let mut design = design_parameter("depth", "depth");
     design.owner = Some(ParameterOwner::Feature(owner.clone()));
     let feature = |component: Option<&str>| Feature {
+        unstated: None,
         id: owner.clone(),
         name: None,
         suppressed: None,
