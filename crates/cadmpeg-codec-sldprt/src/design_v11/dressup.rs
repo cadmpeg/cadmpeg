@@ -7,7 +7,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::dressup::{
-    BlendControls, Chamfer, ChamferSet, ChamferSize, Fillet, FilletSection, FilletSet, FilletSize,
+    Along, BlendControls, Chamfer, ChamferSet, ChamferSize, Fillet, FilletSection, FilletSet,
+    FilletSize, StationAt, Stations, ValueStation,
 };
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, NativeOwner, PickTarget, Picks, Selection,
@@ -32,11 +33,9 @@ pub(super) fn project(
         .collect::<HashMap<_, _>>();
     let mut bound = HashMap::new();
     swept::walk(features, OperationFamily::Fillet, |feature, _| {
-        if let Some((fillet, parameter)) = fillet(feature, context, &order) {
+        if let Some((fillet, dimensions)) = fillet(feature, context, &order) {
             feature.definition.operation = FeatureOperation::Fillet(Box::new(fillet));
-            if let Some(parameter) = parameter {
-                bound.insert(parameter, Quantity::LENGTH);
-            }
+            bound.extend(dimensions);
         }
     });
     swept::walk(features, OperationFamily::Chamfer, |feature, _| {
@@ -173,7 +172,7 @@ fn fillet(
     feature: &Feature,
     context: &Context<'_>,
     order: &HashMap<FeatureId, usize>,
-) -> Option<(Fillet, Option<ParameterId>)> {
+) -> Option<(Fillet, HashMap<ParameterId, Quantity>)> {
     let source = context
         .model
         .features
@@ -190,9 +189,6 @@ fn fillet(
     if group.tangency_weight.is_some() {
         return None;
     }
-    let RadiusSpec::Constant { radius } = group.radius else {
-        return None;
-    };
     let edges = edges(&group.edges, &feature.id, order)?;
     let record = feature.native_ref.as_deref().and_then(|native| {
         context
@@ -201,34 +197,96 @@ fn fillet(
             .flat_map(|history| &history.features)
             .find(|record| record.id == native)
     });
-    let parameter = record.and_then(|record| {
-        let (name, parsed) = ["Radius", "D1"].iter().find_map(|name| {
-            if *name == "D1" && crate::history::project::modify::variable_fillet(record) {
+    let mut bound = HashMap::new();
+    let constant_parameter = |radius| {
+        record.and_then(|record| {
+            let (name, parsed) = ["Radius", "D1"].iter().find_map(|name| {
+                if *name == "D1" && crate::history::project::modify::variable_fillet(record) {
+                    return None;
+                }
+                record.parameters.get(*name).and_then(|value| {
+                    let parsed = if *name == "Radius" {
+                        crate::history::literals::parse_positive_length_mm(value)
+                    } else {
+                        crate::history::literals::parse_positive_dimension_length_mm(value)
+                    }?;
+                    Some((*name, parsed))
+                })
+            })?;
+            (parsed == radius)
+                .then(|| context.entries.owned(&feature.id, name))
+                .flatten()
+                .cloned()
+        })
+    };
+    let size = match &group.radius {
+        RadiusSpec::Constant { radius } => {
+            let parameter = constant_parameter(*radius);
+            if let Some(parameter) = &parameter {
+                bound.insert(parameter.clone(), Quantity::LENGTH);
+            }
+            FilletSize::Radius(parameter.map_or(Dimension::Literal(*radius), Dimension::Parameter))
+        }
+        RadiusSpec::Variable { points } => {
+            let record = record?;
+            let FeatureDefinition::Operation(OldOperation::Fillet { groups }) =
+                crate::history::project::modify::project_fillet(record)
+            else {
+                return None;
+            };
+            if groups.as_slice().first()?.radius != group.radius {
                 return None;
             }
-            record.parameters.get(*name).and_then(|value| {
-                let parsed = if *name == "Radius" {
-                    crate::history::literals::parse_positive_length_mm(value)
-                } else {
-                    crate::history::literals::parse_positive_dimension_length_mm(value)
-                }?;
-                Some((*name, parsed))
+            let mut stations = Vec::new();
+            for (index, point) in points.as_slice().iter().enumerate() {
+                let radius_name = format!("Radius{index}");
+                let position_name = format!("Position{index}");
+                let radius = record
+                    .parameters
+                    .get(radius_name.as_str())
+                    .and_then(|value| crate::history::literals::parse_positive_length_mm(value))?;
+                let position = record
+                    .parameters
+                    .get(position_name.as_str())?
+                    .trim()
+                    .parse::<f64>()
+                    .ok()?;
+                if radius.get() != point.radius.get() || position != point.parameter.get() {
+                    return None;
+                }
+                let radius_parameter = context.entries.owned(&feature.id, &radius_name).cloned();
+                let position_parameter =
+                    context.entries.owned(&feature.id, &position_name).cloned();
+                if let Some(id) = &radius_parameter {
+                    bound.insert(id.clone(), Quantity::LENGTH);
+                }
+                if let Some(id) = &position_parameter {
+                    bound.insert(id.clone(), Quantity::REAL);
+                }
+                stations.push(ValueStation {
+                    at: StationAt::Parameter {
+                        along: Along::Chain {},
+                        fraction: position_parameter
+                            .map_or(Dimension::Literal(point.parameter), Dimension::Parameter),
+                    },
+                    value: radius_parameter
+                        .map_or(Dimension::Literal(point.radius), Dimension::Parameter),
+                });
+            }
+            FilletSize::Variable(Stations {
+                points: stations,
+                law: None,
+                chain_start: None,
             })
-        })?;
-        (parsed == radius)
-            .then(|| context.entries.owned(&feature.id, name))
-            .flatten()
-            .cloned()
-    });
-    let size = parameter
-        .clone()
-        .map_or(Dimension::Literal(radius), Dimension::Parameter);
+        }
+        _ => return None,
+    };
     Some((
         Fillet {
             sets: vec![FilletSet::Edges {
                 edges,
                 section: FilletSection {
-                    size: Some(FilletSize::Radius(size)),
+                    size: Some(size),
                     profile: None,
                     weight: None,
                 },
@@ -239,7 +297,7 @@ fn fillet(
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         },
-        parameter,
+        bound,
     ))
 }
 

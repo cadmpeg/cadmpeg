@@ -22,7 +22,7 @@ fn property_text(feature: &Feature, name: &str) -> Option<String> {
     feature.properties.get(name).cloned()
 }
 
-pub(super) fn project_fillet(feature: &Feature) -> FeatureDefinition {
+pub(crate) fn project_fillet(feature: &Feature) -> FeatureDefinition {
     let radius = if let Some(radius) = feature
         .parameters
         .get("Radius")

@@ -62,6 +62,64 @@ fn a_fillet_states_its_radius_and_native_edges() {
 }
 
 #[test]
+fn a_variable_fillet_binds_each_explicit_station() {
+    let mut ir = part_with_history(
+        br#"<Keywords Name="Part"><Fillet Name="Fillet1" id="9"><Dimension Name="Radius0">2mm</Dimension><Dimension Name="Position0">0</Dimension><Dimension Name="Radius1">4mm</Dimension><Dimension Name="Position1">1</Dimension></Fillet></Keywords>"#,
+        &[("moFillet_c", "Fillet1", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let feature = ir
+        .model
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Fillet1"))
+        .unwrap();
+    feature.evaluation.edit(|definition, _| {
+        let FeatureDefinition::Operation(OldOperation::Fillet { groups }) = definition else {
+            panic!("expected fillet")
+        };
+        groups[0].edges = EdgeSelection::Native("edges".into());
+    });
+    let (timeline, entries, typed) = typed_timeline(&ir, &native);
+    let feature = timeline_feature(&timeline, "Fillet1");
+    let FeatureOperation::Fillet(fillet) = &feature.definition.operation else {
+        panic!("expected typed fillet")
+    };
+    let [FilletSet::Edges { section, .. }] = fillet.sets.as_slice() else {
+        panic!("expected edge set")
+    };
+    let Some(FilletSize::Variable(stations)) = &section.size else {
+        panic!("expected stations")
+    };
+    assert_eq!(stations.points.len(), 2);
+    for (index, point) in stations.points.iter().enumerate() {
+        let radius = entries
+            .owned(&feature.id, &format!("Radius{index}"))
+            .unwrap();
+        let position = entries
+            .owned(&feature.id, &format!("Position{index}"))
+            .unwrap();
+        assert_eq!(point.value, Dimension::Parameter(radius.clone()));
+        assert!(
+            matches!(&point.at, cadmpeg_ir::design::ops::dressup::StationAt::Parameter { fraction: Dimension::Parameter(id), .. } if id == position)
+        );
+        assert_eq!(
+            typed.bound.get(radius),
+            Some(&cadmpeg_ir::design::units::Quantity::LENGTH)
+        );
+        assert_eq!(
+            typed.bound.get(position),
+            Some(&cadmpeg_ir::design::units::Quantity::REAL)
+        );
+    }
+}
+
+#[test]
 fn a_chamfer_states_its_distance_and_edges() {
     let mut ir = part_with_history(
         br#"<Keywords Name="Part"><Chamfer Name="Chamfer1" id="9"><Dimension Name="Distance">2mm</Dimension></Chamfer></Keywords>"#,
