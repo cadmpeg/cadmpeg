@@ -227,6 +227,7 @@ pub(crate) fn project(
     losses.extend(typed.assumed);
     losses.extend(typed.draft_sense_unread);
     losses.extend(typed.offset_sense_unread);
+    losses.extend(typed.through_next_unmapped);
     losses.extend(typed.chamfer_reference_unread);
     losses.extend(typed.state_construction);
     losses.extend(typed.dimension_circles);

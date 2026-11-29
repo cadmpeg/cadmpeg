@@ -40,6 +40,7 @@ pub(super) struct Typed {
     pub(super) assumed: Option<LossNote>,
     pub(super) draft_sense_unread: Option<LossNote>,
     pub(super) offset_sense_unread: Option<LossNote>,
+    pub(super) through_next_unmapped: Option<LossNote>,
     pub(super) chamfer_reference_unread: Option<LossNote>,
     /// The note of the sketch curves stated construction for the state of
     /// their curve record.
@@ -180,6 +181,13 @@ pub(super) fn project(
             listed(extrudes.offset_sense_unread.iter().map(|id| id.as_str().to_owned()))
         ))
     });
+    let through_next_unmapped = (!extrudes.through_next_unmapped.is_empty()).then(|| {
+        SldprtLossCode::DesignExtrudeThroughNextUnmapped.note(format!(
+            "{} extrudes retain their through-next limit as a native kind because it has no equivalent neutral limit: {}",
+            extrudes.through_next_unmapped.len(),
+            listed(extrudes.through_next_unmapped.iter().map(|id| id.as_str().to_owned()))
+        ))
+    });
     let state_construction = state_construction(&sketches.outside_profile);
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
     let revolve_axis_lines = axis_lines(
@@ -237,6 +245,7 @@ pub(super) fn project(
         assumed,
         draft_sense_unread,
         offset_sense_unread,
+        through_next_unmapped,
         chamfer_reference_unread,
         state_construction,
         dimension_circles,

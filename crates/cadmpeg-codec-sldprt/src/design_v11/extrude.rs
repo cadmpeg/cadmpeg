@@ -52,6 +52,7 @@ pub(super) struct Extrudes {
     pub(super) unchecked: Vec<(FeatureId, Option<String>, Unchecked)>,
     pub(super) draft_sense_unread: Vec<FeatureId>,
     pub(super) offset_sense_unread: Vec<FeatureId>,
+    pub(super) through_next_unmapped: Vec<FeatureId>,
 }
 
 /// What a typed extrude adds to the notes.
@@ -64,6 +65,7 @@ struct Notes {
     profile: Option<Result<Vec<Difference>, Unchecked>>,
     draft_sense_unread: bool,
     offset_sense_unread: bool,
+    through_next_unmapped: bool,
 }
 
 /// Type each `Unresolved` extrude of `features`, in member order.
@@ -82,6 +84,9 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Extrud
                 }
                 if notes.offset_sense_unread {
                     out.offset_sense_unread.push(feature.id.clone());
+                }
+                if notes.through_next_unmapped {
+                    out.through_next_unmapped.push(feature.id.clone());
                 }
                 out.assumed.extend(
                     notes
@@ -192,8 +197,19 @@ fn extrude(
         {
             return Err("the extrude's two-sided offset limit is not stated");
         }
+        if matches!(second.termination, LinearTermination::ThroughNext {}) {
+            return Err("the extrude's second through-next limit is not stated");
+        }
     }
     let span = span(extent, &depths, bound)?;
+    notes.through_next_unmapped = match extent {
+        ExtrudeExtent::OneSided { side } | ExtrudeExtent::Symmetric { side } => {
+            matches!(side.termination, LinearTermination::ThroughNext {})
+        }
+        ExtrudeExtent::TwoSided { first, .. } => {
+            matches!(first.termination, LinearTermination::ThroughNext {})
+        }
+    };
     let mut native_options = NativeOptions::new();
     if let ExtrudeExtent::OneSided {
         side:
@@ -386,6 +402,9 @@ fn limit(
             )),
         },
         LinearTermination::ThroughAll {} => Limit::ThroughAll,
+        LinearTermination::ThroughNext {} => {
+            Limit::Native(cadmpeg_core::nonblank_literal!("sldprt:ThroughNext"))
+        }
         LinearTermination::ToFace { face, offset: None }
         | LinearTermination::OffsetFromFace { face, .. } => {
             let native = match face {

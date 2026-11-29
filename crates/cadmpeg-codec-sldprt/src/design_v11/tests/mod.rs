@@ -1277,6 +1277,44 @@ fn an_offset_from_face_extrude_retains_its_offset_and_reports_the_unread_sense()
 }
 
 #[test]
+fn a_through_next_extrude_retains_its_native_limit() {
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::features::extents::{ExtrudeExtent, LinearTermination};
+    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation as OldOperation};
+    let (mut ir, native) = sketch_and_extrude_from(
+        br#"<Keywords Name="Block"><Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><Extrusion Name="Boss" Type="BossExtrude" id="7"/></Keywords>"#,
+    );
+    let source = ir
+        .model
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Boss"))
+        .unwrap();
+    source.evaluation.edit(|definition, _| {
+        let FeatureDefinition::Operation(OldOperation::Extrude {
+            extent: ExtrudeExtent::OneSided { side },
+            ..
+        }) = definition
+        else {
+            panic!("expected extrusion")
+        };
+        side.termination = LinearTermination::ThroughNext {};
+    });
+    let (timeline, _, typed) = typed_timeline(&ir, &native);
+    let feature = timeline_feature(&timeline, "Boss");
+    let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("expected typed extrusion")
+    };
+    assert!(
+        matches!(&extrude.span, Some(Span::Between { end, .. }) if matches!(&**end, Limit::Native(name) if name.as_str() == "sldprt:ThroughNext"))
+    );
+    assert_eq!(
+        typed.through_next_unmapped.unwrap().code,
+        SldprtLossCode::DesignExtrudeThroughNextUnmapped.kind()
+    );
+}
+
+#[test]
 fn a_one_sided_extrude_bound_to_its_only_dimension_names_it() {
     let (ir, native) = sketch_and_extrude_from(
         br#"<Keywords Name="Block">
