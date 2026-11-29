@@ -631,16 +631,23 @@ fn axis_letter(axis: DesignAxis) -> &'static str {
     }
 }
 
+fn joint_float(value: f64) -> String {
+    float(super::canonical_zero(value))
+}
+
 impl Writer<'_> {
     fn frame_lines(&mut self, side: usize, frame: &Transform) {
         let [r0, r1, r2] = frame.affine_rows();
         self.out.line(&format!(
             "point3f physics:localPos{side} = {}",
-            floats(&[r0[3], r1[3], r2[3]].map(|value| value / self.millimetres_per_unit))
+            floats(
+                &[r0[3], r1[3], r2[3]]
+                    .map(|value| super::canonical_zero(value / self.millimetres_per_unit))
+            )
         ));
         self.out.line(&format!(
             "quatf physics:localRot{side} = {}",
-            floats(&quaternion(frame))
+            floats(&quaternion(frame).map(super::canonical_zero))
         ));
     }
 
@@ -920,13 +927,13 @@ impl Writer<'_> {
                     ("usd:physics:breakForce", NativeOption::Real(Dimension::Literal(value))) => {
                         Some(format!(
                             "float physics:breakForce = {}",
-                            float(value.get() / self.millimetres_per_unit)
+                            joint_float(value.get() / self.millimetres_per_unit)
                         ))
                     }
                     ("usd:physics:breakTorque", NativeOption::Real(Dimension::Literal(value))) => {
                         Some(format!(
                             "float physics:breakTorque = {}",
-                            float(value.get() / self.millimetres_per_unit.powi(2))
+                            joint_float(value.get() / self.millimetres_per_unit.powi(2))
                         ))
                     }
                     ("usd:physics:axis", NativeOption::Text(Dimension::Literal(value)))
@@ -944,7 +951,7 @@ impl Writer<'_> {
                     ) if joint_type == "PhysicsSphericalJoint" => Some(format!(
                         "float {} = {}",
                         &key.as_str()[4..],
-                        float(value.get().to_degrees())
+                        joint_float(value.get().to_degrees())
                     )),
                     (
                         "usd:physics:collisionEnabled" | "usd:physics:excludeFromArticulation",
@@ -1000,12 +1007,16 @@ impl Writer<'_> {
         if matches!(joint_type, "PhysicsRevoluteJoint" | "PhysicsPrismaticJoint") {
             self.out.line("uniform token physics:axis = \"Z\"");
             if let Some(lower) = axis_limits[0] {
-                self.out
-                    .line(&format!("float physics:lowerLimit = {}", float(lower)));
+                self.out.line(&format!(
+                    "float physics:lowerLimit = {}",
+                    joint_float(lower)
+                ));
             }
             if let Some(upper) = axis_limits[1] {
-                self.out
-                    .line(&format!("float physics:upperLimit = {}", float(upper)));
+                self.out.line(&format!(
+                    "float physics:upperLimit = {}",
+                    joint_float(upper)
+                ));
             }
         }
         for (name, value) in ["physics:minDistance", "physics:maxDistance"]
@@ -1015,7 +1026,7 @@ impl Writer<'_> {
             if let Some(value) = value {
                 self.out.line(&format!(
                     "float {name} = {}",
-                    float(value / self.millimetres_per_unit)
+                    joint_float(value / self.millimetres_per_unit)
                 ));
             }
         }
@@ -1028,13 +1039,15 @@ impl Writer<'_> {
         }
         for (axis, [low, high]) in free_limits.iter().chain(generic_limits.iter().flatten()) {
             if let Some(low) = low {
-                self.out
-                    .line(&format!("float limit:{axis}:physics:low = {}", float(*low)));
+                self.out.line(&format!(
+                    "float limit:{axis}:physics:low = {}",
+                    joint_float(*low)
+                ));
             }
             if let Some(high) = high {
                 self.out.line(&format!(
                     "float limit:{axis}:physics:high = {}",
-                    float(*high)
+                    joint_float(*high)
                 ));
             }
         }
@@ -1050,7 +1063,7 @@ impl Writer<'_> {
                     1.0 / (millimetres * millimetres),
                 )
             } else {
-                (1.0, 1.0, 1.0 / millimetres)
+                (1.0 / millimetres, 1.0, 1.0 / millimetres)
             };
             let name = |field: &str| format!("drive:{instance}:physics:{field}");
             if drive.mode == DriveMode::Acceleration {
@@ -1096,7 +1109,7 @@ impl Writer<'_> {
                     self.out.line(&format!(
                         "float {} = {}",
                         name(field),
-                        float(value * factor)
+                        joint_float(value * factor)
                     ));
                 }
             }
@@ -1180,7 +1193,7 @@ impl Writer<'_> {
         match ratio {
             Some(ratio) => self
                 .out
-                .line(&format!("float {} = {}", names[0], float(ratio))),
+                .line(&format!("float {} = {}", names[0], joint_float(ratio))),
             None => self.unwritten.joint_properties += 1,
         }
         for (name, pick) in names[1..].iter().zip(coupled.as_slice()) {

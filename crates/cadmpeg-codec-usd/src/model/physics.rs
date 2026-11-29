@@ -16,7 +16,6 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 
-use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::ops::shared::{DriveAxis, DriveMode, JointDrive};
 use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -98,19 +97,10 @@ impl JointRejection {
     }
 }
 
-fn frame_axis(letter: char) -> FrameAxis {
-    match letter {
-        'X' => FrameAxis::X,
-        'Y' => FrameAxis::Y,
-        _ => FrameAxis::Z,
-    }
-}
-
 impl super::Builder<'_, '_, '_, '_> {
-    /// The joint frame of one side, in millimetres, turned to `alignment`.
-    fn joint_frame(&self, data: &JointData, side: usize, alignment: &Affine) -> Option<Transform> {
+    /// The joint frame of one side, in millimetres.
+    fn joint_frame(&self, data: &JointData, side: usize) -> Option<Transform> {
         let mut rotation = quaternion(data.rotations[side])?;
-        rotation = compose(&rotation, alignment);
         for (row, value) in rotation.iter_mut().zip(data.positions[side]) {
             row[3] = value;
         }
@@ -412,10 +402,10 @@ impl super::Builder<'_, '_, '_, '_> {
                 let letter = instance.chars().last()?;
                 match instance.get(..instance.len() - 1)? {
                     "trans" => DriveAxis::Translation {
-                        axis: frame_axis(letter),
+                        axis: crate::joint::source_axis(letter),
                     },
                     "rot" => DriveAxis::Rotation {
-                        axis: frame_axis(letter),
+                        axis: crate::joint::source_axis(letter),
                     },
                     _ => return None,
                 }
@@ -486,10 +476,7 @@ impl super::Builder<'_, '_, '_, '_> {
             let id = crate::ids::joint(&path);
             let mut rejection = None;
             for side in 0..2 {
-                if self
-                    .joint_frame(&data, side, &crate::schema::xform::IDENTITY)
-                    .is_none()
-                {
+                if self.joint_frame(&data, side).is_none() {
                     rejection = Some(JointRejection::FrameMalformed);
                     break;
                 }
@@ -670,7 +657,7 @@ impl super::Builder<'_, '_, '_, '_> {
         let (component, routes) = self.joint_component(path, &data.bodies)?;
         let mut sides = Vec::new();
         for (side, body) in routes.into_iter().enumerate() {
-            let frame = self.joint_frame(data, side, &crate::schema::xform::IDENTITY)?;
+            let frame = self.joint_frame(data, side)?;
             sides.push(crate::joint::Side { body, frame });
         }
         let sides: [crate::joint::Side; 2] = sides.try_into().ok()?;

@@ -140,7 +140,14 @@ fn joint_writes_and_losses_match_through_cadir_json() {
         ("rotX", 1.0, -1.0),
         ("rotY", 1.0, -1.0),
     ]);
-    for source in [LAYER, COUPLINGS, generic.as_str()] {
+    let negative_zero = LAYER
+        .replace("physics:lowerLimit = -90", "physics:lowerLimit = -0")
+        .replace("physics:targetPosition = 45", "physics:targetPosition = -0")
+        .replace(
+            "physics:localPos0 = (1, 2, 3)",
+            "physics:localPos0 = (-0, 2, 3)",
+        );
+    for source in [LAYER, COUPLINGS, generic.as_str(), negative_zero.as_str()] {
         let result = decode(source);
         let (direct, direct_report) = encode(result.ir());
         let json = result.ir().to_canonical_json().unwrap();
@@ -149,6 +156,65 @@ fn joint_writes_and_losses_match_through_cadir_json() {
         assert_eq!(direct, roundtrip);
         assert_eq!(direct_report.losses, json_report.losses);
     }
+}
+
+#[test]
+fn joint_conversion_normalizes_signed_zero_in_occurrence_placement() {
+    let mut ir = decode(LAYER).ir().clone();
+    let occurrence = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id == crate::ids::occurrence("/A"))
+        .unwrap();
+    occurrence.transform = cadmpeg_ir::transform::Transform::affine([
+        [1.0, -0.0, 0.0, 10.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+    let (direct, report) = encode(&ir);
+    let saved = cadmpeg_ir::CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
+    let (through_json, json_report) = encode(&saved);
+    assert_eq!(direct, through_json);
+    assert_eq!(report.losses, json_report.losses);
+}
+
+#[test]
+fn linear_drive_targets_keep_their_units_through_a_write() {
+    let source = LAYER
+        .replace("PhysicsRevoluteJoint", "PhysicsPrismaticJoint")
+        .replace("PhysicsDriveAPI:angular", "PhysicsDriveAPI:linear")
+        .replace("drive:angular:", "drive:linear:")
+        .replace(
+            "physics:targetPosition = 45",
+            "physics:targetPosition = 2\n        float drive:linear:physics:targetVelocity = 3",
+        );
+    let first = decode(&source);
+    let JointKind::Motion { drives, .. } = &joints(first.ir())[0].kind else {
+        panic!("motion")
+    };
+    assert!(close(drives[0].target_position.unwrap().get(), 20.0));
+    assert!(close(drives[0].target_velocity.unwrap().get(), 30.0));
+    let (text, report) = encode(first.ir());
+    assert!(
+        text.contains("float drive:linear:physics:targetPosition = 0.02"),
+        "{text}"
+    );
+    assert!(
+        text.contains("float drive:linear:physics:targetVelocity = 0.03"),
+        "{text}"
+    );
+    let second = decode(&text);
+    let JointKind::Motion { drives, .. } = &joints(second.ir())[0].kind else {
+        panic!("motion")
+    };
+    assert!(close(drives[0].target_position.unwrap().get(), 20.0));
+    assert!(close(drives[0].target_velocity.unwrap().get(), 30.0));
+    let json = first.ir().to_canonical_json().unwrap();
+    let saved = cadmpeg_ir::CadIr::from_json(&json).unwrap();
+    let (through_json, json_report) = encode(&saved);
+    assert_eq!(text, through_json);
+    assert_eq!(report.losses, json_report.losses);
 }
 
 #[test]

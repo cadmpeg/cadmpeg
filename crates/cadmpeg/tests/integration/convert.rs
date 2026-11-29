@@ -32,19 +32,29 @@ use crate::support::sldprt_cube;
 #[test]
 fn usd_joint_conversion_matches_through_cadir_json() {
     let dir = tempdir().unwrap();
-    for (name, source) in [
+    for (name, extension, source) in [
         (
             "physics",
+            "usda",
             include_bytes!("../../../cadmpeg-codec-usd/tests/golden/fixtures/physics_arm.usda")
                 .as_slice(),
         ),
         (
             "physx",
+            "usda",
             include_bytes!("../../../cadmpeg-codec-usd/tests/golden/fixtures/physx_arm.usda")
                 .as_slice(),
         ),
+        (
+            "physics-binary",
+            "usdc",
+            include_bytes!(
+                "../../../cadmpeg-codec-usd/tests/golden/fixtures/physics_arm_0_8_0.usdc"
+            )
+            .as_slice(),
+        ),
     ] {
-        let input = dir.path().join(format!("{name}.usda"));
+        let input = dir.path().join(format!("{name}.{extension}"));
         let saved = dir.path().join(format!("{name}.cadir.json"));
         let direct = dir.path().join(format!("{name}-direct.usda"));
         let roundtrip = dir.path().join(format!("{name}-json.usda"));

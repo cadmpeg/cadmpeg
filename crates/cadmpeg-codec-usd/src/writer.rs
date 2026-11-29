@@ -272,6 +272,14 @@ pub(crate) fn units_note(metres: f64) -> String {
     }
 }
 
+fn canonical_zero(value: f64) -> f64 {
+    if value == 0.0 {
+        0.0
+    } else {
+        value
+    }
+}
+
 /// `vector` turned by the up-axis turn `turn` (degrees about X): a quarter
 /// turn about X.
 fn turned(turn: Option<f64>, vector: [f64; 3]) -> [f64; 3] {
@@ -1266,15 +1274,18 @@ impl<'ir> Writer<'ir> {
                 let [r0, r1, r2] = rows;
                 let matrix = format!(
                     "({}, {}, {}, {})",
-                    tuple(&[r0[0], r1[0], r2[0], 0.0]),
-                    tuple(&[r0[1], r1[1], r2[1], 0.0]),
-                    tuple(&[r0[2], r1[2], r2[2], 0.0]),
-                    tuple(&[
-                        r0[3] / self.millimetres_per_unit,
-                        r1[3] / self.millimetres_per_unit,
-                        r2[3] / self.millimetres_per_unit,
-                        1.0
-                    ]),
+                    tuple(&[r0[0], r1[0], r2[0], 0.0].map(canonical_zero)),
+                    tuple(&[r0[1], r1[1], r2[1], 0.0].map(canonical_zero)),
+                    tuple(&[r0[2], r1[2], r2[2], 0.0].map(canonical_zero)),
+                    tuple(
+                        &[
+                            r0[3] / self.millimetres_per_unit,
+                            r1[3] / self.millimetres_per_unit,
+                            r2[3] / self.millimetres_per_unit,
+                            1.0
+                        ]
+                        .map(canonical_zero)
+                    ),
                 );
                 self.out
                     .line(&format!("matrix4d xformOp:transform = {matrix}"));
