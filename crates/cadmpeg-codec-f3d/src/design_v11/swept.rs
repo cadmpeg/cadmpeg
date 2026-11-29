@@ -559,8 +559,8 @@ fn extrude(
             selection
         }
         None => selections::profile(profile, &model.sketches, &model.sketch_entities)
-            .unwrap_or_else(|_| {
-                omitted.push("the profile selection");
+            .unwrap_or_else(|reason| {
+                omitted.push(reason);
                 selections::unread_empty()
             }),
     };
@@ -1063,10 +1063,11 @@ mod tests {
                 assert!(matches!(value.origin, Some(ExtrudeOrigin::Faces { .. })));
             }
             assert_eq!(losses.len(), expected_losses);
-            assert!(losses.iter().all(|loss| loss
-                .code
-                .to_string()
-                .contains("feature.swept-design-operand-omitted")));
+            assert!(losses.iter().all(|loss| {
+                loss.code
+                    .to_string()
+                    .contains("feature.swept-design-operand-omitted")
+            }));
         }
     }
 
