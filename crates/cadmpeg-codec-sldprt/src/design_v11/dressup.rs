@@ -360,29 +360,52 @@ fn fillet(
             else {
                 return None;
             };
-            if groups.as_slice().first()?.radius != group.radius {
+            let explicit = groups.as_slice().first()?.radius == group.radius;
+            if !explicit && (!crate::history::project::modify::variable_fillet(record)
+                || record.parameters.len() < 2
+                || !record.parameters.keys().all(|name|
+                    crate::resolved_features::selections::variable_fillet_dimension_index_for_feature(record, name.as_str()).is_some())) {
                 return None;
             }
             let mut stations = Vec::new();
             for (index, point) in points.as_slice().iter().enumerate() {
-                let radius_name = format!("Radius{index}");
-                let position_name = format!("Position{index}");
-                let radius = record
-                    .parameters
-                    .get(radius_name.as_str())
-                    .and_then(|value| crate::history::literals::parse_positive_length_mm(value))?;
-                let position = record
-                    .parameters
-                    .get(position_name.as_str())?
-                    .trim()
-                    .parse::<f64>()
-                    .ok()?;
-                if radius.get() != point.radius.get() || position != point.parameter.get() {
-                    return None;
-                }
-                let radius_parameter = context.entries.owned(&feature.id, &radius_name).cloned();
-                let position_parameter =
-                    context.entries.owned(&feature.id, &position_name).cloned();
+                let (radius_parameter, position_parameter) = if explicit {
+                    let radius_name = format!("Radius{index}");
+                    let position_name = format!("Position{index}");
+                    let radius = record
+                        .parameters
+                        .get(radius_name.as_str())
+                        .and_then(|value| {
+                            crate::history::literals::parse_positive_length_mm(value)
+                        })?;
+                    let position = record
+                        .parameters
+                        .get(position_name.as_str())?
+                        .trim()
+                        .parse::<f64>()
+                        .ok()?;
+                    if radius.get() != point.radius.get() || position != point.parameter.get() {
+                        return None;
+                    }
+                    (
+                        context.entries.owned(&feature.id, &radius_name).cloned(),
+                        context.entries.owned(&feature.id, &position_name).cloned(),
+                    )
+                } else {
+                    let mut candidates = record.parameters.iter().filter(|(name, value)| {
+                        crate::resolved_features::selections::variable_fillet_dimension_index_for_feature(record, name.as_str()).is_some()
+                            && crate::history::literals::parse_positive_dimension_length_mm(value)
+                                .is_some_and(|radius| radius.get() == point.radius.get())
+                    });
+                    let (name, _) = candidates.next()?;
+                    if candidates.next().is_some() {
+                        return None;
+                    }
+                    (
+                        context.entries.owned(&feature.id, name.as_str()).cloned(),
+                        None,
+                    )
+                };
                 if let Some(id) = &radius_parameter {
                     bound.insert(id.clone(), Quantity::LENGTH);
                 }

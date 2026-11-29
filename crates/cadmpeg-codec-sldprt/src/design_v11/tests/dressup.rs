@@ -120,6 +120,106 @@ fn a_variable_fillet_binds_each_explicit_station() {
 }
 
 #[test]
+fn a_variable_fillet_binds_unique_control_radii() {
+    use cadmpeg_ir::features::edge_treatments::{VariableRadii, VariableRadius};
+    use cadmpeg_ir::scalar::Length;
+    let mut ir = part_with_history(
+        br#"<Keywords Name="Part"><Fillet Name="Fillet1" Type="VarFillet" id="9"><Dimension Name="D0">2mm</Dimension><Dimension Name="D1">4mm</Dimension></Fillet></Keywords>"#,
+        &[("VarFillet_c", "Fillet1", 9)],
+    );
+    let mut native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let source = ir
+        .model
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Fillet1"))
+        .unwrap();
+    source.evaluation.edit(|definition, _| {
+        *definition = FeatureDefinition::Operation(OldOperation::Fillet {
+            groups: NonEmptyMembers::one(FilletGroup {
+                edges: EdgeSelection::Native("edges".into()),
+                radius: RadiusSpec::Variable {
+                    points: VariableRadii::new(vec![
+                        VariableRadius {
+                            parameter: 0.0,
+                            radius: Length::new(2.0).unwrap(),
+                        },
+                        VariableRadius {
+                            parameter: 1.0,
+                            radius: Length::new(4.0).unwrap(),
+                        },
+                    ])
+                    .unwrap(),
+                },
+                tangency_weight: None,
+            }),
+        });
+    });
+    let (timeline, entries, typed) = typed_timeline(&ir, &native);
+    let feature = timeline_feature(&timeline, "Fillet1");
+    let FeatureOperation::Fillet(fillet) = &feature.definition.operation else {
+        panic!("expected typed fillet")
+    };
+    let [FilletSet::Edges { section, .. }] = fillet.sets.as_slice() else {
+        panic!("expected edges")
+    };
+    let Some(FilletSize::Variable(stations)) = &section.size else {
+        panic!("expected stations")
+    };
+    for (point, name) in stations.points.iter().zip(["D0", "D1"]) {
+        let id = entries.owned(&feature.id, name).unwrap();
+        assert_eq!(point.value, Dimension::Parameter(id.clone()));
+        assert_eq!(
+            typed.bound.get(id),
+            Some(&cadmpeg_ir::design::units::Quantity::LENGTH)
+        );
+    }
+    let record = native
+        .feature_histories
+        .iter_mut()
+        .flat_map(|history| &mut history.features)
+        .find(|feature| feature.name == "Fillet1")
+        .unwrap();
+    *record.parameters.get_mut("D1").unwrap() = "2mm".to_owned();
+    let source = ir
+        .model
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Fillet1"))
+        .unwrap();
+    source.evaluation.edit(|definition, _| {
+        let FeatureDefinition::Operation(OldOperation::Fillet { groups }) = definition else {
+            panic!("expected fillet")
+        };
+        groups[0].radius = RadiusSpec::Variable {
+            points: VariableRadii::new(vec![
+                VariableRadius {
+                    parameter: 0.0,
+                    radius: Length::new(2.0).unwrap(),
+                },
+                VariableRadius {
+                    parameter: 1.0,
+                    radius: Length::new(2.0).unwrap(),
+                },
+            ])
+            .unwrap(),
+        };
+    });
+    let (timeline, _, _) = typed_timeline(&ir, &native);
+    assert!(matches!(
+        timeline_feature(&timeline, "Fillet1").definition.operation,
+        FeatureOperation::Unresolved {
+            family: cadmpeg_ir::design::feature::OperationFamily::Fillet
+        }
+    ));
+}
+
+#[test]
 fn a_chamfer_states_its_distance_and_edges() {
     let mut ir = part_with_history(
         br#"<Keywords Name="Part"><Chamfer Name="Chamfer1" id="9"><Dimension Name="Distance">2mm</Dimension></Chamfer></Keywords>"#,
