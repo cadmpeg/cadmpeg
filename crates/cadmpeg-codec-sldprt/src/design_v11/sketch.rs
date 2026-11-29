@@ -1528,13 +1528,20 @@ mod tests {
                 .try_into()
                 .unwrap(),
             );
-            let mut entity = ir.design.sketch_entities[0].clone();
-            entity.id = source.id().clone();
-            entity.sketch = definition.clone();
-            entity.roles.clear();
-            entity.definition = EntityDefinition::Free(
-                cadmpeg_ir::design::projection::sketch::planar_curve(&source.geometry).unwrap(),
-            );
+            let entity = cadmpeg_ir::design::ops::sketch::SketchEntity {
+                id: source.id().clone(),
+                sketch: definition.clone(),
+                definition: EntityDefinition::Free(
+                    cadmpeg_ir::design::projection::sketch::planar_curve(&source.geometry).unwrap(),
+                ),
+                roles: Vec::new(),
+                construction: None,
+                centerline: None,
+                native: None,
+                native_options: cadmpeg_ir::design::options::NativeOptions::new(),
+                source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
+                native_ref: None,
+            };
             out.entities.push(entity);
             model.sketch_entities.push(source);
         }
