@@ -684,6 +684,7 @@ fn prepare_cadir_for_step(ir: &CadIr, path: &Path, reject_errors: bool) -> Prepa
 fn a_design_arena_error_does_not_refuse_a_step_export_under_reject_errors() {
     use cadmpeg_ir::ids::ProductDefinitionId;
     use cadmpeg_ir::report::Severity;
+    use cadmpeg_ir::schema::ArenaRecord;
 
     let (mut document, _) = checked_design_history();
     let parameter_id = document.ir.design.parameters[0].id.to_string();
@@ -699,6 +700,30 @@ fn a_design_arena_error_does_not_refuse_a_step_export_under_reject_errors() {
         .validation
         .report()
         .expect("the check runs to its end");
+    let design = &document.ir.design;
+    let mut design_records = std::collections::BTreeSet::new();
+    macro_rules! add_design_records {
+        ($($arena:ident),+ $(,)?) => {
+            $(design_records.extend(design.$arena.iter().map(ArenaRecord::record_identity));)+
+        };
+    }
+    add_design_records!(
+        scopes,
+        containers,
+        features,
+        sketches,
+        sketch_entities,
+        sketch_constraints,
+        spatial_sketches,
+        spatial_sketch_entities,
+        spatial_sketch_constraints,
+        parameters,
+        spreadsheets,
+        sheet_metal_rules,
+        configurations,
+        arrangements,
+        evaluations,
+    );
     assert!(
         report.findings.iter().any(|finding| {
             finding.severity >= Severity::Error
@@ -711,12 +736,10 @@ fn a_design_arena_error_does_not_refuse_a_step_export_under_reject_errors() {
             .findings
             .iter()
             .filter(|finding| finding.severity >= Severity::Error)
-            .all(|finding| document
-                .ir
-                .design
-                .parameters
-                .iter()
-                .any(|parameter| { finding.entity.as_deref() == Some(parameter.id.as_str()) })),
+            .all(|finding| finding
+                .entity
+                .as_deref()
+                .is_some_and(|id| design_records.contains(id))),
         "{report:?}"
     );
     assert_eq!(planned.carried_errors(), 0);
