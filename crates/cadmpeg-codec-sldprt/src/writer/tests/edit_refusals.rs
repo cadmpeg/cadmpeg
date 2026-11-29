@@ -296,29 +296,20 @@ fn a_rename_beside_decoder_resolved_fillet_edges_is_written() {
     a_rename_keeps_every_other_record(ftc_08(), is_hole);
 }
 
-/// An edited compound-file part with a global parameter, which no feature
-/// record holds, is written into a native envelope without that parameter,
-/// and the history drop names it.
+/// An edited compound-file part with a global parameter is written into a
+/// native envelope without that parameter, and a loss names it.
 #[test]
 fn an_edited_compound_file_part_drops_a_global_parameter() {
     let source = cadmpeg_test_support::compound::compound_fixture();
     let mut decoded = EditableDecodeResult::from(decode(source.clone()));
-    decoded.ir_mut().model.parameters.push(DesignParameter {
-        product_definition: None,
-        id: cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#edited-parameter").unwrap(),
-        owner: None,
-        ordinal: 0,
-        name: "Edited".into(),
-        expression: "1".into(),
-        display: None,
-        value: Some(ParameterValue::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
-        )),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        properties: std::collections::BTreeMap::new(),
-        pmi: None,
-        native_ref: None,
-    });
+    let mut edited = crate::test_support::design::cube();
+    let _: cadmpeg_ir::design::dimension::Dimension<cadmpeg_ir::scalar::Length> =
+        crate::test_support::design::push_length(&mut edited, "None", "Edited", 1.0);
+    let mut parameter = edited.design.parameters.remove(0);
+    parameter.owner = None;
+    parameter.scope = decoded.ir().model.product_definitions[0].id.clone();
+    let id = parameter.id.clone();
+    decoded.ir_mut().design.parameters.push(parameter);
 
     let (report, output, read_back) = write(&decoded);
 
@@ -327,13 +318,11 @@ fn an_edited_compound_file_part_drops_a_global_parameter() {
         "{:?}",
         report.losses
     );
-    let dropped = messages(&report, SldprtLossCode::WriterFeaturesOmitted);
-    assert_eq!(dropped.len(), 1, "{:?}", report.losses);
-    assert!(
-        dropped[0].contains("parameters [synthetic:test:id#edited-parameter]"),
-        "{}",
-        dropped[0]
-    );
+    let naming = all_messages(&report)
+        .into_iter()
+        .filter(|message| message.contains(id.as_str()))
+        .count();
+    assert_eq!(naming, 1, "{:?}", report.losses);
     written(read_back, &output);
 }
 
@@ -454,7 +443,7 @@ fn a_declined_history_write_charges_each_native_arena_by_id() {
         let message = naming[0];
         assert!(
             message.contains(&format!("of `sldprt` arena `{arena}`"))
-                && message.contains("because the patch declined the document")
+                && message.contains("because a synthesized SolidWorks part holds no record")
                 && ids.iter().all(|id| names(message, id)),
             "{message}"
         );

@@ -12,7 +12,7 @@ fn streams(bodies: usize) -> Vec<(String, Vec<u8>)> {
 /// The skeleton of a part with one body per entry, a sheet body where the
 /// entry is `true`.
 fn streams_of_kinds(sheets: &[bool]) -> Vec<(String, Vec<u8>)> {
-    let numbering = Numbering::new(None, sheets.len(), &[]).expect("the part numbers");
+    let numbering = Numbering::new(sheets.len(), &[]).expect("the part numbers");
     let bodies = sheets
         .iter()
         .enumerate()
@@ -188,16 +188,20 @@ fn the_default_tree_takes_the_native_identifiers_and_user_objects_follow_it() {
 }
 
 #[test]
-fn stored_bodies_follow_the_history_summary_and_precede_the_last_folders() {
-    let numbering = Numbering::new(Some(40), 2, &[]).expect("the part numbers");
+fn stored_bodies_follow_the_user_features_and_precede_the_last_folders() {
+    let features = [super::Feature::Sketch(super::sketch::Sketch {
+        dimensions: Vec::new(),
+        ..top_sketch()
+    })];
+    let numbering = Numbering::new(2, &features).expect("the part numbers");
     assert_eq!(
         numbering,
         Numbering {
-            first_body: 41,
-            first_parameter: 43,
-            notes: 43,
-            notes_end: 44,
-            markups: 45,
+            first_body: 24,
+            first_parameter: 26,
+            notes: 26,
+            notes_end: 27,
+            markups: 28,
         }
     );
     let bodies = [0, 1].map(|index| {
@@ -205,11 +209,10 @@ fn stored_bodies_follow_the_history_summary_and_precede_the_last_folders() {
             .expect("body numbers")
             .feature_id
     });
-    assert_eq!(bodies, [41, 42]);
-    let empty = Numbering::new(None, 0, &[]).expect("the part numbers");
+    assert_eq!(bodies, [24, 25]);
+    let empty = Numbering::new(0, &[]).expect("the part numbers");
     assert_eq!(empty.first_body, ids::FIRST_USER);
     assert_eq!(empty.markups, ids::FIRST_USER + 2);
-    assert!(Numbering::new(Some(u32::MAX - 2), 1, &[]).is_err());
 }
 
 /// A sketch on the Top plane: a line, an arc from its end and a circle.
@@ -264,14 +267,13 @@ fn top_sketch() -> super::sketch::Sketch {
             },
         ],
         chains: vec![vec![0, 1], vec![2]],
-        body: b"PS\0\0 profile body".repeat(8),
     }
 }
 
 #[test]
-fn a_user_sketch_walks_to_the_end_and_holds_its_profile_body() {
+fn a_user_sketch_walks_to_the_end_without_a_profile_body() {
     let features = [super::Feature::Sketch(top_sketch())];
-    let numbering = Numbering::new(Some(23), 1, &features).expect("the part numbers");
+    let numbering = Numbering::new(1, &features).expect("the part numbers");
     let bodies = [Body::numbered("Bracket", &numbering, 0, false).expect("body numbers")];
     let streams = skeleton(&Facts {
         numbering,
@@ -307,13 +309,7 @@ fn a_user_sketch_walks_to_the_end_and_holds_its_profile_body() {
         .filter(|object| &*object.class == "moSketchChain_c")
         .count();
     assert_eq!(chains, 2, "one chain per profile chain");
-    assert_eq!(walk.sketch_profiles.len(), 1);
-    let profile = walk.sketch_profiles[0];
-    let wrapped = &resolved[profile.stream + 4..];
-    assert_eq!(
-        &wrapped[..16],
-        &crate::layout::zlb_wrapper_header::MAGIC_VALUE
-    );
+    assert!(walk.sketch_profiles.is_empty());
     let marks = walk.marks.iter().filter_map(|mark| mark.owner.as_deref());
     assert_eq!(marks.collect::<Vec<_>>(), ["Imported1"]);
 }
@@ -333,7 +329,7 @@ fn extruded_top_sketch_streams() -> (Vec<(String, Vec<u8>)>, crate::carchive::Wa
         }),
     ];
     let streams = skeleton(&Facts {
-        numbering: Numbering::new(Some(24), 0, &features).expect("the part numbers"),
+        numbering: Numbering::new(0, &features).expect("the part numbers"),
         name: "Bracket",
         active: "Default",
         features: &features,
