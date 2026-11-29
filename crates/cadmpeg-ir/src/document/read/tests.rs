@@ -868,7 +868,7 @@ fn a_key_restated_with_different_values_in_a_kept_record_is_given_up_as_parts() 
 fn drawing(object: &str, assets: &[&str]) -> Value {
     json!({
         "id": "test:model:drawing#1", "object": object, "kind": "page",
-        "runtime_type": "Page", "order": 0, "relationships": {}, "curves": [],
+        "runtime_type": "Page", "relationships": {}, "curves": [],
         "parameters": {}, "views": [], "assets": assets
     })
 }

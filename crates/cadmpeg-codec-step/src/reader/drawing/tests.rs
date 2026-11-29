@@ -37,7 +37,7 @@ fn drawing_graph_transfers_pages_revisions_views_and_opaque_items() {
             .model
             .drawings
             .iter()
-            .find(|drawing| drawing.runtime_type == runtime_type)
+            .find(|drawing| drawing.runtime_type.as_deref() == Some(runtime_type))
             .unwrap_or_else(|| panic!("{runtime_type}"))
     };
     let whole = |runtime_type: &str| {
@@ -80,7 +80,7 @@ fn drawing_graph_transfers_pages_revisions_views_and_opaque_items() {
         .model
         .drawings
         .iter()
-        .find(|drawing| drawing.runtime_type == "DRAUGHTING_MODEL")
+        .find(|drawing| drawing.runtime_type.as_deref() == Some("DRAUGHTING_MODEL"))
         .expect("draughting model");
     assert!(model.relationships["semantic_definition"]
         .iter()
@@ -118,7 +118,7 @@ fn complex_draughting_model_reads_inherited_representation_attributes() {
         .model
         .drawings
         .iter()
-        .find(|drawing| drawing.runtime_type == "DRAUGHTING_MODEL")
+        .find(|drawing| drawing.runtime_type.as_deref() == Some("DRAUGHTING_MODEL"))
         .expect("complex draughting model");
     assert_eq!(model.parameters["name"], "Drawing model");
     assert_eq!(model.parameters["presentation_context"], "#1");
@@ -142,7 +142,7 @@ fn complex_draughting_callout_reads_inherited_name() {
         .model
         .drawings
         .iter()
-        .find(|drawing| drawing.runtime_type == "DRAUGHTING_CALLOUT")
+        .find(|drawing| drawing.runtime_type.as_deref() == Some("DRAUGHTING_CALLOUT"))
         .expect("complex draughting callout");
     assert_eq!(callout.parameters["name"], "Callout");
     assert!(callout.relationships["contents"]
@@ -166,7 +166,7 @@ fn draughting_callout_visibility_is_transferred_from_invisibility() {
         .model
         .drawings
         .iter()
-        .find(|drawing| drawing.runtime_type == "DRAUGHTING_CALLOUT")
+        .find(|drawing| drawing.runtime_type.as_deref() == Some("DRAUGHTING_CALLOUT"))
         .expect("draughting callout");
     assert_eq!(callout.visible, Some(false));
     assert!(!result.report().losses.iter().any(|loss| {
@@ -207,7 +207,7 @@ fn drawing_associations_preserve_shape_aspects_and_placeholders() {
         .model
         .drawings
         .iter()
-        .find(|drawing| drawing.runtime_type == "DRAUGHTING_MODEL")
+        .find(|drawing| drawing.runtime_type.as_deref() == Some("DRAUGHTING_MODEL"))
         .expect("draughting model");
     assert!(model.relationships["semantic_definition"]
         .iter()
@@ -227,7 +227,7 @@ fn drawing_associations_preserve_shape_aspects_and_placeholders() {
         .model
         .drawings
         .iter()
-        .find(|drawing| drawing.runtime_type == "DRAUGHTING_CALLOUT")
+        .find(|drawing| drawing.runtime_type.as_deref() == Some("DRAUGHTING_CALLOUT"))
         .expect("draughting callout");
     assert_eq!(
         model.relationships["associated_items"],
@@ -344,7 +344,7 @@ fn a_drawing_association_names_the_semantic_pmi_it_presents() {
         ir.model
             .drawings
             .iter()
-            .find(|drawing| drawing.runtime_type == runtime_type)
+            .find(|drawing| drawing.runtime_type.as_deref() == Some(runtime_type))
             .unwrap_or_else(|| panic!("{runtime_type}"))
     };
     let model = record("DRAUGHTING_MODEL");

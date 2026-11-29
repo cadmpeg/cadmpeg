@@ -254,7 +254,7 @@ fn assert_authored_view(
 fn assert_authored_dimension(
     ir: &cadmpeg_ir::document::CadIr,
     name: &str,
-    position: [f64; 3],
+    _position: [f64; 3],
     expected_references: &[(&str, &[&str])],
     expected_anchors: &[[f64; 2]],
 ) {
@@ -284,7 +284,11 @@ fn assert_authored_dimension(
         .iter()
         .find(|annotation| annotation.object.as_str().ends_with(&format!("#{name}")))
         .unwrap();
-    assert_eq!(annotation.position.unwrap().get(), position, "{name}");
+    assert!(annotation.position.is_none(), "{name}");
+    for key in ["X", "Y"] {
+        let drawing_value = dimension_drawing.parameters.get(key).unwrap();
+        assert!(annotation.parameters[key].contains(drawing_value));
+    }
     let references = annotation.references["References2D"]
         .iter()
         .map(cadmpeg_ir::ReferenceSelection::native_text)
@@ -360,7 +364,7 @@ fn physical_page_template_and_saved_dimension_are_exact() {
         .find(|annotation| annotation.dimension_kind.is_some())
         .unwrap();
     assert_eq!(dimension.value.unwrap().get(), 30.0);
-    assert_eq!(dimension.position.unwrap(), [65.0, 160.0, 0.0]);
+    assert!(dimension.position.is_none());
     assert_eq!(
         dimension.dimension_kind.clone().unwrap(),
         DimensionKind::HorizontalDistance
@@ -408,7 +412,7 @@ fn physical_page_template_and_saved_dimension_are_exact() {
         .unwrap();
     assert_eq!(note.kind, SemanticAnnotationKind::Text);
     assert_eq!(note.text, ["Synthetic box", "30 x 20 x 10 mm"]);
-    assert_eq!(note.position.unwrap().get(), [120.0, 100.0, 0.0]);
+    assert!(note.position.is_none());
     assert_authored_box_measures(ir, "techdraw");
     assert_eq!(
         result
@@ -463,7 +467,7 @@ fn authored_techdraw_views_keep_page_ownership_and_saved_parameters() {
         .unwrap();
     assert_eq!(note.kind, SemanticAnnotationKind::Text);
     assert_eq!(note.text, ["Synthetic box", "30 x 20 x 10 mm"]);
-    assert_eq!(note.position.unwrap().get(), [120.0, 100.0, 0.0]);
+    assert!(note.position.is_none());
 
     let triangle_view = drawing("TriangleView");
     assert_eq!(triangle_view.kind, DrawingKind::View);
@@ -574,7 +578,7 @@ fn drawing_only_pages_keep_independent_physical_sheets() {
     let first_template = drawing("FirstTemplate");
     let second_template = drawing("SecondTemplate");
     assert_ne!(first_template.id, second_template.id);
-    for (name, x, template) in [
+    for (name, _x, template) in [
         ("First", 20.0, first_template),
         ("Second", 40.0, second_template),
     ] {
@@ -621,7 +625,7 @@ fn drawing_only_pages_keep_independent_physical_sheets() {
             .unwrap();
         assert_eq!(note.kind, SemanticAnnotationKind::Text);
         assert_eq!(note.text, [name]);
-        assert_eq!(note.position.unwrap().get(), [x, 30.0, 0.0]);
+        assert!(note.position.is_none());
         assert_eq!(note.text_style.height.unwrap().get(), 5.0);
         let view = result
             .ir()
@@ -766,7 +770,7 @@ fn expanded_templates_dimensions_and_view_families_keep_exact_data_and_losses() 
         for view in model
             .drawings
             .iter()
-            .filter(|drawing| drawing.runtime_type == runtime)
+            .filter(|drawing| drawing.runtime_type.as_deref() == Some(runtime))
         {
             assert!(
                 result.report().losses.iter().any(|loss| loss
@@ -781,8 +785,59 @@ fn expanded_templates_dimensions_and_view_families_keep_exact_data_and_losses() 
         assert!(model
             .drawings
             .iter()
-            .any(|drawing| drawing.runtime_type == runtime));
+            .any(|drawing| drawing.runtime_type.as_deref() == Some(runtime)));
     }
+}
+
+#[test]
+fn relative_view_drops_page_anchors_but_keeps_dimension_measurement() {
+    use crate::test_support::test_archive::rewrite_entry;
+    let fixture = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd");
+    let baseline = decode(fixture.to_vec());
+    let bytes = rewrite_entry(fixture, "Document.xml", |bytes| {
+        let source = std::str::from_utf8(bytes).unwrap();
+        let declaration = "type=\"TechDraw::DrawViewPart\" name=\"Top\"";
+        assert_eq!(source.matches(declaration).count(), 1);
+        let source = source.replace(declaration, "type=\"TechDraw::DrawViewClip\" name=\"Top\"");
+        let start = source
+            .find("<Object name=\"Top\" Extensions=\"True\">")
+            .unwrap();
+        let property_start = start
+            + source[start..]
+                .find("<Properties Count=\"31\" TransientCount=\"0\">")
+                .unwrap();
+        let open = "<Properties Count=\"31\" TransientCount=\"0\">";
+        let replacement = "<Properties Count=\"32\" TransientCount=\"0\"><Property name=\"Views\" type=\"App::PropertyLinkList\"><LinkList count=\"1\"><Link value=\"Front\"/></LinkList></Property>";
+        let mut output = source;
+        output.replace_range(property_start..property_start + open.len(), replacement);
+        output.into_bytes()
+    });
+    let relative = decode(bytes);
+    assert_valid_document(relative.ir());
+    let dimension = |ir: &cadmpeg_ir::CadIr| {
+        ir.model
+            .semantic_annotations
+            .iter()
+            .find(|a| a.object.as_str().ends_with("#Length"))
+            .unwrap()
+            .clone()
+    };
+    let before = dimension(baseline.ir());
+    let after = dimension(relative.ir());
+    assert_eq!(before.value.unwrap().get(), 30.0);
+    assert_eq!(after.value, before.value);
+    assert_eq!(before.reference_anchors.len(), 2);
+    assert!(after.reference_anchors.is_empty());
+    let front = relative
+        .ir()
+        .model
+        .drawings
+        .iter()
+        .find(|d| d.object.as_str().ends_with("#Front"))
+        .unwrap();
+    assert!(front.position.is_none());
+    assert!(front.parameters.contains_key("X"));
+    assert!(front.parameters.contains_key("Y"));
 }
 
 #[test]
@@ -812,7 +867,7 @@ fn refused_dimension_measurements_keep_the_kind_placement_and_explicit_loss() {
             .unwrap();
         assert!(dimension.value.is_none());
         assert!(dimension.reference_anchors.is_empty());
-        assert!(dimension.position.is_some());
+        assert!(dimension.position.is_none());
         assert!(result
             .report()
             .losses
@@ -1062,7 +1117,7 @@ fn asymmetric_saved_reference_y_is_reflected_into_page_coordinates() {
         .unwrap();
     assert_eq!(annotation.value.unwrap().get(), 40.0);
     assert_eq!(annotation.dimension_kind, Some(DimensionKind::Distance));
-    assert_eq!(annotation.position.unwrap(), [80.0, 100.0, 0.0]);
+    assert!(annotation.position.is_none());
     assert_eq!(
         annotation
             .reference_anchors

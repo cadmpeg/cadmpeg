@@ -1144,8 +1144,7 @@ fn drawing_and_annotation_references_take_the_one_spelling() {
         id("drawing", "view"),
         crate::ids::Identity::new("test:source:object#view").unwrap(),
         DrawingKind::View,
-        "View".to_owned(),
-        0,
+        Some("View".to_owned()),
         None,
     );
     drawing
@@ -1156,7 +1155,7 @@ fn drawing_and_annotation_references_take_the_one_spelling() {
         id("annotation", "note"),
         crate::ids::Identity::new("test:source:object#note").unwrap(),
         SemanticAnnotationKind::Text,
-        "Note".to_owned(),
+        Some("Note".to_owned()),
         Some("note".to_owned()),
     );
     note.references.insert(role.clone(), reference("base"));
