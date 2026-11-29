@@ -17,7 +17,7 @@ fn sketch_with_pmi_dimension() -> CadIr {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -96,7 +96,7 @@ fn a_dimension_only_a_lane_scalar_states_keeps_its_native_reference() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Fillet Name="Round1" Type="Fillet"/></Keywords>"#,
     ));
     source.extend(make_block(

@@ -13,13 +13,11 @@ mod body_drop;
 mod default_properties;
 mod edge_direction;
 mod envelope;
-mod history_drop;
 pub(crate) mod keywords_text;
 mod materials;
 mod metadata_owners;
 pub(crate) mod native;
 mod ownership;
-mod read_back;
 mod reduce;
 pub(crate) mod saved;
 mod stale;
@@ -539,9 +537,10 @@ pub(crate) fn write_semantic_with_records_cached(
     }
     let retained_partition =
         retained_partition(&normalized, digests, source_scan, native.as_ref(), ctx)?;
-    if native
-        .as_ref()
-        .is_some_and(|native| !native.feature_histories.is_empty())
+    if !normalized.model.configurations.is_empty()
+        || native
+            .as_ref()
+            .is_some_and(|native| !native.feature_histories.is_empty())
     {
         retained_source_baseline(source_baseline, ctx, source_image)?;
     }
@@ -566,66 +565,30 @@ pub(crate) fn write_semantic_with_records_cached(
     if !retain_native_brep {
         losses.extend(reduce::unwritable_carriers(&mut normalized, true)?);
     }
-    if !synthesized {
-        losses.extend(history_drop::foreign_native_operations(&mut normalized));
-    }
-    let reducible = !synthesized && history_drop::HistoryDrop::applies(digests);
-    if reducible {
-        losses.extend(history_drop::features_without_result(&mut normalized));
-    }
-    let mut displayed_values = history_drop::DisplayedValues::default();
-    let mut renamed = history_drop::Renamed::default();
-    let mut source_definitions = None;
-    if reducible {
-        source_definitions = Some(read_back::SourceDefinitions::of(&normalized));
-        history_drop::clear_foreign_native_refs(&mut normalized, native.as_ref());
-        let (displayed, notes) = history_drop::equations_as_displayed_values(&mut normalized);
-        displayed_values = displayed;
-        losses.extend(notes);
-        renamed = history_drop::foreign_records_as_keywords(&mut normalized);
-    }
-    let mut dropped_history = history_drop::HistoryDrop::default();
     let source = source_baseline.clone();
-    let (feature_input_renames, edit_outcome) = if synthesized {
-        let edits = crate::history::write::edits::SourceEdits::new(ir, None, None, withheld, ctx)?;
-        (Vec::new(), edits.into_parts())
+    let mut edits = crate::history::write::edits::SourceEdits::new(
+        ir,
+        native.as_ref(),
+        source
+            .as_deref()
+            .map(|source| (&source.decoded.ir, source.native.as_ref())),
+        withheld,
+        ctx,
+    )?;
+    let feature_input_renames = if synthesized {
+        Vec::new()
     } else {
-        loop {
-            let snapshot = reducible.then(|| (normalized.model.parameters.clone(), native.clone()));
-            let mut attempt_cut = Vec::new();
-            let mut edits = crate::history::write::edits::SourceEdits::new(
-                ir,
-                native.as_ref(),
-                source
-                    .as_deref()
-                    .map(|source| (&source.decoded.ir, source.native.as_ref())),
-                withheld,
-                ctx,
-            )?;
-            match prepare_history(
-                &mut normalized,
-                digests,
-                &mut native,
-                annotations,
-                source_image,
-                &mut attempt_cut,
-                &mut edits,
-            ) {
-                Ok(prepared) => {
-                    cut.extend(attempt_cut);
-                    losses.extend(prepared.losses);
-                    break (prepared.renames, edits.into_parts());
-                }
-                Err(error) => {
-                    let Some((parameters, source_native)) = snapshot else {
-                        return Err(error);
-                    };
-                    normalized.model.parameters = parameters;
-                    native = source_native;
-                    dropped_history.degrade(&mut normalized, error)?;
-                }
-            }
-        }
+        let prepared = prepare_history(
+            &mut normalized,
+            digests,
+            &mut native,
+            annotations,
+            source_image,
+            &mut cut,
+            &mut edits,
+        )?;
+        losses.extend(prepared.losses);
+        prepared.renames
     };
     let crate::history::write::edits::EditOutcome {
         unwritten: mut unwritten_edits,
@@ -633,7 +596,7 @@ pub(crate) fn write_semantic_with_records_cached(
         written,
         edited_parameters,
         source_lanes,
-    } = edit_outcome;
+    } = edits.into_parts();
     let mut shaping = shaped.to_vec();
     if let Some(baseline) = &source {
         shaping.extend(
@@ -652,14 +615,8 @@ pub(crate) fn write_semantic_with_records_cached(
         );
     }
     let mut stale = stale::StaleStates::of(&normalized, &shaping);
-    losses.extend(dropped_history.finish());
-    losses.extend(displayed_values.note(&normalized));
-    losses.extend(renamed.note(&normalized));
     if let Some(native) = native.as_mut() {
         losses.extend(keywords_text::readable_keywords(&normalized, native));
-    }
-    if let Some(source_definitions) = &source_definitions {
-        losses.extend(source_definitions.notes(&normalized, native.as_ref(), ctx));
     }
     let validation = validate_with_model_snapshot(&mut normalized)?;
     let ir = &normalized;
@@ -904,15 +861,17 @@ pub(crate) fn write_semantic_with_records_cached(
     };
     let mut history_members = Vec::new();
     let mut stored_sections = HashMap::<String, usize>::new();
-    for (index, history) in native
-        .iter()
-        .flat_map(|native| &native.feature_histories)
-        .enumerate()
-    {
-        let section = annotations.provenance.get(history.id.as_str()).map_or_else(
-            || format!("Contents/Keywords-{index}"),
-            |provenance| provenance.stream().to_owned(),
-        );
+    for history in native.iter().flat_map(|native| &native.feature_histories) {
+        let section = annotations
+            .provenance
+            .get(history.id.as_str())
+            .map(|provenance| provenance.stream().to_owned())
+            .ok_or_else(|| {
+                CodecError::NotImplemented(
+                    "the SLDPRT source holds no Keywords history to write the edited history in"
+                        .into(),
+                )
+            })?;
         let source_blocks = retained_blocks(retained_records, annotations, &section);
         match crate::history::write::keywords::history_member(
             history,
@@ -2818,7 +2777,6 @@ fn prepare_history(
         digests,
         native,
         edits,
-        cut,
         source_scan,
     )?;
     crate::history::write::parameters::prepare_parameters_for_write(
@@ -2876,8 +2834,8 @@ fn fit_feature_input_renames(
 
 /// The member a feature-input lane is written to. A lane with provenance goes
 /// to the stream it was decoded from, with the configuration index the write
-/// gave the lane. A lane with no provenance (a write with no decode sidecar)
-/// goes to the member its family names: a config-objects lane is the whole
+/// gave the lane. A lane with no provenance goes to the
+/// member its family names: a config-objects lane is the whole
 /// `Contents/Config-N` member, any other lane of a configuration is its
 /// `Config-N-ResolvedFeatures` member. The family name also serves a lane
 /// whose source stream names no configuration but whose document gives it one.

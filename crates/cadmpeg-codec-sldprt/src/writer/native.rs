@@ -71,9 +71,7 @@ pub(crate) mod ids {
     pub(super) const FAVORITES: u32 = 20;
     pub(super) const HISTORY: u32 = 21;
     pub(super) const SELECTION_SETS: u32 = 22;
-    /// The identifier of the first user feature. The history summary
-    /// numbers a generated part's features from it, and the tree writes a
-    /// user feature with the summary's identifier.
+    /// The identifier of the first user feature.
     pub(crate) const FIRST_USER: u32 = 23;
 }
 
