@@ -2405,7 +2405,6 @@
           "kind": "detail",
           "native_ref": "fcstd:native:drawing#Detail",
           "object": "fcstd:native:object#Detail",
-          "order": 9,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "Direction": "<PropertyVector valueX=\"0.0000000000000000\" valueY=\"-1.0000000000000000\" valueZ=\"0.0000000000000000\"/>",
@@ -2441,7 +2440,6 @@
           "kind": "dimension",
           "native_ref": "fcstd:native:drawing#Euclidean",
           "object": "fcstd:native:object#Euclidean",
-          "order": 10,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "FormatSpec": "<String value=\"%.2w\"/>",
@@ -2493,7 +2491,6 @@
           "kind": "view",
           "native_ref": "fcstd:native:drawing#Front",
           "object": "fcstd:native:object#Front",
-          "order": 2,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "Direction": "<PropertyVector valueX=\"0.0000000000000000\" valueY=\"-1.0000000000000000\" valueZ=\"0.0000000000000000\"/>",
@@ -2544,7 +2541,6 @@
           "kind": "dimension",
           "native_ref": "fcstd:native:drawing#Length",
           "object": "fcstd:native:object#Length",
-          "order": 4,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "FormatSpec": "<String value=\"%.2w\"/>",
@@ -2590,7 +2586,6 @@
           "kind": "annotation",
           "native_ref": "fcstd:native:drawing#Note",
           "object": "fcstd:native:object#Note",
-          "order": 5,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "LockPosition": "<Bool value=\"false\"/>",
@@ -2625,7 +2620,6 @@
           "kind": "page",
           "native_ref": "fcstd:native:drawing#Page",
           "object": "fcstd:native:object#Page",
-          "order": 0,
           "parameters": {
             "Scale": "<Float value=\"1.0000000000000000\"/>"
           },
@@ -2660,7 +2654,6 @@
           "kind": "projection",
           "native_ref": "fcstd:native:drawing#ProjItem",
           "object": "fcstd:native:object#ProjItem",
-          "order": 7,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "Direction": "<PropertyVector valueX=\"0.0000000000000000\" valueY=\"-1.0000000000000000\" valueZ=\"0.0000000000000000\"/>",
@@ -2708,7 +2701,6 @@
           "kind": "projection",
           "native_ref": "fcstd:native:drawing#Projection",
           "object": "fcstd:native:object#Projection",
-          "order": 6,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "LockPosition": "<Bool value=\"false\"/>",
@@ -2771,7 +2763,6 @@
           "kind": "section",
           "native_ref": "fcstd:native:drawing#Section",
           "object": "fcstd:native:object#Section",
-          "order": 8,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "Direction": "<PropertyVector valueX=\"1.0000000000000000\" valueY=\"0.0000000000000000\" valueZ=\"0.0000000000000000\"/>",
@@ -2821,7 +2812,6 @@
           "kind": "template",
           "native_ref": "fcstd:native:drawing#Template",
           "object": "fcstd:native:object#Template",
-          "order": 1,
           "parameters": {},
           "relationships": {},
           "runtime_type": "TechDraw::DrawSVGTemplate",
@@ -2958,7 +2948,6 @@
           "kind": "view",
           "native_ref": "fcstd:native:drawing#Top",
           "object": "fcstd:native:object#Top",
-          "order": 3,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "Direction": "<PropertyVector valueX=\"0.0000000000000000\" valueY=\"0.0000000000000000\" valueZ=\"1.0000000000000000\"/>",
@@ -3012,7 +3001,6 @@
           "kind": "view",
           "native_ref": "fcstd:native:drawing#TriangleView",
           "object": "fcstd:native:object#TriangleView",
-          "order": 12,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "Direction": "<PropertyVector valueX=\"0.0000000000000000\" valueY=\"0.0000000000000000\" valueZ=\"1.0000000000000000\"/>",
@@ -3063,7 +3051,6 @@
           "kind": "dimension",
           "native_ref": "fcstd:native:drawing#Vertical",
           "object": "fcstd:native:object#Vertical",
-          "order": 11,
           "parameters": {
             "Caption": "<String value=\"\"/>",
             "FormatSpec": "<String value=\"%.2w\"/>",
@@ -3184,11 +3171,6 @@
             "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"90.0000000000000000\"/>\n                </Property>",
             "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"160.0000000000000000\"/>\n                </Property>"
           },
-          "position": [
-            90.0,
-            160.0,
-            0.0
-          ],
           "reference_anchors": [
             [
               35.0,
@@ -3284,11 +3266,6 @@
             "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"65.0000000000000000\"/>\n                </Property>",
             "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"160.0000000000000000\"/>\n                </Property>"
           },
-          "position": [
-            65.0,
-            160.0,
-            0.0
-          ],
           "reference_anchors": [
             [
               35.0,
@@ -3354,11 +3331,6 @@
             "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"120.0000000000000000\"/>\n                </Property>",
             "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"100.0000000000000000\"/>\n                </Property>"
           },
-          "position": [
-            120.0,
-            100.0,
-            0.0
-          ],
           "reference_anchors": [],
           "references": {
             "Owner": [
@@ -3435,11 +3407,6 @@
             "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"90.0000000000000000\"/>\n                </Property>",
             "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"160.0000000000000000\"/>\n                </Property>"
           },
-          "position": [
-            90.0,
-            160.0,
-            0.0
-          ],
           "reference_anchors": [
             [
               95.0,

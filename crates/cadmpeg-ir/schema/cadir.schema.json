@@ -13117,12 +13117,6 @@
           "description": "Exact runtime type for extension-safe classification.",
           "type": "string"
         },
-        "order": {
-          "description": "Source order among drawing entities.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
         "visible": {
           "description": "Whether the source explicitly displays this drawing entity.",
           "type": "boolean"
@@ -13156,7 +13150,7 @@
           "$ref": "#/$defs/DrawingId"
         },
         "position": {
-          "description": "View origin on its page.",
+          "description": "Origin in millimetres from the page lower-left corner, x right and y up.\nAbsent where the source origin is relative to another record.",
           "$ref": "#/$defs/FiniteCoordinates2"
         },
         "scale": {
@@ -13164,7 +13158,7 @@
           "$ref": "#/$defs/PositiveReal"
         },
         "direction": {
-          "description": "Nonzero model projection direction.",
+          "description": "Nonzero direction from the model toward the viewer.",
           "$ref": "#/$defs/NonzeroVector3"
         },
         "rotation": {
@@ -13233,8 +13227,6 @@
         "id",
         "object",
         "kind",
-        "runtime_type",
-        "order",
         "relationships",
         "views",
         "curves",
@@ -43383,7 +43375,7 @@
           "$ref": "#/$defs/FiniteReal"
         },
         "reference_anchors": {
-          "description": "Ordered page-space reference points, empty or one pair, in millimetres.",
+          "description": "At most one page-space point, or two on a dimension with a dimension kind, in millimetres.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/FiniteCoordinates2"
@@ -43402,7 +43394,7 @@
           "$ref": "#/$defs/NumberFormat"
         },
         "position": {
-          "description": "Persisted model- or page-space annotation position.",
+          "description": "Persisted annotation position in model space, in millimetres.",
           "$ref": "#/$defs/FiniteCoordinates3"
         },
         "dimension_kind": {
@@ -43468,7 +43460,6 @@
         "id",
         "object",
         "kind",
-        "runtime_type",
         "text",
         "references",
         "reference_anchors",

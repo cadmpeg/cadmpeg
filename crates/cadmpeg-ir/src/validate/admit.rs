@@ -83,7 +83,7 @@ macro_rules! draft_core_rules {
             crate::rule_name!("carriers_parameterization.edge-parameter-range-outside-local-domain"),
             crate::rule_name!("carriers_parameterization.orphan-carrier"),
             crate::rule_name!("drawings.drawing-views-base-view-name-record"),
-            crate::rule_name!("drawings.invalid-drawing-reference-order-numeric-state"),
+            crate::rule_name!("drawings.invalid-drawing-reference-numeric-state"),
             crate::rule_name!("eval.model-carrier-evaluations-reached-local-work"),
             crate::rule_name!("evaluation_cycles.malformed-curve-surface-reference-cycle"),
             crate::rule_name!("geometry_consistency.charted-tolerant-intersection-does-not-evaluate"),

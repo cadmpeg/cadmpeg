@@ -1145,7 +1145,6 @@ fn drawing_and_annotation_references_take_the_one_spelling() {
         crate::ids::Identity::new("test:source:object#view").unwrap(),
         DrawingKind::View,
         "View".to_owned(),
-        0,
         None,
     );
     drawing

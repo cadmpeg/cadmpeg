@@ -1642,7 +1642,7 @@ annotation-object coverage and resolves both annotation and drawing relationship
 
 The format-neutral drawing arena contains pages, templates, model views, projection groups,
 sections, details, dimensions, annotations, balloons, symbols, leaders, images, and registered
-extension drawing records. Records retain runtime classification and source order. Local drawing
+extension drawing records. Records retain runtime classification. Local drawing
 relationships resolve to neutral drawing identities, model sources resolve to their local object
 identities, and external document/object pairs remain explicit without being treated as local
 references. A runtime type outside the registry remains in the native object and property records
@@ -2299,7 +2299,7 @@ values under `ArbitraryTolerances` true remain native and emit
 `FormatSpecOverTolerance` and `FormatSpecUnderTolerance` strings also remain native
 with this loss. Linear dimension values and
 tolerances use millimetres; angular values and tolerances use degrees. The
-existing `X` and `Y` pair supplies the text position. View and subelement
+existing `X` and `Y` pair stays in `parameters`; it is not a model-space position. View and subelement
 references retain their existing relationship roles.
 
 `SavedGeometry` is a `Part::PropertyTopoShapeList` with ordered `TopoShape` file
@@ -2399,7 +2399,7 @@ anchors. A value is independent of anchor placement. Line anchors are trimmed
 endpoints. Radius anchors are the centre and its positive reference-axis point.
 Diameter anchors are opposite points on that axis. Circular anchors require the
 full-circle interval `[0,2*pi]`. Angles have no point anchors. The annotation's
-`reference_anchors` is empty or contains two ordered page-space points. These
+`reference_anchors` contains at most one page-space point, or two ordered points on a dimension with a dimension kind. These
 are reference points, not dimension-line endpoints or a complete presentation.
 
 ### Physical annotation text

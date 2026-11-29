@@ -1050,7 +1050,7 @@ fn techdraw_arbitrary_tolerance_has_loss_and_position_has_one_owner() {
         .unwrap();
     assert!(result.ir().model.drawings[0].position.is_none());
     let annotation = &result.ir().model.semantic_annotations[0];
-    assert_eq!(annotation.position.unwrap().get(), [7.0, 8.0, 0.0]);
+    assert!(annotation.position.is_none());
     assert!(annotation.upper_tolerance.is_none());
     assert_eq!(
         result
