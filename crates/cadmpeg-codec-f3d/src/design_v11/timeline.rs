@@ -33,6 +33,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::features::selections::BodySelection;
 use cadmpeg_ir::features::{
@@ -40,6 +41,7 @@ use cadmpeg_ir::features::{
 };
 use cadmpeg_ir::ids::IdentityKeyTail;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use super::operation::{family, kind_family, Family};
 use crate::design::feature_project::scope_order::{
@@ -519,6 +521,16 @@ fn resolved_item(
     };
     let operation = super::datum::project(feature, losses)
         .or_else(|| stored(operation, bodies))
+        .or_else(|| {
+            let projected = canvas(operation);
+            if projected.is_none() && matches!(operation, LegacyOperation::ReferenceImage { .. }) {
+                losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
+                    "feature {}: the canvas values are not stated in the design operation.",
+                    feature.id
+                )));
+            }
+            projected
+        })
         .or_else(|| typed_pattern(losses))
         .or_else(|| super::split::project(operation, feature.native_ref.as_deref()?))
         .unwrap_or_else(|| match family(operation) {
@@ -539,6 +551,81 @@ fn resolved_item(
         component: None,
         native_ref: feature.native_ref.clone(),
     }
+}
+
+fn canvas(operation: &LegacyOperation) -> Option<FeatureOperation> {
+    let LegacyOperation::ReferenceImage {
+        asset,
+        visible,
+        mirror_u,
+        mirror_v,
+        frame,
+        bounds,
+        opacity,
+    } = operation
+    else {
+        return None;
+    };
+    let mut options = NativeOptions::new();
+    let mut insert = |name, value| -> Option<()> {
+        options.insert(CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name)?, value);
+        Some(())
+    };
+    insert(
+        "asset",
+        NativeOption::Text(Dimension::Literal(cadmpeg_core::text::NonBlankString::new(
+            asset.as_str().to_owned(),
+        )?)),
+    )?;
+    for (name, value) in [
+        ("visible", *visible),
+        ("mirror_u", *mirror_u),
+        ("mirror_v", *mirror_v),
+    ] {
+        insert(name, NativeOption::Bool(Dimension::Literal(value)))?;
+    }
+    let origin = frame.origin().get();
+    let u = *frame.u_axis().as_raw();
+    let v = *frame.v_axis().as_raw();
+    let [a, b] = bounds.corners().map(cadmpeg_ir::units::FinitePoint2::get);
+    for (name, value) in [
+        ("origin_x", origin.x),
+        ("origin_y", origin.y),
+        ("origin_z", origin.z),
+        ("bound_0_u", a.u),
+        ("bound_0_v", a.v),
+        ("bound_1_u", b.u),
+        ("bound_1_v", b.v),
+    ] {
+        insert(
+            name,
+            NativeOption::Length(Dimension::Literal(Length::new(value)?)),
+        )?;
+    }
+    for (name, value) in [
+        ("u_axis_x", u.x),
+        ("u_axis_y", u.y),
+        ("u_axis_z", u.z),
+        ("v_axis_x", v.x),
+        ("v_axis_y", v.y),
+        ("v_axis_z", v.z),
+    ] {
+        insert(
+            name,
+            NativeOption::Real(Dimension::Literal(FiniteReal::new(value)?)),
+        )?;
+    }
+    if let Some(opacity) = opacity {
+        insert(
+            "opacity",
+            NativeOption::Real(Dimension::Literal((*opacity).into())),
+        )?;
+    }
+    Some(FeatureOperation::Native {
+        kind: cadmpeg_ir::codec_name!("f3d:Canvas"),
+        native_options: options,
+        source_settings: NativeOptions::new(),
+    })
 }
 
 /// The stored geometry of a Base Feature whose bodies the v10 projection
