@@ -251,6 +251,72 @@ fn pad_and_pocket_state_their_profiles_and_bound_extents() {
 }
 
 #[test]
+fn part_extrusion_states_both_lengths() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2"><Object type="Sketcher::SketchObject" name="Sketch"/><Object type="Part::Extrusion" name="Extrusion"/></Objects>
+<ObjectData Count="2"><Object name="Sketch"><Properties Count="0"/></Object>
+<Object name="Extrusion"><Properties Count="9">
+<Property name="Base" type="App::PropertyLink"><Link value="Sketch"/></Property>
+<Property name="Dir" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="1"/></Property>
+<Property name="LengthFwd" type="App::PropertyLength"><Float value="6"/></Property>
+<Property name="LengthRev" type="App::PropertyLength"><Float value="2"/></Property>
+<Property name="Solid" type="App::PropertyBool"><Bool value="true"/></Property>
+<Property name="TaperAngle" type="App::PropertyAngle"><Float value="5"/></Property>
+<Property name="TaperAngleRev" type="App::PropertyAngle"><Float value="3"/></Property>
+<Property name="InnerWireTaper" type="App::PropertyEnumeration"><Integer value="0"/></Property>
+<Property name="FaceMakerClass" type="App::PropertyString"><String value="Part::FaceMakerUnified"/></Property>
+</Properties></Object></ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let operation = &ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#Extrusion"))
+        .unwrap()
+        .definition
+        .operation;
+    let FeatureOperation::Extrude(value) = operation else {
+        panic!("{operation:?}")
+    };
+    let Some(Span::Between { start, end }) = &value.span else {
+        panic!("{:?}", value.span)
+    };
+    assert!(matches!(
+        value.draft.as_ref().and_then(|d| d.holes.as_ref()),
+        Some(cadmpeg_ir::design::ops::swept::HoleDraft::WithRegion)
+    ));
+    assert!(value
+        .native_options
+        .contains_key(&cadmpeg_ir::codec_name!("fcstd:FaceMakerClass")));
+    for (limit, expected) in [(start.as_ref(), 2.0), (end.as_ref(), 6.0)] {
+        let Limit::Amount(amount) = limit else {
+            panic!("{limit:?}")
+        };
+        let number = match amount {
+            Dimension::Literal(value) => value.get(),
+            Dimension::Parameter(id) => match ir
+                .design
+                .parameters
+                .iter()
+                .find(|p| p.id == *id)
+                .unwrap()
+                .value
+            {
+                Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => value.get(),
+                _ => panic!("missing length"),
+            },
+            Dimension::Negated(_) => panic!("{amount:?}"),
+        };
+        assert_eq!(number, expected);
+    }
+    let (written, _) = cadir_round_trip(&ir);
+    assert_eq!(written.design.features, ir.design.features);
+}
+
+#[test]
 fn two_sided_pad_binds_each_positive_extent() {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};

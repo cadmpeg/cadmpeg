@@ -9969,9 +9969,75 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "extrude",
               "value": {
-                "family": "extrude"
+                "direction": {
+                  "direction": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "x": 0.0,
+                      "y": 0.0,
+                      "z": 1.0
+                    },
+                    "resolved_in": {}
+                  },
+                  "kind": "along"
+                },
+                "draft": {
+                  "end": {
+                    "kind": "literal",
+                    "value": -0.05235987755982989
+                  },
+                  "holes": {
+                    "kind": "with_region"
+                  }
+                },
+                "native_options": {
+                  "fcstd:FaceMakerClass": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "Part::FaceMakerBullseye"
+                    }
+                  }
+                },
+                "origin": {
+                  "kind": "profile_plane"
+                },
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "profile": {
+                  "at": {
+                    "kind": "current"
+                  },
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "feature_result",
+                          "value": "fcstd:design:feature#ExtrusionProfile"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {},
+                "span": {
+                  "amount": {
+                    "kind": "literal",
+                    "value": 12.0
+                  },
+                  "kind": "symmetric",
+                  "measure": "total"
+                }
               }
             }
           },

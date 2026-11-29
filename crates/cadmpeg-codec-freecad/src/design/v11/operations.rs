@@ -20,7 +20,8 @@ use cadmpeg_ir::design::ops::swept::{
     Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HoleDraft, Revolve,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, LimitOffset, LoopNesting, SolidOutput, SymmetricMeasure,
+    BodyForm, Boolean, BooleanOp, LimitOffset, LoopNesting, NativeOption, SolidOutput,
+    SymmetricMeasure,
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::selection::{
@@ -336,7 +337,7 @@ pub(super) fn project(
     }
     if !matches!(
         feature.source_tag.as_deref(),
-        Some("PartDesign::Pad" | "PartDesign::Pocket")
+        Some("PartDesign::Pad" | "PartDesign::Pocket" | "Part::Extrusion")
     ) {
         return None;
     }
@@ -356,6 +357,12 @@ pub(super) fn project(
         return None;
     };
     let mut dropped = Vec::new();
+    let part_extrusion = feature.source_tag.as_deref() == Some("Part::Extrusion");
+    let (first_length, second_length) = if part_extrusion {
+        ("LengthFwd", "LengthRev")
+    } else {
+        ("Length", "Length2")
+    };
     let anchor = if ordered {
         Anchor::Input
     } else {
@@ -401,7 +408,7 @@ pub(super) fn project(
                 &side.termination,
                 feature,
                 parameters,
-                "Length",
+                first_length,
                 &anchor,
                 &mut dropped,
             )
@@ -417,7 +424,7 @@ pub(super) fn project(
                 &first.termination,
                 feature,
                 parameters,
-                "Length",
+                first_length,
                 &anchor,
                 &mut dropped,
             )
@@ -425,7 +432,7 @@ pub(super) fn project(
                 &second.termination,
                 feature,
                 parameters,
-                "Length2",
+                second_length,
                 &anchor,
                 &mut dropped,
             ))
@@ -441,7 +448,7 @@ pub(super) fn project(
                 &side.termination,
                 feature,
                 parameters,
-                "Length",
+                first_length,
                 &anchor,
                 &mut dropped,
             ) {
@@ -477,16 +484,47 @@ pub(super) fn project(
         start: if mirrored_draft {
             first_draft.map(|a| draft_angle(a, "TaperAngle"))
         } else {
-            second_draft.map(|a| draft_angle(a, "TaperAngle2"))
+            second_draft.map(|a| {
+                draft_angle(
+                    a,
+                    if part_extrusion {
+                        "TaperAngleRev"
+                    } else {
+                        "TaperAngle2"
+                    },
+                )
+            })
         },
         neutral: None,
-        holes: Some(HoleDraft::WithOuter),
+        holes: if part_extrusion {
+            inner_wire_taper.map(|mode| match mode {
+                cadmpeg_ir::features::sweeps::InnerWireTaper::Inverted => HoleDraft::WithRegion,
+                cadmpeg_ir::features::sweeps::InnerWireTaper::SameAsOuter => HoleDraft::WithOuter,
+            })
+        } else {
+            Some(HoleDraft::WithOuter)
+        },
     });
-    if face_maker.is_some() {
-        dropped.push("face maker");
+    let mut native_options = BTreeMap::new();
+    if let Some(maker) = face_maker {
+        if let Some(name) = cadmpeg_core::text::NonBlankString::new(maker.as_str().to_owned()) {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("fcstd:FaceMakerClass"),
+                NativeOption::Text(Dimension::Literal(name)),
+            );
+        }
     }
-    if inner_wire_taper.is_some() {
-        dropped.push("inner wire taper");
+    if draft.is_none() {
+        if let Some(mode) = inner_wire_taper {
+            let value = match mode {
+                cadmpeg_ir::features::sweeps::InnerWireTaper::Inverted => 0,
+                cadmpeg_ir::features::sweeps::InnerWireTaper::SameAsOuter => 1,
+            };
+            native_options.insert(
+                cadmpeg_ir::codec_name!("fcstd:InnerWireTaper"),
+                NativeOption::Integer(Dimension::Literal(value)),
+            );
+        }
     }
     let loops = allow_multi_profile_faces.map(|allow| {
         if allow {
@@ -531,7 +569,7 @@ pub(super) fn project(
             body: solid.map(|v| if v { BodyForm::Solid } else { BodyForm::Sheet }),
             boolean,
         },
-        native_options: BTreeMap::new(),
+        native_options,
         source_settings: BTreeMap::new(),
     })))
 }
