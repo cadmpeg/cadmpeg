@@ -1098,7 +1098,6 @@ mod tests {
     }
 
     /// The sidecar is an IR document and takes the one finite write route.
-    ///
     #[derive(serde::Serialize)]
     struct FloatBearing {
         value: f64,
