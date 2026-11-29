@@ -13,8 +13,13 @@ use cadmpeg_ir::{
     CadIr,
 };
 
-/// `digests` are the codec digests the decode recorded.
-pub(super) fn losses(ir: &CadIr, digests: &CodecDigests, regenerated_brep: bool) -> Vec<LossNote> {
+/// `digests` are the codec digests the decode recorded, for a write that
+/// patches its source.
+pub(super) fn losses(
+    ir: &CadIr,
+    digests: Option<&CodecDigests>,
+    regenerated_brep: bool,
+) -> Vec<LossNote> {
     let unwritten_bindings = if regenerated_brep {
         super::face_colors_and_unwritten_bindings(ir).1
     } else {
@@ -101,26 +106,29 @@ pub(super) fn losses(ir: &CadIr, digests: &CodecDigests, regenerated_brep: bool)
         SldprtLossCode::WriterAttributesOmitted,
         "attribute outside the sldprt namespace",
     );
-    charge(
-        crate::resolved_features::write_prepare::omitted_driven_dimensions(ir, digests),
-        SldprtLossCode::WriterDrivenDimensionsOmitted,
-        "driven (reference) sketch dimension",
-    );
-    let omitted = crate::resolved_features::write_prepare::omitted_driven_parameters(ir, digests);
-    charge(
-        ir.model
-            .parameters
-            .iter()
-            .filter(|parameter| omitted.contains(&parameter.id))
-            .count(),
-        SldprtLossCode::WriterDrivenDimensionsOmitted,
-        "driven (reference) dimension parameter",
-    );
-    // A write that reduces a foreign history writes every expression with its
-    // value, or leaves out one with no value, and names it there
-    // (`history_drop`).
-    let readers = (!super::history_drop::HistoryDrop::applies(digests)).then(|| {
-        crate::history::write::parameters::omitted_readers(&ir.model.parameters, &omitted)
+    let readers = digests.and_then(|digests| {
+        charge(
+            crate::resolved_features::write_prepare::omitted_driven_dimensions(ir, digests),
+            SldprtLossCode::WriterDrivenDimensionsOmitted,
+            "driven (reference) sketch dimension",
+        );
+        let omitted =
+            crate::resolved_features::write_prepare::omitted_driven_parameters(ir, digests);
+        charge(
+            ir.model
+                .parameters
+                .iter()
+                .filter(|parameter| omitted.contains(&parameter.id))
+                .count(),
+            SldprtLossCode::WriterDrivenDimensionsOmitted,
+            "driven (reference) dimension parameter",
+        );
+        // A write that reduces a foreign history writes every expression with
+        // its value, or leaves out one with no value, and names it there
+        // (`history_drop`).
+        (!super::history_drop::HistoryDrop::applies(digests)).then(|| {
+            crate::history::write::parameters::omitted_readers(&ir.model.parameters, &omitted)
+        })
     });
     let bound = ir
         .model

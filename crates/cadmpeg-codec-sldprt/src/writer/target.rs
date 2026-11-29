@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    carried_source_losses, edit_dropped, edit_dropped_note, edit_unverified,
+    carried_source_losses, edit_dropped, edit_dropped_note,
     target::{ResolvedWrite, WrittenRow},
     EncodeInput, ExportBody, WritePath,
 };
@@ -18,15 +18,14 @@ use cadmpeg_ir::report::export::SynthesisCause;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::source_fidelity::CodecDigests;
-use cadmpeg_ir::Annotations;
 
 use crate::history::write::brep_agreement::{agreement, ShapingEdit, Source};
 use crate::history::write::edits::UnwrittenEdits;
 use crate::loss::SldprtLossCode;
 use crate::writer::{RetainedSource, SourceInput};
 use crate::{
-    source_records, HistoryDropped, ReplaySkipped, RetainedRecords, SemanticFidelity, SemanticPath,
-    SldprtCodec, SldprtWriteSession, Written,
+    source_records, HistoryDropped, ReplaySkipped, SemanticFidelity, SemanticPath, SldprtCodec,
+    SldprtWriteSession, Written,
 };
 
 /// Resolve the request against the source, then plan the export it names.
@@ -47,9 +46,8 @@ use crate::{
 /// The catalog default supplies the target only when there is nothing to
 /// inherit: the document has no source, or a source of another format.
 ///
-/// The write compares the codec digests of the sidecar. A part given no
-/// sidecar compares those of the document itself, reads it as unedited, and
-/// charges `export:edit.unverified`.
+/// A patch compares the codec digests of the sidecar. A part given no sidecar
+/// is synthesized.
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
@@ -109,32 +107,16 @@ fn plan_with_source(
     session: &SldprtWriteSession<'_>,
     source: Option<&SourceInput<'_>>,
 ) -> Result<(ExportBody, Option<Arc<DecodeResult>>), CodecError> {
-    let of_document;
-    let (digests, unverified) = match input.fidelity {
-        Some(fidelity) => (&fidelity.codec_digests, false),
-        None if input.ir.source.is_some() && crate::codec_digests::holds_history(input.ir) => {
-            of_document = crate::codec_digests::of_document(ctx, input.ir)?;
-            (&of_document, true)
-        }
-        None => {
-            of_document = CodecDigests::new();
-            (&of_document, false)
-        }
-    };
+    let no_digests = CodecDigests::new();
+    let digests = input
+        .fidelity
+        .map_or(&no_digests, |fidelity| &fidelity.codec_digests);
     let (mut written, bytes, declined) = write(ctx, input, resolved, digests, session, source)?;
     let read_back = match &mut written {
         Written::Semantic { read_back, .. } => read_back.take(),
         Written::Replayed | Written::Stored { .. } => None,
     };
-    let mut body = finish(input, declined, &written, bytes, digests);
-    if unverified {
-        body.losses.push(edit_unverified(
-            "the SLDPRT part comes with no decode sidecar, so its edits since decode are not \
-             known; the writer reads it as unedited and writes the records its native lanes \
-             hold, so an edit of a neutral record those lanes state is not written",
-        ));
-    }
-    Ok((body, read_back))
+    Ok((finish(input, declined, &written, bytes, digests), read_back))
 }
 
 /// Write the file in the first path of §3.4 that writes it: replay, patch,
@@ -160,7 +142,7 @@ fn write(
 ) -> Result<(Written, Vec<u8>, Option<String>), CodecError> {
     let target = resolved.target_id();
     let preserves = resolved.preserves_source();
-    let first = write_first(ctx, input, resolved, digests, session, source)
+    let first = write_first(ctx, input, resolved, session, source)
         .map(|(written, bytes)| (written, bytes, None));
     let reason = match &first {
         Ok((Written::Semantic { dialect, .. }, _, _)) if preserves && dialect != target => Some(
@@ -262,15 +244,12 @@ fn stored_losses(
     )])
 }
 
-/// The document synthesized without its `SolidWorks` history: the write
-/// takes no record of the `sldprt` native namespace and no codec digest, so
-/// the history stage drops what it cannot write (§3.4, Content the target
-/// cannot hold). Where the write consumes a sidecar, its path is degraded.
-/// The write declares each arena of the namespace dropped, and the export
-/// wrapper names each record. The report's synthesis cause states why the
-/// patch declined. The configuration of each edit that shapes the solid
-/// against the retained source image takes the stale mark (§3.4, States);
-/// `digests` are the codec digests the decode recorded.
+/// The document synthesized after its patch declined: the write takes no
+/// record of the `sldprt` native namespace and no codec digest. Where the
+/// write consumes a sidecar, its path is degraded. The report's synthesis
+/// cause states why the patch declined. The configuration of each edit that
+/// shapes the solid against the retained source image takes the stale mark
+/// (§3.4, States); `digests` are the codec digests the decode recorded.
 fn synthesize(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
@@ -280,17 +259,8 @@ fn synthesize(
     source: Option<&SourceInput<'_>>,
 ) -> Result<(Written, Vec<u8>), CodecError> {
     let shaped = shaping_edits(ctx, input, digests, held, source)?;
-    let mut ir = input.ir.clone();
-    ir.native.0.remove("sldprt");
-    let (mut written, bytes) = SldprtCodec::write_semantic(
-        &ir,
-        &Annotations::default(),
-        &CodecDigests::new(),
-        RetainedRecords::default(),
-        &shaped,
-        SemanticFidelity::NotConsumed,
-        ctx,
-    )?;
+    let (mut written, bytes) =
+        SldprtCodec::synthesize(input.ir, &shaped, SemanticFidelity::NotConsumed, ctx)?;
     if let Written::Semantic {
         history_dropped, ..
     } = &mut written
@@ -354,7 +324,6 @@ fn write_first(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
     resolved: &ResolvedWrite<'_>,
-    digests: &CodecDigests,
     session: &SldprtWriteSession<'_>,
     source: Option<&SourceInput<'_>>,
 ) -> Result<(Written, Vec<u8>), CodecError> {
@@ -368,28 +337,13 @@ fn write_first(
             )?;
             Ok((written, bytes))
         }
-        Some(_) => SldprtCodec::write_semantic(
+        None if replay_eligible => SldprtCodec::synthesize(
             input.ir,
-            &Annotations::default(),
-            digests,
-            RetainedRecords::default(),
             &[],
-            SemanticFidelity::NotConsumed,
+            SemanticFidelity::ReplaySkipped(ReplaySkipped::ImageMissing),
             ctx,
         ),
-        None => SldprtCodec::write_semantic(
-            input.ir,
-            &Annotations::default(),
-            digests,
-            RetainedRecords::default(),
-            &[],
-            if replay_eligible {
-                SemanticFidelity::ReplaySkipped(ReplaySkipped::ImageMissing)
-            } else {
-                SemanticFidelity::NotConsumed
-            },
-            ctx,
-        ),
+        _ => SldprtCodec::synthesize(input.ir, &[], SemanticFidelity::NotConsumed, ctx),
     }
 }
 
@@ -444,7 +398,7 @@ fn finish(
             && !super::requires_native_partition(input.ir);
         losses.extend(super::accounting::losses(
             input.ir,
-            digests,
+            (!matches!(write_path, WritePath::Synthesized { .. })).then_some(digests),
             regenerated_brep,
         ));
         losses.extend(unwritten.notes());
