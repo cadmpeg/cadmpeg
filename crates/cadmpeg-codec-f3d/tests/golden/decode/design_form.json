@@ -4,8 +4,7 @@
     "fragment": false,
     "scope": {
       "model": true,
-      "design": true,
-      "process": true
+      "design": true
     },
     "source": {
       "identity": {
@@ -318,11 +317,7 @@
                   1.0
                 ],
                 "tag": "crease",
-                "knot_interval": 1.0,
-                "sector_coefficients": [
-                  0.0,
-                  0.0
-                ]
+                "knot_interval": 1.0
               },
               {
                 "vertices": [
@@ -334,11 +329,7 @@
                   1.0
                 ],
                 "tag": "crease",
-                "knot_interval": 1.0,
-                "sector_coefficients": [
-                  0.0,
-                  0.0
-                ]
+                "knot_interval": 1.0
               },
               {
                 "vertices": [
@@ -350,11 +341,7 @@
                   1.0
                 ],
                 "tag": "crease",
-                "knot_interval": 1.0,
-                "sector_coefficients": [
-                  0.0,
-                  0.0
-                ]
+                "knot_interval": 1.0
               },
               {
                 "vertices": [
@@ -366,11 +353,7 @@
                   1.0
                 ],
                 "tag": "crease",
-                "knot_interval": 1.0,
-                "sector_coefficients": [
-                  0.0,
-                  0.0
-                ]
+                "knot_interval": 1.0
               }
             ],
             "faces": [
@@ -439,15 +422,12 @@
             "f3d:tspline:body#TSpline.synthetic"
           ],
           "occurrences": [],
-          "instance_bodies": [],
-          "representations": []
+          "instance_bodies": []
         }
       ],
       "occurrences": [],
       "drawings": [],
       "semantic_annotations": [],
-      "presentation_documents": [],
-      "view_presentations": [],
       "tessellations": [],
       "appearances": [
         {
@@ -516,25 +496,10 @@
       "parameters": [],
       "spreadsheets": [],
       "sheet_metal_rules": [],
-      "programs": [],
       "configurations": [],
       "arrangements": [],
-      "publications": [],
       "evaluations": [],
       "names": []
-    },
-    "process": {
-      "setups": [],
-      "operations": [],
-      "features": [],
-      "groups": [],
-      "tools": [],
-      "presets": [],
-      "machines": [],
-      "programs": [],
-      "parameters": [],
-      "toolpaths": [],
-      "states": []
     },
     "native": {
       "f3d": {

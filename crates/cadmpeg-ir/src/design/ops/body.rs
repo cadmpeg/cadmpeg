@@ -284,8 +284,9 @@ pub struct TemplateParameter {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Combine {
-    /// The body the result keeps the identity of, anchored `Input`. `None`
-    /// states that the source names no target.
+    /// The body the result keeps the identity of, anchored `Input` in an
+    /// ordered container or `Current` in a group. `None` states that the
+    /// source names no target.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -468,7 +469,6 @@ pub enum SplitMethod {
 /// The pieces a split keeps. `S` is the side flag of the tools, or one per
 /// element.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
     tag = "kind",
     content = "value",
@@ -516,6 +516,77 @@ pub enum Kept<S> {
     },
     /// A source choice whose meaning is not established.
     Native(NonBlankString),
+}
+
+#[cfg(feature = "schema")]
+#[doc(hidden)]
+/// The pieces a split keeps. `S` is the side flag of the tools, or one per
+/// element.
+#[derive(JsonSchema)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields,
+    bound(
+        serialize = "S: Serialize",
+        deserialize = "S: ::serde::de::DeserializeOwned"
+    )
+)]
+
+pub enum KeptSchema<S> {
+    /// Every piece.
+    All {
+        /// The form of the pieces. `None` means not read.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_form"
+        )]
+        form: Option<PieceForm>,
+    },
+    /// For each side-defining tool or element, the side its oriented normal
+    /// points to, or the other side where the flag is true.
+    Side {
+        /// The flags.
+        side: S,
+    },
+    /// The kept or removed pieces. A piece pick targets the input face or
+    /// body that the split cuts and locates the piece by its domain.
+    Pieces {
+        /// The kept pieces.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_keep"
+        )]
+        keep: Option<Box<SetSelection>>,
+        /// The removed pieces.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_remove"
+        )]
+        remove: Option<Box<SetSelection>>,
+    },
+    /// A source choice whose meaning is not established.
+    Native(NonBlankString),
+}
+
+#[cfg(feature = "schema")]
+impl<S: JsonSchema> JsonSchema for Kept<S> {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        let side = S::schema_name();
+        let side = match side.as_ref() {
+            "Dimension_Boolean_ParameterId" => "Side",
+            "Array_of_Nullable_Dimension_Boolean_ParameterId" => "ElementSides",
+            other => other,
+        };
+        format!("Kept_{side}").into()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        KeptSchema::<S>::json_schema(generator)
+    }
 }
 
 /// The form of the pieces a split keeps.

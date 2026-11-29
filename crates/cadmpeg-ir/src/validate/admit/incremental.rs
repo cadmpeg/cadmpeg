@@ -12,7 +12,6 @@ use crate::features::parameters::{DesignConfiguration, DesignParameter};
 use crate::features::Feature;
 use crate::geometry::{pcurve::Pcurve, Curve, ProceduralCurve, ProceduralSurface, Surface};
 use crate::native::{NativeConvertError, NativeRecord};
-use crate::presentation::{PresentationDocument, ViewPresentation};
 use crate::products::{AssemblyJoint, Occurrence, ProductDefinition};
 use crate::report::check::ValidationReport;
 use crate::schema::EntitySchema;

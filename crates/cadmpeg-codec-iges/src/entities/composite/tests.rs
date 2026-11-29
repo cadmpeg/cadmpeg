@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#![allow(clippy::unwrap_used)]
-
 mod nurbs;
 
 use crate::directory::UseFlag;
@@ -381,6 +379,69 @@ fn decode_rejects_a_single_v4_composite_constituent() {
             .filter(|loss| crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected))
             .count(),
         1
+    );
+}
+
+#[test]
+fn degraded_composite_transitions_describe_the_next_joint() {
+    let entities = [
+        OwnedTestEntity {
+            entity_type: 110,
+            form: 0,
+            label: "FIRST".into(),
+            status: "00010000",
+            parameters: "110,0,0,0,1,0,0;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 110,
+            form: 0,
+            label: "SECOND".into(),
+            status: "00010000",
+            parameters: "110,1,0,0,1,1,0;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 110,
+            form: 0,
+            label: "THIRD".into(),
+            status: "00010000",
+            parameters: "110,2,1,0,0,0,0;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 102,
+            form: 0,
+            label: "COMPOSIT".into(),
+            status: "00000000",
+            parameters: "102,3,1,3,5;".into(),
+        },
+    ];
+    let decoded = IgesCodec
+        .decode(
+            &mut Cursor::new(owned_test_file(&entities)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let transitions = decoded
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find_map(|curve| match &curve.geometry {
+            CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) => Some(
+                segments
+                    .iter()
+                    .map(|segment| segment.transition)
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+        .expect("degraded composite carrier");
+    assert_eq!(
+        transitions,
+        [
+            CompositeCurveTransition::Continuous,
+            CompositeCurveTransition::Discontinuous,
+            CompositeCurveTransition::Continuous
+        ]
     );
 }
 

@@ -4470,6 +4470,13 @@ fn build_geometry_ir(
     );
     crate::history::configuration::inherit_configuration_reference_plane_states(ctx, &mut ir)?;
     sync_active_configuration_resolutions(&mut ir)?;
+    crate::resolved_features::walked_patterns::bind_seeds(
+        &mut ir,
+        &histories,
+        lanes,
+        &walked_patterns,
+        &mut pmi_losses,
+    );
     crate::history::bind::order_model_features_for_regeneration(ctx, &mut ir)?;
     ir.model.pmi = crate::swift::annotations(
         ctx,
@@ -6040,6 +6047,13 @@ fn build_metadata_ir(
         &mut pmi_losses,
     );
     crate::history::configuration::inherit_configuration_reference_plane_states(ctx, &mut ir)?;
+    crate::resolved_features::walked_patterns::bind_seeds(
+        &mut ir,
+        &histories,
+        lanes,
+        &walked_patterns,
+        &mut pmi_losses,
+    );
     crate::history::bind::order_model_features_for_regeneration(ctx, &mut ir)?;
     stamp_feature_baseline(ctx, &mut ir)?;
     let (display_sections, _) = collect_display_sections(ctx, scan)?;

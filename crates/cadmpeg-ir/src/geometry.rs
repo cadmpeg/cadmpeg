@@ -809,7 +809,7 @@ pub struct CompositeCurveSegment {
     pub curve: CurveId,
     /// Whether the child parameter direction is retained.
     pub same_sense: bool,
-    /// Required continuity from the preceding segment to this segment.
+    /// Continuity from this segment to the next, or to the first for the last segment.
     pub transition: CompositeCurveTransition,
 }
 
@@ -877,7 +877,10 @@ pub struct Curve {
     /// Curve shape.
     pub geometry: CurveGeometry,
     /// Finite source interval of the carrier, independent of topology trims.
-    /// The underlying mathematical curve can still be used outside this interval.
+    /// A non-composite carrier can still be used outside this interval.
+    /// For a composite, pieces occupy consecutive intervals of their own domain
+    /// lengths from this interval's start, reversed where `same_sense` is false.
+    /// A composite without this interval has no stated parameterization.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

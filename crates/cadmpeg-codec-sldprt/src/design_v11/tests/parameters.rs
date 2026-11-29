@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter decode tests of the v11 design of a part.
-#![allow(clippy::unwrap_used)]
 
 use super::*;
 
@@ -19,6 +18,50 @@ fn parameter_named<'a>(
                 == Some(name)
         })
         .unwrap()
+}
+
+#[test]
+fn native_operation_keeps_properties_and_binds_dimensions() {
+    use cadmpeg_ir::design::options::{BlankText, NativeOption};
+
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part">
+            <Feature Name="Odd" Type="CustomOperation" id="11" Mode="custom" Empty=" ">
+                <Dimension Name="D1">12.5mm</Dimension>
+                <Dimension Name="D2">2</Dimension>
+            </Feature>
+        </Keywords>"#,
+        &[],
+    );
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let ir = result.ir();
+    let feature = feature_named(ir, "Odd");
+    let FeatureOperation::Native { native_options, .. } = &feature.definition.operation else {
+        panic!("native operation")
+    };
+    assert_eq!(
+        native_options["sldprt:D1"],
+        NativeOption::Length(Dimension::Parameter(parameter_named(ir, "D1").id.clone()))
+    );
+    assert!(
+        matches!(&native_options["sldprt:Mode"], NativeOption::Text(Dimension::Literal(value)) if value.as_str() == "custom")
+    );
+    assert_eq!(
+        native_options["sldprt:Empty"],
+        NativeOption::Blank(BlankText::new(" ".to_owned()).unwrap())
+    );
+    assert!(!native_options.contains_key("sldprt:D2"));
+    assert!(result.report().losses.iter().any(|loss| loss.code
+        == SldprtLossCode::DesignNativeValueOmitted.kind()
+        && loss.message.contains(feature.id.as_str())
+        && loss.message.contains("D2")));
+    assert_no_design_findings(ir);
 }
 
 #[test]

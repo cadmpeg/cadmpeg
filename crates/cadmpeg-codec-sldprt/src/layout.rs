@@ -4,6 +4,40 @@
 //! Do not edit by hand. Regenerate with:
 //! `UPDATE_LAYOUT_CODE=1 cargo test -p cadmpeg-layout-tables`.
 
+/// Byte offsets for the `hole_wizard_data_header` record.
+///
+/// Spec §Extrusion feature objects. Record length 18 B.
+pub(crate) mod hole_wizard_data_header {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 18;
+    /// Offset of `diameter` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const DIAMETER: usize = 6;
+    /// Offset of `one` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ONE: usize = 14;
+    /// Stated value of `one` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const ONE_VALUE: u32 = 0x0000_0001;
+}
+
+/// Byte offsets for the `hole_wizard_catalog_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 20 B.
+pub(crate) mod hole_wizard_catalog_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 20;
+    /// Offset of `first_one` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FIRST_ONE: usize = 0;
+    /// Stated value of `first_one` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const FIRST_ONE_VALUE: u32 = 0x0000_0001;
+    /// Offset of `second_one` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const SECOND_ONE: usize = 4;
+    /// Stated value of `second_one` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const SECOND_ONE_VALUE: u32 = 0x0000_0001;
+    /// Offset of `sentinel` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const SENTINEL: usize = 8;
+    /// Stated value of `sentinel` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const SENTINEL_VALUE: u32 = 0xffff_ffff;
+}
+
 /// Byte offsets for the `feature_input_shifted_scalar_trailer` record.
 ///
 /// Spec §2. Record length 35 B.
@@ -2551,6 +2585,24 @@ pub(crate) mod cut_list_folder_tail {
     pub(crate) const ONE_LAST: usize = 39;
     /// Stated value of `one_last` (`u32`). Spec §Extrusion feature objects.
     pub(crate) const ONE_LAST_VALUE: u32 = 0x0000_0001;
+}
+
+/// Byte offsets for the `cut_list_sort_head` record.
+///
+/// Spec §Extrusion feature objects. Record length 10 B.
+///
+/// ```text
+/// The bytes a solid-body folder that holds a cut list writes before its `moCutListSortOptions_c`.
+/// ```
+pub(crate) mod cut_list_sort_head {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 10;
+    /// Offset of `word` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const WORD: usize = 0;
+    /// Offset of `zeros` (`bytes[6]`). Spec §Extrusion feature objects.
+    pub(crate) const ZEROS: usize = 4;
+    /// Stated value of `zeros` (`bytes[6]`). Spec §Extrusion feature objects.
+    pub(crate) const ZEROS_VALUE: [u8; 6] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 }
 
 /// Byte offsets for the `revolution_turn_block` record.

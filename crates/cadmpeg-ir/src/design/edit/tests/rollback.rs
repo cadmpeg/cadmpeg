@@ -3,6 +3,7 @@
 //! a container member (§4, §5.3).
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use super::{after, feature, id, owning, status, timeline, unresolved, with_bodies};
 use crate::design::container::{Container, OrderedKind, Rollback};
@@ -37,7 +38,7 @@ fn the_current_state_at_an_unstated_rollback_is_after_every_member() {
     let mut document = timeline();
     unstated(&mut document);
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .insert_member(&id("container", 1), 3, owning(4, 40))
         .unwrap();
@@ -55,7 +56,7 @@ fn the_current_state_at_an_unstated_rollback_is_after_every_member() {
     let mut document = timeline();
     unstated(&mut document);
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .remove_member(&Member::Feature(feature(3)))
         .unwrap();
@@ -79,6 +80,28 @@ fn current_at(at: Position) -> CurrentState {
         status: EvaluationStatus::Current,
         native_ref: None,
     }
+}
+
+#[test]
+fn an_unstated_nested_rollback_depends_on_its_members() {
+    let mut document = timeline();
+    let Container::Ordered { members, .. } = &mut document.design.containers[0] else {
+        unreachable!()
+    };
+    members.push(Member::Container(id("container", 2)));
+    document.design.containers.push(Container::Ordered {
+        id: id("container", 2),
+        kind: OrderedKind::Body,
+        members: vec![Member::Feature(feature(4))],
+        folders: Vec::new(),
+        rollback: None,
+        placement: None,
+    });
+    let history = super::super::history::History::new(&document.design);
+    assert!(history.state_depends(
+        &Position::After(Member::Container(id("container", 2))),
+        &BTreeSet::from([feature(4)])
+    ));
 }
 
 #[test]
@@ -119,7 +142,7 @@ fn removing_a_container_deletes_the_current_states_at_its_unstated_rollbacks() {
     ]);
     document.design.finalize();
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .remove_member(&Member::Container(id("container", 2)))
         .unwrap();
@@ -154,7 +177,7 @@ fn removal_retargets_to_the_feature_before_a_container_member() {
         .retain(|evaluation| evaluation.of != Evaluated::State(after(2)));
     document.design.finalize();
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .remove_member(&Member::Feature(feature(3)))
         .unwrap();

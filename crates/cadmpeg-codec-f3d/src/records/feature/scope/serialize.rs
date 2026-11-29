@@ -112,6 +112,10 @@ impl Serialize for DesignParameterScope {
                 "extrude_native_profiles",
                 extrude.extrude_native_profiles.as_ref()
             );
+            emit_opt!(
+                "join_consumed_bodies",
+                extrude.join_consumed_bodies.as_ref()
+            );
         }
         if let Some(coil) = self.coil() {
             if let Some(value) = coil.operation.as_ref() {

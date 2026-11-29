@@ -1784,8 +1784,6 @@ fn retain_standard_population_model(ir: &mut CadIr) {
         assembly_joints,
         drawings,
         semantic_annotations,
-        presentation_documents,
-        view_presentations,
         tessellations,
         appearances,
         appearance_bindings,

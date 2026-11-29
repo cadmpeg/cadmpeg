@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP writer loss, schema, and strict-mode tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use cadmpeg_test_support::edit;
@@ -177,9 +176,8 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
                     .try_into()
                     .expect("identity grammar"),
                 cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Text,
-                "TextNote".into(),
-                0,
-                "native-note".into(),
+                Some("TextNote".into()),
+                Some("native-note".into()),
             )
         });
     let mut bom_properties = std::collections::BTreeMap::new();
@@ -200,14 +198,10 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
             bom_properties,
             bodies: Vec::new(),
             native_ref: None,
-            generated_from: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
-            representations: Vec::new(),
             units: None,
-            general_tolerance: None,
-            active: None,
         });
 
     let report = write_step(

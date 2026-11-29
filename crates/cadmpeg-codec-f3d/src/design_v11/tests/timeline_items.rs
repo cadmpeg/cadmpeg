@@ -2,6 +2,168 @@
 use super::*;
 
 #[test]
+fn native_options_bind_parameters_and_charge_unstated_properties() {
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::features::parameters::ParameterValue;
+    use cadmpeg_ir::scalar::Length;
+
+    let mut source = legacy(
+        "native:10",
+        0,
+        None,
+        LegacyOperation::Native {
+            kind: "Test".into(),
+            parameters: BTreeMap::from([
+                (cadmpeg_core::nonblank_literal!("depth"), "10 mm".to_owned()),
+                (
+                    cadmpeg_core::nonblank_literal!("missing"),
+                    "2 mm".to_owned(),
+                ),
+            ]),
+        },
+    );
+    source.source_properties.insert(
+        cadmpeg_core::nonblank_literal!("opaque"),
+        "source".to_owned(),
+    );
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    ir.model.parameters.push(parameter(
+        "depth",
+        Some(source.id.as_str()),
+        "10 mm",
+        Some(ParameterValue::Length(Length::new(10.0).unwrap())),
+        &[],
+        &[],
+    ));
+    ir.model.features.push(source);
+    let mut losses = Vec::new();
+    let documents = crate::test_support::with_decode_context(|ctx| {
+        crate::design_v11::timeline::project(
+            ctx,
+            &ir.model.features,
+            &[timeline(STREAM, 0, &[10])],
+            &[],
+            &crate::design_v11::timeline::ScopeInputs {
+                records: &[],
+                tail_flags: &crate::design_v11::timeline::TailFlags::new(),
+            },
+            &BTreeSet::new(),
+            &mut losses,
+        )
+    })
+    .unwrap();
+    let mut features = documents.into_values().next().unwrap().features;
+    let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
+    let feature_ids = features.iter().map(|feature| feature.id.as_str()).collect();
+    let projected = super::super::parameters::project(
+        &ir.model.parameters,
+        &HashMap::new(),
+        &definitions,
+        &BTreeSet::new(),
+        &feature_ids,
+        &mut losses,
+    );
+    losses.clear();
+    super::super::native_values::project(&mut features, &projected, &ir.model, &mut losses);
+    let FeatureOperation::Native { native_options, .. } = &features[0].definition.operation else {
+        panic!("native")
+    };
+    assert_eq!(
+        native_options["f3d:depth"],
+        NativeOption::Length(Dimension::Parameter(projected[0].id.clone()))
+    );
+    assert_eq!(native_options.len(), 1);
+    assert_eq!(losses.len(), 2);
+    assert!(losses.iter().all(|loss| loss.code
+        == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()
+        && loss.message.contains(features[0].id.as_str())));
+}
+
+#[test]
+fn canvas_keeps_its_asset_and_image_frame() {
+    use cadmpeg_ir::assets::AssetId;
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::features::geometry::{FeatureImageBounds, FeatureUnitPlaneFrame};
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::scalar::{FiniteReal, Fraction, Length};
+
+    let asset = AssetId::mint("synthetic:test:asset#image").unwrap();
+    let feature = legacy(
+        "canvas:10",
+        0,
+        None,
+        LegacyOperation::ReferenceImage {
+            asset: asset.clone(),
+            visible: true,
+            mirror_u: true,
+            mirror_v: false,
+            frame: FeatureUnitPlaneFrame::new(
+                Point3::new(1.0, 2.0, 3.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(-1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+            bounds: FeatureImageBounds::new([Point2::new(4.0, 5.0), Point2::new(-6.0, -7.0)])
+                .unwrap(),
+            opacity: Some(Fraction::new(0.75).unwrap()),
+        },
+    );
+    let mut losses = Vec::new();
+    let documents = crate::test_support::with_decode_context(|ctx| {
+        crate::design_v11::timeline::project(
+            ctx,
+            &[feature],
+            &[timeline(STREAM, 0, &[10])],
+            &[],
+            &crate::design_v11::timeline::ScopeInputs {
+                records: &[],
+                tail_flags: &crate::design_v11::timeline::TailFlags::new(),
+            },
+            &BTreeSet::new(),
+            &mut losses,
+        )
+    })
+    .unwrap();
+    let FeatureOperation::Native {
+        kind,
+        native_options,
+        ..
+    } = &documents[""].features[0].definition.operation
+    else {
+        panic!("canvas")
+    };
+    assert_eq!(kind.as_str(), "f3d:Canvas");
+    assert_eq!(native_options.len(), 18);
+    assert!(
+        matches!(&native_options["f3d:asset"], NativeOption::Text(Dimension::Literal(value)) if value.as_str() == asset.as_str())
+    );
+    assert_eq!(
+        native_options["f3d:mirror_u"],
+        NativeOption::Bool(Dimension::Literal(true))
+    );
+    assert_eq!(
+        native_options["f3d:visible"],
+        NativeOption::Bool(Dimension::Literal(true))
+    );
+    assert_eq!(
+        native_options["f3d:origin_z"],
+        NativeOption::Length(Dimension::Literal(Length::new(3.0).unwrap()))
+    );
+    assert_eq!(
+        native_options["f3d:bound_1_u"],
+        NativeOption::Length(Dimension::Literal(Length::new(-6.0).unwrap()))
+    );
+    assert_eq!(
+        native_options["f3d:v_axis_x"],
+        NativeOption::Real(Dimension::Literal(FiniteReal::new(-1.0).unwrap()))
+    );
+    assert_eq!(
+        native_options["f3d:opacity"],
+        NativeOption::Real(Dimension::Literal(FiniteReal::new(0.75).unwrap()))
+    );
+}
+
+#[test]
 fn an_unresolved_coordinate_frame_keeps_the_next_timeline_item() {
     let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
         &format!("{STREAM}:design-parameter-scope#200"),

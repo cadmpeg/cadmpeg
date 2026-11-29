@@ -204,7 +204,11 @@ fn inputs(
             out.push((
                 "color3f".to_owned(),
                 base.to_owned(),
-                floats(&[color.r(), color.g(), color.b()]),
+                floats(&[
+                    crate::color::decode(color.r()),
+                    crate::color::decode(color.g()),
+                    crate::color::decode(color.b()),
+                ]),
             ));
             names.insert(base.to_owned());
         }

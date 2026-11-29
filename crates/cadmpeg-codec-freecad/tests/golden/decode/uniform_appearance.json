@@ -42,8 +42,6 @@
       ],
       "names": [],
       "parameters": [],
-      "programs": [],
-      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -2429,41 +2427,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [
-        {
-          "id": "fcstd:presentation:document#0",
-          "native_ref": "fcstd:gui:document#0",
-          "schema_version": 1,
-          "states": [
-            {
-              "assets": [],
-              "attributes": {
-                "settings": "OrthographicCamera {\n  viewportMapping ADJUST_CAMERA\n  position 17.311642 -2.3116379 17.811638\n  orientation 0.74290609 0.30772209 0.59447283  1.2171158\n  nearDistance 0\n  farDistance 28.79236\n  aspectRatio 1\n  focalDistance 14.39618\n  height 32.432148\n\n}\n"
-              },
-              "kind": {
-                "kind": "camera",
-                "value": {
-                  "orientation": [
-                    0.74290609,
-                    0.30772209,
-                    0.59447283,
-                    1.2171158
-                  ],
-                  "position": [
-                    17.311642,
-                    -2.3116379,
-                    17.811638
-                  ],
-                  "properties": {
-                    "settings": "OrthographicCamera {\n  viewportMapping ADJUST_CAMERA\n  position 17.311642 -2.3116379 17.811638\n  orientation 0.74290609 0.30772209 0.59447283  1.2171158\n  nearDistance 0\n  farDistance 28.79236\n  aspectRatio 1\n  focalDistance 14.39618\n  height 32.432148\n\n}\n"
-                  }
-                }
-              },
-              "order": 1
-            }
-          ]
-        }
-      ],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -2474,7 +2437,6 @@
           "id": "fcstd:model:product_definition#document:root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -2484,44 +2446,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": [
-        {
-          "display_mode": "0",
-          "expanded": false,
-          "id": "fcstd:model:presentation-view#Box:state",
-          "line_width": 3.0,
-          "native_ref": "fcstd:native:gui-view-provider#Box",
-          "object": "fcstd:native:object#Box",
-          "order": 0,
-          "point_size": 5.0,
-          "properties": {
-            "AngularDeflection": "28.6499996185302734",
-            "BoundingBox": "false",
-            "Deviation": "0.2000000029802322",
-            "DisplayMode": "0",
-            "DrawStyle": "0",
-            "Lighting": "1",
-            "LineColor": "3006470656",
-            "LineColorArray": "<Property name=\"LineColorArray\" type=\"App::PropertyColorList\" status=\"1\">\n                    <ColorList file=\"LineColorArray\"/>\n                </Property>",
-            "LineMaterial": "<Property name=\"LineMaterial\" type=\"App::PropertyMaterial\" status=\"1\">\n                    <PropertyMaterial ambientColor=\"858993408\" diffuseColor=\"3006470656\" specularColor=\"0\" emissiveColor=\"0\" shininess=\"1.0000000000000000\" transparency=\"0.0000000000000000\" image=\"\" imagePath=\"\" uuid=\"\"/>\n                </Property>",
-            "LineWidth": "3.0000000000000000",
-            "OnTopWhenSelected": "0",
-            "PointColor": "449596672",
-            "PointColorArray": "<Property name=\"PointColorArray\" type=\"App::PropertyColorList\" status=\"1\">\n                    <ColorList file=\"PointColorArray\"/>\n                </Property>",
-            "PointMaterial": "<Property name=\"PointMaterial\" type=\"App::PropertyMaterial\" status=\"1\">\n                    <PropertyMaterial ambientColor=\"858993408\" diffuseColor=\"449596672\" specularColor=\"0\" emissiveColor=\"0\" shininess=\"1.0000000000000000\" transparency=\"0.0000000000000000\" image=\"\" imagePath=\"\" uuid=\"\"/>\n                </Property>",
-            "PointSize": "5.0000000000000000",
-            "Selectable": "true",
-            "SelectionStyle": "0",
-            "ShapeAppearance": "<Property name=\"ShapeAppearance\" type=\"App::PropertyMaterialList\" status=\"1\">\n                    <MaterialList file=\"ShapeAppearance\" version=\"3\"/>\n                </Property>",
-            "ShowInTree": "true",
-            "Transparency": "0",
-            "Visibility": "true"
-          },
-          "selection_style": "0",
-          "visible": true
-        }
-      ]
+      "tessellations": []
     },
     "native": {
       "__arena_counts": {
@@ -2642,23 +2567,9 @@
       },
       "__elided": "attachment and product-node records are pinned directly; remaining native arena values are omitted and pinned by a digest over their canonical JSON"
     },
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {
