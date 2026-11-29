@@ -8,6 +8,7 @@ use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 use crate::F3dCodec;
 
@@ -47,38 +48,113 @@ fn public_fusion_history_and_design_floors() {
             .get(name)
             .unwrap_or_else(|| panic!("missing floor: {name}"));
         let bytes = std::fs::read(&path).expect("corpus bytes");
-        let decoded = F3dCodec
-            .decode(
-                &mut Cursor::new(bytes),
-                &DecodeOptions {
-                    depth: DecodeDepth::Full,
-                    ..DecodeOptions::default()
-                },
-            )
-            .unwrap_or_else(|error| panic!("{name}: {error}"));
-        let report = cadmpeg_ir::validate_neutral_with_source_fidelity(
-            decoded.ir(),
-            decoded.source_fidelity(),
-            decoded.report().losses.clone(),
+        check_floor(name, &bytes, floor);
+    }
+}
+
+fn check_floor(name: &str, bytes: &[u8], floor: &Floor) {
+    let decoded = F3dCodec
+        .decode(
+            &mut Cursor::new(bytes),
+            &DecodeOptions {
+                depth: DecodeDepth::Full,
+                ..DecodeOptions::default()
+            },
         )
         .unwrap_or_else(|error| panic!("{name}: {error}"));
-        let errors = report
-            .findings
-            .iter()
-            .filter(|finding| {
-                finding.severity == Severity::Error && finding.rule.as_str().starts_with("design.")
-            })
-            .count();
-        assert!(
-            errors <= floor.design_errors,
-            "{name}: {errors} design errors exceed {}; {report:#?}",
-            floor.design_errors
+    let report = cadmpeg_ir::validate_neutral_with_source_fidelity(
+        decoded.ir(),
+        decoded.source_fidelity(),
+        decoded.report().losses.clone(),
+    )
+    .unwrap_or_else(|error| panic!("{name}: {error}"));
+    let errors = report
+        .findings
+        .iter()
+        .filter(|finding| {
+            finding.severity == Severity::Error && finding.rule.as_str().starts_with("design.")
+        })
+        .count();
+    assert!(
+        errors <= floor.design_errors,
+        "{name}: {errors} design errors exceed {}; {report:#?}",
+        floor.design_errors
+    );
+    let features = decoded.ir().design.features.len();
+    assert!(
+        features >= floor.features,
+        "{name}: {features} features below {}",
+        floor.features
+    );
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExternalFixture {
+    name: String,
+    url: String,
+    sha256: String,
+    source_repo: String,
+    source_commit: String,
+    license: String,
+    features: usize,
+    design_errors: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExternalFixtures {
+    fixture: Vec<ExternalFixture>,
+}
+
+#[test]
+fn external_fusion_history_and_design_floors() {
+    let manifest: ExternalFixtures = toml::from_str(include_str!(
+        "../../tests/golden/external-history-floors.toml"
+    ))
+    .expect("external history floors");
+    let directory = std::env::var_os("CADMPEG_EXTERNAL_FIXTURES");
+    for fixture in manifest.fixture {
+        assert_eq!(fixture.source_commit.len(), 40);
+        assert!(fixture.url.starts_with(&format!(
+            "https://raw.githubusercontent.com/{}/{}/",
+            fixture.source_repo, fixture.source_commit
+        )));
+        let path = directory
+            .as_ref()
+            .map(|dir| Path::new(dir).join(&fixture.name));
+        let bytes = match path.as_ref().map(std::fs::read) {
+            Some(Ok(bytes)) => bytes,
+            None => {
+                external_fixture_notice(&fixture);
+                continue;
+            }
+            Some(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                external_fixture_notice(&fixture);
+                continue;
+            }
+            Some(Err(error)) => panic!("{}: {error}", fixture.name),
+        };
+        assert_eq!(
+            format!("{:x}", Sha256::digest(&bytes)),
+            fixture.sha256,
+            "{}: SHA-256 mismatch",
+            fixture.name
         );
-        let features = decoded.ir().design.features.len();
-        assert!(
-            features >= floor.features,
-            "{name}: {features} features below {}",
-            floor.features
+        check_floor(
+            &fixture.name,
+            &bytes,
+            &Floor {
+                features: fixture.features,
+                design_errors: fixture.design_errors,
+            },
         );
     }
+}
+
+fn external_fixture_notice(fixture: &ExternalFixture) {
+    eprintln!(
+        "EXTERNAL FIXTURE SKIPPED: {} ({}). Fetch with curl --fail --location --retry 3 '{}' -o '{}'; set CADMPEG_EXTERNAL_FIXTURES to the containing directory.",
+        fixture.name, fixture.license, fixture.url, fixture.name
+    );
 }
