@@ -128,13 +128,13 @@ pub(crate) fn project(
             .cloned()
             .map(Member::Feature)
             .collect::<Vec<_>>();
-        // A stored empty `Tip` builds no member; a `Tip` that names no member
-        // of the Body fixes no rollback (cadir-v11.md §5.2), and the state at
-        // it is spelled `After(Container(body))`.
         let tip_position = body
             .tip
             .as_ref()
             .and_then(|tip| body.members.iter().position(|member| member == tip));
+        let empty_tip = body.native_ref.as_deref().and_then(|object| source.properties.get(&(object, "Tip"))).is_some_and(|property| {
+            property.type_name == "App::PropertyLink" && matches!(property.values(), [value] if value.tag == "Link" && value.attributes.get("value").is_some_and(String::is_empty))
+        });
         let (rollback, at) = match tip_position {
             Some(index) => (
                 Some(
@@ -144,14 +144,7 @@ pub(crate) fn project(
                 ),
                 Position::After(members[index].clone()),
             ),
-            None if body
-                .native_ref
-                .as_deref()
-                .is_some_and(|object| source.named_tips.contains(object)) =>
-            {
-                (None, Position::After(Member::Container(id.clone())))
-            }
-            None => (
+            None if empty_tip => (
                 Some(
                     members
                         .first()
@@ -159,6 +152,7 @@ pub(crate) fn project(
                 ),
                 Position::Start(id.clone()),
             ),
+            None => (None, Position::After(Member::Container(id.clone()))),
         };
         current.push(CurrentState {
             at,
@@ -629,7 +623,6 @@ struct Source<'a> {
     touched: BTreeSet<&'a str>,
     /// The properties each object stores, by object and name.
     properties: HashMap<(&'a str, &'a str), &'a PropertyRecord>,
-    named_tips: BTreeSet<&'a str>,
     /// The objects a `MultiTransform` lists in `Transformations`.
     stages: BTreeSet<&'a str>,
 }
@@ -647,22 +640,9 @@ impl<'a> Source<'a> {
                 .entry((property.owner.as_str(), property.name.as_str()))
                 .or_insert(property);
         }
-        let named_tips = properties
-            .iter()
-            .filter(|property| {
-                property.name == "Tip"
-                    && property
-                        .links()
-                        .iter()
-                        .flatten()
-                        .any(|link| link.object().is_some())
-            })
-            .map(|property| property.owner.as_str())
-            .collect();
         Self {
             touched,
             properties: stored,
-            named_tips,
             stages: multi_transform_stages(objects, properties),
         }
     }

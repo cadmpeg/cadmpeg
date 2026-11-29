@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Generate Annexes A and B of ``docs/cadir-v11.md`` from the JSON Schemas.
+"""Generate the CADIR v11 annexes from the JSON Schemas.
 
 §2.7 of the specification: "The types this document names and does not state
 here or in its parts are listed in Annex A." This script computes that list and
-writes each type's JSON Schema below the annex's opening paragraph.
+writes each type's JSON Schema into its annex.
 
 A type is *stated* when a Rust sketch of the specification declares it
 (``struct``, ``enum``, ``type``, or ``trait``). A type is *named* when a sketch
@@ -44,9 +44,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = ROOT / "docs" / "cadir-v11.md"
-HEADING = "## Annex A. Record types stated by schema"
+ANNEX_A = ROOT / "docs" / "cadir-v11-annex-a.md"
+ANNEX_B = ROOT / "docs" / "cadir-v11-annex-b.md"
+A_HEAD = "## Annex A. Record types stated by schema\n\nEach type below is given by the JSON Schema of its wire form, generated from the reference implementation when this document was released and frozen with it; a change to it is a change of wire (§3.6). The declared order of a type below (§2.5, Order) is the order in which the reference implementation declares the fields and variants of its wire form. An object's `properties` and its `required` list, and a `oneOf`'s variants, are listed in that order. Each type's description states every condition a reader enforces on its values (§2.8). §5.6 states the evaluation of the analytic, NURBS, polyline, and placed carriers. A procedural definition is stated by its fields: this document states no evaluation for it beyond the solved carrier its record caches (D23)."
+B_HEAD = '## Annex B. Sidecar types stated by schema\n\nEach type below is given by the JSON Schema of its wire form in the decode sidecar (§3.1, The sidecar file): `SourceFidelity` and each type it holds that this document does not state elsewhere. The types are generated from the reference implementation when this document was released and frozen with it, under the opening paragraph of Annex A; a change to one is a change of wire (§3.6). Annex B is part of this document.'
 SCHEMA = ROOT / "crates" / "cadmpeg-ir" / "schema" / "cadir.schema.json"
-SIDECAR_HEADING = "## Annex B. Sidecar types stated by schema"
 SIDECAR_SCHEMA = ROOT / "crates" / "cadmpeg-ir" / "schema" / "decode-sidecar.schema.json"
 SIDECAR_ROOTS = ("SourceFidelity",)
 REF = "#/$defs/"
@@ -168,18 +170,6 @@ def render_body(names: list[str], defs: dict) -> str:
     return "\n".join(parts)
 
 
-def split_annex(spec: str, heading: str) -> tuple[str, str]:
-    """The text up to and including the annex's opening paragraph, and the rest."""
-    start = spec.find(f"\n{heading}\n")
-    if start < 0 or spec.count(f"\n{heading}\n") != 1:
-        raise ShapeError(f"`{heading}` is not one heading of the specification")
-    after_heading = start + len(heading) + 2
-    paragraph = re.compile(r"\n*[^\n]+\n").match(spec, after_heading)
-    if not paragraph:
-        raise ShapeError(f"`{heading}` has no opening paragraph")
-    return spec[: paragraph.end()], spec[paragraph.end():]
-
-
 def sidecar_types(spec: str, annex_a: list[str], defs: dict, sidecar_defs: dict) -> list[str]:
     """The sidecar roots and the types they reach that no sketch, sentence, or Annex A states."""
     stated, _ = stated_and_named(spec)
@@ -200,16 +190,14 @@ def sidecar_types(spec: str, annex_a: list[str], defs: dict, sidecar_defs: dict)
     return sorted(annex)
 
 
-def generate(spec: str, schema: dict, sidecar: dict) -> str:
+def generate(spec: str, schema: dict, sidecar: dict) -> tuple[str, str]:
     defs, sidecar_defs = schema.get("$defs"), sidecar.get("$defs")
     if not isinstance(defs, dict) or not isinstance(sidecar_defs, dict):
         raise ShapeError("a schema has no `$defs` object")
-    head, rest = split_annex(spec, HEADING)
-    sidecar_head, _ = split_annex(rest, SIDECAR_HEADING)
-    sidecar_head = sidecar_head[sidecar_head.find(f"\n{SIDECAR_HEADING}\n"):]
     annex_a = annex_types(spec, defs)
-    return (f"{head}\n{render_body(annex_a, defs)}{sidecar_head}\n"
-            f"{render_body(sidecar_types(spec, annex_a, defs, sidecar_defs), sidecar_defs)}")
+    license = "<!-- SPDX-License-Identifier: CC-BY-4.0 -->\n\n"
+    return (f"{license}{A_HEAD}\n\n{render_body(annex_a, defs)}",
+            f"{license}{B_HEAD}\n\n{render_body(sidecar_types(spec, annex_a, defs, sidecar_defs), sidecar_defs)}")
 
 
 def load_schema(path: str | Path | None) -> dict:
@@ -229,18 +217,33 @@ def main(argv: list[str] | None = None) -> int:
     except (ShapeError, OSError, json.JSONDecodeError) as error:
         print(f"generate-annex-a: {error}", file=sys.stderr)
         return 2
-    if args.write:
-        if expected != spec:
-            SPEC.write_text(expected, encoding="utf-8")
-        return 0
-    if expected == spec:
-        return 0
-    diff = difflib.unified_diff(spec.splitlines(keepends=True), expected.splitlines(keepends=True),
-                                "docs/cadir-v11.md", "docs/cadir-v11.md (from the schema)", n=1)
-    sys.stdout.writelines(list(diff)[:200])
-    print("generate-annex-a: an annex differs from its schema; run scripts/generate-annex-a.py --write",
-          file=sys.stderr)
-    return 1
+    different = False
+    for path, content in zip((ANNEX_A, ANNEX_B), expected):
+        try:
+            actual = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            actual = ""
+        except OSError as error:
+            print(f"generate-annex-a: {error}", file=sys.stderr)
+            return 2
+        if actual == content:
+            continue
+        different = True
+        if args.write:
+            try:
+                path.write_text(content, encoding="utf-8")
+            except OSError as error:
+                print(f"generate-annex-a: {error}", file=sys.stderr)
+                return 2
+        else:
+            diff = difflib.unified_diff(actual.splitlines(keepends=True), content.splitlines(keepends=True),
+                                        str(path), f"{path} (from the schema)", n=1)
+            sys.stdout.writelines(list(diff)[:200])
+    if different and not args.write:
+        print("generate-annex-a: an annex differs from its schema; run scripts/generate-annex-a.py --write",
+              file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
