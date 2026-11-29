@@ -162,7 +162,7 @@ configuration entries keyed by them; a configuration's state of an edited
 feature reads back as that feature's definition. A renamed feature reads back
 with its edited name in its design records and in each `name@feature`
 reference. The comparison covers every record of every arena of the geometry,
-model, design and process homes, the units, the tolerances and the source
+model and design homes, the units, the tolerances and the source
 attributes. The native namespaces hold the encoding, and the read-back leaves
 them out. A write moves the block and lane offsets and the history indices
 that ids embed, so records pair by content: a record pairs with the record

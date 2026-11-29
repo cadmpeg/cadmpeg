@@ -698,6 +698,9 @@ impl<'ir> Writer<'ir> {
                 .tessellations
                 .iter()
                 .any(|tessellation| self.is_free_mesh(tessellation))
+            || (root_prim.is_none()
+                && root_definition
+                    .is_some_and(|definition| self.definition_meshes.contains_key(&definition.id)))
             || !free_curves.is_empty()
             || !free_points.is_empty();
         let mut names = Names::default();
@@ -721,6 +724,22 @@ impl<'ir> Writer<'ir> {
                 }
                 for occurrence in roots {
                     self.occurrence(occurrence, &mut names, None);
+                }
+                if root_prim.is_none() {
+                    if let Some(definition) = root_definition {
+                        for mesh in self.definition_meshes(&definition.id) {
+                            let name = names.unique(&mesh_name(mesh));
+                            let mut placement = self.root_placement();
+                            placement.hidden = matches!(
+                                mesh.of,
+                                Meshed::Definition {
+                                    visible: Some(false),
+                                    ..
+                                }
+                            );
+                            self.mesh(mesh, &name, None, &placement, &[]);
+                        }
+                    }
                 }
                 let root = self.root_placement();
                 for body in &self.ir.geometry.bodies {
