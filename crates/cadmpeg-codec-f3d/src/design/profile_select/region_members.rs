@@ -55,13 +55,10 @@ pub(super) fn resolve(
         resolution.ctx,
     )?
     else {
-        let [program] = rings.as_slice() else {
-            return Ok(None);
-        };
-        return Ok(crate::design::geometry::member_loop_union::resolve(
+        return Ok(crate::design::geometry::member_loop_union::resolve_rings(
             sketch,
             entities,
-            program,
+            &rings,
             resolution.linear_tolerance,
             resolution.profile_work,
             resolution.ctx,

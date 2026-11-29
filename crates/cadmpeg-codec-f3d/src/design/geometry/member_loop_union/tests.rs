@@ -218,3 +218,83 @@ fn coincident_fragment_ordinals_preserve_the_whole_triangle_across_a_divider() {
         }
     }
 }
+
+fn selected_with_hole(left: f64, right: f64) -> Option<Vec<SketchProfileRegion>> {
+    let (sketch, mut entities, members) = divided_rectangle();
+    let points = [
+        Point2::new(left, 1.0),
+        Point2::new(right, 1.0),
+        Point2::new(right, 2.0),
+        Point2::new(left, 2.0),
+    ];
+    let mut hole = Vec::new();
+    for index in 0..4 {
+        let entity = SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:id#hole-{index}")).unwrap(),
+            sketch.id.clone(),
+            SketchGeometry::try_from(SketchGeometryDefinition::Line {
+                start: points[index],
+                end: points[(index + 1) % 4],
+            })
+            .unwrap(),
+        );
+        hole.push((
+            SketchEntityUse {
+                entity: entity.id().clone(),
+                reversed: false,
+            },
+            [1, 1],
+        ));
+        entities.push(entity);
+    }
+    let rings = vec![
+        members.into_iter().map(|member| (member, [1, 1])).collect(),
+        hole,
+    ];
+    crate::test_support::with_decode_context(|ctx| {
+        resolve_rings(
+            &sketch,
+            &entities,
+            &rings,
+            LOOP_UNION_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+        )
+    })
+    .unwrap()
+}
+
+#[test]
+fn split_exterior_keeps_a_hole_in_its_containing_half() {
+    let regions = selected_with_hole(0.5, 1.5).unwrap();
+    assert_eq!(regions.len(), 2);
+    let mut counts = Vec::new();
+    for region in regions {
+        let SketchProfileRegion::Trimmed {
+            outer_boundary,
+            hole_boundaries,
+        } = region
+        else {
+            panic!("trimmed region");
+        };
+        if !hole_boundaries.is_empty() {
+            assert_eq!(hole_boundaries[0].len(), 4);
+            assert!(hole_boundaries[0]
+                .iter()
+                .all(|use_| use_.entity.as_str().contains("#hole-")));
+            let bottom = outer_boundary
+                .iter()
+                .find(|use_| use_.entity.as_str().ends_with("#side-0"))
+                .unwrap();
+            assert_eq!(bottom.parameter_range.endpoints(), [0.0, 0.5]);
+        }
+        counts.push(hole_boundaries.len());
+    }
+    counts.sort_unstable();
+    assert_eq!(counts, [0, 1]);
+}
+
+#[test]
+fn hole_crossing_the_split_is_refused() {
+    assert!(selected_with_hole(1.5, 2.5).is_none());
+}

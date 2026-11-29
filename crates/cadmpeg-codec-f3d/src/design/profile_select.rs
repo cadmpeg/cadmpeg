@@ -6738,6 +6738,41 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     false,
                 )?,
             };
+            let selected = if selected.is_none() {
+                if let Some(profile) = profile.as_ref() {
+                    let mut placements = resolution.placements.iter().filter(|placement| {
+                        native_stream(&placement.id) == Some(stream)
+                            && placement.entity_id == profile.entity_id
+                    });
+                    if let Some(placement) =
+                        placements.next().filter(|_| placements.next().is_none())
+                    {
+                        let id = crate::ids::neutral_sketch_id(placement);
+                        if let Some(sketch) =
+                            resolution.sketches.iter().find(|sketch| sketch.id == id)
+                        {
+                            region_members::resolve(
+                                stream,
+                                profile,
+                                sketch,
+                                resolution.curve_identities,
+                                resolution.sketch_entities,
+                                scoped,
+                                false,
+                            )?
+                            .map(ProfileRef::Planar)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                selected
+            };
             if let Some(selected) = selected {
                 resolved_revolve_profiles.insert(group.id.clone(), (selected, profile));
             } else {
