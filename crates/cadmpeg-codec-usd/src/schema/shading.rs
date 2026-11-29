@@ -148,7 +148,7 @@ pub(crate) struct SurfaceShader {
     pub(crate) shader: String,
     /// Authored constant inputs, by input name without the `inputs:`
     /// namespace, each as its components.
-    pub(crate) inputs: Vec<(String, Vec<f64>, Option<[f64; 3]>)>,
+    pub(crate) inputs: Vec<(String, Vec<f64>)>,
     /// The base color has a source color space that is not converted.
     pub(crate) base_color_unsupported: bool,
     /// Inputs connected to a shader output that is not a texture the
@@ -168,8 +168,8 @@ impl SurfaceShader {
     pub(crate) fn input(&self, name: &str) -> Option<&[f64]> {
         self.inputs
             .iter()
-            .find(|(input, _, _)| input == name)
-            .map(|(_, value, _)| value.as_slice())
+            .find(|(input, _)| input == name)
+            .map(|(_, value)| value.as_slice())
     }
 }
 
@@ -276,29 +276,16 @@ fn read_inputs(
             "base_color" | "diffuseColor" | "diffuse_tint" | "diffuse_color_constant"
         );
         let mut unsupported = false;
-        let mut encoded = None;
-        let value = input_value(
-            stage,
-            shader,
-            name,
-            color_input,
-            &mut unsupported,
-            &mut encoded,
-            issues,
-        );
+        let value = input_value(stage, shader, name, color_input, &mut unsupported, issues);
         surface.base_color_unsupported |= prefix.is_empty() && unsupported;
         match value {
             InputValue::Constant(value) => {
-                surface
-                    .inputs
-                    .push((format!("{prefix}{input}"), value, encoded));
+                surface.inputs.push((format!("{prefix}{input}"), value));
             }
             InputValue::Connected(fallback) => {
                 // A connected input's own value is its fallback.
                 if let Some(value) = fallback {
-                    surface
-                        .inputs
-                        .push((format!("{prefix}{input}"), value, encoded));
+                    surface.inputs.push((format!("{prefix}{input}"), value));
                 }
                 let texture = slot
                     .and_then(|_| crate::schema::texture::connected(stage, shader, name, issues));
@@ -385,7 +372,6 @@ fn input_value(
     name: &str,
     color_input: bool,
     unsupported: &mut bool,
-    encoded: &mut Option<[f64; 3]>,
     issues: &mut Issues,
 ) -> InputValue {
     let mut numeric = |owner: &Prim<'_>, property: &str, issues: &mut Issues| {
@@ -403,7 +389,6 @@ fn input_value(
         if space == Some(crate::color::ColorSpace::Srgb) && numbers.len() == 3 {
             let rgb = [numbers[0], numbers[1], numbers[2]]
                 .map(|v| f64::from(crate::text::value::round_f32(v.clamp(0.0, 1.0))));
-            *encoded = Some(rgb);
             numbers = rgb.map(crate::color::decode).to_vec();
         }
         Some(numbers)

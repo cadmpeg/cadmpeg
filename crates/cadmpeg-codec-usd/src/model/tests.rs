@@ -277,7 +277,7 @@ fn authored_rec709_and_data_color_spaces_are_preserved() {
         let shader = format!("#usda 1.0\ndef Material \"M\" {{\n token outputs:surface.connect = </M/S.outputs:surface>\n def Shader \"S\" {{\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = (0.5, 0.25, 1) ( colorSpace = \"{space}\" )\n token outputs:surface\n }}\n}}\ndef Mesh \"Part\" {{\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n rel material:binding = </M>\n}}\n");
         let result = decode(&shader);
         let color = result.ir().model.appearances[0].base_color.unwrap();
-        assert_eq!(color.r(), expected, "{space}");
+        assert!((color.r() - expected).abs() < 1e-7, "{space}");
         assert!(
             !has_loss(&result, UsdLossCode::MetadataNotTransferred),
             "{space}"

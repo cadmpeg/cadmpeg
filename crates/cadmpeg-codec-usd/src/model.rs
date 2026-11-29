@@ -1705,19 +1705,12 @@ fn surface_appearance(surface: &SurfaceShader) -> Appearance {
     let channel = |value: f64| f64::from(crate::text::value::round_f32(value.clamp(0.0, 1.0)));
     let base_color = (!surface.base_color_unsupported)
         .then(|| {
-            let linear = [r, g, b];
-            let rgb = surface
-                .inputs
-                .iter()
-                .find_map(|(_, value, encoded)| {
-                    (value.as_slice() == linear).then_some(*encoded).flatten()
-                })
-                .unwrap_or_else(|| linear.map(channel).map(crate::color::encode));
+            let rgb = [r, g, b].map(channel).map(crate::color::encode);
             Color::new(rgb[0], rgb[1], rgb[2], channel(opacity))
         })
         .flatten();
     let mut properties = BTreeMap::new();
-    for (input, value, _) in &surface.inputs {
+    for (input, value) in &surface.inputs {
         let suffixes: &[&str] = match value.len() {
             1 => &[""],
             3 => &[".r", ".g", ".b"],
