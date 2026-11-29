@@ -26,7 +26,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "sketch"
+                "family": "sketch",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
