@@ -149,6 +149,8 @@ pub(crate) struct SurfaceShader {
     /// Authored constant inputs, by input name without the `inputs:`
     /// namespace, each as its components.
     pub(crate) inputs: Vec<(String, Vec<f64>)>,
+    /// The base color has a source color space that is not converted.
+    pub(crate) base_color_unsupported: bool,
     /// Inputs connected to a shader output that is not a texture the
     /// model reads.
     pub(crate) connected: Vec<String>,
@@ -224,6 +226,7 @@ pub(crate) fn material(stage: &Stage<'_>, path: &str, issues: &mut Issues) -> Bo
         name: material.name.clone(),
         shader: own.id.clone(),
         inputs: Vec::new(),
+        base_color_unsupported: false,
         connected: Vec::new(),
         textures: Vec::new(),
         column: own.column,
@@ -268,7 +271,20 @@ fn read_inputs(
                 }
             }
         }
-        match input_value(stage, shader, name, issues) {
+        let color_input = prefix.is_empty()
+            && matches!(
+                input,
+                "base_color" | "diffuseColor" | "diffuse_tint" | "diffuse_color_constant"
+            );
+        let value = input_value(
+            stage,
+            shader,
+            name,
+            color_input,
+            &mut surface.base_color_unsupported,
+            issues,
+        );
+        match value {
             InputValue::Constant(value) => surface.inputs.push((format!("{prefix}{input}"), value)),
             InputValue::Connected(fallback) => {
                 // A connected input's own value is its fallback.
@@ -354,9 +370,20 @@ enum InputValue {
 
 /// The value of a shader input: its own value, or the value of the
 /// interface input it connects to.
-fn input_value(stage: &Stage<'_>, prim: &Prim<'_>, name: &str, issues: &mut Issues) -> InputValue {
-    let numeric = |owner: &Prim<'_>, property: &str, issues: &mut Issues| {
-        attribute(owner, property, issues).and_then(|value| {
+fn input_value(
+    stage: &Stage<'_>,
+    prim: &Prim<'_>,
+    name: &str,
+    color_input: bool,
+    unsupported: &mut bool,
+    issues: &mut Issues,
+) -> InputValue {
+    let mut numeric = |owner: &Prim<'_>, property: &str, issues: &mut Issues| {
+        let value = attribute(owner, property, issues)?;
+        if color_input {
+            *unsupported |= !crate::color::is_linear(stage, owner, property, issues);
+        }
+        Some(value).and_then(|value| {
             value.numbers().or_else(|| {
                 value.bools().map(|flags| {
                     flags

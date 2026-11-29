@@ -252,3 +252,28 @@ fn a_rigid_placement_moves_the_reflection_plane() {
         None
     );
 }
+
+#[test]
+fn an_unstated_sector_coefficient_writes_the_existing_zero_pair() {
+    let mut cage = two_quad_cage();
+    cage.edit_edges(|edges| {
+        let edge = &mut edges[0];
+        *edge = SubdEdge::from_controls(
+            edge.vertices(),
+            edge.sharpness(),
+            edge.tag,
+            edge.knot_interval(),
+            None,
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let (written, _) = read_back(&cage, RhinoArchiveVersion::V8);
+    assert_eq!(
+        written.edges()[0]
+            .sector_coefficients()
+            .unwrap()
+            .map(cadmpeg_ir::scalar::FiniteReal::get),
+        [0.0, 0.0]
+    );
+}

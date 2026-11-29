@@ -1622,7 +1622,11 @@ impl<'ir> Writer<'ir> {
         };
         self.out.line(&format!(
             "color3f[] primvars:displayColor = [{}] (",
-            floats(&[color.r(), color.g(), color.b()])
+            floats(&[
+                crate::color::decode(color.r()),
+                crate::color::decode(color.g()),
+                crate::color::decode(color.b())
+            ])
         ));
         self.out.line("    interpolation = \"constant\"");
         self.out.line(")");

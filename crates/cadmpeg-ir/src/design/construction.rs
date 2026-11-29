@@ -301,7 +301,8 @@ pub enum Relation {
     /// The subject touches the reference tangentially.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Tangent,
-    /// The subject lies at a signed distance from the reference.
+    /// The subject lies at a signed distance from the reference; positive is along
+    /// a reference plane's normal or a face's outward normal.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Offset,
     /// The subject makes an angle with the reference.

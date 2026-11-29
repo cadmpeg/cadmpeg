@@ -158,10 +158,9 @@ fn a_preview_material_becomes_an_appearance() {
     );
     let ir = result.ir();
     let color = ir.model.appearances[0].base_color.unwrap();
-    assert_eq!(
-        [color.r(), color.g(), color.b(), color.a()],
-        [0.5, 0.25, 1.0, 0.5]
-    );
+    assert!((color.r() - 0.735_356_983_052_449_5).abs() < 1e-14);
+    assert!((color.g() - 0.537_098_730_483_194_2).abs() < 1e-14);
+    assert_eq!((color.b(), color.a()), (1.0, 0.5));
     assert_eq!(ir.model.appearance_bindings.len(), 1);
 }
 
@@ -219,4 +218,24 @@ fn a_partial_brep_face_is_a_loss_that_names_it() {
         panic!("one loss: {losses:#?}");
     };
     assert!(loss.message.ends_with(reason), "{}", loss.message);
+}
+
+#[test]
+fn unconverted_authored_color_spaces_report_and_do_not_state_a_color() {
+    for source in [
+        "#usda 1.0\ndef Mesh \"M\" {\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n color3f[] primvars:displayColor = [(0.5, 0.25, 1)] ( colorSpace = \"srgb_p3d65_scene\" )\n}",
+        "#usda 1.0\ndef Xform \"Root\" ( prepend apiSchemas = [\"ColorSpaceAPI\"] ) {\n uniform token colorSpace:name = \"srgb_p3d65_scene\"\n def Mesh \"M\" {\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n color3f[] primvars:displayColor = [(0.5, 0.25, 1)]\n }\n}",
+    ] {
+        let result = decode(source);
+        let cadmpeg_ir::tessellation::Meshed::Definition { color, .. } = &result.ir().model.tessellations[0].of else { panic!("mesh") };
+        assert!(color.is_none());
+        assert!(has_loss(&result, UsdLossCode::MetadataNotTransferred));
+    }
+}
+
+#[test]
+fn unconverted_shader_color_space_is_reported() {
+    let result = decode("#usda 1.0\ndef Material \"M\" {\n token outputs:surface.connect = </M/S.outputs:surface>\n def Shader \"S\" {\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = (0.5, 0.25, 1) ( colorSpace = \"srgb_p3d65_scene\" )\n token outputs:surface\n }\n}\ndef Mesh \"Part\" {\n int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n rel material:binding = </M>\n}");
+    assert!(result.ir().model.appearances[0].base_color.is_none());
+    assert!(has_loss(&result, UsdLossCode::MetadataNotTransferred));
 }
