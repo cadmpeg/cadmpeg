@@ -83,6 +83,8 @@ cadmpeg_ir::loss_codes! {
     FeatureOutputLineageIncomplete => ("feature.output-lineage-incomplete", Warning, FeatureHistoryRetained),
     /// Typed feature operations have incomplete neutral construction fields.
     FeatureConstructionIncomplete => ("feature.construction-incomplete", Warning, FeatureHistoryRetained),
+    /// A combine tool resolves to a current body, so its disposition is unstated.
+    CombineToolDispositionUnresolved => ("feature.combine-tool-disposition-unresolved", Warning, FeatureHistoryRetained),
     /// Sketch history features have no neutral sketch graph.
     SketchGraphUnresolved => ("sketch.graph-unresolved", Warning, FeatureHistoryRetained),
     /// Sketch geometry or constraint records remain native-only.
@@ -127,8 +129,6 @@ cadmpeg_ir::loss_codes! {
     /// A topology record names a record that does not resolve: it is withheld
     /// with the records that need it.
     TopologyRecordUnresolved => ("topology.record-unresolved", Warning, TopologyNotTransferred),
-    /// A semantic annotation order is past the stated annotation order width.
-    SemanticAnnotationOrderUnstatable => ("annotation.semantic-order-unstatable", Warning, MetadataNotTransferred),
     /// A record search reached its local work bound and skipped the records
     /// it was locating.
     SourceScanBounded => ("source.scan-bounded", Warning, ObjectRecordsUntransferred),
@@ -240,6 +240,7 @@ mod tests {
                 "feature.family-construction-unresolved",
                 "feature.output-lineage-incomplete",
                 "feature.construction-incomplete",
+                "feature.combine-tool-disposition-unresolved",
                 "sketch.graph-unresolved",
                 "sketch.native-semantics",
                 "container.offset-store-control-untyped",
@@ -259,7 +260,6 @@ mod tests {
                 "topology.face-boundary-unstated",
                 "topology.shell-withheld",
                 "topology.record-unresolved",
-                "annotation.semantic-order-unstatable",
                 "source.scan-bounded",
                 "native.record-identity-bounded",
                 "container.display-jt-arithmetic-lane-bounded",

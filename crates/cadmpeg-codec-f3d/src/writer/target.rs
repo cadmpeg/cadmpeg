@@ -159,6 +159,20 @@ fn synthesized_body(
     let generated = super::generate::write_new(ctx, input.ir, input.missing_states, &mut bytes)?;
     let geometry_true = generated.geometry_true;
     let mut losses = generated.losses;
+    let toleranced: Vec<_> = input
+        .ir
+        .design
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.tolerance.is_some())
+        .map(|parameter| parameter.id.as_str())
+        .collect();
+    if !toleranced.is_empty() {
+        losses.push(F3dLossCode::WriterParameterToleranceOmitted.note(format!(
+            "Fusion writes no tolerance for these parameters: {}",
+            toleranced.join(" ")
+        )));
+    }
     for appearance in &input.ir.model.appearances {
         let written: &[&str] = match appearance.schema.as_deref().unwrap_or("GenericSchema") {
             "GenericSchema" => &["reflectivity_at_0deg", "refraction_index"],

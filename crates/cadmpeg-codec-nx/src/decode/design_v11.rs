@@ -39,10 +39,12 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::NxLossCode;
 
+mod combine;
 mod parameters;
 mod results;
 mod sketches;
 pub(super) mod states;
+mod swept;
 
 /// The root definition of an NX part that states no assembly root.
 pub(super) const PART_ROOT: &str = "nx:document:product-definition#root";
@@ -75,6 +77,13 @@ pub(super) fn project(
                 operation(feature)?
             }
         };
+        if matches!(&operation, FeatureOperation::Combine(combine) if combine.tools_after.is_none())
+        {
+            losses.push(NxLossCode::CombineToolDispositionUnresolved.note(format!(
+                "NX combine {} has a tool body in current geometry; its tool disposition is unstated.",
+                feature.id
+            )));
+        }
         features.push(Feature {
             id: feature.id.clone(),
             name: feature.name.clone(),
@@ -87,7 +96,6 @@ pub(super) fn project(
             },
             placement: None,
             component: None,
-            driven_by: None,
             native_ref: feature.native_ref.clone(),
         });
     }
@@ -155,7 +163,7 @@ fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
             ModelFeatureField::SourceTag,
         ],
         FeatureField::NativeRef => &[ModelFeatureField::NativeRef],
-        FeatureField::Placement | FeatureField::Component | FeatureField::DrivenBy => &[],
+        FeatureField::Placement | FeatureField::Component => &[],
     }
 }
 
@@ -339,10 +347,6 @@ fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
     })
 }
 
-/// The v11 operation of a decoded feature. The decoder resolves no operand
-/// of an NX feature into a neutral selection yet, so a feature of a known
-/// family is `Unresolved`; a feature whose family is not established keeps
-/// its NX kind.
 fn operation(feature: &LegacyFeature) -> Result<FeatureOperation, CodecError> {
     let kind = feature.source_tag.as_deref();
     let family = match feature.evaluation.definition().operation() {
@@ -369,7 +373,12 @@ fn operation(feature: &LegacyFeature) -> Result<FeatureOperation, CodecError> {
         LegacyOperation::Block { .. } | LegacyOperation::Sphere { .. } => {
             OperationFamily::Primitive
         }
-        LegacyOperation::Extrude { .. } => OperationFamily::Extrude,
+        value @ LegacyOperation::Extrude { .. } => {
+            if let Some(operation) = swept::extrude(value) {
+                return Ok(operation);
+            }
+            OperationFamily::Extrude
+        }
         LegacyOperation::Revolve { .. } => OperationFamily::Revolve,
         LegacyOperation::Sweep { .. } => OperationFamily::Sweep,
         LegacyOperation::Loft { .. } => OperationFamily::Loft,
@@ -385,7 +394,12 @@ fn operation(feature: &LegacyFeature) -> Result<FeatureOperation, CodecError> {
         LegacyOperation::Hole { .. } => OperationFamily::Hole,
         LegacyOperation::CosmeticThread { .. } => OperationFamily::Thread,
         LegacyOperation::Pattern { .. } => OperationFamily::Pattern,
-        LegacyOperation::Combine { .. } => OperationFamily::Combine,
+        value @ LegacyOperation::Combine { .. } => {
+            if let Some(operation) = combine::operation(value) {
+                return Ok(operation);
+            }
+            OperationFamily::Combine
+        }
         LegacyOperation::TrimBodies { .. } | LegacyOperation::TrimSurface { .. } => {
             OperationFamily::Split
         }

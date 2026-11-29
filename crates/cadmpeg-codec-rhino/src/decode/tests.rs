@@ -1971,3 +1971,22 @@ fn composite_transitions(bytes: Vec<u8>) -> Vec<cadmpeg_ir::geometry::CompositeC
         })
         .expect("the polycurve decodes to a composite curve")
 }
+
+#[test]
+fn document_units_state_the_standard_length() {
+    use crate::settings::{StandardUnit, UnitSystem};
+    let mut scan = scan_with_objects(&[]);
+    set_test_units(&mut scan, 1.0);
+    scan.metadata.settings.units.as_mut().unwrap().unit =
+        UnitSystem::Standard(StandardUnit::Inches);
+    let decoded = super::decode_for_test(&scan);
+    let units = decoded
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find_map(|d| d.units.as_ref())
+        .expect("root units");
+    assert_eq!(units.length, cadmpeg_ir::design::units::UnitSymbol::In);
+    assert_eq!(units.angle, None);
+}

@@ -8,8 +8,6 @@
       "features": [],
       "names": [],
       "parameters": [],
-      "programs": [],
-      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -1026,7 +1024,6 @@
             "usd:stage:occurrence#/Curves/CatmullRom",
             "usd:stage:occurrence#/Curves/Arc"
           ],
-          "representations": [],
           "source_name": "Curves",
           "storage": {
             "kind": "embedded"
@@ -1042,7 +1039,6 @@
           "kind": "object",
           "native_ref": "/Curves/Arc",
           "occurrences": [],
-          "representations": [],
           "source_name": "Arc",
           "storage": {
             "kind": "embedded"
@@ -1058,7 +1054,6 @@
           "kind": "object",
           "native_ref": "/Curves/Bezier",
           "occurrences": [],
-          "representations": [],
           "source_name": "Bezier",
           "storage": {
             "kind": "embedded"
@@ -1074,7 +1069,6 @@
           "kind": "object",
           "native_ref": "/Curves/CatmullRom",
           "occurrences": [],
-          "representations": [],
           "source_name": "CatmullRom",
           "storage": {
             "kind": "embedded"
@@ -1090,7 +1084,6 @@
           "kind": "object",
           "native_ref": "/Curves/Loop",
           "occurrences": [],
-          "representations": [],
           "source_name": "Loop",
           "storage": {
             "kind": "embedded"
@@ -1106,7 +1099,6 @@
           "kind": "object",
           "native_ref": "/Curves/Polyline",
           "occurrences": [],
-          "representations": [],
           "source_name": "Polyline",
           "storage": {
             "kind": "embedded"
@@ -1122,7 +1114,6 @@
           "kind": "object",
           "native_ref": "/Curves/Splines",
           "occurrences": [],
-          "representations": [],
           "source_name": "Splines",
           "storage": {
             "kind": "embedded"
@@ -1136,7 +1127,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Curves"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -1149,23 +1139,9 @@
       "tessellations": []
     },
     "native": {},
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {

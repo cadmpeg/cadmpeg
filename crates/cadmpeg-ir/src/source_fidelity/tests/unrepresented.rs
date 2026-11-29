@@ -136,7 +136,7 @@ fn the_sidecar_states_unrepresented_and_each_records_untyped_classes() {
         records["synthetic:source:record#image"]["untyped"],
         cadmpeg_core::json!([])
     );
-    let restored: DecodeSidecar = json::from_value(wire).unwrap();
+    let restored = DecodeSidecar::read(&wire.to_string()).unwrap().0;
     assert_eq!(restored.fidelity, fidelity);
 }
 

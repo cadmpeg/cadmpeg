@@ -49,8 +49,6 @@
             }
           }
         ],
-        "programs": [],
-        "publications": [],
         "scopes": [
           {
             "active_arrangements": [],
@@ -113,7 +111,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -279,23 +276,9 @@
           ]
         }
       },
-      "process": {
-        "features": [],
-        "groups": [],
-        "machines": [],
-        "operations": [],
-        "parameters": [],
-        "presets": [],
-        "programs": [],
-        "setups": [],
-        "states": [],
-        "toolpaths": [],
-        "tools": []
-      },
       "scope": {
         "design": true,
-        "model": true,
-        "process": true
+        "model": true
       },
       "source": {
         "attributes": {},

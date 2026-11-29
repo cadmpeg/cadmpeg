@@ -521,6 +521,7 @@ impl<'a> Reduction<'a> {
         self.omit_partial_bodies()?;
         self.drop_unwritten_native();
         self.drop_rolled_back_native_design();
+        self.write_sketches_beside_empty_native();
         self.drop_native_design_beside_neutral_timeline();
         self.drop_unmatched_asm_histories();
         if !self.writes_design() {
@@ -1828,6 +1829,21 @@ impl<'a> Reduction<'a> {
             "of the Design stream, because the generator writes the design's timeline, rolled back before {first}, from its neutral records in the {form} form"
         ));
         self.design_dropped = true;
+    }
+
+    fn write_sketches_beside_empty_native(&mut self) {
+        let empty = self
+            .ir
+            .native
+            .namespace("f3d")
+            .is_some_and(|namespace| namespace.arenas().values().all(Vec::is_empty));
+        if self.writes_design()
+            && empty
+            && super::design::root_scope(&self.ir).is_some()
+            && (!self.ir.design.sketches.is_empty() || !self.ir.design.spatial_sketches.is_empty())
+        {
+            self.design_dropped = true;
+        }
     }
 
     /// Write a timeline from the neutral records (W2). A scope that states

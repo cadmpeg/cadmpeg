@@ -101,13 +101,6 @@ fn every_value_arm_reads_back() {
         json!({"kind": "external_reference", "value": {"document": "part.FCStd", "object": "Box", "subelements": ["Face1"]}}),
         json!({"kind": "external_reference", "value": {"document": "part.FCStd", "subelements": []}}),
         json!({"kind": "empty_reference"}),
-        json!({"kind": "json", "value": {"kind": "null"}}),
-        json!({"kind": "json", "value": {"kind": "unsigned", "value": u64::MAX}}),
-        json!({"kind": "json", "value": {"kind": "object", "value": {
-            "a": {"kind": "array", "value": [{"kind": "integer", "value": -1}, {"kind": "float", "value": 0.5}]},
-            "b": {"kind": "string", "value": "x"},
-            "c": {"kind": "boolean", "value": true}
-        }}}),
     ] {
         reads_back::<AttributeValue>(&wire);
     }
@@ -121,9 +114,10 @@ fn every_value_arm_reads_back() {
     refused::<AttributeValue>(
         &json!({"kind": "map", "value": [{"key": "a", "value": "1", "extra": 1}]}),
     );
-    refused::<AttributeValue>(&json!({"kind": "json", "value": {"kind": "null", "value": null}}));
-    refused::<AttributeValue>(&json!({"kind": "json", "value": {"kind": "unsigned", "value": -1}}));
-    refused::<AttributeValue>(&json!({"kind": "json", "value": {"kind": "float", "value": null}}));
+    refused::<AttributeValue>(&json!({"kind": "json", "value": {"kind": "null"}}));
+    reads_back::<AttributeJson>(&json!({"kind": "unsigned", "value": u64::MAX}));
+    refused::<AttributeJson>(&json!({"kind": "unsigned", "value": -1}));
+    refused::<AttributeJson>(&json!({"kind": "float", "value": null}));
     assert!(crate::design::read::from_str::<AttributeJson>(
         r#"{"kind": "object", "value": {"a": {"kind": "null"}, "a": {"kind": "boolean", "value": true}}}"#,
         &ResourceLimits::desktop(),
@@ -185,10 +179,10 @@ fn json_trees_nest_to_the_document_depth_bound_on_a_default_thread() {
                 AttributeJson::Object([("k".to_owned(), tree)].into())
             }
         });
-        json::to_string(&AttributeValue::Json(tree)).unwrap()
+        json::to_string(&tree).unwrap()
     }
     let read = |text: &str| {
-        crate::design::read::from_str::<AttributeValue>(text, &ResourceLimits::desktop())
+        crate::design::read::from_str::<AttributeJson>(text, &ResourceLimits::desktop())
     };
     let past = (1..=MAX_DOCUMENT_DEPTH + 1)
         .find(|&depth| read(&nested(depth)).is_err())

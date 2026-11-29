@@ -18,6 +18,7 @@
 
 mod configurations;
 mod datum;
+mod dressup;
 mod equations;
 mod extrude;
 mod names;
@@ -224,6 +225,11 @@ pub(crate) fn project(
     )?;
     losses.extend(typed.loss);
     losses.extend(typed.assumed);
+    losses.extend(typed.draft_sense_unread);
+    losses.extend(typed.offset_sense_unread);
+    losses.extend(typed.through_next_unmapped);
+    losses.extend(typed.direction_reference_unread);
+    losses.extend(typed.chamfer_reference_unread);
     losses.extend(typed.state_construction);
     losses.extend(typed.dimension_circles);
     losses.extend(typed.profile_differs);
@@ -332,8 +338,15 @@ pub(crate) fn project(
             }
         }
         let tip = joins.as_ref().and_then(states::between::Joins::native_ref);
+        let stale = configurations
+            .records
+            .iter()
+            .find(|configuration| Some(&configuration.id) == configurations.active.as_ref())
+            .and_then(|configuration| configuration.native_ref.as_deref())
+            .and_then(|id| states::model_configuration(ir, id))
+            .is_some_and(|native| crate::decode::configuration_source_needs_update(ir, native));
         let current = (!bodies.is_empty())
-            .then(|| current_state(at.clone(), bodies.clone(), tip))
+            .then(|| current_state(at.clone(), bodies.clone(), tip, stale))
             .into_iter()
             .collect();
         let designed = sketches
@@ -553,7 +566,7 @@ fn root(
     root.kind = Some(ProductDefinitionKind::Part);
     root.units = length.map(|length| UnitSystem {
         length,
-        angle: UnitSymbol::Deg,
+        angle: None,
         mass: None,
         time: None,
     });
@@ -656,12 +669,21 @@ fn container_id(key: impl Into<cadmpeg_ir::ids::IdentityKey>) -> ContainerId {
     ))
 }
 
-fn current_state(at: Position, bodies: Vec<BodyId>, native_ref: Option<String>) -> CurrentState {
+fn current_state(
+    at: Position,
+    bodies: Vec<BodyId>,
+    native_ref: Option<String>,
+    stale: bool,
+) -> CurrentState {
     CurrentState {
         at,
         bodies,
         poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
+        status: if stale {
+            EvaluationStatus::Stale
+        } else {
+            EvaluationStatus::Current
+        },
         native_ref,
     }
 }

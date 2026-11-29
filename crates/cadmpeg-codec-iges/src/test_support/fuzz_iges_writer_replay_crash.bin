@@ -3,8 +3,7 @@
   "fragment": false,
   "scope": {
     "model": true,
-    "design": true,
-    "process": true
+    "design": true
   },
   "units": {
     "length": "millimeter",
@@ -1073,7 +1072,6 @@
     "declared_measures": [],
     "point_clouds": []
   },
-  "design": {"scopes": [], "containers": [], "features": [], "sketches": [], "sketch_entities": [], "sketch_constraints": [], "spatial_sketches": [], "spatial_sketch_entities": [], "spatial_sketch_constraints": [], "parameters": [], "spreadsheets": [], "sheet_metal_rules": [], "programs": [], "configurations": [], "arrangements": [], "publications": [], "evaluations": [], "names": []},
-  "process": {"setups": [], "operations": [], "features": [], "groups": [], "tools": [], "presets": [], "machines": [], "programs": [], "parameters": [], "toolpaths": [], "states": []},
+  "design": {"scopes": [], "containers": [], "features": [], "sketches": [], "sketch_entities": [], "sketch_constraints": [], "spatial_sketches": [], "spatial_sketch_entities": [], "spatial_sketch_constraints": [], "parameters": [], "spreadsheets": [], "sheet_metal_rules": [], "configurations": [], "arrangements": [], "evaluations": [], "names": []},
   "native": {}
 }

@@ -287,7 +287,6 @@ fn unresolved_target<'t>(
 }
 
 macro_rules! record_arena_holds {
-    (@arena $ir:ident, $arena:ident, $id:ident, $named:ident, $found:ident, $field:ident, process) => {};
     (@arena $ir:ident, $arena:ident, $id:ident, $named:ident, $found:ident, $field:ident, $home:ident) => {
         if $arena == stringify!($field) {
             $named = true;

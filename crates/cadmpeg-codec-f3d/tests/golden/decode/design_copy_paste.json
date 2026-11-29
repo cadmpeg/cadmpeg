@@ -4,8 +4,7 @@
     "fragment": false,
     "scope": {
       "model": true,
-      "design": true,
-      "process": true
+      "design": true
     },
     "source": {
       "identity": {
@@ -263,8 +262,7 @@
           },
           "bodies": [],
           "occurrences": [],
-          "instance_bodies": [],
-          "representations": []
+          "instance_bodies": []
         },
         {
           "id": "f3d:model:product-definition#root",
@@ -280,8 +278,7 @@
             "f3d:model:occurrence#aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
             "f3d:model:occurrence#cccccccc-1111-2222-3333-dddddddddddd"
           ],
-          "instance_bodies": [],
-          "representations": []
+          "instance_bodies": []
         }
       ],
       "occurrences": [
@@ -408,25 +405,10 @@
       "parameters": [],
       "spreadsheets": [],
       "sheet_metal_rules": [],
-      "programs": [],
       "configurations": [],
       "arrangements": [],
-      "publications": [],
       "evaluations": [],
       "names": []
-    },
-    "process": {
-      "setups": [],
-      "operations": [],
-      "features": [],
-      "groups": [],
-      "tools": [],
-      "presets": [],
-      "machines": [],
-      "programs": [],
-      "parameters": [],
-      "toolpaths": [],
-      "states": []
     },
     "native": {
       "f3d": {

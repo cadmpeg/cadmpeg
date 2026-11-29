@@ -300,6 +300,33 @@ fn the_extrude_replaces_the_base_feature() {
     );
 }
 
+#[test]
+fn an_extrude_with_an_unread_native_option_is_not_written_as_undrafted() {
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::scalar::Angle;
+
+    let mut ir = sketch_and_extrude(blind(), false);
+    let feature = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|feature| feature.id.as_str() == EXTRUDE)
+        .unwrap();
+    let FeatureOperation::Extrude(extrude) = &mut feature.definition.operation else {
+        panic!("expected extrude")
+    };
+    extrude.native_options.insert(
+        cadmpeg_ir::codec_name!("sldprt:draft_angle"),
+        NativeOption::Angle(Dimension::Literal(Angle::new(0.1).unwrap())),
+    );
+    let (report, decoded) = write(&ir);
+    assert!(!kinds(&decoded).contains(&"extrude"));
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains(EXTRUDE)));
+}
+
 /// The decode of a written design holds native feature scopes, which hold
 /// no byte form without the source file: the rewrite takes the design from
 /// its neutral records and names that reason (cadir-v11.md §3.4, W2).

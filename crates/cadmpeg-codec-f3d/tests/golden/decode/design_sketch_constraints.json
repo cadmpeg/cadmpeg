@@ -4,8 +4,7 @@
     "fragment": false,
     "scope": {
       "model": true,
-      "design": true,
-      "process": true
+      "design": true
     },
     "source": {
       "identity": {
@@ -266,8 +265,7 @@
             "f3d:brep:entity#1"
           ],
           "occurrences": [],
-          "instance_bodies": [],
-          "representations": []
+          "instance_bodies": []
         }
       ],
       "occurrences": [],
@@ -1039,6 +1037,12 @@
               "time": 0
             }
           },
+          "unit": [
+            {
+              "symbol": "mm",
+              "power": 1
+            }
+          ],
           "definition": {
             "kind": "expression",
             "value": {
@@ -1084,6 +1088,12 @@
               "time": 0
             }
           },
+          "unit": [
+            {
+              "symbol": "mm",
+              "power": 1
+            }
+          ],
           "definition": {
             "kind": "expression",
             "value": {
@@ -1114,25 +1124,10 @@
       ],
       "spreadsheets": [],
       "sheet_metal_rules": [],
-      "programs": [],
       "configurations": [],
       "arrangements": [],
-      "publications": [],
       "evaluations": [],
       "names": []
-    },
-    "process": {
-      "setups": [],
-      "operations": [],
-      "features": [],
-      "groups": [],
-      "tools": [],
-      "presets": [],
-      "machines": [],
-      "programs": [],
-      "parameters": [],
-      "toolpaths": [],
-      "states": []
     },
     "native": {
       "f3d": {

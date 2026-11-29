@@ -8,8 +8,6 @@
       "features": [],
       "names": [],
       "parameters": [],
-      "programs": [],
-      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -3035,7 +3033,6 @@
             "usd:stage:occurrence#/World/Frustum",
             "usd:stage:occurrence#/World/Sheet"
           ],
-          "representations": [],
           "source_name": "World",
           "storage": {
             "kind": "embedded"
@@ -3051,7 +3048,6 @@
           "kind": "group",
           "native_ref": "/World/Ball",
           "occurrences": [],
-          "representations": [],
           "source_name": "Ball",
           "storage": {
             "kind": "embedded"
@@ -3067,7 +3063,6 @@
           "kind": "group",
           "native_ref": "/World/Box",
           "occurrences": [],
-          "representations": [],
           "source_name": "Box",
           "storage": {
             "kind": "embedded"
@@ -3083,7 +3078,6 @@
           "kind": "group",
           "native_ref": "/World/Can",
           "occurrences": [],
-          "representations": [],
           "source_name": "Can",
           "storage": {
             "kind": "embedded"
@@ -3099,7 +3093,6 @@
           "kind": "group",
           "native_ref": "/World/Frustum",
           "occurrences": [],
-          "representations": [],
           "source_name": "Frustum",
           "storage": {
             "kind": "embedded"
@@ -3115,7 +3108,6 @@
           "kind": "group",
           "native_ref": "/World/Funnel",
           "occurrences": [],
-          "representations": [],
           "source_name": "Funnel",
           "storage": {
             "kind": "embedded"
@@ -3131,7 +3123,6 @@
           "kind": "group",
           "native_ref": "/World/Pill",
           "occurrences": [],
-          "representations": [],
           "source_name": "Pill",
           "storage": {
             "kind": "embedded"
@@ -3147,7 +3138,6 @@
           "kind": "group",
           "native_ref": "/World/Sheet",
           "occurrences": [],
-          "representations": [],
           "source_name": "Sheet",
           "storage": {
             "kind": "embedded"
@@ -3161,7 +3151,6 @@
           "occurrences": [
             "usd:stage:occurrence#/World"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -3174,23 +3163,9 @@
       "tessellations": []
     },
     "native": {},
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {

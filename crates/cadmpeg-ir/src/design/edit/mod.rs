@@ -8,7 +8,8 @@
 //! [`is_stateless`](crate::CadIr::is_stateless) decides which features have
 //! evaluations, and
 //! [`effective_transform`](crate::CadIr::effective_transform),
-//! [`effective_visibility`](crate::CadIr::effective_visibility), and
+//! [`effective_visibility`](crate::CadIr::effective_visibility),
+//! [`effective_suppression`](crate::CadIr::effective_suppression), and
 //! [`effective_display_color`](crate::CadIr::effective_display_color)
 //! resolve an instance's placement, visibility, and colour. They read any
 //! document.
@@ -50,12 +51,13 @@ mod tests;
 use crate::design::container::Container;
 use crate::design::dimension::ParameterRef;
 use crate::design::feature::FeatureDefinition;
-use crate::design::ids::{ContainerId, ParameterProgramId};
-use crate::design::refs::{Member, Position};
+use crate::design::ids::ContainerId;
+use crate::design::refs::Member;
 use crate::document::Design;
 use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::ProductDefinitionId;
-use crate::report::check::Finding;
+use crate::report::check::{Finding, ValidationReport};
+use crate::report::strictness::Strictness;
 use crate::report::Severity;
 use crate::CadIr;
 
@@ -72,6 +74,12 @@ pub enum EditError {
         .0.len()
     )]
     Invalid(Vec<Finding>),
+    /// A finding reaches the caller's severity floor.
+    #[error("validation findings reach the requested severity floor")]
+    Refused(ValidationReport),
+    /// Validation exceeded a resource ceiling.
+    #[error("validation exceeded a resource ceiling: {0:?}")]
+    ResourceLimit(cadmpeg_core::decode::ResourceLimit),
     /// Validation could not run to its end on the document or on the result
     /// of the edit.
     #[error("validation did not complete: {0}")]
@@ -114,7 +122,7 @@ pub enum EditError {
     #[error("kept records name a deleted record: {0:?}")]
     Referenced(Vec<String>),
     /// The parameter's value is not set by a literal: it is `Driven`,
-    /// `Assigned`, or its expression references other parameters.
+    /// or its expression references other parameters.
     #[error("parameter {parameter} is driven: {drivers:?}")]
     DrivenParameter {
         /// The parameter.
@@ -152,8 +160,6 @@ pub enum EditError {
 pub enum ParameterDrivers {
     /// Geometry determines the value: a reference dimension.
     Geometry,
-    /// A parameter program sets the value.
-    Program(ParameterProgramId),
     /// The expression's references, in order of first use.
     References(Vec<ParameterRef>),
 }
@@ -175,20 +181,6 @@ pub enum Literal {
     Text(String),
 }
 
-/// What [`Editor::set_active_configuration`] left out (§4).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ConfigurationSwitch {
-    /// The positions of the scope's current states at an unstated rollback
-    /// (§5.2): `After(Container(c))`, which no evaluation may name (part
-    /// 10). The switch reads each as built through `c`'s end, so the incoming
-    /// state is the incoming configuration's evaluation after `c`'s last
-    /// feature; the outgoing configuration's state there is not written as an
-    /// evaluation, and the evaluations and process states based on it are
-    /// rebased so that their resolved states are unchanged. Where an incoming
-    /// state replaces it, the outgoing state leaves the document.
-    pub unspelled: Vec<Position>,
-}
-
 /// An editing session over a document, holding the findings validation
 /// (part 10) reports on it. The document changes only through its methods
 /// while it lives, and each refuses an edit whose result holds an Error
@@ -205,21 +197,34 @@ impl CadIr {
     ///
     /// # Errors
     ///
-    /// Returns [`EditError::Validation`] where validation cannot run to its
-    /// end.
-    pub fn edit(&mut self) -> Result<Editor<'_>, EditError> {
-        let findings = findings(self)?;
+    /// Returns [`EditError::Refused`] where a finding reaches the requested
+    /// floor, [`EditError::ResourceLimit`] where validation reaches a
+    /// resource ceiling, and [`EditError::Validation`] for another failure.
+    pub fn edit(&mut self, strictness: &Strictness) -> Result<Editor<'_>, EditError> {
+        let report = validate(self)?;
+        if report
+            .findings
+            .iter()
+            .any(|finding| strictness.refuses_finding(finding))
+        {
+            return Err(EditError::Refused(report));
+        }
         Ok(Editor {
             document: self,
-            findings,
+            findings: report.findings,
         })
     }
 }
 
+fn validate(document: &CadIr) -> Result<ValidationReport, EditError> {
+    crate::validate::validate_neutral(document, Vec::new()).map_err(|error| match error {
+        cadmpeg_core::CodecError::ResourceLimit(limit) => EditError::ResourceLimit(limit),
+        error => EditError::Validation(error.to_string()),
+    })
+}
+
 fn findings(document: &CadIr) -> Result<Vec<Finding>, EditError> {
-    crate::validate::validate_neutral(document, Vec::new())
-        .map(|report| report.findings)
-        .map_err(|error| EditError::Validation(error.to_string()))
+    validate(document).map(|report| report.findings)
 }
 
 /// The Error findings of `after` beyond those of `before`: for each rule
@@ -290,7 +295,7 @@ impl Editor<'_> {
     /// # Errors
     ///
     /// Returns [`EditError::DrivenParameter`] for a parameter that is
-    /// `Driven`, `Assigned`, or whose expression has references, with what
+    /// `Driven` or whose expression has references, with what
     /// drives it; [`EditError::KindMismatch`] for a literal that is not a
     /// value of the parameter's kind (a number of another quantity, a number
     /// with a unit or a fraction for an integer kind, another variant, or any
@@ -350,7 +355,7 @@ impl Editor<'_> {
     /// `records` holds one feature, or one container with its members and
     /// theirs, and the records they own: their sketches and spatial sketches
     /// with their entities and constraints, the sheets their `Spreadsheet`
-    /// operations name, and the parameters and programs they own. Every
+    /// operations name, and the parameters they own. Every
     /// evaluation and current state at or after the member's position is
     /// marked `Stale`, and so is every one that depends on a feature at or
     /// after it. A folder that holds the index grows to hold the member, and
@@ -377,13 +382,13 @@ impl Editor<'_> {
     /// a container, every member under it; the sketches and spatial sketches
     /// a deleted feature owns, with their entities and constraints; the sheet
     /// a deleted feature's `Spreadsheet` operation names; the parameters a
-    /// deleted feature or container owns, and the programs a deleted feature
-    /// owns; and every override keyed by a deleted record. It marks `Stale`
+    /// deleted feature or container owns; and every override keyed by a
+    /// deleted record. It marks `Stale`
     /// every evaluation and current state at or after the member's position
     /// in an ordered container, and every one that depends on a feature at
     /// or after it; in an unordered container, every one that depends on a
     /// deleted member. It deletes the evaluations keyed by a deleted member
-    /// and rebases the evaluations and process states based on them, and
+    /// and rebases the evaluations based on them, and
     /// strips from each kept state's name table the names that mention a
     /// deleted record. In an ordered container every other position that
     /// names a deleted member retargets to the position before the member,
@@ -430,10 +435,8 @@ impl Editor<'_> {
     /// configuration, and takes the incoming configuration's entry. Other
     /// scopes, and the scope's other records, are untouched.
     ///
-    /// A current state at an unstated rollback is read as built through its
-    /// container's end, and its outgoing state, which has no spelling as an
-    /// evaluation, is not written: the returned [`ConfigurationSwitch`]
-    /// lists each such state's position.
+    /// At an unstated rollback, the incoming evaluation at the container's
+    /// end is used when there is no evaluation at the rollback position.
     ///
     /// # Errors
     ///
@@ -445,7 +448,7 @@ impl Editor<'_> {
         &mut self,
         scope: &ProductDefinitionId,
         configuration: &ConfigurationId,
-    ) -> Result<ConfigurationSwitch, EditError> {
+    ) -> Result<(), EditError> {
         self.apply(|document| document.set_active_configuration(scope, configuration))
     }
 }
@@ -462,4 +465,3 @@ fn malformed(error: impl std::fmt::Display) -> EditError {
 }
 
 pub(crate) mod effective;
-mod process;

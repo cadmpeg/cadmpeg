@@ -8,8 +8,6 @@
       "features": [],
       "names": [],
       "parameters": [],
-      "programs": [],
-      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -144,7 +142,6 @@
           "id": "creo:model:product_definition#member-0",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "source_name": "SUBASM",
           "storage": {
             "kind": "external",
@@ -157,7 +154,6 @@
           "id": "creo:model:product_definition#member-1",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "source_name": "BRACKET",
           "storage": {
             "kind": "external",
@@ -177,7 +173,6 @@
             "creo:model:occurrence#member-2"
           ],
           "part_number": "TOP_ASSY",
-          "representations": [],
           "source_name": "TOP_ASSY",
           "storage": {
             "document": {},
@@ -191,23 +186,9 @@
       "tessellations": []
     },
     "native": {},
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {

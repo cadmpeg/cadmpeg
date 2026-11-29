@@ -76,8 +76,6 @@
           }
         }
       ],
-      "programs": [],
-      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -157,7 +155,6 @@
           "label": "widget.prt ",
           "occurrences": [],
           "part_number": "widget.prt ",
-          "representations": [],
           "source_name": "widget.prt ",
           "storage": {
             "document": {},
@@ -205,23 +202,9 @@
         ]
       }
     },
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {

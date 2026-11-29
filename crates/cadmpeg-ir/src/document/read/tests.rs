@@ -40,15 +40,53 @@ fn canonical_text_reads_with_an_empty_report() {
     assert!(read.report.is_empty(), "{:?}", read.report);
 }
 
+#[test]
+fn removed_process_members_are_ignored_and_reported() {
+    let (ir, mut value) = wire();
+    value["scope"]["process"] = json!(true);
+    value["process"] = json!({"setups": []});
+    let read = read(value.to_string().as_bytes());
+    assert_eq!(read.document, ir);
+    assert_eq!(
+        codes(&read.report),
+        ["read/member.ignored", "read/member.ignored"]
+    );
+    let written = json::to_value(&read.document).unwrap();
+    assert!(written.get("process").is_none());
+    assert!(written["scope"].get("process").is_none());
+}
+
+#[test]
+fn removed_product_members_are_ignored_and_reported() {
+    let (ir, mut value) = wire();
+    let definition = &mut value["model"]["product_definitions"][0];
+    definition["general_tolerance"] = json!({"linear": {"kind": "uniform"}});
+    definition["generated_from"] = json!({"configuration": {"kind": "named", "value": "base"}});
+    definition["representations"] = json!([]);
+    definition["active"] = json!(false);
+    let read = read(value.to_string().as_bytes());
+    assert_eq!(read.document, ir);
+    assert_eq!(codes(&read.report), vec!["read/member.ignored"; 4]);
+    let written = json::to_value(&read.document).unwrap();
+    let definition = &written["model"]["product_definitions"][0];
+    for key in [
+        "general_tolerance",
+        "generated_from",
+        "representations",
+        "active",
+    ] {
+        assert!(definition.get(key).is_none(), "{key}");
+    }
+}
+
 /// A scope that breaks a rule of §2.1 is read and written as stated; the
 /// breach is a part 10 finding (§3.3).
 #[test]
 fn a_scope_that_breaks_its_rules_is_read_as_written() {
     let (_, mut value) = wire();
     for scope in [
-        json!({"model": false, "design": true, "process": false}),
-        json!({"model": true, "design": false, "process": true}),
-        json!({"model": false, "design": false, "process": false}),
+        json!({"model": false, "design": true}),
+        json!({"model": false, "design": false}),
     ] {
         value["scope"] = scope.clone();
         let read = read(value.to_string().as_bytes());
@@ -131,7 +169,6 @@ fn a_member_spelled_in_another_case_is_read_and_an_unknown_member_is_left_out() 
     let fragment = root.remove("fragment").unwrap();
     root.insert("Fragment".into(), fragment);
     root.insert("extra".into(), json!(1));
-    root.insert("repro".into(), Value::Null);
     let read = read(value.to_string().as_bytes());
     assert_eq!(read.document, ir);
     let mut codes = codes(&read.report);
@@ -143,9 +180,17 @@ fn a_member_spelled_in_another_case_is_read_and_an_unknown_member_is_left_out() 
             "read/member.ignored",
             "read/spelling.normalized",
             "read/spelling.normalized",
-            "read/spelling.normalized",
         ]
     );
+}
+
+#[test]
+fn an_old_root_repro_member_is_ignored_and_reported() {
+    let (ir, mut value) = wire();
+    value["repro"] = json!({"signature": {"stage": "future"}});
+    let result = read(value.to_string().as_bytes());
+    assert_eq!(result.document, ir);
+    assert_eq!(codes(&result.report), ["read/member.ignored"]);
 }
 
 #[test]
@@ -462,7 +507,7 @@ fn a_record_that_needs_a_given_up_record_is_dropped_and_named() {
                     .filter_map(Value::as_object)
                     .flat_map(|namespace| namespace.values())
             });
-        ["geometry", "model", "design", "process"]
+        ["geometry", "model", "design"]
             .into_iter()
             .filter_map(|home| document[home].as_object())
             .flat_map(|home| home.values())
@@ -664,7 +709,6 @@ fn a_record_past_the_expression_bound_is_given_up() {
         value: None,
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: std::collections::BTreeMap::new(),
         source_settings: std::collections::BTreeMap::new(),

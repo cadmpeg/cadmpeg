@@ -29,9 +29,22 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "extrude",
                 "value": {
-                  "family": "extrude"
+                  "native_options": {},
+                  "output": {},
+                  "profile": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:feature-history:extrude-construction-profile#0000000000-0000000000"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "source_settings": {}
                 }
               }
             },
@@ -55,8 +68,6 @@
         ],
         "names": [],
         "parameters": [],
-        "programs": [],
-        "publications": [],
         "scopes": [
           {
             "active_arrangements": [],
@@ -134,7 +145,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -729,23 +739,9 @@
           ]
         }
       },
-      "process": {
-        "features": [],
-        "groups": [],
-        "machines": [],
-        "operations": [],
-        "parameters": [],
-        "presets": [],
-        "programs": [],
-        "setups": [],
-        "states": [],
-        "toolpaths": [],
-        "tools": []
-      },
       "scope": {
         "design": true,
-        "model": true,
-        "process": true
+        "model": true
       },
       "source": {
         "attributes": {},

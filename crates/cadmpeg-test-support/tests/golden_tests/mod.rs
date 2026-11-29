@@ -209,14 +209,10 @@ fn hand_written_documents() -> Vec<(&'static str, Value)> {
         bom_properties: named("bom"),
         bodies: Vec::new(),
         native_ref: None,
-        generated_from: None,
         storage: cadmpeg_ir::products::Storage::Embedded,
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
-        representations: Vec::new(),
         units: None,
-        general_tolerance: None,
-        active: None,
     });
 
     let mut annotations = CadIr::empty();
@@ -241,8 +237,7 @@ fn hand_written_documents() -> Vec<(&'static str, Value)> {
                 "zz:test:object#0".try_into().expect("valid identity"),
                 SemanticAnnotationKind::Text,
                 "zz:runtime".to_string(),
-                0,
-                "zz:native-ref".to_string(),
+                Some("zz:native-ref".to_string()),
             )
         });
 

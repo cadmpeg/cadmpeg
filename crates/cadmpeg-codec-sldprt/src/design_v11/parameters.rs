@@ -1049,7 +1049,6 @@ fn parameter(
         value: reading.value,
         display: reading.display,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

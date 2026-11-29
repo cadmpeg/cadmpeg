@@ -9,9 +9,7 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::document::{
-    CadIr, SortedDesign, SortedModel, SortedProcess, SortedTopology, SourceMeta,
-};
+use crate::document::{CadIr, SortedDesign, SortedModel, SortedTopology, SourceMeta};
 use crate::native::{Native, NativeConvertError, NativeRecord};
 use crate::units::{CanonicalUnitsWire, Tolerances};
 use crate::up_axis::UpAxis;
@@ -287,7 +285,6 @@ pub fn document_local_sha256_without_carried(
         geometry: ir.geometry.sorted(),
         model: ir.model.sorted(),
         design: ir.design.sorted(),
-        process: ir.process.sorted(),
         native: normalized_native(ctx, &ir.native, format, &unknowns, carried),
         omitted_arenas,
     };
@@ -388,7 +385,6 @@ struct NormalizedDocument<'a, 'input> {
     geometry: SortedTopology<'a>,
     model: SortedModel<'a>,
     design: SortedDesign<'a>,
-    process: SortedProcess<'a>,
     native: BTreeMap<&'a str, BTreeMap<&'a str, DigestNativeArena<'a, 'input>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     omitted_arenas: Option<String>,

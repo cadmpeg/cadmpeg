@@ -8,8 +8,6 @@
       "features": [],
       "names": [],
       "parameters": [],
-      "programs": [],
-      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -121,7 +119,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Cube/Box"
           ],
-          "representations": [],
           "source_name": "Cube",
           "storage": {
             "kind": "embedded"
@@ -135,7 +132,6 @@
           "kind": "object",
           "native_ref": "/Cube/Box",
           "occurrences": [],
-          "representations": [],
           "source_name": "Box",
           "storage": {
             "kind": "embedded"
@@ -149,7 +145,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Cube"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -667,23 +662,9 @@
       ]
     },
     "native": {},
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {

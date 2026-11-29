@@ -8,8 +8,6 @@
       "features": [],
       "names": [],
       "parameters": [],
-      "programs": [],
-      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -2473,7 +2471,6 @@
           "kind": "group",
           "native_ref": "/Occurrence",
           "occurrences": [],
-          "representations": [],
           "source_name": "Occurrence",
           "storage": {
             "kind": "embedded"
@@ -2487,7 +2484,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Occurrence"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -2869,23 +2865,9 @@
       ]
     },
     "native": {},
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {
