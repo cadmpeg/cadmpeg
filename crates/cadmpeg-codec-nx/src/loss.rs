@@ -83,6 +83,8 @@ cadmpeg_ir::loss_codes! {
     FeatureOutputLineageIncomplete => ("feature.output-lineage-incomplete", Warning, FeatureHistoryRetained),
     /// Typed feature operations have incomplete neutral construction fields.
     FeatureConstructionIncomplete => ("feature.construction-incomplete", Warning, FeatureHistoryRetained),
+    /// A combine tool resolves to a current body, so its disposition is unstated.
+    CombineToolDispositionUnresolved => ("feature.combine-tool-disposition-unresolved", Warning, FeatureHistoryRetained),
     /// Sketch history features have no neutral sketch graph.
     SketchGraphUnresolved => ("sketch.graph-unresolved", Warning, FeatureHistoryRetained),
     /// Sketch geometry or constraint records remain native-only.
@@ -238,6 +240,7 @@ mod tests {
                 "feature.family-construction-unresolved",
                 "feature.output-lineage-incomplete",
                 "feature.construction-incomplete",
+                "feature.combine-tool-disposition-unresolved",
                 "sketch.graph-unresolved",
                 "sketch.native-semantics",
                 "container.offset-store-control-untyped",
