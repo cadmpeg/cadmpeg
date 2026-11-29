@@ -47,6 +47,19 @@ use crate::loss::FreecadLossCode;
 
 const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;
 
+fn face_maker_loops(maker: &cadmpeg_ir::features::sweeps::FaceMaker) -> Option<LoopNesting> {
+    use cadmpeg_ir::features::sweeps::FaceMaker;
+    match maker {
+        FaceMaker::Simple => Some(LoopNesting::Independent),
+        FaceMaker::Cheese | FaceMaker::Extrusion => Some(LoopNesting::OneLevel),
+        FaceMaker::Bullseye => Some(LoopNesting::Alternate),
+        FaceMaker::Other(name) if name.as_str() == "Part::FaceMakerRing" => {
+            Some(LoopNesting::EveryLevel)
+        }
+        _ => None,
+    }
+}
+
 fn boolean(op: cadmpeg_ir::features::operation_settings::BooleanOp) -> Option<Boolean> {
     match op {
         cadmpeg_ir::features::operation_settings::BooleanOp::NewBody => Some(Boolean::NewBody),
@@ -568,7 +581,11 @@ pub(super) fn project(
         },
     });
     let mut native_options = BTreeMap::new();
-    if let Some(maker) = face_maker {
+    if let Some(maker) = face_maker
+        .as_ref()
+        .filter(|maker| face_maker_loops(maker).is_none())
+    {
+        dropped.push("face maker");
         if let Some(name) = cadmpeg_core::text::NonBlankString::new(maker.as_str().to_owned()) {
             native_options.insert(
                 cadmpeg_ir::codec_name!("fcstd:FaceMakerClass"),
@@ -588,11 +605,19 @@ pub(super) fn project(
             );
         }
     }
-    let loops = allow_multi_profile_faces.map(|allow| {
-        if allow {
-            LoopNesting::Alternate
+    let loops = face_maker.as_ref().and_then(face_maker_loops).or_else(|| {
+        if face_maker.is_some() {
+            None
+        } else if part_extrusion {
+            Some(LoopNesting::OneLevel)
         } else {
-            LoopNesting::OneLevel
+            allow_multi_profile_faces.map(|allow| {
+                if allow {
+                    LoopNesting::Alternate
+                } else {
+                    LoopNesting::OneLevel
+                }
+            })
         }
     });
     let boolean = boolean(*op);
@@ -772,17 +797,19 @@ fn revolve(
             None => None,
         },
     });
+    let mut native_options = BTreeMap::new();
     let loops = if let Some(maker) = construction.face_maker() {
-        use cadmpeg_ir::features::sweeps::FaceMaker;
-        match maker {
-            FaceMaker::Simple => Some(LoopNesting::Independent),
-            FaceMaker::Cheese | FaceMaker::Extrusion => Some(LoopNesting::OneLevel),
-            FaceMaker::Bullseye => Some(LoopNesting::Alternate),
-            _ => {
-                dropped.push("face maker");
-                None
+        let loops = face_maker_loops(maker);
+        if loops.is_none() {
+            dropped.push("face maker");
+            if let Some(name) = cadmpeg_core::text::NonBlankString::new(maker.as_str().to_owned()) {
+                native_options.insert(
+                    cadmpeg_ir::codec_name!("fcstd:FaceMakerClass"),
+                    NativeOption::Text(Dimension::Literal(name)),
+                );
             }
         }
+        loops
     } else if feature.source_tag.as_deref() == Some("Part::Revolution") {
         Some(LoopNesting::OneLevel)
     } else {
@@ -816,7 +843,7 @@ fn revolve(
                 .map(|v| if v { BodyForm::Solid } else { BodyForm::Sheet }),
             boolean,
         },
-        native_options: BTreeMap::new(),
+        native_options,
         source_settings: BTreeMap::new(),
     }))
 }
@@ -1707,8 +1734,18 @@ fn draft(
         resolved: None,
         resolved_in: BTreeMap::new(),
     });
-    let pull = pull.as_ref().and_then(|pull| {
-        let direction = UnitVector3::normalized_nonzero(pull.direction.into())?;
+    let reversed = outward.unwrap_or(false);
+    let pull = {
+        let direction = pull
+            .as_ref()
+            .and_then(|pull| UnitVector3::normalized_nonzero(pull.direction.into()))
+            .map(|direction| {
+                if reversed {
+                    direction.reversed()
+                } else {
+                    direction
+                }
+            });
         let explicit = feature
             .native_ref
             .as_deref()
@@ -1735,32 +1772,43 @@ fn draft(
                 value: None,
                 reversed: None,
             }],
-            after: Vec::new(),
+            after: if reversed {
+                vec![cadmpeg_ir::design::construction::PostStep::Flip(flag(
+                    feature, parameters, "Reversed", true,
+                ))]
+            } else {
+                Vec::new()
+            },
             solution: None,
             mode: None,
-            resolved: Some(direction),
+            resolved: direction,
             resolved_in: BTreeMap::new(),
         })
-    });
+    };
     if partial_faces || partial_plane {
         losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
             "{}: draft references have no complete design projection",
             feature.id
         )));
     }
-    let mut native_options = BTreeMap::new();
-    if let Some(outward) = outward {
-        native_options.insert(
-            cadmpeg_ir::codec_name!("fcstd:Reversed"),
-            NativeOption::Bool(flag(feature, parameters, "Reversed", *outward)),
-        );
-    }
+    let native_options = BTreeMap::new();
     Some(FeatureOperation::Draft(Box::new(Draft {
         sets: vec![DraftSet {
             faces: Some(faces),
             fixed: None,
             angle: angle.map(|value| {
-                DraftAngle::One(dimension(feature, parameters, "Angle", value, value.get()))
+                let stored = if reversed {
+                    cadmpeg_ir::scalar::SlopeAngle::new(-value.get()).unwrap_or(value)
+                } else {
+                    value
+                };
+                DraftAngle::One(dimension(
+                    feature,
+                    parameters,
+                    "Angle",
+                    stored,
+                    stored.get(),
+                ))
             }),
         }],
         pull,

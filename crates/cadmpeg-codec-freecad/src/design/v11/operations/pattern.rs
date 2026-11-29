@@ -8,10 +8,14 @@ use super::{
     Dimension, Feature, FeatureOperation, FreecadLossCode, InputReference, Length, LossNote,
     OldOperation, PickTarget, Picked, UnitVector3,
 };
+use cadmpeg_ir::design::construction::PostStep;
 use cadmpeg_ir::design::ops::shared::{PatternRun, Spacing};
+use cadmpeg_ir::design::parameter::{ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::selection::{Members, Picks, Selection};
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::scalar::Angle;
+
+const OFFSET_MATCH_TOLERANCE: f64 = f64::EPSILON * 8.0;
 
 fn run<Q>(spacing: Spacing<Q>) -> PatternRun<Q> {
     PatternRun {
@@ -83,7 +87,7 @@ pub(super) fn project(
         pattern.definition(),
         feature,
         context,
-        "",
+        ("", None),
         &anchor,
         &first_seed,
         &mut dropped,
@@ -110,7 +114,7 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
     value: &cadmpeg_ir::features::patterns::PatternTransform<C>,
     feature: &Feature,
     context: &Context<'_>,
-    suffix: &str,
+    location: (&str, Option<&str>),
     anchor: &Anchor,
     first_seed: &Picked,
     dropped: &mut Vec<&'static str>,
@@ -120,10 +124,10 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
         MirrorLayout, PatternLayout, ScaleLayout,
     };
     use cadmpeg_ir::features::patterns::{PatternScaleCenter, PatternTransform as Old};
+    let (suffix, stage_owner) = location;
     let property = |name: &str| {
-        feature
-            .native_ref
-            .as_deref()
+        stage_owner
+            .or(feature.native_ref.as_deref())
             .and_then(|owner| context.source.property(owner, &format!("{name}{suffix}")))
     };
     let mode = property("Mode")
@@ -132,31 +136,70 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
         .and_then(|value| value.parse::<u32>().ok())
         .unwrap_or(0);
     let bind = feature.source_tag.as_deref() != Some("PartDesign::MultiTransform");
+    let stored_parameter = |name: &str| {
+        context.parameters.iter().find(|p| {
+            matches!(&p.owner, Some(ParameterOwner::Feature(owner)) if owner == &feature.id)
+                && p.name.as_ref().is_some_and(|n| n.as_str() == name)
+                && matches!(p.value, Some(ParameterValue::Number(_)))
+        })
+    };
+    let uses_offset = |number: f64| {
+        stored_parameter(&format!("Offset{suffix}"))
+            .and_then(|p| match p.value {
+                Some(ParameterValue::Number(value)) => Some(value.get()),
+                _ => None,
+            })
+            .is_some_and(|offset| {
+                (offset - number).abs()
+                    <= OFFSET_MATCH_TOLERANCE * offset.abs().max(number.abs()).max(1.0)
+            })
+    };
+    let reversed = property("Reversed").is_some_and(|p| {
+        p.values().iter().any(|v| {
+            v.tag == "Bool"
+                && v.attributes
+                    .get("value")
+                    .is_some_and(|v| v == "true" || v == "1")
+        })
+    });
+    let after = || {
+        if reversed {
+            vec![PostStep::Flip(if bind {
+                super::flag(
+                    feature,
+                    context.parameters,
+                    &format!("Reversed{suffix}"),
+                    true,
+                )
+            } else {
+                Dimension::Literal(true)
+            })]
+        } else {
+            Vec::new()
+        }
+    };
+    let input = |name: &str| ConstructionInput {
+        role: None,
+        reference: Some(InputReference::Picks(unread(
+            if bind {
+                property(name).map(|p| p.id.as_str())
+            } else {
+                None
+            },
+            anchor,
+        ))),
+        value: None,
+        reversed: None,
+    };
     let direction = |v: Option<cadmpeg_ir::features::geometry::FeatureDirection3>| Construction::<
         kinds::Direction,
     > {
-        inputs: if v.is_none() {
-            vec![ConstructionInput {
-                role: None,
-                reference: Some(InputReference::Picks(unread(
-                    feature
-                        .native_ref
-                        .as_deref()
-                        .and_then(|owner| {
-                            context
-                                .source
-                                .property(owner, &format!("Direction{suffix}"))
-                        })
-                        .map(|p| p.id.as_str()),
-                    anchor,
-                ))),
-                value: None,
-                reversed: None,
-            }]
-        } else {
+        inputs: if property("Direction").is_some_and(|p| p.type_name == "App::PropertyVector") {
             Vec::new()
+        } else {
+            vec![input("Direction")]
         },
-        after: Vec::new(),
+        after: after(),
         solution: None,
         mode: None,
         resolved: v.and_then(|v| UnitVector3::normalized_nonzero(v.into())),
@@ -164,8 +207,12 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
     };
     let axis = |origin, vector: cadmpeg_ir::features::geometry::FeatureDirection3| {
         Some(Construction::<kinds::Axis> {
-            inputs: Vec::new(),
-            after: Vec::new(),
+            inputs: if property("Axis").is_some_and(|p| p.type_name == "App::PropertyVector") {
+                Vec::new()
+            } else {
+                vec![input("Axis")]
+            },
+            after: after(),
             solution: None,
             mode: None,
             resolved: Some(AxisValue {
@@ -202,48 +249,45 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
                 Dimension::Literal(*count)
             };
             let total = Length::new(spacing.get() * f64::from(count.checked_sub(1)?))?;
-            let total = dimension(
-                feature,
-                context.parameters,
-                &format!("Length{suffix}"),
-                total,
-                total.get(),
-            );
-            let spacing =
-                if bind && mode == 0 && *count > 1 && matches!(total, Dimension::Parameter(_)) {
-                    Spacing::Span {
-                        count: count_value,
-                        span: total,
-                    }
-                } else {
-                    let pitch: Length = (*spacing).into();
-                    let offset = dimension(
-                        feature,
-                        context.parameters,
-                        &format!("Offset{suffix}"),
-                        pitch,
-                        pitch.get(),
-                    );
-                    if bind
+            let total = if bind {
+                stored_parameter(&format!("Length{suffix}"))
+                    .map_or(Dimension::Literal(total), |p| {
+                        Dimension::Parameter(p.id.clone())
+                    })
+            } else {
+                Dimension::Literal(total)
+            };
+            let spacing = if bind && mode == 0 && *count > 1 {
+                Spacing::Span {
+                    count: count_value,
+                    span: total,
+                }
+            } else {
+                let pitch: Length = (*spacing).into();
+                let offset = stored_parameter(&format!("Offset{suffix}"))
+                    .map_or(Dimension::Literal(pitch), |p| {
+                        Dimension::Parameter(p.id.clone())
+                    });
+                if bind
+                    && mode == 1
+                    && (property("Spacings").is_some() || property("SpacingPattern").is_some())
+                    && uses_offset(pitch.get())
+                {
+                    dropped.push("pattern spacing parameter relationship");
+                }
+                Spacing::Pitch {
+                    count: count_value,
+                    pitch: if bind
                         && mode == 1
-                        && (property("Spacings").is_some() || property("SpacingPattern").is_some())
-                        && matches!(offset, Dimension::Parameter(_))
+                        && property("Spacings").is_none()
+                        && property("SpacingPattern").is_none()
                     {
-                        dropped.push("pattern spacing parameter relationship");
-                    }
-                    Spacing::Pitch {
-                        count: count_value,
-                        pitch: if bind
-                            && mode == 1
-                            && property("Spacings").is_none()
-                            && property("SpacingPattern").is_none()
-                        {
-                            offset
-                        } else {
-                            Dimension::Literal(pitch)
-                        },
-                    }
-                };
+                        offset
+                    } else {
+                        Dimension::Literal(pitch)
+                    },
+                }
+            };
             let first = LinearRun {
                 direction: direction(*d),
                 run: run(spacing),
@@ -265,7 +309,7 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
                 .windows(2)
                 .map(|pair| Length::new(pair[1].get() - pair[0].get()).map(Dimension::Literal))
                 .collect::<Option<Vec<_>>>()?;
-            if bind && intervals.iter().any(|interval| matches!(interval, Dimension::Literal(value) if matches!(dimension(feature, context.parameters, &format!("Offset{suffix}"), *value, value.get()), Dimension::Parameter(_)))) {
+            if bind && intervals.iter().any(|interval| matches!(interval, Dimension::Literal(value) if uses_offset(value.get()))) {
                 dropped.push("pattern spacing parameter relationship");
             }
             Some(PatternLayout::Linear(LinearLayout {
@@ -284,8 +328,8 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
             count,
         } => Some(PatternLayout::Circular(CircularLayout {
             axis: axis(*axis_origin, *axis_dir)?,
-            angular: run(Spacing::Span {
-                count: if bind {
+            angular: run({
+                let count_value = if bind {
                     dimension(
                         feature,
                         context.parameters,
@@ -295,18 +339,40 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
                     )
                 } else {
                     Dimension::Literal(*count)
-                },
-                span: if bind && mode == 0 {
-                    dimension(
-                        feature,
-                        context.parameters,
-                        &format!("Angle{suffix}"),
-                        Angle::from(*angle),
-                        angle.get(),
-                    )
+                };
+                if bind
+                    && mode == 1
+                    && property("Spacings").is_none()
+                    && property("SpacingPattern").is_none()
+                    && *count > 1
+                {
+                    let pitch = Angle::new(angle.get() / f64::from(count.checked_sub(1)?))?;
+                    Spacing::Pitch {
+                        count: count_value,
+                        pitch: stored_parameter(&format!("Offset{suffix}"))
+                            .map_or(Dimension::Literal(pitch), |p| {
+                                Dimension::Parameter(p.id.clone())
+                            }),
+                    }
                 } else {
-                    Dimension::Literal(Angle::from(*angle))
-                },
+                    if bind
+                        && mode == 1
+                        && *count > 1
+                        && uses_offset(angle.get() / f64::from(count.checked_sub(1)?))
+                    {
+                        dropped.push("pattern spacing parameter relationship");
+                    }
+                    Spacing::Span {
+                        count: count_value,
+                        span: if bind && mode == 0 {
+                            stored_parameter(&format!("Angle{suffix}"))
+                                .map(|p| Dimension::Parameter(p.id.clone()))
+                                .unwrap_or(Dimension::Literal(Angle::from(*angle)))
+                        } else {
+                            Dimension::Literal(Angle::from(*angle))
+                        },
+                    }
+                }
             }),
             radial: None,
             orientation: Some(InstanceOrientation::Follow),
@@ -320,73 +386,19 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
                 .windows(2)
                 .map(|pair| Angle::new(pair[1].get() - pair[0].get()).map(Dimension::Literal))
                 .collect::<Option<Vec<_>>>()?;
-            if bind && intervals.iter().any(|interval| matches!(interval, Dimension::Literal(value) if matches!(dimension(feature, context.parameters, &format!("Offset{suffix}"), *value, value.get()), Dimension::Parameter(_)))) {
+            if bind && intervals.iter().any(|interval| matches!(interval, Dimension::Literal(value) if uses_offset(value.get()))) {
                 dropped.push("pattern spacing parameter relationship");
             }
             Some(PatternLayout::Circular(CircularLayout {
-                axis: Construction::<kinds::Axis> {
-                    inputs: Vec::new(),
-                    after: Vec::new(),
-                    solution: None,
-                    mode: None,
-                    resolved: Some(AxisValue {
-                        origin: *axis_origin,
-                        direction: *axis_dir,
-                    }),
-                    resolved_in: BTreeMap::new(),
-                },
+                axis: axis(*axis_origin, (*axis_dir).into())?,
                 angular: run(Spacing::List(intervals)),
                 radial: None,
                 orientation: Some(InstanceOrientation::Follow),
             }))
         }
-        Old::Mirror {
-            plane_origin,
-            plane_normal,
-        } => {
-            use cadmpeg_ir::design::construction::{AnyConstruction, InputRole, Relation, Subject};
-            let normal = UnitVector3::normalized_nonzero((*plane_normal).into())?;
-            let point = Construction::<kinds::Point> {
-                inputs: Vec::new(),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: Some(*plane_origin),
-                resolved_in: BTreeMap::new(),
-            };
-            let normal = Construction::<kinds::Direction> {
-                inputs: Vec::new(),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: Some(normal),
-                resolved_in: BTreeMap::new(),
-            };
+        Old::Mirror { .. } => {
             let plane = Construction::<kinds::Plane> {
-                inputs: vec![
-                    ConstructionInput {
-                        role: Some(InputRole {
-                            subject: Subject::Origin,
-                            relation: Relation::Coincident,
-                        }),
-                        reference: Some(InputReference::Built(Box::new(AnyConstruction::Point(
-                            point,
-                        )))),
-                        value: None,
-                        reversed: None,
-                    },
-                    ConstructionInput {
-                        role: Some(InputRole {
-                            subject: Subject::Whole,
-                            relation: Relation::Perpendicular,
-                        }),
-                        reference: Some(InputReference::Built(Box::new(
-                            AnyConstruction::Direction(normal),
-                        ))),
-                        value: None,
-                        reversed: None,
-                    },
-                ],
+                inputs: vec![input("MirrorPlane")],
                 after: Vec::new(),
                 solution: None,
                 mode: None,
@@ -404,7 +416,10 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
             let plane = Construction::<kinds::Plane> {
                 inputs: vec![ConstructionInput {
                     role: None,
-                    reference: Some(InputReference::Picks(unread(Some(name), anchor))),
+                    reference: Some(InputReference::Picks(unread(
+                        if bind { Some(name) } else { None },
+                        anchor,
+                    ))),
                     value: None,
                     reversed: None,
                 }],
@@ -494,7 +509,17 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
                     stage.pattern.definition(),
                     feature,
                     context,
-                    suffix,
+                    (
+                        suffix,
+                        if bind {
+                            None
+                        } else {
+                            property("Transformations")
+                                .and_then(|p| p.links().get(index))
+                                .and_then(Option::as_ref)
+                                .and_then(|link| link.object())
+                        },
+                    ),
                     anchor,
                     first_seed,
                     dropped,
