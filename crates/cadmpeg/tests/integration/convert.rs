@@ -1725,6 +1725,15 @@ fn a_cadir_rewrite_omits_the_read_stub_and_its_retained_text() {
     assert!(retained(&dumped).is_empty());
     let again = write("convert", &converted, "again.cadir.json");
     assert!(retained(&again).is_empty());
+    std::fs::write(
+        cadmpeg_ir::decode_sidecar_path(&input).unwrap(),
+        "{\"edited\": true}",
+    )
+    .unwrap();
+    let rewritten = write("convert", &input, "rewritten.cadir.json");
+    let sidecar =
+        std::fs::read_to_string(cadmpeg_ir::decode_sidecar_path(&rewritten).unwrap()).unwrap();
+    assert!(!sidecar.contains("sidecar.stale"));
     let written: serde_json::Value = json::from_slice(&std::fs::read(converted).unwrap()).unwrap();
     assert!(written
         .pointer("/native/cadir/unknowns")

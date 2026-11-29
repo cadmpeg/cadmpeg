@@ -108,15 +108,15 @@ impl LoadedDocument {
     /// a part it gave up.
     pub(crate) fn read(read: CadirRead, input_bytes: u64, stale_sidecar: Option<LossNote>) -> Self {
         let (document, mut report, fidelity) = read.without_sidecar();
-        report.extend(stale_sidecar.iter().cloned());
         let mut loaded = Self::neutral(document, input_bytes);
-        loaded.stale_sidecar = stale_sidecar;
         if !fidelity.retained_records().is_empty() || fidelity.has_cadir_read_losses() {
             loaded.origin = LoadOrigin::Read {
                 report: DecodeReport::of_cadir_read(report.clone(), loaded.ir.scope().depth()),
                 fidelity: Box::new(fidelity),
             };
         }
+        report.extend(stale_sidecar.iter().cloned());
+        loaded.stale_sidecar = stale_sidecar;
         loaded.with_read_report(report)
     }
 
