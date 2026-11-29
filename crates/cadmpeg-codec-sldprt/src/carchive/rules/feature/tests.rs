@@ -381,8 +381,8 @@ fn a_weldment_feature_ends_where_the_next_object_starts() {
 }
 
 /// A `moFavoriteHandle_c` with empty strings and flag word `0x380096` (bit 7
-/// set), `tail` zero bytes after its last `CString`, then `0xaa` bytes.
-fn bit7_handle(tail: usize) -> (Vec<u8>, usize) {
+/// set), `tail` zero bytes after its last `CString`, then `next`.
+fn bit7_handle(tail: usize, next: &[u8]) -> (Vec<u8>, usize) {
     const EMPTY: [u8; 4] = [0xff, 0xfe, 0xff, 0];
     let mut bytes = vec![0; 206];
     for _ in 0..4 {
@@ -400,19 +400,41 @@ fn bit7_handle(tail: usize) -> (Vec<u8>, usize) {
     bytes.extend(EMPTY);
     bytes.extend(vec![0; tail]);
     let end = bytes.len();
+    bytes.extend(next);
     bytes.extend([0xaa; 24]);
     (bytes, end)
 }
 
+/// The reader position after `favhandle` reads `bytes` at `version`.
+fn favhandle_end(bytes: &[u8], version: Option<u32>) -> usize {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, version);
+    favhandle(&mut reader).expect("the handle reads");
+    reader.p
+}
+
 #[test]
 fn a_bit_7_favourite_handle_tail_length_follows_the_version() {
-    for (version, tail) in [(13000, 12), (14000, 14), (15000, 14), (16000, 18)] {
-        let (bytes, end) = bit7_handle(tail);
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(version));
-        favhandle(&mut reader).expect("the handle reads");
-        assert_eq!(reader.p, end, "swVersion {version}");
+    for (version, tail) in [
+        (Some(12000), 14),
+        (Some(13000), 12),
+        (Some(13999), 12),
+        (Some(14000), 14),
+        (Some(15000), 14),
+        (Some(16000), 18),
+        (None, 18),
+    ] {
+        let (bytes, end) = bit7_handle(tail, &[]);
+        assert_eq!(favhandle_end(&bytes, version), end, "swVersion {version:?}");
     }
+}
+
+#[test]
+fn a_swversion_13000_bit_7_tail_is_14_bytes_before_an_object_at_14() {
+    let (bytes, end) = bit7_handle(14, &[0xff, 0xff, 1, 0]);
+    assert_eq!(favhandle_end(&bytes, Some(13000)), end);
+    let (bytes, end) = bit7_handle(12, &[0xff, 0xff, 1, 0]);
+    assert_eq!(favhandle_end(&bytes, Some(13000)), end);
 }
