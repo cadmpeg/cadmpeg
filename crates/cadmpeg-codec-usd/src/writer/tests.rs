@@ -206,6 +206,13 @@ fn grounded_joint_does_not_use_a_stale_overridden_world_placement() {
         .unwrap()
         .id
         .clone();
+    for occurrence in &mut ir.model.occurrences {
+        occurrence.transform = Some(cadmpeg_ir::transform::Transform::identity());
+    }
+    ir.model.assembly_joints.push(grounded_joint(child.clone()));
+    let (before, report) = encode(&ir);
+    assert!(before.contains("PhysicsFixedJoint"), "{before}");
+    assert!(!has_loss(&report, UsdLossCode::ExportJointNotWritten));
     let mut nested = nested_override(child.clone());
     nested.transform = cadmpeg_ir::transform::Transform::affine([
         [1.0, 0.0, 0.0, 5.0],
@@ -219,7 +226,6 @@ fn grounded_joint_does_not_use_a_stale_overridden_world_placement() {
         .unwrap()
         .overrides
         .push(nested);
-    ir.model.assembly_joints.push(grounded_joint(child));
     let (text, report) = encode(&ir);
     assert!(!text.contains("PhysicsFixedJoint"), "{text}");
     assert!(has_loss(&report, UsdLossCode::ExportJointNotWritten));
