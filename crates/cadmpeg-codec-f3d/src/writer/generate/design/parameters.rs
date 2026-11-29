@@ -644,10 +644,11 @@ pub(in crate::writer::generate) fn native_or_neutral(
         };
     let unchanged = matches_projection(projected) || matches_projection(neutral);
     let root = super::root_scope(target);
-    let mut parameter_plan = if let Some(edits) = unchanged
-        .then(|| value_edits(neutral, projected, native))
-        .flatten()
-    {
+    let edits = value_edits(neutral, projected, native);
+    let design_edits = design_value_edits(ctx, target, native, projected)?;
+    let design_edits = design_edits.or_else(|| unchanged.then(ValueEdits::new));
+    let mut parameter_plan = if let (Some(mut edits), Some(design_edits)) = (edits, design_edits) {
+        edits.extend(design_edits);
         if let Some(configured) = root
             .filter(|_| {
                 native
@@ -679,7 +680,6 @@ pub(in crate::writer::generate) fn native_or_neutral(
             |scope| plan(target, &scope.definition),
         )
     };
-
     let restated = super::restated_parameters(target);
     parameter_plan.losses.extend(named_loss(
         F3dLossCode::WriterParameterOmitted,
@@ -691,6 +691,93 @@ pub(in crate::writer::generate) fn native_or_neutral(
             .filter(|id| !restated.contains(id.as_str())),
     ));
     Ok(ParameterSource::Neutral(parameter_plan))
+}
+
+fn design_value_edits(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    target: &CadIr,
+    native: &F3dNative,
+    projected: &[cadmpeg_ir::features::parameters::DesignParameter],
+) -> Result<Option<ValueEdits>, CodecError> {
+    let Some(root) = super::root_scope(target) else {
+        return Ok(target.design.parameters.is_empty().then(ValueEdits::new));
+    };
+    if target
+        .design
+        .parameters
+        .iter()
+        .any(|parameter| parameter.scope != root.definition)
+    {
+        return Ok(None);
+    }
+    let places = match target.native.namespace("f3d") {
+        Some(namespace) => crate::design_v11::parameters::owner_places(ctx, namespace)?,
+        None => HashMap::new(),
+    };
+    let scopes = BTreeMap::from([(String::new(), root.definition.clone())]);
+    let features = target
+        .design
+        .features
+        .iter()
+        .map(|feature| feature.id.as_str())
+        .collect();
+    let mut losses = Vec::new();
+    let design_projection = crate::design_v11::parameters::project(
+        projected,
+        &places,
+        &scopes,
+        &BTreeSet::new(),
+        &features,
+        &mut losses,
+    );
+    let projection = design_projection
+        .iter()
+        .map(|parameter| (&parameter.id, parameter))
+        .collect::<HashMap<_, _>>();
+    let records = native
+        .design_parameters
+        .iter()
+        .map(|record| (crate::ids::neutral_parameter_id(record), record))
+        .collect::<HashMap<_, _>>();
+    let names = projected
+        .iter()
+        .map(|parameter| (&parameter.id, parameter.name.as_str()))
+        .collect::<HashMap<_, _>>();
+    let mut edits = ValueEdits::new();
+    for stated in target
+        .design
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.scope == root.definition)
+    {
+        let Some(original) = projection.get(&stated.id) else {
+            return Ok(None);
+        };
+        let Some(record) = records.get(&stated.id) else {
+            return Ok(None);
+        };
+        if stated == *original {
+            continue;
+        }
+        let mut changed = (*original).clone();
+        changed.definition.clone_from(&stated.definition);
+        changed.value.clone_from(&stated.value);
+        if changed != *stated {
+            return Ok(None);
+        }
+        let Some(form) = Form::of(&stated.kind) else {
+            return Ok(None);
+        };
+        let Some(value) = cached(stated) else {
+            return Ok(None);
+        };
+        let Some(expression) = printed_expression(&stated.definition, &|id| names.get(id).copied())
+        else {
+            return Ok(None);
+        };
+        edits.insert(record.id.clone(), (expression, form.database(value)));
+    }
+    Ok(Some(edits))
 }
 
 /// The neutral plan when it supplies a configured parameter with no native

@@ -33,6 +33,7 @@
 pub(crate) mod configurations;
 mod datum;
 pub(crate) mod joint;
+mod native_values;
 mod operation;
 pub(crate) mod parameters;
 pub(crate) mod pattern;
@@ -535,6 +536,12 @@ pub(crate) fn project(
         .extend(scoped_configurations.records);
     sheet_metal::project(ctx, ir, &definitions, losses)?;
     thread::project(ctx, ir, losses)?;
+    native_values::project(
+        &mut ir.design.features,
+        &ir.design.parameters,
+        &ir.model,
+        losses,
+    );
     for (definition, prefix, bodiless, range) in unwalked {
         unread_scope(
             ir,

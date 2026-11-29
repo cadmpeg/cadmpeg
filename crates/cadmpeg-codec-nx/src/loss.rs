@@ -77,6 +77,8 @@ cadmpeg_ir::loss_codes! {
     ExpressionParameterIncomplete => ("expression.parameter-incomplete", Warning, FeatureHistoryRetained),
     /// Feature-history operations remain native-only without neutral semantics.
     FeatureNativeKindRetained => ("feature.native-kind-retained", Warning, FeatureHistoryRetained),
+    /// A native operation value cannot be stated in the design layer.
+    FeatureNativeValueOmitted => ("feature.native-value-omitted", Warning, FeatureHistoryRetained),
     /// Feature family identities transferred; construction semantics unresolved.
     FeatureFamilyConstructionUnresolved => ("feature.family-construction-unresolved", Warning, FeatureHistoryRetained),
     /// Typed feature output lineage is missing, duplicated, or unresolved.
@@ -129,8 +131,6 @@ cadmpeg_ir::loss_codes! {
     /// A topology record names a record that does not resolve: it is withheld
     /// with the records that need it.
     TopologyRecordUnresolved => ("topology.record-unresolved", Warning, TopologyNotTransferred),
-    /// A semantic annotation order is past the stated annotation order width.
-    SemanticAnnotationOrderUnstatable => ("annotation.semantic-order-unstatable", Warning, MetadataNotTransferred),
     /// A record search reached its local work bound and skipped the records
     /// it was locating.
     SourceScanBounded => ("source.scan-bounded", Warning, ObjectRecordsUntransferred),
@@ -239,6 +239,7 @@ mod tests {
                 "configuration.state-unresolved",
                 "expression.parameter-incomplete",
                 "feature.native-kind-retained",
+                "feature.native-value-omitted",
                 "feature.family-construction-unresolved",
                 "feature.output-lineage-incomplete",
                 "feature.construction-incomplete",
@@ -262,7 +263,6 @@ mod tests {
                 "topology.face-boundary-unstated",
                 "topology.shell-withheld",
                 "topology.record-unresolved",
-                "annotation.semantic-order-unstatable",
                 "source.scan-bounded",
                 "native.record-identity-bounded",
                 "container.display-jt-arithmetic-lane-bounded",

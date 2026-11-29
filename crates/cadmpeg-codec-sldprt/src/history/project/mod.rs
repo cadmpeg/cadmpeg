@@ -394,8 +394,7 @@ pub(crate) fn project_semantic_notes(
                         .map_err(|_| CodecError::malformed("invalid SLDPRT feature ID"))?,
                     cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Text,
                     feature.kind.clone(),
-                    feature.ordinal,
-                    feature.id.clone(),
+                    Some(feature.id.clone()),
                 )
             });
         }

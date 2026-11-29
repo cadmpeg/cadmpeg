@@ -71,7 +71,6 @@ impl RewriteIdentities for AttributeTarget {
             "pmi" => Pmi,
             "semantic_annotation" => SemanticAnnotation,
             "drawing" => Drawing,
-            "view_presentation" => ViewPresentation,
             "configuration" => Configuration,
             "tessellation" => Tessellation,
         )
@@ -105,7 +104,6 @@ impl RewriteIdentities for AttributeTarget {
             Self::Pmi(id) => id.visit_identity_references(ctx, visitor),
             Self::SemanticAnnotation(id) => id.visit_identity_references(ctx, visitor),
             Self::Drawing(id) => id.visit_identity_references(ctx, visitor),
-            Self::ViewPresentation(id) => id.visit_identity_references(ctx, visitor),
             Self::Configuration(id) => id.visit_identity_references(ctx, visitor),
             Self::Record { arena, id } => {
                 arena.visit_identity_references(ctx, visitor)?;
@@ -146,7 +144,6 @@ impl RewriteIdentities for AttributeTarget {
                 Self::SemanticAnnotation(id.rewrite_identities(ctx, map)?)
             }
             Self::Drawing(id) => Self::Drawing(id.rewrite_identities(ctx, map)?),
-            Self::ViewPresentation(id) => Self::ViewPresentation(id.rewrite_identities(ctx, map)?),
             Self::Configuration(id) => Self::Configuration(id.rewrite_identities(ctx, map)?),
             Self::Record { arena, id } => Self::Record {
                 arena: arena.rewrite_identities(ctx, map)?,

@@ -133,12 +133,12 @@ fn distinguishes_absent_and_malformed_shape_binder_carriers() {
             ),
             "{name} expected native {kind}, got {actual:?}"
         );
-        assert_eq!(non_placement_losses(result.report()).len(), 1);
-        assert!(non_placement_losses(result.report()).iter().all(|loss| {
-            loss.code.namespace() == "fcstd"
-                && loss.code.local_code() == "feature.native-kind-retained"
-                && loss.severity == cadmpeg_ir::report::Severity::Blocking
-        }));
+        crate::test_support::assert_native_feature_losses(
+            result,
+            &[name],
+            "feature.native-kind-retained",
+            true,
+        );
     }
 
     let shape_absent = decode(&document(Some(("ShapeBind", "TraceSupport", ""))));

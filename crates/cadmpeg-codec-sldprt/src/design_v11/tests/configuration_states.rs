@@ -114,6 +114,74 @@ fn a_stale_configuration_without_a_partition_charges_a_loss_naming_it() {
 }
 
 #[test]
+fn a_configuration_state_is_not_after_its_suppressed_feature() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_ir::design::configuration::FeatureStateOverride;
+    let (mut ir, _) = without_partition("YES");
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Boss"))
+        .unwrap()
+        .id
+        .clone();
+    let configuration = ir
+        .design
+        .configurations
+        .iter_mut()
+        .find(|config| config.name == "Long")
+        .unwrap();
+    configuration.overrides.features.insert(
+        feature.clone(),
+        FeatureStateOverride {
+            suppressed: Some(true),
+            definition: None,
+        },
+    );
+    let config_id = configuration.id.clone();
+    assert_eq!(ir.is_stateless(&feature, Some(&config_id)), Ok(true));
+    let scope = &ir.design.scopes[0];
+    let Container::Ordered { id: timeline, .. } = &ir.design.containers[0] else {
+        panic!("timeline")
+    };
+    let records = std::collections::HashMap::new();
+    let names = super::super::names::Names::new(
+        super::super::Persistent {
+            faces: &[],
+            bodies: &[],
+        },
+        &[],
+        &records,
+    );
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let result = super::super::states::configuration_states(
+        &ctx,
+        &ir,
+        &super::super::states::Scope {
+            resolver: &ir,
+            definition: &scope.definition,
+            timeline,
+            features: &ir.design.features,
+            configurations: &ir.design.configurations,
+            active: scope.active_configuration.as_ref(),
+            current: &[],
+            given_up: &std::collections::BTreeSet::new(),
+        },
+        &names,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(result.evaluations.len(), 1);
+    assert!(result.evaluations.iter().all(|evaluation| evaluation.of
+        != cadmpeg_ir::design::refs::Evaluated::State(cadmpeg_ir::design::refs::Position::After(
+            cadmpeg_ir::design::refs::Member::Feature(feature.clone())
+        ))));
+}
+
+#[test]
 fn a_configuration_without_a_partition_or_a_flag_charges_a_loss_naming_it() {
     let (ir, losses) = without_partition("NO");
     assert!(

@@ -384,6 +384,7 @@ fn design_projection_gaps_count_each_retained_selection_family() {
         geometry: None,
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     });
     native.lost_edge_references.push(
         LostEdgeReference::new(
