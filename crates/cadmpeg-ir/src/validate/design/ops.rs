@@ -59,7 +59,7 @@ pub(super) struct Site<'s, 'a> {
 /// rules of §6.1 to §6.7.
 pub(super) fn check_operations(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let wire = wire_walk::walk_design(&index.ir.design);
-    sketches::check_sketches(index, &wire.sketch_regions, findings);
+    sketches::check_sketches(index, &wire.sketch_regions, &wire.sketch_loops, findings);
     options::check_native_keys(&wire.native_keys, findings);
     for (site, definition) in definitions(index) {
         check_operation(index, site, &definition.operation, findings);

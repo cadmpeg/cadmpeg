@@ -348,6 +348,8 @@ fn stored_regions_keep_holes_with_their_nearest_outer_boundary() {
                 &region.outer[0].entity,
                 region
                     .holes
+                    .as_ref()
+                    .unwrap()
                     .iter()
                     .map(|hole| &hole[0].entity)
                     .collect::<Vec<_>>(),

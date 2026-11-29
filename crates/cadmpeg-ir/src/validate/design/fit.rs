@@ -249,6 +249,7 @@ fn pick_fits(index: &DesignIndex<'_>, relation: &Relation, pick: &Picked) -> boo
             target_kind_fits(relation, principal_kind(*entity))
         }
         PickTarget::Native { .. }
+        | PickTarget::SketchLoops { .. }
         | PickTarget::Sketch(_)
         | PickTarget::Feature(_)
         | PickTarget::FeatureResult(_)
@@ -318,6 +319,7 @@ fn may_be_point(index: &DesignIndex<'_>, pick: &Picked) -> bool {
             *entity == PrincipalEntity::Origin
         }
         PickTarget::Native { .. }
+        | PickTarget::SketchLoops { .. }
         | PickTarget::Sketch(_)
         | PickTarget::Feature(_)
         | PickTarget::FeatureResult(_)
@@ -367,6 +369,7 @@ pub(super) fn may_be_straight_edge(index: &DesignIndex<'_>, pick: &Picked) -> bo
             axis(entity)
         }
         PickTarget::Native { .. }
+        | PickTarget::SketchLoops { .. }
         | PickTarget::Sketch(_)
         | PickTarget::Feature(_)
         | PickTarget::FeatureResult(_)

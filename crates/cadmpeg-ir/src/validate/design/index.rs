@@ -156,6 +156,7 @@ impl<'a> DesignIndex<'a> {
         match target {
             PickTarget::Sketch(sketch)
             | PickTarget::SketchRegion { sketch, .. }
+            | PickTarget::SketchLoops { sketch, .. }
             | PickTarget::SketchFrame { sketch, .. } => self.sketch_owner(sketch.as_str()),
             PickTarget::SketchEntity(entity) => self
                 .sketch_entities

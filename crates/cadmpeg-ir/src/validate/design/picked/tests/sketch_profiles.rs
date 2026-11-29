@@ -120,13 +120,15 @@ fn region<O: MemberOrder>(ids: &[SketchEntityId]) -> Selection<O> {
         .map(|entity| BoundaryUse {
             entity: entity.clone(),
             fragment: None,
+            interval: None,
+            reversed: None,
         })
         .collect();
     selection(vec![PickTarget::SketchRegion {
         sketch: id("sketch", "profile"),
         region: SketchRegion {
             outer,
-            holes: Vec::new(),
+            holes: Some(Vec::new()),
         },
     }])
 }

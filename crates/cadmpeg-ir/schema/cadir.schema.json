@@ -4542,6 +4542,19 @@
         "fragment": {
           "description": "The fragment of the entity that the boundary uses.",
           "$ref": "#/$defs/Fragment"
+        },
+        "interval": {
+          "description": "Parameter endpoints in the entity's stored direction.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FiniteReal"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "reversed": {
+          "description": "Whether traversal opposes the interval's stored direction, when read.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -31467,6 +31480,45 @@
           "additionalProperties": false
         },
         {
+          "description": "Selected sketch profile chains whose closure and nesting are not stated.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sketch_loops"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "sketch": {
+                  "description": "The sketch.",
+                  "$ref": "#/$defs/SketchId"
+                },
+                "loops": {
+                  "description": "The selected loops and their oriented entity uses.",
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/SketchLoopUse"
+                    }
+                  }
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "sketch",
+                "loops"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
           "description": "A sketch's plane, axes, normal, or origin.",
           "type": "object",
           "properties": {
@@ -44667,6 +44719,25 @@
       "description": "Identifies a neutral planar sketch.",
       "$ref": "#/$defs/Identity"
     },
+    "SketchLoopUse": {
+      "description": "An oriented use of a sketch entity in a selected loop.",
+      "type": "object",
+      "properties": {
+        "entity": {
+          "description": "The sketch entity.",
+          "$ref": "#/$defs/SketchEntityId"
+        },
+        "reversed": {
+          "description": "Whether the loop traverses against the entity direction.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "entity",
+        "reversed"
+      ]
+    },
     "SketchPlane": {
       "description": "The placement of a planar sketch.",
       "oneOf": [
@@ -44753,7 +44824,7 @@
           }
         },
         "holes": {
-          "description": "The boundary of each hole.",
+          "description": "The boundary of each hole, or `None` when the holes are not read.",
           "type": "array",
           "items": {
             "type": "array",
@@ -44765,8 +44836,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "outer",
-        "holes"
+        "outer"
       ]
     },
     "SketchSolve": {

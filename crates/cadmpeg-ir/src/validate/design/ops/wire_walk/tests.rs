@@ -87,8 +87,10 @@ fn region_pick(sketch: &str, ent: &str) -> Picked {
                 outer: vec![BoundaryUse {
                     entity: id(ent),
                     fragment: Some(Fragment { index: 0, count: 1 }),
+                    interval: None,
+                    reversed: None,
                 }],
-                holes: Vec::new(),
+                holes: Some(Vec::new()),
             },
         },
         context: None,
@@ -180,7 +182,11 @@ fn legacy_json_checks(
                     "a SketchRegion's outer boundary is empty".to_owned(),
                 ));
             }
-            for boundary in region.outer.iter().chain(region.holes.iter().flatten()) {
+            for boundary in region
+                .outer
+                .iter()
+                .chain(region.holes.iter().flatten().flatten())
+            {
                 let entity = index.sketch_entities.get(boundary.entity.as_str()).copied();
                 let valid = entity.is_some_and(|entity| {
                     entity.sketch == sketch && entity.construction != Some(true)

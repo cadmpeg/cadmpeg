@@ -205,7 +205,7 @@ pub(super) fn profile(
                     if region
                         .outer
                         .iter()
-                        .chain(region.holes.iter().flatten())
+                        .chain(region.holes.iter().flatten().flatten())
                         .any(|usage| !context.entities.contains_key(usage.entity.as_str()))
                     {
                         return Err("a region boundary entity is not stated in the design");

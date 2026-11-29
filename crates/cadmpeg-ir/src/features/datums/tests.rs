@@ -869,8 +869,10 @@ fn datum_axis_region_boundaries_require_the_selected_sketch_owner() {
                             outer: vec![BoundaryUse {
                                 entity: entity.clone(),
                                 fragment: None,
+                                interval: None,
+                                reversed: None,
                             }],
-                            holes: Vec::new(),
+                            holes: Some(Vec::new()),
                         },
                     },
                     context: None,

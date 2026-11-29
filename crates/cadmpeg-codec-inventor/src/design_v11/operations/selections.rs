@@ -349,6 +349,8 @@ pub(super) fn planar(
                     .map(|usage| BoundaryUse {
                         entity: usage.entity.clone(),
                         fragment: None,
+                        interval: None,
+                        reversed: None,
                     })
                     .collect())
             };
@@ -356,10 +358,12 @@ pub(super) fn planar(
                 sketch: sketch.clone(),
                 region: SketchRegion {
                     outer: ring(outer)?,
-                    holes: holes
-                        .iter()
-                        .map(|index| ring(*index))
-                        .collect::<Projected<_>>()?,
+                    holes: Some(
+                        holes
+                            .iter()
+                            .map(|index| ring(*index))
+                            .collect::<Projected<_>>()?,
+                    ),
                 },
             }))
         };

@@ -34,8 +34,8 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
     Anchor, BoundaryUse, Continuity, DatumPart, DefinitionRef, Fragment, Members, NativeOwner,
     OccurrencePath, Ordered, PathStep, PickContext, PickDomain, PickTarget, Picked, Picks,
-    PrincipalEntity, Propagation, RuleTerm, Selection, SelectionRule, SketchRegion, StepRef,
-    Unordered, Witness,
+    PrincipalEntity, Propagation, RuleTerm, Selection, SelectionRule, SketchLoopUse, SketchRegion,
+    StepRef, Unordered, Witness,
 };
 use cadmpeg_ir::design::units::{
     AngularSpeed, Duration, Feed, PositiveArea, Quantity, Unit, UnitFactor, UnitSymbol, UnitSystem,
@@ -98,6 +98,7 @@ fn every_design_type_has_a_schema() {
     generates::<Propagation>(&mut generator);
     generates::<Continuity>(&mut generator);
     generates::<SketchRegion>(&mut generator);
+    generates::<SketchLoopUse>(&mut generator);
     generates::<BoundaryUse>(&mut generator);
     generates::<Fragment>(&mut generator);
     generates::<Construction<kinds::Point>>(&mut generator);

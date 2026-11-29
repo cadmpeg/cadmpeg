@@ -9,7 +9,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
-use cadmpeg_ir::sketches::{Sketch, SketchEntity};
+use cadmpeg_ir::sketches::Sketch;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(super) type Projected<T> = Result<T, &'static str>;
@@ -297,25 +297,44 @@ fn historical_faces<'a, O: MemberOrder>(
         if !members.contains(face) {
             return None;
         }
-        let sample = samples.get(face).copied().flatten()?;
-        let surface = match &sample.surface {
-            OldSurface::Plane(value) => InlineSurface::Plane(*value),
-            OldSurface::Cylinder(value) => InlineSurface::Cylinder(*value),
-            OldSurface::Cone(value) => InlineSurface::Cone(*value),
-            OldSurface::Sphere(value) => InlineSurface::Sphere(*value),
-            OldSurface::Torus(value) => InlineSurface::Torus(*value),
-            OldSurface::Nurbs(_) => return None,
-        };
         let mut pick = picked(PickTarget::Native { within: None });
-        pick.witness = Some(cadmpeg_ir::design::selection::Witness {
-            point: None,
-            direction: None,
-            endpoints: None,
-            frame: None,
-            curves: Vec::new(),
-            surface: Some(surface),
-            body: None,
-        });
+        if let Some((scope, prefix)) = state.as_str().split_once(":state#") {
+            let expected = format!("{scope}:face#{prefix}:");
+            if let Some(slot) = face
+                .as_str()
+                .strip_prefix(&expected)
+                .and_then(|s| s.parse::<i64>().ok())
+                .filter(|slot| *slot >= 0)
+            {
+                if face.as_str() == format!("{expected}{slot}") {
+                    pick.native = Some(NativeName {
+                        codec: cadmpeg_ir::codec_id!("f3d"),
+                        value: NativeNameValue::Integers(vec![slot]),
+                    });
+                }
+            }
+        }
+        if let Some(sample) = samples.get(face).copied().flatten() {
+            let surface = match &sample.surface {
+                OldSurface::Plane(value) => InlineSurface::Plane(*value),
+                OldSurface::Cylinder(value) => InlineSurface::Cylinder(*value),
+                OldSurface::Cone(value) => InlineSurface::Cone(*value),
+                OldSurface::Sphere(value) => InlineSurface::Sphere(*value),
+                OldSurface::Torus(value) => InlineSurface::Torus(*value),
+                OldSurface::Nurbs(value) => InlineSurface::Nurbs(value.clone()),
+            };
+            pick.witness = Some(cadmpeg_ir::design::selection::Witness {
+                point: None,
+                direction: None,
+                endpoints: None,
+                frame: None,
+                curves: Vec::new(),
+                surface: Some(surface),
+                body: None,
+            });
+        } else if pick.native.is_none() {
+            return None;
+        }
         picks.push(pick);
     }
     for text in unresolved {
@@ -383,8 +402,15 @@ pub(super) fn stated(
                     && region
                         .outer
                         .iter()
-                        .chain(region.holes.iter().flatten())
+                        .chain(region.holes.iter().flatten().flatten())
                         .all(|entry| has_entity(&entry.entity))
+            }
+            PickTarget::SketchLoops { sketch, loops } => {
+                has_sketch(sketch)
+                    && loops
+                        .iter()
+                        .flatten()
+                        .all(|usage| has_entity(&usage.entity))
             }
             PickTarget::Native {
                 within: Some(NativeOwner::Sketch(id)),
@@ -399,22 +425,14 @@ pub(super) fn stated(
     }
 }
 
-pub(super) fn profile(
-    value: &ProfileRef,
-    sketches: &[Sketch],
-    entities: &[SketchEntity],
-) -> Projected<OrderedSelection> {
+pub(super) fn profile(value: &ProfileRef, sketches: &[Sketch]) -> Projected<OrderedSelection> {
     match value {
-        ProfileRef::Planar(value) => planar(value, sketches, entities),
+        ProfileRef::Planar(value) => planar(value, sketches),
         _ => Err("the spatial profile has no planar selection"),
     }
 }
 
-pub(super) fn planar(
-    value: &PlanarProfileRef,
-    sketches: &[Sketch],
-    entities: &[SketchEntity],
-) -> Projected<OrderedSelection> {
+pub(super) fn planar(value: &PlanarProfileRef, sketches: &[Sketch]) -> Projected<OrderedSelection> {
     let loop_region =
         |sketch: &cadmpeg_ir::sketches::SketchId, outer, holes: &[u32]| -> Projected<Picked> {
             let source = sketches
@@ -430,6 +448,8 @@ pub(super) fn planar(
                     .map(|usage| BoundaryUse {
                         entity: usage.entity.clone(),
                         fragment: None,
+                        interval: None,
+                        reversed: None,
                     })
                     .collect())
             };
@@ -437,10 +457,12 @@ pub(super) fn planar(
                 sketch: sketch.clone(),
                 region: SketchRegion {
                     outer: ring(outer)?,
-                    holes: holes
-                        .iter()
-                        .map(|index| ring(*index))
-                        .collect::<Projected<_>>()?,
+                    holes: Some(
+                        holes
+                            .iter()
+                            .map(|index| ring(*index))
+                            .collect::<Projected<_>>()?,
+                    ),
                 },
             }))
         };
@@ -448,7 +470,6 @@ pub(super) fn planar(
         PlanarProfileRef::Unresolved(text) | PlanarProfileRef::Native(text) => unread(Some(text)),
         PlanarProfileRef::Sketch(id) => selection(vec![picked(PickTarget::Sketch(id.clone()))]),
         PlanarProfileRef::SketchRegions { sketch, regions } => {
-            let mut arrangement = None;
             let mut picks = Vec::new();
             for region in regions.iter() {
                 picks.push(match region {
@@ -459,17 +480,25 @@ pub(super) fn planar(
                         outer_boundary,
                         hole_boundaries,
                     } => {
-                        if arrangement.is_none() {
-                            arrangement = Some(cadmpeg_ir::design::regions::Arrangement::new(
-                                entities, sketch,
-                            )?);
-                        }
+                        let ring = |uses: &[cadmpeg_ir::features::profiles::SketchProfileBoundaryUse]| -> Projected<Vec<BoundaryUse>> {
+                            uses.iter().map(|usage| {
+                                let [start, end] = usage.parameter_range.endpoints();
+                                Ok(BoundaryUse {
+                                    entity: usage.entity.clone(), fragment: None,
+                                    interval: Some([
+                                        cadmpeg_ir::scalar::FiniteReal::new(start).ok_or("invalid boundary start")?,
+                                        cadmpeg_ir::scalar::FiniteReal::new(end).ok_or("invalid boundary end")?,
+                                    ]),
+                                    reversed: Some(usage.reversed),
+                                })
+                            }).collect()
+                        };
                         picked(PickTarget::SketchRegion {
                             sketch: sketch.clone(),
-                            region: arrangement
-                                .as_ref()
-                                .ok_or("profile arrangement absent")?
-                                .region(outer_boundary, hole_boundaries)?,
+                            region: SketchRegion {
+                                outer: ring(outer_boundary)?,
+                                holes: Some(hole_boundaries.iter().map(|hole| ring(hole.as_slice())).collect::<Projected<_>>()?),
+                            },
                         })
                     }
                 });
@@ -515,7 +544,33 @@ pub(super) fn planar(
             );
             Ok(result)
         }
-        PlanarProfileRef::SketchProfiles { .. } => Err("selected loops have no region nesting"),
+        PlanarProfileRef::SketchProfiles { sketch, profiles } => {
+            let source = sketches
+                .iter()
+                .find(|item| &item.id == sketch)
+                .ok_or("profile sketch absent")?;
+            let loops = profiles
+                .iter()
+                .map(|index| {
+                    let index = usize::try_from(*index).map_err(|_| "profile index overflow")?;
+                    let ring = source
+                        .profiles
+                        .get(index)
+                        .ok_or("profile index outside sketch")?;
+                    Ok(ring
+                        .iter()
+                        .map(|usage| cadmpeg_ir::design::selection::SketchLoopUse {
+                            entity: usage.entity.clone(),
+                            reversed: usage.reversed,
+                        })
+                        .collect())
+                })
+                .collect::<Projected<_>>()?;
+            selection(vec![picked(PickTarget::SketchLoops {
+                sketch: sketch.clone(),
+                loops,
+            })])
+        }
         PlanarProfileRef::Faces(_) => Err("profile faces have no persistent input-state names"),
     }
 }
@@ -527,6 +582,181 @@ mod tests {
     use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::features::selections::DistinctMembers;
     use cadmpeg_ir::math::Point3;
+
+    #[test]
+    fn selected_loops_keep_members_and_traversal_without_nesting() {
+        use cadmpeg_ir::sketches::{SketchEntityId, SketchEntityUse, SketchId, SketchPlacement};
+        let id = SketchId::mint("f3d:model:sketch#test").unwrap();
+        let first = SketchEntityId::mint("f3d:model:sketch-entity#first").unwrap();
+        let second = SketchEntityId::mint("f3d:model:sketch-entity#second").unwrap();
+        let sketch = Sketch {
+            id: id.clone(),
+            name: None,
+            configuration: None,
+            visible: None,
+            placement: SketchPlacement::Unresolved {},
+            native_ref: None,
+            profiles: vec![
+                vec![SketchEntityUse {
+                    entity: first.clone(),
+                    reversed: false,
+                }],
+                vec![SketchEntityUse {
+                    entity: second.clone(),
+                    reversed: true,
+                }],
+            ]
+            .try_into()
+            .unwrap(),
+        };
+        let value = PlanarProfileRef::sketch_profiles(id.clone(), vec![1, 0]).unwrap();
+        let selection = planar(&value, &[sketch]).unwrap();
+        let Picks::Named(picks) = selection.picks else {
+            panic!("expected selected loops")
+        };
+        let PickTarget::SketchLoops { sketch, loops } = &picks.as_slice()[0].target else {
+            panic!("expected selected loops")
+        };
+        assert_eq!(sketch, &id);
+        assert_eq!(loops[0][0].entity, second);
+        assert!(loops[0][0].reversed);
+        assert_eq!(loops[1][0].entity, first);
+        assert!(!loops[1][0].reversed);
+    }
+
+    #[test]
+    fn trimmed_region_keeps_stored_intervals_without_an_arrangement() {
+        use cadmpeg_ir::features::profiles::SketchProfileBoundaryUse;
+        use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+        use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+        let sketch = SketchId::mint("f3d:model:sketch#test").unwrap();
+        let entity = SketchEntityId::mint("f3d:model:sketch-entity#test").unwrap();
+        let region = SketchProfileRegion::trimmed(
+            vec![SketchProfileBoundaryUse {
+                entity: entity.clone(),
+                parameter_range: DirectedParameterRange::new([0.25, 0.75]).unwrap(),
+                reversed: true,
+            }],
+            vec![],
+        )
+        .unwrap();
+        let value = PlanarProfileRef::sketch_regions(sketch.clone(), vec![region]).unwrap();
+        let selection = planar(&value, &[]).unwrap();
+        let Picks::Named(picks) = selection.picks else {
+            panic!("expected region")
+        };
+        let PickTarget::SketchRegion {
+            sketch: actual,
+            region,
+        } = &picks.as_slice()[0].target
+        else {
+            panic!("expected region")
+        };
+        assert_eq!(actual, &sketch);
+        assert_eq!(region.outer[0].entity, entity);
+        assert_eq!(
+            region.outer[0]
+                .interval
+                .unwrap()
+                .map(cadmpeg_ir::scalar::FiniteReal::get),
+            [0.25, 0.75]
+        );
+        assert_eq!(region.outer[0].reversed, Some(true));
+        assert_eq!(region.holes, Some(vec![]));
+    }
+
+    #[test]
+    fn historical_faces_keep_coplanar_slots_and_nurbs_witnesses() {
+        use cadmpeg_ir::features::evaluation::{
+            FeatureInputTopology, HistoricalFaceGeometry, HistoricalFaceSurface,
+        };
+        use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+        use cadmpeg_ir::math::{Point3, Vector3};
+        let feature = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#test").unwrap();
+        let prefix = crate::ids::feature_input_prefix(&feature, 7);
+        let state = crate::ids::history_input_state_id(&prefix);
+        let faces = [
+            crate::ids::history_input_face_id(&prefix, 11),
+            crate::ids::history_input_face_id(&prefix, 12),
+            crate::ids::history_input_face_id(&prefix, 13),
+        ];
+        let surface = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap();
+        let nurbs = NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceLanes::new(
+                vec![
+                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                    vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 1.0)],
+                ],
+                None,
+            ),
+            false,
+        )
+        .unwrap();
+        let mut model = cadmpeg_ir::document::Model::default();
+        model.feature_input_topologies.push(FeatureInputTopology {
+            id: state.clone(),
+            input_of: feature.clone(),
+            bodies: DistinctMembers::default(),
+            faces: faces.to_vec().try_into().unwrap(),
+            edges: DistinctMembers::default(),
+            vertices: DistinctMembers::default(),
+            edge_geometry: Vec::new(),
+            face_owners: Vec::new(),
+            face_geometry: faces
+                .iter()
+                .enumerate()
+                .map(|(index, face)| HistoricalFaceGeometry {
+                    face: face.clone(),
+                    surface: if index == 2 {
+                        HistoricalFaceSurface::Nurbs(nurbs.clone())
+                    } else {
+                        HistoricalFaceSurface::Plane(surface)
+                    },
+                    reversed: false,
+                })
+                .collect(),
+            body_writers: Vec::new(),
+            native_ref: None,
+        });
+        let (selection, lost): (cadmpeg_ir::design::selection::SetSelection, _) = historical_faces(
+            &state,
+            faces.iter(),
+            &[],
+            &["f3d:selection#test".into()],
+            &model,
+            &feature,
+        )
+        .unwrap();
+        assert!(!lost);
+        let Picks::Named(picks) = selection.picks else {
+            panic!("expected faces")
+        };
+        assert_eq!(picks.as_slice().len(), 3);
+        assert!(matches!(
+            &picks.as_slice()[2].witness.as_ref().unwrap().surface,
+            Some(cadmpeg_ir::geometry::InlineSurface::Nurbs(_))
+        ));
+        let names: Vec<_> = picks
+            .as_slice()
+            .iter()
+            .map(|pick| &pick.native.as_ref().unwrap().value)
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                &NativeNameValue::Integers(vec![11]),
+                &NativeNameValue::Integers(vec![12]),
+                &NativeNameValue::Integers(vec![13])
+            ]
+        );
+    }
 
     #[test]
     fn historical_edge_keeps_its_input_state_witness() {

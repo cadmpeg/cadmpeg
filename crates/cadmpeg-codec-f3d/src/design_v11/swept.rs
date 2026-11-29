@@ -12,7 +12,9 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{
     DraftNeutral, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HoleDraft,
 };
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, NativeOption, SolidOutput};
+use cadmpeg_ir::design::options::{
+    BodyForm, Boolean, BooleanOp, NativeOption, SolidOutput, Targets,
+};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::features::extents::{
     ExtrudeDirection as OldDirection, ExtrudeExtent, ExtrudeStart, LinearTermination,
@@ -76,13 +78,13 @@ pub(super) fn project(
         let parameters = owned_parameters
             .get(&feature.id)
             .map_or(&[][..], Vec::as_slice);
-        if let Some((value, mut omitted, face_losses)) = extrude(
+        if let Some((value, omitted, face_losses)) = extrude(
             operation,
             &feature.id,
             model,
+            sketches,
             &feature_ids,
-            legacy_parameters,
-            parameters,
+            (legacy_parameters, parameters),
             source
                 .native_ref
                 .as_deref()
@@ -94,12 +96,22 @@ pub(super) fn project(
                     feature.id, reason
                 )));
             }
-            if !selections::stated(&value.profile, sketches, &feature_ids) {
-                omitted.push("the profile's unstated sketch or feature");
-            }
-            if omitted.is_empty() {
+            if omitted.iter().all(|reason| {
+                matches!(
+                    *reason,
+                    "the profile selection"
+                        | "the resolved profile faces"
+                        | "the profile's unstated sketch or feature"
+                        | "the extent"
+                        | "the distance parameter binding"
+                        | "the unresolved direction"
+                        | "the direction selection"
+                        | "the explicit direction vector"
+                )
+            }) {
                 feature.definition.operation = FeatureOperation::Extrude(Box::new(value));
-            } else {
+            }
+            if !omitted.is_empty() {
                 losses.push(F3dLossCode::FeatureSweptDesignOperandOmitted.note(format!(
                     "feature {}: the design extrude does not state {}.",
                     feature.id,
@@ -137,7 +149,10 @@ pub(super) fn project(
 }
 
 pub(super) fn output(op: OldBoolean, solid: Option<bool>) -> SolidOutput {
-    let apply = |op| Boolean::Apply { op, targets: None };
+    let apply = |op| Boolean::Apply {
+        op,
+        targets: Some(Targets::Selected(selections::unread_empty())),
+    };
     SolidOutput {
         body: solid.map(|solid| {
             if solid {
@@ -526,9 +541,12 @@ fn extrude(
     value: &OldOperation,
     feature: &FeatureId,
     model: &cadmpeg_ir::document::Model,
+    sketches: &super::sketch::Sketches,
     features: &BTreeSet<FeatureId>,
-    legacy_parameters: &[&cadmpeg_ir::features::parameters::DesignParameter],
-    parameters: &[&DesignParameter],
+    (legacy_parameters, parameters): (
+        &[&cadmpeg_ir::features::parameters::DesignParameter],
+        &[&DesignParameter],
+    ),
     scope: Option<&crate::records::feature::scope::DesignParameterScope>,
 ) -> Option<(Extrude, Vec<&'static str>, Vec<&'static str>)> {
     let OldOperation::Extrude {
@@ -551,19 +569,22 @@ fn extrude(
     let historical = profile
         .planar()
         .and_then(|profile| selections::historical_profile(profile, model, feature));
-    let profile = match historical {
+    let mut profile = match historical {
         Some((selection, lost)) => {
             if lost {
                 omitted.push("the resolved profile faces");
             }
             selection
         }
-        None => selections::profile(profile, &model.sketches, &model.sketch_entities)
-            .unwrap_or_else(|_| {
-                omitted.push("the profile selection");
-                selections::unread_empty()
-            }),
+        None => selections::profile(profile, &model.sketches).unwrap_or_else(|_| {
+            omitted.push("the profile selection");
+            selections::unread_empty()
+        }),
     };
+    if !selections::stated(&profile, sketches, features) {
+        omitted.push("the profile's unstated sketch or feature");
+        profile = selections::unread_empty();
+    }
     let direction = match source_direction {
         OldDirection::ProfileNormal {} => Some(ExtrudeDirection::ProfileNormal {
             reversed: Some(Dimension::Literal(false)),
@@ -573,11 +594,76 @@ fn extrude(
         }),
         OldDirection::Unresolved {} => {
             omitted.push("the unresolved direction");
-            None
+            Some(ExtrudeDirection::Along {
+                direction: Box::new(Construction {
+                    inputs: vec![ConstructionInput {
+                        role: None,
+                        reference: Some(InputReference::Picks(selections::unread_empty())),
+                        value: None,
+                        reversed: None,
+                    }],
+                    resolved: None,
+                    after: Vec::new(),
+                    solution: None,
+                    mode: None,
+                    resolved_in: BTreeMap::new(),
+                }),
+                lengths_along_normal: length_along_profile_normal.map(Dimension::Literal),
+            })
         }
-        OldDirection::Explicit { .. } => {
-            omitted.push("the explicit direction");
-            None
+        OldDirection::Explicit { vector, source } => {
+            use cadmpeg_ir::features::extents::ExtrusionDirectionSource;
+            let input = match source {
+                Some(ExtrusionDirectionSource::Custom {}) => None,
+                Some(ExtrusionDirectionSource::ProfileNormal {}) => Some(ConstructionInput {
+                    role: Some(InputRole {
+                        subject: Subject::Whole,
+                        relation: Relation::Perpendicular,
+                    }),
+                    reference: Some(InputReference::Picks(profile.clone())),
+                    value: None,
+                    reversed: None,
+                }),
+                Some(ExtrusionDirectionSource::Edge { reference }) => {
+                    let selection = super::revolve::path(reference)
+                        .ok()
+                        .filter(|selection| selections::stated(selection, sketches, features))
+                        .unwrap_or_else(|| {
+                            omitted.push("the direction selection");
+                            selections::unread_empty()
+                        });
+                    Some(ConstructionInput {
+                        role: Some(InputRole {
+                            subject: Subject::Whole,
+                            relation: Relation::Parallel,
+                        }),
+                        reference: Some(InputReference::Picks(selection)),
+                        value: None,
+                        reversed: None,
+                    })
+                }
+                None => Some(ConstructionInput {
+                    role: None,
+                    reference: Some(InputReference::Picks(selections::unread_empty())),
+                    value: None,
+                    reversed: None,
+                }),
+            };
+            let resolved = cadmpeg_ir::units::UnitVector3::normalized_nonzero((*vector).into());
+            if resolved.is_none() {
+                omitted.push("the explicit direction vector");
+            }
+            Some(ExtrudeDirection::Along {
+                direction: Box::new(Construction {
+                    inputs: input.into_iter().collect(),
+                    resolved,
+                    after: Vec::new(),
+                    solution: None,
+                    mode: None,
+                    resolved_in: BTreeMap::new(),
+                }),
+                lengths_along_normal: length_along_profile_normal.map(Dimension::Literal),
+            })
         }
     };
     let source_start = scope
@@ -803,7 +889,9 @@ fn extrude(
     if inner_wire_taper.is_some() {
         omitted.push("the inner-wire taper");
     }
-    if length_along_profile_normal.is_some() {
+    if length_along_profile_normal.is_some()
+        && !matches!(direction, Some(ExtrudeDirection::Along { .. }))
+    {
         omitted.push("the normal-length control");
     }
     if allow_multi_profile_faces.is_some() {
@@ -837,6 +925,16 @@ mod tests {
     use cadmpeg_ir::features::extents::ExtrudeSide;
     use cadmpeg_ir::features::selections::DistinctMembers;
     use cadmpeg_ir::scalar::{FiniteReal, NonZeroLength};
+
+    #[test]
+    fn boolean_targets_are_unread_in_a_timeline() {
+        for operation in [OldBoolean::Join, OldBoolean::Cut, OldBoolean::Intersect] {
+            let result = output(operation, Some(true));
+            assert!(matches!(result.boolean,
+                Some(Boolean::Apply { targets: Some(Targets::Selected(selection)), .. })
+                    if matches!(selection.picks, cadmpeg_ir::design::selection::Picks::Unread)));
+        }
+    }
 
     fn parameter(feature: &FeatureId, role: &str, value: f64) -> DesignParameter {
         DesignParameter {
@@ -1272,5 +1370,42 @@ mod tests {
             })
         );
         assert!(losses.is_empty());
+
+        let mut source = model.features[0]
+            .evaluation
+            .definition()
+            .operation()
+            .clone();
+        let OldOperation::Extrude { direction, .. } = &mut source else {
+            panic!("extrude")
+        };
+        *direction = OldDirection::Unresolved {};
+        model.features[0]
+            .evaluation
+            .set_definition(LegacyDefinition::Operation(source));
+        losses.clear();
+        project(
+            &mut features,
+            &model,
+            &super::super::sketch::Sketches::default(),
+            &[],
+            &[],
+            &mut losses,
+        );
+        let FeatureOperation::Extrude(extrude) = &features[0].definition.operation else {
+            panic!("expected a partial extrusion")
+        };
+        assert!(
+            matches!(&extrude.direction, Some(ExtrudeDirection::Along { direction, .. }) if matches!(&direction.inputs[0].reference, Some(InputReference::Picks(selection)) if matches!(selection.picks, Picks::Unread)))
+        );
+        assert_eq!(
+            extrude.span,
+            Some(Span::Between {
+                start: Box::new(Limit::AtOrigin),
+                end: Box::new(Limit::Amount(Dimension::Literal(Length::new(8.0).unwrap()))),
+            })
+        );
+        assert!(matches!(extrude.output.boolean, Some(Boolean::NewBody)));
+        assert_eq!(losses.len(), 1);
     }
 }

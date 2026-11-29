@@ -22,7 +22,8 @@ use crate::design::ops::sketch::{
 };
 use crate::design::options::NativeOptions;
 use crate::design::selection::{
-    MemberOrder, Members, PickDomain, PickTarget, Picked, Picks, RuleTerm, Selection, SketchRegion,
+    MemberOrder, Members, PickDomain, PickTarget, Picked, Picks, RuleTerm, Selection,
+    SketchLoopUse, SketchRegion,
 };
 use crate::document::Design;
 use crate::sketches::SketchId;
@@ -45,6 +46,7 @@ use crate::design::selection::SelectionRule;
 pub(super) struct WireFound<'a> {
     pub(super) native_keys: Vec<(&'a str, &'a NativeOptions, &'a NativeOptions)>,
     pub(super) sketch_regions: Vec<(&'a SketchId, &'a SketchRegion)>,
+    pub(super) sketch_loops: Vec<(&'a SketchId, &'a [Vec<SketchLoopUse>])>,
 }
 
 impl<'a> WireFound<'a> {
@@ -65,6 +67,7 @@ pub(super) fn walk_design(design: &Design) -> WireFound<'_> {
     let mut out = WireFound {
         native_keys: Vec::new(),
         sketch_regions: Vec::new(),
+        sketch_loops: Vec::new(),
     };
     let Design {
         scopes,
@@ -198,6 +201,7 @@ impl WireWalk for PickTarget {
     fn walk_wire<'a>(&'a self, _owner: &'a str, out: &mut WireFound<'a>) {
         match self {
             Self::SketchRegion { sketch, region } => out.sketch_regions.push((sketch, region)),
+            Self::SketchLoops { sketch, loops } => out.sketch_loops.push((sketch, loops)),
             Self::Entity(_)
             | Self::Native { .. }
             | Self::Sketch(_)

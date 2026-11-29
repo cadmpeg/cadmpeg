@@ -275,6 +275,8 @@ pub(super) fn stored_regions(
             .map(|usage| BoundaryUse {
                 entity: usage.entity.clone(),
                 fragment: None,
+                interval: None,
+                reversed: None,
             })
             .collect()
     };
@@ -285,7 +287,7 @@ pub(super) fn stored_regions(
             outer.insert(index, regions.len());
             regions.push(SketchRegion {
                 outer: uses(index),
-                holes: Vec::new(),
+                holes: Some(Vec::new()),
             });
         }
     }
@@ -295,7 +297,10 @@ pub(super) fn stored_regions(
                 .iter()
                 .copied()
                 .find(|&candidate| parents[candidate].len() + 1 == containers.len())?;
-            regions[*outer.get(&parent)?].holes.push(uses(index));
+            regions[*outer.get(&parent)?]
+                .holes
+                .as_mut()?
+                .push(uses(index));
         }
     }
     (!regions.is_empty()).then_some(regions)

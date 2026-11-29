@@ -1027,7 +1027,7 @@ fn state_zero_inner_loop_stays_ordinary_and_outside_the_solid_profile() {
             .collect::<Vec<_>>(),
         expected
     );
-    assert!(region.holes.is_empty());
+    assert!(region.holes.as_ref().unwrap().is_empty());
     for id in &inner {
         let entity = ir
             .design

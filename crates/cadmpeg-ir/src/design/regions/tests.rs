@@ -770,7 +770,7 @@ fn a_hole_ring_carries_fragments() {
     .expect("region");
     let region = region_of(&entities, region).expect("region");
     assert_eq!(region.outer.len(), 4);
-    let [hole] = region.holes.as_slice() else {
+    let [hole] = region.holes.as_ref().unwrap().as_slice() else {
         panic!("one hole");
     };
     assert_eq!(
@@ -840,7 +840,7 @@ fn a_trimmed_region_maps_onto_whole_pieces() {
     )
     .expect("region");
     assert_eq!(region.outer.len(), 4);
-    assert!(region.holes.is_empty());
+    assert!(region.holes.as_ref().unwrap().is_empty());
     // A use that ends away from a cut point refuses the region.
     let bad = vec![stored("bottom", [0.0, 0.25], false)];
     assert!(region_of(

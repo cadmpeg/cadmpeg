@@ -433,16 +433,22 @@ pub(super) fn sketch_region() -> SketchRegion {
             BoundaryUse {
                 entity: id("sketch-entity", 1),
                 fragment: None,
+                interval: None,
+                reversed: None,
             },
             BoundaryUse {
                 entity: id("sketch-entity", 2),
                 fragment: Some(Fragment { index: 0, count: 2 }),
+                interval: None,
+                reversed: None,
             },
         ],
-        holes: vec![vec![BoundaryUse {
+        holes: Some(vec![vec![BoundaryUse {
             entity: id("sketch-entity", 3),
             fragment: None,
-        }]],
+            interval: None,
+            reversed: None,
+        }]]),
     }
 }
 
@@ -459,6 +465,13 @@ pub(super) fn pick_targets() -> Vec<PickTarget> {
         PickTarget::SketchRegion {
             sketch: id("sketch", 1),
             region: sketch_region(),
+        },
+        PickTarget::SketchLoops {
+            sketch: id("sketch", 1),
+            loops: vec![vec![crate::design::selection::SketchLoopUse {
+                entity: id("sketch-entity", 1),
+                reversed: true,
+            }]],
         },
         PickTarget::SketchFrame {
             sketch: id("sketch", 1),

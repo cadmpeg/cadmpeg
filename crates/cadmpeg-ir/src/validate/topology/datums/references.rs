@@ -336,7 +336,11 @@ impl References<'_, '_, '_> {
                     EntityKind::Sketch,
                     "selection target must name a sketch",
                 );
-                for boundary in region.outer.iter().chain(region.holes.iter().flatten()) {
+                for boundary in region
+                    .outer
+                    .iter()
+                    .chain(region.holes.iter().flatten().flatten())
+                {
                     self.require(
                         boundary.entity.as_str(),
                         EntityKind::SketchEntity,
@@ -353,6 +357,34 @@ impl References<'_, '_, '_> {
                             crate::rule!(
                                 "topology.datum-axis-region-boundary-must-belong",
                                 "datum-axis region boundary must belong to its selected sketch"
+                            ),
+                        );
+                    }
+                }
+            }
+            PickTarget::SketchLoops { sketch, loops } => {
+                self.require(
+                    sketch.as_str(),
+                    EntityKind::Sketch,
+                    "selection target must name a sketch",
+                );
+                for usage in loops.iter().flatten() {
+                    self.require(
+                        usage.entity.as_str(),
+                        EntityKind::SketchEntity,
+                        "loop use must name a sketch entity",
+                    );
+                    if self
+                        .ids
+                        .sketch_entities(usage.entity.as_str(), crate::index::StandardIndex)
+                        .is_some_and(|entity| &entity.sketch != sketch)
+                    {
+                        super::error(
+                            self.findings,
+                            self.owner,
+                            crate::rule!(
+                                "topology.datum-axis-loop-use-must-belong",
+                                "datum-axis loop use must belong to its selected sketch"
                             ),
                         );
                     }

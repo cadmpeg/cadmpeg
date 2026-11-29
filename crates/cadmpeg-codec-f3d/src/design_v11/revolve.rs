@@ -165,7 +165,7 @@ fn span(
     })
 }
 
-fn path(value: &PathRef) -> Result<OrderedSelection, &'static str> {
+pub(super) fn path(value: &PathRef) -> Result<OrderedSelection, &'static str> {
     match value {
         PathRef::Native(native) | PathRef::Unresolved(native) => selections::unread(Some(native)),
         PathRef::Sketch(id) => {
@@ -309,7 +309,7 @@ pub(super) fn project(
                 }
                 selection
             } else {
-                match selections::planar(value, &model.sketches, &model.sketch_entities) {
+                match selections::planar(value, &model.sketches) {
                     Ok(selection) if selections::stated(&selection, sketches, features) => {
                         selection
                     }

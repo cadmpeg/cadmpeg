@@ -18,8 +18,8 @@ use super::refs::{ConfigurationRef, EntityRef, Evaluated, Member, Position, Stat
 use super::selection::{
     Anchor, BoundaryUse, Continuity, DatumPart, DefinitionRef, Fragment, Keyed, MemberOrder,
     Members, NativeOwner, OccurrencePath, Ordered, PathStep, PickContext, PickDomain, PickTarget,
-    Picked, Picks, PrincipalEntity, Propagation, RuleTerm, Selection, SelectionRule, SketchRegion,
-    StepRef, Unordered, Witness,
+    Picked, Picks, PrincipalEntity, Propagation, RuleTerm, Selection, SelectionRule, SketchLoopUse,
+    SketchRegion, StepRef, Unordered, Witness,
 };
 use super::units::UnitSystem;
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
@@ -176,7 +176,7 @@ rewrite_enum!(Picks<O>, [O: MemberOrder]; {Unread, Named(value), Rule {terms, ex
 rewrite_record!(Picked, []; {target, context, native, domain, witness, resolved});
 rewrite_enum!(PickTarget, []; {
     Entity(value), Native {within}, Sketch(value), SketchEntity(value), SpatialSketchEntity(value),
-    SketchRegion {sketch, region}, SketchFrame {sketch, entity}, Datum {feature, part},
+    SketchRegion {sketch, region}, SketchLoops {sketch, loops}, SketchFrame {sketch, entity}, Datum {feature, part},
     Principal {entity, container}, Feature(value), FeatureResult(value), TemplateInput {instance, input},
     Component,
 });
@@ -192,7 +192,8 @@ rewrite_record!(RuleTerm<O>, [O: MemberOrder]; {rule, seeds, propagation});
 rewrite_enum!(SelectionRule, []; {Explicit, All {kind}, Of {kind}, LoopEdges, Boundary, Chain {end}, Region {boundary}, Intersection {with}, Affected, Native(literal)});
 rewrite_enum!(Propagation, []; {Off, Minimal, Connected {continuity, angle, gap}, Native(literal)});
 rewrite_record!(SketchRegion, []; {outer, holes});
-rewrite_record!(BoundaryUse, []; {entity, fragment});
+rewrite_record!(SketchLoopUse, []; {entity}; literal {reversed});
+rewrite_record!(BoundaryUse, []; {entity, fragment, interval}; literal {reversed});
 rewrite_scalar!(Ordered);
 rewrite_scalar!(Unordered);
 

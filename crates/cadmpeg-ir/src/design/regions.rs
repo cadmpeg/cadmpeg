@@ -707,6 +707,8 @@ impl Arrangement {
             .map(|step| BoundaryUse {
                 entity: step.entity,
                 fragment: step.fragment,
+                interval: None,
+                reversed: None,
             })
             .collect())
     }
@@ -725,10 +727,12 @@ impl Arrangement {
     ) -> Projected<SketchRegion> {
         Ok(SketchRegion {
             outer: self.ring(outer, false)?,
-            holes: holes
-                .iter()
-                .map(|hole| self.ring(hole, true))
-                .collect::<Projected<_>>()?,
+            holes: Some(
+                holes
+                    .iter()
+                    .map(|hole| self.ring(hole, true))
+                    .collect::<Projected<_>>()?,
+            ),
         })
     }
 }

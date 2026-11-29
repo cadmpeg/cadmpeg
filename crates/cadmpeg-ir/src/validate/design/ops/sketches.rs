@@ -341,6 +341,10 @@ pub(super) fn check_sketches(
         &crate::sketches::SketchId,
         &crate::design::selection::SketchRegion,
     )],
+    sketch_loops: &[(
+        &crate::sketches::SketchId,
+        &[Vec<crate::design::selection::SketchLoopUse>],
+    )],
     findings: &mut Vec<Finding>,
 ) {
     let sketches = Sketches::new(index);
@@ -369,6 +373,48 @@ pub(super) fn check_sketches(
     check_space::<Spatial>(index, &sketches, findings);
     check_block_cycles(index, findings);
     check_regions(index, sketch_regions, findings);
+    check_loops(index, sketch_loops, findings);
+}
+
+fn check_loops(
+    index: &DesignRecords<'_>,
+    selections: &[(
+        &crate::sketches::SketchId,
+        &[Vec<crate::design::selection::SketchLoopUse>],
+    )],
+    findings: &mut Vec<Finding>,
+) {
+    for &(sketch, loops) in selections {
+        if loops.is_empty() || loops.iter().any(Vec::is_empty) {
+            error(
+                findings,
+                sketch.as_str(),
+                crate::rule!(
+                    "design.sketchloops-empty",
+                    "a SketchLoops selection or one of its loops is empty"
+                ),
+            );
+        }
+        for usage in loops.iter().flatten() {
+            let entity = index.sketch_entities.get(usage.entity.as_str()).copied();
+            let valid = entity.is_some_and(|entity| {
+                &entity.sketch == sketch
+                    && entity.construction != Some(true)
+                    && curve(entity).is_none_or(|c| Planar::shape(c) != Shape::Point)
+            });
+            if !valid {
+                error(
+                    findings,
+                    sketch.as_str(),
+                    crate::rule!(
+                    "design.sketchloops-use-names-no-non-construction-curve",
+                    "a SketchLoops use names {}, which is no non-construction curve of the sketch",
+                    usage.entity.as_str()
+                ),
+                );
+            }
+        }
+    }
 }
 
 /// Each sketch's owner exists and owns it by its operation, its overrides,
@@ -1665,7 +1711,31 @@ pub(super) fn check_regions(
                 ),
             );
         }
-        for boundary in region.outer.iter().chain(region.holes.iter().flatten()) {
+        for boundary in region
+            .outer
+            .iter()
+            .chain(region.holes.iter().flatten().flatten())
+        {
+            if boundary.fragment.is_some() && boundary.interval.is_some() {
+                error(
+                    findings,
+                    at,
+                    crate::rule!(
+                        "design.sketchregion-boundary-has-fragment-and-interval",
+                        "a SketchRegion boundary has both a fragment and an interval"
+                    ),
+                );
+            }
+            if boundary.interval.is_some_and(|[start, end]| start == end) {
+                error(
+                    findings,
+                    at,
+                    crate::rule!(
+                        "design.sketchregion-boundary-interval-is-empty",
+                        "a SketchRegion boundary interval has equal endpoints"
+                    ),
+                );
+            }
             let entity = index.sketch_entities.get(boundary.entity.as_str()).copied();
             let curve = entity.is_some_and(|entity| {
                 &entity.sketch == sketch

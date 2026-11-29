@@ -505,7 +505,14 @@ fn every_design_type_round_trips() {
             ProjectionDirection::Native(text("nx:vector")),
         ],
     );
-    report.check("SketchRegion", vec![fixtures::sketch_region()]);
+    let mut unread_holes = fixtures::sketch_region();
+    unread_holes.holes = None;
+    let mut no_holes = unread_holes.clone();
+    no_holes.holes = Some(Vec::new());
+    report.check(
+        "SketchRegion",
+        vec![fixtures::sketch_region(), unread_holes, no_holes],
+    );
     report.check("BoundaryUse", fixtures::sketch_region().outer);
     report.check("Fragment", vec![Fragment { index: 2, count: 5 }]);
     report.check("InstanceIndex", vec![InstanceIndex(vec![0, 3, -1])]);

@@ -1330,8 +1330,10 @@ fn a_profile_region_has_an_outer_boundary_of_curves() {
         outer: vec![crate::design::selection::BoundaryUse {
             entity: id("sketch-entity", "start"),
             fragment: None,
+            interval: None,
+            reversed: None,
         }],
-        holes: Vec::new(),
+        holes: Some(Vec::new()),
     };
     let mut picking = extrude();
     picking.profile = named(vec![pick(PickTarget::SketchRegion {
@@ -1340,6 +1342,29 @@ fn a_profile_region_has_an_outer_boundary_of_curves() {
     })]);
     ir.design.features[1].definition.operation = FeatureOperation::Extrude(Box::new(picking));
     assert_finding(&ir, "which is no non-construction curve of the sketch");
+}
+
+#[test]
+fn a_region_interval_has_distinct_endpoints_and_no_fragment() {
+    use crate::design::selection::{BoundaryUse, Fragment, SketchRegion};
+    use crate::scalar::FiniteReal;
+    let mut ir = sketched();
+    let mut picking = extrude();
+    picking.profile = named(vec![pick(PickTarget::SketchRegion {
+        sketch: sketch_id("profile"),
+        region: SketchRegion {
+            outer: vec![BoundaryUse {
+                entity: id("sketch-entity", "start"),
+                fragment: Some(Fragment { index: 0, count: 2 }),
+                interval: Some([FiniteReal::new(1.0).unwrap(); 2]),
+                reversed: Some(false),
+            }],
+            holes: None,
+        },
+    })]);
+    ir.design.features[1].definition.operation = FeatureOperation::Extrude(Box::new(picking));
+    assert_finding(&ir, "both a fragment and an interval");
+    assert_finding(&ir, "interval has equal endpoints");
 }
 
 // ----------------------------------------------------------------- stated content only

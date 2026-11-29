@@ -1178,7 +1178,7 @@ fn whole_profile_regions_keep_outer_and_hole_members() {
     };
     assert_eq!(selected, &sketch);
     assert_eq!(region.outer[0].entity, ids[0]);
-    assert_eq!(region.holes[0][0].entity, ids[1]);
+    assert_eq!(region.holes.as_ref().unwrap()[0][0].entity, ids[1]);
 }
 
 #[test]
