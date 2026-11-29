@@ -449,6 +449,7 @@ fn a_release_that_stops_on_an_error_keeps_the_records_it_dropped() {
         part_entries: std::collections::BTreeMap::new(),
         lost: vec![(point.as_str().to_owned(), 0)],
         removed: crate::annotations::Removed::default(),
+        read_dropped: std::collections::BTreeSet::new(),
         stop: None,
         refusal: None,
     };
