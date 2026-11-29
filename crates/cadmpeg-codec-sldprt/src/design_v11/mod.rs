@@ -408,7 +408,7 @@ pub(crate) fn project(
         &typed.configured,
         read,
     ));
-    let (mut containers, current, unproduced, table, states, between) = if listed {
+    let (mut containers, current, mut unproduced, table, states, between) = if listed {
         let id = container_id(cadmpeg_ir::identity_key!("timeline"));
         let members = timeline.members();
         let (mut rollback, mut at) = match stated(&timeline.features, rollback) {
@@ -560,6 +560,7 @@ pub(crate) fn project(
         + states.records
         + between.evaluations.len()
         + between.records;
+    retain_unplaced_bodies(ir, &mut bodies, &mut unproduced, &states.retired, losses);
     ir.model
         .product_definitions
         .push(root(definition.clone(), length, bodies));
@@ -605,6 +606,35 @@ pub(crate) fn project(
         },
         annotations: annotations.build(),
     })
+}
+
+fn retain_unplaced_bodies(
+    ir: &CadIr,
+    bodies: &mut Vec<BodyId>,
+    unproduced: &mut BTreeSet<BodyId>,
+    retired: &BTreeMap<String, ConfigurationId>,
+    losses: &mut Vec<LossNote>,
+) {
+    let held = bodies.iter().collect::<HashSet<_>>();
+    let unplaced = ir
+        .geometry
+        .bodies
+        .iter()
+        .filter(|body| !held.contains(&body.id) && !retired.contains_key(body.id.as_str()))
+        .map(|body| body.id.clone())
+        .collect::<Vec<_>>();
+    if unplaced.is_empty() {
+        return;
+    }
+    losses.push(
+        SldprtLossCode::DesignConfigurationBodyUnplaced.note(format!(
+            "{} bodies outside the active configuration have no resolved stored state; \
+         the root definition retains them as unproduced geometry.",
+            unplaced.len()
+        )),
+    );
+    unproduced.extend(unplaced.iter().cloned());
+    bodies.extend(unplaced);
 }
 
 /// The unordered `Group` whose members are `features`, the owners of the

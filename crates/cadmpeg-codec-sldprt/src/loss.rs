@@ -549,6 +549,8 @@ pub(crate) enum SldprtLossCode {
     /// bodies of its scope: a scope with no root container has no position
     /// for the stored state of a configuration that is not active.
     DesignConfigurationStateUnplaced,
+    /// A retained body has no resolved configuration state.
+    DesignConfigurationBodyUnplaced,
     /// Configurations that are not active state no suppression of their
     /// own: the decoder reads one suppression per feature, from the feature
     /// tree, which every configuration shares (DI-110).
@@ -905,6 +907,7 @@ impl SldprtLossCode {
             Self::DesignParameterOwnerOutsideTimeline => "design.parameter-owner-outside-timeline",
             Self::DesignConfigurationActiveUnread => "design.configuration-active-unread",
             Self::DesignConfigurationStateUnplaced => "design.configuration-state-unplaced",
+            Self::DesignConfigurationBodyUnplaced => "design.configuration-body-unplaced",
             Self::DesignConfigurationSuppressionUnread => "design.configuration-suppression-unread",
             Self::DesignConfigurationParameterUnread => "design.configuration-parameter-unread",
             Self::DesignConfigurationDefinitionUnstated => {
@@ -1137,6 +1140,7 @@ impl SldprtLossCode {
             | Self::DesignParameterOwnerOutsideTimeline
             | Self::DesignConfigurationActiveUnread
             | Self::DesignConfigurationStateUnplaced
+            | Self::DesignConfigurationBodyUnplaced
             | Self::DesignConfigurationSuppressionUnread
             | Self::DesignConfigurationDefinitionUnstated
             | Self::DesignConfigurationParameterUnread
@@ -1267,6 +1271,7 @@ impl SldprtLossCode {
             | Self::DesignParameterOwnerOutsideTimeline
             | Self::DesignConfigurationActiveUnread
             | Self::DesignConfigurationStateUnplaced
+            | Self::DesignConfigurationBodyUnplaced
             | Self::DesignConfigurationSuppressionUnread
             | Self::DesignConfigurationDefinitionUnstated
             | Self::DesignConfigurationParameterUnread
@@ -1815,6 +1820,7 @@ mod tests {
                 "design.parameter-owner-outside-timeline",
                 "design.configuration-active-unread",
                 "design.configuration-state-unplaced",
+                "design.configuration-body-unplaced",
                 "design.configuration-suppression-unread",
                 "design.configuration-definition-unstated",
                 "design.configuration-parameter-unread",

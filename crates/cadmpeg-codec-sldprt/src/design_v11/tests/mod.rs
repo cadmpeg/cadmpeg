@@ -1886,3 +1886,53 @@ fn root_states_length_without_an_unread_angle() {
     assert_eq!(units.length, UnitSymbol::In);
     assert_eq!(units.angle, None);
 }
+
+#[test]
+fn unresolved_configuration_bodies_are_owned_and_unproduced() {
+    let ir = part_with_history(b"", &[("Boss", "Boss", 1)]);
+    let body = ir.geometry.bodies[0].id.clone();
+    let mut bodies = Vec::new();
+    let mut unproduced = std::collections::BTreeSet::new();
+    let mut losses = Vec::new();
+    super::retain_unplaced_bodies(
+        &ir,
+        &mut bodies,
+        &mut unproduced,
+        &std::collections::BTreeMap::new(),
+        &mut losses,
+    );
+    assert_eq!(bodies, [body.clone()]);
+    assert_eq!(unproduced, std::collections::BTreeSet::from([body]));
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        SldprtLossCode::DesignConfigurationBodyUnplaced.kind()
+    );
+
+    super::retain_unplaced_bodies(
+        &ir,
+        &mut bodies,
+        &mut unproduced,
+        &std::collections::BTreeMap::new(),
+        &mut losses,
+    );
+    assert_eq!(losses.len(), 1);
+    assert_eq!(bodies.len(), 1);
+}
+
+#[test]
+fn resolved_configuration_bodies_stay_in_their_evaluation() {
+    let ir = part_with_history(b"", &[("Boss", "Boss", 1)]);
+    let body = ir.geometry.bodies[0].id.clone();
+    let retired = std::collections::BTreeMap::from([(
+        body.as_str().to_owned(),
+        cadmpeg_ir::features::ConfigurationId::mint("test:model:configuration#other").unwrap(),
+    )]);
+    let mut bodies = Vec::new();
+    let mut unproduced = std::collections::BTreeSet::new();
+    let mut losses = Vec::new();
+    super::retain_unplaced_bodies(&ir, &mut bodies, &mut unproduced, &retired, &mut losses);
+    assert!(bodies.is_empty());
+    assert!(unproduced.is_empty());
+    assert!(losses.is_empty());
+}
