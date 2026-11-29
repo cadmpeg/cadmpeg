@@ -16754,20 +16754,6 @@
           "additionalProperties": false
         },
         {
-          "description": "A design feature whose removed volume is the volume a manufacturing\noperation machines.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "material_removal"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        },
-        {
           "description": "A feature defined by stored geometry.",
           "type": "object",
           "properties": {
@@ -29525,11 +29511,6 @@
           "description": "A mirror of components.",
           "type": "string",
           "const": "mirror_components"
-        },
-        {
-          "description": "A material removal.",
-          "type": "string",
-          "const": "material_removal"
         }
       ]
     },
