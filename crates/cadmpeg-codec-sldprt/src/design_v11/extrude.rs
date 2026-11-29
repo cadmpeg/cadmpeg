@@ -12,8 +12,9 @@
 //! cannot see. An extrude whose sketch stays `Unresolved` still binds its
 //! blind depths, each a length.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
@@ -21,6 +22,7 @@ use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput, SymmetricMeasure,
 };
+use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features as v10;
 use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
@@ -28,6 +30,7 @@ use cadmpeg_ir::features::operation_settings::BooleanOp as DecodedOp;
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureId, ParameterId};
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::units::UnitVector3;
 
 use super::profile_check::{Difference, Unchecked};
 use super::swept::{self, Before, Context};
@@ -129,12 +132,14 @@ fn extrude(
         return Err("the extrude states an option of another format");
     }
     let sketch = match profile {
-        ProfileRef::Planar(PlanarProfileRef::Sketch(sketch)) => Some(sketch),
+        ProfileRef::Planar(PlanarProfileRef::Sketch(sketch)) => Some(Some(sketch)),
         ProfileRef::Planar(PlanarProfileRef::Feature(owner)) => before
             .sketch_of
             .get(owner)
             .ok_or("the extrude's profile feature states no sketch")?
-            .as_ref(),
+            .as_ref()
+            .map(Some),
+        ProfileRef::Planar(PlanarProfileRef::Native(_)) => Some(None),
         _ => return Err("the extrude's profile is no whole sketch"),
     };
     let direction = match direction {
@@ -146,6 +151,23 @@ fn extrude(
                 reversed: Some(Dimension::Literal(true)),
             }
         }
+        cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
+            vector,
+            source: None,
+        } => ExtrudeDirection::Along {
+            direction: Box::new(Construction {
+                inputs: Vec::new(),
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: Some(
+                    UnitVector3::normalized_nonzero((*vector).into())
+                        .ok_or("the extrude's direction is degenerate")?,
+                ),
+                resolved_in: BTreeMap::new(),
+            }),
+            lengths_along_normal: None,
+        },
         _ => return Err("the extrude's direction is not the profile normal"),
     };
     if !matches!(
@@ -161,17 +183,32 @@ fn extrude(
             notes.assumed.clone_from(&depths.sole);
         }
     }
-    let sketch = sketch
-        .filter(|sketch| context.sketches.contains(*sketch))
-        .ok_or("the extrude's sketch is not stated")?;
-    if !before.preceding.contains(sketch) {
-        return Err("the extrude's sketch follows it in the timeline");
-    }
     let boolean = boolean(*op, before.body);
-    let profile = swept::profile(sketch, context, *solid == Some(true))?;
-    notes.profile = Some(profile.differences);
+    let profile = if let Some(sketch) = sketch.ok_or("the extrude's sketch is not stated")? {
+        if !context.sketches.contains(sketch) {
+            return Err("the extrude's sketch is not stated");
+        }
+        if !before.preceding.contains(sketch) {
+            return Err("the extrude's sketch follows it in the timeline");
+        }
+        let profile = swept::profile(sketch, context, *solid == Some(true))?;
+        notes.profile = Some(profile.differences);
+        profile.picks
+    } else if let ProfileRef::Planar(PlanarProfileRef::Native(native)) = profile {
+        Selection {
+            at: Anchor::Input,
+            picks: Picks::Unread,
+            native: Some(
+                vec![native.clone()]
+                    .try_into()
+                    .map_err(|_| "the extrude's profile is blank")?,
+            ),
+        }
+    } else {
+        return Err("the extrude's profile is no whole sketch");
+    };
     Ok(Extrude {
-        profile: profile.picks,
+        profile,
         loops: None,
         direction: Some(direction),
         origin: Some(ExtrudeOrigin::ProfilePlane),

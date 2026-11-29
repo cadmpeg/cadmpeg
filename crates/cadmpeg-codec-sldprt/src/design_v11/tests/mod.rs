@@ -1142,6 +1142,44 @@ fn timeline_feature<'a>(
 }
 
 #[test]
+fn an_extrude_keeps_a_native_profile_and_explicit_direction() {
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+    use cadmpeg_ir::design::selection::Picks;
+
+    let (mut ir, native) = sketch_and_extrude_from(
+        br#"<Keywords Name="Block"><Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">10mm</Dimension></Extrusion></Keywords>"#,
+    );
+    let definition = json::from_value(cadmpeg_core::json!({"kind": "operation", "value": {
+        "kind": "extrude", "value": {
+            "profile": {"kind": "planar", "value": {"kind": "native", "value": "profile"}},
+            "direction": {"kind": "explicit", "vector": {"x": 0.0, "y": 0.0, "z": 2.0}},
+            "start": {"kind": "profile_plane"},
+            "extent": {"kind": "one_sided", "side": {"termination": {"kind": "blind", "length": 10.0}}},
+            "op": "new_body", "solid": true
+        }
+    }})).unwrap();
+    ir.model
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Boss"))
+        .unwrap()
+        .evaluation
+        .edit(|current, _| *current = definition);
+    let (timeline, _, _) = typed_timeline(&ir, &native);
+    let FeatureOperation::Extrude(extrude) =
+        &timeline_feature(&timeline, "Boss").definition.operation
+    else {
+        panic!("expected typed extrude");
+    };
+    assert!(matches!(extrude.profile.picks, Picks::Unread));
+    assert!(extrude.profile.native.is_some());
+    let Some(ExtrudeDirection::Along { direction, .. }) = &extrude.direction else {
+        panic!("expected explicit direction");
+    };
+    assert_eq!(direction.resolved.unwrap().as_raw().z, 1.0);
+}
+
+#[test]
 fn a_one_sided_extrude_bound_to_its_only_dimension_names_it() {
     let (ir, native) = sketch_and_extrude_from(
         br#"<Keywords Name="Block">
