@@ -486,7 +486,7 @@ pub struct ProfileGeometry {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "super::deserialize_workpiece"
+        deserialize_with = "deserialize_workpiece"
     )]
     pub workpiece: Option<u32>,
     /// The profile's plane.
@@ -534,3 +534,4 @@ cadmpeg_core::named_optional_field!(deserialize_suppressed, ProcessDimension<boo
 cadmpeg_core::named_optional_field!(deserialize_tool_axis, ToolAxisControl, "tool_axis");
 cadmpeg_core::named_optional_field!(deserialize_tool_frame, Wcs, "tool_frame");
 cadmpeg_core::named_optional_field!(deserialize_tooling, Tooling, "tooling");
+cadmpeg_core::named_optional_field!(deserialize_workpiece, u32, "workpiece");
