@@ -3883,9 +3883,6 @@ fn is_presentation_or_style_record(record: &RawRecord) -> bool {
                 | "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION"
                 | "PRESENTATION_AREA"
                 | "PRESENTATION_VIEW"
-                | "STYLED_ITEM"
-                | "OVER_RIDING_STYLED_ITEM"
-                | "CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM"
                 | "PRESENTATION_STYLE_ASSIGNMENT"
                 | "PRESENTATION_STYLE_BY_CONTEXT"
         )
@@ -3958,6 +3955,17 @@ fn collect_unit_scope_members(
             continue;
         }
         if !members.insert(current) || record.partial("PCURVE").is_some() {
+            continue;
+        }
+        if let Some(target) = super::presentation::styled_item_target(record).or_else(|| {
+            let parameters = &record
+                .partial("CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM")?
+                .parameters;
+            parameters
+                .get(parameters.len().checked_sub(3)?)
+                .and_then(Value::reference)
+        }) {
+            pending.push(target);
             continue;
         }
         if let Some(mapped) = record.partial("MAPPED_ITEM") {

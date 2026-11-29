@@ -758,7 +758,6 @@ fn presentation_preserves_mixed_body_units_and_colors() {
     );
     for source in [STYLED.to_owned(), control, reversed, LARGE_STYLED.to_owned(),
         STYLED.replace("(#345),#170", "(#345),#68").replace("(#353),#325", "(#353),#223"),
-        STYLED.replace("#355=MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION", "#355=SHAPE_REPRESENTATION"),
         STYLED.replace("MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION", "GEOMETRIC_PRESENTATION_REPRESENTATION"),
         STYLED.replace("MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#346,#354),#8)", "(REPRESENTATION('',(#346,#354),#8) MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION())")
     ] {
@@ -802,17 +801,23 @@ fn geometric_owners_keep_unit_conflict_diagnostic() {
         "ENDSEC;\nEND-ISO",
         "#1000=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#325),#8);\nENDSEC;\nEND-ISO",
     );
-    let result = StepCodec::default()
-        .decode(
-            &mut Cursor::new(source.as_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("shared geometry");
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == StepLossCode::ConflictingRepresentationUnits.kind()));
+    let styled_owner = STYLED.replace(
+        "#355=MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",
+        "#355=SHAPE_REPRESENTATION",
+    );
+    for source in [source, styled_owner] {
+        let result = StepCodec::default()
+            .decode(
+                &mut Cursor::new(source.as_bytes()),
+                &DecodeOptions::default(),
+            )
+            .expect("shared geometry");
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == StepLossCode::ConflictingRepresentationUnits.kind()));
+    }
 }
 
 #[test]
@@ -821,24 +826,41 @@ fn draughting_model_keeps_its_length_unit() {
         "#330=ADVANCED_BREP_SHAPE_REPRESENTATION('inch box',(#329,#325),#12);",
         "#330=(DRAUGHTING_MODEL() REPRESENTATION('inch box',(#329,#325),#12));",
     );
-    let result = StepCodec::default()
-        .decode(
-            &mut Cursor::new(source.as_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("draughting unit scope");
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == StepLossCode::ConflictingRepresentationUnits.kind()));
-    for expected in [[2.54, 0.0, 0.0], [3.556, 1.016, 0.508]] {
-        assert!(result.ir().geometry.points.iter().any(|point| {
-            let position = point.position().get();
-            [position.x, position.y, position.z]
-                .into_iter()
-                .zip(expected)
-                .all(|(actual, expected)| (actual - expected).abs() < 1.0e-10)
-        }));
+    let styled_source = STYLED.replace(
+        "#330=ADVANCED_BREP_SHAPE_REPRESENTATION('inch box',(#329,#325),#12);",
+        "#330=(DRAUGHTING_MODEL() REPRESENTATION('inch box',(#354),#12));",
+    );
+    for source in [
+        source,
+        styled_source.clone(),
+        styled_source.replace(
+            "#354=STYLED_ITEM('color',(#353),#325)",
+            "#354=OVER_RIDING_STYLED_ITEM('color',(#353),#325,#346)",
+        ),
+        styled_source.replace(
+            "#354=STYLED_ITEM('color',(#353),#325)",
+            "#354=CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM('color',(#353),#325,#346,(#330))",
+        ),
+    ] {
+        let result = StepCodec::default()
+            .decode(
+                &mut Cursor::new(source.as_bytes()),
+                &DecodeOptions::default(),
+            )
+            .expect("draughting unit scope");
+        assert!(!result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == StepLossCode::ConflictingRepresentationUnits.kind()));
+        for expected in [[2.54, 0.0, 0.0], [3.556, 1.016, 0.508]] {
+            assert!(result.ir().geometry.points.iter().any(|point| {
+                let position = point.position().get();
+                [position.x, position.y, position.z]
+                    .into_iter()
+                    .zip(expected)
+                    .all(|(actual, expected)| (actual - expected).abs() < 1.0e-10)
+            }));
+        }
     }
 }
