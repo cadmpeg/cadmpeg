@@ -179,6 +179,7 @@ fn an_unpaired_thread_item_is_found_by_its_scope_record_item() {
 
 #[test]
 fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
+    const EPS_MM: f64 = 1e-9;
     let construction: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
         "form": "standard", "designation_offset": 0,
         "designation": "1/2-28 UNEF", "nominal_size_text": "0.5", "nominal_size": 0.5,
@@ -188,7 +189,6 @@ fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
     }))
     .unwrap();
     let projected = spec(&construction, None);
-    const EPS_MM: f64 = 1e-9;
     for (actual, expected) in [
         (projected.major_diameter, 12.7),
         (projected.minor_diameter, 11.0),
