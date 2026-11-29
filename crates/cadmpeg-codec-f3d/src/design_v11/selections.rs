@@ -515,7 +515,28 @@ pub(super) fn planar(
             );
             Ok(result)
         }
-        PlanarProfileRef::SketchProfiles { .. } => Err("selected loops have no region nesting"),
+        PlanarProfileRef::SketchProfiles { sketch, profiles } => {
+            let source = sketches
+                .iter()
+                .find(|item| &item.id == sketch)
+                .ok_or("profile sketch absent")?;
+            let nesting = crate::design::geometry::profile_nesting(source, entities)
+                .ok_or("selected loops have no region nesting")?;
+            selection(
+                profiles
+                    .iter()
+                    .map(|index| {
+                        let holes = nesting
+                            .get(*index as usize)
+                            .ok_or("profile loop absent")?
+                            .iter()
+                            .map(|hole| u32::try_from(*hole).map_err(|_| "profile loop overflow"))
+                            .collect::<Projected<Vec<_>>>()?;
+                        loop_region(sketch, *index, &holes)
+                    })
+                    .collect::<Projected<_>>()?,
+            )
+        }
         PlanarProfileRef::Faces(_) => Err("profile faces have no persistent input-state names"),
     }
 }
@@ -527,6 +548,193 @@ mod tests {
     use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::features::selections::DistinctMembers;
     use cadmpeg_ir::math::Point3;
+
+    fn circle_sketch(loop_count: usize) -> Sketch {
+        use cadmpeg_ir::sketches::{SketchEntityId, SketchEntityUse, SketchId, SketchPlacement};
+        Sketch {
+            id: SketchId::mint("synthetic:test:sketch#circles").unwrap(),
+            name: None,
+            configuration: None,
+            visible: None,
+            placement: SketchPlacement::try_resolved(
+                Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+            profiles: (0..loop_count)
+                .map(|index| {
+                    vec![SketchEntityUse {
+                        entity: SketchEntityId::mint(format!("synthetic:test:entity#{index}"))
+                            .unwrap(),
+                        reversed: false,
+                    }]
+                })
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap(),
+            native_ref: None,
+        }
+    }
+
+    fn circle_entities(sketch: &Sketch) -> Vec<SketchEntity> {
+        sketch
+            .profiles
+            .iter()
+            .map(|ring| {
+                SketchEntity::new(
+                    ring[0].entity.clone(),
+                    sketch.id.clone(),
+                    cadmpeg_ir::sketches::SketchGeometry::try_from(
+                        cadmpeg_ir::sketches::SketchGeometryDefinition::Circle {
+                            center: cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                            radius: cadmpeg_ir::scalar::Length::new(1.0).unwrap(),
+                        },
+                    )
+                    .unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sole_selected_loop_projects_without_nesting() {
+        let sketch = circle_sketch(1);
+        let profile = PlanarProfileRef::sketch_profiles(sketch.id.clone(), vec![0]).unwrap();
+        let entities = circle_entities(&sketch);
+        let expected = selection(vec![picked(PickTarget::SketchRegion {
+            sketch: sketch.id.clone(),
+            region: SketchRegion {
+                outer: vec![BoundaryUse {
+                    entity: sketch.profiles[0][0].entity.clone(),
+                    fragment: None,
+                }],
+                holes: vec![],
+            },
+        })])
+        .unwrap();
+        assert_eq!(planar(&profile, &[sketch], &entities).unwrap(), expected);
+    }
+
+    #[test]
+    fn sole_open_chain_requires_region_semantics() {
+        let sketch = circle_sketch(1);
+        let entity = SketchEntity::new(
+            sketch.profiles[0][0].entity.clone(),
+            sketch.id.clone(),
+            cadmpeg_ir::sketches::SketchGeometry::try_from(
+                cadmpeg_ir::sketches::SketchGeometryDefinition::Line {
+                    start: cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                    end: cadmpeg_ir::math::Point2::new(1.0, 0.0),
+                },
+            )
+            .unwrap(),
+        );
+        let profile = PlanarProfileRef::sketch_profiles(sketch.id.clone(), vec![0]).unwrap();
+        assert_eq!(
+            planar(&profile, &[sketch], &[entity]),
+            Err("selected loops have no region nesting")
+        );
+    }
+
+    fn two_circle_regions(center: f64, radius: f64) -> Projected<OrderedSelection> {
+        let sketch = circle_sketch(2);
+        let mut entities = circle_entities(&sketch);
+        entities[1] = SketchEntity::new(
+            sketch.profiles[1][0].entity.clone(),
+            sketch.id.clone(),
+            cadmpeg_ir::sketches::SketchGeometry::try_from(
+                cadmpeg_ir::sketches::SketchGeometryDefinition::Circle {
+                    center: cadmpeg_ir::math::Point2::new(center, 0.0),
+                    radius: cadmpeg_ir::scalar::Length::new(radius).unwrap(),
+                },
+            )
+            .unwrap(),
+        );
+        let profile = PlanarProfileRef::sketch_profiles(sketch.id.clone(), vec![0, 1]).unwrap();
+        planar(&profile, &[sketch], &entities)
+    }
+
+    fn hole_counts(selection: OrderedSelection) -> Vec<usize> {
+        let Picks::Named(picks) = selection.picks else {
+            panic!("expected regions")
+        };
+        picks
+            .as_slice()
+            .iter()
+            .map(|pick| {
+                let PickTarget::SketchRegion { region, .. } = &pick.target else {
+                    panic!("expected region")
+                };
+                region.holes.len()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn closed_line_loop_selects_region() {
+        use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::sketches::{
+            SketchEntityId, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
+        };
+        let mut sketch = circle_sketch(1);
+        let points = [
+            Point2::new(0.0, 0.0),
+            Point2::new(2.0, 0.0),
+            Point2::new(2.0, 2.0),
+            Point2::new(0.0, 2.0),
+        ];
+        let mut ring = Vec::new();
+        let mut entities = Vec::new();
+        for index in 0..4 {
+            let id = SketchEntityId::mint(format!("synthetic:test:line#{index}")).unwrap();
+            ring.push(SketchEntityUse {
+                entity: id.clone(),
+                reversed: false,
+            });
+            entities.push(SketchEntity::new(
+                id,
+                sketch.id.clone(),
+                SketchGeometry::try_from(SketchGeometryDefinition::Line {
+                    start: points[index],
+                    end: points[(index + 1) % 4],
+                })
+                .unwrap(),
+            ));
+        }
+        sketch.profiles = vec![ring].try_into().unwrap();
+        let profile = PlanarProfileRef::sketch_profiles(sketch.id.clone(), vec![0]).unwrap();
+        assert_eq!(
+            hole_counts(planar(&profile, &[sketch], &entities).unwrap()),
+            vec![0]
+        );
+    }
+
+    #[test]
+    fn disjoint_circles_select_discs() {
+        assert_eq!(
+            hole_counts(two_circle_regions(3.0, 1.0).unwrap()),
+            vec![0, 0]
+        );
+    }
+
+    #[test]
+    fn concentric_circles_select_annulus_and_disc() {
+        assert_eq!(
+            hole_counts(two_circle_regions(0.0, 0.5).unwrap()),
+            vec![1, 0]
+        );
+    }
+
+    #[test]
+    fn crossing_and_tangent_circles_refuse() {
+        for (center, radius) in [(1.0, 1.0), (2.0, 1.0), (0.0, 1.0), (0.5, 0.5)] {
+            assert_eq!(
+                two_circle_regions(center, radius),
+                Err("selected loops have no region nesting")
+            );
+        }
+    }
 
     #[test]
     fn historical_edge_keeps_its_input_state_witness() {

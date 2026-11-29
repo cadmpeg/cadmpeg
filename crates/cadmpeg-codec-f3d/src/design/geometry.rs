@@ -4552,6 +4552,103 @@ pub(super) fn profile_loops_are_independent(
     Ok(true)
 }
 
+const PROFILE_NESTING_JOIN_TOLERANCE: f64 = 1.0e-9;
+
+pub(crate) fn profile_nesting(
+    sketch: &cadmpeg_ir::sketches::Sketch,
+    entities: &[cadmpeg_ir::sketches::SketchEntity],
+) -> Option<Vec<Vec<usize>>> {
+    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+    let work = ProfileGeometryWork::new();
+    let mut boundaries = Vec::new();
+    for profile in &sketch.profiles {
+        if profile.iter().any(|use_| {
+            work.find_entity(entities, &use_.entity)
+                .is_none_or(|entity| entity.sketch != sketch.id)
+        }) {
+            return None;
+        }
+        let circle = if let [use_] = profile.as_slice() {
+            let entity = work.find_entity(entities, &use_.entity)?;
+            if let SketchGeometryDefinition::Circle { center, radius } =
+                *entity.geometry.definition()
+            {
+                Some(ProfileBoundary::Circle {
+                    center: center.get(),
+                    radius,
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let boundary = circle
+            .or_else(|| {
+                line_profile_vertices(profile, entities, PROFILE_NESTING_JOIN_TOLERANCE, &work)
+                    .map(ProfileBoundary::Polygon)
+            })
+            .or_else(|| {
+                circular_arc_profile_segments(
+                    profile,
+                    entities,
+                    PROFILE_NESTING_JOIN_TOLERANCE,
+                    &work,
+                )
+                .map(ProfileBoundary::CircularArcLoop)
+            })?;
+        if let ProfileBoundary::Polygon(vertices) = &boundary {
+            let area = polygon_edges(vertices)
+                .map(|(a, b)| a.u * b.v - b.u * a.v)
+                .sum::<f64>();
+            if !area.is_finite() || area == 0.0 {
+                return None;
+            }
+        }
+        let segments = match &boundary {
+            ProfileBoundary::Polygon(vertices) => polygon_edges(vertices)
+                .map(|(start, end)| ProfileBoundarySegment::Line { start, end })
+                .collect(),
+            ProfileBoundary::CircularArcLoop(segments) => segments.clone(),
+            _ => Vec::new(),
+        };
+        if segments.iter().any(|segment| {
+            let (start, end) = boundary_segment_endpoints(segment);
+            start == end
+        }) {
+            return None;
+        }
+        for i in 0..segments.len() {
+            for j in i + 1..segments.len() {
+                if j != i + 1
+                    && !(i == 0 && j + 1 == segments.len())
+                    && boundary_segments_intersect(&segments[i], &segments[j])
+                {
+                    return None;
+                }
+            }
+        }
+        boundaries.push(boundary);
+    }
+    let mut containment = vec![vec![false; boundaries.len()]; boundaries.len()];
+    for i in 0..boundaries.len() {
+        for j in i + 1..boundaries.len() {
+            let a = boundaries[i].strictly_contains(&boundaries[j]);
+            let b = boundaries[j].strictly_contains(&boundaries[i]);
+            if !a && !b && !boundaries[i].is_provably_disjoint(&boundaries[j]) {
+                return None;
+            }
+            containment[i][j] = a;
+            containment[j][i] = b;
+        }
+    }
+    Some(
+        (0..boundaries.len())
+            .map(|outer| immediate_containment_children(outer, &containment))
+            .collect(),
+    )
+}
+
 fn immediate_containment_children(outer: usize, containment: &[Vec<bool>]) -> Vec<usize> {
     let mut children = Vec::new();
     for candidate in 0..containment.len() {
