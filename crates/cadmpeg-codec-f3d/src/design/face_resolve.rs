@@ -2022,8 +2022,8 @@ fn has_nested_bounded_face_history_candidates(operand: &DesignFaceOperand) -> bo
 /// bounded recipe contains support references but no active face lane.
 ///
 /// This is a candidate-generation proof, not a selection proof. The caller
-/// must reduce the returned faces to one plane coincident with the profile
-/// sketch before binding it to the operand.
+/// requires one candidate face coincident with the profile sketch before
+/// binding it to the operand.
 fn extrude_start_plane_geometry_candidates(
     group: &DesignConstructionOperandGroup,
     operands: &[DesignFaceOperand],
@@ -2156,6 +2156,13 @@ pub(crate) fn bind_extrude_start_planes(
                     resolution.operands,
                     resolution.faces,
                 ) {
+                    if geometry_candidates.len() != 1 {
+                        *start = ExtrudeStart::FromFace {
+                            face: FaceSelection::Unresolved,
+                            offset: retained_offset,
+                        };
+                        break 'feature_edit;
+                    }
                     candidates = geometry_candidates;
                 }
             }

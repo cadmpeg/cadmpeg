@@ -182,6 +182,111 @@ fn extrude_start_binds_coincident_selected_face() {
     assert_start_binder_binds_face(true);
 }
 
+fn add_far_start_cap(faces: &mut Vec<Face>, surfaces: &mut Vec<Surface>) {
+    let mut far = faces[0].clone();
+    far.id = face(11);
+    far.surface = SurfaceId::mint("synthetic:test:surface#far").unwrap();
+    let mut surface = surfaces[0].clone();
+    surface.id = far.surface.clone();
+    surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 12.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    faces.push(far);
+    surfaces.push(surface);
+}
+
+#[test]
+fn extrude_start_unresolved_far_cap_does_not_select_coincident_near_cap() {
+    use cadmpeg_ir::features::extents::ExtrudeStart;
+    use cadmpeg_ir::features::selections::FaceSelection;
+    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+
+    let (feature, sketch, group, operand, mut faces, mut surfaces) = start_binder_fixture(true);
+    add_far_start_cap(&mut faces, &mut surfaces);
+    let mut features = [feature];
+    let mut operands = [operand];
+    let mut resolution = ExtrudeFaceResolution {
+        faces: &faces,
+        surfaces: &surfaces,
+        groups: std::slice::from_ref(&group),
+        operands: &mut operands,
+        linear_tolerance: EPS_FACE_TEST_TARGET_LINEAR_E9,
+        angular_tolerance: EPS_FACE_TEST_TARGET_ANGULAR_E9,
+    };
+    crate::design::face_resolve::bind_extrude_start_planes(
+        &mut features,
+        &[sketch],
+        &mut resolution,
+    );
+    assert!(matches!(
+        features[0].evaluation.definition(),
+        FeatureDefinition::Operation(FeatureOperation::Extrude {
+            start: ExtrudeStart::FromFace {
+                face: FaceSelection::Unresolved,
+                ..
+            },
+            ..
+        })
+    ));
+    assert!(operands[0].resolved_active_face.is_none());
+    assert!(operands[0].resolved_face_slots.is_empty());
+}
+
+#[test]
+fn extrude_start_resolved_far_cap_survives_coincidence_binding() {
+    use cadmpeg_ir::features::extents::ExtrudeStart;
+    use cadmpeg_ir::features::selections::FaceSelection;
+    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+
+    let (mut feature, sketch, group, operand, mut faces, mut surfaces) = start_binder_fixture(true);
+    add_far_start_cap(&mut faces, &mut surfaces);
+    feature.evaluation.edit(|definition, _| {
+        let FeatureDefinition::Operation(FeatureOperation::Extrude { start, .. }) = definition
+        else {
+            panic!("Extrude definition");
+        };
+        *start = ExtrudeStart::FromFace {
+            face: FaceSelection::Resolved {
+                faces: vec![face(11)],
+                native: group.id.clone(),
+            },
+            offset: None,
+        };
+    });
+    let mut features = [feature];
+    let mut operands = [operand];
+    let mut resolution = ExtrudeFaceResolution {
+        faces: &faces,
+        surfaces: &surfaces,
+        groups: &[group],
+        operands: &mut operands,
+        linear_tolerance: EPS_FACE_TEST_TARGET_LINEAR_E9,
+        angular_tolerance: EPS_FACE_TEST_TARGET_ANGULAR_E9,
+    };
+    crate::design::face_resolve::bind_extrude_start_planes(
+        &mut features,
+        &[sketch],
+        &mut resolution,
+    );
+    let FeatureDefinition::Operation(FeatureOperation::Extrude {
+        start:
+            ExtrudeStart::FromFace {
+                face: FaceSelection::Resolved { faces, .. },
+                ..
+            },
+        ..
+    }) = features[0].evaluation.definition()
+    else {
+        panic!("resolved start");
+    };
+    assert_eq!(faces, &[face(11)]);
+}
+
 #[test]
 fn extrude_target_face_binds_resolved_face() {
     use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeStart, LinearTermination};
