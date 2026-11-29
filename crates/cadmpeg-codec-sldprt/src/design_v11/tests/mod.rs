@@ -1901,7 +1901,7 @@ fn unresolved_configuration_bodies_are_owned_and_unproduced() {
         &std::collections::BTreeMap::new(),
         &mut losses,
     );
-    assert_eq!(bodies, [body.clone()]);
+    assert_eq!(bodies, std::slice::from_ref(&body));
     assert_eq!(unproduced, std::collections::BTreeSet::from([body]));
     assert_eq!(losses.len(), 1);
     assert_eq!(
