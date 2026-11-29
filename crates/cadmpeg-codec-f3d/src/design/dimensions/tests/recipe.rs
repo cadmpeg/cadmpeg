@@ -298,6 +298,7 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
         geometry: None,
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     };
     let annotation_point_entity = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#radial-extension-point").unwrap(),
@@ -398,6 +399,7 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
         geometry: None,
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     });
     let mut entities_with_refs = entities.clone();
     for (entity, curve) in entities_with_refs.iter_mut().zip(&curves) {
