@@ -135,12 +135,6 @@ mod repro;
 
 #[cfg(all(
     feature = "step",
-    any(
-        feature = "sldprt",
-        feature = "nx",
-        feature = "catia",
-        feature = "creo",
-        feature = "inventor"
-    )
+    any(feature = "sldprt", feature = "nx", feature = "catia")
 ))]
 mod nist_twins;

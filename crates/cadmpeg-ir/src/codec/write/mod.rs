@@ -1341,18 +1341,44 @@ impl EncoderBackend for CadirEncoder {
         let malformed = |error: crate::hash::finite_json::CanonicalJsonError| {
             CodecError::Malformed(error.to_string())
         };
-        let (mut canonical, mut losses) = match canonical::canonical_form(ctx, input.ir)? {
+        let cleaned = input
+            .fidelity
+            .filter(|fidelity| !fidelity.cadir_stubs.is_empty())
+            .map(|fidelity| {
+                let mut ir = input.ir.clone();
+                for id in &fidelity.cadir_stubs {
+                    ir.native.remove_records("cadir", "unknowns", id);
+                }
+                ir
+            });
+        let source_ir = cleaned.as_ref().unwrap_or(input.ir);
+        let (mut canonical, mut losses) = match canonical::canonical_form(ctx, source_ir)? {
             Some((ir, losses)) => (Some(ir), losses),
             None => (None, Vec::new()),
         };
+        if let Some(fidelity) = input.fidelity {
+            if fidelity.has_cadir_read_losses() {
+                let names = fidelity
+                    .cadir_dropped
+                    .iter()
+                    .chain(&fidelity.cadir_stubs)
+                    .cloned()
+                    .collect::<std::collections::BTreeSet<_>>();
+                losses.push(loss::ExportLossCode::SourceDropped.note(format!(
+                    "the CADIR write omits records given up or released by the read: {}; parts: {}",
+                    names.into_iter().collect::<Vec<_>>().join(", "),
+                    fidelity.cadir_parts.iter().cloned().collect::<Vec<_>>().join("; ")
+                )));
+            }
+        }
         let mut native = NativeDispositions::written();
         let (mut bytes, measured) =
-            match crate::hash::measured_canonical_json(canonical.as_ref().unwrap_or(input.ir)) {
+            match crate::hash::measured_canonical_json(canonical.as_ref().unwrap_or(source_ir)) {
                 Ok(measured) => measured,
                 Err(refusal) => {
                     let (ir, unwritable) = without_unwritable_records(
                         ctx,
-                        canonical.as_ref().unwrap_or(input.ir),
+                        canonical.as_ref().unwrap_or(source_ir),
                         &refusal,
                         &mut native,
                     )?;
@@ -1368,7 +1394,7 @@ impl EncoderBackend for CadirEncoder {
                     measured
                 }
             };
-        let source = canonical.as_ref().unwrap_or(input.ir);
+        let source = canonical.as_ref().unwrap_or(source_ir);
         let written;
         let ir = if measured.records.is_empty() && measured.outside.is_empty() {
             source

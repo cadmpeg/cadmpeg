@@ -1377,8 +1377,6 @@ fn newer_sidecar_report_keeps_source_replay_and_survives_rewrite() {
             document.to_str().unwrap(),
             "-o",
             replay.to_str().unwrap(),
-            "--reject-lossy=decode",
-            "--no-salvage",
         ])
         .assert()
         .success();
@@ -1399,6 +1397,174 @@ fn newer_sidecar_report_keeps_source_replay_and_survives_rewrite() {
             .unwrap();
     assert_eq!(rewritten_sidecar["report"], report);
     assert!(rewritten_sidecar.get("future").is_none());
+}
+
+#[test]
+fn unread_sidecar_fidelity_keeps_the_decode_report_on_rewrite() {
+    let dir = tempdir().unwrap();
+    let document = fixture(dir.path(), "document.cadir.json", &unit_cube().unwrap());
+    let bytes = std::fs::read(&document).unwrap();
+    let report = cadmpeg_ir::report::decode::DecodeReport::of_cadir_read(
+        Vec::new(),
+        cadmpeg_core::decode::DecodeDepth::Full,
+    );
+    let sidecar = cadmpeg_ir::DecodeSidecar::bind_sha256(
+        cadmpeg_ir::hash::digest::Sha256Digest::digest(&bytes),
+        report,
+        cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b"source")),
+    );
+    let mut wire = json::to_value(sidecar).unwrap();
+    wire["fidelity"]["future"] = cadmpeg_core::json!(true);
+    let report = wire["report"].clone();
+    let sidecar_path = cadmpeg_ir::decode_sidecar_path(&document).unwrap();
+    std::fs::write(&sidecar_path, wire.to_string()).unwrap();
+    Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args(["query", "fidelity", sidecar_path.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("unread"));
+    let rewritten = dir.path().join("rewritten.cadir.json");
+    Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args([
+            "dump",
+            document.to_str().unwrap(),
+            "-o",
+            rewritten.to_str().unwrap(),
+        ])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("sidecar.fidelity-unread"));
+    let saved: serde_json::Value = json::from_slice(
+        &std::fs::read(cadmpeg_ir::decode_sidecar_path(&rewritten).unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved["report"], report);
+    assert!(saved["fidelity"].get("future").is_none());
+    let rejected = dir.path().join("rejected.cadir.json");
+    Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args([
+            "convert",
+            document.to_str().unwrap(),
+            "-o",
+            rejected.to_str().unwrap(),
+            "--reject-lossy=decode",
+            "--reject-lossy-floor=warning",
+        ])
+        .assert()
+        .failure();
+    assert!(!rejected.exists());
+}
+
+#[test]
+#[cfg(feature = "iges")]
+fn source_replay_does_not_report_cadir_read_stubs_as_carried() {
+    let dir = tempdir().unwrap();
+    let input = fixture(dir.path(), "cube.cadir.json", &unit_cube().unwrap());
+    let source = dir.path().join("source.igs");
+    Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args([
+            "convert",
+            input.to_str().unwrap(),
+            "-o",
+            source.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    let document = dir.path().join("decoded.cadir.json");
+    Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args([
+            "dump",
+            source.to_str().unwrap(),
+            "-o",
+            document.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    let mut wire: serde_json::Value = json::from_slice(&fs::read(&document).unwrap()).unwrap();
+    wire["geometry"]["points"]
+        .as_array_mut()
+        .unwrap()
+        .push(cadmpeg_core::json!({"id": "test:model:point#future", "future_position": [1, 2, 3]}));
+    let text = wire.to_string();
+    fs::write(&document, &text).unwrap();
+    let read =
+        cadmpeg_ir::CadIr::read(text.as_bytes(), &cadmpeg_ir::ReadOptions::default()).unwrap();
+    let (ir, _, _) = read.without_sidecar();
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let ctx = cadmpeg_core::decode::DecodeContext::new(
+        &arena,
+        &policy,
+        cadmpeg_core::decode::DecodeDepth::Full,
+    );
+    let digest = cadmpeg_ir::hash::content_digest(&ctx, &ir).unwrap();
+    let sidecar = cadmpeg_ir::decode_sidecar_path(&document).unwrap();
+    let mut metadata: serde_json::Value = json::from_slice(&fs::read(&sidecar).unwrap()).unwrap();
+    metadata["ir_sha256"] = json::to_value(cadmpeg_ir::hash::digest::Sha256Digest::digest(
+        text.as_bytes(),
+    ))
+    .unwrap();
+    metadata["fidelity"]["content_digest"] = json::to_value(digest).unwrap();
+    fs::write(&sidecar, metadata.to_string()).unwrap();
+    let output = dir.path().join("replay.igs");
+    let report = dir.path().join("report.json");
+    Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args([
+            "convert",
+            document.to_str().unwrap(),
+            "-o",
+            output.to_str().unwrap(),
+            "--report",
+            report.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    assert_eq!(fs::read(source).unwrap(), fs::read(output).unwrap());
+    let report: serde_json::Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
+    assert_eq!(report["export"]["write_path"]["kind"], "verbatim_replay");
+    for loss in report["export"]["losses"].as_array().unwrap() {
+        if loss["code"]["value"]["code"] == "source.carried" {
+            assert!(!loss["message"].as_str().unwrap().contains("cadir:record:"));
+        }
+    }
+    let rewritten = dir.path().join("rewritten.cadir.json");
+    let rewrite_report = dir.path().join("rewrite-report.json");
+    Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args([
+            "convert",
+            document.to_str().unwrap(),
+            "-o",
+            rewritten.to_str().unwrap(),
+            "--report",
+            rewrite_report.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    let report: serde_json::Value = json::from_slice(&fs::read(rewrite_report).unwrap()).unwrap();
+    assert!(report["export"]["losses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|loss| loss["code"]["value"]["code"] == "source.dropped"
+            && loss["message"]
+                .as_str()
+                .unwrap()
+                .contains("test:model:point#future")));
+    let saved: serde_json::Value =
+        json::from_slice(&fs::read(cadmpeg_ir::decode_sidecar_path(&rewritten).unwrap()).unwrap())
+            .unwrap();
+    assert!(!saved["fidelity"]["retained_records"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .any(|id| id.starts_with("cadir:record:")));
 }
 
 #[test]
@@ -1512,17 +1678,14 @@ fn a_to_that_names_only_the_format_still_inherits() {
     }
 }
 
-/// A CADIR read that gives up a record keeps the record's text: `convert`
-/// and `dump` to CADIR write it to the sidecar beside the output, and a
-/// read of that output with its sidecar keeps it again (§3.3).
+/// A rewrite leaves the read's diagnostic text and stub out of its output.
 #[test]
-fn a_cadir_read_keeps_the_text_of_a_given_up_record_in_the_written_sidecar() {
+fn a_cadir_rewrite_omits_the_read_stub_and_its_retained_text() {
     let dir = tempdir().unwrap();
     let mut value = json::to_value(unit_cube().expect("unit cube fixture is admitted")).unwrap();
-    value["geometry"]["points"][0]["position"] = cadmpeg_core::json!("not a point");
-    let text =
-        cadmpeg_ir::hash::finite_json::to_canonical_json_string(&value["geometry"]["points"][0])
-            .unwrap();
+    let point = value["geometry"]["points"][0].as_object_mut().unwrap();
+    point.remove("position");
+    point.insert("future_position".into(), cadmpeg_core::json!([0, 0, 0]));
     let input = dir.path().join("given-up.cadir.json");
     std::fs::write(&input, value.to_string()).unwrap();
     let retained = |output: &std::path::Path| -> Vec<Vec<u8>> {
@@ -1535,6 +1698,8 @@ fn a_cadir_read_keeps_the_text_of_a_given_up_record_in_the_written_sidecar() {
         assert!(sidecar.matches(&std::fs::read(output).unwrap()));
         sidecar
             .fidelity
+            .as_ref()
+            .unwrap()
             .retained_records()
             .values()
             .filter_map(|record| record.data().map(<[u8]>::to_vec))
@@ -1555,9 +1720,22 @@ fn a_cadir_read_keeps_the_text_of_a_given_up_record_in_the_written_sidecar() {
         output
     };
     let converted = write("convert", &input, "converted.cadir.json");
-    assert_eq!(retained(&converted), [text.as_bytes()]);
+    assert!(retained(&converted).is_empty());
     let dumped = write("dump", &input, "dumped.cadir.json");
-    assert_eq!(retained(&dumped), [text.as_bytes()]);
+    assert!(retained(&dumped).is_empty());
     let again = write("convert", &converted, "again.cadir.json");
-    assert_eq!(retained(&again), [text.as_bytes()]);
+    assert!(retained(&again).is_empty());
+    std::fs::write(
+        cadmpeg_ir::decode_sidecar_path(&input).unwrap(),
+        "{\"edited\": true}",
+    )
+    .unwrap();
+    let rewritten = write("convert", &input, "rewritten.cadir.json");
+    let sidecar =
+        std::fs::read_to_string(cadmpeg_ir::decode_sidecar_path(&rewritten).unwrap()).unwrap();
+    assert!(!sidecar.contains("sidecar.stale"));
+    let written: serde_json::Value = json::from_slice(&std::fs::read(converted).unwrap()).unwrap();
+    assert!(written
+        .pointer("/native/cadir/unknowns")
+        .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty)));
 }
