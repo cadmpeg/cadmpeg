@@ -444,6 +444,10 @@ pub(crate) enum F3dLossCode {
     FeatureHistoryBodyBounded,
     FeatureHistoryBodyUndecoded,
     FeatureHistoryBodyConsumedWithheld,
+    /// A later history state revises or deletes the body of a feature result,
+    /// and no single feature commits that state. The history body names its
+    /// producer only.
+    FeatureHistoryBodyConsumerUnresolved,
     /// Later body changes retain a native operation after the linked feature history.
     FeatureBodyHistoryIncomplete,
     FeatureBodyHistoryOwnerUnresolved,
@@ -1760,6 +1764,9 @@ impl F3dLossCode {
             Self::FeatureHistoryBodyBounded => "feature.history-body-bounded",
             Self::FeatureHistoryBodyUndecoded => "feature.history-body-undecoded",
             Self::FeatureHistoryBodyConsumedWithheld => "feature.history-body-consumed-withheld",
+            Self::FeatureHistoryBodyConsumerUnresolved => {
+                "feature.history-body-consumer-unresolved"
+            }
             Self::FeatureBodyHistoryIncomplete => "feature.body-history-incomplete",
             Self::FeatureBodyHistoryOwnerUnresolved => "feature.body-history-owner-unresolved",
             Self::FeatureBodyHistoryUnread => "feature.body-history-unread",
@@ -3030,6 +3037,7 @@ impl F3dLossCode {
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureHistoryBodyUndecoded
             | Self::FeatureHistoryBodyConsumedWithheld
+            | Self::FeatureHistoryBodyConsumerUnresolved
             | Self::FeatureOwnedBodyPairingAssumed
             | Self::FeatureOutputBodyUnbound
             | Self::FeaturePatternCopyBodyOmitted
@@ -3831,6 +3839,7 @@ impl F3dLossCode {
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureHistoryBodyUndecoded
             | Self::FeatureHistoryBodyConsumedWithheld
+            | Self::FeatureHistoryBodyConsumerUnresolved
             | Self::FeatureOwnedBodyPairingAssumed
             | Self::FeatureOutputBodyUnbound
             | Self::FeaturePatternCopyBodyOmitted
@@ -4850,6 +4859,7 @@ mod tests {
                 "feature.history-body-bounded",
                 "feature.history-body-undecoded",
                 "feature.history-body-consumed-withheld",
+                "feature.history-body-consumer-unresolved",
                 "feature.body-history-incomplete",
                 "feature.body-history-owner-unresolved",
                 "feature.body-history-unread",

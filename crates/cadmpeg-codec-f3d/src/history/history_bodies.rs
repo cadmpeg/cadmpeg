@@ -305,18 +305,173 @@ pub(crate) fn fill(
             consumed: false,
         });
     }
+    let results = feature_result_wants(inputs, &mut wants, losses);
     let work = WorkBudget::new(MAX_HISTORY_BODY_WORK);
     let finals = super::stored_bodies::ActiveBodies::new(model_bodies, inputs.primary_brep);
-    fill_requests(
-        ctx,
-        scan,
-        (histories, Some(&finals)),
-        &wants,
-        &mut bodies_out,
-        &work,
-        losses,
-    )?;
+    // The results of later features take the cap and the budget only after
+    // the Base Feature, Split and identity requests.
+    for requests in [&wants, &results] {
+        fill_requests(
+            ctx,
+            scan,
+            (histories, Some(&finals)),
+            requests,
+            &mut bodies_out,
+            &work,
+            losses,
+        )?;
+    }
     Ok((bodies_out, work.remaining()))
+}
+
+/// Wants for the output bodies of each feature other than a Base Feature at
+/// the feature's own result state, for the slots that the transition into
+/// that state inserts or revises. The consumer of each slot is the one
+/// feature that commits the first later state whose transition revises or
+/// deletes the slot. A slot that an earlier request already names at the
+/// same state takes the feature as its producer.
+fn feature_result_wants<'a>(
+    inputs: Inputs<'a>,
+    earlier: &mut BTreeMap<usize, Vec<Want<'a>>>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> BTreeMap<usize, Vec<Want<'a>>> {
+    let scopes = inputs
+        .scopes
+        .iter()
+        .map(|scope| (scope.id.as_str(), scope))
+        .collect::<HashMap<_, _>>();
+    let scope_of = |feature: &Feature| {
+        feature
+            .native_ref
+            .as_deref()
+            .and_then(|id| scopes.get(id).copied())
+    };
+    let mut committers = HashMap::<(i64, i64), Vec<&'a Feature>>::new();
+    for feature in inputs.features {
+        if feature.suppressed == Some(true) {
+            continue;
+        }
+        if let Some(scope) = scope_of(feature) {
+            if let (Some(current), Some(previous)) =
+                (scope.history_state_id(), scope.previous_history_state_id())
+            {
+                committers
+                    .entry((current, previous))
+                    .or_default()
+                    .push(feature);
+            }
+        }
+    }
+    let commits = |index: usize, key: (i64, i64)| {
+        committers
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|feature| {
+                feature.native_ref.as_deref().is_some_and(|native| {
+                    scope_history(native, key, inputs.histories, inputs.bindings) == Some(index)
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut results = BTreeMap::<usize, Vec<Want<'a>>>::new();
+    for feature in inputs.features {
+        let outputs = feature.evaluation.outputs();
+        if feature.suppressed == Some(true)
+            || outputs.is_empty()
+            || super::stored_bodies::base_feature_result_bodies(feature, inputs.scopes).is_some()
+            || matches!(
+                feature.evaluation.definition(),
+                FeatureDefinition::Operation(FeatureOperation::BaseFeature { .. })
+            )
+        {
+            continue;
+        }
+        let Some(previous) =
+            scope_of(feature).and_then(DesignParameterScope::previous_history_state_id)
+        else {
+            continue;
+        };
+        let Some((index, wants)) = result_state_wants(feature, outputs.iter(), inputs, false)
+        else {
+            continue;
+        };
+        let Some(current) = wants.first().map(|want| want.state) else {
+            continue;
+        };
+        if !matches!(
+            commits(index, (current, previous)).as_slice(),
+            [only] if std::ptr::eq(*only, feature)
+        ) {
+            continue;
+        }
+        let history = &inputs.histories[index];
+        let Some(chain) = history.states_oldest_first() else {
+            continue;
+        };
+        let states = history.states();
+        let Some(position) = chain.iter().position(|&state| {
+            states
+                .get(state)
+                .is_some_and(|state| state.state_id == current)
+        }) else {
+            continue;
+        };
+        let Some(transition) = states
+            .get(chain[position])
+            .and_then(|state| state.transition.as_ref())
+            .filter(|transition| transition.previous_state_id == Some(previous))
+        else {
+            continue;
+        };
+        let made = &transition.topology.bodies;
+        for mut want in wants {
+            if !made.inserted.contains(&want.slot) && !made.updated.contains(&want.slot) {
+                continue;
+            }
+            let Some(change) = chain[position + 1..].iter().find_map(|&state| {
+                let state = states.get(state)?;
+                let later = state.transition.as_ref()?;
+                let bodies = &later.topology.bodies;
+                (bodies.updated.contains(&want.slot) || bodies.deleted.contains(&want.slot))
+                    .then_some((state.state_id, later.previous_state_id))
+            }) else {
+                continue;
+            };
+            let named = earlier.get_mut(&index).and_then(|wanted| {
+                wanted
+                    .iter_mut()
+                    .find(|other| other.state == want.state && other.slot == want.slot)
+            });
+            match named {
+                Some(other) => {
+                    if other.producer.is_none() {
+                        other.producer = Some(feature);
+                    }
+                }
+                None => {
+                    want.consumer = match change {
+                        (state, Some(before)) => match commits(index, (state, before)).as_slice() {
+                            [consumer] => Some(*consumer),
+                            _ => None,
+                        },
+                        (_, None) => None,
+                    };
+                    if want.consumer.is_none() {
+                        losses.push(F3dLossCode::FeatureHistoryBodyConsumerUnresolved.note(
+                            format!(
+                                "{} body slot {} state {}: no single feature commits state {}, which changes the slot",
+                                feature.id, want.slot, want.state, change.0
+                            ),
+                        ));
+                    }
+                    results.entry(index).or_default().push(want);
+                }
+            }
+        }
+    }
+    results
 }
 
 /// Wants for the output bodies of `feature` at its own result state.
