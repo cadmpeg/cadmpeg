@@ -14,15 +14,10 @@ pub(super) fn unwritten_sketch_edits(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     target: &CadIr,
 ) -> Result<Vec<LossNote>, CodecError> {
-    use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SketchPlane, SketchRelation};
-    use cadmpeg_ir::design::projection::sketch::{planar_curve, stored_frame};
-    use cadmpeg_ir::schema::EntityKind;
-
     let Some(native) = f3d_native(ctx, target)? else {
         return Ok(Vec::new());
     };
-    let mut projected = crate::design::sketch_project::project_sketch_design(
+    let projected = crate::design::sketch_project::project_sketch_design(
         ctx,
         &crate::design::sketch_project::SketchProjectInputs::new(
             &native.design_sketch_placements,
@@ -38,7 +33,22 @@ pub(super) fn unwritten_sketch_edits(
         Err(error) if crate::design::decode::record::is_fatal(&error) => return Err(error),
         Err(_) => None,
     };
-    if let Some(design) = &native_design {
+    planar_edits(ctx, target, &native, native_design.as_ref(), projected)
+}
+
+fn planar_edits(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    target: &CadIr,
+    native: &crate::native::F3dNative,
+    native_design: Option<&crate::design::feature_project::ProjectedParameterDesign>,
+    mut projected: crate::design::sketch_project::SketchDesign,
+) -> Result<Vec<LossNote>, CodecError> {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SketchPlane, SketchRelation};
+    use cadmpeg_ir::design::projection::sketch::{planar_curve, stored_frame};
+    use cadmpeg_ir::schema::EntityKind;
+
+    if let Some(design) = native_design {
         drop(crate::design::sketch_names::bind_sketch_names(
             &design.features,
             &native.design_parameter_scopes,
@@ -106,7 +116,7 @@ pub(super) fn unwritten_sketch_edits(
     )?;
     let retained = if let Some(root) = design::root_scope(target) {
         let mut model = cadmpeg_ir::document::Model::default();
-        if let Some(design) = &native_design {
+        if let Some(design) = native_design {
             model.features.clone_from(&design.features);
             model.parameters.clone_from(&design.parameters);
         }
