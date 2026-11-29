@@ -804,8 +804,11 @@ fn restrict_group_spans(
         return;
     }
     let mut probe = CadIr::empty();
-    probe.model.product_definitions = ir.model.product_definitions.clone();
-    probe.model.occurrences = ir.model.occurrences.clone();
+    probe
+        .model
+        .product_definitions
+        .clone_from(&ir.model.product_definitions);
+    probe.model.occurrences.clone_from(&ir.model.occurrences);
     probe.design.scopes = scopes
         .values()
         .map(|(definition, projected)| DesignScope {
