@@ -131,7 +131,7 @@ fn extrusion_draft_keeps_unread_sign_and_neutral_plane_native() {
 #[test]
 fn loft_and_sweep_defaults_do_not_state_source_controls() {
     let FeatureOperation::Extrude(value) =
-        typed(&extrude(), selections::SketchData::default(), &[]).expect("extrude")
+        typed(&extrude(), selections::SketchData::default(), &[], &[]).expect("extrude")
     else {
         panic!("extrude")
     };
