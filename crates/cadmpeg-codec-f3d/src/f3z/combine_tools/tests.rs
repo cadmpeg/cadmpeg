@@ -184,6 +184,7 @@ fn placed_archive(
         operation_pose: None,
         contained_poses: Vec::new(),
         owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
         id: REFERENCE.into(),
         ordinal: 0,
         occurrence_ordinal: 0,
