@@ -54,8 +54,9 @@ use cadmpeg_ir::design::feature::{
     Feature, FeatureDefinition as DesignDefinition, FeatureOperation, OperationFamily,
 };
 use cadmpeg_ir::design::ops::sketch::{
-    EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure, Sketch,
-    SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve,
+    BlockInstance, DefiningRole, EntityDefinition, EntityForm, EntityRole, Operand, Planar,
+    PlanarCurve, RadialMeasure, Sketch, SketchConstraint, SketchEntity, SketchPlane,
+    SketchRelation, SketchSolve,
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{DesignParameter, DimensionDisplay};
@@ -83,7 +84,7 @@ use records::{first, only, Records};
 use relations::{native_name, native_options, Minted, Relations};
 
 use crate::brep::graph::LINEAR_RESOLUTION_MM;
-use crate::design_read::nodes::Node;
+use crate::design_read::nodes::{Node, Role};
 use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
 use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
 use crate::design_read::spatial_sketches;
@@ -107,6 +108,8 @@ pub(super) struct Sketches {
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
     /// The coincidences of one point, each with that point.
     pub(super) coincidences: Vec<(SketchConstraintId, SketchEntityId)>,
+    /// The block instances projected as sketch entities, by feature.
+    pub(super) block_instances: HashMap<FeatureId, SketchEntityId>,
     /// The `Driven` parameters minted for reference dimensions.
     pub(super) driven: Vec<DesignParameter>,
     /// The tree parameters a reference dimension binds.
@@ -321,7 +324,185 @@ pub(super) fn project(
         preceding.insert(feature.id.clone());
     }
     out.outside = outside(features, context, &mut out)?;
+    project_blocks(context.stated, &mut out);
     Ok(out)
+}
+
+/// Project each resolved block instance as a `BlockInstance` entity with an
+/// insertion point, binding the entities it shows to those of its definition.
+fn project_blocks(stated: &DesignRead, out: &mut Sketches) {
+    for feature in &stated.nodes {
+        let Role::Instance {
+            block: Some((_, block)),
+            placement: Some(placement),
+        } = &feature.role
+        else {
+            continue;
+        };
+        let Some(definition) = node(stated, block)
+            .and_then(Node::owned_sketch)
+            .filter(|(_, block)| *block)
+            .map(|(id, _)| id)
+        else {
+            continue;
+        };
+        if !out
+            .records
+            .iter()
+            .any(|record| record.id == *definition && record.plane == SketchPlane::Block)
+        {
+            continue;
+        }
+        let shown = stated
+            .sketch_entities
+            .iter()
+            .filter(|entity| entity.projection_instance() == Some(feature.id.as_str()))
+            .collect::<Vec<_>>();
+        let Some(first) = shown.first() else { continue };
+        if shown.iter().any(|entity| entity.sketch != first.sketch) || first.sketch == *definition {
+            continue;
+        }
+        let Some(host) = stated
+            .sketches
+            .iter()
+            .find(|record| record.id == first.sketch)
+            .filter(|record| out.records.iter().any(|stated| stated.id == record.id))
+        else {
+            continue;
+        };
+        let Some(frame) = frame(host.placement) else {
+            continue;
+        };
+        let rows = placement.affine_rows();
+        let u = cadmpeg_ir::math::Vector3::new(rows[0][0], rows[1][0], rows[2][0]);
+        let v = cadmpeg_ir::math::Vector3::new(rows[0][1], rows[1][1], rows[2][1]);
+        let scale = u.norm();
+        if !scale.is_finite() || scale <= 0.0 {
+            continue;
+        }
+        let mut normalized = rows;
+        for row in &mut normalized {
+            for value in &mut row[..3] {
+                *value /= scale;
+            }
+        }
+        if !cadmpeg_ir::transform::Transform::affine(normalized)
+            .is_some_and(|value| value.is_proper_rigid())
+            || u.cross(v).dot(*frame.z_axis.as_raw()) <= 0.0
+        {
+            continue;
+        }
+        let origin = cadmpeg_ir::math::Point3::new(rows[0][3], rows[1][3], rows[2][3]);
+        let delta = origin.vector_from(frame.origin.get());
+        if u.dot(*frame.z_axis.as_raw()).abs() > EPS_SKETCH_INCIDENCE * scale
+            || v.dot(*frame.z_axis.as_raw()).abs() > EPS_SKETCH_INCIDENCE * scale
+            || delta.dot(*frame.z_axis.as_raw()).abs() > EPS_SKETCH_INCIDENCE * (1.0 + delta.norm())
+        {
+            continue;
+        }
+        let Some(insertion) = cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+            delta.dot(*frame.x_axis.as_raw()),
+            delta.dot(*frame.y_axis.as_raw()),
+        )) else {
+            continue;
+        };
+        let Some(angle) = cadmpeg_ir::scalar::Angle::new(
+            u.dot(*frame.y_axis.as_raw())
+                .atan2(u.dot(*frame.x_axis.as_raw())),
+        ) else {
+            continue;
+        };
+        let Some(scale) = cadmpeg_ir::scalar::FiniteReal::new(scale) else {
+            continue;
+        };
+        let key = |id: &str| id.rsplit_once('#').map_or(id, |(_, key)| key).to_owned();
+        let mut bindings = Vec::new();
+        for entity in &shown {
+            let candidates = stated
+                .sketch_entities
+                .iter()
+                .filter(|source| source.sketch == *definition)
+                .filter(|source| {
+                    entity.id().as_str()
+                        == format!(
+                            "sldprt:model:sketch-entity#{}:instance:{}:entity:{}",
+                            key(host.id.as_str()),
+                            key(feature.id.as_str()),
+                            key(source.id().as_str())
+                        )
+                })
+                .collect::<Vec<_>>();
+            let [source] = candidates.as_slice() else {
+                break;
+            };
+            let Some(index) = out
+                .entities
+                .iter()
+                .position(|stated| stated.id == *entity.id())
+            else {
+                break;
+            };
+            let Some(curve) = planar_curve(&entity.geometry) else {
+                break;
+            };
+            bindings.push((index, source.id().clone(), curve));
+        }
+        if bindings.len() != shown.len() {
+            continue;
+        }
+        let Ok(id) = SketchEntityId::mint(format!(
+            "sldprt:design:sketch-entity#block:{}",
+            key(feature.id.as_str())
+        )) else {
+            continue;
+        };
+        let Ok(point_id) = SketchEntityId::mint(format!(
+            "sldprt:design:sketch-entity#insertion:{}",
+            key(feature.id.as_str())
+        )) else {
+            continue;
+        };
+        if bindings
+            .iter()
+            .any(|(_, source, _)| !out.entities.iter().any(|entity| entity.id == *source))
+        {
+            continue;
+        }
+        let template = out.entities[bindings[0].0].clone();
+        let mut instance = template.clone();
+        instance.id = id.clone();
+        instance.roles.clear();
+        instance.native = None;
+        instance.native_ref = (!feature.native_ref.is_empty()).then(|| feature.native_ref.clone());
+        instance.definition = EntityDefinition::Defined {
+            form: Box::new(EntityForm::BlockInstance(BlockInstance {
+                block: definition.clone(),
+                angle: Some(Dimension::Literal(angle)),
+                scale: Some(Dimension::Literal(scale)),
+            })),
+            solved: None,
+        };
+        let mut point = template;
+        point.id = point_id;
+        point.native = None;
+        point.native_ref = None;
+        point.roles = vec![EntityRole {
+            of: id.clone(),
+            role: DefiningRole::Insertion,
+        }];
+        point.definition = EntityDefinition::Free(PlanarCurve::Point(insertion));
+        for (index, of, curve) in bindings {
+            out.entities[index].definition = EntityDefinition::Defined {
+                form: Box::new(EntityForm::Instanced {
+                    instance: id.clone(),
+                    of,
+                }),
+                solved: Some(curve),
+            };
+        }
+        out.entities.extend([point, instance]);
+        out.block_instances.insert(feature.id.clone(), id);
+    }
 }
 
 /// The nodes that become members of the root sketch group.
@@ -1291,6 +1472,244 @@ mod tests {
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
+    #[test]
+    fn block_entities_keep_translation_rotation_scale_and_native_refusals() {
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::ops::sketch::{
+            EntityDefinition, EntityForm, PlanarCurve, SketchPlane,
+        };
+        use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+        use cadmpeg_ir::transform::Transform;
+
+        let (ir, _) = crate::design_v11::tests::sketch_and_extrude();
+        let mut model = ir.model;
+        let host = model.sketches[0].id.clone();
+        model.sketches[0].placement = cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap();
+        let definition = SketchId::mint("sldprt:model:sketch#definition").unwrap();
+        let mut record = model.sketches[0].clone();
+        record.id = definition.clone();
+        model.sketches.push(record);
+        let mut owner = model.features[0].clone();
+        owner.id =
+            cadmpeg_ir::features::FeatureId::mint("sldprt:model:feature#definition").unwrap();
+        owner
+            .evaluation
+            .set_definition(FeatureDefinition::Operation(
+                FeatureOperation::SketchBlockDefinition {
+                    sketch: Some(definition.clone()),
+                },
+            ));
+        let block = owner.id.clone();
+        model.features.push(owner.clone());
+        model.sketch_entities.clear();
+        let mut out = super::Sketches::default();
+        let mut stated = ir.design.sketches[0].clone();
+        stated.id = host.clone();
+        out.records.push(stated.clone());
+        stated.id = definition.clone();
+        stated.plane = SketchPlane::Block;
+        out.records.push(stated);
+        let corners = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)];
+        for index in 0..4 {
+            let (u, v) = corners[index];
+            let (x, y) = corners[(index + 1) % 4];
+            let source = SketchEntity::new(
+                SketchEntityId::mint(format!("sldprt:model:sketch-entity#edge{index}")).unwrap(),
+                definition.clone(),
+                SketchGeometryDefinition::Line {
+                    start: Point2::new(u, v),
+                    end: Point2::new(x, y),
+                }
+                .try_into()
+                .unwrap(),
+            );
+            let mut entity = ir.design.sketch_entities[0].clone();
+            entity.id = source.id().clone();
+            entity.sketch = definition.clone();
+            entity.roles.clear();
+            entity.definition = EntityDefinition::Free(
+                cadmpeg_ir::design::projection::sketch::planar_curve(&source.geometry).unwrap(),
+            );
+            out.entities.push(entity);
+            model.sketch_entities.push(source);
+        }
+        for (key, rows) in [
+            (
+                "a",
+                [
+                    [1.0, 0.0, 0.0, 10.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                ],
+            ),
+            (
+                "b",
+                [
+                    [0.0, -2.0, 0.0, 0.0],
+                    [2.0, 0.0, 0.0, 20.0],
+                    [0.0, 0.0, 2.0, 0.0],
+                ],
+            ),
+            (
+                "mirror",
+                [
+                    [-1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                ],
+            ),
+            (
+                "missing",
+                [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                ],
+            ),
+        ] {
+            let mut feature = owner.clone();
+            feature.id =
+                cadmpeg_ir::features::FeatureId::mint(format!("sldprt:model:feature#{key}"))
+                    .unwrap();
+            feature
+                .evaluation
+                .set_definition(FeatureDefinition::Operation(
+                    FeatureOperation::SketchBlockInstance {
+                        block: (key != "missing").then(|| block.clone()),
+                        placement: Transform::affine(rows),
+                    },
+                ));
+            for index in 0..4 {
+                let source = &model.sketch_entities[index];
+                let SketchGeometryDefinition::Line { start, end } = source.geometry.definition()
+                else {
+                    panic!()
+                };
+                let placed = |p: cadmpeg_ir::units::FinitePoint2| {
+                    let p = p.get();
+                    Point2::new(
+                        rows[0][0] * p.u + rows[0][1] * p.v + rows[0][3],
+                        rows[1][0] * p.u + rows[1][1] * p.v + rows[1][3],
+                    )
+                };
+                let entity = SketchEntity::new(
+                    SketchEntityId::mint(format!(
+                        "sldprt:model:sketch-entity#{}:instance:{key}:entity:edge{index}",
+                        host.as_str().split_once('#').unwrap().1
+                    ))
+                    .unwrap(),
+                    host.clone(),
+                    SketchGeometryDefinition::Line {
+                        start: placed(*start),
+                        end: placed(*end),
+                    }
+                    .try_into()
+                    .unwrap(),
+                )
+                .with_projection_instance(Some(feature.id.as_str().to_owned()));
+                let mut stated = out.entities[index].clone();
+                stated.id = entity.id().clone();
+                stated.sketch = host.clone();
+                stated.definition = EntityDefinition::Free(
+                    cadmpeg_ir::design::projection::sketch::planar_curve(&entity.geometry).unwrap(),
+                );
+                out.entities.push(stated);
+                model.sketch_entities.push(entity);
+            }
+            if key != "missing" {
+                feature.source_properties.insert(
+                    cadmpeg_core::nonblank_literal!("BlockDefinition"),
+                    "25".to_owned(),
+                );
+            }
+            model.features.push(feature);
+        }
+        let stated = crate::test_support::design_read::read(&model);
+        super::project_blocks(&stated, &mut out);
+        assert_eq!(out.block_instances.len(), 2);
+        for (key, start, end) in [
+            ("a", Point2::new(10.0, 0.0), Point2::new(14.0, 0.0)),
+            ("b", Point2::new(0.0, 20.0), Point2::new(0.0, 28.0)),
+        ] {
+            let edge = out
+                .entities
+                .iter()
+                .find(|entity| {
+                    entity
+                        .id
+                        .as_str()
+                        .ends_with(&format!(":instance:{key}:entity:edge0"))
+                })
+                .unwrap();
+            let EntityDefinition::Defined {
+                solved:
+                    Some(PlanarCurve::Line {
+                        start: actual_start,
+                        end: actual_end,
+                    }),
+                ..
+            } = &edge.definition
+            else {
+                panic!()
+            };
+            assert_eq!(actual_start.get(), start);
+            assert_eq!(actual_end.get(), end);
+        }
+
+        for (key, expected_angle, expected_scale, insertion) in [
+            ("a", 0.0, 1.0, Point2::new(10.0, 0.0)),
+            (
+                "b",
+                std::f64::consts::FRAC_PI_2,
+                2.0,
+                Point2::new(0.0, 20.0),
+            ),
+        ] {
+            let id = out
+                .block_instances
+                .iter()
+                .find(|(id, _)| id.as_str().ends_with(&format!("#{key}")))
+                .unwrap()
+                .1;
+            let entity = out.entities.iter().find(|entity| entity.id == *id).unwrap();
+            let EntityDefinition::Defined { form, solved: None } = &entity.definition else {
+                panic!()
+            };
+            let EntityForm::BlockInstance(block) = &**form else {
+                panic!()
+            };
+            assert_eq!(
+                block.angle,
+                Some(Dimension::Literal(
+                    cadmpeg_ir::scalar::Angle::new(expected_angle).unwrap()
+                ))
+            );
+            assert_eq!(
+                block.scale,
+                Some(Dimension::Literal(
+                    cadmpeg_ir::scalar::FiniteReal::new(expected_scale).unwrap()
+                ))
+            );
+            let point = out
+                .entities
+                .iter()
+                .find(|entity| entity.roles.iter().any(|role| role.of == *id))
+                .unwrap();
+            assert_eq!(
+                point.definition,
+                EntityDefinition::Free(PlanarCurve::Point(
+                    cadmpeg_ir::units::FinitePoint2::new(insertion).unwrap()
+                ))
+            );
+            assert_eq!(out.entities.iter().filter(|entity| matches!(&entity.definition,
+                EntityDefinition::Defined { form, solved: Some(_) } if matches!(&**form, EntityForm::Instanced { instance, .. } if instance == id))).count(), 4);
+        }
+    }
     #[test]
     fn coincident_block_instances_keep_separate_endpoint_points() {
         let sketch = SketchId::mint("synthetic:test:sketch#one").unwrap();

@@ -47,6 +47,7 @@ use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::names::NameTable;
+use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
@@ -336,6 +337,60 @@ pub(crate) fn project(
         folders_dropped = dropped;
         typed = state(&mut timeline)?;
     }
+    for (feature, entity) in &typed.sketches.block_instances {
+        ir.model.restated_mut().record(
+            feature.as_str(),
+            Restater::Record(entity.as_str().to_owned()),
+            [],
+        );
+    }
+    let removed = timeline
+        .features
+        .iter()
+        .enumerate()
+        .filter(|(_, feature)| typed.sketches.block_instances.contains_key(&feature.id))
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    let mut folders = Vec::new();
+    let mut records = Vec::new();
+    let mut children = Vec::new();
+    for ((mut folder, record), child) in std::mem::take(&mut timeline.folders)
+        .into_iter()
+        .zip(std::mem::take(&mut timeline.folder_records))
+        .zip(std::mem::take(&mut timeline.folder_children))
+    {
+        let kept = timeline
+            .features
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                u32::try_from(*index)
+                    .is_ok_and(|index| index >= folder.first && index <= folder.last)
+                    && !removed.contains(index)
+            })
+            .map(|(index, _)| index - removed.iter().filter(|removed| **removed < index).count())
+            .collect::<Vec<_>>();
+        let (Some(first), Some(last)) = (kept.first(), kept.last()) else {
+            continue;
+        };
+        let (Ok(first), Ok(last)) = (u32::try_from(*first), u32::try_from(*last)) else {
+            continue;
+        };
+        folder.first = first;
+        folder.last = last;
+        folders.push(folder);
+        records.push(record);
+        children.push(child);
+    }
+    timeline.folders = folders;
+    timeline.folder_records = records;
+    timeline.folder_children = children;
+    timeline
+        .features
+        .retain(|feature| !typed.sketches.block_instances.contains_key(&feature.id));
+    let joins = sources
+        .as_ref()
+        .map(|sources| states::between::joins(sources, &timeline.features));
     losses.extend(folders_dropped);
     losses.extend(typed.loss);
     losses.extend(typed.state_construction);
@@ -343,6 +398,9 @@ pub(crate) fn project(
     losses.extend(typed.sketch_notes);
     losses.extend(typed.operations);
     for feature in &ir.model.features {
+        if typed.sketches.block_instances.contains_key(&feature.id) {
+            continue;
+        }
         if let cadmpeg_ir::features::FeatureDefinition::Operation(
             cadmpeg_ir::features::FeatureOperation::SketchBlockInstance { block, placement },
         ) = feature.evaluation.definition()
