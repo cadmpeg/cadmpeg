@@ -215,7 +215,7 @@ fn revolve(
     let span = span(
         extent,
         sensed,
-        |angle, second| angle_dimension(&feature.id, context, angle, second),
+        |angle, second| angle_dimension(feature, context, angle, second),
         bound,
     )?;
     let sketch = sketch
@@ -379,7 +379,7 @@ fn span(
 
 /// The dimension the decoder read a revolve angle from (sldprt.md §2).
 fn angle_dimension(
-    feature: &FeatureId,
+    feature: &Feature,
     context: &Context<'_>,
     angle: f64,
     second: bool,
@@ -388,6 +388,13 @@ fn angle_dimension(
         Some(ParameterValue::Angle(value)) => Some(value.get()),
         _ => None,
     };
+    let record = feature.native_ref.as_deref().and_then(|native| {
+        context
+            .histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .find(|record| record.id == native)
+    })?;
     let names = if second {
         ["Angle2", "D2"]
     } else {
@@ -395,24 +402,25 @@ fn angle_dimension(
     };
     let named = names
         .iter()
-        .find_map(|name| context.entries.owned(feature, name));
-    let ordered = || {
-        let mut parameters = context
-            .model
-            .parameters
-            .iter()
-            .filter(|parameter| {
-                parameter.owner.as_ref() == Some(feature)
-                    && value(parameter).is_some_and(|value| value > 0.0)
-                    && context.entries.contains(&parameter.id)
-            })
-            .collect::<Vec<_>>();
-        parameters.sort_by_key(|parameter| parameter.ordinal);
-        parameters
-            .get(usize::from(second))
-            .map(|parameter| &parameter.id)
-    };
-    let parameter = named.or_else(ordered)?;
+        .find_map(|name| record.parameters.get(*name).map(|value| (*name, value)));
+    let parse = |value: &str| crate::history::literals::parse_positive_angle_rad(value);
+    let selected = named
+        .filter(|(_, value)| parse(value).is_some())
+        .map(|(name, _)| name)
+        .or_else(|| {
+            record
+                .content
+                .iter()
+                .filter_map(|content| match content {
+                    crate::records::FeatureContent::Dimension(name) => record
+                        .parameters
+                        .get(name.as_str())
+                        .and_then(|value| parse(value).map(|_| name.as_str())),
+                    _ => None,
+                })
+                .nth(usize::from(second))
+        })?;
+    let parameter = context.entries.owned(&feature.id, selected)?;
     context
         .model
         .parameters

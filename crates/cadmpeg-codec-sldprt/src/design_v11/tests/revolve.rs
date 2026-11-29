@@ -933,3 +933,38 @@ fn a_two_sided_turn_binds_both_named_angles() {
         ))
     );
 }
+
+#[test]
+fn a_two_sided_turn_binds_the_ordered_source_angles() {
+    let extent = json!({"kind": "two_sided",
+        "first": {"kind": "angle", "angle": PI},
+        "second": {"kind": "angle", "angle": FRAC_PI_2}});
+    let (ir, native) = part(
+        r#"<Dimension Name="First">180deg</Dimension><Dimension Name="Second">90deg</Dimension>"#,
+        &with_centreline(),
+        &[sensed(
+            revolution([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], &extent, "join"),
+            "Stored",
+        )],
+    );
+    let (timeline, entries, _) = typed_timeline(&ir, &native);
+    let feature = timeline_feature(&timeline, "Revolve1");
+    let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
+        panic!("expected revolve")
+    };
+    let Some(Span::Between { start, end }) = &revolve.span else {
+        panic!("expected two limits")
+    };
+    assert_eq!(
+        **start,
+        Limit::Amount(Dimension::Parameter(
+            entries.owned(&feature.id, "Second").unwrap().clone()
+        ))
+    );
+    assert_eq!(
+        **end,
+        Limit::Amount(Dimension::Parameter(
+            entries.owned(&feature.id, "First").unwrap().clone()
+        ))
+    );
+}
