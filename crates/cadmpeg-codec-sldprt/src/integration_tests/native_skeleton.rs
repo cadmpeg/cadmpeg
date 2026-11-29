@@ -19,10 +19,10 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::UnitVector3;
 
-use crate::test_support::design::{
+use crate::SldprtCodec;
+use cadmpeg_test_support::design::{
     self, cube_with_constrained_sketches, cube_with_extrusion, cube_with_sketches,
 };
-use crate::SldprtCodec;
 
 fn written_cube() -> Vec<u8> {
     let ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");

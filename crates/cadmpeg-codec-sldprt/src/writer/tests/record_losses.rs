@@ -426,9 +426,9 @@ fn a_driven_dimension_of_a_generated_sketch_has_a_counted_export_loss() {
 fn a_parameter_without_a_feature_is_dropped_with_a_loss() {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-    let mut ir = crate::test_support::design::cube();
+    let mut ir = cadmpeg_test_support::design::cube();
     let _: cadmpeg_ir::design::dimension::Dimension<cadmpeg_ir::scalar::Length> =
-        crate::test_support::design::push_length(&mut ir, "None", "Global", 1.0);
+        cadmpeg_test_support::design::push_length(&mut ir, "None", "Global", 1.0);
     ir.design.parameters[0].owner = None;
     let mut output = Vec::new();
     let report = SldprtCodec

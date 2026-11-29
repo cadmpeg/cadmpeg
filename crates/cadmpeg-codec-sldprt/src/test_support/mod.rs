@@ -548,7 +548,6 @@ pub(crate) mod appearance;
 pub(crate) mod cadir;
 pub(crate) mod carchive;
 pub(crate) mod container;
-pub(crate) mod design;
 pub(crate) mod history;
 pub(crate) mod ir;
 pub(crate) mod native;

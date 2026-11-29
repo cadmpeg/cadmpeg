@@ -26,7 +26,7 @@ use cadmpeg_ir::CadIr;
 use super::super::extrude::Extrusion;
 use super::super::sketch::{Curve, Operand};
 use super::{sketch, Feature, Plan};
-use crate::test_support::design::{
+use cadmpeg_test_support::design::{
     self, cube_with_constrained_sketches, cube_with_extrusion, cube_with_sketches, entity_id, line,
     point, sketch_id,
 };

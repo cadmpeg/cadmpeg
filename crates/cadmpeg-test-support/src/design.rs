@@ -24,7 +24,9 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
+use cadmpeg_ir::design::selection::{
+    Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
+};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
@@ -34,15 +36,18 @@ use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 use cadmpeg_ir::CadIr;
 
-pub(crate) fn feature_id(key: &str) -> FeatureId {
+/// The feature identity `key`.
+pub fn feature_id(key: &str) -> FeatureId {
     FeatureId::mint(format!("synthetic:test:feature#{key}")).expect("id")
 }
 
-pub(crate) fn sketch_id(key: &str) -> SketchId {
+/// The sketch identity `key`.
+pub fn sketch_id(key: &str) -> SketchId {
     SketchId::mint(format!("synthetic:test:sketch#{key}")).expect("id")
 }
 
-pub(crate) fn entity_id(key: &str) -> SketchEntityId {
+/// The sketch entity identity `key`.
+pub fn entity_id(key: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("synthetic:test:sketch-entity#{key}")).expect("id")
 }
 
@@ -50,25 +55,29 @@ fn parameter_id(key: &str) -> ParameterId {
     ParameterId::mint(format!("synthetic:test:parameter#{key}")).expect("id")
 }
 
-pub(crate) fn point(u: f64, v: f64) -> FinitePoint2 {
+/// The sketch point (`u`, `v`).
+pub fn point(u: f64, v: f64) -> FinitePoint2 {
     FinitePoint2::new(Point2::new(u, v)).expect("point")
 }
 
-pub(crate) fn line(from: [f64; 2], to: [f64; 2]) -> PlanarCurve {
+/// The line `from` one point `to` another.
+pub fn line(from: [f64; 2], to: [f64; 2]) -> PlanarCurve {
     PlanarCurve::Line {
         start: point(from[0], from[1]),
         end: point(to[0], to[1]),
     }
 }
 
-pub(crate) fn circle(center: [f64; 2], radius: f64) -> PlanarCurve {
+/// The circle of `radius` about `center`.
+pub fn circle(center: [f64; 2], radius: f64) -> PlanarCurve {
     PlanarCurve::Circle {
         center: point(center[0], center[1]),
         radius: PositiveLength::new(radius).expect("radius"),
     }
 }
 
-pub(crate) fn arc(center: [f64; 2], radius: f64, start: f64, end: f64) -> PlanarCurve {
+/// The arc of `radius` about `center` between two angles.
+pub fn arc(center: [f64; 2], radius: f64, start: f64, end: f64) -> PlanarCurve {
     PlanarCurve::Arc {
         center: point(center[0], center[1]),
         radius: PositiveLength::new(radius).expect("radius"),
@@ -78,14 +87,14 @@ pub(crate) fn arc(center: [f64; 2], radius: f64, start: f64, end: f64) -> Planar
 }
 
 /// The closed polygon through `corners`.
-pub(crate) fn polygon(corners: &[[f64; 2]]) -> Vec<PlanarCurve> {
+pub fn polygon(corners: &[[f64; 2]]) -> Vec<PlanarCurve> {
     (0..corners.len())
         .map(|index| line(corners[index], corners[(index + 1) % corners.len()]))
         .collect()
 }
 
 /// The frame through the origin with `normal` and the u axis +X.
-pub(crate) fn frame(normal: UnitVector3) -> FrameValue {
+pub fn frame(normal: UnitVector3) -> FrameValue {
     let y = normal.as_raw().cross(*UnitVector3::X_AXIS.as_raw());
     FrameValue {
         origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("point"),
@@ -96,7 +105,7 @@ pub(crate) fn frame(normal: UnitVector3) -> FrameValue {
 }
 
 /// The unit cube with an empty timeline.
-pub(crate) fn cube() -> CadIr {
+pub fn cube() -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     let root = ContainerId::mint("synthetic:test:container#timeline").expect("id");
     ir.design.scopes.push(DesignScope {
@@ -120,7 +129,7 @@ pub(crate) fn cube() -> CadIr {
 }
 
 /// The timeline's members.
-pub(crate) fn members(ir: &mut CadIr) -> &mut Vec<Member> {
+pub fn members(ir: &mut CadIr) -> &mut Vec<Member> {
     match &mut ir.design.containers[0] {
         Container::Ordered { members, .. } => members,
         Container::Unordered { .. } => unreachable!("the timeline is ordered"),
@@ -128,7 +137,7 @@ pub(crate) fn members(ir: &mut CadIr) -> &mut Vec<Member> {
 }
 
 /// Append a feature to the timeline, with the cube as the state after it.
-pub(crate) fn push_feature(ir: &mut CadIr, key: &str, operation: FeatureOperation) {
+pub fn push_feature(ir: &mut CadIr, key: &str, operation: FeatureOperation) {
     let id = feature_id(key);
     members(ir).push(Member::Feature(id.clone()));
     ir.design.scopes[0].current = vec![CurrentState {
@@ -161,7 +170,7 @@ pub(crate) fn push_feature(ir: &mut CadIr, key: &str, operation: FeatureOperatio
 
 /// Append a sketch `key` on `frame` of `curves`, entity `key-N` each, and its
 /// feature.
-pub(crate) fn push_sketch(ir: &mut CadIr, key: &str, frame: FrameValue, curves: Vec<PlanarCurve>) {
+pub fn push_sketch(ir: &mut CadIr, key: &str, frame: FrameValue, curves: Vec<PlanarCurve>) {
     let sketch = sketch_id(key);
     push_feature(ir, key, FeatureOperation::Sketch(sketch.clone()));
     ir.design.sketches.push(Sketch {
@@ -192,7 +201,7 @@ pub(crate) fn push_sketch(ir: &mut CadIr, key: &str, frame: FrameValue, curves: 
 }
 
 /// The entity `key` of `sketch`.
-pub(crate) fn entity(sketch: &SketchId, key: &str, curve: PlanarCurve) -> SketchEntity<Planar> {
+pub fn entity(sketch: &SketchId, key: &str, curve: PlanarCurve) -> SketchEntity<Planar> {
     SketchEntity {
         id: entity_id(key),
         sketch: sketch.clone(),
@@ -208,12 +217,7 @@ pub(crate) fn entity(sketch: &SketchId, key: &str, curve: PlanarCurve) -> Sketch
 }
 
 /// Append the constraint `key` of the sketch `sketch`.
-pub(crate) fn push_constraint(
-    ir: &mut CadIr,
-    sketch: &str,
-    key: &str,
-    relation: SketchRelation<Planar>,
-) {
+pub fn push_constraint(ir: &mut CadIr, sketch: &str, key: &str, relation: SketchRelation<Planar>) {
     ir.design.sketch_constraints.push(SketchConstraint {
         id: SketchConstraintId::mint(format!("synthetic:test:constraint#{key}")).expect("id"),
         sketch: sketch_id(sketch),
@@ -228,12 +232,7 @@ pub(crate) fn push_constraint(
 
 /// Append the parameter `key` of the feature `owner`, a literal number of
 /// millimetres, and give the dimension that it drives.
-pub(crate) fn push_length<T>(
-    ir: &mut CadIr,
-    owner: &str,
-    key: &str,
-    millimetres: f64,
-) -> Dimension<T> {
+pub fn push_length<T>(ir: &mut CadIr, owner: &str, key: &str, millimetres: f64) -> Dimension<T> {
     let id = parameter_id(key);
     ir.design.parameters.push(DesignParameter {
         id: id.clone(),
@@ -263,31 +262,30 @@ pub(crate) fn push_length<T>(
     Dimension::Parameter(id)
 }
 
-/// Append a one-sided blind extrusion of the whole sketch `sketch` by `depth`
+/// The selection of `target` alone.
+pub fn picked<O: MemberOrder>(target: PickTarget) -> Selection<O> {
+    Selection {
+        at: Anchor::Input,
+        picks: Picks::Named(
+            Members::new(vec![Picked {
+                target,
+                context: None,
+                native: None,
+                domain: None,
+                witness: None,
+                resolved: None,
+            }])
+            .expect("one pick"),
+        ),
+        native: None,
+    }
+}
+
+/// The one-sided blind extrusion of the whole sketch `sketch` by `depth`
 /// millimetres along its normal.
-pub(crate) fn push_extrusion(
-    ir: &mut CadIr,
-    key: &str,
-    sketch: &str,
-    boolean: Boolean,
-    depth: f64,
-) {
-    let extrude = Extrude {
-        profile: Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
-                Members::new(vec![Picked {
-                    target: PickTarget::Sketch(sketch_id(sketch)),
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                }])
-                .expect("one pick"),
-            ),
-            native: None,
-        },
+pub fn extrusion(sketch: SketchId, boolean: Boolean, depth: f64) -> Extrude {
+    Extrude {
+        profile: picked(PickTarget::Sketch(sketch)),
         loops: None,
         direction: Some(ExtrudeDirection::ProfileNormal {
             reversed: Some(Dimension::Literal(false)),
@@ -309,12 +307,18 @@ pub(crate) fn push_extrusion(
         },
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-    };
+    }
+}
+
+/// Append a one-sided blind extrusion of the whole sketch `sketch` by `depth`
+/// millimetres along its normal.
+pub fn push_extrusion(ir: &mut CadIr, key: &str, sketch: &str, boolean: Boolean, depth: f64) {
+    let extrude = extrusion(sketch_id(sketch), boolean, depth);
     push_feature(ir, key, FeatureOperation::Extrude(Box::new(extrude)));
 }
 
 /// The extrusion `key`.
-pub(crate) fn extrude<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut Extrude {
+pub fn extrude<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut Extrude {
     match &mut feature(ir, key).definition.operation {
         FeatureOperation::Extrude(extrude) => extrude,
         other => unreachable!("{key} is an extrusion: {other:?}"),
@@ -322,7 +326,7 @@ pub(crate) fn extrude<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut Extrude {
 }
 
 /// The feature `key`.
-pub(crate) fn feature<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut Feature {
+pub fn feature<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut Feature {
     let id = feature_id(key);
     ir.design
         .features
@@ -334,7 +338,7 @@ pub(crate) fn feature<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut Feature {
 /// The cube with two sketches: a rectangle of `width` by `height` on the XY
 /// plane and, on the XZ plane, a quarter disc of radius 3 about (5, 5) and a
 /// circle of radius 2 about (-4, 1), all in millimetres.
-pub(crate) fn cube_with_sketches(width: f64, height: f64) -> CadIr {
+pub fn cube_with_sketches(width: f64, height: f64) -> CadIr {
     let mut ir = cube();
     push_sketch(
         &mut ir,
@@ -359,7 +363,7 @@ pub(crate) fn cube_with_sketches(width: f64, height: f64) -> CadIr {
 /// `cube_with_sketches` with the rectangle's first line horizontal, its second
 /// vertical, the arc's radius dimensioned 3 by `Turn` and the circle's
 /// diameter dimensioned 4 by `Bore`.
-pub(crate) fn cube_with_constrained_sketches() -> CadIr {
+pub fn cube_with_constrained_sketches() -> CadIr {
     let mut ir = cube_with_sketches(10.0, 6.0);
     let of = |key: &str| Operand::Entity(entity_id(key));
     let turn = push_length(&mut ir, "Arcs", "Turn", 3.0);
@@ -407,7 +411,7 @@ pub(crate) fn cube_with_constrained_sketches() -> CadIr {
 
 /// `cube_with_sketches` with the cube's base for the rectangle, and the
 /// extrusion `Boss` of it into a new body, which is the cube.
-pub(crate) fn cube_with_extrusion() -> CadIr {
+pub fn cube_with_extrusion() -> CadIr {
     let mut ir = cube_with_sketches(10.0, 10.0);
     push_extrusion(&mut ir, "Boss", "Rectangle", Boolean::NewBody, 10.0);
     ir

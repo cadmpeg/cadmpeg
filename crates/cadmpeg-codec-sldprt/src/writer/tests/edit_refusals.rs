@@ -302,9 +302,9 @@ fn a_rename_beside_decoder_resolved_fillet_edges_is_written() {
 fn an_edited_compound_file_part_drops_a_global_parameter() {
     let source = cadmpeg_test_support::compound::compound_fixture();
     let mut decoded = EditableDecodeResult::from(decode(source.clone()));
-    let mut edited = crate::test_support::design::cube();
+    let mut edited = cadmpeg_test_support::design::cube();
     let _: cadmpeg_ir::design::dimension::Dimension<cadmpeg_ir::scalar::Length> =
-        crate::test_support::design::push_length(&mut edited, "None", "Edited", 1.0);
+        cadmpeg_test_support::design::push_length(&mut edited, "None", "Edited", 1.0);
     let mut parameter = edited.design.parameters.remove(0);
     parameter.owner = None;
     parameter.scope = decoded.ir().model.product_definitions[0].id.clone();
