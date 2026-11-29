@@ -90,6 +90,30 @@ fn an_evaluation_after_an_ordered_container_is_refused() {
 }
 
 #[test]
+fn an_evaluation_at_an_unstated_rollback_is_allowed() {
+    let mut ir = document();
+    ir.design.evaluations[1].of = Evaluated::State(Position::After(Member::Container(id(
+        "container",
+        "timeline",
+    ))));
+    let Container::Ordered { rollback, .. } = &mut ir.design.containers[0] else {
+        unreachable!()
+    };
+    *rollback = None;
+    assert!(!design_findings(&ir).iter().any(|finding| finding
+        .message
+        .contains("which is the state at that ordered container's rollback position")));
+    let Container::Ordered { rollback, .. } = &mut ir.design.containers[0] else {
+        unreachable!()
+    };
+    *rollback = Some(Rollback::End);
+    assert_finding(
+        &ir,
+        "which is the state at that ordered container's rollback position",
+    );
+}
+
+#[test]
 fn a_stateless_feature_has_no_evaluation() {
     let mut ir = document();
     ir.design.features[0].definition.operation = FeatureOperation::Unresolved {
@@ -460,9 +484,11 @@ fn a_root_at_an_unstated_rollback_spells_its_current_state_after_the_container()
     );
     let mut ir = unstated_rollback();
     ir.design.evaluations[1].of = Evaluated::State(timeline_end());
+    assert_no_design_finding(&ir);
+    ir.design.evaluations[1].configuration = ir.design.scopes[0].active_configuration.clone();
     assert_finding(
         &ir,
-        "which is the state at that ordered container's rollback position",
+        "evaluation of the active configuration repeats the current state",
     );
 }
 
