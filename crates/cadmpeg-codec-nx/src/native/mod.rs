@@ -10,6 +10,8 @@ use cadmpeg_ir::AnnotationBuilder;
 
 use crate::decode::Scan;
 
+pub(crate) use attach::expressions::expression_parameter_id;
+
 pub(crate) mod assembly_placement;
 mod attach;
 pub(crate) mod catalogue;
@@ -25,6 +27,34 @@ pub(crate) mod segments;
 pub(crate) mod structure;
 pub(crate) mod substrate;
 pub(crate) mod toggle;
+
+/// One operation's consumption of one expression.
+pub(crate) struct StatedParameterUse {
+    /// Identity of the `feature_parameter_uses` row.
+    pub(crate) id: String,
+    /// Feature identity of the consuming operation.
+    pub(crate) consumer: String,
+    /// Expression record the use names.
+    pub(crate) expression: String,
+}
+
+/// The parameter uses of `namespace`. Each consumer is the feature identity
+/// of the use's operation.
+pub(crate) fn stated_parameter_uses(
+    namespace: &cadmpeg_ir::native::NativeNamespace,
+) -> Result<Vec<StatedParameterUse>, cadmpeg_ir::native::NativeConvertError> {
+    Ok(namespace
+        .arena_as::<features::FeatureParameterUse>("feature_parameter_uses")?
+        .into_iter()
+        .map(|parameter_use| StatedParameterUse {
+            consumer: attach::feature_projection::parameter_consumer_identity(
+                &parameter_use.operation_label,
+            ),
+            id: parameter_use.id,
+            expression: parameter_use.expression,
+        })
+        .collect())
+}
 
 /// Availability of typed native records during container retention.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
