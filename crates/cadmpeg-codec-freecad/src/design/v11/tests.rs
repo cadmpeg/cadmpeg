@@ -180,6 +180,363 @@ fn a_partdesign_body_is_an_ordered_body_container_at_its_tip() {
     assert!(design.sketches.iter().any(|record| record.id == *sketch));
 }
 
+#[test]
+fn pad_and_pocket_state_their_profiles_and_bound_extents() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp};
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+
+    let ir = decode(DESIGN_HISTORY, DecodeDepth::Design);
+    for (name, sketch_name, length, reversed) in [
+        ("Pad", "PadSketch", 10.0, false),
+        ("Pocket", "PocketSketch", 6.0, true),
+    ] {
+        let feature = ir
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.id.as_str() == format!("fcstd:design:feature#{name}"))
+            .unwrap();
+        let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+            panic!("{name}: {:?}", feature.definition.operation);
+        };
+        let Picks::Named(picks) = &extrude.profile.picks else {
+            panic!("{name}: {:?}", extrude.profile);
+        };
+        assert!(
+            matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Sketch(id) if id.as_str() == format!("fcstd:design:sketch#{sketch_name}")))
+        );
+        assert!(
+            matches!(extrude.direction, Some(ExtrudeDirection::ProfileNormal { reversed: Some(Dimension::Literal(value)) }) if value == reversed)
+        );
+        let Some(Span::Between { start, end }) = &extrude.span else {
+            panic!("{name}: {:?}", extrude.span);
+        };
+        assert!(matches!(start.as_ref(), Limit::AtOrigin));
+        let Limit::Amount(Dimension::Parameter(parameter)) = end.as_ref() else {
+            panic!("{name}: {end:?}");
+        };
+        let parameter = ir
+            .design
+            .parameters
+            .iter()
+            .find(|value| value.id == *parameter)
+            .unwrap();
+        assert_eq!(
+            parameter
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            Some("Length")
+        );
+        assert!(
+            matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - length).abs() < 1e-9)
+        );
+        match name {
+            "Pad" => assert!(matches!(extrude.output.boolean, Some(Boolean::NewBody))),
+            _ => assert!(matches!(
+                extrude.output.boolean,
+                Some(Boolean::Apply {
+                    op: BooleanOp::Cut,
+                    ..
+                })
+            )),
+        }
+    }
+    let (written, _) = cadir_round_trip(&ir);
+    assert_eq!(written.design.features, ir.design.features);
+}
+
+#[test]
+fn two_sided_pad_binds_each_positive_extent() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::parameter::ParameterValue;
+
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2"><Object type="Sketcher::SketchObject" name="Sketch"/><Object type="PartDesign::Pad" name="Pad"/></Objects>
+<ObjectData Count="2"><Object name="Sketch"><Properties Count="0"/></Object>
+<Object name="Pad"><Properties Count="9">
+<Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property>
+<Property name="SideType" type="App::PropertyEnumeration"><Integer value="1"/></Property>
+<Property name="Length" type="App::PropertyLength"><Float value="6"/></Property>
+<Property name="Length2" type="App::PropertyLength"><Float value="2"/></Property>
+<Property name="UseCustomVector" type="App::PropertyBool"><Bool value="true"/></Property>
+<Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="1"/></Property>
+<Property name="Type2" type="App::PropertyEnumeration"><Integer value="0"/></Property>
+<Property name="TaperAngle" type="App::PropertyAngle"><Float value="5"/></Property>
+<Property name="TaperAngle2" type="App::PropertyAngle"><Float value="3"/></Property>
+</Properties></Object></ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let operation = &ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id.as_str() == "fcstd:design:feature#Pad")
+        .unwrap()
+        .definition
+        .operation;
+    let FeatureOperation::Extrude(value) = operation else {
+        panic!("{operation:?}");
+    };
+    let Some(Span::Between { start, end }) = &value.span else {
+        panic!("{:?}", value.span);
+    };
+    for (limit, name, expected) in [
+        (start.as_ref(), "Length2", 2.0),
+        (end.as_ref(), "Length", 6.0),
+    ] {
+        let Limit::Amount(Dimension::Parameter(id)) = limit else {
+            panic!("{limit:?}");
+        };
+        let parameter = ir.design.parameters.iter().find(|p| p.id == *id).unwrap();
+        assert_eq!(
+            parameter
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            Some(name)
+        );
+        assert!(
+            matches!(parameter.value, Some(ParameterValue::Number(value)) if value.get() == expected)
+        );
+    }
+    let draft = value.draft.as_ref().expect("two-sided draft");
+    for (angle, name) in [(&draft.end, "TaperAngle"), (&draft.start, "TaperAngle2")] {
+        let Some(Dimension::Negated(id)) = angle else {
+            panic!("{angle:?}");
+        };
+        let parameter = ir.design.parameters.iter().find(|p| p.id == *id).unwrap();
+        assert_eq!(
+            parameter
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            Some(name)
+        );
+    }
+}
+
+#[test]
+fn revolution_keeps_axis_and_two_bound_angles() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::parameter::ParameterValue;
+
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2"><Object type="Sketcher::SketchObject" name="Sketch"/><Object type="PartDesign::Revolution" name="Sweep"/></Objects>
+<ObjectData Count="2"><Object name="Sketch"><Properties Count="0"/></Object>
+<Object name="Sweep"><Properties Count="6">
+<Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property>
+<Property name="Base" type="App::PropertyVector"><PropertyVector valueX="1" valueY="2" valueZ="3"/></Property>
+<Property name="Axis" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="2"/></Property>
+<Property name="Type" type="App::PropertyEnumeration"><Integer value="4"/></Property>
+<Property name="Angle" type="App::PropertyAngle"><Float value="90"/></Property>
+<Property name="Angle2" type="App::PropertyAngle"><Float value="45"/></Property>
+</Properties></Object></ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str() == "fcstd:design:feature#Sweep")
+        .unwrap();
+    let FeatureOperation::Revolve(value) = &feature.definition.operation else {
+        panic!("{:?}", feature.definition.operation);
+    };
+    let axis = value
+        .axis
+        .as_ref()
+        .and_then(|axis| axis.resolved.as_ref())
+        .unwrap();
+    assert_eq!(
+        axis.origin.get(),
+        cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0)
+    );
+    assert_eq!(cadmpeg_ir::math::Vector3::from(axis.direction).z, 1.0);
+    let Some(Span::Between { start, end }) = &value.span else {
+        panic!("{:?}", value.span);
+    };
+    for (limit, name, degrees) in [
+        (start.as_ref(), "Angle2", 45.0_f64),
+        (end.as_ref(), "Angle", 90.0_f64),
+    ] {
+        let Limit::Amount(Dimension::Parameter(id)) = limit else {
+            panic!("{limit:?}");
+        };
+        let parameter = ir.design.parameters.iter().find(|p| p.id == *id).unwrap();
+        assert_eq!(
+            parameter
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            Some(name)
+        );
+        assert!(
+            matches!(parameter.value, Some(ParameterValue::Number(v)) if (v.get() - degrees.to_radians()).abs() < 1e-12)
+        );
+    }
+}
+
+#[test]
+fn part_revolution_float_angle_binds_as_an_angle() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::shared::Span;
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::design::units::{Quantity, ValueKind};
+    let ir = decode(CORE_OPERATIONS, DecodeDepth::Design);
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str() == "fcstd:design:feature#Revolution")
+        .unwrap();
+    let FeatureOperation::Revolve(value) = &feature.definition.operation else {
+        panic!("{:?}", feature.definition.operation);
+    };
+    let Some(Span::Symmetric {
+        amount: Dimension::Parameter(id),
+        ..
+    }) = &value.span
+    else {
+        panic!("{:?}", value.span);
+    };
+    let parameter = ir.design.parameters.iter().find(|p| p.id == *id).unwrap();
+    assert_eq!(parameter.kind, ValueKind::Quantity(Quantity::ANGLE));
+    assert!(
+        matches!(parameter.value, Some(ParameterValue::Number(v)) if (v.get() - 225.0_f64.to_radians()).abs() < 1e-12)
+    );
+    let definition = serde_json::to_value(&parameter.definition).unwrap();
+    assert_eq!(definition["value"]["value"]["text"], "225[deg]");
+}
+
+#[test]
+fn fillet_and_chamfer_keep_edge_names_and_bound_sizes() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::names::NativeNameValue;
+    use cadmpeg_ir::design::ops::dressup::{ChamferSize, FilletSet, FilletSize};
+    use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picks};
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="3"><Object type="Part::Box" name="Base"/><Object type="PartDesign::Fillet" name="Fillet"/><Object type="PartDesign::Chamfer" name="Chamfer"/></Objects>
+<ObjectData Count="3">
+<Object name="Base"><Properties Count="3"><Property name="Length" type="App::PropertyLength"><Float value="10"/></Property><Property name="Width" type="App::PropertyLength"><Float value="10"/></Property><Property name="Height" type="App::PropertyLength"><Float value="10"/></Property></Properties></Object>
+<Object name="Fillet"><Properties Count="2"><Property name="Base" type="App::PropertyLinkSub"><LinkSub value="Base" count="1"><Sub value="Edge1"/></LinkSub></Property><Property name="Radius" type="App::PropertyLength"><Float value="2"/></Property></Properties></Object>
+<Object name="Chamfer"><Properties Count="2"><Property name="Base" type="App::PropertyLinkSub"><LinkSub value="Base" count="1"><Sub value="Edge2"/></LinkSub></Property><Property name="Size" type="App::PropertyLength"><Float value="1"/></Property></Properties></Object>
+</ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let operation = |name: &str| {
+        &ir.design
+            .features
+            .iter()
+            .find(|f| f.id.as_str() == format!("fcstd:design:feature#{name}"))
+            .unwrap()
+            .definition
+            .operation
+    };
+    let FeatureOperation::Fillet(fillet) = operation("Fillet") else {
+        panic!("fillet");
+    };
+    let [FilletSet::Edges { edges, section, .. }] = fillet.sets.as_slice() else {
+        panic!("{:?}", fillet.sets);
+    };
+    assert!(
+        matches!(&edges.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Native { within: Some(NativeOwner::Feature(id)) } if id.as_str().ends_with("#Base")) && matches!(&pick.native, Some(name) if matches!(&name.value, NativeNameValue::Text(text) if text.as_str() == "Edge1"))))
+    );
+    assert!(matches!(
+        &section.size,
+        Some(FilletSize::Radius(Dimension::Parameter(_)))
+    ));
+    let FeatureOperation::Chamfer(chamfer) = operation("Chamfer") else {
+        panic!("chamfer");
+    };
+    let [set] = chamfer.sets.as_slice() else {
+        panic!("{:?}", chamfer.sets);
+    };
+    assert!(
+        matches!(&set.edges.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Native { within: Some(NativeOwner::Feature(id)) } if id.as_str().ends_with("#Base")) && matches!(&pick.native, Some(name) if matches!(&name.value, NativeNameValue::Text(text) if text.as_str() == "Edge2"))))
+    );
+    assert!(matches!(
+        &set.size,
+        Some(ChamferSize::Distance(Dimension::Parameter(_)))
+    ));
+}
+
+#[test]
+fn part_fillet_keeps_the_order_of_stored_edge_indices() {
+    use crate::test_support::test_archive::rewrite_entry;
+    use cadmpeg_ir::design::names::NativeNameValue;
+    use cadmpeg_ir::design::ops::dressup::FilletSet;
+    use cadmpeg_ir::design::selection::Picks;
+
+    let bytes = rewrite_entry(CORE_OPERATIONS, "Edges", |_| {
+        let mut bytes = 2_u32.to_le_bytes().to_vec();
+        for index in [2_i32, 1_i32] {
+            bytes.extend_from_slice(&index.to_le_bytes());
+            bytes.extend_from_slice(&2.0_f64.to_le_bytes());
+            bytes.extend_from_slice(&2.0_f64.to_le_bytes());
+        }
+        bytes
+    });
+    let ir = decode(&bytes, DecodeDepth::Design);
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id.as_str() == "fcstd:design:feature#PartFillet")
+        .unwrap();
+    let FeatureOperation::Fillet(fillet) = &feature.definition.operation else {
+        panic!("{:?}", feature.definition.operation);
+    };
+    let [FilletSet::Edges { edges, .. }] = fillet.sets.as_slice() else {
+        panic!("{:?}", fillet.sets);
+    };
+    let Picks::Named(picks) = &edges.picks else {
+        panic!("{edges:?}");
+    };
+    let names = picks
+        .as_slice()
+        .iter()
+        .map(|pick| match &pick.native.as_ref().unwrap().value {
+            NativeNameValue::Text(name) => name.as_str(),
+            other => panic!("{other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["Edge2", "Edge1"]);
+}
+
+#[test]
+fn compound_keeps_ordered_distinct_links_as_tools() {
+    use cadmpeg_ir::design::ops::shared::ToolDisposition;
+    use cadmpeg_ir::design::options::BooleanOp;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="3"><Object type="Part::Box" name="A"/><Object type="Part::Box" name="B"/><Object type="Part::Compound" name="Compound"/></Objects>
+<ObjectData Count="3"><Object name="A"><Properties Count="0"/></Object><Object name="B"><Properties Count="0"/></Object>
+<Object name="Compound"><Properties Count="1"><Property name="Links" type="App::PropertyLinkList"><LinkList count="3"><Link value="B"/><Link value="A"/><Link value="B"/></LinkList></Property></Properties></Object></ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str() == "fcstd:design:feature#Compound")
+        .unwrap();
+    let FeatureOperation::Combine(value) = &feature.definition.operation else {
+        panic!("{:?}", feature.definition.operation);
+    };
+    assert!(value.target.is_none());
+    assert!(matches!(value.op, Some(BooleanOp::Compound)));
+    assert!(matches!(value.tools_after, Some(ToolDisposition::Kept)));
+    let Picks::Named(picks) = &value.tools.picks else {
+        panic!("{:?}", value.tools);
+    };
+    assert!(
+        matches!(picks.as_slice(), [a, b] if matches!(&a.target, PickTarget::FeatureResult(id) if id.as_str().ends_with("#B")) && matches!(&b.target, PickTarget::FeatureResult(id) if id.as_str().ends_with("#A")))
+    );
+}
+
 /// The Body container restates the Body's model feature with its children as
 /// members, its `Tip` as the rollback and its bodies as the current state.
 /// A container has no name, so the Body's name is stated in part, and a

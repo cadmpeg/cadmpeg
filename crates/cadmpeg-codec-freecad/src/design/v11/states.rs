@@ -397,10 +397,18 @@ fn home(
                     .is_some_and(|kind| crate::design::stores_tool_body(kind))
                 && !ir.design.features.iter().any(|candidate| {
                     &candidate.id == feature
-                        && matches!(
-                            candidate.definition.operation,
-                            FeatureOperation::Stored { .. }
-                        )
+                        && match &candidate.definition.operation {
+                            FeatureOperation::Stored { .. } => true,
+                            FeatureOperation::Extrude(value) => matches!(
+                                value.output.boolean,
+                                Some(cadmpeg_ir::design::options::Boolean::NewBody)
+                            ),
+                            FeatureOperation::Revolve(value) => matches!(
+                                value.output.boolean,
+                                Some(cadmpeg_ir::design::options::Boolean::NewBody)
+                            ),
+                            _ => false,
+                        }
                 }) =>
         {
             Home::Tool(feature.clone())

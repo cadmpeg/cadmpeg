@@ -1520,6 +1520,10 @@ fn append_operation_parameters(
         "Size2",
         "Length",
         "Length2",
+        "Offset",
+        "Offset2",
+        "TaperAngle",
+        "TaperAngle2",
         "Value",
         "Diameter",
         "Depth",
@@ -1539,6 +1543,15 @@ fn append_operation_parameters(
         .copied()
         .filter(|property| NAMES.contains(&property.name.as_str()))
     {
+        if matches!(
+            property.name.as_str(),
+            "Offset" | "Offset2" | "TaperAngle" | "TaperAngle2"
+        ) && !matches!(
+            object.type_name.as_str(),
+            "PartDesign::Pad" | "PartDesign::Pocket"
+        ) {
+            continue;
+        }
         if parameters.iter().any(|parameter| {
             parameter.owner.as_ref() == Some(&owner) && parameter.name == property.name
         }) {
@@ -1579,7 +1592,8 @@ fn property_parameter(
     expression: String,
     engine: Option<String>,
 ) -> Result<DesignParameter, CodecError> {
-    let is_angle = property.type_name.contains("Angle");
+    let is_angle = property.type_name.contains("Angle")
+        || (object.type_name == "Part::Revolution" && property.name == "Angle");
     let mut retained = BTreeMap::new();
     if let Some(native_ref) = engine {
         retained.insert(

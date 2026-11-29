@@ -74,9 +74,23 @@ pub(super) fn project(
     properties: &[PropertyRecord],
     losses: &mut Vec<LossNote>,
 ) -> Vec<DesignParameter> {
+    let revolutions = objects
+        .iter()
+        .filter(|object| object.type_name == "Part::Revolution")
+        .map(|object| object.id().as_str())
+        .collect::<HashSet<_>>();
     let carriers = properties
         .iter()
-        .map(|property| (property.id.as_str(), property.type_name.as_str()))
+        .map(|property| {
+            (
+                property.id.as_str(),
+                if property.name == "Angle" && revolutions.contains(property.owner.as_str()) {
+                    "App::PropertyAngle"
+                } else {
+                    property.type_name.as_str()
+                },
+            )
+        })
         .collect::<HashMap<_, _>>();
     let features = features
         .iter()
