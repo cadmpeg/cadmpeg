@@ -39,6 +39,8 @@ pub(crate) enum F3dLossCode {
     CamStockOffsetModeUnread,
     CamRecordFormUnread,
     CamParameterUnitUnread,
+    CamToolUnitAssumed,
+    CamToolUnitUnread,
     /// A counted display override candidate fails its local grammar.
     SceneOverrideRefused,
     /// The `AssetSettings` direction pair is neither the Y-up nor the Z-up
@@ -1532,6 +1534,8 @@ impl F3dLossCode {
             Self::CamStockOffsetModeUnread => "cam.stock-offset-mode-unread",
             Self::CamRecordFormUnread => "cam.record-form-unread",
             Self::CamParameterUnitUnread => "cam.parameter-unit-unread",
+            Self::CamToolUnitAssumed => "cam.tool-unit-assumed",
+            Self::CamToolUnitUnread => "cam.tool-unit-unread",
             Self::SceneOverrideRefused => "scene.override-refused",
             Self::SettingsUpAxisUnrecognized => "settings.up-axis-unrecognized",
             Self::SettingsUpAxisRecordUnreadable => "settings.up-axis-record-unreadable",
@@ -2805,6 +2809,8 @@ impl F3dLossCode {
             Self::CamStockOffsetModeUnread => Severity::Warning,
             Self::CamRecordFormUnread => Severity::Warning,
             Self::CamParameterUnitUnread => Severity::Warning,
+            Self::CamToolUnitAssumed => Severity::Warning,
+            Self::CamToolUnitUnread => Severity::Warning,
             Self::SceneOverrideRefused
             | Self::SettingsUpAxisUnrecognized
             | Self::SettingsUpAxisRecordUnreadable => Severity::Warning,
@@ -3675,6 +3681,8 @@ impl F3dLossCode {
             Self::CamStockOffsetModeUnread => LossTaxonomy::ObjectRecordsUntransferred,
             Self::CamRecordFormUnread => LossTaxonomy::ObjectRecordsUntransferred,
             Self::CamParameterUnitUnread => LossTaxonomy::ObjectRecordsUntransferred,
+            Self::CamToolUnitAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::CamToolUnitUnread => LossTaxonomy::ObjectRecordsUntransferred,
             Self::SceneOverrideRefused
             | Self::SettingsUpAxisUnrecognized
             | Self::SettingsUpAxisRecordUnreadable => LossTaxonomy::RecordNotTyped,
@@ -4619,6 +4627,8 @@ mod tests {
                 "cam.stock-offset-mode-unread",
                 "cam.record-form-unread",
                 "cam.parameter-unit-unread",
+                "cam.tool-unit-assumed",
+                "cam.tool-unit-unread",
                 "scene.override-refused",
                 "settings.up-axis-unrecognized",
                 "settings.up-axis-record-unreadable",

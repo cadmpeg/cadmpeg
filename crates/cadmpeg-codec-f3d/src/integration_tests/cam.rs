@@ -453,3 +453,110 @@ fn cam_f3z_keeps_source_operation_order() {
         assert_eq!(retained.operations[1].name.as_deref(), Some("second"));
     }
 }
+
+#[test]
+fn cam_cutter_units_keep_dimensions_and_report_assumptions() {
+    use crate::loss::F3dLossCode;
+
+    for (unit, scale, assumed, unread) in [
+        ("", 1.0, true, false),
+        (r#" unit="millimeters""#, 1.0, false, false),
+        (r#" unit="mm""#, 1.0, false, false),
+        (r#" unit="inches""#, 25.4, false, false),
+        (r#" unit="inch""#, 25.4, false, false),
+        (r#" unit="in""#, 25.4, false, false),
+        (r#" unit="cm""#, 1.0, false, true),
+        (r#" unit="""#, 1.0, false, true),
+    ] {
+        let xml = format!(
+            r#"<document><model><tool id="t1" type="flat end mill"{unit}><body diameter="8.000" corner-radius="1" flute-length="10" overall-length="20"/></tool></model></document>"#
+        );
+        let part = with_cam(
+            f3d_with_smbh(&synthetic_geometry_smbh()),
+            MEMBER,
+            xml.as_bytes(),
+        );
+        let result = F3dCodec
+            .decode(&mut Cursor::new(part), &DecodeOptions::default())
+            .unwrap();
+        let projected = crate::cam::project::projection(result.ir());
+        for (field, value) in [
+            ("diameter", 8.0),
+            ("corner_radius", 1.0),
+            ("flute_length", 10.0),
+            ("overall_length", 20.0),
+        ] {
+            let dimension = &projected.tools[0]["cutter"][field];
+            if unread {
+                assert!(dimension.is_null());
+            } else {
+                assert_eq!(dimension["value"], value * scale);
+            }
+        }
+        for (code, expected) in [
+            (F3dLossCode::CamToolUnitAssumed, assumed),
+            (F3dLossCode::CamToolUnitUnread, unread),
+        ] {
+            assert_eq!(
+                result
+                    .report()
+                    .losses
+                    .iter()
+                    .any(|loss| loss.code == code.kind()),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn cam_named_cutter_dimensions_use_canonical_millimeters() {
+    use crate::loss::F3dLossCode;
+
+    for (expression, unit, assumed, unread) in [
+        ("6.", "", true, false),
+        ("6.", r#" unit="inches""#, true, false),
+        ("0.6cm", r#" unit="inches""#, false, false),
+        ("6mm", r#" unit="unknown""#, false, true),
+    ] {
+        let xml = format!(
+            r#"<document><model><tool id="t1" type="flat end mill"{unit}><Parameters><Parameter name="tool_diameter" value="6" expression="{expression}"/></Parameters></tool></model></document>"#
+        );
+        let part = with_cam(
+            f3d_with_smbh(&synthetic_geometry_smbh()),
+            MEMBER,
+            xml.as_bytes(),
+        );
+        let result = F3dCodec
+            .decode(&mut Cursor::new(part), &DecodeOptions::default())
+            .unwrap();
+        let projected = crate::cam::project::projection(result.ir());
+        let diameter = &projected.tools[0]["cutter"]["diameter"];
+        if unread {
+            assert!(diameter.is_null());
+        } else {
+            assert_eq!(diameter["value"], 6.0);
+        }
+        for (code, expected) in [
+            (F3dLossCode::CamToolUnitAssumed, assumed),
+            (F3dLossCode::CamToolUnitUnread, unread),
+        ] {
+            assert_eq!(
+                result
+                    .report()
+                    .losses
+                    .iter()
+                    .any(|loss| loss.code == code.kind()),
+                expected
+            );
+        }
+    }
+    assert_eq!(
+        F3dLossCode::CamToolUnitAssumed.kind().local_code(),
+        "cam.tool-unit-assumed"
+    );
+    assert_eq!(
+        F3dLossCode::CamToolUnitUnread.kind().local_code(),
+        "cam.tool-unit-unread"
+    );
+}

@@ -4494,8 +4494,14 @@ point named by `wcs_origin_boxPoint`.
 
 The tool table uses the `http://www.hsmworks.com/xml/2004/cnc/tool-library`
 namespace. A `tool` record's `id` is the operation's `toolId` reference.
-The tool's `type` identifies its cutter type. Its `unit` scales body attributes.
-Named parameters with a stated length unit store canonical millimeters.
+The tool's `type` identifies its cutter type. Its `unit` scales body attributes:
+`inches`, `inch`, and `in` select inches; `millimeters`, `millimeter`, and `mm`
+select millimeters. An absent `unit` selects an assumed millimeter reading
+for body dimensions, with `cam.tool-unit-assumed`. Named cutter dimensions
+with a stated length unit store canonical millimeters. Unitless named cutter
+dimensions also select an assumed millimeter reading, with
+`cam.tool-unit-assumed`. Any other tool `unit` leaves cutter dimensions
+absent, with `cam.tool-unit-unread`. Source parameters remain available.
 `nc` attributes hold the tool number and post settings. `body` attributes
 hold cutter dimensions and flute count; `overall-length` is the cutter's
 overall length and `body-length` is a separate dimension. `motion` attributes hold feed and

@@ -456,13 +456,14 @@ fn project(
             _ => "unclassified",
         };
         record["class"] = json!(class);
-        let tool_scale = if tool.parameters.iter().any(|parameter| {
-            parameter.name == "tool.unit"
-                && matches!(parameter.value.as_str(), "inches" | "inch" | "in")
-        }) {
-            25.4
-        } else {
-            1.0
+        let tool_unit = tool
+            .parameters
+            .iter()
+            .find(|parameter| parameter.name == "tool.unit");
+        let tool_scale = match tool_unit.map(|parameter| parameter.value.as_str()) {
+            Some("inches" | "inch" | "in") => Some(25.4),
+            Some("millimeters" | "millimeter" | "mm") | None => Some(1.0),
+            Some(_) => None,
         };
         for (names, field) in [
             (["tool_diameter", "body.diameter"], "diameter"),
@@ -478,19 +479,32 @@ fn project(
                     .parameters
                     .iter()
                     .find(|parameter| parameter.name == *name)?;
-                if parameter.unit.as_deref() == Some("mm") {
+                let Some(tool_scale) = tool_scale else {
+                    losses.push(F3dLossCode::CamToolUnitUnread.note(format!(
+                        "Tool {} cutter {field}: unit {}",
+                        tool.id,
+                        tool_unit.map_or("", |parameter| parameter.value.as_str())
+                    )));
+                    return None;
+                };
+                if parameter.unit.is_some() {
                     return measure(parameter)
                         .filter(|(_, quantity)| *quantity == LENGTH)
                         .map(|(value, _)| value);
                 }
                 let value = parameter.value.parse::<f64>().ok()?;
-                let scale = if name.starts_with("body.") {
-                    tool_scale
-                } else {
-                    1.0
-                };
-                let converted = value * scale;
-                (value.is_finite() && converted.is_finite()).then_some(converted)
+                let body = name.starts_with("body.");
+                let converted = value * if body { tool_scale } else { 1.0 };
+                if !value.is_finite() || !converted.is_finite() {
+                    return None;
+                }
+                if !body || tool_unit.is_none() {
+                    losses.push(F3dLossCode::CamToolUnitAssumed.note(format!(
+                        "Tool {} cutter {field}: {name} assumes millimeters",
+                        tool.id
+                    )));
+                }
+                Some(converted)
             }) {
                 record["cutter"][field] = literal(converted);
             }

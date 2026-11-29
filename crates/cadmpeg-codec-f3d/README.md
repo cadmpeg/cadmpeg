@@ -232,8 +232,9 @@ milling. A parameter's quantity is the unit suffix of its expression literal (`m
 `in`; `mmpm`, `cmpm`, `inpm`; `rpm`); its `value` is in millimetres, millimetres
 per minute, or revolutions per minute whatever the suffix. Any other suffix is unread (`cam.parameter-unit-unread`).
 Feeds convert from millimetres per minute to millimetres per second; spindle speeds
-convert from revolutions per minute to radians per second. A number with no
-stated unit is neither bound to a feed nor to a length field.
+convert from revolutions per minute to radians per second. Unitless cutter dimensions use an assumed millimetre reading with
+`cam.tool-unit-assumed`. An unread tool unit leaves cutter dimensions absent
+with `cam.tool-unit-unread`. Other unitless parameters keep their numeric value.
 
 Malformed or oversized XML, and definitions that do not project onto native
 records, produce `cam.document-unreadable`; resource refusals propagate.
