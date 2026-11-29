@@ -81,8 +81,8 @@ fn presentation_layer_expands_all_product_definition_views() {
         [
             PresentationItem::Product { product: first },
             PresentationItem::Product { product: second },
-        ] if first.as_str() == "step:product:product#3-definition-8"
-            && second.as_str() == "step:product:product#3-definition-6"
+        ] if first.as_str() == "step:product:product#3-definition-6"
+            && second.as_str() == "step:product:product#3-definition-8"
     ));
     assert!(result
         .ir()
@@ -160,8 +160,8 @@ fn ps04_product_definition_views_keep_identity_when_records_reordered() {
     assert_eq!(
         layer_items(&source_order),
         [
-            "step:product:product#3-definition-8",
             "step:product:product#3-definition-6",
+            "step:product:product#3-definition-8",
         ]
     );
     assert_eq!(
