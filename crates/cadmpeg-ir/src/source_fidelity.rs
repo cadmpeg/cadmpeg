@@ -50,7 +50,22 @@ pub struct DecodeSidecar {
     )]
     pub report: SidecarReport,
     /// Decode-time annotations and retained source records.
-    pub fidelity: SourceFidelity,
+    #[serde(serialize_with = "serialize_sidecar_fidelity")]
+    #[cfg_attr(feature = "schema", schemars(with = "SourceFidelity"))]
+    pub fidelity: Option<SourceFidelity>,
+}
+
+#[allow(clippy::ref_option)]
+fn serialize_sidecar_fidelity<S: serde::Serializer>(
+    fidelity: &Option<SourceFidelity>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match fidelity {
+        Some(fidelity) => fidelity.serialize(serializer),
+        None => Err(serde::ser::Error::custom(
+            "unread fidelity cannot be written",
+        )),
+    }
 }
 
 /// A decode report understood by this reader, or its original JSON object.
@@ -99,6 +114,17 @@ pub fn sidecar_report_unread_kind() -> crate::report::loss::LossKind {
     .into()
 }
 
+/// The diagnostic for fidelity this reader cannot interpret.
+#[must_use]
+pub fn sidecar_fidelity_unread_kind() -> crate::report::loss::LossKind {
+    crate::report::loss::NamespacedLossKind::new(
+        crate::loss_namespace!("decode"),
+        "sidecar.fidelity-unread",
+        crate::report::loss::LossTaxonomy::DecodeDiagnostic,
+    )
+    .into()
+}
+
 impl DecodeSidecar {
     /// Binds decode metadata to a previously computed CADIR SHA-256 digest.
     pub fn bind_sha256(
@@ -110,7 +136,7 @@ impl DecodeSidecar {
             ir_version: IrVersion,
             ir_sha256,
             report: report.into(),
-            fidelity,
+            fidelity: Some(fidelity),
         }
     }
 
@@ -152,9 +178,25 @@ impl DecodeSidecar {
             let ir_version = crate::bounds::read_json::<IrVersion>(take("ir_version")?.get())
                 .map_err(|error| serde_json::Error::custom(format!("ir_version: {error}")))?;
             let ir_sha256 = crate::bounds::read_json(take("ir_sha256")?.get())?;
-            let fidelity = crate::bounds::read_json(take("fidelity")?.get())?;
-            let raw_report = take("report")?.get();
+            let raw_fidelity = take("fidelity")?.get();
             let mut notes = Vec::new();
+            let fidelity = match crate::bounds::read_json(raw_fidelity) {
+                Ok(fidelity) => Some(fidelity),
+                Err(error) => {
+                    let mut fidelity_parser = crate::bounds::deserializer(raw_fidelity)?;
+                    cadmpeg_core::distinct_keys::json_object(&mut fidelity_parser)?;
+                    fidelity_parser.end()?;
+                    notes.push(
+                        LossNote::new(
+                            sidecar_fidelity_unread_kind(),
+                            format!("decode sidecar fidelity is unread: {error}"),
+                        )
+                        .with_severity(Severity::Warning),
+                    );
+                    None
+                }
+            };
+            let raw_report = take("report")?.get();
             let report = match crate::bounds::read_json::<DecodeReport>(raw_report) {
                 Ok(report) => SidecarReport::Read(Box::new(report)),
                 Err(error) => {
@@ -494,6 +536,9 @@ pub struct SourceFidelity {
     pub annotations: Annotations,
     /// Native records retained for recovery or replay, keyed by record id.
     retained_records: BTreeMap<UnknownId, RetainedSourceRecord>,
+    pub(crate) cadir_stubs: BTreeSet<String>,
+    pub(crate) cadir_dropped: BTreeSet<String>,
+    pub(crate) cadir_parts: BTreeSet<String>,
 }
 
 #[derive(Deserialize)]
@@ -537,6 +582,9 @@ impl TryFrom<SourceFidelityWire> for SourceFidelity {
             codec_digests: wire.codec_digests,
             annotations: wire.annotations,
             retained_records: wire.retained_records,
+            cadir_stubs: BTreeSet::new(),
+            cadir_dropped: BTreeSet::new(),
+            cadir_parts: BTreeSet::new(),
         };
         let derived = fidelity.unrepresented();
         if wire.unrepresented != derived {
@@ -637,7 +685,25 @@ impl SourceFidelity {
             codec_digests: CodecDigests::new(),
             annotations,
             retained_records: BTreeMap::new(),
+            cadir_stubs: BTreeSet::new(),
+            cadir_dropped: BTreeSet::new(),
+            cadir_parts: BTreeSet::new(),
         }
+    }
+
+    /// Whether this CADIR read gave up or released a record.
+    #[must_use]
+    pub fn has_cadir_read_losses(&self) -> bool {
+        !self.cadir_parts.is_empty() || !self.cadir_dropped.is_empty()
+    }
+
+    /// Removes the records retained only for this CADIR read before saving its sidecar.
+    pub fn discard_cadir_read_records(&mut self) {
+        self.retained_records
+            .retain(|id, _| !self.cadir_stubs.contains(id.as_str()));
+        self.cadir_stubs.clear();
+        self.cadir_dropped.clear();
+        self.cadir_parts.clear();
     }
 
     /// Consume the source metadata without copying its retained bytes.
@@ -730,6 +796,9 @@ impl SourceFidelity {
         self.file_digests.append(&mut other.file_digests);
         self.codec_digests.append(&mut other.codec_digests);
         self.retained_records.append(&mut other.retained_records);
+        self.cadir_stubs.append(&mut other.cadir_stubs);
+        self.cadir_dropped.append(&mut other.cadir_dropped);
+        self.cadir_parts.append(&mut other.cadir_parts);
         Ok(())
     }
 
@@ -1140,7 +1209,7 @@ mod tests {
         let digest_sidecar = DecodeSidecar::bind_sha256(
             Sha256Digest::digest(b"cad-ir"),
             sidecar.report.clone(),
-            sidecar.fidelity.clone(),
+            sidecar.fidelity.clone().unwrap(),
         );
         assert_eq!(digest_sidecar, sidecar);
 
@@ -1174,7 +1243,7 @@ mod tests {
             .expect("parse sidecar");
         assert_eq!(parsed, sidecar);
         assert_eq!(
-            parsed.fidelity.annotations.provenance["synthetic:point#0"].stream(),
+            parsed.fidelity.as_ref().unwrap().annotations.provenance["synthetic:point#0"].stream(),
             " \t"
         );
     }
@@ -1208,7 +1277,7 @@ mod tests {
             .map(|(sidecar, _)| sidecar)
             .expect("parse sidecar");
         assert_eq!(parsed, sidecar);
-        let annotations = &parsed.fidelity.annotations;
+        let annotations = &parsed.fidelity.as_ref().unwrap().annotations;
         let (read, _) = annotations.provenance.first_key_value().unwrap();
         assert_eq!(
             read.target(),
@@ -1277,8 +1346,9 @@ mod tests {
             ["byte_len"] = 1.into();
         let json = value.to_string();
 
-        let error = DecodeSidecar::read(&json).expect_err("an inline record has no length field");
-        assert!(error.to_string().contains("byte_len"), "{error}");
+        let (read, notes) = DecodeSidecar::read(&json).unwrap();
+        assert!(read.fidelity.is_none());
+        assert!(notes[0].message.contains("byte_len"));
     }
 
     #[test]
