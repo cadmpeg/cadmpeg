@@ -1894,7 +1894,7 @@ fn polycurve_states_continuity_where_adjacent_pieces_meet() {
         ),
         (
             support::LINE_CLASS,
-            support::line_payload([1.0, 1.5, 0.0], [0.0, 2.0, 0.0], [0.0, 1.0]),
+            support::line_payload([1.0, 1.5, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0]),
         ),
     ];
     let bytes = support::archive(&[support::object_record(
@@ -1905,9 +1905,9 @@ fn polycurve_states_continuity_where_adjacent_pieces_meet() {
     assert_eq!(
         composite_transitions(bytes),
         [
-            CompositeCurveTransition::Discontinuous,
             CompositeCurveTransition::Continuous,
             CompositeCurveTransition::Discontinuous,
+            CompositeCurveTransition::Continuous,
         ]
     );
 }
@@ -1942,8 +1942,8 @@ fn polycurve_tests_continuity_on_file_unit_coordinates() {
     assert_eq!(
         composite_transitions(bytes),
         [
-            CompositeCurveTransition::Discontinuous,
             CompositeCurveTransition::Continuous,
+            CompositeCurveTransition::Discontinuous,
         ]
     );
 }

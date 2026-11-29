@@ -16,6 +16,11 @@ Keep the decode sidecar beside its `.cadir.json`. Writers use its retained sourc
 
 ## What a saved document holds
 
+- `Color` values are sRGB-encoded. USD color values change when decoded from linear RGB.
+- Texture and bump controls and sector coefficients may be absent.
+- A composite segment's `transition` describes the joint to the next segment.
+- SOLIDWORKS-only PMI modifier text has the `sldprt:` prefix.
+
 A saved `.cadir.json` holds the neutral layers `geometry`, `model`, and `design`, and the `native` records of the source format.
 
 - The feature history is in `design`. A decoder also holds the history arenas that version 10 wrote under `model`, in memory, and a conversion from the source file reads them. A saved document holds the `design` records that restate them. Content that a decoder states only in those arenas is absent from a saved document, for example a physics joint that a USD write from the source file writes. A CADIR write reports each such arena as `export/arena.omitted`.

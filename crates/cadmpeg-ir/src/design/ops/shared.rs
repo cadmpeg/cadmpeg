@@ -883,7 +883,7 @@ pub enum JointKind {
     Concentric,
     /// Two circles are coaxial, with coincident or offset planes.
     Insert {
-        /// The offset of the planes.
+        /// The second plane's offset from the first, positive along the first axis.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -910,7 +910,7 @@ pub enum JointKind {
     },
     /// An angle between the elements.
     Angle {
-        /// The angle.
+        /// The angle whose cosine is the dot product of the two connector axes.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -1086,28 +1086,28 @@ pub enum JointMotion {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct JointOffset {
-    /// Along x.
+    /// Connector 1's x coordinate in connector 0's motion frame.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_x"
     )]
     pub x: Option<Dimension<Length>>,
-    /// Along y.
+    /// Connector 1's y coordinate in connector 0's motion frame.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_y"
     )]
     pub y: Option<Dimension<Length>>,
-    /// Along z.
+    /// Connector 1's z coordinate in connector 0's motion frame.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_z"
     )]
     pub z: Option<Dimension<Length>>,
-    /// About z.
+    /// Connector 1's right-handed rotation about the motion frame's z axis.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1116,8 +1116,9 @@ pub struct JointOffset {
     pub angle: Option<Dimension<Angle>>,
 }
 
-/// The limits of one degree of freedom a motion leaves; it states `limits`,
-/// `rest`, or both.
+/// Limits or rest in the coordinate of connector 1 in connector 0's motion frame.
+/// The coordinate is zero where the frames coincide up to alignment; offset is not subtracted.
+/// A record states limits, rest, or both.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -1247,7 +1248,7 @@ pub enum Coupling {
     },
     /// A screw.
     Screw {
-        /// The pitch.
+        /// Axial travel per positive revolution; positive pitch is right-handed.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -1272,7 +1273,7 @@ pub struct JointDrive {
     pub axis: DriveAxis,
     /// How its output applies.
     pub mode: DriveMode,
-    /// The target position.
+    /// Target coordinate of connector 1 in connector 0's motion frame.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

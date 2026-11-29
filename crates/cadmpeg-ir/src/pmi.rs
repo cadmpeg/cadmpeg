@@ -387,7 +387,7 @@ pub struct DatumReference {
         deserialize_with = "deserialize_common_group"
     )]
     pub common_group: Option<u32>,
-    /// Source-defined material-condition and translation modifiers.
+    /// Datum-reference modifiers: AP242 names, `name:value`, or `codec:name`.
     pub modifiers: Vec<String>,
 }
 
@@ -620,7 +620,7 @@ pub enum PmiDefinition {
             deserialize_with = "deserialize_defined_unit"
         )]
         defined_unit: Option<PmiValue>,
-        /// Explicit area-unit shape for the tolerance zone.
+        /// AP242 area-unit shape name, or `codec:name` for another source value.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -641,7 +641,7 @@ pub enum PmiDefinition {
             deserialize_with = "deserialize_datum_system"
         )]
         datum_system: Option<PmiId>,
-        /// Source-defined geometric-tolerance modifiers.
+        /// AP242 tolerance modifier names, `all_around`, or `codec:name`.
         modifiers: Vec<String>,
         /// The offset of an unequally disposed zone from the true profile,
         /// positive toward the outside of the material.

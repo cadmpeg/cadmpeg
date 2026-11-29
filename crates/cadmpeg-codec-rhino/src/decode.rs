@@ -5670,7 +5670,7 @@ fn stage_curve_tree_indexed(
     Ok(id)
 }
 
-/// One piece of a polycurve as a composite segment, entered by `transition`
+/// One piece of a polycurve as a composite segment, followed by `transition`
 /// ([`crate::curves::polycurve_transitions`]).
 fn polycurve_segment(
     curve: cadmpeg_ir::ids::CurveId,

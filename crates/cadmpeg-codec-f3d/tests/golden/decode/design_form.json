@@ -317,11 +317,7 @@
                   1.0
                 ],
                 "tag": "crease",
-                "knot_interval": 1.0,
-                "sector_coefficients": [
-                  0.0,
-                  0.0
-                ]
+                "knot_interval": 1.0
               },
               {
                 "vertices": [
@@ -333,11 +329,7 @@
                   1.0
                 ],
                 "tag": "crease",
-                "knot_interval": 1.0,
-                "sector_coefficients": [
-                  0.0,
-                  0.0
-                ]
+                "knot_interval": 1.0
               },
               {
                 "vertices": [
@@ -349,11 +341,7 @@
                   1.0
                 ],
                 "tag": "crease",
-                "knot_interval": 1.0,
-                "sector_coefficients": [
-                  0.0,
-                  0.0
-                ]
+                "knot_interval": 1.0
               },
               {
                 "vertices": [
@@ -365,11 +353,7 @@
                   1.0
                 ],
                 "tag": "crease",
-                "knot_interval": 1.0,
-                "sector_coefficients": [
-                  0.0,
-                  0.0
-                ]
+                "knot_interval": 1.0
               }
             ],
             "faces": [
