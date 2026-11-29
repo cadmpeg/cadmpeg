@@ -793,7 +793,6 @@ fn writer_places_a_nested_override_in_a_definition_of_its_own() {
             transform: Some(translation(5.0, 0.0, 0.0)),
             suppressed: None,
             visible: None,
-            representation: None,
         });
     let (report, translations) = written_body_translations(&ir);
     assert_eq!(translations, [[5.0, 20.0, 0.0], [11.0, 2.0, 3.0]]);
@@ -988,7 +987,6 @@ fn writer_does_not_leave_a_once_placed_prototype_beside_its_nested_override() {
             transform: Some(translation(5.0, 0.0, 0.0)),
             suppressed: None,
             visible: None,
-            representation: None,
         });
     let (report, translations) = written_body_translations(&ir);
     assert_eq!(translations, [[15.0, 0.0, 0.0]]);

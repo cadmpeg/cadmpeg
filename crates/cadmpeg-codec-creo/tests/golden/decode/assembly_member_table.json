@@ -143,7 +143,6 @@
           "id": "creo:model:product_definition#member-0",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "source_name": "SUBASM",
           "storage": {
             "kind": "external",
@@ -156,7 +155,6 @@
           "id": "creo:model:product_definition#member-1",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "source_name": "BRACKET",
           "storage": {
             "kind": "external",
@@ -176,7 +174,6 @@
             "creo:model:occurrence#member-2"
           ],
           "part_number": "TOP_ASSY",
-          "representations": [],
           "source_name": "TOP_ASSY",
           "storage": {
             "document": {},

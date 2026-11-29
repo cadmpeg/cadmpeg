@@ -8956,7 +8956,6 @@
           "label": "Box",
           "native_ref": "fcstd:native:object#Box",
           "occurrences": [],
-          "representations": [],
           "source_name": "Box",
           "storage": {
             "kind": "embedded"
@@ -8975,7 +8974,6 @@
           "label": "Cut",
           "native_ref": "fcstd:native:object#Cut",
           "occurrences": [],
-          "representations": [],
           "source_name": "Cut",
           "storage": {
             "kind": "embedded"
@@ -8994,7 +8992,6 @@
           "label": "Cylinder",
           "native_ref": "fcstd:native:object#Cylinder",
           "occurrences": [],
-          "representations": [],
           "source_name": "Cylinder",
           "storage": {
             "kind": "embedded"
@@ -9013,7 +9010,6 @@
           "label": "DesignedFeature",
           "native_ref": "fcstd:native:object#DesignedFeature",
           "occurrences": [],
-          "representations": [],
           "source_name": "DesignedFeature",
           "storage": {
             "kind": "embedded"
@@ -9036,7 +9032,6 @@
             "fcstd:model:occurrence#Profile:container",
             "fcstd:model:occurrence#DesignedFeature:container"
           ],
-          "representations": [],
           "source_name": "Product",
           "storage": {
             "kind": "embedded"
@@ -9055,7 +9050,6 @@
           "label": "Profile",
           "native_ref": "fcstd:native:object#Profile",
           "occurrences": [],
-          "representations": [],
           "source_name": "Profile",
           "storage": {
             "kind": "embedded"
@@ -9070,7 +9064,6 @@
             "fcstd:model:occurrence#Occurrence:instance",
             "fcstd:model:occurrence#Product:container"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"

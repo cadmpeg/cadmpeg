@@ -1025,7 +1025,6 @@
             "usd:stage:occurrence#/Curves/CatmullRom",
             "usd:stage:occurrence#/Curves/Arc"
           ],
-          "representations": [],
           "source_name": "Curves",
           "storage": {
             "kind": "embedded"
@@ -1041,7 +1040,6 @@
           "kind": "object",
           "native_ref": "/Curves/Arc",
           "occurrences": [],
-          "representations": [],
           "source_name": "Arc",
           "storage": {
             "kind": "embedded"
@@ -1057,7 +1055,6 @@
           "kind": "object",
           "native_ref": "/Curves/Bezier",
           "occurrences": [],
-          "representations": [],
           "source_name": "Bezier",
           "storage": {
             "kind": "embedded"
@@ -1073,7 +1070,6 @@
           "kind": "object",
           "native_ref": "/Curves/CatmullRom",
           "occurrences": [],
-          "representations": [],
           "source_name": "CatmullRom",
           "storage": {
             "kind": "embedded"
@@ -1089,7 +1085,6 @@
           "kind": "object",
           "native_ref": "/Curves/Loop",
           "occurrences": [],
-          "representations": [],
           "source_name": "Loop",
           "storage": {
             "kind": "embedded"
@@ -1105,7 +1100,6 @@
           "kind": "object",
           "native_ref": "/Curves/Polyline",
           "occurrences": [],
-          "representations": [],
           "source_name": "Polyline",
           "storage": {
             "kind": "embedded"
@@ -1121,7 +1115,6 @@
           "kind": "object",
           "native_ref": "/Curves/Splines",
           "occurrences": [],
-          "representations": [],
           "source_name": "Splines",
           "storage": {
             "kind": "embedded"
@@ -1135,7 +1128,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Curves"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"

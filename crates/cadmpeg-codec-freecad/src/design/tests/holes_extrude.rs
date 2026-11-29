@@ -183,8 +183,10 @@ pub(crate) fn transfers_branch_complete_threaded_counterdrill_hole() {
     assert_eq!(hole.dependencies.len(), 1);
     assert_eq!(result.report().losses.len(), 1);
     assert_eq!(
-        result.report().losses[0].code.local_code(),
-        "feature.operand-not-transferred"
+        result.report().losses[0].code,
+        crate::loss::FreecadLossCode::FeatureOperandNotTransferred
+            .note("")
+            .code
     );
     let findings = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
         .expect("validate the neutral model")

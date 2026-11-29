@@ -104,14 +104,10 @@ pub(crate) fn definitions(
             bom_properties,
             bodies: Vec::new(),
             native_ref: Some(format!("definition {index}")),
-            generated_from: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
-            representations: Vec::new(),
             units: None,
-            general_tolerance: None,
-            active: None,
         });
         ctx.admit_entities(
             u64_from_index(ir.entity_count()),

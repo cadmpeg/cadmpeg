@@ -1090,7 +1090,6 @@
             "usd:stage:occurrence#/Arm/Upper",
             "usd:stage:occurrence#/Arm/Slider"
           ],
-          "representations": [],
           "source_name": "Arm",
           "storage": {
             "kind": "embedded"
@@ -1106,7 +1105,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Arm/Base/Geom"
           ],
-          "representations": [],
           "source_name": "Base",
           "storage": {
             "kind": "embedded"
@@ -1120,7 +1118,6 @@
           "kind": "object",
           "native_ref": "/Arm/Base/Geom",
           "occurrences": [],
-          "representations": [],
           "source_name": "Geom",
           "storage": {
             "kind": "embedded"
@@ -1136,7 +1133,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Arm/Slider/Geom"
           ],
-          "representations": [],
           "source_name": "Slider",
           "storage": {
             "kind": "embedded"
@@ -1150,7 +1146,6 @@
           "kind": "object",
           "native_ref": "/Arm/Slider/Geom",
           "occurrences": [],
-          "representations": [],
           "source_name": "Geom",
           "storage": {
             "kind": "embedded"
@@ -1166,7 +1161,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Arm/Upper/Geom"
           ],
-          "representations": [],
           "source_name": "Upper",
           "storage": {
             "kind": "embedded"
@@ -1180,7 +1174,6 @@
           "kind": "object",
           "native_ref": "/Arm/Upper/Geom",
           "occurrences": [],
-          "representations": [],
           "source_name": "Geom",
           "storage": {
             "kind": "embedded"
@@ -1194,7 +1187,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Arm"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
