@@ -960,7 +960,6 @@
             "usd:stage:occurrence#/Plant/Leg0",
             "usd:stage:occurrence#/Plant/Leg1"
           ],
-          "representations": [],
           "source_name": "Plant",
           "storage": {
             "kind": "embedded"
@@ -977,7 +976,6 @@
             "usd:stage:occurrence#/Plant/Frame/Tube",
             "usd:stage:occurrence#/Plant/Frame/Rail"
           ],
-          "representations": [],
           "source_name": "Frame",
           "storage": {
             "kind": "embedded"
@@ -993,7 +991,6 @@
           "kind": "object",
           "native_ref": "/Plant/Frame/Rail",
           "occurrences": [],
-          "representations": [],
           "source_name": "Rail",
           "storage": {
             "kind": "embedded"
@@ -1007,7 +1004,6 @@
           "kind": "object",
           "native_ref": "/Plant/Frame/Tube",
           "occurrences": [],
-          "representations": [],
           "source_name": "Tube",
           "storage": {
             "kind": "embedded"
@@ -1023,7 +1019,6 @@
           "kind": "object",
           "native_ref": "/Plant/Roof",
           "occurrences": [],
-          "representations": [],
           "source_name": "Roof",
           "storage": {
             "kind": "embedded"
@@ -1037,7 +1032,6 @@
           "kind": "object",
           "native_ref": "/Plant/Leg0",
           "occurrences": [],
-          "representations": [],
           "source_name": "Leg",
           "storage": {
             "kind": "embedded"
@@ -1051,7 +1045,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Plant"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"

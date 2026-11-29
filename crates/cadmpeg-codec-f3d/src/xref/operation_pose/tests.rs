@@ -239,7 +239,6 @@ fn model() -> (cadmpeg_ir::CadIr, BTreeMap<String, OperationPose>) {
             transform: Some(Transform::identity()),
             suppressed: None,
             visible: None,
-            representation: None,
             overrides: Vec::new(),
             name: None,
             native_ref: Some(key.clone()),

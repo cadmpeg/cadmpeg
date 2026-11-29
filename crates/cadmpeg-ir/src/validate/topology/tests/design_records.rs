@@ -73,7 +73,6 @@ fn missing(home: Home) -> Vec<String> {
                     value: None,
                     display: None,
                     tolerance: None,
-                    decimals: None,
                     comment: None,
                     native_options: BTreeMap::new(),
                     source_settings: BTreeMap::new(),

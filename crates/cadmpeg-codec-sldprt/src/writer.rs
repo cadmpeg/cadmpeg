@@ -100,6 +100,7 @@ pub(crate) struct SemanticOutput {
     /// The construction edits of the written features and what the rest of
     /// the document reads back as.
     pub(crate) claims: crate::history::write::read_back::ReadBackClaims,
+    pub(crate) marked: BTreeSet<String>,
     /// The retained source image decoded again, when the write compared the
     /// document with it.
     pub(crate) source: Option<Arc<RetainedSource>>,
@@ -1109,6 +1110,7 @@ pub(crate) fn write_semantic_with_records_cached(
         unwritten_edits,
         written,
         claims,
+        marked,
         source: source_baseline.clone(),
         losses,
     })

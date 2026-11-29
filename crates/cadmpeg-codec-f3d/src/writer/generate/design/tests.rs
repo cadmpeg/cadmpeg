@@ -91,7 +91,6 @@ fn parameter(
         value: value.map(|value| ParameterValue::Number(crate::test_support::real(value))),
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -116,7 +115,6 @@ fn feature(id: &str, family: OperationFamily) -> Feature {
         },
         placement: None,
         component: None,
-        driven_by: None,
         native_ref: None,
     }
 }
@@ -642,31 +640,28 @@ fn a_reference_cycle_is_written_as_a_cached_value_where_it_is_broken() {
 }
 
 #[test]
-fn unwritten_parameter_tolerances_and_decimals_are_reported() {
+fn unwritten_parameter_tolerances_are_reported() {
     use cadmpeg_ir::design::parameter::{Deviations, LimitSide};
     use cadmpeg_ir::scalar::FiniteReal;
     let mut ir = scoped_cube();
-    for (id, tolerance, decimals) in [
+    for (id, tolerance) in [
         (
             "deviations",
             Tolerance::Deviations(Deviations {
                 lower: FiniteReal::new(-0.1).unwrap(),
                 upper: FiniteReal::new(0.2).unwrap(),
             }),
-            Some(2),
         ),
-        ("basic", Tolerance::Basic, None),
-        ("limit", Tolerance::SingleLimit(LimitSide::Minimum), Some(3)),
+        ("basic", Tolerance::Basic),
+        ("limit", Tolerance::SingleLimit(LimitSide::Minimum)),
     ] {
         ir.design.parameters.push(DesignParameter {
             tolerance: Some(tolerance),
-            decimals,
             ..parameter(id, id, neutral(number(8.0, None)), Some(8.0))
         });
     }
     ir.design.parameters.push(DesignParameter {
         tolerance: Some(Tolerance::Basic),
-        decimals: Some(4),
         ..parameter("unwritten", "Unwritten", ParameterDefinition::Driven, None)
     });
     let (report, _) = write(&ir);
@@ -677,52 +672,31 @@ fn unwritten_parameter_tolerances_and_decimals_are_reported() {
             .to_string(),
     )
     .join(" ");
-    let decimals = loss(
-        &report,
-        &F3dLossCode::WriterParameterDecimalsOmitted
-            .kind()
-            .to_string(),
-    )
-    .join(" ");
     for id in ["deviations", "basic", "limit", "unwritten"] {
         assert!(tolerance.contains(parameter_id(id).as_str()));
     }
-    for id in ["deviations", "limit", "unwritten"] {
-        assert!(decimals.contains(parameter_id(id).as_str()));
-    }
-    assert!(!decimals.contains(parameter_id("basic").as_str()));
 }
 
 #[test]
-fn a_fit_and_a_general_tolerance_are_written_as_no_tolerance() {
+fn a_fit_is_written_as_no_tolerance() {
     let mut ir = scoped_cube();
-    ir.design.parameters.extend([
-        DesignParameter {
-            tolerance: Some(Tolerance::Fit {
-                fit: LimitsAndFits {
-                    form_variance: "H".into(),
-                    zone: FitZone::Hole,
-                    grade: "7".into(),
-                    source: None,
-                },
-                mate: None,
-                deviations: None,
-            }),
-            ..parameter("bore", "Bore", neutral(number(8.0, None)), Some(8.0))
-        },
-        DesignParameter {
-            tolerance: Some(Tolerance::General),
-            ..parameter("depth", "Depth", neutral(number(5.0, None)), Some(5.0))
-        },
-    ]);
+    ir.design.parameters.extend([DesignParameter {
+        tolerance: Some(Tolerance::Fit {
+            fit: LimitsAndFits {
+                form_variance: "H".into(),
+                zone: FitZone::Hole,
+                grade: "7".into(),
+                source: None,
+            },
+            mate: None,
+            deviations: None,
+        }),
+        ..parameter("bore", "Bore", neutral(number(8.0, None)), Some(8.0))
+    }]);
     let (report, _) = write(&ir);
     let dropped_fits = loss(&report, "export/fit.dropped");
     assert_eq!(dropped_fits.len(), 1);
     assert!(dropped_fits[0].contains(parameter_id("bore").as_str()));
-    assert!(!dropped_fits[0].contains(parameter_id("depth").as_str()));
-    let dropped_general = loss(&report, "export/general_tolerance.dropped");
-    assert_eq!(dropped_general.len(), 1);
-    assert!(dropped_general[0].contains(root().as_str()));
     let severities = report
         .losses
         .iter()
@@ -764,6 +738,42 @@ fn a_failure_of_the_design_module_drops_the_design_not_the_body() {
         loss.code.to_string() == F3dLossCode::WriterParameterOmitted.kind().to_string()
             && loss.message.contains(parameter_id("width").as_str())
     }));
+}
+
+#[test]
+fn sidecarless_parameter_edit_wins_without_a_timeline() {
+    let (_, mut ir) = write(&scoped_cube());
+    for scope in &mut ir.design.scopes {
+        scope.roots.clear();
+        scope.current.clear();
+    }
+    ir.design.containers.clear();
+    let wire = serde_json::to_vec(&ir).expect("CADIR serializes");
+    let mut ir: CadIr =
+        cadmpeg_core::serde_erase::json::from_slice(&wire).expect("CADIR deserializes");
+    assert!(!ir.model.omitted_arenas_held());
+    ir.design.parameters.retain(|parameter| {
+        parameter
+            .name
+            .as_ref()
+            .is_none_or(|name| name.as_str() != "Half")
+    });
+    let width = ir
+        .design
+        .parameters
+        .iter_mut()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "Width")
+        })
+        .expect("decoded width");
+    width.definition = neutral(number(70.0, Some(UnitSymbol::Mm)));
+    width.value = Some(ParameterValue::Number(crate::test_support::real(70.0)));
+    let (_, decoded_ir) = write(&ir);
+    assert_length(&decoded_ir, "Width", "70 mm", 70.0);
+    assert_length(&decoded_ir, "Half", "(Width / 2)", 30.0);
 }
 
 #[test]

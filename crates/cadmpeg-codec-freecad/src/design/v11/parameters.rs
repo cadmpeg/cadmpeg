@@ -207,7 +207,6 @@ pub(super) fn project(
             value,
             display: None,
             tolerance: None,
-            decimals: None,
             comment: None,
             native_options,
             source_settings,

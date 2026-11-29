@@ -184,7 +184,6 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
             || occurrence.transform != Some(cadmpeg_ir::transform::Transform::identity())
             || occurrence.suppressed == Some(true)
             || occurrence.visible == Some(false)
-            || occurrence.representation.is_some()
             || !occurrence.overrides.is_empty()
             || !placed.insert(occurrence.prototype.as_str())
         {
@@ -209,8 +208,6 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
                     || !matches!(d.storage, cadmpeg_ir::products::Storage::Embedded)
                     || !d.occurrences.is_empty()
                     || !d.instance_bodies.is_empty()
-                    || !d.representations.is_empty()
-                    || d.active == Some(false)
             })
     {
         return;
@@ -1498,7 +1495,6 @@ fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
         FeatureField::Definition
         | FeatureField::Placement
         | FeatureField::Component
-        | FeatureField::DrivenBy
         | FeatureField::NativeRef => &[],
     }
 }
@@ -1524,7 +1520,6 @@ fn parameter_inputs(field: ParameterField) -> &'static [ModelParameterField] {
         | ParameterField::Position
         | ParameterField::Display
         | ParameterField::Tolerance
-        | ParameterField::Decimals
         | ParameterField::Comment => &[],
     }
 }

@@ -141,8 +141,6 @@ pub enum AttributeValue {
     /// An empty link slot.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     EmptyReference,
-    /// A typed JSON tree.
-    Json(AttributeJson),
 }
 
 /// One entry of an ordered attribute map.

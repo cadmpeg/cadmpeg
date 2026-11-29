@@ -579,7 +579,6 @@ fn design_parameter(key: &str, name: &str) -> DesignParameter {
         value: Some(ParameterValue::Number(FiniteReal::new(12.0).unwrap())),
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -811,7 +810,6 @@ fn a_parameter_definition_is_carried_by_its_owner_feature_component() {
         },
         placement: None,
         component: component.map(|key| ProductDefinitionId::mint(key).unwrap()),
-        driven_by: None,
         native_ref: None,
     };
     let id = model.id.as_str().to_owned();
