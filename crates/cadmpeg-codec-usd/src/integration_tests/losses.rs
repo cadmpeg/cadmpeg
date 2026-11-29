@@ -387,8 +387,14 @@ fn export_losses_are_emitted() {
     let meshed = decode(&mesh(TRIANGLE));
     let (mut ir, _, _) = meshed.into_parts();
     let tessellation = ir.model.tessellations.remove(0);
-    let channel =
-        TessellationChannel::new(ChannelAddressing::Vertex {}, 4, 1, 0, vec![0; 12]).unwrap();
+    let channel = TessellationChannel::new(
+        ChannelAddressing::Vertex {},
+        4,
+        cadmpeg_ir::codec_name!("test:channel"),
+        None,
+        vec![0; 12],
+    )
+    .unwrap();
     let mesh = tessellation.mesh().clone();
     ir.model
         .tessellations
