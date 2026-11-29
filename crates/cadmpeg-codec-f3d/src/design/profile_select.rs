@@ -348,7 +348,7 @@ pub(crate) fn bind_sweep_sketch_selections(
 const SPLIT_BODY_SKETCH_TOOL_NATIVE: &str =
     "Split Body by sketch curves is not decoded: CADIR 11 has no typed sketch-curve tool for Split Body, so the tool group stays native";
 
-/// Resolve SplitFace paths and report native Split Body sketch tools.
+/// Resolve `SplitFace` paths and report native Split Body sketch tools.
 pub(crate) fn bind_split_face_sketch_selections(
     features: &mut [cadmpeg_ir::features::Feature],
     resolution: &SketchCurveSelectionResolution<'_>,
@@ -363,14 +363,16 @@ pub(crate) fn bind_split_face_sketch_selections(
     for feature in features {
         feature.evaluation.edit(|definition, _| 'feature_edit: {
             let group_id = match definition {
-                FeatureDefinition::Operation(FeatureOperation::SplitFace {
-                    tool: SplitFaceTool::Native(id) | SplitFaceTool::Path(PathRef::Native(id)),
-                    ..
-                })
-                | FeatureDefinition::Operation(FeatureOperation::SplitBody {
-                    tool: SplitBodyTool::Faces(FaceSelection::Native(id)),
-                    ..
-                }) => id.clone(),
+                FeatureDefinition::Operation(
+                    FeatureOperation::SplitFace {
+                        tool: SplitFaceTool::Native(id) | SplitFaceTool::Path(PathRef::Native(id)),
+                        ..
+                    }
+                    | FeatureOperation::SplitBody {
+                        tool: SplitBodyTool::Faces(FaceSelection::Native(id)),
+                        ..
+                    },
+                ) => id.clone(),
                 _ => break 'feature_edit,
             };
             let mut matching_groups = resolution.groups.iter().filter(|group| {
