@@ -28,6 +28,8 @@ use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
+pub(crate) mod unmodeled;
+
 // resource-cap: MAX_HISTORY_BODIES = 4
 const MAX_HISTORY_BODIES: usize = 64;
 // resource-cap: MAX_HISTORY_BODY_WORK = 4
@@ -212,6 +214,7 @@ pub(crate) struct ConsumerContext {
     pub(crate) bindings: HashMap<String, String>,
     pub(crate) remaining_work: usize,
     pub(crate) tails: super::body_history_tail::BodyHistoryTails,
+    pub(crate) unmodeled: unmodeled::UnmodeledBodies,
 }
 
 pub(crate) fn fill(
@@ -531,6 +534,15 @@ pub(crate) fn fill_consumed(
         losses,
     );
     contain_consumed_failure(ctx, result, losses)?;
+    unmodeled::fill(
+        ctx,
+        scan,
+        model,
+        &native.asm_histories,
+        &context.unmodeled,
+        &work,
+        losses,
+    )?;
     super::body_history_tail::append(model, &context.tails, losses)
 }
 

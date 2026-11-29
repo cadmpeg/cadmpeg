@@ -4,6 +4,7 @@ use super::*;
 mod final_bodies;
 mod historical_split;
 mod retained_budget;
+mod unmodeled;
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};

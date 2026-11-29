@@ -798,6 +798,13 @@ pub(crate) enum F3dLossCode {
     HistoricalBodyBoundsUnresolved,
     /// Historical body center geometry uses incomplete topology or vertex evidence.
     HistoricalBodyCenterPartial,
+    /// A feature's body centres list body slots that hold no model body and
+    /// no history body.
+    HistoricalBodyCenterUnmodeled,
+    /// No placed state inserts a body slot that holds no model body; the
+    /// first feature whose state lists and revises the slot produces its
+    /// history body.
+    HistoricalBodyProducerAssumed,
     /// A `SplitBody` feature takes its split plane from result faces and body geometry.
     HistoricalSplitPlaneInferred,
     /// Sketch relations retain native operands; no unique neutral relation.
@@ -2194,6 +2201,8 @@ impl F3dLossCode {
             Self::HistoricalFilletEdgeCovering => "history.fillet-edge-covering",
             Self::HistoricalBodyBoundsUnresolved => "history.body-bounds-unresolved",
             Self::HistoricalBodyCenterPartial => "history.body-center-partial",
+            Self::HistoricalBodyCenterUnmodeled => "history.body-center-unmodeled",
+            Self::HistoricalBodyProducerAssumed => "history.body-producer-assumed",
             Self::HistoricalSplitPlaneInferred => "history.split-plane-inferred",
             Self::HistoryDependencyAmbiguous => "history.dependency-ambiguous",
             Self::SketchRelationNativeRetained => "sketch.relation-native",
@@ -3291,6 +3300,8 @@ impl F3dLossCode {
             | Self::HistoricalFilletEdgeCovering
             | Self::HistoricalBodyBoundsUnresolved
             | Self::HistoricalBodyCenterPartial
+            | Self::HistoricalBodyCenterUnmodeled
+            | Self::HistoricalBodyProducerAssumed
             | Self::HistoricalSplitPlaneInferred
             | Self::SketchRelationNativeRetained
             | Self::SketchDimensionNativeRetained
@@ -4098,6 +4109,8 @@ impl F3dLossCode {
             | Self::HistoricalFilletEdgeCovering
             | Self::HistoricalBodyBoundsUnresolved
             | Self::HistoricalBodyCenterPartial
+            | Self::HistoricalBodyCenterUnmodeled
+            | Self::HistoricalBodyProducerAssumed
             | Self::HistoricalSplitPlaneInferred
             | Self::SketchRelationNativeRetained
             | Self::SketchDimensionNativeRetained
@@ -5036,6 +5049,8 @@ mod tests {
                 "history.fillet-edge-covering",
                 "history.body-bounds-unresolved",
                 "history.body-center-partial",
+                "history.body-center-unmodeled",
+                "history.body-producer-assumed",
                 "history.split-plane-inferred",
                 "sketch.relation-native",
                 "sketch.dimension-native",
