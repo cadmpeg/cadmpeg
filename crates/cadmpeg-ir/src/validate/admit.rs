@@ -104,8 +104,6 @@ macro_rules! draft_core_rules {
             crate::rule_name!("physics.references-missing"),
             crate::rule_name!("point_clouds.held-external-product-definition"),
             crate::rule_name!("point_clouds.references-missing-product-definition"),
-            crate::rule_name!("presentation.invalid-document-presentation-state"),
-            crate::rule_name!("presentation.invalid-view-presentation-reference"),
             crate::rule_name!("presentation.unresolved-presentation-layer-parent"),
             crate::rule_name!("products.assembly-joint-couples-other-two-other"),
             crate::rule_name!("products.assembly-joint-frame-sense-contradicts-kind"),

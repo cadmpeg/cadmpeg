@@ -155,11 +155,6 @@ fn each_target_arm_names_a_record_of_its_kind() {
             "drawing",
             id("drawing"),
         ),
-        (
-            AttributeTarget::ViewPresentation(id("view").as_str().try_into().unwrap()),
-            "view presentation",
-            id("view"),
-        ),
     ];
     for (target, kind, id) in cases {
         assert_eq!(

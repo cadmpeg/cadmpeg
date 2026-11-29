@@ -41,10 +41,11 @@ Some version 10 feature operands have no version 11 operation yet. A saved docum
 | `model.bodies`, `regions`, `shells`, `faces`, `loops`, `coedges`, `edges`, `vertices`, `points`, `surfaces`, `curves`, `subds`, `pcurves`, `procedural_surfaces`, `procedural_curves` | the same arenas under `geometry` |
 | `model.features` | `design.features`; the feature tree is `design.containers`, each part's or assembly's design is a `design.scopes` record, and stored states are `design.evaluations` |
 | `model.parameters`, `configurations`, `spreadsheets`, `sketches`, `sketch_entities`, `sketch_constraints`, `spatial_sketches`, `spatial_sketch_entities`, `spatial_sketch_constraints` | the same arenas under `design` |
+| `model.presentation_documents`, `model.view_presentations` | Not present in version 11. FreeCAD camera, tree, and view-provider values are in the `fcstd` native arenas `gui_documents`, `gui_view_providers`, and `gui_properties`. Visibility and colour stay neutral. |
 | `model.assembly_joints` | `Joint` and `Place` features in `design.features` |
 | `model.feature_input_topologies`, `feature_result_topologies` | `design.evaluations` where the source stores the state |
 
-The other `model` arenas (`product_definitions`, `occurrences`, `tessellations`, `appearances`, `attributes`, `pmi`, `drawings`, and the presentation and physics arenas) stay in `model`. Their records change shape: [`cadir-v11-migration.md`](cadir-v11-migration.md) maps the record types to their version 11 form.
+The other `model` arenas (`product_definitions`, `occurrences`, `tessellations`, `appearances`, `attributes`, `pmi`, `drawings`, `presentation_layers`, and the physics arenas) stay in `model`. Their records change shape: [`cadir-v11-migration.md`](cadir-v11-migration.md) maps the record types to their version 11 form.
 
 Every value follows one spelling rule (`cadir-v11.md` §2.5):
 

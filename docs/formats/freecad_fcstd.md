@@ -1279,33 +1279,8 @@ does not inherit a format-wide placeholder loss.
 
 ## 11. Presentation and application records
 
-Format-neutral document and view presentation arenas represent GUI state. A GUI archive produces
-one document presentation record; a headless archive produces none. The GUI root accepts the
-canonical `SchemaVersion` attribute only; the lowercase alias is invalid. The neutral document record
-contains the schema version, one camera, ordered document state, and resolved display-asset
-references. GUI schema 1 has exactly one direct `Camera` element. Its required `settings`
-attribute is the serialized camera state. A non-empty state is one Inventor `OrthographicCamera` or
-`PerspectiveCamera` node enclosed by braces. FreeCAD writes `viewportMapping`, one `position`
-field with three scalars, one `orientation` field with four axis-angle scalars in X, Y, Z, angle
-order, `nearDistance`, `farDistance`, `aspectRatio`, `focalDistance`, and the subtype field
-`height` or `heightAngle`. An empty `settings` value represents a GUI archive without a saved
-camera view. The neutral camera projects `position` and source axis-angle `orientation` only from
-this settings carrier and retains the complete settings string by exact source name. Each named
-field occurs at most once for neutral projection; a duplicate `position` or `orientation` field is
-malformed, and an absent field produces no derived neutral value. XML descendants named `Position`
-and a Camera `orientation` attribute are not producer camera carriers; they remain native state and
-do not override settings. GUI schema 1 does not serialize an active view; an `active` root
-attribute or an `ActiveView` element remains source state and does not set the neutral active view.
-Derived position and orientation values must be finite; a zero position is valid, while an all-zero
-axis-angle orientation is invalid. This axis-angle retention is a CADIR decision: no quaternion
-conversion is applied. Each view-provider record contains
-its resolved application object, source order, tree expansion and visibility state, display and
-selection modes, nonnegative line and point sizes, and exact-name fallback properties. References,
-orders, and numeric invariants are validated independently of the FCStd native namespace.
+The native namespace holds document GUI state in `gui_documents`. A `Camera` element stores its serialized state in its `settings` attribute. A non-empty state is an Inventor `OrthographicCamera` or `PerspectiveCamera` node. It can state `viewportMapping`, `position`, axis-angle `orientation`, `nearDistance`, `farDistance`, `aspectRatio`, `focalDistance`, and `height` or `heightAngle`. An empty `settings` value states no saved camera view. An `Expand` element stores document-tree expansion.
 
-GUI records retain view-provider identity separately from application-object identity. Visibility,
-display modes, materials, colors, line and point styles, cameras, view state, tree state, clipping,
-thumbnail references, and display assets remain presentation records linked to their owners.
 The native namespace holds ordered `gui_view_providers` and `gui_properties` arenas. A provider
 retains its name, optional application-object link, expansion state, order, and exact XML. Each GUI
 property retains its owner, runtime type, status, ordered value elements, referenced side entries,

@@ -151,10 +151,6 @@ pub(crate) enum FreecadLossCode {
     SourceDialectUnverified,
     /// The GUI document used schema-1 vocabulary under another declaration.
     SourceGuiSchemaUnverified,
-    /// A GUI property states a blank key, so its value has no name to carry.
-    SourceGuiPropertyKeyBlank,
-    /// Optional GUI records could not be interpreted; exact XML remains retained.
-    SourceGuiMetadataUnresolved,
     /// Optional persistent naming metadata could not be interpreted.
     ElementMapMetadataUnresolved,
     /// A shape's string-table index or a mapped name's string id names no
@@ -270,8 +266,6 @@ impl FreecadLossCode {
             }
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::SourceGuiSchemaUnverified => "source.gui-schema-unverified",
-            Self::SourceGuiPropertyKeyBlank => "source.gui-property-key-blank",
-            Self::SourceGuiMetadataUnresolved => "source.gui-metadata-unresolved",
             Self::ElementMapMetadataUnresolved => "element-map.metadata-unresolved",
             Self::ElementMapStringReferenceDangling => "element-map.string-reference-dangling",
             Self::PcurveNotTransferred => "pcurve.not-transferred",
@@ -355,8 +349,6 @@ impl FreecadLossCode {
             | Self::AppearanceStateNotTransferred
             | Self::SourceDialectUnverified
             | Self::SourceGuiSchemaUnverified
-            | Self::SourceGuiPropertyKeyBlank
-            | Self::SourceGuiMetadataUnresolved
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
@@ -425,8 +417,6 @@ impl FreecadLossCode {
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
-            | Self::SourceGuiPropertyKeyBlank
-            | Self::SourceGuiMetadataUnresolved
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
@@ -556,8 +546,6 @@ mod tests {
                 "appearance.state-not-transferred",
                 "source.dialect-unverified",
                 "source.gui-schema-unverified",
-                "source.gui-property-key-blank",
-                "source.gui-metadata-unresolved",
                 "element-map.metadata-unresolved",
                 "element-map.string-reference-dangling",
                 "pcurve.not-transferred",

@@ -50,7 +50,6 @@ fn every_target_arm_reads_back() {
         ("pmi", "test:model:pmi#1"),
         ("semantic_annotation", "test:model:annotation#1"),
         ("drawing", "test:model:drawing#1"),
-        ("view_presentation", "test:model:view#1"),
     ] {
         reads_back::<AttributeTarget>(&json!({"kind": kind, "value": id}));
     }
