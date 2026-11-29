@@ -42,7 +42,7 @@ fn stream(prefix: usize, first: ([f64; 3], [f64; 3]), second: ([f64; 3], [f64; 3
     ] {
         out[prefix + at..prefix + at + plain.len()].copy_from_slice(&plain);
     }
-    for (slot, value) in super::SCENE_SCALE.iter().enumerate() {
+    for (slot, value) in super::SCENE_SCALE_VALUE.iter().enumerate() {
         let at = prefix + settings::SCENE_SCALE + 8 * slot;
         out[at..at + 8].copy_from_slice(&value.to_le_bytes());
     }
@@ -165,6 +165,10 @@ fn a_record_zero_candidate_inside_another_record_states_nothing() {
     assert_eq!(read_stream(&bytes), None);
 }
 
+const PLAIN: usize = super::PLAIN_REFERENCE_LEN;
+const TYPED: usize = crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
+const WIDE: usize = super::WIDE_SEPARATOR_LEN;
+
 /// The stored forms of a reference field.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Reference {
@@ -206,7 +210,7 @@ fn settings_form(
     let template = stream(0, Y_UP_PAIR, Y_UP_PAIR);
     let mut out = template[..settings::UNIT_SYSTEM].to_vec();
     out.extend_from_slice(&unit.bytes());
-    out.extend_from_slice(&template[settings::UNIT_SYSTEM + 11..settings::NAMED_VIEWS]);
+    out.extend_from_slice(&template[settings::UNIT_SYSTEM + PLAIN..settings::NAMED_VIEWS]);
     out.extend_from_slice(&first.bytes());
     out.extend_from_slice(separator);
     out.extend_from_slice(&second.bytes());
@@ -264,6 +268,15 @@ fn the_fixed_offsets_supply_agreeing_stored_pairs_where_no_form_closes() {
     scaled[settings::SCENE_SCALE..settings::SCENE_SCALE + 8].copy_from_slice(&1.0f64.to_le_bytes());
     assert_eq!(read_stream(&scaled), Some(UpAxisRead::Stated(UpAxis::Z)));
 
+    // A null second slot closes at this scale; the pairs it reads state no
+    // axis, and the pairs at the fixed offsets do.
+    let mut closing = stream(0, Z_UP_PAIR, Z_UP_PAIR);
+    let moved = settings::SCENE_SCALE - (PLAIN - 1) - (WIDE - 1);
+    for value in 0..3 {
+        closing[moved + 8 * value..moved + 8 * value + 8].copy_from_slice(&1.8f64.to_le_bytes());
+    }
+    assert_eq!(read_stream(&closing), Some(UpAxisRead::Stated(UpAxis::Z)));
+
     let differing = template_stream(0, Y_UP_PAIR, Z_UP_PAIR);
     assert_eq!(read_stream(&differing), Some(UpAxisRead::RecordUnreadable));
     let other = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
@@ -282,29 +295,31 @@ fn the_widest_form_reads_within_its_own_length() {
 #[test]
 fn the_pairs_move_with_the_reference_widths() {
     let bytes = settings_form(Reference::Typed, Reference::Null, &[1], Reference::Typed);
-    let shift = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - 11;
-    assert_eq!(
-        bytes.len(),
-        settings::TEMPLATE.len() + shift - 10 - 5 + shift
-    );
+    let shift = TYPED - PLAIN;
+    let second_shift = shift - (PLAIN - 1) - (WIDE - 1) + shift;
+    assert_eq!(bytes.len(), settings::TEMPLATE.len() + second_shift);
     let mut first = bytes.clone();
-    first[settings::FRONT_A + shift + 8] = 0xFF;
-    assert!(matches!(
+    first[settings::UP_A + shift + 8..settings::UP_A + shift + 16]
+        .copy_from_slice(&0.5f64.to_le_bytes());
+    assert_eq!(
         read_stream(&first),
         Some(UpAxisRead::Unrecognized {
+            front: Y_UP_PAIR.0,
+            up: [0.0, 0.5, 0.0],
             copies_agree: false,
-            ..
         })
-    ));
+    );
     let mut second = bytes;
-    second[settings::FRONT_B + shift - 10 - 5 + shift + 8] = 0xFF;
-    assert!(matches!(
+    second[settings::FRONT_B + second_shift + 8..settings::FRONT_B + second_shift + 16]
+        .copy_from_slice(&0.5f64.to_le_bytes());
+    assert_eq!(
         read_stream(&second),
         Some(UpAxisRead::Unrecognized {
+            front: Y_UP_PAIR.0,
+            up: Y_UP_PAIR.1,
             copies_agree: false,
-            ..
         })
-    ));
+    );
 }
 
 #[test]
@@ -327,7 +342,7 @@ fn an_unstored_form_is_unreadable() {
     assert_eq!(read_stream(&marker), Some(UpAxisRead::RecordUnreadable));
 
     let plain = settings_form(Reference::Plain, Reference::Plain, &[0], Reference::Null);
-    let scale_at = settings::SCENE_SCALE - 5 - 10;
+    let scale_at = settings::SCENE_SCALE - (WIDE - 1) - (PLAIN - 1);
     for value in 0..3 {
         let mut scale = plain.clone();
         scale[scale_at + 8 * value..scale_at + 8 * value + 8]

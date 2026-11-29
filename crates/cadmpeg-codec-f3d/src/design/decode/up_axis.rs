@@ -24,7 +24,9 @@ const RECORD_INDEX: u32 = 0;
 /// Byte width of a plain local reference.
 const PLAIN_REFERENCE_LEN: usize = 11;
 /// The scene scale `AssetSettings` stores.
-pub(crate) const SCENE_SCALE: [f64; 3] = [1.8; 3];
+pub(crate) const SCENE_SCALE_VALUE: [f64; 3] = [1.8; 3];
+/// Byte length of the zero run between the two slots of the 494-byte form.
+const WIDE_SEPARATOR_LEN: usize = settings::LIGHTING - settings::NAMED_VIEWS - PLAIN_REFERENCE_LEN;
 /// Byte length of the widest form: a typed unit-system reference, two typed
 /// slots, and one separator byte.
 const WIDEST_FORM_LEN: usize =
@@ -49,8 +51,9 @@ pub(crate) fn stored_pair(axis: Option<UpAxis>) -> ([f64; 3], [f64; 3]) {
 pub(crate) enum UpAxisRead {
     /// No design stream holds a record 0.
     Absent,
-    /// A design stream holds a record 0 that closes no `AssetSettings` form,
-    /// or that holds another key.
+    /// A design stream holds a record 0 that closes no `AssetSettings` form
+    /// and holds no agreeing stored pairs at the offsets of the 494-byte
+    /// form, or that holds another key.
     RecordUnreadable,
     /// Both stored pairs agree and are one of the two stored forms.
     Stated(UpAxis),
@@ -99,9 +102,6 @@ fn reference_widths(record: &[u8], at: usize, nullable: bool) -> impl Iterator<I
     .flatten()
 }
 
-/// Byte length of the zero run between the two slots of the 494-byte form.
-const WIDE_SEPARATOR_LEN: usize = settings::LIGHTING - settings::NAMED_VIEWS - PLAIN_REFERENCE_LEN;
-
 /// The width of each separator form that fits at `at` between the two
 /// reference slots: one byte `0` or `1`, and, where `wide`, the six zero
 /// bytes of the 494-byte form.
@@ -130,21 +130,26 @@ fn form(pair: Pair) -> Option<UpAxis> {
     }
 }
 
-/// The two pairs at the offsets of the 494-byte form, when they agree and
-/// are a stored form.
+/// The axis that two agreeing copies of a stored form state.
+fn stated((first, second): (Pair, Pair)) -> Option<UpAxis> {
+    form(first).filter(|_| same(first.0, second.0) && same(first.1, second.1))
+}
+
+/// The two pairs at the offsets of the 494-byte form, when they state an axis.
 fn fixed_offset_pairs(record: &[u8]) -> Option<(Pair, Pair)> {
-    let first = pair_at(record, settings::FRONT_A)?;
-    let second = pair_at(record, settings::FRONT_B)?;
-    (form(first).is_some() && same(first.0, second.0) && same(first.1, second.1))
-        .then_some((first, second))
+    let pairs = (
+        pair_at(record, settings::FRONT_A)?,
+        pair_at(record, settings::FRONT_B)?,
+    );
+    stated(pairs).map(|_| pairs)
 }
 
 /// The two stored pairs of the record whose header starts at `at`, when the
-/// record holds the `AssetSettings` key and exactly one choice of reference,
-/// slot, and separator forms puts the scene scale before the scene radius.
-/// The six-zero separator belongs to the form with three plain references.
-/// Where no choice closes, the offsets of the 494-byte form supply two
-/// agreeing pairs of a stored form.
+/// record holds the `AssetSettings` key and one choice of reference, slot,
+/// and separator forms puts the scene scale before the scene radius. The
+/// six-zero separator belongs to the form with three plain references. Where
+/// that choice states no axis, the offsets of the 494-byte form supply two
+/// pairs that state one.
 fn pairs(bytes: &[u8], at: usize) -> Option<(Pair, Pair)> {
     let rest = bytes.get(at..)?;
     let record = rest.get(..WIDEST_FORM_LEN).unwrap_or(rest);
@@ -165,7 +170,7 @@ fn pairs(bytes: &[u8], at: usize) -> Option<(Pair, Pair)> {
                         record,
                         centre + (settings::SCENE_SCALE - settings::SCENE_CENTRE),
                     )?;
-                    same(scale, SCENE_SCALE).then_some(())?;
+                    same(scale, SCENE_SCALE_VALUE).then_some(())?;
                     Some((
                         pair_at(record, settings::FRONT_A + shift)?,
                         pair_at(
@@ -177,11 +182,14 @@ fn pairs(bytes: &[u8], at: usize) -> Option<(Pair, Pair)> {
             })
         })
     });
-    match (closed.next(), closed.next()) {
+    let closed = match (closed.next(), closed.next()) {
         (Some(pairs), None) => Some(pairs),
-        (None, _) => fixed_offset_pairs(record),
-        (Some(_), Some(_)) => None,
-    }
+        _ => None,
+    };
+    closed
+        .filter(|pairs| stated(*pairs).is_some())
+        .or_else(|| fixed_offset_pairs(record))
+        .or(closed)
 }
 
 /// Whether the record whose header starts at `at` holds the `AssetSettings`
@@ -218,16 +226,13 @@ fn read_stream(bytes: &[u8]) -> Option<UpAxisRead> {
     }
     Some(record_zero.iter().find_map(|at| pairs(bytes, *at)).map_or(
         UpAxisRead::RecordUnreadable,
-        |(first, second)| {
-            let copies_agree = same(first.0, second.0) && same(first.1, second.1);
-            match form(first) {
-                Some(axis) if copies_agree => UpAxisRead::Stated(axis),
-                _ => UpAxisRead::Unrecognized {
-                    front: first.0,
-                    up: first.1,
-                    copies_agree,
-                },
-            }
+        |(first, second)| match stated((first, second)) {
+            Some(axis) => UpAxisRead::Stated(axis),
+            None => UpAxisRead::Unrecognized {
+                front: first.0,
+                up: first.1,
+                copies_agree: same(first.0, second.0) && same(first.1, second.1),
+            },
         },
     ))
 }
@@ -267,8 +272,8 @@ pub(crate) fn apply(read: UpAxisRead, up_axis: &mut Option<UpAxis>, losses: &mut
         UpAxisRead::RecordUnreadable => {
             *up_axis = None;
             losses.push(F3dLossCode::SettingsUpAxisRecordUnreadable.note(
-                "record 0 closes no AssetSettings form with the AssetSettings key, so the \
-             document states no up axis",
+                "record 0 holds no readable AssetSettings direction pairs, so the document \
+                 states no up axis",
             ));
         }
         UpAxisRead::Unrecognized {

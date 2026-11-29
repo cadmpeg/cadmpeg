@@ -31,6 +31,7 @@ pub(crate) enum F3dLossCode {
     /// form, or its two copies differ; the document states no up axis.
     SettingsUpAxisUnrecognized,
     /// Record 0 is present in a design stream but closes no `AssetSettings`
+    /// form and holds no agreeing stored pairs at the offsets of the 494-byte
     /// form, or holds another key; the document states no up axis.
     SettingsUpAxisRecordUnreadable,
     DraftPartingControlsPartial,

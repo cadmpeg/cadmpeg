@@ -10,7 +10,7 @@ use cadmpeg_ir::up_axis::UpAxis;
 use super::super::frames::{Bind, DesignRecords};
 use super::values::BodyBox;
 use super::{Context, ASSET_SETTINGS, LIGHTING, NAMED_VIEWS, ZERO_RECORD};
-use crate::design::decode::up_axis::{stored_pair, SCENE_SCALE, Z_UP_PAIR};
+use crate::design::decode::up_axis::{stored_pair, SCENE_SCALE_VALUE, Z_UP_PAIR};
 use crate::layout;
 
 /// The extents of the `TOP`, `FRONT` and `RIGHT` cameras.
@@ -228,7 +228,7 @@ pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), Co
         ),
         (
             layout::base_feature_asset_settings::SCENE_SCALE,
-            Bind::F64s(&SCENE_SCALE),
+            Bind::F64s(&SCENE_SCALE_VALUE),
         ),
         (
             layout::base_feature_asset_settings::SCENE_RADIUS,
