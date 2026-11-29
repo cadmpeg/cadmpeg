@@ -99,8 +99,11 @@ pub(super) fn run(file: &Path, mode: FidelityMode<'_>) -> Result<()> {
     }
     let text = std::str::from_utf8(&bytes)
         .with_context(|| format!("reading the decode sidecar {} as UTF-8", file.display()))?;
-    let sidecar = cadmpeg_ir::DecodeSidecar::from_json(text)
+    let (sidecar, notes) = cadmpeg_ir::DecodeSidecar::read(text)
         .with_context(|| format!("validating the decode sidecar {}", file.display()))?;
+    for note in notes {
+        eprintln!("{}: {}", note.code, note.message);
+    }
     let payload = &sidecar.fidelity;
 
     match mode {

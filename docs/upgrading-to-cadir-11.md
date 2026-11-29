@@ -12,7 +12,7 @@ cadmpeg refuses a CADIR document, a decode sidecar (`<stem>.fidelity.json`), and
 cadmpeg dump bracket.f3d -o bracket.cadir.json
 ```
 
-Keep the decode sidecar beside its `.cadir.json`. A write back to FreeCAD or SolidWorks reads the sidecar to find the records you edited, and charges `export:edit.unverified` where the sidecar is missing. Where the sidecar does not read or does not match its document, the document loads without it and the load reports `sidecar.stale`.
+Keep the decode sidecar beside its `.cadir.json`. A write back to FreeCAD or SolidWorks reads the sidecar to find the records you edited, and charges `export:edit.unverified` where the sidecar is missing. Where the sidecar cannot be read or its digest differs from its document, the document loads without it and the load reports `sidecar.stale`.
 
 ## What a saved document holds
 

@@ -153,7 +153,7 @@ pub(crate) enum SidecarLoad {
     /// No sidecar is beside the document.
     Absent,
     /// The sidecar describes the document's bytes.
-    Matching(Box<DecodeSidecar>),
+    Matching(Box<DecodeSidecar>, Vec<LossNote>),
     /// The sidecar is ignored: the loss says why.
     Stale(LossNote),
 }
@@ -196,7 +196,7 @@ pub(crate) fn load_matching_sidecar(
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error.into()),
         Err(error) => return Ok(stale(error.to_string())),
     };
-    let sidecar = match DecodeSidecar::from_json(&text) {
+    let (sidecar, notes) = match DecodeSidecar::read(&text) {
         Ok(sidecar) => sidecar,
         Err(error) => return Ok(stale(format!("it does not parse: {error}"))),
     };
@@ -206,7 +206,7 @@ pub(crate) fn load_matching_sidecar(
             cadir_path.display()
         )));
     }
-    Ok(SidecarLoad::Matching(Box::new(sidecar)))
+    Ok(SidecarLoad::Matching(Box::new(sidecar), notes))
 }
 
 /// Refuse to overwrite the input path, or an existing output without force.
@@ -419,11 +419,15 @@ pub(super) fn persist_decode_sidecar(
         ));
     };
     match origin {
-        LoadOrigin::Decoded {
-            report, fidelity, ..
-        }
-        | LoadOrigin::Restored { report, fidelity }
-        | LoadOrigin::Read { report, fidelity } => {
+        LoadOrigin::Decoded { .. } | LoadOrigin::Restored { .. } | LoadOrigin::Read { .. } => {
+            let (report, fidelity) = match origin {
+                LoadOrigin::Decoded {
+                    report, fidelity, ..
+                }
+                | LoadOrigin::Read { report, fidelity } => (report.clone().into(), fidelity),
+                LoadOrigin::Restored { report, fidelity } => (report.clone(), fidelity),
+                LoadOrigin::Neutral => unreachable!(),
+            };
             let Some(annotations) = annotations else {
                 return Err(anyhow!(
                     "the CADIR plan for {} states no annotations of the written document",
@@ -432,8 +436,7 @@ pub(super) fn persist_decode_sidecar(
             };
             let mut fidelity = fidelity.as_ref().clone();
             fidelity.annotations = annotations;
-            let sidecar =
-                DecodeSidecar::bind_sha256(cadir_sha256.clone(), report.clone(), fidelity);
+            let sidecar = DecodeSidecar::bind_sha256(cadir_sha256.clone(), report, fidelity);
             let mut bytes = sidecar.to_canonical_json()?.into_bytes();
             bytes.push(b'\n');
             write_bytes_atomic(&path, &bytes)?;
@@ -718,7 +721,7 @@ mod tests {
         .unwrap();
 
         let loaded = load_matching_sidecar(&path, text.as_bytes(), 1024 * 1024).unwrap();
-        assert!(matches!(loaded, SidecarLoad::Matching(_)));
+        assert!(matches!(loaded, SidecarLoad::Matching(..)));
 
         std::fs::write(&path, format!("{text}\n")).unwrap();
         let loaded =
