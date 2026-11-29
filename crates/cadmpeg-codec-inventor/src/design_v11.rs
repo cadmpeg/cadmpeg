@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -72,7 +71,7 @@ pub(crate) fn project(
     losses.extend(sketches::project(ctx, ir)?);
     datums::project(ctx, ir)?;
     sheet_metal::project(ctx, ir, features, parameters, losses)?;
-    operations::project(ctx, ir, losses)?;
+    operations::project(ctx, ir, &features.features, parameters, losses)?;
     sheet_metal::attachments::project(ir, features)?;
     losses.extend(sheet_metal::feature_reliefs(ir, features, parameters));
     place_current_bodies(ir)?;
@@ -606,22 +605,7 @@ fn operation(operation: &LegacyOperation) -> Result<FeatureOperation, CodecError
             UnresolvedFamily::TopologyOptimization => return native("topology_optimization"),
             UnresolvedFamily::MoveObject => OperationFamily::TransformBodies,
         },
-        LegacyOperation::Native { kind, parameters } => {
-            if parameters.is_empty() {
-                return native(kind.as_str());
-            }
-            let text = cadmpeg_ir::hash::finite_json::to_canonical_json_string(parameters)
-                .map_err(|error| CodecError::malformed(error.to_string()))?;
-            let text = NonBlankString::new(text)
-                .ok_or_else(|| CodecError::malformed("Inventor native parameters are blank"))?;
-            return native_with_options(
-                kind.as_str(),
-                BTreeMap::from([(
-                    cadmpeg_ir::codec_name!("inventor:parameters"),
-                    cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(text)),
-                )]),
-            );
-        }
+        LegacyOperation::Native { kind, .. } => return native(kind.as_str()),
         LegacyOperation::Extrude { .. } => OperationFamily::Extrude,
         LegacyOperation::Loft { .. } => OperationFamily::Loft,
     };
