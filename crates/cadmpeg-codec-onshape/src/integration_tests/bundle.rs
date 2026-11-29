@@ -1670,3 +1670,19 @@ fn a_filtered_query_that_is_not_a_region_query_keeps_the_extrude_native() {
 }
 
 mod planes;
+
+#[test]
+fn schema_version_1_spellings_decode_to_the_same_document() {
+    let original = fixture("revolve");
+    let neutral = changed(&original, |path, value| {
+        if path == "manifest.json" {
+            value["schema"] = "onshape-bundle/1".into();
+        }
+    });
+    let (original, _) = read(&original).unwrap();
+    let (neutral, _) = read(&neutral).unwrap();
+    assert_eq!(
+        cadmpeg_test_support::wire::in_memory_json(&original.ir),
+        cadmpeg_test_support::wire::in_memory_json(&neutral.ir),
+    );
+}

@@ -19,7 +19,7 @@ use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
 type StepDecoder = for<'a> fn(&DecodeContext<'a>, View<'a>) -> Result<Decoded, CodecError>;
 
-/// Decoder for `dutchman.onshape-bundle/1` ZIP bundles.
+/// Decoder for Onshape schema version 1 ZIP bundles.
 #[derive(Clone, Copy)]
 pub struct OnshapeCodec {
     step_decoder: StepDecoder,

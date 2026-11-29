@@ -9,14 +9,34 @@ pub(super) fn layers() -> DialectLayers {
     DialectLayers::of(
         DialectMatch::admitted(ONSHAPE_BUNDLE_1).with_declared_entry(
             cadmpeg_core::nonblank_const!("schema"),
-            crate::archive::SCHEMA,
+            crate::archive::SCHEMAS[0],
         ),
     )
 }
 pub(super) fn validate(manifest: &serde_json::Value) -> Result<(), CodecError> {
-    if manifest["schema"] == crate::archive::SCHEMA {
+    if crate::archive::is_schema_1(&manifest["schema"]) {
         Ok(())
     } else {
         Err(CodecError::malformed("unsupported Onshape bundle schema"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate;
+    use serde_json::json;
+
+    #[test]
+    fn schema_version_1_spellings_are_accepted() {
+        for schema in crate::archive::SCHEMAS {
+            assert!(validate(&json!({"schema": schema})).is_ok());
+        }
+    }
+
+    #[test]
+    fn schema_version_2_spellings_are_rejected() {
+        for schema in ["onshape-bundle/2", "dutchman.onshape-bundle/2"] {
+            assert!(validate(&json!({"schema": schema})).is_err());
+        }
     }
 }

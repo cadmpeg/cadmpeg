@@ -13,7 +13,13 @@ use cadmpeg_ir::unknown::part::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub(super) const SCHEMA: &str = "dutchman.onshape-bundle/1";
+pub(super) const SCHEMAS: [&str; 2] = ["dutchman.onshape-bundle/1", "onshape-bundle/1"];
+
+pub(super) fn is_schema_1(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|schema| SCHEMAS.contains(&schema))
+}
 const MEMBERS: usize = 4096;
 const JSON_BYTES: u64 = 32 << 20;
 const EXPANDED_BYTES: u64 = 256 << 20;
