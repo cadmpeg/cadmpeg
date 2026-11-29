@@ -37,6 +37,7 @@ pub fn sidecar_stale_kind() -> crate::report::loss::LossKind {
 /// A decode report and source fidelity bound to exact CADIR bytes.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(extend("additionalProperties" = true)))]
 pub struct DecodeSidecar {
     /// Exact IR wire version shared with the CADIR document.
     ir_version: IrVersion,

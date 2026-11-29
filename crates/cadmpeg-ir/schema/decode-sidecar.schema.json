@@ -28,6 +28,7 @@
     "report",
     "fidelity"
   ],
+  "additionalProperties": true,
   "$defs": {
     "AnnotationProvenance": {
       "type": "object",

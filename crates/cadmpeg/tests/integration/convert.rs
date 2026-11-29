@@ -1364,8 +1364,7 @@ fn newer_sidecar_report_keeps_source_replay_and_survives_rewrite() {
         .assert()
         .success();
     let sidecar = cadmpeg_ir::decode_sidecar_path(&document).unwrap();
-    let mut value: serde_json::Value =
-        serde_json::from_slice(&fs::read(&sidecar).unwrap()).unwrap();
+    let mut value: serde_json::Value = json::from_slice(&fs::read(&sidecar).unwrap()).unwrap();
     value["report"]["losses"] = cadmpeg_core::json!([{ "code": {"kind": "future_loss"}, "severity": "warning", "message": "future" }]);
     value["future"] = cadmpeg_core::json!(true);
     let report = value["report"].clone();
@@ -1395,10 +1394,9 @@ fn newer_sidecar_report_keeps_source_replay_and_survives_rewrite() {
         ])
         .assert()
         .success();
-    let rewritten_sidecar: serde_json::Value = serde_json::from_slice(
-        &fs::read(cadmpeg_ir::decode_sidecar_path(&rewritten).unwrap()).unwrap(),
-    )
-    .unwrap();
+    let rewritten_sidecar: serde_json::Value =
+        json::from_slice(&fs::read(cadmpeg_ir::decode_sidecar_path(&rewritten).unwrap()).unwrap())
+            .unwrap();
     assert_eq!(rewritten_sidecar["report"], report);
     assert!(rewritten_sidecar.get("future").is_none());
 }

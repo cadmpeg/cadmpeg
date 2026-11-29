@@ -418,37 +418,32 @@ pub(super) fn persist_decode_sidecar(
             cadir_path.display()
         ));
     };
-    match origin {
-        LoadOrigin::Decoded { .. } | LoadOrigin::Restored { .. } | LoadOrigin::Read { .. } => {
-            let (report, fidelity) = match origin {
-                LoadOrigin::Decoded {
-                    report, fidelity, ..
-                }
-                | LoadOrigin::Read { report, fidelity } => (report.clone().into(), fidelity),
-                LoadOrigin::Restored { report, fidelity } => (report.clone(), fidelity),
-                LoadOrigin::Neutral => unreachable!(),
-            };
-            let Some(annotations) = annotations else {
-                return Err(anyhow!(
-                    "the CADIR plan for {} states no annotations of the written document",
-                    cadir_path.display()
-                ));
-            };
-            let mut fidelity = fidelity.as_ref().clone();
-            fidelity.annotations = annotations;
-            let sidecar = DecodeSidecar::bind_sha256(cadir_sha256.clone(), report, fidelity);
-            let mut bytes = sidecar.to_canonical_json()?.into_bytes();
-            bytes.push(b'\n');
-            write_bytes_atomic(&path, &bytes)?;
-            Ok(SidecarPersistOutcome::Wrote(path))
+    let (report, fidelity) = match origin {
+        LoadOrigin::Decoded {
+            report, fidelity, ..
         }
+        | LoadOrigin::Read { report, fidelity } => (report.clone().into(), fidelity),
+        LoadOrigin::Restored { report, fidelity } => (report.clone(), fidelity),
         LoadOrigin::Neutral if path.exists() => {
             std::fs::remove_file(&path)
                 .with_context(|| format!("removing stale decode sidecar {}", path.display()))?;
-            Ok(SidecarPersistOutcome::RemovedStale(path))
+            return Ok(SidecarPersistOutcome::RemovedStale(path));
         }
-        LoadOrigin::Neutral => Ok(SidecarPersistOutcome::Absent),
-    }
+        LoadOrigin::Neutral => return Ok(SidecarPersistOutcome::Absent),
+    };
+    let Some(annotations) = annotations else {
+        return Err(anyhow!(
+            "the CADIR plan for {} states no annotations of the written document",
+            cadir_path.display()
+        ));
+    };
+    let mut fidelity = fidelity.as_ref().clone();
+    fidelity.annotations = annotations;
+    let sidecar = DecodeSidecar::bind_sha256(cadir_sha256.clone(), report, fidelity);
+    let mut bytes = sidecar.to_canonical_json()?.into_bytes();
+    bytes.push(b'\n');
+    write_bytes_atomic(&path, &bytes)?;
+    Ok(SidecarPersistOutcome::Wrote(path))
 }
 
 /// Result of attempting to keep a CADIR sidecar in sync with its document.

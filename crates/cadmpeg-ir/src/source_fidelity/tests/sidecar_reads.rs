@@ -2,6 +2,7 @@
 use super::{fidelity, report, DecodeSidecar, Sha256Digest};
 use crate::source_fidelity::SidecarReport;
 use cadmpeg_core::json;
+use cadmpeg_core::serde_erase::json as erased_json;
 
 fn sidecar() -> DecodeSidecar {
     DecodeSidecar::bind_sha256(Sha256Digest::digest(b"cadir"), report(), fidelity())
@@ -10,7 +11,7 @@ fn sidecar() -> DecodeSidecar {
 #[test]
 fn unread_reports_preserve_objects_and_fidelity() {
     let original = sidecar();
-    let wire = serde_json::to_value(&original).unwrap();
+    let wire = erased_json::to_value(&original).unwrap();
     for report in [
         {
             let mut r = wire["report"].clone();
@@ -49,7 +50,7 @@ fn unread_reports_preserve_objects_and_fidelity() {
             crate::source_fidelity::sidecar_report_unread_kind()
         );
         let (again, _) = DecodeSidecar::read(&read.to_canonical_json().unwrap()).unwrap();
-        assert_eq!(serde_json::to_value(again).unwrap()["report"], report);
+        assert_eq!(erased_json::to_value(again).unwrap()["report"], report);
     }
     let text = original.to_canonical_json().unwrap();
     let (read, notes) = DecodeSidecar::read(&text).unwrap();
@@ -66,7 +67,7 @@ fn unread_reports_preserve_objects_and_fidelity() {
 
 #[test]
 fn sidecar_rejects_damage_and_discards_unknown_root_members() {
-    let wire = serde_json::to_value(sidecar()).unwrap();
+    let wire = erased_json::to_value(sidecar()).unwrap();
     let mut missing = wire.clone();
     missing.as_object_mut().unwrap().remove("report");
     assert!(DecodeSidecar::read(&missing.to_string()).is_err());
@@ -78,7 +79,7 @@ fn sidecar_rejects_damage_and_discards_unknown_root_members() {
     let (read, notes) = DecodeSidecar::read(&extra.to_string()).unwrap();
     assert_eq!(notes.len(), 1);
     assert!(notes[0].code.to_string().contains("member.ignored"));
-    assert!(serde_json::to_value(read).unwrap().get("future").is_none());
+    assert!(erased_json::to_value(read).unwrap().get("future").is_none());
     let text = wire.to_string();
     let duplicate_root = text.replacen('{', "{\"future\":1,\"future\":2,", 1);
     assert!(DecodeSidecar::read(&duplicate_root).is_err());
@@ -107,7 +108,7 @@ fn fidelity_rejects_unknown_variants_and_preserves_open_maps() {
     source
         .insert_retained_record(super::id("new"), super::record(b"source"))
         .unwrap();
-    let mut wire = serde_json::to_value(DecodeSidecar::bind_sha256(
+    let mut wire = erased_json::to_value(DecodeSidecar::bind_sha256(
         Sha256Digest::digest(b"cadir"),
         report(),
         source,
