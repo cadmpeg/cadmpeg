@@ -4258,7 +4258,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "3 inclusion(s) list 3 member(s) that state a GUID (attribute 5 of DESIGNMEMBER); the occurrence carries the GUID of its inclusion only",
+        "message": "3 inclusion(s) list 3 member(s) that state 3 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
         "severity": "warning"
       },
       {
