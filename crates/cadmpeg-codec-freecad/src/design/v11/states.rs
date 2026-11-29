@@ -407,6 +407,14 @@ fn home(
                                 value.output.boolean,
                                 Some(cadmpeg_ir::design::options::Boolean::NewBody)
                             ),
+                            FeatureOperation::Primitive(value) => matches!(
+                                value.output.boolean,
+                                Some(cadmpeg_ir::design::options::Boolean::NewBody)
+                            ),
+                            FeatureOperation::Loft(value) => matches!(
+                                value.output.boolean,
+                                Some(cadmpeg_ir::design::options::Boolean::NewBody)
+                            ),
                             _ => false,
                         }
                 }) =>

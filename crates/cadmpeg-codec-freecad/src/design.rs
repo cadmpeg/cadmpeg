@@ -1536,6 +1536,29 @@ fn append_operation_parameters(
         "ThreadDiameter",
         "ThreadDepth",
         "CustomThreadClearance",
+        "LengthFwd",
+        "LengthRev",
+        "TaperAngleRev",
+        "Width",
+        "Height",
+        "Radius1",
+        "Radius2",
+        "Radius3",
+        "Angle1",
+        "Angle3",
+        "Circumradius",
+        "Polygon",
+        "Xmin",
+        "Ymin",
+        "Zmin",
+        "X2min",
+        "Z2min",
+        "Xmax",
+        "Ymax",
+        "Zmax",
+        "X2max",
+        "Z2max",
+        "MaxDegree",
     ];
     let owner = feature_id(object)?;
     for property in properties
@@ -1548,8 +1571,48 @@ fn append_operation_parameters(
             "Offset" | "Offset2" | "TaperAngle" | "TaperAngle2"
         ) && !matches!(
             object.type_name.as_str(),
-            "PartDesign::Pad" | "PartDesign::Pocket"
+            "PartDesign::Pad" | "PartDesign::Pocket" | "Part::Extrusion"
         ) {
+            continue;
+        }
+        if matches!(
+            property.name.as_str(),
+            "LengthFwd" | "LengthRev" | "TaperAngleRev"
+        ) && object.type_name != "Part::Extrusion"
+        {
+            continue;
+        }
+        if matches!(
+            property.name.as_str(),
+            "Width"
+                | "Height"
+                | "Radius1"
+                | "Radius2"
+                | "Radius3"
+                | "Angle1"
+                | "Angle3"
+                | "Circumradius"
+                | "Polygon"
+                | "Xmin"
+                | "Ymin"
+                | "Zmin"
+                | "X2min"
+                | "Z2min"
+                | "Xmax"
+                | "Ymax"
+                | "Zmax"
+                | "X2max"
+                | "Z2max"
+        ) && !is_primitive(&object.type_name)
+        {
+            continue;
+        }
+        if property.name == "MaxDegree"
+            && !matches!(
+                object.type_name.as_str(),
+                "Part::Loft" | "PartDesign::AdditiveLoft" | "PartDesign::SubtractiveLoft"
+            )
+        {
             continue;
         }
         if parameters.iter().any(|parameter| {
@@ -1568,14 +1631,17 @@ fn append_operation_parameters(
                 None => (None, format!("{}", value.get())),
             },
         };
-        parameters.push(property_parameter(
-            object,
-            owner.clone(),
-            property,
-            value,
-            expression,
-            engine,
-        )?);
+        let mut parameter =
+            property_parameter(object, owner.clone(), property, value, expression, engine)?;
+        if matches!(
+            property.type_name.as_str(),
+            "App::PropertyInteger" | "App::PropertyIntegerConstraint"
+        ) {
+            parameter.value = scalar_text(ctx, property, str::parse::<i64>)?
+                .and_then(Result::ok)
+                .map(ParameterValue::Integer);
+        }
+        parameters.push(parameter);
     }
     Ok(())
 }

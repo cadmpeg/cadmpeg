@@ -42,6 +42,25 @@ use cadmpeg_ir::units::UnitVector3;
 
 use crate::loss::FreecadLossCode;
 
+fn boolean(op: cadmpeg_ir::features::operation_settings::BooleanOp) -> Option<Boolean> {
+    match op {
+        cadmpeg_ir::features::operation_settings::BooleanOp::NewBody => Some(Boolean::NewBody),
+        cadmpeg_ir::features::operation_settings::BooleanOp::Join => Some(Boolean::Apply {
+            op: BooleanOp::Join,
+            targets: None,
+        }),
+        cadmpeg_ir::features::operation_settings::BooleanOp::Cut => Some(Boolean::Apply {
+            op: BooleanOp::Cut,
+            targets: None,
+        }),
+        cadmpeg_ir::features::operation_settings::BooleanOp::Intersect => Some(Boolean::Apply {
+            op: BooleanOp::Intersect,
+            targets: None,
+        }),
+        cadmpeg_ir::features::operation_settings::BooleanOp::Unresolved => None,
+    }
+}
+
 fn unread<O: MemberOrder>(native: Option<&str>, anchor: &Anchor) -> Selection<O> {
     Selection {
         at: anchor.clone(),
@@ -104,12 +123,31 @@ fn dimension<T>(
     });
     match parameter.and_then(|p| match p.value {
         Some(ParameterValue::Number(n)) => Some((p, n.get())),
+        Some(ParameterValue::Integer(n)) => i32::try_from(n).ok().map(|n| (p, f64::from(n))),
         _ => None,
     }) {
         Some((p, n)) if n == number => Dimension::Parameter(p.id.clone()),
         Some((p, n)) if n == -number => Dimension::Negated(p.id.clone()),
         _ => Dimension::Literal(value),
     }
+}
+
+fn flag(
+    feature: &Feature,
+    parameters: &[DesignParameter],
+    name: &str,
+    value: bool,
+) -> Dimension<bool> {
+    parameters
+        .iter()
+        .find(|p| {
+            matches!(&p.owner, Some(ParameterOwner::Feature(owner)) if owner == &feature.id)
+                && p.name.as_ref().is_some_and(|n| n.as_str() == name)
+                && matches!(p.value, Some(ParameterValue::Boolean(v)) if v == value)
+        })
+        .map_or(Dimension::Literal(value), |p| {
+            Dimension::Parameter(p.id.clone())
+        })
 }
 
 fn face(
@@ -302,6 +340,12 @@ pub(super) fn project(
             operation: value, ..
         } => value,
     };
+    if let OldOperation::Primitive { solid, op, .. } = value {
+        return primitive(feature, solid, *op, parameters, source);
+    }
+    if matches!(value, OldOperation::Loft { .. }) {
+        return loft(feature, value, parameters, sketches, ordered, losses);
+    }
     if let OldOperation::Compound { members } = value {
         return Some(compound(
             feature,
@@ -533,22 +577,7 @@ pub(super) fn project(
             LoopNesting::OneLevel
         }
     });
-    let boolean = match op {
-        cadmpeg_ir::features::operation_settings::BooleanOp::NewBody => Some(Boolean::NewBody),
-        cadmpeg_ir::features::operation_settings::BooleanOp::Join => Some(Boolean::Apply {
-            op: BooleanOp::Join,
-            targets: None,
-        }),
-        cadmpeg_ir::features::operation_settings::BooleanOp::Cut => Some(Boolean::Apply {
-            op: BooleanOp::Cut,
-            targets: None,
-        }),
-        cadmpeg_ir::features::operation_settings::BooleanOp::Intersect => Some(Boolean::Apply {
-            op: BooleanOp::Intersect,
-            targets: None,
-        }),
-        cadmpeg_ir::features::operation_settings::BooleanOp::Unresolved => None,
-    };
+    let boolean = boolean(*op);
     for operand in dropped {
         losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
             "{}: {operand} has no complete design projection",
@@ -756,22 +785,7 @@ fn revolve(
             feature.id
         )));
     }
-    let boolean = match op {
-        cadmpeg_ir::features::operation_settings::BooleanOp::NewBody => Some(Boolean::NewBody),
-        cadmpeg_ir::features::operation_settings::BooleanOp::Join => Some(Boolean::Apply {
-            op: BooleanOp::Join,
-            targets: None,
-        }),
-        cadmpeg_ir::features::operation_settings::BooleanOp::Cut => Some(Boolean::Apply {
-            op: BooleanOp::Cut,
-            targets: None,
-        }),
-        cadmpeg_ir::features::operation_settings::BooleanOp::Intersect => Some(Boolean::Apply {
-            op: BooleanOp::Intersect,
-            targets: None,
-        }),
-        cadmpeg_ir::features::operation_settings::BooleanOp::Unresolved => None,
-    };
+    let boolean = boolean(op);
     FeatureOperation::Revolve(Box::new(Revolve {
         profile,
         loops,
@@ -1166,4 +1180,269 @@ fn compound(
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }))
+}
+fn primitive(
+    feature: &Feature,
+    solid: &cadmpeg_ir::features::primitives::PrimitiveSolid,
+    op: cadmpeg_ir::features::operation_settings::BooleanOp,
+    parameters: &[DesignParameter],
+    source: &super::Source<'_>,
+) -> Option<FeatureOperation> {
+    use cadmpeg_ir::design::ops::shared::RadialDimension;
+    use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape};
+    use cadmpeg_ir::features::primitives::PrimitiveSolidKind as Shape;
+    use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
+
+    let positive = |name: &str, value: &Length| {
+        let number = PositiveLength::try_from(*value).ok()?;
+        Some(dimension(feature, parameters, name, number, value.get()))
+    };
+    let nonnegative = |name: &str, value: &Length| {
+        let number = NonNegativeLength::try_from(*value).ok()?;
+        Some(dimension(feature, parameters, name, number, value.get()))
+    };
+    let length =
+        |name: &str, value: &Length| dimension(feature, parameters, name, *value, value.get());
+    let angle =
+        |name: &str, value: &Angle| dimension(feature, parameters, name, *value, value.get());
+    let shape = match solid.kind() {
+        Shape::Box {
+            length,
+            width,
+            height,
+        } => PrimitiveShape::Box {
+            size: [
+                positive("Length", length)?,
+                positive("Width", width)?,
+                positive("Height", height)?,
+            ],
+        },
+        Shape::Cylinder {
+            radius,
+            height,
+            angle: a,
+        } => PrimitiveShape::Cylinder {
+            radius: RadialDimension::Radius(positive("Radius", radius)?),
+            height: positive("Height", height)?,
+            angle: Some(angle("Angle", a)),
+        },
+        Shape::Cone {
+            radius1,
+            radius2,
+            height,
+            angle: a,
+        } => PrimitiveShape::Cone {
+            radii: [
+                RadialDimension::Radius(nonnegative("Radius1", radius1)?),
+                RadialDimension::Radius(nonnegative("Radius2", radius2)?),
+            ],
+            height: positive("Height", height)?,
+            angle: Some(angle("Angle", a)),
+        },
+        Shape::Sphere {
+            radius,
+            latitude1,
+            latitude2,
+            longitude,
+        } => PrimitiveShape::Sphere {
+            radius: RadialDimension::Radius(positive("Radius", radius)?),
+            latitudes: Some([angle("Angle1", latitude1), angle("Angle2", latitude2)]),
+            longitude: Some(angle("Angle3", longitude)),
+        },
+        Shape::Ellipsoid {
+            x_radius,
+            y_radius,
+            z_radius,
+            latitude1,
+            latitude2,
+            longitude,
+        } => PrimitiveShape::Ellipsoid {
+            radii: [
+                positive("Radius2", x_radius)?,
+                if parameters.iter().any(|p| {
+                    matches!(&p.owner, Some(ParameterOwner::Feature(owner)) if owner == &feature.id)
+                        && p.name.as_ref().is_some_and(|name| name.as_str() == "Radius3")
+                        && matches!(p.value, Some(ParameterValue::Number(value)) if value.get() == 0.0)
+                }) {
+                    positive("Radius2", y_radius)?
+                } else {
+                    positive("Radius3", y_radius)?
+                },
+                positive("Radius1", z_radius)?,
+            ],
+            latitudes: Some([angle("Angle1", latitude1), angle("Angle2", latitude2)]),
+            longitude: Some(angle("Angle3", longitude)),
+        },
+        Shape::Torus {
+            major_radius,
+            minor_radius,
+            latitude1,
+            latitude2,
+            longitude,
+        } => PrimitiveShape::Torus {
+            radii: [
+                RadialDimension::Radius(positive("Radius1", major_radius)?),
+                RadialDimension::Radius(positive("Radius2", minor_radius)?),
+            ],
+            latitudes: Some([angle("Angle1", latitude1), angle("Angle2", latitude2)]),
+            longitude: Some(angle("Angle3", longitude)),
+        },
+        Shape::Prism {
+            sides,
+            circumradius,
+            height,
+        } => PrimitiveShape::Prism {
+            sides: dimension(feature, parameters, "Polygon", *sides, f64::from(*sides)),
+            circumradius: positive("Circumradius", circumradius)?,
+            height: positive("Height", height)?,
+        },
+        Shape::Wedge {
+            xmin,
+            ymin,
+            zmin,
+            x2min,
+            z2min,
+            xmax,
+            ymax,
+            zmax,
+            x2max,
+            z2max,
+        } => PrimitiveShape::Wedge {
+            y: [length("Ymin", ymin), length("Ymax", ymax)],
+            base: [
+                length("Xmin", xmin),
+                length("Xmax", xmax),
+                length("Zmin", zmin),
+                length("Zmax", zmax),
+            ],
+            top: [
+                length("X2min", x2min),
+                length("X2max", x2max),
+                length("Z2min", z2min),
+                length("Z2max", z2max),
+            ],
+        },
+    };
+    let boolean = boolean(op);
+    let placement = feature
+        .native_ref
+        .as_deref()
+        .and_then(|owner| source.placement(owner))
+        .map(|frame| *frame);
+    Some(FeatureOperation::Primitive(Box::new(Primitive {
+        shape,
+        placement,
+        output: SolidOutput {
+            body: Some(BodyForm::Solid),
+            boolean,
+        },
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    })))
+}
+fn loft(
+    feature: &Feature,
+    value: &OldOperation,
+    parameters: &[DesignParameter],
+    sketches: &[Sketch],
+    ordered: bool,
+    losses: &mut Vec<LossNote>,
+) -> Option<FeatureOperation> {
+    use cadmpeg_ir::design::ops::swept::{Loft, LoftShape, Section, SectionForm};
+    use cadmpeg_ir::features::profiles::LoftSection;
+    use cadmpeg_ir::features::LoftGuidance;
+    let OldOperation::Loft {
+        sections,
+        guidance,
+        op,
+        closed,
+        solid,
+        ruled,
+        linearize,
+        max_degree,
+        allow_multi_profile_faces,
+    } = value
+    else {
+        return None;
+    };
+    if !matches!(guidance, LoftGuidance::Guides(guides) if guides.is_empty()) {
+        return None;
+    }
+    let anchor = if ordered {
+        Anchor::Input
+    } else {
+        Anchor::Current
+    };
+    let mut projected = Vec::new();
+    for section in sections {
+        let LoftSection::Profile(section) = section else {
+            return None;
+        };
+        let (selection, partial) = profile(section, sketches, &anchor);
+        if partial {
+            losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
+                "{}: loft profile has no complete design projection",
+                feature.id
+            )));
+        }
+        projected.push(Section {
+            form: SectionForm::Profile(selection),
+            flip: None,
+            seam: None,
+            condition: None,
+            trim_support: None,
+            spine_point: None,
+        });
+    }
+    let boolean = boolean(*op);
+    let mut source_settings = BTreeMap::new();
+    source_settings.insert(
+        cadmpeg_ir::codec_name!("fcstd:Linearize"),
+        NativeOption::Bool(flag(feature, parameters, "Linearize", *linearize)),
+    );
+    let mut native_options = BTreeMap::new();
+    if let Some(allow) = allow_multi_profile_faces {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:AllowMultiFace"),
+            NativeOption::Bool(flag(feature, parameters, "AllowMultiFace", *allow)),
+        );
+    }
+    Some(FeatureOperation::Loft(Box::new(Loft {
+        start: None,
+        sections: projected,
+        end: None,
+        cross: Vec::new(),
+        spine: None,
+        guides: Vec::new(),
+        correspondence: None,
+        shape: LoftShape {
+            style: None,
+            max_degree: max_degree.map(|degree| {
+                dimension(
+                    feature,
+                    parameters,
+                    "MaxDegree",
+                    degree,
+                    f64::from(degree.get()),
+                )
+            }),
+            rebuild: None,
+            ruled: Some(flag(feature, parameters, "Ruled", *ruled)),
+            closed: Some(flag(feature, parameters, "Closed", *closed)),
+            relimit: None,
+            merge_tangent_faces: None,
+            smoothing: None,
+            section_law: None,
+        },
+        output: SolidOutput {
+            body: Some(if *solid {
+                BodyForm::Solid
+            } else {
+                BodyForm::Sheet
+            }),
+            boolean,
+        },
+        native_options,
+        source_settings,
+    })))
 }

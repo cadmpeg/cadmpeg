@@ -251,6 +251,149 @@ fn pad_and_pocket_state_their_profiles_and_bound_extents() {
 }
 
 #[test]
+fn primitive_shapes_preserve_their_released_forms() {
+    use cadmpeg_ir::design::ops::swept::PrimitiveShape;
+    use std::fmt::Write as _;
+    let shapes = [
+        ("Cylinder", "Radius=2 Height=5 Angle=180"),
+        ("Cone", "Radius1=3 Radius2=0 Height=6 Angle=270"),
+        ("Sphere", "Radius=4 Angle1=-60 Angle2=60 Angle3=180"),
+        (
+            "Ellipsoid",
+            "Radius1=4 Radius2=3 Radius3=2 Angle1=-60 Angle2=60 Angle3=180",
+        ),
+        (
+            "Torus",
+            "Radius1=8 Radius2=2 Angle1=-60 Angle2=60 Angle3=180",
+        ),
+        ("Prism", "Polygon=6 Circumradius=3 Height=5"),
+        (
+            "Wedge",
+            "Xmin=0 Ymin=0 Zmin=0 X2min=1 Z2min=1 Xmax=4 Ymax=5 Zmax=6 X2max=3 Z2max=4",
+        ),
+    ];
+    let mut objects = String::new();
+    let mut data = String::new();
+    for (name, values) in shapes {
+        write!(objects, "<Object type=\"Part::{name}\" name=\"{name}\"/>").unwrap();
+        write!(data, "<Object name=\"{name}\"><Properties>").unwrap();
+        for entry in values.split_whitespace() {
+            let (key, value) = entry.split_once('=').unwrap();
+            if key == "Polygon" {
+                write!(data, "<Property name=\"{key}\" type=\"App::PropertyInteger\"><Integer value=\"{value}\"/></Property>").unwrap();
+            } else {
+                let kind = if key.starts_with("Angle") {
+                    "Angle"
+                } else {
+                    "Length"
+                };
+                write!(data, "<Property name=\"{key}\" type=\"App::Property{kind}\"><Float value=\"{value}\"/></Property>").unwrap();
+            }
+        }
+        data.push_str("</Properties></Object>");
+    }
+    let document = format!("<Document SchemaVersion=\"4\" FileVersion=\"1\"><Objects>{objects}</Objects><ObjectData>{data}</ObjectData></Document>");
+    let ir = decode(&archive(&document), DecodeDepth::Design);
+    for (name, _) in shapes {
+        let feature = ir
+            .design
+            .features
+            .iter()
+            .find(|f| f.id.as_str().ends_with(&format!("#{name}")))
+            .unwrap();
+        let FeatureOperation::Primitive(value) = &feature.definition.operation else {
+            panic!("{name}")
+        };
+        assert!(matches!(
+            (name, &value.shape),
+            ("Cylinder", PrimitiveShape::Cylinder { .. })
+                | ("Cone", PrimitiveShape::Cone { .. })
+                | ("Sphere", PrimitiveShape::Sphere { .. })
+                | ("Ellipsoid", PrimitiveShape::Ellipsoid { .. })
+                | ("Torus", PrimitiveShape::Torus { .. })
+                | ("Prism", PrimitiveShape::Prism { .. })
+                | ("Wedge", PrimitiveShape::Wedge { .. })
+        ));
+    }
+    let (written, _) = cadir_round_trip(&ir);
+    assert_eq!(written.design.features, ir.design.features);
+}
+
+#[test]
+fn primitives_and_lofts_state_released_operands() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::swept::{PrimitiveShape, SectionForm};
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4"><Object type="Sketcher::SketchObject" name="S1"/><Object type="Sketcher::SketchObject" name="S2"/><Object type="Part::Box" name="Box"/><Object type="Part::Loft" name="Loft"/></Objects>
+<ObjectData Count="4"><Object name="S1"><Properties Count="0"/></Object><Object name="S2"><Properties Count="0"/></Object>
+<Object name="Box"><Properties Count="3"><Property name="Length" type="App::PropertyLength"><Float value="10"/></Property><Property name="Width" type="App::PropertyLength"><Float value="20"/></Property><Property name="Height" type="App::PropertyLength"><Float value="30"/></Property></Properties></Object>
+<Object name="Loft"><Properties Count="4"><Property name="Sections" type="App::PropertyLinkList"><LinkList count="2"><Link value="S1"/><Link value="S2"/></LinkList></Property><Property name="Solid" type="App::PropertyBool"><Bool value="false"/></Property><Property name="Ruled" type="App::PropertyBool"><Bool value="true"/></Property><Property name="MaxDegree" type="App::PropertyInteger"><Integer value="7"/></Property></Properties></Object></ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let operation = |name: &str| {
+        &ir.design
+            .features
+            .iter()
+            .find(|f| f.id.as_str().ends_with(name))
+            .unwrap()
+            .definition
+            .operation
+    };
+    let FeatureOperation::Primitive(value) = operation("#Box") else {
+        panic!("box")
+    };
+    let PrimitiveShape::Box { size } = &value.shape else {
+        panic!("box dimensions")
+    };
+    for (amount, expected) in size.iter().zip([10.0, 20.0, 30.0]) {
+        let actual = match amount {
+            Dimension::Literal(value) => value.get(),
+            Dimension::Parameter(id) => match ir
+                .design
+                .parameters
+                .iter()
+                .find(|p| p.id == *id)
+                .unwrap()
+                .value
+            {
+                Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => value.get(),
+                _ => panic!("missing size"),
+            },
+            Dimension::Negated(_) => panic!("unexpected sign"),
+        };
+        assert_eq!(actual, expected);
+    }
+    let FeatureOperation::Loft(value) = operation("#Loft") else {
+        panic!("loft")
+    };
+    assert_eq!(value.sections.len(), 2);
+    for (section, suffix) in value.sections.iter().zip(["#S1", "#S2"]) {
+        let SectionForm::Profile(selection) = &section.form else {
+            panic!("section")
+        };
+        assert!(
+            matches!(&selection.picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].target, PickTarget::Sketch(id) if id.as_str().ends_with(suffix)))
+        );
+    }
+    assert!(matches!(value.shape.ruled, Some(Dimension::Literal(true))));
+    let Some(Dimension::Parameter(degree)) = &value.shape.max_degree else {
+        panic!("max degree")
+    };
+    assert!(matches!(
+        ir.design
+            .parameters
+            .iter()
+            .find(|p| p.id == *degree)
+            .unwrap()
+            .value,
+        Some(cadmpeg_ir::design::parameter::ParameterValue::Integer(7))
+    ));
+    let (written, _) = cadir_round_trip(&ir);
+    assert_eq!(written.design.features, ir.design.features);
+}
+
+#[test]
 fn part_extrusion_states_both_lengths() {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
