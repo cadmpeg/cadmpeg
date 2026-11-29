@@ -2600,19 +2600,19 @@
         },
         "width": {
           "description": "The width.",
-          "$ref": "#/$defs/Dimension8"
+          "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
         },
         "depth": {
           "description": "The depth.",
-          "$ref": "#/$defs/Dimension8"
+          "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
         },
         "minimum_remnant": {
           "description": "The minimum material remnant.",
-          "$ref": "#/$defs/Dimension13"
+          "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
         },
         "seam_gap": {
           "description": "The gap between adjacent sheet edges.",
-          "$ref": "#/$defs/Dimension13"
+          "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
         }
       },
       "additionalProperties": false,
@@ -44906,11 +44906,11 @@
               "properties": {
                 "profile": {
                   "description": "The closed profile in the plate's plane.",
-                  "$ref": "#/$defs/Selection2"
+                  "$ref": "#/$defs/OrderedSelection"
                 },
                 "thickness": {
                   "description": "The sheet thickness.",
-                  "$ref": "#/$defs/Dimension8"
+                  "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 },
                 "side": {
                   "description": "Where the thickness lies against the profile normal.",
@@ -44918,7 +44918,7 @@
                 },
                 "attachment": {
                   "description": "The edges of the existing sheet.",
-                  "$ref": "#/$defs/Selection2"
+                  "$ref": "#/$defs/OrderedSelection"
                 }
               },
               "additionalProperties": false,
@@ -44953,11 +44953,11 @@
                 },
                 "attachment": {
                   "description": "The edges in this bend's input state.",
-                  "$ref": "#/$defs/Selection2"
+                  "$ref": "#/$defs/OrderedSelection"
                 },
                 "inside_radius": {
                   "description": "The inside radius.",
-                  "$ref": "#/$defs/Dimension8"
+                  "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 },
                 "relief": {
                   "description": "The bend relief.",
@@ -44969,7 +44969,7 @@
                 },
                 "transition_radius": {
                   "description": "The transition radius.",
-                  "$ref": "#/$defs/Dimension13"
+                  "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
                 }
               },
               "additionalProperties": false,
