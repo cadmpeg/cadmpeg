@@ -1846,6 +1846,8 @@ mod configuration_states;
 mod configurations;
 mod datum;
 mod dimension_curves;
+mod dressup;
+mod extrude;
 pub(super) mod outside_history;
 mod parameters;
 mod pattern;

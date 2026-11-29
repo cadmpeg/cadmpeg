@@ -18,7 +18,7 @@ use anyhow::{bail, Context, Result};
 use cadmpeg_ir::source_fidelity::arena_class_name;
 use clap::Args;
 
-use super::{detect, print_json, read_input, Artifact};
+use super::{print_json, read_input, sniff_kind, ArtifactKind};
 
 /// Input selection for `query fidelity`.
 #[derive(Debug, Args)]
@@ -83,15 +83,15 @@ pub(in crate::query) enum Sink<'a> {
 /// Runs `query fidelity` against one artifact.
 pub(super) fn run(file: &Path, mode: FidelityMode<'_>) -> Result<()> {
     let bytes = read_input(file)?;
-    match detect(&bytes, file)? {
-        Artifact::Sidecar(_) => {}
-        Artifact::Cadir(_) => bail!(
+    match sniff_kind(&bytes, file)? {
+        ArtifactKind::Sidecar => {}
+        ArtifactKind::Cadir => bail!(
             "{} is a CADIR document; the fidelity payload lives in the \
              `<stem>.fidelity.json` decode sidecar `cadmpeg dump` writes \
              next to it",
             file.display()
         ),
-        Artifact::Report(_) => bail!(
+        ArtifactKind::Report => bail!(
             "{} is a command report; the fidelity payload lives in the \
              `<stem>.fidelity.json` decode sidecar `cadmpeg dump` writes",
             file.display()
@@ -99,8 +99,11 @@ pub(super) fn run(file: &Path, mode: FidelityMode<'_>) -> Result<()> {
     }
     let text = std::str::from_utf8(&bytes)
         .with_context(|| format!("reading the decode sidecar {} as UTF-8", file.display()))?;
-    let sidecar = cadmpeg_ir::DecodeSidecar::from_json(text)
+    let (sidecar, notes) = cadmpeg_ir::DecodeSidecar::read(text)
         .with_context(|| format!("validating the decode sidecar {}", file.display()))?;
+    for note in notes {
+        eprintln!("{}: {}", note.code, note.message);
+    }
     let payload = &sidecar.fidelity;
 
     match mode {

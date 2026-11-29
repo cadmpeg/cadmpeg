@@ -18,6 +18,7 @@
 
 mod configurations;
 mod datum;
+mod dressup;
 mod equations;
 mod extrude;
 mod names;
@@ -224,6 +225,11 @@ pub(crate) fn project(
     )?;
     losses.extend(typed.loss);
     losses.extend(typed.assumed);
+    losses.extend(typed.draft_sense_unread);
+    losses.extend(typed.offset_sense_unread);
+    losses.extend(typed.through_next_unmapped);
+    losses.extend(typed.direction_reference_unread);
+    losses.extend(typed.chamfer_reference_unread);
     losses.extend(typed.state_construction);
     losses.extend(typed.dimension_circles);
     losses.extend(typed.profile_differs);
