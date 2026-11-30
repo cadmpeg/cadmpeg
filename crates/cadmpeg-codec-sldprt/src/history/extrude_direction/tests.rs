@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::collections::HashSet;
+
 use super::*;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
@@ -85,12 +87,18 @@ fn set_direction(ir: &mut CadIr, travel: ExtrudeDirection) {
 }
 
 fn contradicted_features(ir: &CadIr) -> HashSet<FeatureId> {
-    let work = WorkBudget::new(MAX_WITNESS_WORK);
-    witness(ir, &[], &work).map_or_else(HashSet::new, |witness| {
-        matching(&ir.model, &work, |feature| {
-            verdict(&ir.model, feature, &witness, &work) == Some(false)
-        })
-    })
+    let solid = Evidence::new(&ir.geometry, &ir.model.tessellations);
+    let features = ir.model.features.iter();
+    let contradicted = features.filter(|feature| {
+        swept(&ir.model, feature, feature.evaluation.definition())
+            .is_some_and(|swept| solid.contradicts(&swept))
+    });
+    contradicted.map(|feature| feature.id.clone()).collect()
+}
+
+fn extrusion(ir: &CadIr) -> Swept {
+    let feature = &ir.model.features[0];
+    swept(&ir.model, feature, feature.evaluation.definition()).expect("an extrusion")
 }
 
 #[test]
@@ -147,7 +155,8 @@ fn opposite_caps_contradict_reversed_travel() {
             contradicted_features(&ir).contains(&ir.model.features[0].id),
             contradicted
         );
-        let label = format!("\"Extrude\" ({})", ir.model.features[0].id.as_str());
+        let id = ir.model.features[0].id.clone();
+        let label = format!("\"Extrude\" ({})", id.as_str());
         let retained = retain_contradicted_directions(&mut ir);
         assert_eq!(
             retained,
@@ -249,7 +258,8 @@ fn through_all_and_explicit_travel_preserve_their_definitions() {
 fn decoded_side_cap_prevents_a_contradiction() {
     let ir = model(10.0, 1.0);
     let work = WorkBudget::new(MAX_WITNESS_WORK);
-    let mut witness = evidence(&ir, &work, true).expect("finite caps");
+    let mut witness =
+        evidence(&ir.geometry, &ir.model.tessellations, &work, true).expect("finite caps");
     let mut decoded = Cap {
         origin: Point3::new(0.0, 0.0, 20.0),
         normal: Vector3::new(0.0, 0.0, 1.0),
@@ -271,10 +281,7 @@ fn decoded_side_cap_prevents_a_contradiction() {
             .copied(),
     );
     witness.caps.push(decoded);
-    assert_ne!(
-        verdict(&ir.model, &ir.model.features[0], &witness, &work),
-        Some(false)
-    );
+    assert_ne!(verdict(&extrusion(&ir), &witness, &work), Some(false));
 }
 
 #[test]
@@ -380,9 +387,14 @@ fn bounded_planar_meshes_supply_finite_cap_witnesses() {
     assert!(contradicted_features(&ir).contains(&ir.model.features[0].id));
     assert_ne!(
         verdict(
-            &ir.model,
-            &ir.model.features[0],
-            &evidence(&ir, &WorkBudget::new(MAX_WITNESS_WORK), true).expect("finite caps"),
+            &extrusion(&ir),
+            &evidence(
+                &ir.geometry,
+                &ir.model.tessellations,
+                &WorkBudget::new(MAX_WITNESS_WORK),
+                true
+            )
+            .expect("finite caps"),
             &WorkBudget::new(0)
         ),
         Some(false)
@@ -416,7 +428,13 @@ fn mesh_work_counts_each_face_and_triangle_vertex() {
             .collect(),
     };
     ir.model.tessellations.push(mesh);
-    assert!(evidence(&ir, &WorkBudget::new(4000), true).is_none());
+    assert!(evidence(
+        &ir.geometry,
+        &ir.model.tessellations,
+        &WorkBudget::new(4000),
+        true
+    )
+    .is_none());
 }
 
 /// A reversal whose whole solid lies on the profile normal's side of the
@@ -435,13 +453,12 @@ fn a_solid_along_the_normal_contradicts_a_reversal_without_its_start_cap() {
     .expect("translated profile");
     let work = WorkBudget::new(MAX_WITNESS_WORK);
     let caps_only = Witness {
-        caps: evidence(&ir, &work, true).expect("finite caps").caps,
+        caps: evidence(&ir.geometry, &ir.model.tessellations, &work, true)
+            .expect("finite caps")
+            .caps,
         solid: Solid::default(),
     };
-    assert_ne!(
-        verdict(&ir.model, &ir.model.features[0], &caps_only, &work),
-        Some(false)
-    );
+    assert_ne!(verdict(&extrusion(&ir), &caps_only, &work), Some(false));
     assert!(contradicted_features(&ir).contains(&ir.model.features[0].id));
     let retained = retain_contradicted_directions(&mut ir);
     assert_eq!(retained.reversals.len(), 1);

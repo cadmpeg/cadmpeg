@@ -27,6 +27,7 @@ fn entities(
 
 mod aspect_scope;
 mod associations;
+mod datum_targets;
 mod depth_limits;
 mod dimension_entities;
 mod presentations;
@@ -270,8 +271,19 @@ fn datum_target_transfers_form_and_identification() {
 
     for (name, form, identification) in [
         ("point target", DatumTargetForm::Point, "A"),
-        ("circle target", DatumTargetForm::Circle, "B"),
-        ("rectangle target", DatumTargetForm::Rectangle, "C"),
+        (
+            "circle target",
+            DatumTargetForm::Circle { diameter: None },
+            "B",
+        ),
+        (
+            "rectangle target",
+            DatumTargetForm::Rectangle {
+                length: None,
+                width: None,
+            },
+            "C",
+        ),
     ] {
         let target = result
             .ir()
@@ -321,8 +333,7 @@ fn complex_dimension_inherits_kind_targets_and_nominal_value() {
     assert!(matches!(
         &dimension.definition,
         PmiDefinition::Dimension(relation)
-            if relation.dimension
-                == DimensionKind::Other(cadmpeg_core::nonblank_literal!("directed_dimensional_location"))
+            if relation.dimension == DimensionKind::DirectedLocation
                 && relation.literal_nominal().is_some_and(|value| value.quantity == PmiQuantity::Length && value.value.get() == 5.0)
     ));
     assert_eq!(
@@ -952,9 +963,10 @@ fn complex_geometric_tolerance_links_its_inherited_datum_system() {
         &StepWriteOptions::default(),
     )
     .expect("write complex geometric tolerance with report policy");
-    assert!(!report.losses.iter().any(|loss| loss.code
-        == StepLossCode::PmiAnnotationNotWritten.kind()
-        || loss.code == StepLossCode::SemanticAnnotationOmitted.kind()));
+    assert!(!report
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::PmiAnnotationNotWritten.kind()));
     let output = String::from_utf8(output).expect("STEP output is UTF-8");
     assert!(output.contains("GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE"));
     assert!(output.contains("GEOMETRIC_TOLERANCE_WITH_MODIFIERS"));
@@ -1227,6 +1239,11 @@ pub(crate) fn ap242_dimension_kinds_emit_concrete_schema_entities() {
         let PmiDefinition::Dimension(relation) = &mut annotation.definition else {
             unreachable!()
         };
+        if kind == DimensionKind::Location {
+            relation.first_side = std::num::NonZeroU32::new(1);
+            annotation.targets.truncate(1);
+            annotation.targets.extend_from_within(..);
+        }
         relation.dimension = kind;
         ir.model.pmi.push(annotation);
     }
@@ -1724,7 +1741,7 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
     assert!(matches!(
         &datum_target.definition,
         PmiDefinition::DatumTarget {
-            form: Some(DatumTargetForm::Circle),
+            form: Some(DatumTargetForm::Circle { diameter: None }),
             identification,
             ..
         } if identification.as_ref().map(NonBlankString::as_str) == Some("A")
@@ -1879,7 +1896,7 @@ fn datum_target_writes_and_round_trips() {
     assert!(matches!(
         &target.definition,
         PmiDefinition::DatumTarget {
-            form: Some(DatumTargetForm::Circle),
+            form: Some(DatumTargetForm::Circle { diameter: None }),
             identification,
             ..
         } if identification.as_ref().map(NonBlankString::as_str) == Some("A")
@@ -1905,7 +1922,7 @@ fn datum_target_writes_and_round_trips() {
     assert!(roundtrip.ir().model.pmi.iter().any(|annotation| matches!(
         &annotation.definition,
         PmiDefinition::DatumTarget {
-            form: Some(DatumTargetForm::Circle),
+            form: Some(DatumTargetForm::Circle { diameter: None }),
             identification,
             ..
         } if annotation.name.as_deref() == Some("datum target")

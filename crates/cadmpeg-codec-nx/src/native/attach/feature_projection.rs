@@ -1094,9 +1094,26 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
             parameters: sources.native_parameters,
         },
         "ASSOCIATIVE_INTERSECTION" | "Intersection Curve" => Definition::IntersectionCurve,
+        "TEXT" => text_curve(sources),
         _ => Definition::Native {
             parameters: sources.native_parameters,
         },
+    }
+}
+
+/// A text operation's payload holds the text and then the font family. Any
+/// other roster of strings states neither.
+fn text_curve(sources: LabelSources<'_>) -> Definition {
+    if let [content, font] = sources.payload_strings {
+        if let Some(content) = NonBlankString::new((*content).to_owned()) {
+            return Definition::TextCurve {
+                content,
+                font: NonBlankString::new((*font).to_owned()),
+            };
+        }
+    }
+    Definition::Native {
+        parameters: sources.native_parameters,
     }
 }
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Work-point extrusion targets and their validator.
+//! Work-point extrusion targets.
 
 use super::*;
 
@@ -30,19 +30,15 @@ fn work_point_plane_follows_the_placed_profile_and_reversed_travel() {
             ],
             |_| {},
             |source, label, index, projected| {
-                let mut definition = projected
-                    .expect("projected")
-                    .evaluation
-                    .definition()
-                    .clone();
+                let definition = projected.expect("projected").evaluation.definition();
                 let FeatureDefinition::Operation(FeatureOperation::Extrude {
                     extent: ExtrudeExtent::OneSided { side },
                     ..
-                }) = &mut definition
+                }) = definition
                 else {
                     panic!("extrusion");
                 };
-                let LinearTermination::ToPlane { plane, native, .. } = &mut side.termination else {
+                let LinearTermination::ToPlane { plane, native, .. } = &side.termination else {
                     panic!("plane");
                 };
                 assert_eq!(plane.origin().get(), Point3::new(40.0, 50.0, z * 10.0));
@@ -51,13 +47,8 @@ fn work_point_plane_follows_the_placed_profile_and_reversed_travel() {
                     Vector3::new(0.0, 0.0, if reverse { -1.0 } else { 1.0 })
                 );
                 assert_eq!(plane.u_axis().get(), Vector3::new(0.0, 1.0, 0.0));
-                *native = cadmpeg_core::text::NonBlankString::new("wrong-point").expect("native");
-                assert!(!crate::feature::extrusion::matches(
-                    index,
-                    source,
-                    label,
-                    &definition
-                ));
+                assert_eq!(native.as_str(), work_point(24, [4.0, 5.0, z]).id().as_str());
+                assert!(operands_state(index, source, label, definition));
             },
         );
         assert!(feature.is_some());
@@ -65,7 +56,7 @@ fn work_point_plane_follows_the_placed_profile_and_reversed_travel() {
 }
 
 #[test]
-fn work_point_validator_refuses_changed_operands() {
+fn work_point_refuses_changed_operands() {
     for slot in [2, 11, 13, 18, 25] {
         configured_extent_extrusion(
             7,
@@ -90,7 +81,7 @@ fn work_point_validator_refuses_changed_operands() {
                     source.identity.segment_token.clone(),
                     source.identity.record_ordinal,
                 );
-                assert!(!crate::feature::extrusion::matches(
+                assert!(!operands_state(
                     index,
                     &source,
                     label,
@@ -102,7 +93,7 @@ fn work_point_validator_refuses_changed_operands() {
 }
 
 #[test]
-fn work_point_extent_and_validator_accept_each_value_count() {
+fn work_point_extent_accept_each_value_count() {
     for version in [19, 21, 22, 23, 25, 29] {
         let record = work_point_with(
             24,
@@ -140,7 +131,7 @@ fn work_point_extent_and_validator_accept_each_value_count() {
 }
 
 #[test]
-fn work_point_validator_checks_direction_controls_and_plane_frame() {
+fn work_point_checks_direction_controls() {
     configured_extent_extrusion(
         7,
         false,
@@ -148,7 +139,7 @@ fn work_point_validator_checks_direction_controls_and_plane_frame() {
         vec![work_point(24, [0.0, 0.0, 2.5])],
         |_| {},
         |source, label, index, projected| {
-            let definition = projected.expect("projected").evaluation.definition();
+            assert!(projected.is_some());
             for (flags, parameter, extension) in [(1, 0.0, None), (0, 1.0, None), (0, 0.0, Some(1))]
             {
                 let record = index.directions[&("generated", 60)].expect("direction");
@@ -175,45 +166,6 @@ fn work_point_validator_checks_direction_controls_and_plane_frame() {
                     &cadmpeg_ir::units::UnitVector3::Z_AXIS
                 )
                 .is_none());
-                assert!(!crate::feature::extrusion::matches(
-                    &changed, source, label, definition
-                ));
-            }
-            for (origin, normal, u_axis) in [
-                (
-                    Point3::new(0.0, 0.0, 26.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                ),
-                (
-                    Point3::new(0.0, 0.0, 25.0),
-                    Vector3::new(0.0, 0.0, -1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                ),
-                (
-                    Point3::new(0.0, 0.0, 25.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(0.0, 1.0, 0.0),
-                ),
-            ] {
-                let mut changed = definition.clone();
-                let FeatureDefinition::Operation(FeatureOperation::Extrude {
-                    extent: ExtrudeExtent::OneSided { side },
-                    ..
-                }) = &mut changed
-                else {
-                    panic!("extrusion");
-                };
-                let LinearTermination::ToPlane { plane, .. } = &mut side.termination else {
-                    panic!("plane");
-                };
-                *plane = cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
-                    origin, normal, u_axis,
-                )
-                .expect("plane");
-                assert!(!crate::feature::extrusion::matches(
-                    index, source, label, &changed
-                ));
             }
         },
     );
@@ -228,7 +180,7 @@ fn work_point_extent_pins_direction_controls_and_oblique_travel() {
 }
 
 #[test]
-fn work_point_extent_and_validator_require_type_two_lists() {
+fn work_point_extent_require_type_two_lists() {
     for list in 0..2 {
         let record = work_point(24, [0.0, 0.0, 2.5]);
         let mut payload = (*record).clone();
@@ -242,7 +194,7 @@ fn work_point_extent_and_validator_require_type_two_lists() {
 }
 
 #[test]
-fn work_point_extent_and_validator_keep_the_opposite_side() {
+fn work_point_extent_keep_the_opposite_side() {
     let feature = extent_extrusion(
         7,
         false,
@@ -269,20 +221,20 @@ fn work_point_extent_and_validator_keep_the_opposite_side() {
 }
 
 #[test]
-fn work_point_extent_and_validator_keep_a_native_profile_selection() {
+fn work_point_extent_keep_a_native_profile_selection() {
     configured_extent_extrusion(
         7,
         false,
         &POINT_SLOTS,
         vec![work_point(24, [0.0, 0.0, 2.5])],
         |index| index.sketch_ids.clear(),
-        assert_native_profile_validator,
+        assert_native_profile,
     )
     .expect("native profile point extent");
 }
 
 #[test]
-fn work_point_extent_and_validator_require_the_work_point_record_type() {
+fn work_point_extent_require_the_work_point_record_type() {
     let mut point = work_point(24, [0.0, 0.0, 2.5]);
     point.identity.type_id =
         crate::record_identity::RecordTypeId::from_bytes(crate::feature::BOOLEAN_TYPE);
@@ -290,14 +242,7 @@ fn work_point_extent_and_validator_require_the_work_point_record_type() {
 }
 
 #[test]
-fn work_point_extent_and_validator_refuse_an_indeterminate_travel_distance() {
-    let expected = extent_extrusion(
-        7,
-        false,
-        &POINT_SLOTS,
-        vec![work_point(24, [0.0, 0.0, 2.5])],
-    )
-    .expect("canonical extent");
+fn work_point_extent_refuse_an_indeterminate_travel_distance() {
     assert!(placed_extent_extrusion(
         7,
         false,
@@ -310,15 +255,7 @@ fn work_point_extent_and_validator_refuse_an_indeterminate_travel_distance() {
             [0.0, 0.0, 0.0, 1.0],
         ],
         |_| {},
-        |source, label, index, projected| {
-            assert!(projected.is_none());
-            assert!(!crate::feature::extrusion::matches(
-                index,
-                source,
-                label,
-                expected.evaluation.definition()
-            ));
-        }
+        |_, _, _, projected| assert!(projected.is_none()),
     )
     .is_none());
 }

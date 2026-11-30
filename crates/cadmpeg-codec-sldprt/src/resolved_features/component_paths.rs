@@ -137,7 +137,7 @@ pub(crate) fn surface_selection_producer_features(
     producers
 }
 
-pub(super) fn component_path_terminal_feature<'a>(
+pub(crate) fn component_path_terminal_feature<'a>(
     components: &[FeatureInputComponentPathEntry],
     features: impl IntoIterator<Item = impl Into<SourcedFeature<'a>>>,
 ) -> Option<String> {
@@ -197,11 +197,12 @@ pub(super) fn component_path_feature<'a>(
     }
 }
 
-pub(crate) fn project_adjacent_extrusion_profiles(
-    features: &mut [cadmpeg_ir::features::Feature],
-    histories: &[crate::records::FeatureHistory],
+/// The record of the profile of each extrusion that every lane places beside
+/// the same profile, by record id.
+pub(crate) fn adjacent_extrusion_profiles<'a>(
+    histories: &'a [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
-) {
+) -> HashMap<&'a str, &'a str> {
     #[derive(PartialEq)]
     enum ProfileVote<'a> {
         Missing,
@@ -216,12 +217,6 @@ pub(crate) fn project_adjacent_extrusion_profiles(
             history.id.as_str(),
             crate::history::classify::HistoryMetadata::new(&history.features),
         );
-    }
-    let mut neutral_indices = HashMap::new();
-    for (index, feature) in features.iter().enumerate() {
-        if let Some(native) = feature.native_ref.as_deref() {
-            neutral_indices.insert(native.to_owned(), index);
-        }
     }
     let mut profiles = HashMap::<&str, Vec<ProfileVote<'_>>>::new();
     for lane in lanes {
@@ -351,16 +346,32 @@ pub(crate) fn project_adjacent_extrusion_profiles(
             };
         }
     }
-    for (extrusion, votes) in profiles {
-        let Some(ProfileVote::Unique { profile, .. }) = votes.first() else {
-            continue;
-        };
-        if !votes
-            .iter()
-            .all(|vote| matches!(vote, ProfileVote::Unique { profile: candidate, .. } if candidate == profile))
-        {
-            continue;
+    profiles
+        .into_iter()
+        .filter_map(|(extrusion, votes)| {
+            let Some(&ProfileVote::Unique { profile, .. }) = votes.first() else {
+                return None;
+            };
+            votes
+                .iter()
+                .all(|vote| matches!(vote, ProfileVote::Unique { profile: candidate, .. } if *candidate == profile))
+                .then_some((extrusion, profile))
+        })
+        .collect()
+}
+
+pub(crate) fn project_adjacent_extrusion_profiles(
+    features: &mut [cadmpeg_ir::features::Feature],
+    histories: &[crate::records::FeatureHistory],
+    lanes: &[FeatureInputLane],
+) {
+    let mut neutral_indices = HashMap::new();
+    for (index, feature) in features.iter().enumerate() {
+        if let Some(native) = feature.native_ref.as_deref() {
+            neutral_indices.insert(native.to_owned(), index);
         }
+    }
+    for (extrusion, profile) in adjacent_extrusion_profiles(histories, lanes) {
         let Some(&index) = neutral_indices.get(extrusion) else {
             continue;
         };
@@ -375,7 +386,7 @@ pub(crate) fn project_adjacent_extrusion_profiles(
         {
             continue;
         }
-        if let Some(&profile_index) = neutral_indices.get(*profile) {
+        if let Some(&profile_index) = neutral_indices.get(profile) {
             let reference = features[profile_index].id.clone();
             features[index].dependencies.insert(reference.clone());
             features[index].evaluation.edit(|definition, _| {
@@ -391,7 +402,7 @@ pub(crate) fn project_adjacent_extrusion_profiles(
     }
 }
 
-pub(super) fn is_profile_feature_object(feature: &crate::records::Feature) -> bool {
+pub(crate) fn is_profile_feature_object(feature: &crate::records::Feature) -> bool {
     native_object_class(feature.input_class.as_deref().unwrap_or_default())
         == NativeClassKind::ProfileFeature
         || (feature.input_class.is_none()

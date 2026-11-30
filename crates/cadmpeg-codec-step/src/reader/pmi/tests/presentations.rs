@@ -321,6 +321,21 @@ fn a_two_dimensional_text_is_placed_on_the_one_sheet_that_lists_it() {
         rotation.map(cadmpeg_ir::scalar::Angle::get),
         Some(std::f64::consts::FRAC_PI_2)
     );
+    // The sheet's items state the text by its presentation.
+    assert!(!charged(&placed, StepLossCode::DrawingFactUnstated));
+    assert_eq!(placed.ir().model.drawings[0].unstated, None);
+    // A size of one usage of the sheet gives the sheet the same corner.
+    let used = decode(&format!(
+        "{}#60=DRAWING_SHEET_REVISION('sheet',(#54),#55,'A');
+#61=DRAWING_DEFINITION('D','');
+#62=DRAWING_REVISION('A',#61,$);
+#63=DRAWING_SHEET_REVISION_USAGE(#60,#62,'1');",
+        sheet.replace("PRESENTATION_SIZE(#60,", "PRESENTATION_SIZE(#63,")
+    ));
+    assert_eq!(
+        presentation(&used, 54).placement,
+        presentation(&placed, 54).placement
+    );
     let unlisted = decode(&format!(
         "{sheet}#60=DRAWING_SHEET_REVISION('sheet',(),#55,'A');"
     ));
@@ -478,21 +493,6 @@ fn each_unheld_fact_of_an_occurrence_is_charged() {
             "{omitted:?}"
         );
     }
-}
-
-#[test]
-fn a_drawing_names_the_presentation_of_the_occurrences_of_a_callout() {
-    let result = decode(
-        "#50=DRAUGHTING_CALLOUT('size',(#21,#42));
-#51=DRAUGHTING_MODEL('',(#50,#42),#2);",
-    );
-    let mut drawings = result.ir().model.drawings.iter();
-    let callout = drawings
-        .find(|drawing| drawing.id.as_str().ends_with("#50"))
-        .expect("callout");
-    let wire = serde_json::to_string(&callout.relationships).expect("json");
-    assert!(wire.contains("step:presentation:pmi#50"), "{wire}");
-    assert!(!wire.contains("unresolved"), "{wire}");
 }
 
 #[test]

@@ -4,6 +4,9 @@ use super::compact_reference_planes::{CompactReferencePlaneIndex, PlaneBinding, 
 use super::curves::{lane_sketch_plane_frames, SketchPlaneFrame, SketchPlaneUAxisSource};
 use super::grid::{quantize, GridCoordinate};
 use super::helix::fit_helix_polyline;
+use super::hole_profile::{
+    drawn_hole, is_hole_profile_construction, DrawnHole, HoleHead, HoleProfile, HoleTip, Shown,
+};
 use super::reference_geometry::{explicit_reference_plane_frame, reference_plane_frame_key};
 use super::relation_loci::same_dimension_length;
 use super::scalars::{feature_object_name, FeatureObjectNames, FeatureObjectStarts};
@@ -12,6 +15,7 @@ use super::transforms::{
 };
 use super::{is_class_token, CLASS_MARKER};
 use crate::classification::{classify, FeatureClass};
+use crate::history::project::solid::{hole_bottom, hole_extent, hole_kind, hole_taper};
 use crate::parasolid::control_vertices::control_vertices;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
@@ -27,12 +31,13 @@ use cadmpeg_ir::features::holes::{HoleBottom, HoleKind, HolePlacement};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{Length, SlopeAngle};
 use cadmpeg_ir::sketches::{
     Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
     SpatialSketch, SpatialSketchEntity, SpatialSketchGeometryDefinition,
 };
 use cadmpeg_ir::topology::{Coedge, Edge, Face, Loop, Point, Sense, Vertex};
+use cadmpeg_ir::units::FinitePoint2;
 use std::collections::{HashMap, HashSet};
 
 const EPS_HOLE_POSITION: f64 = 1.0e-8;
@@ -217,111 +222,125 @@ fn hole_position_sketch_source(
 pub(crate) fn enrich_history_hole_constructions(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
-) -> Result<(), CodecError> {
+) {
     for history in histories {
-        let mut additions = Vec::new();
-        for (feature_index, feature) in history.features.iter().enumerate() {
-            if classify(feature) != Some(FeatureClass::Hole)
-                || feature.properties.contains_key("DissectableChildren")
-            {
-                continue;
-            }
-            let profile = if let Some(profile) =
-                hole_profile_from_position_source(feature, history, lanes)?
-            {
-                Some(profile)
-            } else {
-                hole_profile_from_child_order(feature, history)?
-            };
-            let Some((profile, rank)) = profile else {
-                continue;
-            };
-            additions.push((feature_index, hole_profile_source(profile), rank));
-        }
-        let claimed_profiles = claimed_hole_profiles(&history.features);
-        let mut profile_claim_ranks = HashMap::<String, (u8, usize)>::new();
-        for (_, profile, rank) in &additions {
-            let entry = profile_claim_ranks.entry(profile.clone()).or_insert((0, 0));
-            match rank.cmp(&entry.0) {
-                std::cmp::Ordering::Greater => *entry = (*rank, 1),
-                std::cmp::Ordering::Equal => entry.1 += 1,
-                std::cmp::Ordering::Less => {}
-            }
-        }
-        additions.retain(|(_, profile, rank)| {
-            !claimed_profiles.contains(profile.as_str())
-                && profile_claim_ranks.get(profile) == Some(&(*rank, 1))
-        });
-        for (feature_index, profile_source, _) in additions {
-            history.features[feature_index].properties.insert(
+        let profiles = hole_profiles(history, lanes)
+            .into_iter()
+            .map(|(hole, profile)| (hole, hole_profile_source(profile)))
+            .collect::<Vec<_>>();
+        for (hole, profile) in profiles {
+            history.features[hole].properties.insert(
                 cadmpeg_core::nonblank_literal!("DissectableChildren"),
-                profile_source,
-            );
-        }
-        let claimed_profiles = claimed_hole_profiles(&history.features);
-        let mut interval_additions = Vec::new();
-        for (feature_index, feature) in history.features.iter().enumerate() {
-            if classify(feature) != Some(FeatureClass::Hole)
-                || feature.properties.contains_key("DissectableChildren")
-            {
-                continue;
-            }
-            let Some(source) = feature.source_value() else {
-                continue;
-            };
-            let Some(upper) = history
-                .features
-                .iter()
-                .filter(|candidate| classify(candidate) == Some(FeatureClass::Hole))
-                .filter_map(crate::records::Feature::source_value)
-                .filter(|candidate| *candidate > source)
-                .min()
-            else {
-                continue;
-            };
-            let mut first = None;
-            let mut ambiguous = false;
-            for candidate in &history.features {
-                let source_text = candidate.source_id.map(String::from);
-                let identity = source_text.as_deref().unwrap_or(&candidate.id);
-                if claimed_profiles.contains(identity)
-                    || !candidate
-                        .source_value()
-                        .is_some_and(|candidate| source < candidate && candidate < upper)
-                    || classify(candidate) != Some(FeatureClass::Sketch)
-                    || !crate::history::project::solid::is_hole_profile_construction(candidate)?
-                {
-                    continue;
-                }
-                if first.is_some() {
-                    ambiguous = true;
-                    break;
-                }
-                first = Some(candidate);
-            }
-            let Some(profile) = first else {
-                continue;
-            };
-            if ambiguous {
-                continue;
-            }
-            interval_additions.push((feature_index, hole_profile_source(profile)));
-        }
-        let mut interval_claim_counts = HashMap::<String, usize>::new();
-        for (_, profile) in &interval_additions {
-            *interval_claim_counts.entry(profile.clone()).or_insert(0) += 1;
-        }
-        for (feature_index, profile_source) in interval_additions {
-            if interval_claim_counts.get(&profile_source) != Some(&1) {
-                continue;
-            }
-            history.features[feature_index].properties.insert(
-                cadmpeg_core::nonblank_literal!("DissectableChildren"),
-                profile_source,
+                profile,
             );
         }
     }
-    Ok(())
+}
+
+/// The profile sketch of each hole of `history` that lists no children, by
+/// the hole's index.
+pub(crate) fn hole_profiles<'a>(
+    history: &'a crate::records::FeatureHistory,
+    lanes: &[FeatureInputLane],
+) -> Vec<(usize, &'a crate::records::Feature)> {
+    let mut found = Vec::new();
+    for (feature_index, feature) in history.features.iter().enumerate() {
+        if classify(feature) != Some(FeatureClass::Hole)
+            || feature.properties.contains_key("DissectableChildren")
+        {
+            continue;
+        }
+        let profile =
+            if let Some(profile) = hole_profile_from_position_source(feature, history, lanes) {
+                Some(profile)
+            } else {
+                hole_profile_from_child_order(feature, history)
+            };
+        found.extend(profile.map(|(profile, rank)| (feature_index, profile, rank)));
+    }
+    let mut claimed_profiles = claimed_hole_profiles(&history.features);
+    let mut profile_claim_ranks = HashMap::<&str, (u8, usize)>::new();
+    for (_, profile, rank) in &found {
+        let entry = profile_claim_ranks
+            .entry(profile.id.as_str())
+            .or_insert((0, 0));
+        match rank.cmp(&entry.0) {
+            std::cmp::Ordering::Greater => *entry = (*rank, 1),
+            std::cmp::Ordering::Equal => entry.1 += 1,
+            std::cmp::Ordering::Less => {}
+        }
+    }
+    let claims = |claimed: &HashSet<String>, profile: &crate::records::Feature| {
+        claimed.contains(&hole_profile_source(profile))
+    };
+    let mut profiles = found
+        .iter()
+        .filter(|(_, profile, rank)| {
+            !claims(&claimed_profiles, profile)
+                && profile_claim_ranks.get(profile.id.as_str()) == Some(&(*rank, 1))
+        })
+        .map(|(hole, profile, _)| (*hole, *profile))
+        .collect::<Vec<_>>();
+    claimed_profiles.extend(
+        profiles
+            .iter()
+            .map(|(_, profile)| hole_profile_source(profile)),
+    );
+    let mut interval = Vec::new();
+    for (feature_index, feature) in history.features.iter().enumerate() {
+        if classify(feature) != Some(FeatureClass::Hole)
+            || feature.properties.contains_key("DissectableChildren")
+            || profiles.iter().any(|(hole, _)| *hole == feature_index)
+        {
+            continue;
+        }
+        let Some(source) = feature.source_value() else {
+            continue;
+        };
+        let Some(upper) = history
+            .features
+            .iter()
+            .filter(|candidate| classify(candidate) == Some(FeatureClass::Hole))
+            .filter_map(crate::records::Feature::source_value)
+            .filter(|candidate| *candidate > source)
+            .min()
+        else {
+            continue;
+        };
+        let mut first = None;
+        let mut ambiguous = false;
+        for candidate in &history.features {
+            if claims(&claimed_profiles, candidate)
+                || !candidate
+                    .source_value()
+                    .is_some_and(|candidate| source < candidate && candidate < upper)
+                || classify(candidate) != Some(FeatureClass::Sketch)
+                || !is_hole_profile_construction(candidate)
+            {
+                continue;
+            }
+            if first.is_some() {
+                ambiguous = true;
+                break;
+            }
+            first = Some(candidate);
+        }
+        if let (Some(profile), false) = (first, ambiguous) {
+            interval.push((feature_index, profile));
+        }
+    }
+    let mut interval_claim_counts = HashMap::<&str, usize>::new();
+    for (_, profile) in &interval {
+        *interval_claim_counts
+            .entry(profile.id.as_str())
+            .or_insert(0) += 1;
+    }
+    profiles.extend(
+        interval
+            .iter()
+            .filter(|(_, profile)| interval_claim_counts.get(profile.id.as_str()) == Some(&1)),
+    );
+    profiles
 }
 
 fn hole_profile_source(profile: &crate::records::Feature) -> String {
@@ -332,36 +351,28 @@ fn hole_profile_source(profile: &crate::records::Feature) -> String {
     }
 }
 
-fn claimed_hole_profiles(features: &[crate::records::Feature]) -> HashSet<&str> {
-    let mut claims = HashSet::new();
-    for feature in features {
-        let Some(children) = feature.properties.get("DissectableChildren") else {
-            continue;
-        };
-        for child in children
-            .split(',')
-            .map(str::trim)
-            .filter(|child| !child.is_empty())
-        {
-            claims.insert(child);
-        }
-    }
-    claims
+fn claimed_hole_profiles(features: &[crate::records::Feature]) -> HashSet<String> {
+    features
+        .iter()
+        .filter_map(|feature| feature.properties.get("DissectableChildren"))
+        .flat_map(|children| children.split(','))
+        .map(str::trim)
+        .filter(|child| !child.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn hole_profile_from_position_source<'a>(
     feature: &crate::records::Feature,
     history: &'a crate::records::FeatureHistory,
     lanes: &[FeatureInputLane],
-) -> Result<Option<(&'a crate::records::Feature, u8)>, CodecError> {
+) -> Option<(&'a crate::records::Feature, u8)> {
     let mut sources = lanes
         .iter()
         .filter_map(|lane| hole_position_sketch_source(feature, lane));
-    let Some(source) = sources.next() else {
-        return Ok(None);
-    };
+    let source = sources.next()?;
     if sources.any(|candidate| candidate != source) {
-        return Ok(None);
+        return None;
     }
     let unique_position = || {
         let mut positions = history.features.iter().filter(|candidate| {
@@ -371,58 +382,51 @@ fn hole_profile_from_position_source<'a>(
         let position = positions.next()?;
         positions.next().is_none().then_some(position)
     };
-    let serialized_successor =
-        || -> Result<Option<(&'a crate::records::Feature, u8)>, CodecError> {
-            let Some(position) = unique_position() else {
-                return Ok(None);
-            };
-            let mut profile: Option<&crate::records::Feature> = None;
-            for lane in lanes {
-                if hole_position_sketch_source(feature, lane) != Some(source) {
+    let serialized_successor = || -> Option<(&'a crate::records::Feature, u8)> {
+        let position = unique_position()?;
+        let mut profile: Option<&crate::records::Feature> = None;
+        for lane in lanes {
+            if hole_position_sketch_source(feature, lane) != Some(source) {
+                continue;
+            }
+            let names = FeatureObjectNames::new(&lane.names);
+            let position_offset = names.of(position).map(|name| name.offset)?;
+            let mut minimum = None;
+            let mut successor = None;
+            let mut ambiguous = false;
+            for candidate in &history.features {
+                let Some(offset) = names.of(candidate).map(|name| name.offset) else {
+                    continue;
+                };
+                if offset <= position_offset {
                     continue;
                 }
-                let names = FeatureObjectNames::new(&lane.names);
-                let Some(position_offset) = names.of(position).map(|name| name.offset) else {
-                    return Ok(None);
-                };
-                let mut minimum = None;
-                let mut successor = None;
-                let mut ambiguous = false;
-                for candidate in &history.features {
-                    let Some(offset) = names.of(candidate).map(|name| name.offset) else {
-                        continue;
-                    };
-                    if offset <= position_offset {
-                        continue;
-                    }
-                    if minimum.is_none_or(|minimum| offset < minimum) {
-                        minimum = Some(offset);
-                        successor = Some(candidate);
-                        ambiguous = false;
-                    } else if minimum == Some(offset) {
-                        ambiguous = true;
-                    }
-                }
-                let Some(successor) = successor else {
-                    return Ok(None);
-                };
-                if ambiguous
-                    || classify(successor) != Some(FeatureClass::Sketch)
-                    || !crate::history::project::solid::is_hole_profile_construction(successor)?
-                {
-                    return Ok(None);
-                }
-                if profile.is_some_and(|profile| profile.id != successor.id) {
-                    return Ok(None);
-                }
-                if profile.is_none() {
-                    profile = Some(successor);
+                if minimum.is_none_or(|minimum| offset < minimum) {
+                    minimum = Some(offset);
+                    successor = Some(candidate);
+                    ambiguous = false;
+                } else if minimum == Some(offset) {
+                    ambiguous = true;
                 }
             }
-            Ok(profile.map(|profile| (profile, 4)))
-        };
-    if let Some(profile) = serialized_successor()? {
-        return Ok(Some(profile));
+            let successor = successor?;
+            if ambiguous
+                || classify(successor) != Some(FeatureClass::Sketch)
+                || !is_hole_profile_construction(successor)
+            {
+                return None;
+            }
+            if profile.is_some_and(|profile| profile.id != successor.id) {
+                return None;
+            }
+            if profile.is_none() {
+                profile = Some(successor);
+            }
+        }
+        profile.map(|profile| (profile, 4))
+    };
+    if let Some(profile) = serialized_successor() {
+        return Some(profile);
     }
     let adjacent_sources = [source.checked_sub(1), source.checked_add(1)];
     let mut first = None;
@@ -432,7 +436,7 @@ fn hole_profile_from_position_source<'a>(
             .source_value()
             .is_some_and(|source| adjacent_sources.contains(&Some(source)))
             || classify(candidate) != Some(FeatureClass::Sketch)
-            || !crate::history::project::solid::is_hole_profile_construction(candidate)?
+            || !is_hole_profile_construction(candidate)
         {
             continue;
         }
@@ -444,12 +448,10 @@ fn hole_profile_from_position_source<'a>(
     }
     if let Some(profile) = first {
         if !ambiguous {
-            return Ok(Some((profile, 3)));
+            return Some((profile, 3));
         }
     }
-    let Some(hole_source) = feature.source_value() else {
-        return Ok(None);
-    };
+    let hole_source = feature.source_value()?;
     let (lower, upper) = if hole_source < source {
         (hole_source, source)
     } else {
@@ -461,21 +463,19 @@ fn hole_profile_from_position_source<'a>(
             .source_value()
             .is_some_and(|source| lower < source && source < upper)
             || classify(candidate) != Some(FeatureClass::Sketch)
-            || !crate::history::project::solid::is_hole_profile_construction(candidate)?
+            || !is_hole_profile_construction(candidate)
         {
             continue;
         }
         if bounded.is_some() {
-            return Ok(None);
+            return None;
         }
         bounded = Some(candidate);
     }
     if let Some(profile) = bounded {
-        return Ok(Some((profile, 2)));
+        return Some((profile, 2));
     }
-    let Some(position) = unique_position() else {
-        return Ok(None);
-    };
+    let position = unique_position()?;
     let adjacent_ordinals = [
         position.ordinal.checked_sub(1),
         position.ordinal.checked_add(1),
@@ -485,27 +485,27 @@ fn hole_profile_from_position_source<'a>(
         if !adjacent_ordinals.contains(&Some(candidate.ordinal))
             || candidate.id == position.id
             || classify(candidate) != Some(FeatureClass::Sketch)
-            || !crate::history::project::solid::is_hole_profile_construction(candidate)?
+            || !is_hole_profile_construction(candidate)
         {
             continue;
         }
         if first.is_some() {
-            return Ok(None);
+            return None;
         }
         first = Some(candidate);
     }
-    Ok(first.map(|profile| (profile, 1)))
+    first.map(|profile| (profile, 1))
 }
 
 fn hole_profile_from_child_order<'a>(
     feature: &crate::records::Feature,
     history: &'a crate::records::FeatureHistory,
-) -> Result<Option<(&'a crate::records::Feature, u8)>, CodecError> {
+) -> Option<(&'a crate::records::Feature, u8)> {
     let (Some(first_ordinal), Some(second_ordinal)) = (
         feature.ordinal.checked_add(1),
         feature.ordinal.checked_add(2),
     ) else {
-        return Ok(None);
+        return None;
     };
     let ordinals = [first_ordinal, second_ordinal];
     let unique_child = |ordinal| {
@@ -519,32 +519,32 @@ fn hole_profile_from_child_order<'a>(
     let (Some(first_child), Some(second_child)) =
         (unique_child(ordinals[0]), unique_child(ordinals[1]))
     else {
-        return Ok(None);
+        return None;
     };
     let children = [first_child, second_child];
     if children
         .iter()
         .any(|child| classify(child) != Some(FeatureClass::Sketch))
     {
-        return Ok(None);
+        return None;
     }
     let mut first = None;
     for child in children {
-        if !crate::history::project::solid::is_hole_profile_construction(child)? {
+        if !is_hole_profile_construction(child) {
             continue;
         }
         if first.is_some() {
-            return Ok(None);
+            return None;
         }
         first = Some(child);
     }
-    Ok(first.map(|profile| (profile, 1)))
+    first.map(|profile| (profile, 1))
 }
 
 pub(crate) fn enrich_history_cosmetic_thread_diameters(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
-) -> Result<(), CodecError> {
+) {
     for history in histories {
         let mut features_by_id = HashMap::new();
         let mut features_by_source = HashMap::new();
@@ -577,8 +577,7 @@ pub(crate) fn enrich_history_cosmetic_thread_diameters(
                         producer,
                         &features_by_source,
                         &history.features,
-                    )?
-                    else {
+                    ) else {
                         continue;
                     };
                     if let Some(existing) = diameter {
@@ -625,17 +624,16 @@ pub(crate) fn enrich_history_cosmetic_thread_diameters(
                 .insert(cadmpeg_core::nonblank_literal!("D2"), value);
         }
     }
-    Ok(())
 }
 
 pub(crate) fn enrich_history_cosmetic_thread_diameters_without_hole_constructions(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
     mut observed: impl FnMut(&str, &str),
-) -> Result<(), CodecError> {
+) {
     let mut projection = histories.to_vec();
-    enrich_history_hole_constructions(&mut projection, lanes)?;
-    enrich_history_cosmetic_thread_diameters(&mut projection, lanes)?;
+    enrich_history_hole_constructions(&mut projection, lanes);
+    enrich_history_cosmetic_thread_diameters(&mut projection, lanes);
     let mut fallback_parameters = HashMap::new();
     for feature in projection.iter().flat_map(|history| &history.features) {
         let Some(diameter) = feature.parameters.get("D2") else {
@@ -661,20 +659,10 @@ pub(crate) fn enrich_history_cosmetic_thread_diameters_without_hole_construction
             .parameters
             .insert(cadmpeg_core::nonblank_literal!("D2"), value);
     }
-    Ok(())
-}
-
-#[derive(Clone)]
-struct ProfiledHoleConstruction {
-    diameter: cadmpeg_ir::scalar::PositiveLength,
-    extent: LinearTermination,
-    kind: HoleKind,
-    bottom: Option<HoleBottom>,
-    taper_angle: Option<cadmpeg_ir::scalar::InteriorAngle>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ProfileEvidence {
+pub(crate) enum ProfileEvidence {
     Dimensions,
     AxialTopology,
 }
@@ -686,39 +674,15 @@ fn profiled_hole_construction(
     profile: &crate::records::Feature,
     sketch: &SketchId,
     entities: &[SketchEntity],
-) -> Result<Option<ProfiledHoleConstruction>, CodecError> {
+) -> Option<HoleProfile> {
     profiled_hole_construction_with_evidence(profile, sketch, entities, ProfileEvidence::Dimensions)
 }
 
-#[derive(Clone, Copy)]
-struct DimensionOnlyHole {
-    diameter: cadmpeg_ir::scalar::PositiveLength,
-    depth: cadmpeg_ir::scalar::NonZeroLength,
-    drill_point_angle: Option<cadmpeg_ir::scalar::InteriorAngle>,
-}
-
-impl DimensionOnlyHole {
-    fn into_construction(self) -> ProfiledHoleConstruction {
-        let (kind, bottom) = match self.drill_point_angle {
-            Some(angle) => (
-                HoleKind::SimpleDrilled {
-                    drill_point_angle: angle,
-                },
-                HoleBottom::Angled {
-                    included_angle: angle,
-                    depth_to_tip: false,
-                },
-            ),
-            None => (HoleKind::Simple, HoleBottom::Flat),
-        };
-        ProfiledHoleConstruction {
-            diameter: self.diameter,
-            extent: LinearTermination::Blind { length: self.depth },
-            kind,
-            bottom: Some(bottom),
-            taper_angle: None,
-        }
-    }
+/// What the sketch of a hole profile draws.
+#[derive(Default)]
+pub(crate) struct ProfileGeometry {
+    pub(crate) lines: Vec<(FinitePoint2, FinitePoint2)>,
+    pub(crate) points: Vec<FinitePoint2>,
 }
 
 fn profiled_hole_construction_with_evidence(
@@ -726,7 +690,42 @@ fn profiled_hole_construction_with_evidence(
     sketch: &SketchId,
     entities: &[SketchEntity],
     evidence: ProfileEvidence,
-) -> Result<Option<ProfiledHoleConstruction>, CodecError> {
+) -> Option<HoleProfile> {
+    let mut geometry = ProfileGeometry::default();
+    for entity in entities {
+        if entity.sketch != *sketch || entity.construction {
+            continue;
+        }
+        match *entity.geometry.definition() {
+            SketchGeometryDefinition::Line { start, end } => geometry.lines.push((start, end)),
+            SketchGeometryDefinition::Point { position } => geometry.points.push(position),
+            _ => {}
+        }
+    }
+    axial_hole_profile(profile, &geometry, evidence).map(DrawnHole::values)
+}
+
+/// Whether `later` and `kept` show one value within `tolerance`, of which
+/// `kept` then names no dimension.
+fn same<Q: Copy + Into<f64>>(
+    later: &Shown<'_, Q>,
+    kept: &mut Shown<'_, Q>,
+    tolerance: f64,
+) -> bool {
+    let (later, value): (f64, f64) = (later.value.into(), kept.value.into());
+    let same = (later - value).abs() <= tolerance;
+    if same {
+        kept.name = None;
+    }
+    same
+}
+
+/// The hole that the dimensions of `profile` and what its sketch draws state.
+pub(crate) fn axial_hole_profile<'a>(
+    profile: &'a crate::records::Feature,
+    ProfileGeometry { lines, points }: &ProfileGeometry,
+    evidence: ProfileEvidence,
+) -> Option<DrawnHole<'a>> {
     let has_source_dimensions = profile
         .content
         .iter()
@@ -735,15 +734,16 @@ fn profiled_hole_construction_with_evidence(
     let mut angles = Vec::new();
     let mut lengths = Vec::new();
     let mut flat_bottom = false;
-    let mut add_expression = |value: &str| {
+    let mut add_expression = |name: &'a str, value: &str| {
+        let name = Some(name);
         if let Some(value) = crate::history::literals::strip_diameter_modifier(value)
             .and_then(crate::history::literals::parse_dimension_length_mm)
             .and_then(|value| cadmpeg_ir::scalar::PositiveLength::try_from(value).ok())
         {
-            diameters.push(value);
+            diameters.push(Shown { name, value });
         }
         if let Some(angle) = crate::history::literals::parse_bounded_angle_rad(value) {
-            angles.push(angle);
+            angles.push(Shown { name, value: angle });
         }
         flat_bottom |= crate::history::literals::parse_angle_rad(value).is_some_and(|angle| {
             (angle.get() - std::f64::consts::PI).abs() <= EPS_HOLE_EXACT_GEOMETRY
@@ -754,7 +754,10 @@ fn profiled_hole_construction_with_evidence(
             if let Some(length) = crate::history::literals::parse_dimension_length_mm(value)
                 .and_then(|value| cadmpeg_ir::scalar::PositiveLength::try_from(value).ok())
             {
-                lengths.push(length);
+                lengths.push(Shown {
+                    name,
+                    value: length,
+                });
             }
         }
     };
@@ -764,56 +767,29 @@ fn profiled_hole_construction_with_evidence(
                 continue;
             };
             if let Some(value) = profile.parameters.get(name.as_str()) {
-                add_expression(value);
+                add_expression(name.as_str(), value);
             }
         }
     } else {
-        for value in profile.parameters.values() {
-            add_expression(value);
+        for (name, value) in &profile.parameters {
+            add_expression(name.as_str(), value);
         }
     }
-    diameters.sort_unstable_by(|left, right| left.get().total_cmp(&right.get()));
-    diameters.dedup_by(|left, right| (left.get() - right.get()).abs() <= EPS_HOLE_GEOMETRY);
-    angles.sort_unstable_by(|left, right| left.get().total_cmp(&right.get()));
-    angles.dedup_by(|left, right| (left.get() - right.get()).abs() <= EPS_HOLE_EXACT_GEOMETRY);
-    lengths.sort_unstable_by(|left, right| left.get().total_cmp(&right.get()));
-    lengths.dedup_by(|left, right| (left.get() - right.get()).abs() <= EPS_HOLE_GEOMETRY);
-    let dimension_only = if crate::history::project::solid::is_hole_profile_construction(profile)? {
-        match (diameters.as_slice(), lengths.as_slice(), angles.as_slice()) {
-            ([diameter], [depth], []) => Some(DimensionOnlyHole {
-                diameter: *diameter,
-                depth: cadmpeg_ir::scalar::NonZeroLength::from(*depth),
-                drill_point_angle: None,
-            }),
-            ([diameter], [depth], [drill_point_angle]) => Some(DimensionOnlyHole {
-                diameter: *diameter,
-                depth: cadmpeg_ir::scalar::NonZeroLength::from(*depth),
-                drill_point_angle: Some(*drill_point_angle),
-            }),
-            _ => None,
-        }
-    } else {
-        None
-    };
+    diameters.sort_by(|left, right| left.get().total_cmp(&right.get()));
+    diameters.dedup_by(|later, kept| same(later, kept, EPS_HOLE_GEOMETRY));
+    angles.sort_by(|left, right| left.get().total_cmp(&right.get()));
+    angles.dedup_by(|later, kept| same(later, kept, EPS_HOLE_EXACT_GEOMETRY));
+    lengths.sort_by(|left, right| left.get().total_cmp(&right.get()));
+    lengths.dedup_by(|later, kept| same(later, kept, EPS_HOLE_GEOMETRY));
+    let dimension_only = drawn_hole(profile).filter(|_| {
+        matches!(
+            (diameters.as_slice(), lengths.as_slice(), angles.as_slice()),
+            ([_], [_], [] | [_])
+        )
+    });
     if evidence == ProfileEvidence::Dimensions {
         if let Some(construction) = dimension_only {
-            return Ok(Some(construction.into_construction()));
-        }
-    }
-    let mut lines = Vec::new();
-    let mut points = Vec::new();
-    for entity in entities {
-        if entity.sketch != *sketch || entity.construction {
-            continue;
-        }
-        match *entity.geometry.definition() {
-            SketchGeometryDefinition::Line { start, end } => {
-                lines.push((start, end));
-            }
-            SketchGeometryDefinition::Point { position } => {
-                points.push(position);
-            }
-            _ => {}
+            return Some(construction);
         }
     }
     // Direct geometry tests outside translation search have a fixed set of trials.
@@ -861,8 +837,9 @@ fn profiled_hole_construction_with_evidence(
             }
             None
         };
-    if let Some(construction) = dimension_only {
-        let length = construction.depth;
+    if let Some((construction, length)) =
+        dimension_only.and_then(|construction| Some((construction, construction.depth?)))
+    {
         let radius = construction.diameter.get() / 2.0;
         for swap in [false, true] {
             for axial_sign in [-1.0, 1.0] {
@@ -887,12 +864,12 @@ fn profiled_hole_construction_with_evidence(
                         (axis_end, axis_entry),
                     ];
                     if profile_translation(&edges, 2).is_some() {
-                        return Ok(Some(construction.into_construction()));
+                        return Some(construction);
                     }
                 }
             }
         }
-        return Ok(None);
+        return None;
     }
     if let ([diameter, recess_diameter, entry_diameter], [recess_depth, depth], [entry_angle]) =
         (diameters.as_slice(), lengths.as_slice(), angles.as_slice())
@@ -917,7 +894,7 @@ fn profiled_hole_construction_with_evidence(
             || recess_depth <= setback
             || depth <= recess_depth
         {
-            return Ok(None);
+            return None;
         }
         for swap in [false, true] {
             for axial_sign in [-1.0, 1.0] {
@@ -944,37 +921,27 @@ fn profiled_hole_construction_with_evidence(
                             (bore_start, bore_end),
                         ];
                         if profile_translation(&edges, 2).is_some() {
-                            let Ok(diameters) =
-                                cadmpeg_ir::features::holes::CounterdrillDiameters::new(
-                                    admitted_recess_diameter,
-                                    Some(admitted_entry_diameter),
-                                )
-                            else {
-                                return Ok(None);
-                            };
-                            return Ok(Some(ProfiledHoleConstruction {
-                                diameter: bore_diameter,
-                                extent: LinearTermination::ThroughAll {},
-                                kind: HoleKind::Counterdrill {
-                                    diameters,
+                            return Some(HoleProfile {
+                                head: HoleHead::Counterdrill {
+                                    diameter: admitted_recess_diameter,
                                     depth: admitted_recess_depth,
+                                    entry_diameter: admitted_entry_diameter,
                                     angle: admitted_entry_angle,
                                 },
-                                bottom: None,
-                                taper_angle: None,
-                            }));
+                                ..HoleProfile::plain(bore_diameter)
+                            });
                         }
                     }
                 }
             }
         }
-        return Ok(None);
+        return None;
     }
     let [diameter, entry_diameter] = diameters.as_slice() else {
-        return Ok(None);
+        return None;
     };
-    if diameter >= entry_diameter {
-        return Ok(None);
+    if diameter.get() >= entry_diameter.get() {
+        return None;
     }
     let bore_radius = diameter.get() / 2.0;
     let entry_radius = entry_diameter.get() / 2.0;
@@ -991,9 +958,10 @@ fn profiled_hole_construction_with_evidence(
                     }
                 };
                 if let ([depth], []) = (lengths.as_slice(), angles.as_slice()) {
-                    for (entry_radius, terminal_radius) in
-                        [(bore_radius, entry_radius), (entry_radius, bore_radius)]
-                    {
+                    for (entry_shown, entry_radius, terminal_radius) in [
+                        (*diameter, bore_radius, entry_radius),
+                        (*entry_diameter, entry_radius, bore_radius),
+                    ] {
                         let axis_entry = point(0.0, 0.0);
                         let wall_entry = point(0.0, entry_radius);
                         let wall_end = point(-depth.get(), terminal_radius);
@@ -1015,30 +983,17 @@ fn profiled_hole_construction_with_evidence(
                         {
                             continue;
                         }
-                        let half_angle =
-                            ((terminal_radius - entry_radius).abs() / depth.get()).atan();
-                        if !half_angle.is_finite() || half_angle <= 0.0 {
+                        let wall = ((entry_radius - terminal_radius) / depth.get()).atan();
+                        if !wall.is_finite() || wall == 0.0 {
                             continue;
                         }
-                        let Some(diameter) =
-                            cadmpeg_ir::scalar::PositiveLength::new(entry_radius * 2.0)
-                        else {
-                            return Ok(None);
-                        };
-                        let Some(taper_angle) =
-                            cadmpeg_ir::scalar::InteriorAngle::new(half_angle * 2.0)
-                        else {
-                            return Ok(None);
-                        };
-                        return Ok(Some(ProfiledHoleConstruction {
-                            diameter,
-                            extent: LinearTermination::Blind {
-                                length: cadmpeg_ir::scalar::NonZeroLength::from(*depth),
-                            },
-                            kind: HoleKind::Simple,
-                            bottom: Some(HoleBottom::Flat),
-                            taper_angle: Some(taper_angle),
-                        }));
+                        let taper = SlopeAngle::new(wall)?;
+                        return Some(HoleProfile {
+                            depth: Some(*depth),
+                            tip: Some(HoleTip::Flat),
+                            taper: Some(taper),
+                            ..HoleProfile::plain(entry_shown)
+                        });
                     }
                 }
                 if let [entry_depth, depth] = lengths.as_slice() {
@@ -1060,23 +1015,11 @@ fn profiled_hole_construction_with_evidence(
                         let Some(translation) = profile_translation(&edges, 2) else {
                             continue;
                         };
-                        let (kind, extent) = match angles.as_slice() {
-                            [] => {
-                                let extent = if flat_bottom {
-                                    LinearTermination::Blind {
-                                        length: cadmpeg_ir::scalar::NonZeroLength::from(*depth),
-                                    }
-                                } else {
-                                    LinearTermination::ThroughAll {}
-                                };
-                                (
-                                    HoleKind::Counterbore {
-                                        diameter: *entry_diameter,
-                                        depth: *entry_depth,
-                                    },
-                                    extent,
-                                )
-                            }
+                        let (depth, tip) = match angles.as_slice() {
+                            [] => (
+                                flat_bottom.then_some(*depth),
+                                flat_bottom.then_some(HoleTip::Flat),
+                            ),
                             [drill_point_angle] => {
                                 let drill_length =
                                     bore_radius / (drill_point_angle.get() / 2.0).tan();
@@ -1091,26 +1034,19 @@ fn profiled_hole_construction_with_evidence(
                                 {
                                     continue;
                                 }
-                                (
-                                    HoleKind::CounterboreDrilled {
-                                        diameter: *entry_diameter,
-                                        depth: *entry_depth,
-                                        drill_point_angle: *drill_point_angle,
-                                    },
-                                    LinearTermination::Blind {
-                                        length: cadmpeg_ir::scalar::NonZeroLength::from(*depth),
-                                    },
-                                )
+                                (Some(*depth), Some(HoleTip::Point(*drill_point_angle)))
                             }
                             _ => continue,
                         };
-                        return Ok(Some(ProfiledHoleConstruction {
-                            diameter: *diameter,
-                            extent,
-                            kind,
-                            bottom: (angles.is_empty() && flat_bottom).then_some(HoleBottom::Flat),
-                            taper_angle: None,
-                        }));
+                        return Some(HoleProfile {
+                            depth,
+                            tip,
+                            head: HoleHead::Counterbore {
+                                diameter: *entry_diameter,
+                                depth: *entry_depth,
+                            },
+                            ..HoleProfile::plain(*diameter)
+                        });
                     }
                 }
                 let [depth] = lengths.as_slice() else {
@@ -1141,16 +1077,13 @@ fn profiled_hole_construction_with_evidence(
                         }
                     }
                     if profile_matches {
-                        return Ok(Some(ProfiledHoleConstruction {
-                            diameter: *diameter,
-                            extent: LinearTermination::ThroughAll {},
-                            kind: HoleKind::Countersink {
+                        return Some(HoleProfile {
+                            head: HoleHead::Countersink {
                                 diameter: *entry_diameter,
                                 angle: *sink_angle,
                             },
-                            bottom: None,
-                            taper_angle: None,
-                        }));
+                            ..HoleProfile::plain(*diameter)
+                        });
                     }
                     continue;
                 }
@@ -1171,27 +1104,21 @@ fn profiled_hole_construction_with_evidence(
                     let tip = point(-depth.get() - drill_length, 0.0);
                     let edges = [(entry, bore_start), (bore_start, bore_end), (bore_end, tip)];
                     if profile_translation(&edges, 2).is_some() {
-                        return Ok(Some(ProfiledHoleConstruction {
-                            diameter: *diameter,
-                            extent: LinearTermination::Blind {
-                                length: cadmpeg_ir::scalar::NonZeroLength::from(*depth),
-                            },
-                            kind: HoleKind::Countersink {
+                        return Some(HoleProfile {
+                            depth: Some(*depth),
+                            tip: Some(HoleTip::Point(drill_point_angle)),
+                            head: HoleHead::Countersink {
                                 diameter: *entry_diameter,
                                 angle: sink_angle,
                             },
-                            bottom: Some(HoleBottom::Angled {
-                                included_angle: drill_point_angle,
-                                depth_to_tip: false,
-                            }),
-                            taper_angle: None,
-                        }));
+                            ..HoleProfile::plain(*diameter)
+                        });
                     }
                 }
             }
         }
     }
-    Ok(None)
+    None
 }
 
 pub(crate) fn project_profiled_hole_constructions(
@@ -1207,7 +1134,7 @@ pub(crate) fn project_profiled_hole_constructions(
         lanes,
     );
     let mut ownership_histories = enriched_histories.clone();
-    enrich_history_hole_constructions(&mut ownership_histories, lanes)?;
+    enrich_history_hole_constructions(&mut ownership_histories, lanes);
     let histories = enriched_histories.as_slice();
     let incomplete =
         |diameter: &Option<cadmpeg_ir::scalar::PositiveLength>,
@@ -1310,8 +1237,7 @@ pub(crate) fn project_profiled_hole_constructions(
                 sketch,
                 entities,
                 ProfileEvidence::AxialTopology,
-            )?
-            else {
+            ) else {
                 continue;
             };
             profiles.push((profile.ordinal, index, construction));
@@ -1367,7 +1293,7 @@ pub(crate) fn project_profiled_hole_constructions(
                 let Some(sketch) = model_sketches.get(&profile.id) else {
                     continue;
                 };
-                if let Some(construction) = profiled_hole_construction(profile, sketch, entities)? {
+                if let Some(construction) = profiled_hole_construction(profile, sketch, entities) {
                     if direct.is_some() {
                         direct = None;
                         break;
@@ -1380,12 +1306,7 @@ pub(crate) fn project_profiled_hole_constructions(
             if direct.is_some() || native.properties.contains_key("DissectableChildren") {
                 direct
             } else {
-                fallback_constructions
-                    .get(&native.id.as_str())
-                    .map(|source| ProfiledHoleConstruction {
-                        extent: source.extent.clone(),
-                        ..*source
-                    })
+                fallback_constructions.get(&native.id.as_str()).copied()
             };
         let Some(construction) = construction else {
             continue;
@@ -1402,12 +1323,12 @@ pub(crate) fn project_profiled_hole_constructions(
             else {
                 return;
             };
-            edit_result =
-                shape.try_set_form_and_diameter(construction.kind, Some(construction.diameter));
+            edit_result = shape
+                .try_set_form_and_diameter(hole_kind(&construction), Some(construction.diameter));
             if edit_result.is_ok() {
-                *extent = Some(construction.extent);
-                *bottom = construction.bottom;
-                *taper_angle = construction.taper_angle;
+                *extent = Some(hole_extent(&construction));
+                *bottom = hole_bottom(&construction);
+                *taper_angle = hole_taper(&construction);
             }
         });
         edit_result.map_err(CodecError::malformed)?;
@@ -1445,7 +1366,7 @@ pub(crate) fn project_hole_position_sketches(
     sketch_entities: &[SketchEntity],
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
-) -> Result<(), CodecError> {
+) {
     const NATIVE_TO_IR: f64 = 1000.0;
     const QUANTUM: f64 = EPS_HOLE_POSITION;
     let native_features = crate::records::HistoryFeatures::new(histories);
@@ -1499,7 +1420,7 @@ pub(crate) fn project_hole_position_sketches(
                     histories,
                     |id| model_sketch_features.get(id).map(|(_, sketch)| sketch),
                     sketch_entities,
-                )?,
+                ),
             };
             let Some(position_feature) = position_feature else {
                 break 'feature_edit;
@@ -1693,7 +1614,6 @@ pub(crate) fn project_hole_position_sketches(
             feature.dependencies.insert(dependency.clone());
         }
     }
-    Ok(())
 }
 
 fn paired_object_locus_markers<'a>(
@@ -1725,13 +1645,13 @@ fn paired_object_locus_markers<'a>(
 ///
 /// A sketch names the source it records, or else the object id of its name in
 /// each lane. A source is ambiguous when two sketches name it.
-pub(super) struct HolePositionSketches<'a> {
+pub(crate) struct HolePositionSketches<'a> {
     lanes: &'a [FeatureInputLane],
     by_source: HashMap<u32, Option<&'a crate::records::Feature>>,
 }
 
 impl<'a> HolePositionSketches<'a> {
-    pub(super) fn new(
+    pub(crate) fn new(
         histories: &'a [crate::records::FeatureHistory],
         lanes: &'a [FeatureInputLane],
     ) -> Self {
@@ -1773,7 +1693,7 @@ impl<'a> HolePositionSketches<'a> {
 
     /// The one sketch named by the position source every lane agrees on for
     /// `hole`.
-    pub(super) fn of(&self, hole: &crate::records::Feature) -> Option<&'a crate::records::Feature> {
+    pub(crate) fn of(&self, hole: &crate::records::Feature) -> Option<&'a crate::records::Feature> {
         let mut source = None;
         for lane in self.lanes {
             let Some(candidate) = hole_position_sketch_source(hole, lane) else {
@@ -2784,9 +2704,7 @@ fn counterbore_topology_candidates(
     let FeatureDefinition::Operation(FeatureOperation::Hole { shape, .. }) = definition else {
         return None;
     };
-    let Some(diameter) = &shape.diameter() else {
-        return None;
-    };
+    let diameter = &shape.diameter()?;
     let cadmpeg_ir::features::holes::HoleConstruction::Form {
         kind:
             HoleKind::Counterbore {
@@ -2937,7 +2855,7 @@ fn direct_hole_position_feature<'a, 's>(
     histories: &'a [crate::records::FeatureHistory],
     sketch_for: impl Fn(&str) -> Option<&'s SketchId>,
     sketch_entities: &[SketchEntity],
-) -> Result<Option<&'a crate::records::Feature>, CodecError> {
+) -> Option<&'a crate::records::Feature> {
     let mut history = None;
     for candidate in histories {
         if candidate
@@ -2949,9 +2867,7 @@ fn direct_hole_position_feature<'a, 's>(
             break;
         }
     }
-    let Some(history) = history else {
-        return Ok(None);
-    };
+    let history = history?;
     let mut direct_sketches: [Option<&crate::records::Feature>; 2] = [None, None];
     if let Some(children) = hole.properties.get("DissectableChildren") {
         for source in children
@@ -2982,49 +2898,47 @@ fn direct_hole_position_feature<'a, 's>(
             } else if direct_sketches[1].is_none() {
                 direct_sketches[1] = Some(child);
             } else {
-                return Ok(None);
+                return None;
             }
         }
     }
-    let is_axial_profile = |child: &crate::records::Feature| -> Result<bool, CodecError> {
-        let Some(sketch) = sketch_for(&child.id) else {
-            return Ok(false);
-        };
-        Ok(profiled_hole_construction_with_evidence(
-            child,
-            sketch,
-            sketch_entities,
-            ProfileEvidence::AxialTopology,
-        )?
-        .is_some())
+    let is_axial_profile = |child: &crate::records::Feature| {
+        sketch_for(&child.id).is_some_and(|sketch| {
+            profiled_hole_construction_with_evidence(
+                child,
+                sketch,
+                sketch_entities,
+                ProfileEvidence::AxialTopology,
+            )
+            .is_some()
+        })
     };
-    let adjacent_position = || -> Result<Option<(&'a crate::records::Feature, &'a crate::records::Feature)>, CodecError> {
-        let (Some(position_ordinal), Some(profile_ordinal)) = (hole.ordinal.checked_add(1), hole.ordinal.checked_add(2)) else { return Ok(None); };
+    let adjacent_position = || {
         let unique_at = |ordinal| {
             let mut candidates = history.features.iter().filter(|candidate| {
-                candidate.ordinal == ordinal && classify(candidate) == Some(FeatureClass::Sketch)
+                candidate.ordinal == ordinal
+                    && classify(candidate) == Some(FeatureClass::Sketch)
                     && sketch_for(&candidate.id).is_some()
             });
             let candidate = candidates.next()?;
             candidates.next().is_none().then_some(candidate)
         };
-        let (Some(position), Some(profile)) = (unique_at(position_ordinal), unique_at(profile_ordinal)) else { return Ok(None); };
-        if !is_axial_profile(position)? && is_axial_profile(profile)? { Ok(Some((position, profile))) } else { Ok(None) }
+        let position = unique_at(hole.ordinal.checked_add(1)?)?;
+        let profile = unique_at(hole.ordinal.checked_add(2)?)?;
+        (!is_axial_profile(position) && is_axial_profile(profile)).then_some((position, profile))
     };
-    Ok(match direct_sketches {
-        [Some(first), Some(second)] => {
-            match (is_axial_profile(first)?, is_axial_profile(second)?) {
-                (true, false) => Some(second),
-                (false, true) => Some(first),
-                _ => None,
-            }
-        }
-        [Some(profile), None] => adjacent_position()?
+    match direct_sketches {
+        [Some(first), Some(second)] => match (is_axial_profile(first), is_axial_profile(second)) {
+            (true, false) => Some(second),
+            (false, true) => Some(first),
+            _ => None,
+        },
+        [Some(profile), None] => adjacent_position()
             .filter(|(_, adjacent_profile)| adjacent_profile.id == profile.id)
             .map(|(position, _)| position),
-        [None, None] => adjacent_position()?.map(|(position, _)| position),
+        [None, None] => adjacent_position().map(|(position, _)| position),
         _ => None,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -3104,7 +3018,7 @@ pub(crate) fn project_hole_axes_with_cache(
                 histories,
                 |id| model_sketches.get(id),
                 sketch_entities,
-            )?,
+            ),
         };
         let Some(position) = position else {
             continue;

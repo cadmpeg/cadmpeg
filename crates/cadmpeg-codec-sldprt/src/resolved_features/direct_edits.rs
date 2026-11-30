@@ -1,13 +1,16 @@
 //! Direct face and body edit inputs.
 
-use super::axes::{compact_line_reference_directions, declared_line_reference_directions};
+use super::axes::{
+    compact_line_reference_directions, declared_line_reference_directions, without_rounding,
+};
 use super::scalars::FeatureObjectNames;
 use crate::classification::{classify, FeatureClass};
 use crate::records::FeatureInputLane;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FiniteVector3};
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::features::geometry::FiniteVector3;
+use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::BTreeMap;
 
 const EPS_DIRECT_EDITS_MOVE_BODY_TRANSLATION_RECORD_E9: f64 = 1.0e-9;
@@ -145,7 +148,35 @@ pub(crate) fn enrich_history_move_face_translations(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) {
-    let mut candidates = BTreeMap::<(usize, usize), Vec<Option<FeatureDirection3>>>::new();
+    let directions = move_face_directions(histories, lanes);
+    for feature in histories
+        .iter_mut()
+        .flat_map(|history| &mut history.features)
+    {
+        let Some(direction) = directions.get(&feature.id) else {
+            continue;
+        };
+        if feature.states_any(&crate::records::MOVE_FACE_PROPERTIES) {
+            continue;
+        }
+        feature
+            .properties
+            .insert(cadmpeg_core::nonblank_literal!("Mode"), "Translate".into());
+        let direction = direction.as_raw();
+        let direction = format!("{},{},{}", direction.x, direction.y, direction.z);
+        feature
+            .properties
+            .insert(cadmpeg_core::nonblank_literal!("Direction"), direction);
+    }
+}
+
+/// The direction of each Move Face whose direction spec is one line
+/// reference, by its history record.
+pub(crate) fn move_face_directions(
+    histories: &[crate::records::FeatureHistory],
+    lanes: &[FeatureInputLane],
+) -> BTreeMap<String, UnitVector3> {
+    let mut candidates = BTreeMap::<(usize, usize), Vec<Option<UnitVector3>>>::new();
     for lane in lanes {
         let names = FeatureObjectNames::new(&lane.names);
         let mut starts = Vec::new();
@@ -159,9 +190,7 @@ pub(crate) fn enrich_history_move_face_translations(
         starts.sort_unstable_by_key(|left| left.0);
         for (index, &(start, history_index, feature_index)) in starts.iter().enumerate() {
             let feature = &histories[history_index].features[feature_index];
-            if classify(feature) != Some(FeatureClass::MoveFace)
-                || feature.states_any(&crate::records::MOVE_FACE_PROPERTIES)
-            {
+            if classify(feature) != Some(FeatureClass::MoveFace) {
                 continue;
             }
             let Some(end) = super::DeclaredEnd::of(
@@ -221,10 +250,7 @@ pub(crate) fn enrich_history_move_face_translations(
             );
             directions.extend(compact);
             let mut unique = Vec::new();
-            for direction in directions
-                .into_iter()
-                .map(FeatureDirection3::from_unit_without_small_components)
-            {
+            for direction in directions.into_iter().map(without_rounding) {
                 if !unique.contains(&direction) {
                     unique.push(direction);
                 }
@@ -238,14 +264,15 @@ pub(crate) fn enrich_history_move_face_translations(
                 });
         }
     }
+    let mut directions = BTreeMap::new();
     for ((history_index, feature_index), candidates) in candidates {
         let Some((&Some(first), rest)) = candidates.split_first() else {
             continue;
         };
         if rest.iter().any(|candidate| {
             candidate.is_none_or(|candidate| {
-                let candidate = candidate.get();
-                let first = first.get();
+                let candidate = candidate.as_raw();
+                let first = first.as_raw();
                 (candidate.x - first.x).abs()
                     > EPS_DIRECT_EDITS_ENRICH_HISTORY_MOVE_FACE_TRANSLATIONS_E12
                     || (candidate.y - first.y).abs()
@@ -256,15 +283,10 @@ pub(crate) fn enrich_history_move_face_translations(
         }) {
             continue;
         }
-        let feature = &mut histories[history_index].features[feature_index];
-        feature
-            .properties
-            .insert(cadmpeg_core::nonblank_literal!("Mode"), "Translate".into());
-        let direction = format!("{},{},{}", first.get().x, first.get().y, first.get().z);
-        feature
-            .properties
-            .insert(cadmpeg_core::nonblank_literal!("Direction"), direction);
+        let feature = &histories[history_index].features[feature_index];
+        directions.insert(feature.id.clone(), first);
     }
+    directions
 }
 
 /// Add non-copy translations carried by Move/Copy Body data children.
@@ -272,6 +294,31 @@ pub(crate) fn enrich_history_move_body_translations(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) {
+    let translations = move_body_translations(histories, lanes);
+    for feature in histories
+        .iter_mut()
+        .flat_map(|history| &mut history.features)
+    {
+        let Some(translation) = translations.get(&feature.id) else {
+            continue;
+        };
+        if feature.properties.contains_key("Translation") {
+            continue;
+        }
+        let [x, y, z] = translation.map(Length::get);
+        feature.properties.insert(
+            cadmpeg_core::nonblank_literal!("Translation"),
+            format!("{x}mm,{y}mm,{z}mm"),
+        );
+    }
+}
+
+/// The translation of each Move/Copy Body that moves without a copy, by its
+/// history record.
+pub(crate) fn move_body_translations(
+    histories: &[crate::records::FeatureHistory],
+    lanes: &[FeatureInputLane],
+) -> BTreeMap<String, [Length; 3]> {
     let mut candidates = BTreeMap::<(usize, usize), Vec<Option<FiniteVector3>>>::new();
     for lane in lanes {
         let names = FeatureObjectNames::new(&lane.names);
@@ -286,9 +333,7 @@ pub(crate) fn enrich_history_move_body_translations(
         starts.sort_unstable_by_key(|left| left.0);
         for (index, &(start, history_index, feature_index)) in starts.iter().enumerate() {
             let feature = &histories[history_index].features[feature_index];
-            if classify(feature) != Some(FeatureClass::MoveBody)
-                || feature.properties.contains_key("Translation")
-            {
+            if classify(feature) != Some(FeatureClass::MoveBody) {
                 continue;
             }
             let Some(end) = super::DeclaredEnd::of(
@@ -321,6 +366,7 @@ pub(crate) fn enrich_history_move_body_translations(
                 .push(candidate);
         }
     }
+    let mut translations = BTreeMap::new();
     for ((history_index, feature_index), candidates) in candidates {
         let Some((&Some(first), rest)) = candidates.split_first() else {
             continue;
@@ -329,15 +375,15 @@ pub(crate) fn enrich_history_move_body_translations(
             continue;
         }
         let first = first.get();
-        let properties = &mut histories[history_index].features[feature_index].properties;
-        let translation = format!(
-            "{}mm,{}mm,{}mm",
-            first.x * 1000.0,
-            first.y * 1000.0,
-            first.z * 1000.0
-        );
-        properties.insert(cadmpeg_core::nonblank_literal!("Translation"), translation);
+        let component = |metres: f64| Length::new(metres * 1000.0);
+        if let (Some(x), Some(y), Some(z)) =
+            (component(first.x), component(first.y), component(first.z))
+        {
+            let feature = &histories[history_index].features[feature_index];
+            translations.insert(feature.id.clone(), [x, y, z]);
+        }
     }
+    translations
 }
 
 #[cfg(test)]

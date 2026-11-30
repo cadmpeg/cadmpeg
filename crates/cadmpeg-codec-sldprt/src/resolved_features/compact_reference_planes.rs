@@ -622,7 +622,7 @@ impl PlaneBindings {
         sketch: &cadmpeg_ir::sketches::SketchId,
         binding: PlaneBinding,
     ) {
-        if matches!(binding, PlaneBinding::Stored | PlaneBinding::Principal(_)) {
+        if binding == PlaneBinding::Stored {
             self.0.remove(sketch);
         } else {
             self.0.insert(sketch.clone(), binding);
@@ -631,6 +631,15 @@ impl PlaneBindings {
 
     pub(crate) fn extend(&mut self, other: Self) {
         self.0.extend(other.0);
+    }
+
+    /// The principal plane that the component record of `sketch`'s own profile
+    /// names.
+    pub(crate) fn principal(
+        &self,
+        sketch: &cadmpeg_ir::sketches::SketchId,
+    ) -> Option<cadmpeg_ir::features::PrincipalPlane> {
+        self.0.get(sketch)?.principal()
     }
 
     /// The loss naming the recorded sketches by the route that gave each its

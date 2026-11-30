@@ -321,7 +321,6 @@
           "appearance": "step:presentation:appearance#70",
           "channels": {},
           "id": "step:presentation:binding#77:0-0",
-          "source_entity_id": "#7",
           "target": {
             "entity": {
               "kind": "tessellation",
@@ -354,7 +353,6 @@
           "basis": "validation",
           "id": "step:data:declared_measure#41-43",
           "label": "triangle sheet",
-          "native_ref": "#43",
           "quantity": {
             "kind": "solid_area",
             "value": 50.0
@@ -367,7 +365,6 @@
           "basis": "validation",
           "id": "step:data:declared_measure#46-48",
           "label": "triangle centroid",
-          "native_ref": "#48",
           "quantity": {
             "kind": "solid_centroid",
             "value": {
@@ -384,7 +381,6 @@
           "basis": "validation",
           "id": "step:data:declared_measure#50-52",
           "label": "open sheet volume",
-          "native_ref": "#52",
           "quantity": {
             "kind": "volume",
             "value": 0.0
@@ -397,7 +393,6 @@
           "basis": "validation",
           "id": "step:data:declared_measure#57-59",
           "label": "intentional mismatch",
-          "native_ref": "#59",
           "quantity": {
             "kind": "solid_area",
             "value": 51.0
@@ -431,7 +426,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": [
         {

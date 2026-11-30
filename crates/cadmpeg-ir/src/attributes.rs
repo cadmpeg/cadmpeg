@@ -15,7 +15,6 @@ use crate::ids::{
 };
 use crate::references::InstanceTarget;
 use crate::scalar::FiniteReal;
-use crate::semantic_annotations::SemanticAnnotationId;
 use crate::sketches::SketchId;
 use cadmpeg_core::text::NonBlankString;
 
@@ -66,8 +65,6 @@ pub enum AttributeTarget {
     Tessellation(crate::tessellation::TessellationId),
     /// Attribute is owned by a PMI annotation.
     Pmi(PmiId),
-    /// Attribute is owned by a semantic annotation.
-    SemanticAnnotation(SemanticAnnotationId),
     /// Attribute is owned by a drawing record.
     Drawing(DrawingId),
     /// A configuration's own value of the like-named attribute of its

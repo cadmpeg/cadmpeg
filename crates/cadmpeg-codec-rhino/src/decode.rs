@@ -47,6 +47,7 @@ use crate::history::v11::{NativeObject, PendingNative};
 use crate::loss::RhinoLossCode;
 use crate::objects::{ObjectDescriptor, ObjectRecord, UserdataDescriptor};
 use crate::settings::MillimeterScale;
+use crate::views::layouts::Layouts;
 
 /// Maximum bytes retained for one Rhino object record.
 pub(crate) const RETAINED_RECORD_CAP: usize = 16 * 1024 * 1024;
@@ -358,6 +359,7 @@ struct InstanceDisplay {
     visible: bool,
 }
 
+mod annotations;
 mod object_presentation;
 
 /// Mutable decode state shared by metadata and geometry phases.
@@ -393,6 +395,9 @@ pub(crate) struct DecodeContext<'a> {
     history: &'a [crate::history::HistoryRecord],
     /// The native features the decoded objects state in the design.
     pending_natives: Vec<PendingNative>,
+    views: crate::views::ViewTables,
+    layouts: Layouts,
+    pending_details: Vec<annotations::PendingDetail>,
 }
 
 /// A mesh object's own display name, colour, and visibility flag.
@@ -426,6 +431,8 @@ impl<'a> DecodeContext<'a> {
         }
         let report = ReportBuckets::default();
         let ir = build_ir(scan);
+        let views = crate::views::read(session, scan)?;
+        let layouts = Layouts::read(&views, scan.metadata.settings.page_scale())?;
         let mut context = Self {
             scan,
             expand,
@@ -449,6 +456,9 @@ impl<'a> DecodeContext<'a> {
             object_presentations: HashMap::new(),
             history: &[],
             pending_natives: Vec::new(),
+            views,
+            layouts,
+            pending_details: Vec::new(),
         };
         context.retain_object_records()?;
         context.retain_opaque_records()?;
@@ -990,141 +1000,6 @@ impl<'a> DecodeContext<'a> {
         Ok(())
     }
 
-    /// Decode semantic dimensions independently of shape carriers.
-    fn decode_dimensions(&mut self) -> Result<(), cadmpeg_core::CodecError> {
-        if !self.archive().is_chunked() {
-            return Ok(());
-        }
-        for source_order in 0..self.scan.objects.len() {
-            let Some(object) = self.scan.objects[source_order].framed() else {
-                continue;
-            };
-            if !crate::dimensions::supported_class(object.class_uuid) {
-                continue;
-            }
-            if self.is_definition_member(object) {
-                self.scan_warning(source_order, format_args!("definition-member dimension retained because annotation instance expansion is unsupported"));
-                continue;
-            }
-            let Some(scale) = self.neutral_scale() else {
-                self.scan_unbound_unit_warning(source_order, "dimension");
-                continue;
-            };
-            let identity = &object.identity;
-            let Some(key) = self.checked_object_key(identity, source_order) else {
-                continue;
-            };
-            match crate::dimensions::decode(
-                self.expand.ctx(),
-                self.scan.data,
-                object.class_uuid,
-                object.class_data_range.clone(),
-                scale,
-                self.archive(),
-            ) {
-                Ok(mut dimension) => {
-                    if matches!(
-                        object.class_uuid,
-                        crate::dimensions::V5_LINEAR
-                            | crate::dimensions::V5_ANGULAR
-                            | crate::dimensions::V5_RADIAL
-                            | crate::dimensions::V5_ORDINATE
-                    ) {
-                        for (class, label) in [
-                            (crate::dimensions::V5_DIM_EXTRA, "dimension"),
-                            (crate::dimensions::V5_ANGULAR_EXTRA, "angular dimension"),
-                        ] {
-                            let count = duplicate_userdata_count(&object.userdata, class);
-                            if count > 1 {
-                                self.report.typed_losses.push(RhinoLossCode::DuplicateRecordResolved.note(format_args!(
-                                    "{label} object at offset {} has {count} matching userdata records; first serialized record wins",
-                                    object.range.start
-                                )));
-                            }
-                        }
-                        if let Err(error) = crate::dimensions::apply_userdata(
-                            self.scan.data,
-                            &object.userdata,
-                            self.archive(),
-                            scale,
-                            &mut dimension,
-                        ) {
-                            self.scan_warning(
-                                source_order,
-                                format_args!("dimension extension retained: {error}"),
-                            );
-                            continue;
-                        }
-                    }
-                    let model_space = match &object.attributes {
-                        crate::objects::AttributeState::Missing => true,
-                        crate::objects::AttributeState::Degraded => false,
-                        crate::objects::AttributeState::Parsed(attributes) => {
-                            attributes.model_space
-                        }
-                    };
-                    let object = self.session.unknowns()[source_order].id().as_str();
-                    let (annotation, unresolved) = match crate::dimensions::project(
-                        &dimension,
-                        key.as_str(),
-                        (!identity.name.is_empty()).then_some(identity.name.as_str()),
-                        object,
-                        model_space,
-                    ) {
-                        Ok(value) => value,
-                        Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => {
-                            return Err(error)
-                        }
-                        Err(error) => {
-                            self.scan_warning(source_order, format_args!("{error}"));
-                            continue;
-                        }
-                    };
-                    if dimension.override_present {
-                        self.report.typed_losses.push(
-                            RhinoLossCode::DimensionOverrideDropped.note(format_args!(
-                                "dimension object at offset {} has an unapplied style override",
-                                dimension.source_range.start
-                            )),
-                        );
-                    }
-                    let links = [annotation.id.as_str().to_owned()];
-                    let result = self.validate_candidate(|candidate, _annotations| {
-                        candidate.model.semantic_annotations.push(annotation);
-                    });
-                    match result {
-                        Ok(()) => {
-                            self.append_links(source_order, &links)?;
-                            self.mark_decoded(source_order);
-                            for code in unresolved {
-                                self.report.typed_losses.push(code.note(format_args!(
-                                    "dimension record {source_order} reference is not resolved to a \
-                                     decoded record"
-                                )));
-                            }
-                        }
-                        Err(CandidateError::Codec(error)) => return Err(error),
-                        Err(error) => self.scan_warning(
-                            source_order,
-                            format_args!("dimension candidate rejected: {error}"),
-                        ),
-                    }
-                }
-                Err(crate::chunks::FramingError::Resource(limit)) => {
-                    return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
-                }
-                Err(error) => {
-                    self.mark_failed(
-                        source_order,
-                        error.cause(),
-                        format_args!("dimension retained: {error}"),
-                    );
-                }
-            }
-        }
-        Ok(())
-    }
-
     fn decode_hatch(
         &mut self,
         source_order: usize,
@@ -1308,80 +1183,6 @@ impl<'a> DecodeContext<'a> {
         }
         self.pending_natives.push(native);
         self.mark_native_retained(source_order, RhinoLossCode::PolyedgeReferencesNotResolved);
-        Ok(())
-    }
-
-    fn decode_detail(
-        &mut self,
-        source_order: usize,
-        object: &ObjectDescriptor,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        let identity = &object.identity;
-        let detail = match crate::detail::decode(
-            self.scan.data,
-            object.class_data_range.clone(),
-            self.archive(),
-        ) {
-            Ok(detail) => detail,
-            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(source_order, format_args!("detail retained: {error}"));
-                return Ok(());
-            }
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    error.cause(),
-                    format_args!("detail failed: {error}"),
-                );
-                return Ok(());
-            }
-        };
-        let Some(key) = self.checked_object_key(identity, source_order) else {
-            return Ok(());
-        };
-        let association = self.source_association(identity)?;
-        let curve_id = format!("rhino:object:curve#{key}.detail-boundary");
-        let native = self
-            .native_object(source_order, identity, key.clone())
-            .detail(
-                detail.page_per_model_ratio.map(f64::from),
-                &carrier_name(&curve_id),
-            );
-        let Some(native) = self.built_native(source_order, "detail", native)? else {
-            return Ok(());
-        };
-        let session = self.expand.ctx();
-        let result = self.validate_candidate_fallible(|candidate, candidate_annotations| {
-            commit_curve_tree(
-                session,
-                candidate,
-                candidate_annotations,
-                detail.boundary,
-                CurveCommitSource {
-                    key: key.as_str(),
-                    association: &association,
-                    path: "detail-boundary",
-                },
-            )?;
-            Ok::<(), CandidateError>(())
-        });
-        match result {
-            Ok(()) => {
-                self.append_link(source_order, &curve_id)?;
-                self.pending_natives.push(native);
-                self.geometry_transferred = true;
-                self.mark_native_retained(source_order, RhinoLossCode::DetailViewNotTransferred);
-            }
-            Err(CandidateError::Codec(error)) => return Err(error),
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    Cause::Undecoded,
-                    format_args!("detail candidate rejected: {error}"),
-                );
-            }
-        }
         Ok(())
     }
 
@@ -2441,6 +2242,7 @@ impl<'a> DecodeContext<'a> {
 
     /// Commits the transaction and produces canonical IR and report state.
     pub(crate) fn commit(mut self) -> Result<Decoded, cadmpeg_core::CodecError> {
+        self.state_layouts()?;
         for (source_order, failure) in std::mem::take(&mut self.failed_members) {
             self.transition(source_order, GeometryOutcome::Failed(failure));
         }
@@ -2448,9 +2250,7 @@ impl<'a> DecodeContext<'a> {
         for loss in &self.scan.metadata.losses {
             self.report.phase_losses.push(loss.clone());
         }
-        let (annotation_losses, mut given_up) =
-            crate::annotations::install(ctx, self.scan, self.session.document_mut()?)?;
-        self.report.typed_losses.extend(annotation_losses);
+        let mut given_up = self.state_annotations()?;
         let document_data =
             crate::document_data::install(ctx, self.scan, self.session.document_mut()?)?;
         self.report.typed_losses.extend(document_data.losses);
@@ -2469,7 +2269,7 @@ impl<'a> DecodeContext<'a> {
             self.scan,
             self.session.document_mut()?,
         )?);
-        let views = crate::views::install(ctx, self.scan, self.session.document_mut()?)?;
+        let views = std::mem::take(&mut self.views.installed);
         self.report.typed_losses.extend(views.losses);
         given_up.extend(views.given_up);
         for source in views.opaque_records {
@@ -6224,6 +6024,7 @@ pub(crate) fn decode(
 ) -> Result<Decoded, cadmpeg_core::CodecError> {
     let mut context = DecodeContext::new(scan, expand)?;
     context.decode_geometry()?;
+    context.state_layouts()?;
     context.decode_dimensions()?;
     context.retain_unbound_history_geometry()?;
     let dependencies = context.validate_candidate_fallible(|candidate, _annotations| {

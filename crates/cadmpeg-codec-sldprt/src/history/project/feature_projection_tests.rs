@@ -15,7 +15,6 @@ use crate::history::project::project_definition;
 use crate::history::project::project_feature_content;
 use crate::history::project::project_features;
 use crate::history::project::projected_parameter_names;
-use crate::history::project::solid::hole_sketch_construction;
 use crate::history::project::solid::project_extrude;
 use crate::history::project::solid::project_hole;
 use crate::history::tests::feature;
@@ -25,12 +24,11 @@ use crate::records::FeatureContent;
 use crate::records::FeatureHistory;
 use crate::records::ObjectId;
 use crate::resolved_features::datums::{Datums, Plane};
+use crate::resolved_features::hole_profile::{hole_sketch_construction, HoleHead, HoleTip};
 use crate::test_support::datums::{frame, history, placed};
 use cadmpeg_ir::features::extents::ExtrudeExtent;
 use cadmpeg_ir::features::extents::ExtrudeSide;
 use cadmpeg_ir::features::extents::LinearTermination;
-use cadmpeg_ir::features::holes::HoleBottom;
-use cadmpeg_ir::features::holes::HoleKind;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::profiles::ProfileRef;
 use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
@@ -411,9 +409,7 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         ("d", "12"),
         ("e", "<MOD-DIAM>5.5"),
     ]);
-    let construction = hole_sketch_construction(&counterbore)
-        .expect("read the hole sketch construction")
-        .expect("required invariant");
+    let construction = hole_sketch_construction(&counterbore).expect("required invariant");
     assert_eq!(
         construction.diameter,
         cadmpeg_ir::scalar::PositiveLength::new(5.5).unwrap()
@@ -423,15 +419,14 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         Some(cadmpeg_ir::scalar::PositiveLength::new(12.0).unwrap())
     );
     assert!(matches!(
-        construction.construction,
-        cadmpeg_ir::features::holes::HoleConstruction::Form {
-            kind: HoleKind::CounterboreDrilled {
+        (construction.head, construction.tip),
+        (
+            HoleHead::Counterbore {
                 diameter: actual_diameter,
                 depth: actual_depth,
-                ..
             },
-            ..
-        } if actual_diameter.get() == 9.0 && actual_depth.get() == 5.7
+            Some(HoleTip::Point(_)),
+        ) if actual_diameter.get() == 9.0 && actual_depth.get() == 5.7
     ));
 
     let threaded = profile(&[
@@ -441,9 +436,7 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         ("d", "10"),
         ("e", "118°"),
     ]);
-    let construction = hole_sketch_construction(&threaded)
-        .expect("read the hole sketch construction")
-        .expect("required invariant");
+    let construction = hole_sketch_construction(&threaded).expect("required invariant");
     assert_eq!(
         construction.diameter,
         cadmpeg_ir::scalar::PositiveLength::new(4.2).unwrap()
@@ -453,13 +446,11 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         Some(cadmpeg_ir::scalar::PositiveLength::new(12.4).unwrap())
     );
     assert!(matches!(
-        construction.construction,
-        cadmpeg_ir::features::holes::HoleConstruction::NativeThread {
-            major_diameter: actual_major_diameter,
-            thread_depth: actual_thread_depth,
-            pitch: None,
-            ..
-        } if actual_major_diameter.get() == 5.0 && actual_thread_depth.get() == 10.0
+        (construction.thread, construction.tip),
+        (
+            Some((actual_major_diameter, actual_thread_depth)),
+            Some(HoleTip::Point(_)),
+        ) if actual_major_diameter.get() == 5.0 && actual_thread_depth.get() == 10.0
     ));
 
     let tapered_thread = profile(&[
@@ -470,9 +461,7 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         ("e", "11.62"),
         ("f", "<MOD-DIAM>10.29"),
     ]);
-    let construction = hole_sketch_construction(&tapered_thread)
-        .expect("read the hole sketch construction")
-        .expect("tapered thread profile");
+    let construction = hole_sketch_construction(&tapered_thread).expect("tapered thread profile");
     assert_eq!(
         construction.diameter,
         cadmpeg_ir::scalar::PositiveLength::new(8.43).unwrap()
@@ -482,24 +471,21 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         Some(cadmpeg_ir::scalar::PositiveLength::new(11.62).unwrap())
     );
     assert!(matches!(
-        construction.construction,
-        cadmpeg_ir::features::holes::HoleConstruction::NativeThread {
-            major_diameter: actual_major_diameter,
-            thread_depth: actual_thread_depth,
-            pitch: None,
-            drill_point_angle: angle,
-        } if ((angle.get() - 118_f64.to_radians()).abs() < 1.0e-12) && actual_major_diameter.get() == 10.29 && actual_thread_depth.get() == 6.92
+        (construction.thread, construction.tip),
+        (
+            Some((actual_major_diameter, actual_thread_depth)),
+            Some(HoleTip::Point(angle)),
+        ) if ((angle.get() - 118_f64.to_radians()).abs() < 1.0e-12) && actual_major_diameter.get() == 10.29 && actual_thread_depth.get() == 6.92
     ));
     assert_eq!(
-        construction.bottom,
-        Some(HoleBottom::Angled {
-            included_angle: cadmpeg_ir::scalar::InteriorAngle::new(118_f64.to_radians()).unwrap(),
-            depth_to_tip: false,
-        })
+        construction.tip,
+        Some(HoleTip::Point(
+            cadmpeg_ir::scalar::InteriorAngle::new(118_f64.to_radians()).unwrap()
+        ))
     );
     assert_eq!(
-        construction.taper_angle,
-        Some(cadmpeg_ir::scalar::InteriorAngle::new(3.43_f64.to_radians()).unwrap())
+        construction.taper,
+        cadmpeg_ir::scalar::SlopeAngle::new(3.43_f64.to_radians() / 2.0)
     );
 
     let counterbore_with_exit_countersink = profile(&[
@@ -510,30 +496,26 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         ("e", "<MOD-DIAM>4.5"),
         ("f", "<MOD-DIAM>4.55"),
     ]);
-    let construction = hole_sketch_construction(&counterbore_with_exit_countersink)
-        .expect("read the hole sketch construction")
-        .expect("dual-ended profile");
+    let construction =
+        hole_sketch_construction(&counterbore_with_exit_countersink).expect("dual-ended profile");
     assert_eq!(
         construction.diameter,
         cadmpeg_ir::scalar::PositiveLength::new(4.5).unwrap()
     );
+    assert_eq!(construction.depth, None);
     assert_eq!(
-        construction.depth,
-        Some(cadmpeg_ir::scalar::PositiveLength::new(10.0).unwrap())
-    );
-    assert_eq!(
-        construction.construction,
-        cadmpeg_ir::features::holes::HoleConstruction::form(HoleKind::Counterbore {
+        construction.head,
+        HoleHead::Counterbore {
             diameter: cadmpeg_ir::scalar::PositiveLength::new(8.0).unwrap(),
             depth: cadmpeg_ir::scalar::PositiveLength::new(4.6).unwrap()
-        })
+        }
     );
     assert_eq!(
-        construction.exit_kind,
-        Some(HoleKind::Countersink {
-            diameter: cadmpeg_ir::scalar::PositiveLength::new(4.55).unwrap(),
-            angle: cadmpeg_ir::scalar::InteriorAngle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-        })
+        construction.exit,
+        Some((
+            cadmpeg_ir::scalar::PositiveLength::new(4.55).unwrap(),
+            cadmpeg_ir::scalar::InteriorAngle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+        ))
     );
 
     let counterdrill = profile(&[
@@ -545,9 +527,7 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         ("f", "5.4"),
         ("g", "<MOD-DIAM>9.95"),
     ]);
-    let construction = hole_sketch_construction(&counterdrill)
-        .expect("read the hole sketch construction")
-        .expect("counterdrill profile");
+    let construction = hole_sketch_construction(&counterdrill).expect("counterdrill profile");
     assert_eq!(
         construction.diameter,
         cadmpeg_ir::scalar::PositiveLength::new(5.5).unwrap()
@@ -557,23 +537,19 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         Some(cadmpeg_ir::scalar::PositiveLength::new(12.4).unwrap())
     );
     assert_eq!(
-        construction.construction,
-        cadmpeg_ir::features::holes::HoleConstruction::form(HoleKind::Counterdrill {
-            diameters: cadmpeg_ir::features::holes::CounterdrillDiameters::new(
-                cadmpeg_ir::scalar::PositiveLength::new(9.95).unwrap(),
-                Some(cadmpeg_ir::scalar::PositiveLength::new(10.05).unwrap())
-            )
-            .unwrap(),
+        construction.head,
+        HoleHead::Counterdrill {
+            diameter: cadmpeg_ir::scalar::PositiveLength::new(9.95).unwrap(),
+            entry_diameter: cadmpeg_ir::scalar::PositiveLength::new(10.05).unwrap(),
             depth: cadmpeg_ir::scalar::PositiveLength::new(5.4).unwrap(),
             angle: cadmpeg_ir::scalar::InteriorAngle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-        })
+        }
     );
     assert_eq!(
-        construction.bottom,
-        Some(HoleBottom::Angled {
-            included_angle: cadmpeg_ir::scalar::InteriorAngle::new(118_f64.to_radians()).unwrap(),
-            depth_to_tip: false,
-        })
+        construction.tip,
+        Some(HoleTip::Point(
+            cadmpeg_ir::scalar::InteriorAngle::new(118_f64.to_radians()).unwrap()
+        ))
     );
 
     let placement_dimensions = profile(&[
@@ -583,9 +559,7 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         ("d", "4"),
         ("e", "6"),
     ]);
-    assert!(hole_sketch_construction(&placement_dimensions)
-        .expect("read the hole sketch construction")
-        .is_none());
+    assert!(hole_sketch_construction(&placement_dimensions).is_none());
 
     let unsupported_countersink = profile(&[
         ("diameter", "<MOD-DIAM>5"),
@@ -593,9 +567,7 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         ("depth", "6"),
         ("angle", "82°"),
     ]);
-    assert!(hole_sketch_construction(&unsupported_countersink)
-        .expect("read the hole sketch construction")
-        .is_none());
+    assert!(hole_sketch_construction(&unsupported_countersink).is_none());
 
     let unsupported_counterbore = profile(&[
         ("diameter", "<MOD-DIAM>5"),
@@ -603,9 +575,7 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         ("entry depth", "3"),
         ("depth", "6"),
     ]);
-    assert!(hole_sketch_construction(&unsupported_counterbore)
-        .expect("read the hole sketch construction")
-        .is_none());
+    assert!(hole_sketch_construction(&unsupported_counterbore).is_none());
 
     let mut native_profile = profile(&[("diameter", "<MOD-DIAM>6.6"), ("depth", "9.4")]);
     native_profile.id = "native-profile".into();
@@ -620,7 +590,6 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         &HashMap::new(),
         &[native_owned.clone(), native_profile],
     )
-    .expect("project hole")
     .unwrap();
     assert!(matches!(
         projected, FeatureDefinition::Operation(FeatureOperation::Hole {
@@ -654,7 +623,6 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         &HashMap::new(),
         std::slice::from_ref(&canonical),
     )
-    .expect("project hole")
     .unwrap();
     let FeatureDefinition::Operation(FeatureOperation::Hole {
         ref shape,
@@ -1354,9 +1322,7 @@ fn hole_profile_rejects_more_than_supported_dimension_roles() {
         );
         profile.content.push(FeatureContent::Dimension(name.into()));
     }
-    assert!(hole_sketch_construction(&profile)
-        .expect("read the hole sketch construction")
-        .is_none());
+    assert!(hole_sketch_construction(&profile).is_none());
 }
 
 #[test]
@@ -1369,9 +1335,7 @@ fn hole_profile_parameter_fallback_requires_no_dimension_content() {
     profile
         .parameters
         .insert(cadmpeg_core::nonblank_literal!("depth"), "9".into());
-    let construction = hole_sketch_construction(&profile)
-        .expect("read the hole sketch construction")
-        .expect("fallback hole dimensions");
+    let construction = hole_sketch_construction(&profile).expect("fallback hole dimensions");
     assert_eq!(construction.diameter.get(), 5.0);
     assert_eq!(
         construction
@@ -1382,9 +1346,7 @@ fn hole_profile_parameter_fallback_requires_no_dimension_content() {
     profile
         .content
         .push(FeatureContent::Dimension("missing".into()));
-    assert!(hole_sketch_construction(&profile)
-        .expect("read the hole sketch construction")
-        .is_none());
+    assert!(hole_sketch_construction(&profile).is_none());
 }
 
 #[test]

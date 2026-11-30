@@ -28,9 +28,11 @@
                 "bodies": [
                   "fcstd:model:body#ColoredModel:Shape:ColoredModel.Shape.brp:45%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -3179,7 +3181,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

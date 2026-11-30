@@ -4,8 +4,6 @@
 //! [`ReadExtrude::arena`] is the feature-arena copy. The design statement
 //! matches this record.
 
-use std::collections::HashMap;
-
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::extents::{
@@ -13,26 +11,16 @@ use cadmpeg_ir::features::extents::{
     ExtrusionDirectionSource, LinearTermination,
 };
 use cadmpeg_ir::features::geometry::FeatureDirection3;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
+use cadmpeg_ir::features::profiles::PathRef;
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::sweeps::{FaceMaker, InnerWireTaper};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroLength, SlopeAngle};
-use cadmpeg_ir::sketches::{Sketch, SketchId};
 use cadmpeg_ir::units::UnitVector3;
 
+use super::operand::{face_maker_class, face_maker_mode, Links, ReadBoolean, ReadProfile};
 use super::PropertyRecord;
-
-macro_rules! required {
-    ($value:expr) => {
-        match $value {
-            Some(value) => value,
-            None => return Ok(None),
-        }
-    };
-}
 
 /// Which extrude the object is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,16 +28,6 @@ pub(super) enum ExtrudeClass {
     Pad,
     Pocket,
     PartExtrusion,
-}
-
-/// The profile link, resolved to the sketch or feature it names.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum ReadProfile {
-    Sketch(SketchId),
-    Feature(FeatureId),
-    /// The link property, where the target is not a sketch or a feature.
-    Native(String),
-    Unresolved(String),
 }
 
 /// Where an explicit direction comes from.
@@ -117,14 +95,6 @@ pub(super) enum ReadExtent {
     Symmetric { side: ReadSide },
 }
 
-/// The boolean the extrude applies. A pad that starts its body is `NewBody`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ReadBoolean {
-    NewBody,
-    Join,
-    Cut,
-}
-
 /// How an inner wire tapers relative to the outer wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadInnerTaper {
@@ -143,21 +113,12 @@ pub(crate) struct ReadExtrude {
     pub(super) direction: ReadDirection,
     pub(super) extent: ReadExtent,
     pub(super) boolean: ReadBoolean,
-    /// A pocket or a cut that is the first solid of an empty body.
-    pub(super) removal_without_base: bool,
     pub(super) solid: Option<bool>,
     /// Face-maker class, where the extrusion states one the mode agrees with.
     pub(super) face_maker: Option<String>,
     pub(super) inner_wire_taper: Option<ReadInnerTaper>,
     pub(super) along_profile_normal: Option<bool>,
     pub(super) allow_multi_profile_faces: Option<bool>,
-}
-
-/// Sketch ids, feature dependencies, and whether this object starts its body.
-pub(super) struct Links<'a> {
-    pub(super) sketch_ids: &'a HashMap<&'a str, SketchId>,
-    pub(super) dependencies: &'a HashMap<(&'a str, &'a str), FeatureId>,
-    pub(super) starts_body: bool,
 }
 
 /// Drafts the extent kind carries. `second` is read only for a two-sided extent.
@@ -168,10 +129,9 @@ struct Drafts {
 }
 
 /// The profile and the document facts both extent readers share.
-struct Carried<'a> {
+struct Carried {
     profile: ReadProfile,
     profile_normal: Option<Vector3>,
-    sketches: &'a [Sketch],
     drafts: Drafts,
     starts_body: bool,
 }
@@ -187,7 +147,7 @@ struct ShapeFlags {
 
 impl ReadExtrude {
     /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FeatureDefinition {
+    pub(super) fn arena(&self) -> FeatureOperation {
         let face_maker = self
             .face_maker
             .as_ref()
@@ -196,36 +156,19 @@ impl ReadExtrude {
             ReadInnerTaper::Inverted => InnerWireTaper::Inverted,
             ReadInnerTaper::SameAsOuter => InnerWireTaper::SameAsOuter,
         });
-        FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: arena_profile(&self.profile),
+        FeatureOperation::Extrude {
+            profile: self.profile.arena(),
             direction: arena_direction(&self.direction),
             start: ExtrudeStart::ProfilePlane {},
             extent: arena_extent(&self.extent),
-            op: match self.boolean {
-                ReadBoolean::NewBody => BooleanOp::NewBody,
-                ReadBoolean::Join => BooleanOp::Join,
-                ReadBoolean::Cut => BooleanOp::Cut,
-            },
+            op: self.boolean.arena(),
             solid: self.solid,
             face_maker,
             inner_wire_taper,
             length_along_profile_normal: self.along_profile_normal,
             allow_multi_profile_faces: self.allow_multi_profile_faces,
-        })
+        }
     }
-}
-
-/// Whether `definition` still carries the extrude. A cycle or a malformed
-/// refine replaces it, and the design then has no extrude record.
-pub(super) fn holds_extrude(definition: &FeatureDefinition) -> bool {
-    matches!(
-        definition,
-        FeatureDefinition::Operation(FeatureOperation::Extrude { .. })
-            | FeatureDefinition::PostProcess {
-                operation: FeatureOperation::Extrude { .. },
-                ..
-            }
-    )
 }
 
 pub(super) fn read(
@@ -235,7 +178,6 @@ pub(super) fn read(
     properties: &[&PropertyRecord],
     links: &Links<'_>,
     profile_normal: Option<Vector3>,
-    sketches: &[Sketch],
 ) -> Result<Option<ReadExtrude>, CodecError> {
     let class = match kind {
         "PartDesign::Pad" => ExtrudeClass::Pad,
@@ -246,7 +188,6 @@ pub(super) fn read(
     let carried = Carried {
         profile: read_profile(owner, properties, links),
         profile_normal,
-        sketches,
         drafts: Drafts {
             second: if side_type(ctx, properties)? == Some(1) {
                 taper_angle(ctx, properties, "TaperAngle2")?
@@ -256,7 +197,7 @@ pub(super) fn read(
             taper: taper_angle(ctx, properties, "TaperAngle")?,
             reverse: taper_angle(ctx, properties, "TaperAngleRev")?,
         },
-        starts_body: links.starts_body,
+        starts_body: links.starts(),
     };
     if kind == "Part::Extrusion" {
         return part_extrusion(ctx, properties, carried);
@@ -265,36 +206,27 @@ pub(super) fn read(
 }
 
 fn read_profile(owner: &str, properties: &[&PropertyRecord], links: &Links<'_>) -> ReadProfile {
-    match super::profile_ref(owner, properties, links.sketch_ids, links.dependencies) {
-        ProfileRef::Planar(PlanarProfileRef::Sketch(id)) => ReadProfile::Sketch(id),
-        ProfileRef::Planar(PlanarProfileRef::Feature(id)) => ReadProfile::Feature(id),
-        ProfileRef::Planar(PlanarProfileRef::Native(name)) => ReadProfile::Native(name),
-        ProfileRef::Planar(PlanarProfileRef::Unresolved(_)) => {
-            ["Profile", "Sketch", "Base", "Source"]
-                .iter()
-                .find_map(|name| super::property(properties, name))
-                .map_or_else(
-                    || ReadProfile::Unresolved(owner.to_owned()),
-                    |property| ReadProfile::Native(property.id.clone()),
-                )
-        }
-        _ => ReadProfile::Unresolved(owner.to_owned()),
+    let read = links.profile(owner, properties);
+    if let ReadProfile::Unresolved(_) = &read {
+        return ["Profile", "Sketch", "Base", "Source"]
+            .iter()
+            .find_map(|name| super::property(properties, name))
+            .map_or(read, |property| ReadProfile::Native(property.id.clone()));
     }
+    read
 }
 
 fn part_extrusion(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
-    carried: Carried<'_>,
+    carried: Carried,
 ) -> Result<Option<ReadExtrude>, CodecError> {
     let Carried {
-        profile,
         profile_normal,
-        sketches,
         drafts,
         ..
     } = &carried;
-    let face_maker_class = match super::property(properties, "FaceMakerClass") {
+    let stored_class = match super::property(properties, "FaceMakerClass") {
         Some(property) => super::string_property_value(ctx, property)?,
         None => None,
     };
@@ -321,17 +253,9 @@ fn part_extrusion(
             )
         }
         2 => (
-            match profile {
-                ReadProfile::Sketch(sketch_id) => sketches
-                    .iter()
-                    .find(|sketch| sketch.id == *sketch_id)
-                    .and_then(Sketch::resolved_placement)
-                    .map(|(_, normal, _)| normal.get())
-                    .or(*profile_normal),
-                _ => *profile_normal,
-            }
-            .or(raw_direction.map(cadmpeg_ir::features::geometry::FiniteVector3::get))
-            .and_then(UnitVector3::normalized),
+            profile_normal
+                .or(raw_direction.map(cadmpeg_ir::features::geometry::FiniteVector3::get))
+                .and_then(UnitVector3::normalized),
             ReadDirectionSource::ProfileNormal,
         ),
         _ => return Ok(None),
@@ -422,7 +346,7 @@ fn part_extrusion(
         None => ReadDirection::ProfileNormal,
     };
     let face_maker = if super::property(properties, "FaceMakerClass").is_some() {
-        let maker = required!(FaceMaker::new(required!(face_maker_class)));
+        let class = required!(face_maker_class(stored_class));
         if super::property(properties, "FaceMakerMode").is_some()
             && required!(u32::try_from(required!(super::integer_property(
                 ctx,
@@ -430,11 +354,11 @@ fn part_extrusion(
                 "FaceMakerMode"
             )?))
             .ok())
-                != maker.mode()
+                != face_maker_mode(&class)
         {
             return Ok(None);
         }
-        Some(maker.as_str().to_owned())
+        Some(class)
     } else {
         None
     };
@@ -471,12 +395,11 @@ fn pad(
     kind: &str,
     class: ExtrudeClass,
     properties: &[&PropertyRecord],
-    carried: Carried<'_>,
+    carried: Carried,
 ) -> Result<Option<ReadExtrude>, CodecError> {
     let Carried {
         profile,
         profile_normal,
-        sketches,
         drafts,
         ..
     } = &carried;
@@ -547,15 +470,11 @@ fn pad(
             source: ReadDirectionSource::Edge(reference_axis.id.clone()),
         }
     } else {
-        let normal = match &profile {
-            ReadProfile::Sketch(sketch_id) => sketches
-                .iter()
-                .find(|sketch| sketch.id == *sketch_id)
-                .and_then(Sketch::resolved_placement)
-                .map(|(_, normal, _)| normal.get())
-                .or(*profile_normal),
-            ReadProfile::Native(_) => *profile_normal,
-            ReadProfile::Feature(_) | ReadProfile::Unresolved(_) => return Ok(None),
+        let normal = match profile.whole() {
+            ReadProfile::Sketch(_) | ReadProfile::Native(_) => *profile_normal,
+            ReadProfile::Feature(_) | ReadProfile::Unresolved(_) | ReadProfile::Elements { .. } => {
+                return Ok(None)
+            }
         }
         .and_then(UnitVector3::normalized);
         match normal {
@@ -600,7 +519,7 @@ fn pad(
 
 fn finish(
     class: ExtrudeClass,
-    carried: Carried<'_>,
+    carried: Carried,
     direction: ReadDirection,
     extent: ReadExtent,
     shape: ShapeFlags,
@@ -608,10 +527,8 @@ fn finish(
     let boolean = match class {
         ExtrudeClass::PartExtrusion => ReadBoolean::NewBody,
         ExtrudeClass::Pocket => ReadBoolean::Cut,
-        ExtrudeClass::Pad if carried.starts_body => ReadBoolean::NewBody,
-        ExtrudeClass::Pad => ReadBoolean::Join,
+        ExtrudeClass::Pad => ReadBoolean::additive(carried.starts_body),
     };
-    let removal_without_base = carried.starts_body && matches!(boolean, ReadBoolean::Cut);
     ReadExtrude {
         class,
         profile: carried.profile,
@@ -619,7 +536,6 @@ fn finish(
         direction,
         extent,
         boolean,
-        removal_without_base,
         solid: shape.solid,
         face_maker: shape.face_maker,
         inner_wire_taper: shape.inner_wire_taper,
@@ -728,15 +644,6 @@ fn side_type(
         super::enumeration_selector(ctx, properties, "SideType", 0)?
     } else {
         Some(0)
-    })
-}
-
-fn arena_profile(profile: &ReadProfile) -> ProfileRef {
-    ProfileRef::Planar(match profile {
-        ReadProfile::Sketch(id) => PlanarProfileRef::Sketch(id.clone()),
-        ReadProfile::Feature(id) => PlanarProfileRef::Feature(id.clone()),
-        ReadProfile::Native(name) => PlanarProfileRef::Native(name.clone()),
-        ReadProfile::Unresolved(owner) => PlanarProfileRef::Unresolved(owner.clone()),
     })
 }
 

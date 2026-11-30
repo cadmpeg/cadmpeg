@@ -8,7 +8,6 @@ use crate::native::attach::feature_projection::FeatureProjectionIndex;
 use crate::native::attach::feature_projection::ProjectionArenas;
 use crate::native::attach::feature_projection::{label_definition, HoleProjection, LabelSources};
 use crate::native::attach::projects_neutral_feature;
-use crate::native::attach::text_semantic_annotation;
 use crate::native::attach::BodyId;
 use crate::native::attach::CadIr;
 use crate::native::attach::DeleteBodyField;
@@ -571,7 +570,6 @@ fn nx_named_operation_families_preserve_unresolved_semantics() {
     );
     assert_eq!(labeled("MASTER SNAPSHOT BODY"), Definition::Snapshot);
     assert_eq!(labeled("TEXT"), native());
-    assert!(!projects_neutral_feature("TEXT"));
     let block = Block {
         size: Some(BlockSize {
             values: [10.0, 20.0, 30.0]
@@ -685,30 +683,39 @@ fn nx_extract_string_projects_as_history_only_without_semantic_lanes() {
 }
 
 #[test]
-fn nx_text_payload_projects_semantic_text_and_font_family() {
-    let annotation = text_semantic_annotation("nx:test:text#1", &["plate label", "Arial"])
-        .expect("annotation admission")
-        .expect("valid text annotation");
-    assert_eq!(annotation.object.as_str(), "nx:test:text#1");
+fn nx_text_operation_is_a_text_curve_of_its_two_strings() {
+    let text = |payload_strings: &[&str]| {
+        label_definition(
+            "TEXT",
+            LabelSources {
+                payload_strings,
+                ..LabelSources::default()
+            },
+        )
+    };
     assert_eq!(
-        annotation.kind,
-        cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Text
+        text(&["plate label", "Arial"]),
+        Definition::TextCurve {
+            content: cadmpeg_core::nonblank_literal!("plate label"),
+            font: Some(cadmpeg_core::nonblank_literal!("Arial")),
+        }
     );
-    assert_eq!(annotation.text, ["plate label"]);
-    assert_eq!(annotation.parameters["font_family"], "Arial");
-    assert_eq!(annotation.native_ref.as_deref(), Some("nx:test:text#1"));
-
-    let empty = text_semantic_annotation("nx:test:text#empty", &["", ""])
-        .expect("annotation admission")
-        .expect("empty text fields remain a valid annotation");
-    assert_eq!(empty.text, [""]);
-    assert_eq!(empty.parameters["font_family"], "");
-
-    assert!(
-        text_semantic_annotation("nx:test:text#2", &["ambiguous", "Arial", "extra"])
-            .unwrap()
-            .is_none()
+    assert_eq!(
+        text(&["plate label", " "]),
+        Definition::TextCurve {
+            content: cadmpeg_core::nonblank_literal!("plate label"),
+            font: None,
+        }
     );
+    for payload_strings in [
+        &[][..],
+        &["plate label"],
+        &[" ", "Arial"],
+        &["ambiguous", "Arial", "extra"],
+    ] {
+        assert_eq!(text(payload_strings), native());
+    }
+    assert!(projects_neutral_feature("TEXT"));
 }
 
 #[test]

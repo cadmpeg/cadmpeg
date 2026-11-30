@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::edge_hops;
-use crate::records::FeatureInputLane;
+use super::selection_hops;
+use crate::records::{
+    FeatureInputLane, FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind,
+};
 use crate::test_support::hops::Class::{Declared, Tag};
 use crate::test_support::hops::{EdgeLane, Hop};
 
@@ -15,7 +17,7 @@ fn hops(
     declared: &[&str],
     faces: &[&[u32]],
 ) -> Vec<Option<Vec<Vec<u32>>>> {
-    let mut read = edge_hops(lane, declared.iter().copied(), faces.iter().copied());
+    let mut read = selection_hops(lane, declared.iter().copied(), faces.iter().copied());
     lane.edge_selections
         .iter()
         .map(|vector| read.remove(&vector.offset))
@@ -28,6 +30,26 @@ fn lane(vectors: &[&[Option<Hop<'_>>]]) -> FeatureInputLane {
         lane.vector("record", None, &[1], hops);
     }
     lane.lane()
+}
+
+/// The lane whose one vector, of a face, holds `hops`.
+fn face_lane(hops: &[Option<Hop<'_>>]) -> FeatureInputLane {
+    let mut lane = lane(&[hops]);
+    let vector = lane.edge_selections.remove(0);
+    lane.surface_selections = vec![FeatureInputSurfaceSelection {
+        id: vector.id,
+        parent: vector.parent,
+        ordinal: vector.ordinal,
+        offset: vector.offset,
+        selector: 0,
+        kind: FeatureInputSurfaceSelectionKind::Component,
+        object_name_ref: vector.object_name_ref,
+        feature_ref: vector.feature_ref,
+        producer_feature_refs: Vec::new(),
+        terminal_feature_ref: None,
+        components: Vec::new(),
+    }];
+    lane
 }
 
 #[test]
@@ -126,4 +148,20 @@ fn a_vector_that_its_hops_do_not_fill_is_not_read() {
         Some((Declared(END), [9, 100], &[1, 0])),
     ]]);
     assert_eq!(hops(&lane, &[], &[]), [None]);
+}
+
+#[test]
+fn the_first_hop_of_a_face_is_the_face() {
+    let side = Some((Declared(SIDE), [9, 100], &[4][..]));
+    let wrapping = Some((Declared("moMirPatternSurfIdRep_c"), [9, 100], &[][..]));
+    let face = |hops: &[Option<Hop<'_>>]| {
+        let lane = face_lane(hops);
+        let offset = lane.surface_selections[0].offset;
+        selection_hops(&lane, std::iter::empty(), std::iter::empty()).remove(&offset)
+    };
+    for beside in [side, wrapping, None] {
+        assert_eq!(face(&[side, beside]), Some(vec![vec![74, 9, 100, 0, 4]]));
+    }
+    assert_eq!(face(&[wrapping, side]), None);
+    assert_eq!(face(&[None, side]), None);
 }

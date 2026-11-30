@@ -3,6 +3,7 @@
 use super::grid::{quantize, GridCoordinate, GridPoint};
 
 use crate::records::{SketchInputEntity, SketchInputKind};
+use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId, SketchGeometryDefinition, SketchLocus};
 use std::borrow::Borrow;
@@ -12,6 +13,9 @@ const EPS_TRANSFORMS_AXIS_ALIGNED_SKETCH_FRAME_MARKER_TRANSFORM_E8: f64 = 1.0e-8
 const EPS_TRANSFORMS_AFFINE_SKETCH_FRAME_MARKER_TRANSFORM_E8: f64 = 1.0e-8;
 const EPS_TRANSFORMS_DIMENSIONED_CIRCLE_SURFACE_TRANSFORMS_E8: f64 = 1.0e-8;
 const EPS_TRANSFORMS_LOCAL_PAIR_FRAME_E8: f64 = 1.0e-8;
+
+/// The origin, the normal and the u axis of a sketch in model space.
+pub(crate) type Frame = (FinitePoint3, FiniteVector3, FiniteVector3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct MarkerTransform {
@@ -163,24 +167,30 @@ pub(super) fn component_sketch_marker_transform(
     quantum: f64,
     local: bool,
 ) -> Option<MarkerTransform> {
-    if local
-        && sketch
-            .resolved_placement()
-            .map(|(origin, normal, u_axis)| (origin.get(), normal.get(), u_axis.get()))
-            .and_then(principal_component_coordinates)
-            .is_some()
-    {
-        Some(MarkerTransform {
-            axes: Axes::Aligned {
-                swap: false,
-                u: Sign::Positive,
-                v: Sign::Positive,
-            },
-            translation: (0, 0),
-        })
-    } else {
-        sketch_frame_marker_transform(sketch, quantum)
+    match sketch.resolved_placement() {
+        Some(frame) => frame_marker_transform(&sketch.id, frame, quantum, local),
+        None => Some(MarkerTransform::identity()),
     }
+}
+
+/// The transform that `frame` gives the feature-input marker pair of
+/// `sketch`, whose own principal-plane component record gave the frame where
+/// the pair is `local`.
+pub(super) fn frame_marker_transform(
+    sketch: &cadmpeg_ir::sketches::SketchId,
+    frame: Frame,
+    quantum: f64,
+    local: bool,
+) -> Option<MarkerTransform> {
+    let (origin, normal, u_axis) = frame;
+    let (origin, normal, u_axis) = (origin.get(), normal.get(), u_axis.get());
+    if local && principal_component_coordinates((origin, normal, u_axis)).is_some()
+        || support_plane_sketch_kind(sketch) && local_pair_frame(origin, normal, u_axis)
+    {
+        return Some(MarkerTransform::identity());
+    }
+    axis_aligned_sketch_frame_marker_transform(frame, quantum)
+        .or_else(|| affine_sketch_frame_marker_transform(frame, quantum))
 }
 
 pub(super) fn feature_sketch_marker_transform(
@@ -188,11 +198,19 @@ pub(super) fn feature_sketch_marker_transform(
     quantum: f64,
     features: &[cadmpeg_ir::features::Feature],
 ) -> Option<MarkerTransform> {
-    let local = features.iter().any(|feature| {
-        matches!(feature.evaluation.definition(), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Sketch { sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(id)) }) if id == &sketch.id)
+    component_sketch_marker_transform(sketch, quantum, local_markers(&sketch.id, features))
+}
+
+/// Whether the marker pairs of `sketch` are sketch coordinates in the frame
+/// of the principal plane that its feature names.
+pub(super) fn local_markers(
+    sketch: &cadmpeg_ir::sketches::SketchId,
+    features: &[cadmpeg_ir::features::Feature],
+) -> bool {
+    features.iter().any(|feature| {
+        matches!(feature.evaluation.definition(), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Sketch { sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(id)) }) if id == sketch)
             && feature.source_properties.get(MARKER_COORDINATE_SYSTEM).is_some_and(|value| PRINCIPAL_COMPONENTS.iter().any(|(_, component)| value == component))
-    });
-    component_sketch_marker_transform(sketch, quantum, local)
+    })
 }
 
 /// The transform the sketch placement gives the feature-input marker pair. On
@@ -203,37 +221,13 @@ pub(super) fn sketch_frame_marker_transform(
     sketch: &cadmpeg_ir::sketches::Sketch,
     quantum: f64,
 ) -> Option<MarkerTransform> {
-    if matches!(
-        sketch.placement,
-        cadmpeg_ir::sketches::SketchPlacement::Unresolved { .. }
-    ) {
-        return Some(MarkerTransform {
-            axes: Axes::Aligned {
-                swap: false,
-                u: Sign::Positive,
-                v: Sign::Positive,
-            },
-            translation: (0, 0),
-        });
-    }
-    if support_plane_sketch_kind(sketch)
-        && sketch
-            .resolved_placement()
-            .is_some_and(|(origin, normal, u_axis)| {
-                local_pair_frame(origin.get(), normal.get(), u_axis.get())
-            })
-    {
-        return Some(MarkerTransform::identity());
-    }
-    axis_aligned_sketch_frame_marker_transform(sketch, quantum)
-        .or_else(|| affine_sketch_frame_marker_transform(sketch, quantum))
+    component_sketch_marker_transform(sketch, quantum, false)
 }
 
 fn axis_aligned_sketch_frame_marker_transform(
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    (origin, normal, u_axis): Frame,
     quantum: f64,
 ) -> Option<MarkerTransform> {
-    let (origin, normal, u_axis) = sketch.resolved_placement()?;
     let normal = [normal.x, normal.y, normal.z];
     let u_axis = [u_axis.x, u_axis.y, u_axis.z];
     let v_axis = [
@@ -316,9 +310,8 @@ pub(super) const LEGACY_CONFIG_SKETCH_KIND: &str = "legacy-config";
 /// and the legacy-configuration sketches (the same table, or the unique frame of
 /// their lane). `bore:` sketches take their frame from the same table but project
 /// their points from model space, so their pair is not a sketch coordinate.
-fn support_plane_sketch_kind(sketch: &cadmpeg_ir::sketches::Sketch) -> bool {
+fn support_plane_sketch_kind(sketch: &cadmpeg_ir::sketches::SketchId) -> bool {
     sketch
-        .id
         .as_str()
         .strip_prefix("sldprt:model:sketch#")
         .and_then(|rest| rest.split_once(':'))
@@ -369,11 +362,10 @@ fn local_pair_frame(origin: Point3, normal: Vector3, u_axis: Vector3) -> bool {
 /// other than the normal's dominant one, lifted onto the plane and projected
 /// onto the frame. That reading is open item DI-80.
 fn affine_sketch_frame_marker_transform(
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    (origin, normal, u_axis): Frame,
     quantum: f64,
 ) -> Option<MarkerTransform> {
     const SCALE: f64 = 1_000_000_000_000.0;
-    let (origin, normal, u_axis) = sketch.resolved_placement()?;
     let normal = [normal.x, normal.y, normal.z];
     let normal_axis =
         (0..3).max_by(|left, right| normal[*left].abs().total_cmp(&normal[*right].abs()))?;

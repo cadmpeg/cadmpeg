@@ -564,18 +564,14 @@ impl SolvedSketch {
             .map_err(|error| format!("the resolved construction is not supported yet ({error})"))
     }
 
-    /// The sketch-entity arena's copies of this record's entities.
-    pub(in crate::reader) fn arena_entities(&self) -> Mapping<Vec<SketchEntity>> {
-        self.all_entities()
-            .map(|entity| entity.arena(&self.id))
-            .collect()
-    }
-
     /// The copy of this record in the sketch arenas.
     pub(in crate::reader) fn arena(&self) -> Mapping<ArenaSketch> {
         Ok(ArenaSketch {
             sketch: self.arena_sketch()?,
-            entities: self.arena_entities()?,
+            entities: self
+                .all_entities()
+                .map(|entity| entity.arena(&self.id))
+                .collect::<Mapping<_>>()?,
             constraints: self
                 .relations
                 .iter()
