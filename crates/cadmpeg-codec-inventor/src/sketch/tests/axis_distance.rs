@@ -33,6 +33,8 @@ fn distance_definition(axis: &[u32]) -> serde_json::Value {
     let native = |ordinal: u32| format!("inventor:pmdc:sketch-entity#segment-{ordinal}");
     let first = test_entity(7, test_line()).with_native_ref(Some(native(7)));
     let second = test_entity(3, test_line()).with_native_ref(Some(native(3)));
+    let first = crate::sketch::read::entity_read(&first);
+    let second = crate::sketch::read::entity_read(&second);
     let entities =
         std::collections::HashMap::from([(("segment", 7), &first), (("segment", 3), &second)]);
     let parameters = std::collections::HashMap::from([(
@@ -47,7 +49,7 @@ fn distance_definition(axis: &[u32]) -> serde_json::Value {
         crate::sketch::project_constraint(&ctx, &distance, &entities, &parameters, &axis_lines)
             .expect("distance operands resolve")
             .expect("distance projection");
-    json::to_value(projected.definition).expect("definition wire")
+    json::to_value(projected.arena.definition).expect("definition wire")
 }
 
 #[test]
@@ -83,20 +85,19 @@ fn a_projected_distance_to_an_axis_line_is_counted_native() {
             cadmpeg_ir::identity_key!("segment"),
             2,
         );
-        let parameter = cadmpeg_ir::features::parameters::DesignParameter {
-            product_definition: None,
+        let parameter = crate::design::ReadParameter {
             id: cadmpeg_ir::features::ParameterId::mint("inventor:test:parameter#4")
                 .expect("parameter id"),
             owner: None,
-            ordinal: 0,
+            source_ordinal: 0,
+            closure_ordinal: 0,
             name: "d0".into(),
             expression: "1".into(),
-            display: None,
-            value: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            properties: std::collections::BTreeMap::new(),
-            pmi: None,
-            native_ref: Some("inventor:pmdc:parameter#segment-4".into()),
+            dependencies: Vec::new(),
+            dimension: crate::design::PmDcUnitDimension::Length,
+            number: None,
+            symbol: None,
+            native_ref: "inventor:pmdc:parameter#segment-4".into(),
         };
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())

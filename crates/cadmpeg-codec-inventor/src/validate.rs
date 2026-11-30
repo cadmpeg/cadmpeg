@@ -303,7 +303,6 @@ fn design_v11_findings(
         &sketches,
         crate::design_v11::ParameterRecords {
             parameters: &data.pm_dc_parameters,
-            units: &data.pm_dc_units,
             tables: &data.pm_dc_parameter_tables,
         },
     )?;
@@ -1017,16 +1016,30 @@ fn validate_sketches_with_raw(
             ));
         }
     }
-    let midpoint_geometry = if ir.model.sketch_constraints.iter().any(|constraint| {
+    let midpoint_curves = if ir.model.sketch_constraints.iter().any(|constraint| {
         matches!(
             constraint.definition.kind(),
             cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Midpoint { .. }
         )
     }) {
+        let sources =
+            cadmpeg_core::decode::unique_index(data.pm_dc_sketch_entities.iter().map(|source| {
+                (
+                    (
+                        source.identity.segment_token.as_str(),
+                        source.identity.record_ordinal,
+                    ),
+                    source,
+                )
+            }));
         ir.model
             .sketch_entities
             .iter()
-            .map(|entity| (entity.id().as_str(), &entity.geometry))
+            .filter_map(|entity| {
+                let source = native_entities.get(entity.native_ref.as_deref()?)?;
+                let curve = crate::sketch::read_geometry(source, &sources)?;
+                Some((entity.id().as_str(), curve.planar))
+            })
             .collect::<HashMap<_, _>>()
     } else {
         HashMap::new()
@@ -1074,18 +1087,15 @@ fn validate_sketches_with_raw(
         if let cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Midpoint { entity, .. } =
             constraint.definition.kind()
         {
-            if !midpoint_geometry
-                .get(entity.as_str())
-                .is_some_and(|geometry| {
-                    constraint
-                        .native_ref
-                        .as_deref()
-                        .and_then(|native| native_constraints.get(native))
-                        .is_some_and(|source| {
-                            crate::sketch::curve::midpoint_supported(source, geometry)
-                        })
-                })
-            {
+            if !midpoint_curves.get(entity.as_str()).is_some_and(|planar| {
+                constraint
+                    .native_ref
+                    .as_deref()
+                    .and_then(|native| native_constraints.get(native))
+                    .is_some_and(|source| {
+                        crate::sketch::curve::midpoint_supported(source, planar.as_ref())
+                    })
+            }) {
                 findings.push(finding(
                     Check::NativeLinks,
                     "Inventor neutral midpoint requires a resolved line or circular arc".into(),

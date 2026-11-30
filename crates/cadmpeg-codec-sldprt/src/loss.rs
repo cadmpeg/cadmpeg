@@ -484,28 +484,6 @@ pub(crate) enum SldprtLossCode {
     /// reader, so the source member, or the retained source blocks of the
     /// member, are written in its place, or no member is written.
     WriterHistoryRegenerationRefused,
-    /// A construction edit that shapes the solid is written as edited, and the
-    /// output keeps the stored solid, which shows the state before the edit.
-    /// Without the retained source image, it names the kinds of record that
-    /// differ from the decoded source, whose edit may not shape the solid.
-    WriterSolidStaleAfterEdit,
-    /// An edit of the active configuration snapshot that the decoder
-    /// synthesized from the model is not written; the written configuration
-    /// states the model's state.
-    WriterConfigurationSnapshotEditUnwritten,
-    /// A variant edit of a feature is written in the record shape of the
-    /// edited variant, which adds or drops a parameter or drops a source
-    /// property of the feature.
-    WriterFeatureRecordReshaped,
-    /// The written part, decoded again, differs from the document as the
-    /// write of the unedited source does: a writer defect no edit causes.
-    WriterReadBackDiffers,
-    /// The written part does not decode again or does not serialize, so it
-    /// is not compared with the document.
-    WriterReadBackUnread,
-    /// An edit cleared a decoded extrusion reversal whose end-spec flag the
-    /// writer found no place to clear.
-    WriterExtrudeReversalUnwritten,
     /// An edit cleared a decoded extrusion reversal, and the writer cleared
     /// the flag in a lane outside the active configuration.
     WriterExtrudeReversalConfigurationCleared,
@@ -886,14 +864,6 @@ impl SldprtLossCode {
             Self::WriterKeywordsTextTrimmed => "writer.keywords-text-trimmed",
             Self::WriterHistoryNameNotWritten => "writer.history-name-not-written",
             Self::WriterHistoryRegenerationRefused => "writer.history-regeneration-refused",
-            Self::WriterSolidStaleAfterEdit => "writer.solid-stale-after-edit",
-            Self::WriterConfigurationSnapshotEditUnwritten => {
-                "writer.configuration-snapshot-edit-unwritten"
-            }
-            Self::WriterFeatureRecordReshaped => "writer.feature-record-reshaped",
-            Self::WriterReadBackDiffers => "writer.read-back-differs",
-            Self::WriterReadBackUnread => "writer.read-back-unread",
-            Self::WriterExtrudeReversalUnwritten => "writer.extrude-reversal-unwritten",
             Self::WriterExtrudeReversalConfigurationCleared => {
                 "writer.extrude-reversal-configuration-cleared"
             }
@@ -1013,12 +983,6 @@ impl SldprtLossCode {
             Self::WriterKeywordsTextTrimmed => Severity::Warning,
             Self::WriterHistoryNameNotWritten => Severity::Warning,
             Self::WriterHistoryRegenerationRefused => Severity::Error,
-            Self::WriterSolidStaleAfterEdit => Severity::Warning,
-            Self::WriterConfigurationSnapshotEditUnwritten => Severity::Warning,
-            Self::WriterFeatureRecordReshaped => Severity::Warning,
-            Self::WriterReadBackDiffers => Severity::Warning,
-            Self::WriterReadBackUnread => Severity::Error,
-            Self::WriterExtrudeReversalUnwritten => Severity::Warning,
             Self::WriterExtrudeReversalConfigurationCleared => Severity::Warning,
             Self::WriterUnboundAppearancesOmitted => Severity::Warning,
             Self::WriterMaterialsOmitted => Severity::Warning,
@@ -1263,15 +1227,7 @@ impl SldprtLossCode {
             Self::WriterFeatureFieldsOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterKeywordsCharactersReplaced => LossTaxonomy::AttributesNotTransferred,
             Self::WriterKeywordsTextTrimmed => LossTaxonomy::AttributesNotTransferred,
-            Self::WriterSolidStaleAfterEdit
-            | Self::WriterExtrudeReversalUnwritten
-            | Self::WriterExtrudeReversalConfigurationCleared => {
-                LossTaxonomy::FeatureHistoryRetained
-            }
-            Self::WriterConfigurationSnapshotEditUnwritten => LossTaxonomy::ParametricRecordOmitted,
-            Self::WriterFeatureRecordReshaped => LossTaxonomy::FeatureHistoryRetained,
-            Self::WriterReadBackDiffers => LossTaxonomy::FeatureHistoryRetained,
-            Self::WriterReadBackUnread => LossTaxonomy::FeatureHistoryRetained,
+            Self::WriterExtrudeReversalConfigurationCleared => LossTaxonomy::FeatureHistoryRetained,
             Self::WriterUnboundAppearancesOmitted => LossTaxonomy::AppearanceReduced,
             Self::WriterMaterialsOmitted => LossTaxonomy::MaterialNotTransferred,
             Self::WriterAttributesOmitted => LossTaxonomy::AttributesNotTransferred,
@@ -1845,12 +1801,6 @@ mod tests {
                 "writer.keywords-text-trimmed",
                 "writer.history-name-not-written",
                 "writer.history-regeneration-refused",
-                "writer.solid-stale-after-edit",
-                "writer.configuration-snapshot-edit-unwritten",
-                "writer.feature-record-reshaped",
-                "writer.read-back-differs",
-                "writer.read-back-unread",
-                "writer.extrude-reversal-unwritten",
                 "writer.extrude-reversal-configuration-cleared",
                 "source.property-key-blank",
                 "assembly.structure-not-transferred",
