@@ -322,6 +322,7 @@ fn a_decoded_reference_plane_and_axis_are_typed_datums() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = typed.sketches.records;
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
     ir.design.sketch_entities = typed.sketches.entities;
     ir.design.sketch_constraints = typed.sketches.constraints;
     assert_no_design_findings(&ir);

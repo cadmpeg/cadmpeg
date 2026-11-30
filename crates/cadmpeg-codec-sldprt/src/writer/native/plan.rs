@@ -156,9 +156,8 @@ impl<'a> Plan<'a> {
                     .iter()
                     .find(|candidate| &candidate.id == sketch && candidate.owner == feature.id)
                     .ok_or_else(|| format!("the design holds no sketch {sketch} of it"))?;
-                let name = feature.name.as_deref().or(sketch.name.as_deref());
                 let written = sketch::sketch(ir, sketch, id)?;
-                self.sketch(ir, feature, sketch, &written);
+                self.sketch(ir, sketch, &written);
                 sketches.insert(
                     &sketch.id,
                     WrittenSketch {
@@ -168,7 +167,7 @@ impl<'a> Plan<'a> {
                         closed: !written.sketch.chains.is_empty(),
                     },
                 );
-                let name = self.losses.name(&feature.id, name, id);
+                let name = self.losses.name(&feature.id, feature.name.as_deref(), id);
                 self.features.push(Feature::Sketch(super::sketch::Sketch {
                     name,
                     ..written.sketch
@@ -203,18 +202,9 @@ impl<'a> Plan<'a> {
     }
 
     /// Charge what the tree does not hold of a written sketch.
-    fn sketch(
-        &mut self,
-        ir: &'a CadIr,
-        feature: &'a DesignFeature,
-        sketch: &'a DesignSketch,
-        written: &sketch::Written<'a>,
-    ) {
+    fn sketch(&mut self, ir: &'a CadIr, sketch: &'a DesignSketch, written: &sketch::Written<'a>) {
         let losses = &mut self.losses;
         losses.written.insert(sketch.id.as_str());
-        if feature.name.is_some() && sketch.name.is_some() && feature.name != sketch.name {
-            losses.field(&sketch.id, "its name, which its feature's replaces");
-        }
         losses.native_options(&sketch.id, !sketch.native_options.is_empty());
         for entity in ir
             .design

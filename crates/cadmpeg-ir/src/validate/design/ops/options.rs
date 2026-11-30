@@ -209,17 +209,29 @@ pub(super) fn check_boolean(
         }
         _ => {}
     }
-    if let Some(targets) = targets {
-        check_targets(index, site, targets, findings);
-    }
+    check_targets(index, site, targets.as_ref(), findings);
 }
 
 pub(super) fn check_targets(
     index: &DesignRecords<'_>,
     site: Site<'_, '_>,
-    targets: &Targets,
+    targets: Option<&Targets>,
     findings: &mut Vec<Finding>,
 ) {
+    let body_member = in_body_container(index, site.feature);
+    let Some(targets) = targets else {
+        if !body_member && !site.assembly {
+            error(
+                findings,
+                site.entity,
+                crate::rule!(
+                    "design.targets-none-feature-no-body-member",
+                    "targets is None on a feature that is no member of a Body container and no assembly feature"
+                ),
+            );
+        }
+        return;
+    };
     if let Targets::Selected(selection) = targets {
         if let Some(class) = picks::refused(selection, picks::is_body) {
             error(
@@ -232,7 +244,7 @@ pub(super) fn check_targets(
             );
         }
     }
-    if in_body_container(index, site.feature) {
+    if body_member {
         error(
             findings,
             site.entity,

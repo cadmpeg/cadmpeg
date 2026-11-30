@@ -73,14 +73,14 @@ fn boolean_scope_keeps_selected_targets_without_a_false_loss() {
 #[test]
 fn an_empty_or_unread_explicit_scope_never_selects_all_bodies() {
     for (queries, expected) in [
-        (json!([]), Some("selected")),
+        (json!([]), "named"),
         (
             json!([{"deterministicIds":[],"queryString":"query=qEverything(EntityType.BODY);"}]),
-            None,
+            "unread",
         ),
         (
             json!([{"queryString":"query=qEverything(EntityType.BODY);"}]),
-            None,
+            "unread",
         ),
     ] {
         let bytes = part_studio("plate-fillet", |document| {
@@ -95,13 +95,14 @@ fn an_empty_or_unread_explicit_scope_never_selects_all_bodies() {
         let operation = design_operation(result.ir(), "Plate");
         let boolean = &operation["value"]["output"]["boolean"];
         assert_eq!(boolean["kind"], "apply");
-        assert_eq!(boolean["targets"]["kind"].as_str(), expected);
-        if expected.is_some() {
+        assert_eq!(boolean["targets"]["kind"], "selected");
+        assert_eq!(boolean["targets"]["picks"]["kind"], expected);
+        if expected == "named" {
             assert_eq!(boolean["targets"]["picks"]["value"], json!([]));
         }
         assert_eq!(
             parameter_loss(&result, "booleanScope", "Plate"),
-            expected.is_none()
+            expected == "unread"
         );
         validate(result);
     }

@@ -19,6 +19,7 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
+    Targets,
 };
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picks, Selection};
 use cadmpeg_ir::design::units::Quantity;
@@ -539,7 +540,10 @@ impl Depths {
 /// The boolean of a decoded operation: a join into a part that holds no
 /// body yet is a new body (§6).
 fn boolean(op: DecodedOp, body_before: bool) -> Option<Boolean> {
-    let apply = |op| Boolean::Apply { op, targets: None };
+    let apply = |op| Boolean::Apply {
+        op,
+        targets: Some(Targets::unread(Anchor::Input)),
+    };
     match op {
         DecodedOp::Join if !body_before => Some(Boolean::NewBody),
         DecodedOp::Join => Some(apply(BooleanOp::Join)),

@@ -42,7 +42,7 @@ pub(in crate::validate) fn after(key: &str) -> Position {
     Position::After(Member::Feature(feature(key)))
 }
 
-pub(in crate::validate) fn unresolved(key: &str, family: OperationFamily) -> Feature {
+pub(crate) fn unresolved(key: &str, family: OperationFamily) -> Feature {
     Feature {
         unstated: None,
         id: feature(key),

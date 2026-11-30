@@ -220,6 +220,7 @@ pub(crate) fn validate_operations(
         records,
         &mut Vec::new(),
     )?;
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut expected.design, "inventor");
     // The evaluations and the current states' native records come from the
     // decoded history states, which this check does not rebuild; the state
     // check resolves each one.
