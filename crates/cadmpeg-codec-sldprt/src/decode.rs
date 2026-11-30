@@ -223,13 +223,15 @@ fn decode_inner(
     stamp_digests: bool,
 ) -> Result<Decoded, CodecError> {
     let mut scan = container::scan(ctx, root)?;
-    decode_scanned(ctx, ScannedPart::Owned(&mut scan), stamp_digests)
+    let (decoded, _) = decode_scanned(ctx, ScannedPart::Owned(&mut scan), stamp_digests)?;
+    Ok(decoded)
 }
 
+/// The decode of a retained source, with what it read of the design.
 pub(crate) fn decode_retained(
     ctx: &DecodeContext<'_>,
     source: &crate::writer::RetainedImage<'_>,
-) -> Result<Decoded, CodecError> {
+) -> Result<(Decoded, DesignRead), CodecError> {
     decode_scanned(ctx, ScannedPart::Retained(source), false)
 }
 
@@ -262,14 +264,14 @@ fn decode_scanned(
     ctx: &DecodeContext<'_>,
     scan: ScannedPart<'_, '_>,
     stamp_digests: bool,
-) -> Result<Decoded, CodecError> {
+) -> Result<(Decoded, DesignRead), CodecError> {
     let assembly = crate::assembly::read(ctx, &scan)?;
     let placed_virtual = assembly
         .as_ref()
         .map(crate::assembly::AssemblyProjection::virtual_site_keys)
         .unwrap_or_default();
     let part = assembly.is_none();
-    let mut decoded = decode_scan(ctx, scan, &placed_virtual, part)?;
+    let (mut decoded, read) = decode_scan(ctx, scan, &placed_virtual, part)?;
     if let Some(assembly) = assembly {
         assembly.apply(ctx, &mut decoded)?;
     }
@@ -323,7 +325,7 @@ fn decode_scanned(
         stamp_local_digests(ctx, &mut decoded.ir)?;
     }
     crate::codec_digests::move_to_sidecar(&mut decoded)?;
-    Ok(decoded)
+    Ok((decoded, read))
 }
 
 /// Decode the part content of one scanned document. `placed_virtual` holds
@@ -334,7 +336,7 @@ fn decode_scan(
     mut scan: ScannedPart<'_, '_>,
     placed_virtual: &BTreeSet<String>,
     part: bool,
-) -> Result<Decoded, CodecError> {
+) -> Result<(Decoded, DesignRead), CodecError> {
     let decode_digest = Sha256Digest::digest(scan.source_image);
     let mut given_up = scan.given_up.clone();
     let parasolid_owner_unread = given_up.iter().any(|part| {
@@ -368,7 +370,7 @@ fn decode_scan(
             site_given_up,
         )?;
         report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {};
-        return decode_result(
+        let decoded = decode_result(
             ctx,
             decode_digest,
             ir,
@@ -376,7 +378,8 @@ fn decode_scan(
             annotations,
             unknowns,
             retention,
-        );
+        )?;
+        return Ok((decoded, DesignRead::default()));
     }
 
     let streams = active_body_streams(&scan);
@@ -396,7 +399,7 @@ fn decode_scan(
         )?
     };
     let (decoded, report) = decoded.unzip();
-    let (ir, annotations, unknowns, mut retention, mut pmi_losses) = build_ir(
+    let (ir, read, annotations, unknowns, mut retention, mut pmi_losses) = build_ir(
         ctx,
         &mut scan,
         &classification,
@@ -428,7 +431,7 @@ fn decode_scan(
     if ctx.depth() != DecodeDepth::Geometry {
         append_design_losses(ctx, &ir, &mut report)?;
     }
-    decode_result(
+    let decoded = decode_result(
         ctx,
         decode_digest,
         ir,
@@ -436,13 +439,15 @@ fn decode_scan(
         annotations,
         unknowns,
         retention,
-    )
+    )?;
+    Ok((decoded, read))
 }
 
-/// IR, annotations, retained records with their untyped marks, and losses
-/// that one decode route built.
+/// IR, what the decode read of its design, annotations, retained records with
+/// their untyped marks, and losses that one decode route built.
 type BuiltIr = (
     CadIr,
+    DesignRead,
     Annotations,
     Vec<UnknownRecord>,
     retention::Retention,
@@ -835,7 +840,10 @@ pub(crate) fn append_design_losses(
         .iter()
         .filter(|configuration| {
             configuration.bodies.is_none()
-                && retired_states::stored_state(ir, configuration).is_none()
+                && configuration
+                    .native_ref
+                    .as_deref()
+                    .is_none_or(|record| retired_states::stored_state(ir, record).is_none())
         })
         .count();
     if unresolved_configuration_bodies > 0 || incoherent_configuration_bodies > 0 {
@@ -5060,15 +5068,17 @@ fn build_ir(
         finish_geometry_only(&mut ir, &mut retention);
         retired_states::retire(
             &mut ir,
+            &mut read.configurations,
             &mut annotations,
             &mut unknowns,
             &projection.retired,
             &mut pmi_losses,
         );
-        return Ok((ir, annotations, unknowns, retention, pmi_losses));
+        return Ok((ir, read, annotations, unknowns, retention, pmi_losses));
     }
     finish_design_projection(
         &mut ir,
+        &mut read.configurations,
         &mut annotations,
         &mut unknowns,
         projection,
@@ -5090,7 +5100,7 @@ fn build_ir(
     );
     // Sort arenas for the order-sensitive loss scans that follow.
     ir.finalize();
-    Ok((ir, annotations, unknowns, retention, pmi_losses))
+    Ok((ir, read, annotations, unknowns, retention, pmi_losses))
 }
 
 /// State the v11 design of a part document beside its v10 records, with the
@@ -5116,12 +5126,20 @@ fn project_design(
 
 fn finish_design_projection(
     ir: &mut CadIr,
+    configurations: &mut [Configuration],
     annotations: &mut Annotations,
     unknowns: &mut [UnknownRecord],
     projection: crate::design_v11::Projection,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    retired_states::retire(ir, annotations, unknowns, &projection.retired, losses);
+    retired_states::retire(
+        ir,
+        configurations,
+        annotations,
+        unknowns,
+        &projection.retired,
+        losses,
+    );
     annotations
         .append(projection.annotations)
         .map_err(CodecError::from)?;
