@@ -1261,7 +1261,7 @@ fn owner_conflict() -> (
             row_id: "a".into(),
         })
         .unwrap();
-    let native = crate::native::F3dNative {
+    let mut native = crate::native::F3dNative {
         design_component_naming_spaces: vec![
             space(10, "11111111-1111-1111-1111-111111111111"),
             space(30, "22222222-2222-2222-2222-222222222222"),
@@ -1315,7 +1315,7 @@ fn owner_conflict() -> (
     );
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         crate::test_support::with_decode_context(|ctx| {
-            crate::decode::attach_design(ctx, scan, &native, &mut ir, &mut losses)
+            crate::decode::attach_design(ctx, scan, &mut native, &mut ir, &mut losses)
         })
     })
     .unwrap();

@@ -18,6 +18,7 @@ pub(crate) mod extrude;
 pub(crate) mod fillet_set;
 pub(crate) mod fixed_parameters;
 pub(crate) mod hole;
+pub(crate) mod input_state;
 pub(crate) mod joint_motion;
 pub(crate) mod mesh_face_groups;
 pub(crate) mod mirror;
@@ -32,6 +33,7 @@ pub(crate) mod sheet_metal;
 pub(crate) mod silhouette_split;
 pub(crate) mod split_face;
 pub(crate) mod surface_ops;
+pub(crate) mod swept_selection;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]

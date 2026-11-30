@@ -805,6 +805,11 @@
             },
             "paired_byte_offset": 4209,
             "paired_class_tag": "261",
+            "placed_occurrences": {
+              "occurrences": [
+                "f3d:model:occurrence#cccccccc-1111-2222-3333-dddddddddddd"
+              ]
+            },
             "previous_history_state_id_offset": 0,
             "record_index": 1400,
             "reference_count_offset": 4058,

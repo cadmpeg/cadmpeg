@@ -229,8 +229,13 @@ impl Role {
 /// What the operation `operation` of a v11 timeline item changes.
 fn role(operation: &FeatureOperation) -> Role {
     match operation {
-        FeatureOperation::RigidGroup(_) => Role::Inert,
-        FeatureOperation::Joint(_) => Role::Assembly,
+        FeatureOperation::RigidGroup(_) | FeatureOperation::Decal(_) => Role::Inert,
+        FeatureOperation::Joint(_)
+        | FeatureOperation::Place(_)
+        | FeatureOperation::PlaceSet(_)
+        | FeatureOperation::ComponentPattern(_)
+        | FeatureOperation::MirrorComponents(_) => Role::Assembly,
+        FeatureOperation::TransformBodies(_) => Role::Move,
         FeatureOperation::Unresolved { family, .. } => match family {
             OperationFamily::RigidGroup => Role::Inert,
             OperationFamily::Joint
@@ -242,9 +247,9 @@ fn role(operation: &FeatureOperation) -> Role {
             _ => Role::Geometry,
         },
         FeatureOperation::Native { kind, .. } => match kind.as_str().strip_prefix("f3d:") {
-            Some("JointOrigin" | "Ground" | "MotionLink" | "reference_image" | "Decal") => {
-                Role::Inert
-            }
+            Some(
+                "JointOrigin" | "Ground" | "MotionLink" | "reference_image" | "Canvas" | "Decal",
+            ) => Role::Inert,
             Some(
                 "NewComponent"
                 | "Paste"
