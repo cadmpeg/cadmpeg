@@ -22,7 +22,7 @@ use super::item::{new_solid, Profiled, Rows};
 use super::parameters::{OwnedParameter, ParameterPlan};
 use super::sketch::{CurveGeometry, PlannedSketch};
 
-use profile::ProfileLoop;
+use profile::{ProfileLoop, ProfileRegion};
 
 pub(super) mod profile;
 
@@ -43,6 +43,8 @@ pub(super) struct ExtrudePlan<'a> {
     /// The loops of the profile region in stored order: the exterior loop
     /// in ring order from the curve of side token `3`, then the holes.
     pub(super) profile: Vec<ProfileLoop>,
+    /// Whether a curve that bounds nothing runs inside the profile region.
+    pub(super) open_curve: bool,
     /// Whether the extrude travels against its sketch's normal: its
     /// `AlongDistance` is negative and its side tokens run against each
     /// loop's ring (f3d.md §3.1, "Side-face walk").
@@ -117,7 +119,7 @@ pub(super) fn plan<'a>(
         planned,
         after,
         preceding,
-        loops,
+        region: ProfileRegion { loops, open_curve },
         linear,
     } = rows.profiled(&extrude.profile)?;
     let reversed = direction(extrude)?;
@@ -195,6 +197,7 @@ pub(super) fn plan<'a>(
         after,
         preceding,
         profile: loops,
+        open_curve,
         reversed,
         along,
         taper,

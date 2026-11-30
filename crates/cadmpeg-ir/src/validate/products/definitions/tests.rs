@@ -515,6 +515,52 @@ fn a_definition_is_generated_from_another_definition() {
     assert_eq!(found(&with("sub"), FRAGMENT), error_on("sub", "definition"));
 }
 
+/// The fixture with definitions `generated-<i>`, each generated from the one
+/// of the index `factory` gives it.
+fn generated(count: usize, factory: impl Fn(usize) -> Option<usize>) -> CadIr {
+    let key = |index: usize| definition(&format!("generated-{index:06}"));
+    let mut ir = assembly();
+    for index in 0..count {
+        let mut member = ProductDefinition::new(key(index), Storage::Embedded);
+        member.generated_from = factory(index).map(|factory| GeneratedFrom {
+            definition: Some(key(factory)),
+            configuration: None,
+        });
+        ir.model.product_definitions.push(member);
+    }
+    ir
+}
+
+#[test]
+fn a_return_through_other_definitions_is_one_error() {
+    const FRAGMENT: &str = "generated from itself";
+    let pair = generated(2, |index| Some(1 - index));
+    assert_eq!(
+        found(&pair, FRAGMENT),
+        error_on("generated-000000", "definition")
+    );
+    // 0 and 1 lead into the cycle of 2, 3, and 4. 5 leads into it later.
+    let tails = generated(6, |index| Some([1, 2, 3, 4, 2, 4][index]));
+    assert_eq!(
+        found(&tails, FRAGMENT),
+        error_on("generated-000002", "definition")
+    );
+    let cycles = generated(4, |index| Some([1, 0, 3, 2][index]));
+    assert_eq!(found(&cycles, FRAGMENT).len(), 2);
+}
+
+#[test]
+fn a_long_chain_and_a_shared_factory_return_nowhere() {
+    const FRAGMENT: &str = "generated from itself";
+    let shared = generated(4, |index| [None, Some(0), Some(0), Some(1)][index]);
+    assert!(found(&shared, FRAGMENT).is_empty());
+    // Each definition's chain is walked once, so a chain of `count` takes
+    // `count` steps and not their square.
+    let count = 20_000;
+    let chain = generated(count, |index| (index + 1 < count).then_some(index + 1));
+    assert!(found(&chain, FRAGMENT).is_empty());
+}
+
 #[test]
 fn a_factory_the_document_does_not_hold_is_reported() {
     let mut ir = assembly();

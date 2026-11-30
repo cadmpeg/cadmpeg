@@ -8,7 +8,7 @@ use std::num::NonZeroU32;
 use super::{
     AngleSelection, DatumReference, DatumReferences, DimensionDisplay, DimensionModifier,
     FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn,
-    Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude,
+    Movable, Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude,
     PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
 };
 use crate::design::dimension::Dimension;
@@ -136,7 +136,13 @@ fn a_unit_dimension_kind_states_its_kind_alone() {
 
 #[test]
 fn dimension_modifiers_and_fit_standards_refuse_a_value_on_a_unit_arm() {
-    for name in ["reference", "statistical", "controlled_radius"] {
+    for name in [
+        "reference",
+        "statistical",
+        "controlled_radius",
+        "envelope",
+        "independency",
+    ] {
         assert!(json::from_value::<DimensionModifier>(json!({"kind": name})).is_ok());
         assert!(
             json::from_value::<DimensionModifier>(json!({"kind": name, "value": null})).is_err()
@@ -905,4 +911,51 @@ fn a_presentation_round_trips_its_form_and_keeps_empty_collections() {
         })),
         json!({"kind": "dimension", "anchors": []})
     );
+}
+
+#[test]
+fn a_datum_target_states_the_size_of_its_form_its_datum_and_its_placement() {
+    use crate::pmi::{DatumTargetForm, PmiDefinition};
+
+    let length = crate::scalar::PositiveLength::new;
+    let width = length(1.25);
+    assert_eq!(
+        round_trip(&DatumTargetForm::Rectangle {
+            length: None,
+            width
+        }),
+        json!({"kind": "rectangle", "value": {"width": 1.25}})
+    );
+    assert_eq!(
+        round_trip(&DatumTargetForm::Line {
+            length: length(2.0)
+        }),
+        json!({"kind": "line", "value": {"length": 2.0}})
+    );
+    for (form, kind) in [
+        (DatumTargetForm::Circle { diameter: None }, "circle"),
+        (
+            DatumTargetForm::CircularCurve { diameter: None },
+            "circular_curve",
+        ),
+    ] {
+        assert_eq!(round_trip(&form), json!({"kind": kind, "value": {}}));
+    }
+    assert!(json::from_value::<DatumTargetForm>(
+        json!({"kind": "circle", "value": {"diameter": 0.0}})
+    )
+    .is_err());
+    let wire = round_trip(&PmiDefinition::DatumTarget {
+        form: Some(DatumTargetForm::Point),
+        identification: None,
+        datum: Some(PmiId::mint("test:model:pmi#datum").expect("valid identity")),
+        placement: Some(crate::transform::Transform::identity()),
+        movable: Some(Movable {
+            direction: crate::units::NonzeroVector::new([0.0, 1.0, 0.0]),
+        }),
+        basis: Vec::new(),
+    });
+    assert_eq!(wire["datum"], "test:model:pmi#datum");
+    assert_eq!(wire["movable"], json!({"direction": [0.0, 1.0, 0.0]}));
+    assert_eq!(round_trip(&Movable::default()), json!({}));
 }

@@ -114,20 +114,19 @@ fn check_record<'w, 'a>(
     findings: &mut Vec<Finding>,
 ) {
     let id = record.id;
-    if record
+    let mut lists = BTreeSet::new();
+    if !record
         .found
-        .workpieces
+        .unplaced
         .iter()
-        .filter(|(_, workpiece)| workpiece.is_none())
-        .count()
-        > 1
+        .all(|at| lists.insert(at.rsplit_once('/').map_or("", |(list, _)| list)))
     {
         super::error(
             findings,
             id,
             crate::rule!(
                 "process.record-holds-several-workpiece-none",
-                "a record holds at most one selection whose `workpiece` is absent"
+                "a list of workpiece selections holds at most one whose `workpiece` is absent"
             ),
         );
     }

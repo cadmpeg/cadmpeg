@@ -26,8 +26,11 @@ fn entities(
 }
 
 mod aspect_scope;
+mod associations;
+mod datum_targets;
 mod depth_limits;
 mod dimension_entities;
+mod presentations;
 mod shared_walks;
 mod source_text;
 
@@ -256,7 +259,7 @@ fn simple_shape_aspect_subtypes_remain_dimension_targets() {
 
 #[test]
 fn datum_target_transfers_form_and_identification() {
-    use cadmpeg_ir::pmi::{DatumTargetForm, PmiDefinition, PmiTarget};
+    use cadmpeg_ir::pmi::{DatumTargetForm, PmiDefinition};
 
     let result = decode_inline(
         "#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
@@ -266,10 +269,21 @@ fn datum_target_transfers_form_and_identification() {
 #99=UNRESOLVED_PRODUCT();",
     );
 
-    for (name, form, identification, source_id) in [
-        ("point target", DatumTargetForm::Point, "A", "#6"),
-        ("circle target", DatumTargetForm::Circle, "B", "#7"),
-        ("rectangle target", DatumTargetForm::Rectangle, "C", "#8"),
+    for (name, form, identification) in [
+        ("point target", DatumTargetForm::Point, "A"),
+        (
+            "circle target",
+            DatumTargetForm::Circle { diameter: None },
+            "B",
+        ),
+        (
+            "rectangle target",
+            DatumTargetForm::Rectangle {
+                length: None,
+                width: None,
+            },
+            "C",
+        ),
     ] {
         let target = result
             .ir()
@@ -278,14 +292,7 @@ fn datum_target_transfers_form_and_identification() {
             .iter()
             .find(|annotation| annotation.name.as_deref() == Some(name))
             .unwrap_or_else(|| panic!("missing datum target {name}"));
-        assert_eq!(
-            entities(&target.targets),
-            [PmiTarget::unresolved(
-                cadmpeg_ir::codec_id!("step"),
-                cadmpeg_core::text::NonBlankString::new(source_id)
-                    .expect("nonempty source identity")
-            )]
-        );
+        assert_eq!(entities(&target.targets), []);
         assert!(matches!(
             &target.definition,
             PmiDefinition::DatumTarget {
@@ -326,7 +333,7 @@ fn complex_dimension_inherits_kind_targets_and_nominal_value() {
     assert!(matches!(
         &dimension.definition,
         PmiDefinition::Dimension(relation)
-            if relation.dimension == DimensionKind::Location
+            if relation.dimension == DimensionKind::DirectedLocation
                 && relation.literal_nominal().is_some_and(|value| value.quantity == PmiQuantity::Length && value.value.get() == 5.0)
     ));
     assert_eq!(
@@ -1231,6 +1238,11 @@ pub(crate) fn ap242_dimension_kinds_emit_concrete_schema_entities() {
         let PmiDefinition::Dimension(relation) = &mut annotation.definition else {
             unreachable!()
         };
+        if kind == DimensionKind::Location {
+            relation.first_side = std::num::NonZeroU32::new(1);
+            annotation.targets.truncate(1);
+            annotation.targets.extend_from_within(..);
+        }
         relation.dimension = kind;
         ir.model.pmi.push(annotation);
     }
@@ -1695,26 +1707,14 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
         dimension.definition,
         PmiDefinition::Dimension(ref relation) if relation.dimension == DimensionKind::Diameter
     ));
-    assert!(dimension.targets.contains(
-        &PmiTarget::unresolved(
-            cadmpeg_ir::codec_id!("step"),
-            cadmpeg_core::text::NonBlankString::new("#39").expect("nonempty source identity")
-        )
-        .into()
-    ));
-    assert!(dimension.targets.contains(
-        &PmiTarget::Face {
-            face: cadmpeg_ir::ids::FaceId::mint("step:data:face#29").expect("identity grammar")
-        }
-        .into()
-    ));
-    assert!(dimension.targets.contains(
-        &PmiTarget::Vertex {
+    assert_eq!(
+        dimension.targets,
+        [PmiTarget::Vertex {
             vertex: cadmpeg_ir::ids::VertexId::mint("step:data:vertex#6")
                 .expect("identity grammar")
         }
-        .into()
-    ));
+        .into()]
+    );
     assert!(!result
         .ir()
         .native_unknowns("step")
@@ -1723,8 +1723,7 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
         .any(|record| {
             matches!(
                 record.id.as_str(),
-                "step:data:geometric_item_specific_usage#43"
-                    | "step:data:geometric_item_specific_usage#44"
+                "step:data:geometric_item_specific_usage#44"
                     | "step:data:geometric_item_specific_usage#46"
                     | "step:data:geometric_item_specific_usage#49"
                     | "step:data:geometric_item_specific_usage#53"
@@ -1741,7 +1740,7 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
     assert!(matches!(
         &datum_target.definition,
         PmiDefinition::DatumTarget {
-            form: Some(DatumTargetForm::Circle),
+            form: Some(DatumTargetForm::Circle { diameter: None }),
             identification,
             ..
         } if identification.as_ref().map(NonBlankString::as_str) == Some("A")
@@ -1753,7 +1752,10 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
     assert!(matches!(
         &datum_target.definition,
         PmiDefinition::DatumTarget { basis, .. }
-            if basis.contains(&PmiTarget::unresolved(cadmpeg_ir::codec_id!("step"), cadmpeg_core::text::NonBlankString::new("#47").expect("nonempty source identity")).into())
+            if basis == &[PmiTarget::Face {
+                face: cadmpeg_ir::ids::FaceId::mint("step:data:face#29").expect("identity grammar")
+            }
+            .into()]
     ));
     let point_dimension = result
         .ir()
@@ -1820,7 +1822,7 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
         .expect("roundtripped dimension");
     assert!(roundtripped_dimension.targets.iter().any(|target| matches!(
         &target.entity,
-        PmiTarget::Face { face } if face.as_str().starts_with("step:data:face#")
+        PmiTarget::Vertex { vertex } if vertex.as_str().starts_with("step:data:vertex#")
     )));
     let roundtripped_datum_target = roundtrip
         .ir()
@@ -1841,7 +1843,7 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
         PmiDefinition::DatumTarget { basis, .. }
             if basis
                 .iter()
-                .any(|target| matches!(&target.entity, PmiTarget::Unresolved { .. }))
+                .any(|target| matches!(&target.entity, PmiTarget::Face { .. }))
     ));
     let roundtripped_point_dimension = roundtrip
         .ir()
@@ -1869,7 +1871,7 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
 
 #[test]
 fn datum_target_writes_and_round_trips() {
-    use cadmpeg_ir::pmi::{DatumTargetForm, PmiDefinition, PmiTarget};
+    use cadmpeg_ir::pmi::{DatumTargetForm, PmiDefinition};
 
     let source = String::from_utf8(
         include_bytes!("../../../tests/fixtures/ap242_semantic_pmi.p21").to_vec(),
@@ -1889,17 +1891,11 @@ fn datum_target_writes_and_round_trips() {
         .iter()
         .find(|annotation| annotation.name.as_deref() == Some("datum target"))
         .expect("datum target annotation");
-    assert_eq!(
-        entities(&target.targets),
-        [PmiTarget::unresolved(
-            cadmpeg_ir::codec_id!("step"),
-            cadmpeg_core::text::NonBlankString::new("#30").expect("nonempty source identity")
-        )]
-    );
+    assert_eq!(entities(&target.targets), []);
     assert!(matches!(
         &target.definition,
         PmiDefinition::DatumTarget {
-            form: Some(DatumTargetForm::Circle),
+            form: Some(DatumTargetForm::Circle { diameter: None }),
             identification,
             ..
         } if identification.as_ref().map(NonBlankString::as_str) == Some("A")
@@ -1925,14 +1921,11 @@ fn datum_target_writes_and_round_trips() {
     assert!(roundtrip.ir().model.pmi.iter().any(|annotation| matches!(
         &annotation.definition,
         PmiDefinition::DatumTarget {
-            form: Some(DatumTargetForm::Circle),
+            form: Some(DatumTargetForm::Circle { diameter: None }),
             identification,
             ..
         } if annotation.name.as_deref() == Some("datum target")
-            && annotation
-                .targets
-                .iter()
-                .any(|target| matches!(&target.entity, PmiTarget::Unresolved { .. }))
+            && annotation.targets.is_empty()
             && identification.as_ref()
             .map(cadmpeg_core::text::NonBlankString::as_str)
             == Some("A")

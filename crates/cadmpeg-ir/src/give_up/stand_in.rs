@@ -96,6 +96,16 @@ fn table(arena: &str) -> Option<(&'static [&'static str], Value)> {
         "design.sketch_constraints" | "design.spatial_sketch_constraints" => {
             (&["id", "sketch"], constraint())
         }
+        "model.drawings" => (
+            &["id"],
+            json!({
+                "definition": {"kind": "native"},
+                "assets": [],
+                "native_options": {},
+                "source_settings": {},
+                "unstated": "members"
+            }),
+        ),
         _ => return None,
     })
 }

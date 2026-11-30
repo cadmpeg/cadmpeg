@@ -94,6 +94,8 @@ fn stored_override(configuration: usize, bodies: Vec<BodyId>) -> CadIr {
                         bodies: Some(bodies),
                         tessellations: Vec::new(),
                         origin: StoredOrigin::Base {},
+                        native_options: BTreeMap::new(),
+                        source_settings: BTreeMap::new(),
                     },
                     assembly: None,
                     refine: None,

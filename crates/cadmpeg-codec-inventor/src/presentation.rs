@@ -13,7 +13,7 @@ use cadmpeg_ir::topology::Color;
 
 use crate::assembly::count_unresolved;
 use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
-use crate::record_identity::Located;
+use crate::record_identity::{Located, RecordIdentity};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
 
@@ -161,60 +161,57 @@ pub(crate) fn project_bindings(
     Ok(projection)
 }
 
+/// The id of the native record of the document-default style at `identity`.
+pub(crate) fn default_style_id(identity: &RecordIdentity) -> String {
+    format!(
+        "inventor:presentation:default-style#{}-{}",
+        identity.segment_token, identity.record_ordinal
+    )
+}
+
+/// The id of the native record of the graphics face at `identity`.
+pub(crate) fn graphics_face_id(identity: &RecordIdentity) -> String {
+    format!(
+        "inventor:presentation:graphics-face#{}-{}",
+        identity.segment_token, identity.record_ordinal
+    )
+}
+
 fn project_default_bindings(
     ctx: &DecodeContext<'_>,
     inventory: &PresentationInventory<'_>,
     appearances: &[Appearance],
     bodies: &[BodyId],
 ) -> Result<PresentationProjection, CodecError> {
-    if inventory.default_styles.len() != 1 {
+    let [default] = inventory.default_styles.as_slice() else {
         return Ok(PresentationProjection {
             appearances: Vec::new(),
             bindings: Vec::new(),
             unresolved_defaults: usize::from(!inventory.default_styles.is_empty()),
             unresolved_face_overrides: BTreeMap::new(),
         });
-    }
-    let mut selected = Vec::new();
-    for default in &inventory.default_styles {
-        let Some(ordinal) = default.rendering_style_reference.checked_sub(1) else {
-            continue;
-        };
-        let matches = inventory
-            .rendering_styles
-            .iter()
-            .filter(|style| {
-                style.identity.segment_token == default.identity.segment_token
-                    && style.identity.record_ordinal == ordinal
-            })
-            .collect::<Vec<_>>();
-        if matches.len() == 1 {
-            selected.push(matches[0]);
-        }
-    }
-    selected.sort_by(|left, right| {
-        left.identity
-            .segment_token
-            .cmp(&right.identity.segment_token)
-            .then_with(|| {
-                left.identity
-                    .record_ordinal
-                    .cmp(&right.identity.record_ordinal)
-            })
-    });
-    selected.dedup_by(|left, right| {
-        left.identity.segment_token == right.identity.segment_token
-            && left.identity.record_ordinal == right.identity.record_ordinal
-    });
-    if selected.len() != 1 {
+    };
+    let selected = default
+        .rendering_style_reference
+        .checked_sub(1)
+        .map_or_else(Vec::new, |ordinal| {
+            inventory
+                .rendering_styles
+                .iter()
+                .filter(|style| {
+                    style.identity.segment_token == default.identity.segment_token
+                        && style.identity.record_ordinal == ordinal
+                })
+                .collect::<Vec<_>>()
+        });
+    let [style] = selected.as_slice() else {
         return Ok(PresentationProjection {
             appearances: Vec::new(),
             bindings: Vec::new(),
-            unresolved_defaults: usize::from(!inventory.default_styles.is_empty()),
+            unresolved_defaults: 1,
             unresolved_face_overrides: BTreeMap::new(),
         });
-    }
-    let style = selected[0];
+    };
     let Some(asset_guid) = style
         .extension
         .as_ref()
@@ -268,13 +265,10 @@ fn project_default_bindings(
             target: AppearanceTarget::Body(body.clone()).into(),
             appearance: appearance.clone(),
             precedence: None,
-            source_entity_id: Some(format!(
-                "inventor:presentation:rendering-style#{}-{}",
-                style.identity.segment_token, style.identity.record_ordinal
-            )),
+            source_entity_id: None,
             visible: None,
             channels: BTreeMap::default(),
-            native_ref: None,
+            native_ref: Some(default_style_id(&default.identity)),
         });
     }
     Ok(PresentationProjection {
@@ -422,13 +416,10 @@ fn project_face_bindings(
             target: AppearanceTarget::Face(face_id.clone()).into(),
             appearance: appearance_id,
             precedence: None,
-            source_entity_id: Some(format!(
-                "inventor:presentation:graphics-face#{}-{}",
-                graphics_face.identity.segment_token, graphics_face.identity.record_ordinal
-            )),
+            source_entity_id: None,
             visible: None,
             channels: BTreeMap::new(),
-            native_ref: None,
+            native_ref: Some(graphics_face_id(&graphics_face.identity)),
         });
     }
     Ok(())
@@ -1502,6 +1493,11 @@ mod tests {
             AppearanceTarget::Body(BodyId::mint("inventor:test:body#1").expect("identity grammar"))
                 .into()
         );
+        assert_eq!(binding.source_entity_id, None);
+        assert_eq!(
+            binding.native_ref.as_deref(),
+            Some("inventor:presentation:default-style#segment-0")
+        );
     }
 
     fn default_style_fixture() -> Vec<u8> {
@@ -1751,6 +1747,11 @@ mod tests {
         assert_eq!(binding.target, AppearanceTarget::Face(face_id).into());
         assert_eq!(binding.appearance, appearance.id);
         assert!(binding.channels.is_empty());
+        assert_eq!(binding.source_entity_id, None);
+        assert_eq!(
+            binding.native_ref.as_deref(),
+            Some("inventor:presentation:graphics-face#graphics-2")
+        );
     }
 
     #[test]

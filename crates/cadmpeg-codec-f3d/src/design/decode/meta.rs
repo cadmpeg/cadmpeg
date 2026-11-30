@@ -975,21 +975,8 @@ pub(crate) fn classify_origin_entity(
     };
     let roles = stream_origin_roles(types, &entry);
     let components = stream_component_count(types, &entry);
-    let member = |first: u64, ordinal: u64| {
-        let expected = if ordinal < 3 {
-            OriginRole::Axis
-        } else {
-            OriginRole::Plane
-        };
-        first
-            .checked_add(ordinal)
-            .map(|entity| (roles.get(&entity).copied(), expected))
-    };
-    let is_complete = |first: u64| {
-        (0..6).all(|ordinal| {
-            member(first, ordinal).is_some_and(|(role, expected)| role == Some(expected))
-        })
-    };
+    let member = |first, ordinal| origin_member(&roles, first, ordinal);
+    let is_complete = |first: u64| is_complete_origin(&roles, first);
     // A partial run needs one listed member, and no listed member can contradict it.
     let is_partial = |first: u64| {
         let compatible = (0..6).all(|ordinal| {
@@ -1031,6 +1018,53 @@ pub(crate) fn classify_origin_entity(
         return OriginClassification::NotOrigin;
     }
     OriginClassification::Unknown
+}
+
+/// The listed and the expected role of one entity of the origin at `first`.
+fn origin_member(
+    roles: &HashMap<u64, OriginRole>,
+    first: u64,
+    ordinal: u64,
+) -> Option<(Option<OriginRole>, OriginRole)> {
+    let expected = if ordinal < 3 {
+        OriginRole::Axis
+    } else {
+        OriginRole::Plane
+    };
+    let entity = first.checked_add(ordinal)?;
+    Some((roles.get(&entity).copied(), expected))
+}
+
+fn is_complete_origin(roles: &HashMap<u64, OriginRole>, first: u64) -> bool {
+    (0..6).all(|ordinal| {
+        origin_member(roles, first, ordinal).is_some_and(|(role, expected)| role == Some(expected))
+    })
+}
+
+/// The entities of the origin of a stream that stores one component.
+pub(crate) fn sole_origin(types: &[SegmentType], stream: &str) -> HashMap<u64, OriginEntity> {
+    let Some(entry) = stream
+        .strip_prefix("f3d:")
+        .and_then(crate::ids::decode_identity_key_component)
+        .filter(|entry| stream_component_count(types, entry) == 1)
+    else {
+        return HashMap::new();
+    };
+    let roles = stream_origin_roles(types, &entry);
+    roles
+        .keys()
+        .filter(|first| is_complete_origin(&roles, **first))
+        .flat_map(|first| {
+            (*first..).zip([
+                OriginEntity::Axis(0),
+                OriginEntity::Axis(1),
+                OriginEntity::Axis(2),
+                OriginEntity::Plane(0),
+                OriginEntity::Plane(1),
+                OriginEntity::Plane(2),
+            ])
+        })
+        .collect()
 }
 
 /// Return whether the Design type table lists `identity` under the

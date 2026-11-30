@@ -26,15 +26,16 @@ use cadmpeg_ir::topology::{
     LoopRing, Point, Region, Sense, Shell, Vertex,
 };
 
-use super::super::super::extrude::profile::{profile, LoopEntry, ProfileLoop};
+use super::super::super::extrude::profile::{LoopEntry, ProfileLoop};
 use super::super::super::sketch::{CurveGeometry, PlannedCurve, PlannedSketch};
 use super::super::roster::segment;
 use super::super::sketch::{feature_id, frame, picked, point2, principal, sketch_id, Source};
 use super::super::{loss, write, write_bytes};
 use super::holes::{depth, links, mint, named_faces, tracked_sides};
+use super::NESTED_MEET;
 use super::{
-    blind, entry, kinds, planned, reference_at, sketch_and_extrude_of, u32_at, u64_at, SIDE,
-    TOLERANCE,
+    blind, entry, kinds, loops, planned, reference_at, sketch_and_extrude_of, u32_at, u64_at,
+    CONTACT, SIDE, TOLERANCE,
 };
 
 /// A curve of a planned test sketch, in cm.
@@ -145,7 +146,7 @@ fn a_slot_runs_counterclockwise_from_its_last_curve() {
     let sketch = sketch_id("slot");
     let drawn_slot = drawn(&id, &sketch, &slot([0.0, 0.0], 4.0, 3.0));
     assert_eq!(
-        profile(&drawn_slot, TOLERANCE),
+        loops(&drawn_slot),
         Ok(vec![exterior(vec![
             entry(3, false),
             entry(0, false),
@@ -161,7 +162,7 @@ fn a_slot_runs_counterclockwise_from_its_last_curve() {
     };
     let lines_against = drawn(&id, &sketch, &[flip(bottom), right, flip(top), left]);
     assert_eq!(
-        profile(&lines_against, TOLERANCE),
+        loops(&lines_against),
         Ok(vec![exterior(vec![
             entry(3, false),
             entry(0, true),
@@ -184,12 +185,12 @@ fn a_half_disc_turns_by_its_arc() {
     };
     let up = drawn(&id, &sketch, &[Draw::Line([0.0, -1.0], [0.0, 1.0]), arc]);
     assert_eq!(
-        profile(&up, TOLERANCE),
+        loops(&up),
         Ok(vec![exterior(vec![entry(1, false), entry(0, false)])])
     );
     let down = drawn(&id, &sketch, &[Draw::Line([0.0, 1.0], [0.0, -1.0]), arc]);
     assert_eq!(
-        profile(&down, TOLERANCE),
+        loops(&down),
         Ok(vec![exterior(vec![entry(1, false), entry(0, true)])])
     );
 }
@@ -215,7 +216,7 @@ fn a_concave_arc_runs_against_its_direction() {
         ],
     );
     assert_eq!(
-        profile(&notch, TOLERANCE),
+        loops(&notch),
         Ok(vec![exterior(vec![
             entry(0, false),
             entry(1, false),
@@ -244,7 +245,7 @@ fn a_square_hole_runs_clockwise_from_the_hole_start() {
     ]
     .concat();
     assert_eq!(
-        profile(&drawn(&id, &sketch, &counterclockwise), TOLERANCE),
+        loops(&drawn(&id, &sketch, &counterclockwise)),
         Ok(vec![
             walk.clone(),
             hole(vec![
@@ -261,7 +262,7 @@ fn a_square_hole_runs_clockwise_from_the_hole_start() {
     ]
     .concat();
     assert_eq!(
-        profile(&drawn(&id, &sketch, &clockwise), TOLERANCE),
+        loops(&drawn(&id, &sketch, &clockwise)),
         Ok(vec![
             walk,
             hole(vec![
@@ -284,7 +285,7 @@ fn a_slot_hole_runs_clockwise_with_its_arcs_reversed() {
     ]
     .concat();
     assert_eq!(
-        profile(&drawn(&id, &sketch, &curves), TOLERANCE),
+        loops(&drawn(&id, &sketch, &curves)),
         Ok(vec![
             exterior(vec![entry(0, false)]),
             hole(vec![
@@ -298,7 +299,7 @@ fn a_slot_hole_runs_clockwise_with_its_arcs_reversed() {
 }
 
 #[test]
-fn arcs_outside_a_closed_loop_are_refused() {
+fn arcs_outside_a_closed_loop_bound_nothing() {
     let id = feature_id("stray");
     let sketch = sketch_id("stray");
     let stray = drawn(
@@ -313,18 +314,29 @@ fn arcs_outside_a_closed_loop_are_refused() {
             },
         ],
     );
-    assert_eq!(profile(&stray, TOLERANCE), Err("its profile is not closed"));
+    // An open curve bounds nothing.
+    assert_eq!(loops(&stray), Ok(vec![exterior(vec![entry(0, false)])]));
+    let open = drawn(
+        &id,
+        &sketch,
+        &[Draw::Arc {
+            center: [0.0, 0.0],
+            radius: 1.0,
+            angles: [0.0, FRAC_PI_2],
+        }],
+    );
+    assert_eq!(loops(&open), Err("its profile is not closed"));
     let whole = drawn(
         &id,
         &sketch,
         &[Draw::Arc {
             center: [0.0, 0.0],
             radius: 1.0,
-            angles: [0.0, TAU],
+            angles: [0.0, TAU - CONTACT / 10.0],
         }],
     );
     assert_eq!(
-        profile(&whole, TOLERANCE),
+        loops(&whole),
         Err("an arc of its profile has coincident ends")
     );
 }
@@ -343,7 +355,7 @@ fn loops_with_arcs_that_cross_or_touch_are_refused() {
         // A circle tangent to the right arc from inside.
         sketch_of(&[&outer, &[Draw::Circle([5.0, 0.0], 2.0)]]),
         // A circle closer to the right arc than the tolerance.
-        sketch_of(&[&outer, &[Draw::Circle([5.0 - TOLERANCE / 2.0, 0.0], 2.0)]]),
+        sketch_of(&[&outer, &[Draw::Circle([5.0 - CONTACT / 2.0, 0.0], 2.0)]]),
         // A square whose corner lies on the right arc.
         sketch_of(&[
             &outer,
@@ -373,20 +385,25 @@ fn loops_with_arcs_that_cross_or_touch_are_refused() {
         sketch_of(&[
             &disc,
             &slot([-6.0, 0.0], 4.0, 2.0),
-            &slot([6.0 + TOLERANCE / 2.0, 0.0], 4.0, 2.0),
+            &slot([6.0 + CONTACT / 2.0, 0.0], 4.0, 2.0),
         ]),
     ];
-    let refusals = |cases: &[PlannedSketch<'_>]| {
-        cases
-            .iter()
-            .map(|case| profile(case, TOLERANCE))
-            .collect::<Vec<_>>()
-    };
+    let several = Err("its profile has several regions");
+    let nested = Err(NESTED_MEET);
+    let meet = Err("loops of its profile meet");
+    let piece = Err("its profile holds a piece of a sketch curve");
+    let refusals = |cases: &[PlannedSketch<'_>]| cases.iter().map(loops).collect::<Vec<_>>();
     assert_eq!(
         (refusals(&loops_meet), refusals(&holes_meet)),
         (
-            vec![Err("loops of its profile meet"); loops_meet.len()],
-            vec![Err("holes of its profile meet"); holes_meet.len()]
+            vec![
+                several.clone(),
+                nested.clone(),
+                nested.clone(),
+                nested,
+                several
+            ],
+            vec![piece, meet.clone(), meet]
         )
     );
 }
@@ -410,7 +427,7 @@ fn holes_clear_of_the_arcs_are_written() {
         &[outer.to_vec(), vec![Draw::Circle([1.0, 0.0], 0.5)]].concat(),
     );
     assert_eq!(
-        profile(&round, TOLERANCE),
+        loops(&round),
         Ok(vec![walk.clone(), hole(vec![entry(4, true)])])
     );
     let square = drawn(
@@ -423,7 +440,7 @@ fn holes_clear_of_the_arcs_are_written() {
         .concat(),
     );
     assert_eq!(
-        profile(&square, TOLERANCE),
+        loops(&square),
         Ok(vec![
             walk,
             hole(vec![
@@ -440,11 +457,11 @@ fn holes_clear_of_the_arcs_are_written() {
         &[
             vec![Draw::Circle([0.0, 0.0], 20.0)],
             slot([-6.0, 0.0], 4.0, 2.0).to_vec(),
-            slot([6.0 + 2.0 * TOLERANCE, 0.0], 4.0, 2.0).to_vec(),
+            slot([6.0 + 2.0 * CONTACT, 0.0], 4.0, 2.0).to_vec(),
         ]
         .concat(),
     );
-    assert_eq!(profile(&apart, TOLERANCE).map(|loops| loops.len()), Ok(3));
+    assert_eq!(loops(&apart).map(|loops| loops.len()), Ok(3));
 }
 
 /// A major arc closed by two lines through its centre: the polygon of its
@@ -473,7 +490,7 @@ fn a_major_arc_turns_its_loop_by_its_segment() {
         ],
     );
     assert_eq!(
-        profile(&pie, TOLERANCE),
+        loops(&pie),
         Ok(vec![exterior(vec![
             entry(2, false),
             entry(0, false),
@@ -494,7 +511,7 @@ fn a_hole_beyond_the_chord_of_an_arc_is_inside_the_loop() {
     ]
     .concat();
     assert_eq!(
-        profile(&drawn(&id, &sketch, &curves), TOLERANCE),
+        loops(&drawn(&id, &sketch, &curves)),
         Ok(vec![
             exterior(vec![
                 entry(3, false),
@@ -512,12 +529,9 @@ fn a_hole_beyond_the_chord_of_an_arc_is_inside_the_loop() {
 fn meets_by_gap(name: &str, case: impl Fn(f64) -> Vec<Draw>) {
     let id = feature_id(name);
     let sketch = sketch_id(name);
-    for (gap, expected) in [
-        (TOLERANCE / 2.0, Err("loops of its profile meet")),
-        (2.0 * TOLERANCE, Ok(2)),
-    ] {
+    for (gap, expected) in [(CONTACT / 2.0, Err(NESTED_MEET)), (2.0 * CONTACT, Ok(2))] {
         assert_eq!(
-            profile(&drawn(&id, &sketch, &case(gap)), TOLERANCE).map(|loops| loops.len()),
+            loops(&drawn(&id, &sketch, &case(gap))).map(|loops| loops.len()),
             expected,
             "{name} at {gap}"
         );
@@ -628,7 +642,7 @@ fn holes_stand_in_the_order_of_their_smallest_curve() {
         Draw::Circle([8.0, 0.0], 2.0),
         left,
     ];
-    let loops = profile(&drawn(&id, &sketch, &curves), TOLERANCE).expect("one region");
+    let loops = loops(&drawn(&id, &sketch, &curves)).expect("one region");
     let curves_of = loops
         .iter()
         .map(|profile_loop| {

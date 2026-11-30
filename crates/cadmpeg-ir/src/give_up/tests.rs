@@ -469,6 +469,42 @@ fn a_feature_whose_operation_names_a_lost_record_states_its_operation_unresolved
     assert_closed(&ir, base.id.as_str(), &outcome);
 }
 
+/// A stored feature one of whose options names a lost record states its
+/// operation unread, as a native operation does: it has no family.
+#[test]
+fn a_stored_feature_whose_option_names_a_lost_record_states_its_operation_unread() {
+    for map in ["native_options", "source_settings"] {
+        let mut ir = CadIr::empty();
+        let base = feature(
+            "base",
+            json!({"kind": "unresolved", "value": {"family": "extrude", "native_options": {}, "source_settings": {}}}),
+        );
+        let mut operation = json!({"kind": "stored", "value": {
+            "bodies": [], "tessellations": [], "origin": {"kind": "base"},
+            "native_options": {}, "source_settings": {}
+        }});
+        let kept = feature("kept", operation.clone());
+        operation["value"][map] = json!({"test:seed": {"kind": "ordered_selection", "value": {
+            "at": {"kind": "pinned", "value": {"kind": "after", "value": {"kind": "container", "value": "test:design:container#timeline"}}},
+            "picks": {"kind": "named", "value": [{"target": {"kind": "datum", "value": {"feature": base.id.as_str()}}}]}
+        }}});
+        let mut lost = feature("lost", operation);
+        ir.design.features = vec![base.clone(), kept.clone(), lost.clone()];
+        let (outcome, _) = run(&mut ir, seed("design", "features", base.id.as_str()));
+        assert!(outcome.dropped.is_empty());
+        assert_eq!(
+            outcome.marked,
+            BTreeSet::from([lost.id.as_str().to_owned()])
+        );
+        lost.definition.operation = FeatureOperation::Native {
+            kind: crate::codec_name!("cadir:unread"),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        };
+        assert_eq!(ir.design.features, [kept, lost]);
+    }
+}
+
 #[test]
 fn a_feature_whose_component_is_lost_keeps_its_operation() {
     let mut ir = CadIr::empty();
@@ -1661,26 +1697,14 @@ fn cube_with_model_records() -> CadIr {
         }))
         .unwrap(),
     );
-    let drawing = |id: &str, kind: &str, views: &[&str], source: Option<&str>| {
-        let relationships = source.map_or_else(
-            || cadmpeg_core::json!({}),
-            |source| {
-                cadmpeg_core::json!({"Source": [
-                    {"target": {"kind": "drawing", "value": {"drawing": source}}}
-                ]})
-            },
-        );
+    let drawing = |id: &str, definition| {
         cadmpeg_core::serde_erase::json::from_value::<crate::drawings::Drawing>(
             cadmpeg_core::json!({
-                "assets": [],
-                "curves": [],
                 "id": id,
-                "kind": kind,
-                "object": "test:native:body#1",
-                "parameters": {},
-                "relationships": relationships,
-                "runtime_type": kind,
-                "views": views,
+                "definition": definition,
+                "assets": [],
+                "native_options": {},
+                "source_settings": {},
                 "native_ref": "test:native:body#1",
             }),
         )
@@ -1689,15 +1713,24 @@ fn cube_with_model_records() -> CadIr {
     ir.model.drawings.extend([
         drawing(
             "test:model:drawing#page",
-            "page",
-            &["test:model:drawing#view"],
-            None,
+            cadmpeg_core::json!({
+                "kind": "sheet",
+                "items": [{"drawing": "test:model:drawing#view"}]
+            }),
+        ),
+        drawing(
+            "test:model:drawing#parent",
+            cadmpeg_core::json!({"kind": "view", "shows": [], "edge_classes": {}, "curves": []}),
         ),
         drawing(
             "test:model:drawing#view",
-            "view",
-            &[],
-            Some("test:model:drawing#page"),
+            cadmpeg_core::json!({
+                "kind": "view",
+                "shows": [],
+                "edge_classes": {},
+                "curves": [],
+                "derivation": {"kind": "projected", "of": "test:model:drawing#parent"}
+            }),
         ),
     ]);
     ir
@@ -1816,7 +1849,7 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
         "{model:?}"
     );
     assert!(
-        names("drawings", "test:model:drawing#view").contains("test:model:drawing#page"),
+        names("drawings", "test:model:drawing#view").contains("test:model:drawing#parent"),
         "{model:?}"
     );
     assert!(

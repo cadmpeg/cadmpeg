@@ -7,7 +7,6 @@
 //! derived Boolean selects is a `Native` pick within the feature that made
 //! it, named by its local id.
 
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
@@ -15,7 +14,6 @@ use cadmpeg_ir::design::selection::{
     Picks, Propagation, RuleTerm, Selection, SelectionRule, Witness,
 };
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::profiles::SketchProfileRegion;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::Context;
@@ -205,25 +203,11 @@ pub(super) fn profile(profile: &Profile, context: &Context<'_, '_>) -> Mapping<O
                 .collect::<Mapping<_>>()?,
         ),
         Profile::Regions { sketch, regions } => {
-            let sketches = context.topology.sketches.borrow();
-            let solved = super::super::super::sketch::find(&sketches, sketch.as_str())
-                .ok_or("the profile sketch is missing")?;
-            let entities = solved
-                .arena_entities()
-                .map_err(|_| "the profile sketch entities are unreadable")?;
-            drop(sketches);
-            let arrangement = context.arrangements.get(&entities, sketch)?;
+            let arrangement = context.arrangements.get(context.curves, sketch)?;
             let picks = regions
                 .iter()
                 .map(|region| {
-                    let Ok(SketchProfileRegion::Trimmed {
-                        outer_boundary,
-                        hole_boundaries,
-                    }) = json::from_value(region.clone())
-                    else {
-                        return Err("the profile region is no trimmed region");
-                    };
-                    let region = arrangement.region(&outer_boundary, &hole_boundaries)?;
+                    let region = arrangement.region(&region.outer, &region.holes)?;
                     if region
                         .outer
                         .iter()

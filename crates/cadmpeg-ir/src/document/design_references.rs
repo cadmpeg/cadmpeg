@@ -85,7 +85,7 @@ pub(super) fn holders(model: &Model) -> Vec<(ArenaName, Vec<&str>)> {
         (
             "drawings",
             reading(&model.drawings, |drawing| {
-                references_read_design(drawing.relationships.values())
+                drawing.shows().iter().any(pmi_target_reads_design)
             }),
         ),
         (
@@ -288,7 +288,15 @@ pub(super) fn leave_out(model: &mut Model) -> (Vec<String>, Vec<(ArenaName, Stri
     each(
         "drawings",
         fates(&mut model.drawings, |drawing| {
-            kept_if(references(drawing.relationships.values_mut()))
+            let Some(shows) = drawing.shows_mut() else {
+                return Fate::Untouched;
+            };
+            let dropped = drop_features(shows);
+            let cleared = targets(shows);
+            if dropped {
+                drawing.unstated = Some(crate::topology::Unstated::Members);
+            }
+            kept_if(dropped || cleared)
         }),
     );
     each(
@@ -410,15 +418,11 @@ fn scrub_pmi_definition(definition: &mut PmiDefinition) -> (bool, bool) {
             let mut dropped = false;
             let mut cleared = false;
             for zone in zones.iter_mut() {
-                let before = zone.projections.len();
-                zone.projections.retain(|projection| {
-                    !matches!(projection.end.entity, PmiTarget::Feature { .. })
-                });
-                dropped |= zone.projections.len() != before;
                 for projection in &mut zone.projections {
                     dropped |= drop_features(&mut projection.boundaries);
+                    dropped |= drop_features(&mut projection.end);
                     cleared |= targets(&mut projection.boundaries);
-                    cleared |= target(&mut projection.end);
+                    cleared |= targets(&mut projection.end);
                 }
             }
             (dropped, cleared)

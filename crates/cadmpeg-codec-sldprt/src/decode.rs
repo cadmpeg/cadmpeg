@@ -4535,7 +4535,7 @@ fn build_ir(
     let face_identities = topology
         .as_ref()
         .map_or(&[][..], |topology| &topology.face_identities);
-    ir.model.pmi = crate::swift::annotations(
+    ir.model.pmi.extend(crate::swift::annotations(
         ctx,
         scan,
         &mut annotations,
@@ -4543,7 +4543,7 @@ fn build_ir(
         face_identities,
         &histories,
         &mut pmi_losses,
-    )?;
+    )?);
     let native_appearance_plan = if solid {
         crate::appearance::visual_states::resolve(
             ctx,
@@ -5707,8 +5707,7 @@ fn project_design_history(
         length_unit,
     )?;
     losses.extend(notes);
-    ir.model.semantic_annotations =
-        crate::history::project::project_semantic_notes(&semantic_projection)?;
+    ir.model.pmi = crate::history::project::project_notes(histories)?;
     losses.extend(datums.offset_sides.losses());
     crate::history::project::project_feature_model(&semantic_projection, &datums)?
         .install(&mut ir.model, losses)?;
@@ -6438,7 +6437,7 @@ pub(crate) fn stamp_local_digests(
             _ => {}
         }
     }
-    if !ir.model.pmi.is_empty() {
+    if ir.model.pmi.iter().any(crate::swift::supplies) {
         if let Ok(hash) = crate::writer::pmi_local_sha256(ir) {
             if let Some(source) = &mut ir.source {
                 source.attributes.insert(

@@ -378,6 +378,8 @@ fn a_typed_operation_with_fewer_operands_leaves_out_its_definition_and_dependenc
         bodies: Some(bodies.iter().map(|key| body(key)).collect()),
         tessellations: Vec::new(),
         origin: StoredOrigin::Base {},
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
     };
     let dependency = FeatureId::mint("test:design:feature#sketch").expect("valid id");
     let fewer = project_fillet(base(), Vec::new(), vec![dependency.clone()], stored(&["a"]));
@@ -420,6 +422,8 @@ fn the_outputs_of_a_feature_are_carried_by_its_stored_geometry_or_state() {
             bodies: Some(vec![body("elsewhere")]),
             tessellations: Vec::new(),
             origin: StoredOrigin::Base {},
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
         },
     );
     assert_eq!(cut_by_itself(&stored, FILLET), Some(Vec::new()));

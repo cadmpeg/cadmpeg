@@ -40,9 +40,10 @@ use crate::design::dimension::Dimension;
 use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
-use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
 use crate::design::names::NameKind;
 use crate::design::ops::datum::{Datum, DatumElement};
+use crate::design::options::NativeOption;
 use crate::design::parameter::{DesignParameter, ParameterDefinition, Tolerance};
 use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::design::scope::DesignScope;
@@ -394,6 +395,8 @@ fn document() -> CadIr {
             DimensionModifier::Other(cadmpeg_core::nonblank_literal!("Auxiliary")),
             DimensionModifier::Reference,
             DimensionModifier::Other(cadmpeg_core::nonblank_literal!("CONTROLLED RADIUS")),
+            DimensionModifier::Other(cadmpeg_core::nonblank_literal!("Envelope Requirement")),
+            DimensionModifier::Other(cadmpeg_core::nonblank_literal!("independency")),
             DimensionModifier::Other(cadmpeg_core::nonblank_literal!("flat")),
         ]
         .into(),
@@ -580,6 +583,8 @@ fn other_texts_take_their_arms() {
         [
             DimensionModifier::Reference,
             DimensionModifier::ControlledRadius,
+            DimensionModifier::Envelope,
+            DimensionModifier::Independency,
             DimensionModifier::Other(cadmpeg_core::nonblank_literal!("flat")),
         ]
         .into()
@@ -595,6 +600,42 @@ fn other_texts_take_their_arms() {
             &ToleranceZoneForm::Spherical,
             &ToleranceZoneForm::Other("square".to_owned()),
         ]
+    );
+}
+
+/// A selection that either map of a stored feature's options holds takes the
+/// spelling of every other selection.
+#[test]
+fn a_selection_in_a_stored_features_options_is_normalized() {
+    let spelled = |picks| {
+        BTreeMap::from([(
+            crate::codec_name!("fcstd:Context"),
+            NativeOption::List(vec![NativeOption::OrderedSelection(Selection {
+                at: Anchor::Input,
+                picks,
+                native: None,
+            })]),
+        )])
+    };
+    let one_term = || spelled(rule(vec![explicit(vec![xy_plane()])]));
+    let mut ir = document();
+    ir.design.features[1].definition.operation = FeatureOperation::Stored {
+        bodies: None,
+        tessellations: Vec::new(),
+        origin: StoredOrigin::Base {},
+        native_options: one_term(),
+        source_settings: one_term(),
+    };
+    normalize(&mut ir).unwrap();
+    assert_eq!(
+        ir.design.features[1].definition.operation,
+        FeatureOperation::Stored {
+            bodies: None,
+            tessellations: Vec::new(),
+            origin: StoredOrigin::Base {},
+            native_options: spelled(named(vec![xy_plane()])),
+            source_settings: spelled(named(vec![xy_plane()])),
+        }
     );
 }
 
@@ -1123,7 +1164,7 @@ fn a_target_into_the_evaluation_its_path_selects_states_none() {
 
 #[test]
 fn drawing_and_annotation_references_take_the_one_spelling() {
-    use crate::drawings::{Drawing, DrawingKind};
+    use crate::drawings::{Drawing, DrawingDefinition, View};
     use crate::references::{ReferenceEntity, ReferenceSelection, ReferenceTarget};
     use crate::semantic_annotations::{SemanticAnnotation, SemanticAnnotationKind};
     let reference = |configuration: &str| {
@@ -1136,17 +1177,18 @@ fn drawing_and_annotation_references_take_the_one_spelling() {
     };
     let role = NonBlankString::new("References").unwrap();
     let mut ir = placed();
-    let mut drawing = Drawing::new(
+    let mut view = View::default();
+    view.shows.push(InstanceTarget {
+        state: Some(state(Some("base"), after_body())),
+        ..InstanceTarget::new(PmiTarget::unresolved(
+            crate::codec_id!("test"),
+            cadmpeg_core::nonblank_literal!("part"),
+        ))
+    });
+    ir.model.drawings.push(Drawing::new(
         id("drawing", "view"),
-        crate::ids::Identity::new("test:source:object#view").unwrap(),
-        DrawingKind::View,
-        Some("View".to_owned()),
-        None,
-    );
-    drawing
-        .relationships
-        .insert(role.clone(), reference("base"));
-    ir.model.drawings.push(drawing);
+        DrawingDefinition::View(Box::new(view)),
+    ));
     let mut note = SemanticAnnotation::new(
         id("annotation", "note"),
         crate::ids::Identity::new("test:source:object#note").unwrap(),
@@ -1171,7 +1213,11 @@ fn drawing_and_annotation_references_take_the_one_spelling() {
     let annotation = &ir.model.semantic_annotations[0].references;
     assert_eq!(
         [
-            states(&ir.model.drawings[0].relationships[&role]),
+            ir.model.drawings[0]
+                .shows()
+                .iter()
+                .map(|target| target.state.clone())
+                .collect::<Vec<_>>(),
             states(&annotation[&role]),
             states(&annotation[&NonBlankString::new("Other").unwrap()]),
         ],
