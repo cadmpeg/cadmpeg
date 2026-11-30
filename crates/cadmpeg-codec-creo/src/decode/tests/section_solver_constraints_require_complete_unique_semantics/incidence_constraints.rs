@@ -2,12 +2,12 @@
 
 use super::super::{declared_solver_rows, section_skamp_constraints};
 use super::fixtures::base_definition;
+use crate::decode::section::SectionGeometry;
 use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints_for_geometry;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchEntityId, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchLocus,
+    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchEntityId, SketchId, SketchLocus,
 };
 use std::collections::BTreeMap;
 
@@ -49,16 +49,18 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("point").expect("nonempty source identity"),
-            ),
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("point")
+                    .expect("nonempty source identity"),
+            },
         ),
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("point").expect("nonempty source identity"),
-            ),
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("point")
+                    .expect("nonempty source identity"),
+            },
         ),
     ]);
     assert_eq!(
@@ -88,9 +90,10 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
     let missing_point_geometry = BTreeMap::from([(
         SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
             .expect("valid test fixture"),
-        SketchGeometry::native(
-            cadmpeg_core::text::NonBlankString::new("point").expect("nonempty source identity"),
-        ),
+        SectionGeometry::Native {
+            native_kind: cadmpeg_core::text::NonBlankString::new("point")
+                .expect("nonempty source identity"),
+        },
     )]);
     assert!(matches!(
         crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
@@ -258,28 +261,25 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, 0.0),
-                end: Point2::new(1.0, 0.0),
-            })
-            .expect("valid test fixture"),
+            SectionGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))
+                .expect("valid test fixture"),
         ),
         (
             native_endpoint.clone(),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("solver_only_section_entity")
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("solver_only_section_entity")
                     .expect("nonempty source identity"),
-            ),
+            },
         ),
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-                center: Point2::new(0.0, 0.0),
-                radius: Length::new(1.0).expect("finite length fixture"),
-                start_angle: Angle::new(0.0).expect("finite angle fixture"),
-                end_angle: Angle::new(std::f64::consts::FRAC_PI_2).expect("finite angle fixture"),
-            })
+            SectionGeometry::arc(
+                Point2::new(0.0, 0.0),
+                Length::new(1.0).expect("finite length fixture"),
+                Angle::new(0.0).expect("finite angle fixture"),
+                Angle::new(std::f64::consts::FRAC_PI_2).expect("finite angle fixture"),
+            )
             .expect("valid test fixture"),
         ),
     ]);
@@ -392,9 +392,10 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
     unresolved_arc_geometry.insert(
         SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
             .expect("valid test fixture"),
-        SketchGeometry::native(
-            cadmpeg_core::text::NonBlankString::new("arc").expect("nonempty source identity"),
-        ),
+        SectionGeometry::Native {
+            native_kind: cadmpeg_core::text::NonBlankString::new("arc")
+                .expect("nonempty source identity"),
+        },
     );
     let inactive = crate::decode::with_service_context(|ctx| {
         section_skamp_constraints_for_geometry(
@@ -444,10 +445,10 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
     unresolved_arc_geometry.insert(
         SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
             .expect("valid test fixture"),
-        SketchGeometry::native(
-            cadmpeg_core::text::NonBlankString::new("solver_only_section_entity")
+        SectionGeometry::Native {
+            native_kind: cadmpeg_core::text::NonBlankString::new("solver_only_section_entity")
                 .expect("nonempty source identity"),
-        ),
+        },
     );
     assert_eq!(
         *(crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
@@ -635,17 +636,18 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("line").expect("nonempty source identity"),
-            ),
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("line")
+                    .expect("nonempty source identity"),
+            },
         ),
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("circle")
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("circle")
                     .expect("nonempty source identity"),
-            ),
+            },
         ),
     ]);
     assert_eq!(
@@ -721,25 +723,26 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:97".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("point").expect("nonempty source identity"),
-            ),
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("point")
+                    .expect("nonempty source identity"),
+            },
         ),
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:98".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("circle")
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("circle")
                     .expect("nonempty source identity"),
-            ),
+            },
         ),
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("circle")
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("circle")
                     .expect("nonempty source identity"),
-            ),
+            },
         ),
     ]);
     assert_eq!(
