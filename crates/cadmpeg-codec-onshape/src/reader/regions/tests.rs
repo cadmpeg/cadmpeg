@@ -6,7 +6,9 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 fn edge(name: &str, geometry: Value) -> Edge {
     let record = serde_json::Map::from_iter([("geometry".into(), geometry)]);
-    Edge::new(name.to_owned(), &Value::Object(record)).unwrap()
+    let id = SketchEntityId::mint(name)
+        .or_else(|_| SketchEntityId::mint(format!("synthetic:model:sketch-entity#{name}")));
+    Edge::new(id.unwrap(), &Value::Object(record)).unwrap()
 }
 
 fn half_ring(ellipse: bool, from: f64, to: f64, reverse: bool) -> Ring {
@@ -234,8 +236,8 @@ fn unrelated_semicircle_does_not_enclose_the_rectangle_hole_witness() {
         &mut Recovery::default(),
     )
     .unwrap();
-    assert_eq!(region["outer_boundary"].as_array().unwrap().len(), 4);
-    assert_eq!(region["hole_boundaries"].as_array().unwrap().len(), 1);
+    assert_eq!(region.outer.len(), 4);
+    assert_eq!(region.holes.len(), 1);
 }
 
 #[test]
@@ -328,30 +330,25 @@ fn cached_topology_still_charges_cumulative_output_and_work() {
 }
 
 /// Twice the signed area of a boundary made of line uses and one full circle.
-fn signed_area(sketches: &[super::super::sketch::SolvedSketch], boundary: &Value) -> f64 {
-    let uses = boundary.as_array().unwrap();
-    let find = |id: &Value| {
+fn signed_area(sketches: &[super::super::sketch::SolvedSketch], uses: &[RingUse]) -> f64 {
+    let find = |id: &SketchEntityId| {
         sketches
             .iter()
             .flat_map(|sketch| sketch.entities.iter())
-            .find(|entity| entity.id.as_str() == id.as_str().unwrap())
+            .find(|entity| entity.id == *id)
             .map(|entity| entity.geometry.json())
             .unwrap()
     };
-    if let [one] = uses.as_slice() {
-        let radius = find(&one["entity"])["radius"].as_f64().unwrap();
-        let sign = if one["reversed"].as_bool().unwrap() {
-            -1.0
-        } else {
-            1.0
-        };
+    if let [one] = uses {
+        let radius = find(&one.entity)["radius"].as_f64().unwrap();
+        let sign = if one.reversed { -1.0 } else { 1.0 };
         return sign * 2.0 * PI * radius * radius;
     }
     uses.iter()
         .map(|u| {
-            let g = find(&u["entity"]);
+            let g = find(&u.entity);
             let point = |key: &str| [g[key]["u"].as_f64().unwrap(), g[key]["v"].as_f64().unwrap()];
-            let (a, b) = if u["reversed"].as_bool().unwrap() {
+            let (a, b) = if u.reversed {
                 (point("end"), point("start"))
             } else {
                 (point("start"), point("end"))
@@ -376,11 +373,11 @@ fn exterior_region_orients_the_outer_ring_counterclockwise_and_the_hole_clockwis
             &mut Recovery::default(),
         )
         .unwrap();
-        let outer = signed_area(&sketches, &region["outer_boundary"]);
+        let outer = signed_area(&sketches, &region.outer);
         assert!((outer - 8.0).abs() < 1e-9, "outer {outer}");
-        let hole = signed_area(&sketches, &region["hole_boundaries"][0]);
+        let hole = signed_area(&sketches, &region.holes[0]);
         assert!(hole < 0.0, "hole {hole}");
-        assert_eq!(region["hole_boundaries"][0][0]["reversed"], json!(true));
+        assert!(region.holes[0][0].reversed);
     }
 }
 
@@ -395,15 +392,8 @@ fn oriented_returns_the_requested_sense_from_either_stored_sense() {
                 edges: uses
                     .iter()
                     .map(|u| {
-                        let (e, _) = ring
-                            .edges
-                            .iter()
-                            .find(|(e, _)| u["entity"].as_str() == Some(e.id.as_str()))
-                            .unwrap();
-                        (
-                            edge(&e.id, e.geometry.clone()),
-                            u["reversed"].as_bool().unwrap(),
-                        )
+                        let (e, _) = ring.edges.iter().find(|(e, _)| u.entity == e.id).unwrap();
+                        (edge(e.id.as_str(), e.geometry.clone()), u.reversed)
                     })
                     .collect(),
             };
@@ -414,8 +404,8 @@ fn oriented_returns_the_requested_sense_from_either_stored_sense() {
                 let flipped: Vec<_> = ring.boundary().into_iter().rev().collect();
                 assert_eq!(uses.len(), flipped.len());
                 for (got, old) in uses.iter().zip(&flipped) {
-                    assert_eq!(got["entity"], old["entity"]);
-                    assert_ne!(got["reversed"], old["reversed"]);
+                    assert_eq!(got.entity, old.entity);
+                    assert_ne!(got.reversed, old.reversed);
                 }
             }
         }
@@ -512,7 +502,7 @@ fn only_a_constraint_of_the_region_sketch_states_a_contact() {
         assert_eq!(
             edges[0]
                 .tangent_peers
-                .contains("synthetic:model:sketch-entity#1"),
+                .contains(&SketchEntityId::mint("synthetic:model:sketch-entity#1").unwrap()),
             attached,
             "{constraint_sketch}"
         );
