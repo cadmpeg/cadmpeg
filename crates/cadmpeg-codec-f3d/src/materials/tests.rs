@@ -485,7 +485,6 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
         &[appearance],
         &[assignment],
         &std::collections::HashMap::new(),
-        &std::collections::HashMap::new(),
         &[first, second],
     )
     .expect("blob-qualified material binding");
@@ -1698,7 +1697,10 @@ fn protein_revision_suffix_distinguishes_visual_record_identity() {
 /// decoding runs.
 fn appearance_loss_report() -> cadmpeg_ir::codec::DecodeBody {
     cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(false),
+        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            false,
+        ),
         coverage: cadmpeg_ir::report::decode::Coverage::default(),
         losses: vec![F3dLossCode::MaterialNotTransferred.note(
             "Materials/appearances (.protein assets, ACT/design assignments) were not \

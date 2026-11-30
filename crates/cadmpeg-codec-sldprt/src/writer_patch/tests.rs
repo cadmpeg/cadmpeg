@@ -1002,7 +1002,7 @@ fn every_pass_of_a_write_patches_against_one_partition_decode() {
         let ctx = cadmpeg_core::decode::DecodeContext::new(
             &arena,
             &policy,
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
         );
         let input = records
             .iter()

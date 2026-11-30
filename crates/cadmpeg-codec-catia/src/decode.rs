@@ -437,7 +437,10 @@ fn finish_decode(
         &modeling_graph_scope,
     )?;
     if sheet_count != 0 {
-        report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::full(true);
+        report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        );
         report
             .losses
             .push(CatiaLossCode::TopologySheetComponentsInferred.note(format!(

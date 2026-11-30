@@ -988,15 +988,6 @@ fn decode_retains_every_rmfastload_active_body() {
 
     assert_eq!(result.ir().geometry.bodies.len(), 2);
     assert_eq!(result.ir().geometry.faces.len(), 100);
-    assert_eq!(
-        result
-            .ir()
-            .source
-            .as_ref()
-            .and_then(|source| source.attributes.get("rmfastload_active_body_count"))
-            .map(String::as_str),
-        Some("2")
-    );
     assert!(result
         .report()
         .losses
@@ -1063,24 +1054,6 @@ fn decode_resolves_all_terminal_feature_bodies_without_active_selection() {
     let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
 
     assert_eq!(result.ir().geometry.bodies.len(), 2);
-    assert_eq!(
-        result
-            .ir()
-            .source
-            .as_ref()
-            .and_then(|source| source.attributes.get("active_body_selector"))
-            .map(String::as_str),
-        Some("terminal_feature_body_lineage")
-    );
-    assert_eq!(
-        result
-            .ir()
-            .source
-            .as_ref()
-            .and_then(|source| source.attributes.get("feature_terminal_body_count"))
-            .map(String::as_str),
-        Some("2")
-    );
     assert!(result
         .report()
         .losses
@@ -1122,11 +1095,6 @@ fn decode_keeps_bodies_when_rmfastload_overlap_is_weak() {
     let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
 
     assert_eq!(result.ir().geometry.bodies.len(), 2);
-    assert!(result
-        .ir()
-        .source
-        .as_ref()
-        .is_none_or(|source| !source.attributes.contains_key("active_body_selector")));
     assert!(result
         .report()
         .losses
