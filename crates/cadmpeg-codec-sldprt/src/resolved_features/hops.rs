@@ -18,6 +18,7 @@ const MAX_VECTOR_HOPS: u32 = 64;
 
 /// The bytes that can lie between the end of a hop's `moFR_c` object and the
 /// next hop: its own words, and a null entry.
+// resource-cap: MAX_HOP_GAP = N
 const MAX_HOP_GAP: usize = 20;
 
 /// The zero bytes that follow the entries of a vector in every form.
