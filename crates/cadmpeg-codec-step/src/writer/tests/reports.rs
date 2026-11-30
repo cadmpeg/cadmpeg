@@ -856,8 +856,8 @@ fn writer_reports_reduced_tessellation_metadata_and_body_links() {
             vec![cadmpeg_ir::tessellation::TessellationChannel::new(
                 cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
                 2,
-                1,
-                0,
+                cadmpeg_ir::codec_name!("test:channel"),
+                None,
                 vec![0; 6],
             )
             .expect("valid channel")],

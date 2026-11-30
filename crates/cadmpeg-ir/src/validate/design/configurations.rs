@@ -263,7 +263,7 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
                     ),
                 );
             }
-            check_parameter_override_fields(value, parameter.as_str(), id, findings);
+            check_parameter_override_fields(index, value, parameter.as_str(), id, findings);
         }
     }
 }
@@ -591,7 +591,7 @@ fn check_overrides(
             }
             Some(_) => {}
         }
-        check_parameter_override_fields(value, key, holder, findings);
+        check_parameter_override_fields(index, value, key, holder, findings);
     }
     for (feature, state) in &overrides.features {
         check_feature_override(index, holder, feature.as_str(), state, findings);
@@ -625,11 +625,25 @@ fn check_overrides(
 }
 
 fn check_parameter_override_fields(
+    index: &DesignRecords<'_>,
     value: &ParameterOverride,
     parameter: &str,
     holder: &str,
     findings: &mut Vec<Finding>,
 ) {
+    if let (Some(record), Some(stated)) = (index.parameters.get(parameter), &value.value) {
+        if !super::parameter_records::follows_kind(&record.kind, stated) {
+            super::error(
+                findings,
+                holder,
+                crate::rule!(
+                    "design.override-value-does-not-follow-kind",
+                    "override of {parameter} states {stated:?}, which does not follow its kind {:?}",
+                    record.kind
+                ),
+            );
+        }
+    }
     if value.expression.is_none() && value.value.is_none() {
         super::error(
             findings,
@@ -861,7 +875,7 @@ fn check_definition_override(
                 super::error(
                     findings,
                     holder,
-                    crate::rule!("design.part-number-document-name-neither-definition", "part number of {definition} is the document name, but neither the definition nor the override states a `Title` or a source name"),
+                    crate::rule!("design.part-number-document-name-neither-definition", "part number of {definition} is the document name, but neither the definition nor the override states a `title` or a source name"),
                 );
             }
             let stored = record.is_some_and(|record| {

@@ -4748,8 +4748,6 @@
       },
       "source": {
         "attributes": {
-          "active_body_selector": "rmfastload_object_id_membership",
-          "rmfastload_active_body_count": "2",
           "rmfastload_hits": "100"
         },
         "identity": {

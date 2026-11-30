@@ -127,7 +127,7 @@ pub(super) fn check_design<'a>(
     let mut index = DesignIndex::with_records(records);
     if ir.design.is_empty() {
         linkage::check_scope(ir, findings);
-        linkage::check_identities(ir, findings);
+        linkage::check_identities(ir, ids, findings);
         return Ok(index);
     }
     let records = &index.records;

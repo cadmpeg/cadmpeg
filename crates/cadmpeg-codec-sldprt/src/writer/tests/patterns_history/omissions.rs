@@ -9,7 +9,7 @@ fn semantic_writer_keeps_stored_linear_pattern_instances_and_names_omissions() {
         FeatureDefinition, FeatureOperation,
     };
     let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x42, "Contents/Keywords", br#"<Keywords>
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords>
         <Feature Name="Seed" Type="NativeSeed" id="7"/>
         <Pattern Name="Rows" Type="LinearPattern" id="18" Seeds="7" Direction="1,0,0"><Dimension Name="Count">3</Dimension><Dimension Name="Spacing">10mm</Dimension></Pattern>
     </Keywords>"#));

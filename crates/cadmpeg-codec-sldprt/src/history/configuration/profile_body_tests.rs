@@ -26,7 +26,7 @@ fn decoded() -> (CadIr, cadmpeg_ir::SourceFidelity, ExactProfiles) {
     let mut file = sldprt_with_nested_sketch_profiles(&triangle_body(), 2);
     file.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default" id="0" SourceIndex="0"/><Sketch Name="Sketch1" Type="Sketch" id="0"/></Keywords>"#,
     ));
     let stream = scan(&file)

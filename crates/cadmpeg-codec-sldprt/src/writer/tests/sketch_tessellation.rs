@@ -91,7 +91,7 @@ fn semantic_writer_round_trips_planar_and_spatial_sketch_space() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Sketch Name="Spatial path" Type="3DSketch" id="40"/>
             <Sketch Name="Profile" Type="Sketch" id="41"/>
@@ -683,7 +683,7 @@ fn semantic_writer_round_trips_all_supported_lanes_together() {
         "Contents/DisplayLists",
         &display_list_payload(),
     ));
-    source.extend(make_block(0x42, "Contents/Keywords", br#"<Keywords Name="Bracket"><Configuration Name="Default" Material="Steel"/><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">12.5mm</Dimension></Extrusion></Keywords>"#));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords Name="Bracket"><Configuration Name="Default" Material="Steel"/><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">12.5mm</Dimension></Extrusion></Keywords>"#));
     source.extend(make_block(0x77, "Contents/CustomData", b"opaque-state"));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
@@ -906,8 +906,8 @@ fn semantic_writer_expands_indexed_tessellation() {
         vec![TessellationChannel::new(
             cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
             1,
-            7,
-            2,
+            cadmpeg_ir::codec_name!("sldprt:7"),
+            Some(2),
             vec![10, 11, 12, 13],
         )
         .expect("valid channel")],

@@ -104,7 +104,6 @@
         "native.fcstd.attachments": 15,
         "native.fcstd.byte_coverage": 1,
         "native.fcstd.carrier_census": 5,
-        "native.fcstd.design_census": 6,
         "native.fcstd.document": 1,
         "native.fcstd.element_maps": 2,
         "native.fcstd.entries": 12,

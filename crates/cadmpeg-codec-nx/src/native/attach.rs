@@ -589,7 +589,7 @@ fn attach_records(
         annotations,
     )?;
     attach_feature_operations(ctx, ir, model, annotations, losses)?;
-    expressions::attach_block_dimension_parameter_consumers(
+    expressions::attach_block_dimension_parameters(
         ir,
         &model.features.feature_block_dimensions,
         annotations,

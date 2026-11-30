@@ -140,7 +140,7 @@ pub(super) fn resolved_features(
             Feature::Sketch(sketch) => {
                 let reference = super::sketch::take_id(&mut archive, &mut plane_reference);
                 let profile =
-                    super::sketch::profile_feature(&mut archive, sketch, &mut next_id, reference)?;
+                    super::sketch::profile_feature(&mut archive, sketch, &mut next_id, reference);
                 profiles.push((sketch.feature_id, profile));
             }
             Feature::Extrusion(extrusion) => {

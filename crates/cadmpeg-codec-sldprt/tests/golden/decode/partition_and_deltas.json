@@ -104,7 +104,6 @@
           "appearance": "sldprt:appearance:entity53#900",
           "channels": {},
           "id": "sldprt:appearance:binding#face:700:900",
-          "object_type": "Face",
           "source_entity_id": "700",
           "target": {
             "entity": {
