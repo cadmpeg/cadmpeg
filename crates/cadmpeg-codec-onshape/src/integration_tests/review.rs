@@ -188,6 +188,18 @@ fn latest_refused_variable_binding_blocks_later_consumers() {
         });
         let result = decode(&bytes);
         let wire = wire(&result);
+        if replacement == "missing-name" {
+            let parameter = wire["design"]["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|parameter| {
+                    parameter["source_settings"]["onshape:source_expression"]["value"]["value"]
+                        == "#span"
+                })
+                .expect("the consuming parameter");
+            assert_eq!(parameter["definition"]["value"]["kind"], "source");
+        }
         assert_eq!(kind(&wire, 2), "native");
         assert_eq!(kind(&wire, 3), "native");
         assert!(result
@@ -197,6 +209,59 @@ fn latest_refused_variable_binding_blocks_later_consumers() {
             .any(|l| l.message.contains("unresolved latest binding")));
         assert!(loss(&result, "onshape/history.not-supported", Charge::Note));
         validate(result);
+    }
+}
+
+#[test]
+fn unreadable_assignment_blocks_binding_until_a_later_assignment() {
+    for missing in ["name", "id"] {
+        for recovered in [false, true] {
+            let bytes = edit(&fixture("plate-fillet"), |path, value| {
+                if !path.ends_with("features.json") {
+                    return;
+                }
+                let features = value["features"].as_array_mut().unwrap();
+                parameter(&mut features[1], "depth")["expression"] = json!("#span");
+                let mut damaged = variable("span", "damaged", "LENGTH", "2 mm");
+                if missing == "name" {
+                    damaged["parameters"]
+                        .as_array_mut()
+                        .unwrap()
+                        .retain(|p| p["parameterId"] != "name");
+                } else {
+                    damaged.as_object_mut().unwrap().remove("featureId");
+                }
+                features.insert(1, variable("span", "original", "LENGTH", "1 mm"));
+                features.insert(2, damaged);
+                if recovered {
+                    features.insert(3, variable("span", "recovered", "LENGTH", "3 mm"));
+                }
+            });
+            let result = decode(&bytes);
+            let wire = wire(&result);
+            let parameter = wire["design"]["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|parameter| {
+                    parameter["source_settings"]["onshape:source_expression"]["value"]["value"]
+                        == "#span"
+                })
+                .expect("the consuming parameter");
+            assert_eq!(
+                parameter["definition"]["value"]["kind"],
+                if recovered { "neutral" } else { "source" },
+                "{missing}"
+            );
+            if !recovered {
+                assert!(loss(
+                    &result,
+                    "onshape/parameter.expression-text",
+                    Charge::Note
+                ));
+            }
+            validate(result);
+        }
     }
 }
 
@@ -897,10 +962,10 @@ fn unresolved_variables_refuse_sketch_dimension_values_and_leave_inactive_values
                 .iter()
                 .find(|parameter| parameter["owner"]["value"] == consumer)
                 .unwrap();
-            assert_eq!(definition["definition"]["value"]["kind"], "source");
+            assert_eq!(definition["definition"]["value"]["kind"], "neutral");
             assert_eq!(
-                definition["definition"]["value"]["value"]["tokens"][0]["value"],
-                "#span"
+                definition["definition"]["value"]["value"]["refs"][0]["target"]["value"],
+                crate::reader::id("parameter", "replacement")
             );
             assert!(definition.get("value").is_none());
         } else {

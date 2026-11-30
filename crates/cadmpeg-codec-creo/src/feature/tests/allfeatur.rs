@@ -895,10 +895,6 @@ fn scan_distinguishes_null_and_referenced_family_tables() {
     assert_eq!(configuration[0].fields().unwrap()["pointer_kind"], "null");
     assert!(configuration[0].fields().unwrap()["table_entity_id"].is_null());
     assert_eq!(
-        decoded.ir().source.as_ref().unwrap().attributes["configuration_state"],
-        "none"
-    );
-    assert_eq!(
         wire::coverage_count(
             decoded.report(),
             crate::coverage::DECODED_CONFIGURATION_DRIVER_TABLE_REFERENCE_COUNT.as_str()
@@ -940,10 +936,6 @@ fn scan_distinguishes_null_and_referenced_family_tables() {
     assert_eq!(
         configuration[0].fields().unwrap()["table_entity_id"],
         0x0123
-    );
-    assert_eq!(
-        decoded.ir().source.as_ref().unwrap().attributes["configuration_state"],
-        "driver_table_unresolved"
     );
     assert_eq!(
         wire::coverage_count(

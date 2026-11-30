@@ -29,22 +29,62 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "primitive",
                 "value": {
-                  "family": "primitive"
+                  "native_options": {},
+                  "output": {},
+                  "shape": {
+                    "kind": "box",
+                    "value": {
+                      "size": [
+                        null,
+                        null,
+                        null
+                      ]
+                    }
+                  },
+                  "source_settings": {}
                 }
               }
             },
             "id": "nx:feature-history:feature#0000000000-0000000000",
             "name": "BLOCK",
-            "native_ref": "nx:feature-history:operation-label#0000000000-0000000000"
+            "native_ref": "nx:feature-history:operation-label#0000000000-0000000000",
+            "unstated": "members"
           },
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "combine",
                 "value": {
-                  "family": "combine"
+                  "native_options": {},
+                  "op": {
+                    "kind": "join"
+                  },
+                  "source_settings": {},
+                  "target": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-index#6466"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-indices#6476,127"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
@@ -125,7 +165,6 @@
         "physics_scenes": [],
         "pmi": [],
         "point_clouds": [],
-        "presentation_documents": [],
         "presentation_layers": [],
         "product_definitions": [
           {
@@ -135,7 +174,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -145,8 +183,7 @@
         "rigid_bodies": [],
         "semantic_annotations": [],
         "solver_settings": [],
-        "tessellations": [],
-        "view_presentations": []
+        "tessellations": []
       },
       "native": {
         "nx": {
@@ -494,7 +531,7 @@
       "scope": {
         "design": true,
         "model": true,
-        "process": true
+        "process": false
       },
       "source": {
         "attributes": {},
@@ -554,6 +591,30 @@
           },
           "message": "No B-rep geometry was transferred: no gate-passing analytic carrier was found in the embedded Parasolid streams (they may hold only B-spline/procedural geometry this codec does not yet type). The streams are preserved verbatim as unknown passthrough records.",
           "severity": "blocking"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "feature.suppression-unresolved",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "The decoder reads no suppression state of the 2 NX feature operation(s).",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "feature.construction-incomplete",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "The decoder does not read every operand of these NX feature operations: BLOCK (1), UNITE (1).",
+          "severity": "warning"
         }
       ],
       "notes": [
@@ -563,7 +624,7 @@
       ],
       "transfer": {
         "geometry_transferred": false,
-        "kind": "full"
+        "kind": "design"
       },
       "transfer_ledger": {
         "entries": []

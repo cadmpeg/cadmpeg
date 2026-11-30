@@ -113,7 +113,7 @@ fn a_full_turn_circular_pattern_of_features_fits_its_count_in_the_turn() {
     assert_eq!(
         layout.angular.spacing,
         Spacing::Fit {
-            count: Dimension::Literal(6)
+            count: Some(Dimension::Literal(6))
         }
     );
     assert_eq!(layout.radial, None);
@@ -139,6 +139,7 @@ fn a_full_turn_circular_pattern_of_features_fits_its_count_in_the_turn() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = typed.sketches.records;
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
     ir.design.sketch_entities = typed.sketches.entities;
     ir.design.sketch_constraints = typed.sketches.constraints;
     assert_no_design_findings(&ir);
@@ -152,8 +153,6 @@ fn a_partial_turn_circular_pattern_stays_unresolved() {
         timeline_feature(&timeline, "CirPattern1")
             .definition
             .operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Pattern
-        }
+        FeatureOperation::unresolved(OperationFamily::Pattern)
     );
 }

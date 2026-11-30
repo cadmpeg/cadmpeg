@@ -578,7 +578,7 @@ fn auxiliary_edit_retains_opaque_partition_payload() {
         "Contents/Config-0-Partition",
         0,
     ));
-    source.extend(anchored_cache_cell(100, 10, "Contents/Keywords", 0xff));
+    source.extend(anchored_cache_cell(100, 10, "swXmlContents/KeyWords", 0xff));
     source = native_envelope_fixture(&source);
     let source_scan = crate::test_support::container::scan(&source);
     let source_cache = source_scan
@@ -606,13 +606,6 @@ fn auxiliary_edit_retains_opaque_partition_payload() {
             .parameters
             .insert(cadmpeg_core::nonblank_literal!("Depth"), "30000mm".into());
     });
-    decoded.ir_mut().model.configurations[0]
-        .parameter_values
-        .insert(
-            cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#configuration-only")
-                .expect("identity grammar"),
-            cadmpeg_ir::features::parameters::ParameterValue::Integer(3),
-        );
     {
         let source_fidelity = decoded.source_fidelity_mut();
         let mut annotations =
@@ -630,7 +623,7 @@ fn auxiliary_edit_retains_opaque_partition_payload() {
     );
 
     let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
+    crate::test_support::plan_fixture_write_with_native_envelope(
         decoded.ir(),
         decoded.source_fidelity(),
         &mut encoded,
@@ -675,7 +668,7 @@ fn auxiliary_edit_retains_opaque_partition_payload() {
     let keywords_directory = written_scan
         .directory
         .iter()
-        .find(|entry| entry.name == "Contents/Keywords")
+        .find(|entry| entry.name == "swXmlContents/KeyWords")
         .unwrap();
     assert_eq!(
         &keywords_directory.descriptor[..10],
@@ -1009,9 +1002,13 @@ fn every_pass_of_a_write_patches_against_one_partition_decode() {
         let ctx = cadmpeg_core::decode::DecodeContext::new(
             &arena,
             &policy,
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
         );
-        let input = SourceInput::of(&records);
+        let input = records
+            .iter()
+            .find(|record| record.id.as_str() == crate::SOURCE_IMAGE_ID)
+            .and_then(|record| record.data)
+            .map(SourceInput::new);
         let source = input.as_ref().map(|input| input.image(&ctx)).transpose()?;
         (0..count)
             .map(|_| {

@@ -2760,6 +2760,7 @@ fn names_only_own_entities(
     true
 }
 
+#[cfg(test)]
 pub(crate) fn project_relation_bindings(
     ctx: &DecodeContext<'_>,
     constraints: &mut Vec<SketchConstraint>,

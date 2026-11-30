@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::decode::analytic::equations::PlaneEquation;
+use crate::decode::operation::ExtrudeExtent;
 use crate::decode::sweep::extent::{
     blind_extrusion_from_carriers, generated_rectilinear_plane_extent, ExtrusionCarrierSpan,
 };
 use crate::decode::sweep::planes::{generated_cap_plane_extent, ordered_parallel_cap_extent};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::NonZeroLength;
 
 #[test]
 fn terminal_plane_orients_oppositely_parameterized_extrusion_carriers() {
@@ -27,15 +28,7 @@ fn terminal_plane_orients_oppositely_parameterized_extrusion_carriers() {
     assert_eq!(
         blind_extrusion_from_carriers(&carriers, &terminal_plane, None),
         Some((
-            ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: cadmpeg_ir::scalar::NonZeroLength::new(2.0)
-                            .expect("nonzero length fixture"),
-                    },
-                    draft: None,
-                },
-            },
+            ExtrudeExtent::OneSided(NonZeroLength::new(2.0).expect("nonzero length fixture")),
             [0.0, 1.0, 0.0],
         ))
     );
@@ -71,30 +64,14 @@ fn ordered_parallel_caps_define_blind_direction_and_depth() {
     assert_eq!(
         ordered_parallel_cap_extent(start, end),
         Some((
-            ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: cadmpeg_ir::scalar::NonZeroLength::new(10.0)
-                            .expect("nonzero length fixture"),
-                    },
-                    draft: None,
-                },
-            },
+            ExtrudeExtent::OneSided(NonZeroLength::new(10.0).expect("nonzero length fixture")),
             [0.0, 0.0, 1.0],
         ))
     );
     assert_eq!(
         ordered_parallel_cap_extent(end, start),
         Some((
-            ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: cadmpeg_ir::scalar::NonZeroLength::new(10.0)
-                            .expect("nonzero length fixture"),
-                    },
-                    draft: None,
-                },
-            },
+            ExtrudeExtent::OneSided(NonZeroLength::new(10.0).expect("nonzero length fixture")),
             [0.0, 0.0, -1.0],
         ))
     );
@@ -169,15 +146,7 @@ fn generated_table_cap_classes_bind_the_ordered_cap_planes() {
         )
         .expect("cap planes admitted"),
         Some((
-            ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: cadmpeg_ir::scalar::NonZeroLength::new(6.0)
-                            .expect("nonzero length fixture"),
-                    },
-                    draft: None,
-                },
-            },
+            ExtrudeExtent::OneSided(NonZeroLength::new(6.0).expect("nonzero length fixture")),
             [0.0, 0.0, 1.0],
         ))
     );
@@ -282,15 +251,7 @@ fn rectilinear_generated_planes_define_one_axial_extrusion_family() {
             )
             .expect("admitted extent"),
             Some((
-                ExtrudeExtent::OneSided {
-                    side: ExtrudeSide {
-                        termination: LinearTermination::Blind {
-                            length: cadmpeg_ir::scalar::NonZeroLength::new(42.0)
-                                .expect("nonzero length fixture"),
-                        },
-                        draft: None,
-                    },
-                },
+                ExtrudeExtent::OneSided(NonZeroLength::new(42.0).expect("nonzero length fixture")),
                 [0.0, -1.0, 0.0],
             ))
         );
@@ -305,15 +266,7 @@ fn rectilinear_generated_planes_define_one_axial_extrusion_family() {
             )
             .expect("admitted extent"),
             Some((
-                ExtrudeExtent::OneSided {
-                    side: ExtrudeSide {
-                        termination: LinearTermination::Blind {
-                            length: cadmpeg_ir::scalar::NonZeroLength::new(42.0)
-                                .expect("nonzero length fixture"),
-                        },
-                        draft: None,
-                    },
-                },
+                ExtrudeExtent::OneSided(NonZeroLength::new(42.0).expect("nonzero length fixture")),
                 [0.0, 1.0, 0.0],
             ))
         );
@@ -328,15 +281,7 @@ fn rectilinear_generated_planes_define_one_axial_extrusion_family() {
             )
             .expect("admitted extent"),
             Some((
-                ExtrudeExtent::OneSided {
-                    side: ExtrudeSide {
-                        termination: LinearTermination::Blind {
-                            length: cadmpeg_ir::scalar::NonZeroLength::new(42.0)
-                                .expect("nonzero length fixture"),
-                        },
-                        draft: None,
-                    },
-                },
+                ExtrudeExtent::OneSided(NonZeroLength::new(42.0).expect("nonzero length fixture")),
                 [0.0, -1.0, 0.0],
             ))
         );

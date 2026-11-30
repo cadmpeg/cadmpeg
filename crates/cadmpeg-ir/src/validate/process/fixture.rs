@@ -153,6 +153,7 @@ pub(super) fn machining(key: &str, class: OperationClass) -> Operation {
         suppressed: None,
         configuration_states: BTreeMap::new(),
         optional: None,
+        unstated: None,
         native_ref: None,
     }
 }
@@ -184,6 +185,7 @@ pub(super) fn tool(key: &str, class: ToolClass) -> Tool {
         material: None,
         chip_load: None,
         catalog: None,
+        unstated: None,
         native_ref: None,
     }
 }
@@ -258,6 +260,7 @@ pub(crate) fn document() -> CadIr {
         },
         work_offsets: Vec::new(),
         machine: Some(id("machine", "1")),
+        unstated: None,
         native_ref: None,
     });
     let mut mill = machining("mill", OperationClass::Milling(MillingClass::Side));
@@ -311,7 +314,7 @@ pub(crate) fn document() -> CadIr {
     process.features.push(MachiningFeature {
         id: id("feature", "hole"),
         name: None,
-        class: MachiningFeatureClass::RoundHole {},
+        class: MachiningFeatureClass::RoundHole,
         native_kind: native("hole"),
         geometry: Vec::new(),
         native_ref: None,
@@ -330,6 +333,7 @@ pub(crate) fn document() -> CadIr {
         name: None,
         nc: no_numbers(),
         technology: empty_technology(),
+        unstated: None,
         native_ref: None,
     });
     process.machines.push(Machine {
@@ -359,6 +363,7 @@ pub(crate) fn document() -> CadIr {
             extension: None,
             unit: None,
         },
+        unstated: None,
         native_ref: None,
     });
     process.parameters.push(parameter(

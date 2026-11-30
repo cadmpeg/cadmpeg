@@ -23,16 +23,17 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::CadIr;
 
+use super::records::Records;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
+use crate::records::feature::scope::DesignFeatureKind;
 
 const CENTIMETRES_TO_MILLIMETRES: f64 = 10.0;
 
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
+    records: &Records,
     definitions: &BTreeMap<String, ProductDefinitionId>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -44,13 +45,8 @@ pub(super) fn project(
     }) {
         return Ok(());
     }
-    let Some(namespace) = ir.native.namespace("f3d") else {
-        return Ok(());
-    };
-    let scopes =
-        namespace.arena_as_for_decode::<DesignParameterScope>(ctx, "design_parameter_scopes")?;
-    let settings = namespace
-        .arena_as_for_decode::<DesignSheetMetalSettings>(ctx, "design_sheet_metal_settings")?;
+    let scopes = &records.design_parameter_scopes;
+    let settings = &records.design_sheet_metal_settings;
     let legacy = ir
         .model
         .features

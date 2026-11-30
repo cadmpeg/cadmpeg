@@ -82,7 +82,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -97,7 +96,6 @@
             "step:product:occurrence#12"
           ],
           "part_number": "ROOT",
-          "representations": [],
           "source_name": "Root assembly",
           "storage": {
             "document": {},
@@ -114,7 +112,6 @@
           "native_ref": "#10",
           "occurrences": [],
           "part_number": "CHILD",
-          "representations": [],
           "source_name": "Child part",
           "storage": {
             "kind": "embedded"
@@ -124,8 +121,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {},
     "process": {
@@ -144,7 +140,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -242,7 +238,7 @@
     ],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

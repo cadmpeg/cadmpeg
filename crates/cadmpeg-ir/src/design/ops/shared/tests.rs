@@ -361,11 +361,11 @@ pub(in crate::design::ops) fn width_mode_samples() -> Vec<WidthMode> {
         WidthMode::Centered,
         WidthMode::Free,
         WidthMode::Gap {
-            distance: lit(nonnegative(0.5)),
+            distance: Some(lit(nonnegative(0.5))),
             from: Some(pair_element_samples().remove(0)),
         },
         WidthMode::Gap {
-            distance: lit(nonnegative(0.5)),
+            distance: Some(lit(nonnegative(0.5))),
             from: None,
         },
         WidthMode::Native(text("codec:native")),
@@ -384,19 +384,19 @@ pub(in crate::design::ops) fn path_position_samples() -> Vec<PathPosition> {
     vec![
         PathPosition::Free,
         PathPosition::Distance {
-            distance: lit(nonnegative(0.5)),
+            distance: Some(lit(nonnegative(0.5))),
             from_end: Some(lit(true)),
         },
         PathPosition::Distance {
-            distance: lit(nonnegative(0.5)),
+            distance: Some(lit(nonnegative(0.5))),
             from_end: None,
         },
         PathPosition::Percent {
-            fraction: lit(fraction(0.25)),
+            fraction: Some(lit(fraction(0.25))),
             from_end: Some(lit(true)),
         },
         PathPosition::Percent {
-            fraction: lit(fraction(0.25)),
+            fraction: Some(lit(fraction(0.25))),
             from_end: None,
         },
     ]
@@ -444,8 +444,8 @@ pub(in crate::design::ops) fn law_length_samples() -> Vec<Law<Length>> {
     vec![
         Law::Constant(lit(length(-1.5))),
         Law::Linear {
-            start: lit(length(-1.5)),
-            end: lit(length(-1.5)),
+            start: Some(lit(length(-1.5))),
+            end: Some(lit(length(-1.5))),
         },
         Law::Curve(selection(2)),
         Law::Expression(expression()),
@@ -483,8 +483,8 @@ pub(in crate::design::ops) fn law_fraction_samples() -> Vec<Law<Fraction>> {
     vec![
         Law::Constant(lit(fraction(0.25))),
         Law::Linear {
-            start: lit(fraction(0.25)),
-            end: lit(fraction(0.25)),
+            start: Some(lit(fraction(0.25))),
+            end: Some(lit(fraction(0.25))),
         },
         Law::Curve(selection(2)),
         Law::Expression(expression()),
@@ -496,8 +496,8 @@ pub(in crate::design::ops) fn law_angle_samples() -> Vec<Law<Angle>> {
     vec![
         Law::Constant(bound(1)),
         Law::Linear {
-            start: bound(1),
-            end: bound(1),
+            start: Some(bound(1)),
+            end: Some(bound(1)),
         },
         Law::Curve(selection(2)),
         Law::Expression(expression()),
@@ -512,11 +512,11 @@ pub(in crate::design::ops) fn span_length_samples() -> Vec<Span<Length>> {
             end: Box::new(limit_length_samples().remove(0)),
         },
         Span::Symmetric {
-            amount: lit(length(-1.5)),
+            amount: Some(lit(length(-1.5))),
             measure: Some(SymmetricMeasure::PerSide),
         },
         Span::Symmetric {
-            amount: lit(length(-1.5)),
+            amount: Some(lit(length(-1.5))),
             measure: None,
         },
     ]
@@ -544,6 +544,7 @@ pub(in crate::design::ops) fn limit_length_samples() -> Vec<Limit<Length>> {
         Limit::ToPlane(plane()),
         Limit::ToPoint(point_construction()),
         Limit::Native(text("codec:native")),
+        Limit::Unread,
     ]
 }
 
@@ -621,7 +622,7 @@ fn each_shared_enum_has_its_tag_form() {
     );
     assert_eq!(
         to_value(&WidthMode::Gap {
-            distance: lit(nonnegative(1.0)),
+            distance: Some(lit(nonnegative(1.0))),
             from: Some(PairElement::First),
         }),
         json!({

@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#[cfg(all(
+    feature = "fcstd",
+    feature = "step",
+    feature = "iges",
+    feature = "rhino",
+    feature = "usd",
+    feature = "f3d"
+))]
+mod fcstd_gui_state;
 mod history_bodies;
 #[cfg(any(feature = "nx", feature = "sldprt"))]
 mod registry_golden_admissions;

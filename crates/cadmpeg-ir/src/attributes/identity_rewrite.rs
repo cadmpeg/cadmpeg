@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rewrite the identities owned by these fields.
 
-use super::{AttributeJson, AttributeMapEntry, AttributeTarget, AttributeValue, SourceAttribute};
+use super::{AttributeJson, AttributeTarget, AttributeValue, SourceAttribute};
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -71,7 +71,6 @@ impl RewriteIdentities for AttributeTarget {
             "pmi" => Pmi,
             "semantic_annotation" => SemanticAnnotation,
             "drawing" => Drawing,
-            "view_presentation" => ViewPresentation,
             "configuration" => Configuration,
             "tessellation" => Tessellation,
         )
@@ -105,7 +104,6 @@ impl RewriteIdentities for AttributeTarget {
             Self::Pmi(id) => id.visit_identity_references(ctx, visitor),
             Self::SemanticAnnotation(id) => id.visit_identity_references(ctx, visitor),
             Self::Drawing(id) => id.visit_identity_references(ctx, visitor),
-            Self::ViewPresentation(id) => id.visit_identity_references(ctx, visitor),
             Self::Configuration(id) => id.visit_identity_references(ctx, visitor),
             Self::Record { arena, id } => {
                 arena.visit_identity_references(ctx, visitor)?;
@@ -146,7 +144,6 @@ impl RewriteIdentities for AttributeTarget {
                 Self::SemanticAnnotation(id.rewrite_identities(ctx, map)?)
             }
             Self::Drawing(id) => Self::Drawing(id.rewrite_identities(ctx, map)?),
-            Self::ViewPresentation(id) => Self::ViewPresentation(id.rewrite_identities(ctx, map)?),
             Self::Configuration(id) => Self::Configuration(id.rewrite_identities(ctx, map)?),
             Self::Record { arena, id } => Self::Record {
                 arena: arena.rewrite_identities(ctx, map)?,
@@ -164,13 +161,10 @@ rewrite_enum!(AttributeValue, []; {
     Reference(field0),
     Parameter(field0),
     Vector(field0),
-    Map(field0),
     SubReference {object, subelements},
     ExternalReference {document, object, subelements},
     EmptyReference,
-    Json(field0),
 });
-rewrite_record!(AttributeMapEntry, []; {key, value});
 rewrite_enum!(AttributeJson, []; {
     Null,
     Boolean(field0),

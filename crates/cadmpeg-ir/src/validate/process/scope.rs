@@ -41,22 +41,98 @@ pub(super) fn check_scope<'a>(
     let moved = records.design.moved_occurrences();
     let mut picks = Vec::new();
     for record in walked {
-        check_record(records, record, moved, &mut picks, findings);
+        check_record(
+            records, record, moved, index, matchers, &mut picks, findings,
+        );
     }
     super::as_process(findings, |findings| {
         selections::check_process_picks(index, matchers, &picks, findings);
     });
 }
 
+/// Setups whose operations use one machining feature list the same bodies
+/// at each workpiece index that feature names, where each selection at that
+/// index resolves to bodies (part 7).
+fn check_shared_workpieces<'a>(
+    records: &ProcessRecords<'a>,
+    record: &Walked<'a>,
+    index: &DesignIndex<'a>,
+    matchers: &Matchers<'a>,
+    findings: &mut Vec<Finding>,
+) {
+    let OwnerKey::Feature(_) = record.owner else {
+        return;
+    };
+    let setups = records.setups_of(record.owner);
+    if setups.len() < 2 {
+        return;
+    }
+    for (at, workpiece) in &record.found.workpieces {
+        let Some(slot) = workpiece.and_then(|slot| usize::try_from(slot).ok()) else {
+            continue;
+        };
+        let mut seen = None;
+        let mut differ = false;
+        for setup_id in &setups {
+            let Some(setup) = records.setups.get(setup_id) else {
+                break;
+            };
+            let Some(entry) = setup.workpieces.get(slot) else {
+                break;
+            };
+            let Some(bodies) =
+                selections::selected_bodies(index, matchers, &setup.scope, &entry.workpiece)
+            else {
+                break;
+            };
+            if seen.as_ref().is_some_and(|previous| previous != &bodies) {
+                differ = true;
+                break;
+            }
+            seen = Some(bodies);
+        }
+        if differ {
+            super::error(
+                findings,
+                record.id,
+                crate::rule!(
+                    "process.setups-list-different-workpieces",
+                    "setups that share the machining feature list different workpieces at index {slot} ({at})"
+                ),
+            );
+        }
+    }
+}
+
 fn check_record<'w, 'a>(
     records: &ProcessRecords<'a>,
     record: &'w Walked<'a>,
     moved: &BTreeSet<&str>,
+    index: &DesignIndex<'a>,
+    matchers: &Matchers<'a>,
     picks: &mut Vec<ProcessPick<'w>>,
     findings: &mut Vec<Finding>,
 ) {
     let id = record.id;
+    if record
+        .found
+        .workpieces
+        .iter()
+        .filter(|(_, workpiece)| workpiece.is_none())
+        .count()
+        > 1
+    {
+        super::error(
+            findings,
+            id,
+            crate::rule!(
+                "process.record-holds-several-workpiece-none",
+                "a record holds at most one selection whose `workpiece` is absent"
+            ),
+        );
+    }
     let setups = records.setups_of(record.owner);
+    check_shared_workpieces(records, record, index, matchers, findings);
     let shared = !matches!(record.owner, OwnerKey::Setup(_) | OwnerKey::Operation(_));
     if shared && record.arena != "parameters" {
         let scopes: BTreeSet<&str> = setups
@@ -159,18 +235,40 @@ fn check_record<'w, 'a>(
         check_path(records, scope, path, moved, id, findings);
     }
     if let Some(definition) = records.design.definitions.get(scope) {
-        picks.extend(
-            record
+        for (at, anchor, pick) in record.found.anchored_picks() {
+            if pick.context.is_some() {
+                continue;
+            }
+            let index = record
                 .found
-                .anchored_picks()
-                .filter(|(_, pick)| pick.context.is_none())
-                .map(|(anchor, pick)| ProcessPick {
-                    record: id,
-                    scope: &definition.id,
-                    anchor,
-                    pick,
-                }),
-        );
+                .workpieces
+                .iter()
+                .filter(|(parent, _)| {
+                    at.strip_prefix(parent.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+                })
+                .max_by_key(|(parent, _)| parent.len())
+                .and_then(|(_, index)| index.and_then(|index| usize::try_from(index).ok()));
+            let workpieces = index.map_or_else(Vec::new, |index| {
+                setups
+                    .iter()
+                    .filter_map(|setup_id| {
+                        let setup = records.setups.get(setup_id)?;
+                        Some((
+                            setup.scope.as_str(),
+                            &setup.workpieces.get(index)?.workpiece,
+                        ))
+                    })
+                    .collect()
+            });
+            picks.push(ProcessPick {
+                record: id,
+                scope: &definition.id,
+                anchor,
+                pick,
+                workpieces,
+            });
+        }
     }
     for (at, context) in &record.found.contexts {
         let what = format!("pick context at {at}");

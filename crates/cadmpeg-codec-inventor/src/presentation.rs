@@ -272,7 +272,6 @@ fn project_default_bindings(
                 "inventor:presentation:rendering-style#{}-{}",
                 style.identity.segment_token, style.identity.record_ordinal
             )),
-            object_type: Some("Body".into()),
             visible: None,
             channels: BTreeMap::default(),
             native_ref: None,
@@ -428,12 +427,8 @@ fn project_face_bindings(
                 "inventor:presentation:graphics-face#{}-{}",
                 graphics_face.identity.segment_token, graphics_face.identity.record_ordinal
             )),
-            object_type: Some("Face".into()),
             visible: None,
-            channels: BTreeMap::from([(
-                cadmpeg_core::nonblank_literal!("precedence"),
-                "face_over_body".into(),
-            )]),
+            channels: BTreeMap::new(),
             native_ref: None,
         });
     }
@@ -1758,10 +1753,7 @@ mod tests {
         };
         assert_eq!(binding.target, AppearanceTarget::Face(face_id).into());
         assert_eq!(binding.appearance, appearance.id);
-        assert_eq!(
-            binding.channels.get("precedence").map(String::as_str),
-            Some("face_over_body")
-        );
+        assert!(binding.channels.is_empty());
     }
 
     #[test]

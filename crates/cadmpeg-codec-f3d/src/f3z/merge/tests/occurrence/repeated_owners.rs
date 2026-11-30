@@ -129,7 +129,7 @@ fn check_repeated_owners(placements: usize) {
     }
     let mut report =
         cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
             false,
         ));
     let mut fidelity = cadmpeg_ir::SourceFidelity::new(Sha256Digest::digest(b""));

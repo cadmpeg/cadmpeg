@@ -1784,8 +1784,6 @@ fn retain_standard_population_model(ir: &mut CadIr) {
         assembly_joints,
         drawings,
         semantic_annotations,
-        presentation_documents,
-        view_presentations,
         tessellations,
         appearances,
         appearance_bindings,
@@ -1973,7 +1971,10 @@ fn try_decode_standard_populations(
             return Ok(None);
         }
         if output.report.transfer.geometry_transferred() {
-            merged.report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::full(true);
+            merged.report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                true,
+            );
         }
         merge_population_give_ups(&mut merged.report.losses, output.report.losses, &scope)?;
         merged.given_up.extend(output.given_up);

@@ -7,7 +7,10 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, VecDequ
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::ops::sketch::DefiningRole;
 use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::design::spreadsheet::Spreadsheet as DesignSpreadsheet;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::binders::{
     BinderConstruction, BinderCopyOnChange, BinderLifecycle, BinderOffset, BinderOffsetJoin,
@@ -15,9 +18,7 @@ use cadmpeg_ir::features::binders::{
 };
 use cadmpeg_ir::features::direct_edit::{ScaleCenter, ScaleFactors};
 use cadmpeg_ir::features::edge_treatments::{ChamferSpec, RadiusSpec};
-use cadmpeg_ir::features::extents::{
-    AngularTermination, ExtrudeExtent, ExtrudeSide, ExtrusionDirectionSource, LinearTermination,
-};
+use cadmpeg_ir::features::extents::{AngularTermination, LinearTermination};
 use cadmpeg_ir::features::holes::{
     HoleBottom, HoleConstruction, HoleKind, HoleProfileFilter, HoleSpecification, HoleThreadDepth,
     ThreadHand,
@@ -37,8 +38,8 @@ use cadmpeg_ir::features::revolve::{
 use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers, EdgeSelection};
 use cadmpeg_ir::features::surface_inputs::SurfaceProjectionMode;
 use cadmpeg_ir::features::sweeps::{
-    FaceMaker, HelicalSweepConstruction, HelicalSweepLaw, HelixConstructionStyle, InnerWireTaper,
-    SweepOrientation, SweepTransformation, SweepTransition,
+    FaceMaker, HelicalSweepConstruction, HelicalSweepLaw, HelixConstructionStyle, SweepOrientation,
+    SweepTransformation, SweepTransition,
 };
 use cadmpeg_ir::features::tree::{FeatureTreeNodeRole, TreeChildren};
 use cadmpeg_ir::features::{
@@ -49,29 +50,38 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::sketches::{
     Sketch, SketchAxis, SketchConstraint, SketchConstraintDefinitionInput, SketchConstraintId,
-    SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
-    SketchId, SketchLocus, SketchNativeOperand,
+    SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometryDefinition, SketchId, SketchLocus,
+    SketchNativeOperand, SketchPlacement,
 };
 use cadmpeg_ir::spreadsheets::{
     CellAddress, Spreadsheet, SpreadsheetCell, SpreadsheetDimension, SpreadsheetId,
     SpreadsheetRange,
 };
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+
+use sketch_curve::{codec_kind, ReadEntity, ReadGeometry, SketchCurve};
 
 use crate::layout::fillet_edge_item;
 
 use self::v11::sketches::{
-    OperandTarget, StoredConstraint, StoredExternal, StoredOperand, StoredSketches,
+    OperandTarget, StoredAlignment, StoredConstraint, StoredEntity, StoredExternal, StoredOperand,
+    StoredSketch, StoredSketches,
 };
 use crate::brep::ShapePayloadRecord;
 use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyRecord};
 
 mod cell_content;
+mod extrude;
 mod first_feature;
 mod offset_parameters;
 pub(crate) mod primitive_placement;
 mod sketch_cache;
+mod sketch_curve;
+mod stored;
 pub(crate) mod v11;
+
+pub(crate) use stored::FileParameters;
+use stored::{StoredParameter, StoredSheet, StoredValue};
 
 // resource-cap: MAX_SKETCH_RECORDS = 2
 const MAX_SKETCH_RECORDS: usize = 1_000_000;
@@ -116,6 +126,57 @@ struct DesignReferenceGraph<'a> {
     properties_by_owner: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
 }
 
+/// The parameter arena record of `stored`. The arena is what the writers that
+/// still read it see; the design builder reads `stored`.
+fn arena_parameter(stored: &StoredParameter) -> DesignParameter {
+    DesignParameter {
+        product_definition: None,
+        id: stored.id.clone(),
+        owner: stored.owner.clone(),
+        ordinal: stored.position,
+        name: stored.name.clone(),
+        expression: stored.expression.clone(),
+        display: None,
+        value: stored.value.as_ref().map(arena_value),
+        dependencies: DistinctMembers::default(),
+        properties: stored.properties.clone(),
+        pmi: None,
+        native_ref: stored.native_ref.clone(),
+    }
+}
+
+fn arena_value(value: &StoredValue) -> ParameterValue {
+    match value {
+        StoredValue::Length(value) => ParameterValue::Length(*value),
+        StoredValue::Angle(value) => ParameterValue::Angle(*value),
+        StoredValue::Real(value) => ParameterValue::Real(*value),
+        StoredValue::Integer(value) => ParameterValue::Integer(*value),
+        StoredValue::String(value) => ParameterValue::String(value.clone()),
+    }
+}
+
+/// Pushes `stored` onto the parameter arena and keeps it for the design
+/// builder. The arena copy is the one `bind_parameter_dependencies` rewrites.
+fn admit_parameter(
+    parameters: &mut Vec<DesignParameter>,
+    reads: &mut Vec<StoredParameter>,
+    stored: StoredParameter,
+) {
+    parameters.push(arena_parameter(&stored));
+    reads.push(stored);
+}
+
+/// What [`transfer`] read: the arena side effects are on `ir`.
+pub(crate) struct Transfer {
+    pub(crate) cycle_affected: BTreeSet<String>,
+    pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    pub(crate) sketches: StoredSketches,
+    pub(crate) parameters: FileParameters,
+    pub(crate) extrudes: BTreeMap<FeatureId, extrude::ReadExtrude>,
+    /// Native-feature losses, in feature order, spliced ahead of the sketch losses.
+    pub(crate) native_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+}
+
 pub(crate) fn transfer(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -124,15 +185,10 @@ pub(crate) fn transfer(
     payloads: &[ShapePayloadRecord],
     entries: &[EntryRecord],
     program_version: Option<&str>,
-) -> Result<
-    (
-        BTreeSet<String>,
-        Vec<cadmpeg_ir::report::loss::LossNote>,
-        StoredSketches,
-    ),
-    CodecError,
-> {
+) -> Result<Transfer, CodecError> {
     let mut stored_sketches = StoredSketches::default();
+    let mut reads = Vec::new();
+    let mut sheets = Vec::new();
     let DesignObjects {
         objects,
         extensions,
@@ -237,6 +293,8 @@ pub(crate) fn transfer(
         &cycle_affected,
         &attachment_owners,
     );
+    let starts_body = first_feature::starting_members(objects, &properties_by_owner);
+    let mut extrudes = BTreeMap::new();
 
     for object in objects {
         if !is_design_object(&object.type_name) {
@@ -248,10 +306,13 @@ pub(crate) fn transfer(
         let mut owned = Vec::new();
         owned.extend_from_slice(source);
         let id = feature_id(object)?;
+        let mut read_extrude = None;
         let mut definition = if is_spreadsheet(&object.type_name) {
             ir.model.spreadsheets.push(append_spreadsheet(
                 ctx,
                 &mut ir.model.parameters,
+                &mut reads,
+                &mut sheets,
                 object,
                 &owned,
             )?);
@@ -275,11 +336,11 @@ pub(crate) fn transfer(
             ir.model.sketches.push(sketch);
             ir.model.sketch_entities.extend(decoded.entities);
             ir.model.sketch_constraints.extend(decoded.constraints);
-            ir.model.parameters.extend(decoded.parameters);
-            stored_sketches
-                .constraints
-                .extend(decoded.stored.constraints);
-            stored_sketches.externals.extend(decoded.stored.externals);
+            for parameter in decoded.parameters {
+                admit_parameter(&mut ir.model.parameters, &mut reads, parameter);
+            }
+            stored_sketches.sketches.push(decoded.stored);
+            stored_sketches.externals.extend(decoded.externals);
             FeatureDefinition::Operation(FeatureOperation::Sketch {
                 sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch_id)),
             })
@@ -401,25 +462,6 @@ pub(crate) fn transfer(
             )?
             .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
         } else if is_extrusion(&object.type_name) {
-            let profile = match profile_ref(object.id(), &owned, &sketch_ids, &profile_dependencies)
-            {
-                ProfileRef::Planar(PlanarProfileRef::Unresolved(_)) => {
-                    ["Profile", "Sketch", "Base", "Source"]
-                        .iter()
-                        .find_map(|name| property(&owned, name))
-                        .map_or_else(
-                            || {
-                                ProfileRef::Planar(PlanarProfileRef::Unresolved(
-                                    object.id().clone(),
-                                ))
-                            },
-                            |property| {
-                                ProfileRef::Planar(PlanarProfileRef::Native(property.id.clone()))
-                            },
-                        )
-                }
-                profile => profile,
-            };
             let profile_normal = profile_target(&owned)
                 .and_then(|(_, target)| {
                     objects.iter().find(|object| object.id().as_str() == target)
@@ -429,17 +471,30 @@ pub(crate) fn transfer(
                         .get(profile_object.id().as_str())
                         .map(Vec::as_slice)
                         .unwrap_or_default();
-                    sketch_frame(profile_properties).map(|frame| frame.1)
+                    sketch_frame(profile_properties).map(|frame| frame.normal)
                 });
-            extrusion_definition(
+            let read = extrude::read(
                 ctx,
                 &object.type_name,
+                object.id(),
                 &owned,
-                profile,
+                &extrude::Links {
+                    sketch_ids: &sketch_ids,
+                    dependencies: &profile_dependencies,
+                    starts_body: starts_body
+                        .get(object.id().as_str())
+                        .copied()
+                        .unwrap_or(false),
+                },
                 profile_normal,
                 &ir.model.sketches,
-            )?
-            .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
+            )?;
+            let definition = match &read {
+                Some(read) => read.arena(),
+                None => native_definition(ctx, &object.type_name, &owned)?,
+            };
+            read_extrude = read;
+            definition
         } else if is_revolution(&object.type_name) {
             revolution_definition(
                 ctx,
@@ -493,6 +548,7 @@ pub(crate) fn transfer(
         };
         if cycle_affected.contains(object.id().as_str()) {
             definition = native_definition(ctx, &object.type_name, &owned)?;
+            read_extrude = None;
         }
         let mut semantic_dependencies = Vec::new();
         if let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) = &definition {
@@ -503,7 +559,12 @@ pub(crate) fn transfer(
             }
         }
         let definition = post_processed_definition(ctx, definition, &object.type_name, &owned)?;
-        append_operation_parameters(ctx, &mut ir.model.parameters, object, &owned)?;
+        if extrude::holds_extrude(&definition) {
+            if let Some(read) = read_extrude {
+                extrudes.insert(id.clone(), read);
+            }
+        }
+        append_operation_parameters(ctx, &mut ir.model.parameters, &mut reads, object, &owned)?;
         let mut shape_payloads = owned
             .iter()
             .filter(|property| property.name == "Shape")
@@ -590,7 +651,7 @@ pub(crate) fn transfer(
             native_ref: Some(object.id().to_owned()),
         });
     }
-    first_feature::bind_first_features(ir, objects, &properties_by_owner, &mut losses);
+    first_feature::bind_first_features(ir, objects, &properties_by_owner, &extrudes, &mut losses);
     let mut initial_cycle_affected_features = BTreeSet::new();
     for object in objects
         .iter()
@@ -600,10 +661,20 @@ pub(crate) fn transfer(
     }
     append_placement_expression_parameters(
         &mut ir.model.parameters,
+        &mut reads,
         objects,
         &properties_by_owner,
     )?;
-    offset_parameters::append(&mut ir.model.parameters, objects, &properties_by_owner)?;
+    offset_parameters::append(
+        &mut ir.model.parameters,
+        &mut reads,
+        objects,
+        &properties_by_owner,
+    )?;
+    let read = FileParameters {
+        parameters: reads,
+        sheets,
+    };
     let parameter_cycle_features = bind_parameter_dependencies(
         &mut ir.model.parameters,
         objects,
@@ -615,6 +686,7 @@ pub(crate) fn transfer(
             continue;
         }
         cycle_affected.insert(object.id().to_owned());
+        extrudes.remove(&feature_id(object)?);
         if let Some(feature) = ir
             .model
             .features
@@ -632,7 +704,67 @@ pub(crate) fn transfer(
             feature.dependencies.clear();
         }
     }
-    Ok((cycle_affected, losses, stored_sketches))
+    let native_losses = feature_native_losses(ir, &cycle_affected);
+    Ok(Transfer {
+        cycle_affected,
+        losses,
+        sketches: stored_sketches,
+        parameters: read,
+        extrudes,
+        native_losses,
+    })
+}
+
+/// Losses for model features the read kept native, in feature order.
+fn feature_native_losses(
+    ir: &CadIr,
+    cycle_affected: &BTreeSet<String>,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let mut losses = Vec::new();
+    for feature in &ir.model.features {
+        let definition = match feature.evaluation.definition() {
+            FeatureDefinition::PostProcess { operation, .. }
+            | FeatureDefinition::Operation(operation) => operation,
+        };
+        let FeatureOperation::Native { kind, .. } = definition else {
+            continue;
+        };
+        let cycle = feature
+            .native_ref
+            .as_ref()
+            .is_some_and(|id| cycle_affected.contains(id));
+        let (code, suffix) = if cycle {
+            (
+                crate::loss::FreecadLossCode::FeatureCyclicHistory,
+                " is retained natively because neutral dependency ordering is cycle-affected",
+            )
+        } else if matches!(
+            kind.as_str(),
+            "PartDesign::Revolution" | "PartDesign::Groove" | "Part::Revolution"
+        ) {
+            (
+                crate::loss::FreecadLossCode::FeatureRevolutionNotTransferred,
+                " has an unsupported revolution type, axis, selection, flag, or angular extent and remains native",
+            )
+        } else {
+            (
+                crate::loss::FreecadLossCode::FeatureNativeKindRetained,
+                " is retained natively but has no neutral semantics",
+            )
+        };
+        let message = ["FCStd design operation ", kind.as_str(), suffix].concat();
+        losses.push(
+            code.note(message).with_provenance(
+                cadmpeg_ir::SourceProvenance::in_stream(
+                    "fcstd",
+                    cadmpeg_ir::stream_name!("Document.xml"),
+                    0,
+                )
+                .with_optional_tag(feature.native_ref.clone()),
+            ),
+        );
+    }
+    losses
 }
 
 pub(crate) fn body_membership_property<'a>(
@@ -1130,22 +1262,22 @@ fn direct_spreadsheet_value<'a, 'input: 'a>(
 const MILLIMETRES_PER_NANOMETRE: f64 = 1.0e-6;
 const MILLIMETRES_PER_MICROMETRE: f64 = 1.0e-3;
 
-fn spreadsheet_cell_value(content: &str) -> Option<ParameterValue> {
+fn spreadsheet_cell_value(content: &str) -> Option<StoredValue> {
     use cadmpeg_ir::design::units::Quantity;
     use cell_content::{CellContent, CellKind};
     let text = match cell_content::read(content) {
         CellContent::Formula(formula) => formula,
-        CellContent::Text(text) => return Some(ParameterValue::String(text.to_owned())),
+        CellContent::Text(text) => return Some(StoredValue::String(text.to_owned())),
         CellContent::Value(value) => {
             return match value.kind {
                 CellKind::Quantity(Quantity::LENGTH) => {
-                    Length::new(value.number).map(ParameterValue::Length)
+                    Length::new(value.number).map(StoredValue::Length)
                 }
                 CellKind::Quantity(Quantity::ANGLE) => {
-                    cadmpeg_ir::scalar::Angle::new(value.number).map(ParameterValue::Angle)
+                    cadmpeg_ir::scalar::Angle::new(value.number).map(StoredValue::Angle)
                 }
                 CellKind::Quantity(Quantity::REAL) => {
-                    cadmpeg_ir::scalar::FiniteReal::new(value.number).map(ParameterValue::Real)
+                    cadmpeg_ir::scalar::FiniteReal::new(value.number).map(StoredValue::Real)
                 }
                 CellKind::Quantity(_) | CellKind::Native(_) => None,
             }
@@ -1181,11 +1313,11 @@ fn spreadsheet_cell_value(content: &str) -> Option<ParameterValue> {
         _ => None,
     };
     if unit.is_empty() {
-        cadmpeg_ir::scalar::FiniteReal::new(number).map(ParameterValue::Real)
+        cadmpeg_ir::scalar::FiniteReal::new(number).map(StoredValue::Real)
     } else if let Some(scale) = length {
-        Length::new(number * scale).map(ParameterValue::Length)
+        Length::new(number * scale).map(StoredValue::Length)
     } else if let Some(scale) = angle {
-        cadmpeg_ir::scalar::Angle::new(number * scale).map(ParameterValue::Angle)
+        cadmpeg_ir::scalar::Angle::new(number * scale).map(StoredValue::Angle)
     } else {
         None
     }
@@ -1194,6 +1326,8 @@ fn spreadsheet_cell_value(content: &str) -> Option<ParameterValue> {
 fn append_spreadsheet(
     ctx: &DecodeContext<'_>,
     parameters: &mut Vec<DesignParameter>,
+    reads: &mut Vec<StoredParameter>,
+    sheets: &mut Vec<StoredSheet>,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
 ) -> Result<Spreadsheet, CodecError> {
@@ -1291,22 +1425,22 @@ fn append_spreadsheet(
                 merged_ranges.push(range);
             }
         }
-        parameters.push(DesignParameter {
-            product_definition: None,
-            id,
-            owner: Some(feature_id(object)?),
-            ordinal: u32::try_from(index).map_err(|_| {
-                CodecError::malformed(format_args!("FreeCAD ordinal {index} exceeds u32"))
-            })?,
-            name: name.to_owned(),
-            expression: content.to_owned(),
-            display: None,
-            value: spreadsheet_cell_value(content),
-            dependencies: DistinctMembers::default(),
-            properties: retained,
-            pmi: None,
-            native_ref: Some(property.id.clone()),
-        });
+        admit_parameter(
+            parameters,
+            reads,
+            StoredParameter {
+                id,
+                owner: Some(feature_id(object)?),
+                position: u32::try_from(index).map_err(|_| {
+                    CodecError::malformed(format_args!("FreeCAD ordinal {index} exceeds u32"))
+                })?,
+                name: name.to_owned(),
+                expression: content.to_owned(),
+                value: spreadsheet_cell_value(content),
+                properties: retained,
+                native_ref: Some(property.id.clone()),
+            },
+        );
     }
     let column_widths = spreadsheet_dimensions(
         ctx,
@@ -1326,19 +1460,34 @@ fn append_spreadsheet(
         "Row",
         "height",
     )?;
-    Spreadsheet::new(
-        SpreadsheetId::mint(design_identity_text(
-            "spreadsheet",
-            object,
-            format_args!(""),
-        ))
+    let id = SpreadsheetId::mint(design_identity_text(
+        "spreadsheet",
+        object,
+        format_args!(""),
+    ))
+    .map_err(CodecError::malformed)?;
+    let feature = feature_id(object)?;
+    let native_ref = Some(object.id().to_owned());
+    sheets.push(StoredSheet {
+        feature: feature.clone(),
+        sheet: DesignSpreadsheet::new(
+            id.clone(),
+            cell_ids.clone(),
+            column_widths.clone(),
+            row_heights.clone(),
+            merged_ranges.clone(),
+            native_ref.clone(),
+        )
         .map_err(CodecError::malformed)?,
-        feature_id(object)?,
+    });
+    Spreadsheet::new(
+        id,
+        feature,
         cell_ids,
         column_widths,
         row_heights,
         merged_ranges,
-        Some(object.id().to_owned()),
+        native_ref,
     )
     .map_err(CodecError::malformed)
 }
@@ -1509,6 +1658,7 @@ fn range_contains_address(range: &SpreadsheetRange, address: &str) -> bool {
 fn append_operation_parameters(
     ctx: &DecodeContext<'_>,
     parameters: &mut Vec<DesignParameter>,
+    reads: &mut Vec<StoredParameter>,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
 ) -> Result<(), CodecError> {
@@ -1520,6 +1670,10 @@ fn append_operation_parameters(
         "Size2",
         "Length",
         "Length2",
+        "Offset",
+        "Offset2",
+        "TaperAngle",
+        "TaperAngle2",
         "Value",
         "Diameter",
         "Depth",
@@ -1532,6 +1686,32 @@ fn append_operation_parameters(
         "ThreadDiameter",
         "ThreadDepth",
         "CustomThreadClearance",
+        "LengthFwd",
+        "LengthRev",
+        "TaperAngleRev",
+        "Width",
+        "Height",
+        "Radius1",
+        "Radius2",
+        "Radius3",
+        "Angle1",
+        "Angle3",
+        "Circumradius",
+        "Polygon",
+        "Xmin",
+        "Ymin",
+        "Zmin",
+        "X2min",
+        "Z2min",
+        "Xmax",
+        "Ymax",
+        "Zmax",
+        "X2max",
+        "Z2max",
+        "MaxDegree",
+        "Occurrences",
+        "Occurrences2",
+        "Factor",
     ];
     let owner = feature_id(object)?;
     for property in properties
@@ -1539,7 +1719,64 @@ fn append_operation_parameters(
         .copied()
         .filter(|property| NAMES.contains(&property.name.as_str()))
     {
-        if parameters.iter().any(|parameter| {
+        if matches!(
+            property.name.as_str(),
+            "Offset" | "Offset2" | "TaperAngle" | "TaperAngle2"
+        ) && !matches!(
+            object.type_name.as_str(),
+            "PartDesign::Pad" | "PartDesign::Pocket" | "Part::Extrusion"
+        ) && !is_pattern(&object.type_name)
+        {
+            continue;
+        }
+        if matches!(
+            property.name.as_str(),
+            "LengthFwd" | "LengthRev" | "TaperAngleRev"
+        ) && object.type_name != "Part::Extrusion"
+        {
+            continue;
+        }
+        if matches!(
+            property.name.as_str(),
+            "Width"
+                | "Height"
+                | "Radius1"
+                | "Radius2"
+                | "Radius3"
+                | "Angle1"
+                | "Angle3"
+                | "Circumradius"
+                | "Polygon"
+                | "Xmin"
+                | "Ymin"
+                | "Zmin"
+                | "X2min"
+                | "Z2min"
+                | "Xmax"
+                | "Ymax"
+                | "Zmax"
+                | "X2max"
+                | "Z2max"
+        ) && !is_primitive(&object.type_name)
+        {
+            continue;
+        }
+        if property.name == "MaxDegree"
+            && !matches!(
+                object.type_name.as_str(),
+                "Part::Loft" | "PartDesign::AdditiveLoft" | "PartDesign::SubtractiveLoft"
+            )
+        {
+            continue;
+        }
+        if matches!(
+            property.name.as_str(),
+            "Occurrences" | "Occurrences2" | "Factor"
+        ) && !is_pattern(&object.type_name)
+        {
+            continue;
+        }
+        if reads.iter().any(|parameter| {
             parameter.owner.as_ref() == Some(&owner) && parameter.name == property.name
         }) {
             continue;
@@ -1555,14 +1792,19 @@ fn append_operation_parameters(
                 None => (None, format!("{}", value.get())),
             },
         };
-        parameters.push(property_parameter(
-            object,
-            owner.clone(),
-            property,
-            value,
-            expression,
-            engine,
-        )?);
+        let mut parameter =
+            property_parameter(object, owner.clone(), property, value, expression, engine)?;
+        if matches!(
+            property.type_name.as_str(),
+            "App::PropertyInteger" | "App::PropertyIntegerConstraint"
+        ) {
+            parameter.value = scalar_text(ctx, property, str::parse::<i64>)?
+                .and_then(Result::ok)
+                .map(StoredValue::Integer);
+        } else if property.name == "Factor" && is_pattern(&object.type_name) {
+            parameter.value = Some(StoredValue::Real(value));
+        }
+        admit_parameter(parameters, reads, parameter);
     }
     Ok(())
 }
@@ -1578,8 +1820,9 @@ fn property_parameter(
     value: FiniteReal,
     expression: String,
     engine: Option<String>,
-) -> Result<DesignParameter, CodecError> {
-    let is_angle = property.type_name.contains("Angle");
+) -> Result<StoredParameter, CodecError> {
+    let is_angle = property.type_name.contains("Angle")
+        || (object.type_name == "Part::Revolution" && property.name == "Angle");
     let mut retained = BTreeMap::new();
     if let Some(native_ref) = engine {
         retained.insert(
@@ -1587,8 +1830,7 @@ fn property_parameter(
             native_ref,
         );
     }
-    Ok(DesignParameter {
-        product_definition: None,
+    Ok(StoredParameter {
         id: ParameterId::mint(design_identity_text(
             "parameter",
             object,
@@ -1599,7 +1841,7 @@ fn property_parameter(
         ))
         .map_err(CodecError::malformed)?,
         owner: Some(owner),
-        ordinal: u32::try_from(property.order).map_err(|_| {
+        position: u32::try_from(property.order).map_err(|_| {
             CodecError::malformed(format_args!(
                 "FreeCAD ordinal {} exceeds u32",
                 property.order
@@ -1607,15 +1849,12 @@ fn property_parameter(
         })?,
         name: property.name.clone(),
         expression,
-        display: None,
         value: if is_angle {
-            cadmpeg_ir::scalar::Angle::new(value.get().to_radians()).map(ParameterValue::Angle)
+            cadmpeg_ir::scalar::Angle::new(value.get().to_radians()).map(StoredValue::Angle)
         } else {
-            Some(ParameterValue::Length(Length::from_assigned_real(value)))
+            Some(StoredValue::Length(Length::from_assigned_real(value)))
         },
-        dependencies: DistinctMembers::default(),
         properties: retained,
-        pmi: None,
         native_ref: Some(property.id.clone()),
     })
 }
@@ -1624,8 +1863,9 @@ struct SketchTransfer {
     sketch: Sketch,
     entities: Vec<SketchEntity>,
     constraints: Vec<SketchConstraint>,
-    parameters: Vec<DesignParameter>,
-    stored: StoredSketches,
+    parameters: Vec<StoredParameter>,
+    stored: StoredSketch,
+    externals: BTreeMap<SketchEntityId, StoredExternal>,
 }
 
 fn sketch_carrier<'a, 'input>(
@@ -1913,6 +2153,17 @@ fn sketch_attributes(carrier: Option<roxmltree::Node<'_, '_>>) -> BTreeMap<Strin
     attributes
 }
 
+fn admit_read(
+    entities: &mut Vec<SketchEntity>,
+    read_entities: &mut Vec<ReadEntity>,
+    sketch: &SketchId,
+    read: ReadEntity,
+) -> Result<(), CodecError> {
+    entities.push(read.arena(sketch)?);
+    read_entities.push(read);
+    Ok(())
+}
+
 fn parse_sketch(
     ctx: &DecodeContext<'_>,
     object: &ObjectRecord,
@@ -1923,7 +2174,8 @@ fn parse_sketch(
     let id = SketchId::mint(design_identity_text("sketch", object, format_args!("")))
         .map_err(CodecError::malformed)?;
     let mut entities = Vec::new();
-    let mut stored = StoredSketches::default();
+    let mut read_entities = Vec::new();
+    let mut externals = BTreeMap::new();
     let mut matched_references = BTreeSet::new();
     if let Some(geometry) = property(properties, "Geometry") {
         if geometry.type_name != "Part::PropertyGeometryList" {
@@ -1955,7 +2207,7 @@ fn parse_sketch(
                 .unwrap_or("unknown");
             let native_kind = native_kind.to_owned();
             let attributes = sketch_attributes(carrier);
-            let geometry_value = match carrier
+            let curve = match carrier
                 .map(|carrier| sketch_nurbs(&native_kind, carrier))
                 .transpose()?
                 .flatten()
@@ -1963,38 +2215,54 @@ fn parse_sketch(
                 Some(nurbs) => nurbs,
                 None => sketch_geometry(&native_kind, &attributes)?,
             };
-            entities.push(
-                SketchEntity::new(
+            admit_read(
+                &mut entities,
+                &mut read_entities,
+                &id,
+                ReadEntity::curve(
                     SketchEntityId::mint(design_identity_text(
                         "sketch-entity",
                         object,
                         format_args!(":{}", index + 1),
                     ))
                     .map_err(CodecError::malformed)?,
-                    id.clone(),
-                    geometry_value,
-                )
-                .with_construction(node.descendants().any(|child| {
-                    child.has_tag_name("Construction")
-                        && child.attribute("value").is_some_and(|value| value != "0")
-                }))
-                .with_native_ref(Some(geometry.id.clone())),
-            );
+                    curve,
+                    node.descendants().any(|child| {
+                        child.has_tag_name("Construction")
+                            && child.attribute("value").is_some_and(|value| value != "0")
+                    }),
+                    Some(geometry.id.clone()),
+                ),
+            )?;
         }
     }
     if let Some(external_geometry) = property(properties, "ExternalGeo") {
         match sketch_cache::project(
             ctx,
             object,
-            &id,
             external_geometry,
             property(properties, "ExternalGeometry"),
         ) {
             Ok(cache) => {
-                entities.extend(cache.entities);
-                stored.externals.extend(cache.externals);
-                matched_references = cache.matched_references;
-                losses.extend(cache.losses);
+                match cache
+                    .entities
+                    .iter()
+                    .map(|entity| entity.arena(&id))
+                    .collect::<Result<Vec<_>, _>>()
+                {
+                    Ok(cached) => {
+                        entities.extend(cached);
+                        read_entities.extend(cache.entities);
+                        externals.extend(cache.externals);
+                        matched_references = cache.matched_references;
+                        losses.extend(cache.losses);
+                    }
+                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                    Err(error) => {
+                        losses.push(crate::loss::FreecadLossCode::SketchExternalCacheUnresolved.note(
+                            format!("sketch {} external geometry cache was not projected: {error}; live geometry and links retained", object.name())));
+                    }
+                }
             }
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => {
@@ -2015,9 +2283,9 @@ fn parse_sketch(
                 continue;
             };
             let numeric_suffix = format!(":external:{external_index}");
-            let entity_kind = if entities
+            let entity_kind = if read_entities
                 .iter()
-                .any(|entity| entity.id().as_str().ends_with(&numeric_suffix))
+                .any(|entity| entity.id.as_str().ends_with(&numeric_suffix))
             {
                 "external-link"
             } else {
@@ -2029,103 +2297,103 @@ fn parse_sketch(
                 format_args!(":{entity_kind}:{external_index}"),
             ))
             .map_err(CodecError::malformed)?;
-            stored.externals.insert(
+            externals.insert(
                 entity_id.clone(),
                 StoredExternal {
                     flags: None,
                     link: Some((target_object.to_owned(), reference.subelements().to_vec())),
                 },
             );
-            entities.push(
-                SketchEntity::new(
-                    entity_id,
-                    id.clone(),
-                    SketchGeometry::try_from(SketchGeometryDefinition::ExternalReference {
+            admit_read(
+                &mut entities,
+                &mut read_entities,
+                &id,
+                ReadEntity {
+                    id: entity_id,
+                    geometry: ReadGeometry::External {
                         document: reference.document_name().map(ToOwned::to_owned),
                         object: cadmpeg_core::text::NonBlankString::new(target_object.to_owned())
                             .ok_or_else(|| {
                             cadmpeg_core::CodecError::malformed("object must not be empty")
                         })?,
                         subelements: reference.subelements().to_vec(),
-                    })
-                    .map_err(CodecError::malformed)?,
-                )
-                .with_construction(true)
-                .with_native_ref(Some(references.id.clone()))
-                .with_geometry_ref(Some(references.id.clone()))
-                .with_endpoint_refs(reference.subelements().to_vec()),
-            );
+                    },
+                    construction: true,
+                    native_ref: Some(references.id.clone()),
+                    geometry_ref: Some(references.id.clone()),
+                    endpoint_refs: reference.subelements().to_vec(),
+                },
+            )?;
         }
     }
     let (horizontal_axis, vertical_axis, root_point) = builtin_reference_usage(ctx, properties)?;
     if horizontal_axis {
-        entities.push(
-            SketchEntity::new(
+        admit_read(
+            &mut entities,
+            &mut read_entities,
+            &id,
+            ReadEntity::curve(
                 SketchEntityId::mint(design_identity_text(
                     "sketch-entity",
                     object,
                     format_args!(":reference-horizontal-axis"),
                 ))
                 .map_err(CodecError::malformed)?,
-                id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::ReferenceLine {
+                SketchCurve::ReferenceLine {
                     origin: Point2::new(0.0, 0.0),
                     direction: Point2::new(1.0, 0.0),
-                })
-                .map_err(CodecError::malformed)?,
-            )
-            .with_construction(true)
-            .with_native_ref(Some(object.id().to_owned())),
-        );
+                },
+                true,
+                Some(object.id().to_owned()),
+            ),
+        )?;
     }
     if vertical_axis {
-        entities.push(
-            SketchEntity::new(
+        admit_read(
+            &mut entities,
+            &mut read_entities,
+            &id,
+            ReadEntity::curve(
                 SketchEntityId::mint(design_identity_text(
                     "sketch-entity",
                     object,
                     format_args!(":reference-vertical-axis"),
                 ))
                 .map_err(CodecError::malformed)?,
-                id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::ReferenceLine {
+                SketchCurve::ReferenceLine {
                     origin: Point2::new(0.0, 0.0),
                     direction: Point2::new(0.0, 1.0),
-                })
-                .map_err(CodecError::malformed)?,
-            )
-            .with_construction(true)
-            .with_native_ref(Some(object.id().to_owned())),
-        );
+                },
+                true,
+                Some(object.id().to_owned()),
+            ),
+        )?;
     }
     if root_point {
-        entities.push(
-            SketchEntity::new(
+        admit_read(
+            &mut entities,
+            &mut read_entities,
+            &id,
+            ReadEntity::curve(
                 SketchEntityId::mint(design_identity_text(
                     "sketch-entity",
                     object,
                     format_args!(":reference-root-point"),
                 ))
                 .map_err(CodecError::malformed)?,
-                id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Point {
+                SketchCurve::Point {
                     position: Point2::new(0.0, 0.0),
-                })
-                .map_err(CodecError::malformed)?,
-            )
-            .with_construction(true)
-            .with_native_ref(Some(object.id().to_owned())),
-        );
+                },
+                true,
+                Some(object.id().to_owned()),
+            ),
+        )?;
     }
-    let (constraints, parameters) = parse_constraints(
-        ctx,
-        object,
-        properties,
-        &id,
-        &entities,
-        &mut stored.constraints,
-        losses,
-    )?;
+    let ParsedConstraints {
+        constraints,
+        stored: stored_constraints,
+        parameters,
+    } = parse_constraints(ctx, object, properties, &id, &read_entities, losses)?;
     let profiles = build_profiles(&entities, &constraints, profile_work).unwrap_or_else(|| {
         losses.push(
             crate::loss::FreecadLossCode::SketchProfileMatchingBounded.note(format!(
@@ -2137,19 +2405,28 @@ fn parse_sketch(
         );
         Vec::new()
     });
+    let frame = sketch_frame(properties);
+    let placement = match frame {
+        Some(frame) => SketchPlacement::try_resolved(frame.origin, frame.normal, frame.u_axis)
+            .map_err(cadmpeg_core::CodecError::malformed)?,
+        None => SketchPlacement::Unresolved {},
+    };
+    let stored = StoredSketch {
+        id: id.clone(),
+        feature: feature_id(object)?,
+        name: object.name().to_owned(),
+        native_ref: Some(object.id().to_owned()),
+        frame: frame.as_ref().and_then(stated_frame),
+        entities: read_entities.iter().map(stated_entity).collect(),
+        constraints: stored_constraints,
+    };
     Ok(SketchTransfer {
         sketch: Sketch {
             id,
             name: Some(object.name().to_owned()),
             configuration: None,
             visible: None,
-            placement: match sketch_frame(properties) {
-                Some((origin, normal, u_axis)) => {
-                    cadmpeg_ir::sketches::SketchPlacement::try_resolved(origin, normal, u_axis)
-                        .map_err(cadmpeg_core::CodecError::malformed)?
-                }
-                None => cadmpeg_ir::sketches::SketchPlacement::Unresolved {},
-            },
+            placement,
             profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(profiles)
                 .map_err(cadmpeg_core::CodecError::malformed)?,
             native_ref: Some(object.id().to_owned()),
@@ -2158,6 +2435,119 @@ fn parse_sketch(
         constraints,
         parameters,
         stored,
+        externals,
+    })
+}
+
+/// The placement's origin and axes, as the property stores them.
+#[derive(Clone, Copy)]
+struct ReadFrame {
+    origin: Point3,
+    normal: Vector3,
+    u_axis: Vector3,
+}
+
+/// The frame the placement stores, where its axes normalize: its `x` axis
+/// the stored `u` axis and its `z` axis the stored normal.
+fn stated_frame(frame: &ReadFrame) -> Option<FrameValue> {
+    let origin = cadmpeg_ir::features::geometry::FinitePoint3::new(frame.origin)?;
+    let normal = cadmpeg_ir::features::geometry::FiniteVector3::new(frame.normal)?;
+    let u_axis = cadmpeg_ir::features::geometry::FiniteVector3::new(frame.u_axis)?;
+    let z_axis = UnitVector3::normalized_nonzero(normal)?;
+    let x_axis = UnitVector3::normalized_nonzero(u_axis)?;
+    let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))?;
+    Some(FrameValue {
+        origin,
+        x_axis,
+        y_axis,
+        z_axis,
+    })
+}
+
+/// The stored entity of one read geometry element.
+fn stated_entity(entity: &ReadEntity) -> StoredEntity {
+    let (curve, native_kind) = match &entity.geometry {
+        ReadGeometry::Curve(curve) => (curve.planar(), sketch_curve::stated_kind(curve)),
+        ReadGeometry::External { .. } => (None, codec_kind("external_reference")),
+    };
+    StoredEntity {
+        id: entity.id.clone(),
+        curve,
+        native_kind,
+        construction: entity.construction,
+        native_ref: entity.native_ref.clone(),
+    }
+}
+
+/// The alignment a type-15 constraint stores, read from
+/// `InternalAlignmentType` and its index.
+fn read_alignment(
+    node: roxmltree::Node<'_, '_>,
+    resolved: &[SketchLocus],
+) -> Option<StoredAlignment> {
+    let helper = locus_entity(resolved.first()?).clone();
+    let parent = locus_entity(resolved.get(1)?).clone();
+    let (name, index, role) = match int_attr(node, "InternalAlignmentType")? {
+        1 => ("EllipseMajorDiameter", None, DefiningRole::MajorAxis),
+        2 => ("EllipseMinorDiameter", None, DefiningRole::MinorAxis),
+        3 => ("EllipseFocus1", None, DefiningRole::Focus(1)),
+        4 => ("EllipseFocus2", None, DefiningRole::Focus(2)),
+        5 => ("HyperbolaMajor", None, DefiningRole::MajorAxis),
+        6 => ("HyperbolaMinor", None, DefiningRole::MinorAxis),
+        7 => ("HyperbolaFocus", None, DefiningRole::Focus(1)),
+        8 => ("ParabolaFocus", None, DefiningRole::Focus(1)),
+        9 => {
+            let index = node
+                .attribute("InternalAlignmentIndex")?
+                .parse::<u32>()
+                .ok()?;
+            (
+                "BSplineControlPoint",
+                Some(index),
+                DefiningRole::Pole(index),
+            )
+        }
+        10 => {
+            let index = node
+                .attribute("InternalAlignmentIndex")?
+                .parse::<u32>()
+                .ok()?;
+            ("BSplineKnotPoint", Some(index), DefiningRole::Knot(index))
+        }
+        11 => (
+            "ParabolaFocalAxis",
+            None,
+            DefiningRole::Native(cadmpeg_core::nonblank_literal!("fcstd:parabola_focal_axis")),
+        ),
+        _ => return None,
+    };
+    Some(StoredAlignment {
+        helper,
+        parent,
+        name,
+        index,
+        role,
+    })
+}
+
+/// The sketch-arena alignment of a stored alignment row.
+fn arena_alignment(
+    alignment: &StoredAlignment,
+) -> Option<cadmpeg_ir::sketches::SketchInternalAlignment> {
+    use cadmpeg_ir::sketches::SketchInternalAlignment as Alignment;
+    Some(match alignment.name {
+        "EllipseMajorDiameter" => Alignment::EllipseMajorDiameter,
+        "EllipseMinorDiameter" => Alignment::EllipseMinorDiameter,
+        "EllipseFocus1" => Alignment::EllipseFocus1,
+        "EllipseFocus2" => Alignment::EllipseFocus2,
+        "HyperbolaMajor" => Alignment::HyperbolaMajor,
+        "HyperbolaMinor" => Alignment::HyperbolaMinor,
+        "HyperbolaFocus" => Alignment::HyperbolaFocus,
+        "ParabolaFocus" => Alignment::ParabolaFocus,
+        "BSplineControlPoint" => Alignment::BsplineControlPoint(alignment.index?),
+        "BSplineKnotPoint" => Alignment::BsplineKnotPoint(alignment.index?),
+        "ParabolaFocalAxis" => Alignment::ParabolaFocalAxis,
+        _ => return None,
     })
 }
 
@@ -2215,7 +2605,7 @@ struct SketchNurbsLanes {
 fn sketch_nurbs(
     kind: &str,
     node: roxmltree::Node<'_, '_>,
-) -> Result<Option<SketchGeometry>, CodecError> {
+) -> Result<Option<SketchCurve>, CodecError> {
     if matches!(kind, "Part::GeomBSplineCurve" | "BSplineCurve")
         || node.has_tag_name("BSplineCurve")
     {
@@ -2286,15 +2676,15 @@ fn sketch_nurbs(
     if let Some(weights) = &mut weights {
         weights.extend_from_within(..padding);
     }
-    Ok(Some(SketchGeometry::nurbs(
-        cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_checked_lanes(
+    Ok(Some(SketchCurve::Nurbs {
+        curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_checked_lanes(
             lanes.degree,
             KnotVector::from_finite_lanes(knots)?,
             control_points,
             weights,
             lanes.periodic,
         )?,
-    )))
+    }))
 }
 
 fn sketch_nurbs_lanes(kind: &str, node: roxmltree::Node<'_, '_>) -> Option<SketchNurbsLanes> {
@@ -2404,15 +2794,15 @@ fn sketch_nurbs_lanes(kind: &str, node: roxmltree::Node<'_, '_>) -> Option<Sketc
 /// The frame of a sketch: its `Placement`, else its `AttachmentOffset`, else
 /// the identity. `None` where the carrier is stored in a form the decoder
 /// cannot read; the product layer gives that carrier up.
-fn sketch_frame(properties: &[&PropertyRecord]) -> Option<(Point3, Vector3, Vector3)> {
+fn sketch_frame(properties: &[&PropertyRecord]) -> Option<ReadFrame> {
     let Some(property) =
         property(properties, "Placement").or_else(|| property(properties, "AttachmentOffset"))
     else {
-        return Some((
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        ));
+        return Some(ReadFrame {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            normal: Vector3::new(0.0, 0.0, 1.0),
+            u_axis: Vector3::new(1.0, 0.0, 0.0),
+        });
     };
     if property.type_name != "App::PropertyPlacement"
         || property.values().len() != 1
@@ -2420,7 +2810,11 @@ fn sketch_frame(properties: &[&PropertyRecord]) -> Option<(Point3, Vector3, Vect
     {
         return None;
     }
-    placement_frame(properties).map(|(origin, normal, x_axis, _)| (origin, normal, x_axis))
+    placement_frame(properties).map(|(origin, normal, u_axis, _)| ReadFrame {
+        origin,
+        normal,
+        u_axis,
+    })
 }
 
 fn placement_frame(properties: &[&PropertyRecord]) -> Option<(Point3, Vector3, Vector3, Vector3)> {
@@ -2614,17 +3008,26 @@ fn direct_fuzzy_tolerance(
     ))
 }
 
+struct ParsedConstraints {
+    constraints: Vec<SketchConstraint>,
+    stored: Vec<StoredConstraint>,
+    parameters: Vec<StoredParameter>,
+}
+
 fn parse_constraints(
     ctx: &DecodeContext<'_>,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
     sketch: &SketchId,
-    entities: &[SketchEntity],
-    stored: &mut BTreeMap<SketchConstraintId, StoredConstraint>,
+    entities: &[ReadEntity],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(Vec<SketchConstraint>, Vec<DesignParameter>), CodecError> {
+) -> Result<ParsedConstraints, CodecError> {
     let Some(property) = property(properties, "Constraints") else {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok(ParsedConstraints {
+            constraints: Vec::new(),
+            stored: Vec::new(),
+            parameters: Vec::new(),
+        });
     };
     if property.type_name != "Sketcher::PropertyConstraintList" {
         return Err(CodecError::malformed(format_args!(
@@ -2653,13 +3056,14 @@ fn parse_constraints(
         }
     }
     let mut constraints = Vec::new();
+    let mut stored_constraints = Vec::new();
     let mut parameters = Vec::new();
     for (index, node) in records.into_iter().enumerate() {
-        let (type_code, native_kind) = match node.attribute("Type") {
-            None => (None, "missing_type".to_owned()),
+        let (type_code, type_malformed) = match node.attribute("Type") {
+            None => (None, false),
             Some(value) => match value.parse::<i64>() {
-                Ok(type_code) => (Some(type_code), constraint_kind(type_code).to_owned()),
-                Err(_) => (None, "malformed_type".to_owned()),
+                Ok(type_code) => (Some(type_code), false),
+                Err(_) => (None, true),
             },
         };
         let operands = constraint_operands(node).map_err(|error| match error {
@@ -2670,31 +3074,6 @@ fn parse_constraints(
             )),
             error => error,
         })?;
-        let resolve = |entity, position| {
-            if type_code == Some(9) {
-                match entity {
-                    -1 => return resolve_operand(-1, 0, entities),
-                    -2 => return resolve_operand(-2, 0, entities),
-                    _ => {}
-                }
-            }
-            resolve_operand(entity, position, entities)
-        };
-        let mut resolved = Vec::new();
-        for (entity, position) in &operands {
-            if let Some(locus) = resolve(*entity, *position)? {
-                resolved.push(locus);
-            }
-        }
-        let all_resolved = resolved.len() == operands.len();
-        if matches!(type_code, Some(7 | 8)) && operands.len() == 1 && resolved.len() == 1 {
-            if let Some(root) = entities
-                .iter()
-                .find(|entity| entity.id().as_str().ends_with(":reference-root-point"))
-            {
-                resolved.insert(0, SketchLocus::Entity(root.id().clone()));
-            }
-        }
         let parameter = if matches!(type_code, Some(6..=9 | 11 | 16 | 18 | 19)) {
             node.attribute("Value")
                 .and_then(|value| value.parse::<f64>().ok())
@@ -2706,17 +3085,17 @@ fn parse_constraints(
                     ))
                     .map_err(CodecError::malformed)?;
                     let value = match type_code {
-                        Some(9) => ParameterValue::Angle(
-                            cadmpeg_ir::scalar::Angle::new(value).ok_or_else(|| {
-                                CodecError::malformed("constraint angle must be finite")
-                            })?,
-                        ),
-                        Some(16 | 19) => ParameterValue::Real(
+                        Some(9) => {
+                            StoredValue::Angle(cadmpeg_ir::scalar::Angle::new(value).ok_or_else(
+                                || CodecError::malformed("constraint angle must be finite"),
+                            )?)
+                        }
+                        Some(16 | 19) => StoredValue::Real(
                             cadmpeg_ir::scalar::FiniteReal::new(value).ok_or_else(|| {
                                 CodecError::malformed("constraint real must be finite")
                             })?,
                         ),
-                        _ => ParameterValue::Length(Length::new(value).ok_or_else(|| {
+                        _ => StoredValue::Length(Length::new(value).ok_or_else(|| {
                             CodecError::malformed("constraint length must be finite")
                         })?),
                     };
@@ -2773,23 +3152,19 @@ fn parse_constraints(
                         Some((_, expression)) => expression,
                         None => node.attribute("Value").unwrap_or_default().to_owned(),
                     };
-                    parameters.push(DesignParameter {
+                    parameters.push(StoredParameter {
                         id: id.clone(),
                         owner: Some(feature_id(object)?),
-                        ordinal: u32::try_from(index).map_err(|_| {
+                        position: u32::try_from(index).map_err(|_| {
                             CodecError::malformed(format_args!(
                                 "FreeCAD ordinal {index} exceeds u32"
                             ))
                         })?,
                         name: format!("Constraint{}", index + 1),
                         expression,
-                        display: None,
                         value: Some(value),
-                        dependencies: DistinctMembers::default(),
                         properties: parameter_properties,
-                        pmi: None,
                         native_ref: Some(property.id.clone()),
-                        product_definition: None,
                     });
                     Ok::<_, CodecError>(id)
                 })
@@ -2797,153 +3172,6 @@ fn parse_constraints(
         } else {
             None
         };
-        let internal_alignment =
-            || -> Result<Option<SketchConstraintDefinitionInput>, CodecError> {
-                use cadmpeg_ir::sketches::SketchInternalAlignment as Alignment;
-                let alignment = (|| {
-                    let index = || {
-                        node.attribute("InternalAlignmentIndex")
-                            .and_then(|value| value.parse::<u32>().ok())
-                    };
-                    Some(match int_attr(node, "InternalAlignmentType")? {
-                        1 => Alignment::EllipseMajorDiameter,
-                        2 => Alignment::EllipseMinorDiameter,
-                        3 => Alignment::EllipseFocus1,
-                        4 => Alignment::EllipseFocus2,
-                        5 => Alignment::HyperbolaMajor,
-                        6 => Alignment::HyperbolaMinor,
-                        7 => Alignment::HyperbolaFocus,
-                        8 => Alignment::ParabolaFocus,
-                        9 => Alignment::BsplineControlPoint(index()?),
-                        10 => Alignment::BsplineKnotPoint(index()?),
-                        11 => Alignment::ParabolaFocalAxis,
-                        _ => return None,
-                    })
-                })();
-                let Some(alignment) = alignment else {
-                    return Ok(None);
-                };
-                let Some(helper) = resolved.first() else {
-                    return Ok(None);
-                };
-                let Some(parent) = resolved.get(1) else {
-                    return Ok(None);
-                };
-                Ok(Some(SketchConstraintDefinitionInput::InternalAlignment {
-                    helper: locus_entity(helper).clone(),
-                    parent: locus_entity(parent).clone(),
-                    alignment,
-                }))
-            };
-        let grouped_geometry = || -> Result<Option<SketchConstraintDefinitionInput>, CodecError> {
-            if !all_resolved || resolved.is_empty() {
-                return Ok(None);
-            }
-            match type_code {
-                Some(20) => Ok(Some(SketchConstraintDefinitionInput::Group {
-                    elements: copy_constraint_loci(&resolved),
-                })),
-                Some(21) => {
-                    let Some(metadata) = node.attribute("MetaData") else {
-                        return Ok(None);
-                    };
-                    let metadata = match ctx
-                        .parse_json_value(metadata, "fcstd constraint text metadata parse")
-                    {
-                        Ok(metadata) => metadata,
-                        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                        Err(_) => return Ok(None),
-                    };
-                    let Some(text) = metadata.get("text").and_then(serde_json::Value::as_str)
-                    else {
-                        return Ok(None);
-                    };
-                    Ok(Some(SketchConstraintDefinitionInput::Text {
-                        elements: copy_constraint_loci(&resolved),
-                        text: text.to_owned(),
-                        font: metadata
-                            .get("font")
-                            .and_then(serde_json::Value::as_str)
-                            .map(ToOwned::to_owned),
-                        is_text_height: metadata
-                            .get("isTextHeight")
-                            .and_then(serde_json::Value::as_bool)
-                            .unwrap_or(true),
-                    }))
-                }
-                _ => Ok(None),
-            }
-        };
-        let native_kind = cadmpeg_core::text::NonBlankString::new(native_kind)
-            .ok_or_else(|| CodecError::malformed("empty native constraint kind"))?;
-        let mut native_operands = Vec::new();
-        for (entity, position) in &operands {
-            if *entity >= 0 && resolve(*entity, *position)?.is_some() {
-                continue;
-            }
-            let native_kind =
-                cadmpeg_core::text::NonBlankString::new(format!("position:{position}"))
-                    .ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "{} constraint {} has an empty source operand kind",
-                            property.id,
-                            index + 1
-                        ))
-                    })?;
-
-            native_operands.push(SketchNativeOperand {
-                native_kind,
-                field: None,
-                object_index: u32::try_from(*entity).ok(),
-                native_ref: None,
-            });
-        }
-        let mut definition = if type_code == Some(15) && all_resolved {
-            internal_alignment()?
-        } else {
-            None
-        };
-        if definition.is_none() {
-            definition = grouped_geometry()?;
-        }
-        if definition.is_none() {
-            definition = type_code
-                .map(|kind| midpoint_constraint(kind, &operands, entities))
-                .transpose()?
-                .flatten();
-        }
-        if definition.is_none() && type_code == Some(14) && all_resolved {
-            definition = symmetry_constraint(&resolved, entities);
-        }
-        if definition.is_none() {
-            if let Some(type_code) = type_code {
-                definition =
-                    neutral_constraint(type_code, &resolved, parameter.as_ref(), all_resolved)?;
-            }
-        }
-        let definition = if let Some(definition) = definition {
-            definition
-        } else {
-            let mut entities = Vec::new();
-            for locus in &resolved {
-                entities.push(locus_entity(locus).clone());
-            }
-            SketchConstraintDefinitionInput::Native {
-                native_kind,
-                native_state: None,
-                native_flags: None,
-                native_properties: std::collections::BTreeMap::new(),
-                entities,
-                parameter: parameter.clone(),
-                operands: native_operands,
-            }
-        };
-        let id = SketchConstraintId::mint(design_identity_text(
-            "sketch-constraint",
-            object,
-            format_args!(":{}", index + 1),
-        ))
-        .map_err(CodecError::malformed)?;
         let mut stored_operands = Vec::new();
         for (entity, position) in &operands {
             let target = match (type_code, *entity, *position) {
@@ -2958,95 +3186,118 @@ fn parse_constraints(
                 target,
             });
         }
-        stored.insert(
-            id.clone(),
-            StoredConstraint {
-                code: type_code,
-                operands: stored_operands,
-                parameter: parameter.clone(),
-                value: node
-                    .attribute("Value")
-                    .and_then(|value| value.parse::<f64>().ok()),
-            },
-        );
+        let mut loci = Vec::new();
+        for operand in &stored_operands {
+            if let Some(locus) = operand_locus(&operand.target, entities) {
+                loci.push(locus);
+            }
+        }
+        let all_resolved = loci.len() == stored_operands.len();
+        let alignment = if type_code == Some(15) && all_resolved {
+            read_alignment(node, &loci)
+        } else {
+            None
+        };
+        // A one-operand distance along an axis is stored against that one
+        // operand. The arena copy inserts the sketch origin, which is how the
+        // distance is stated from the root point.
+        if matches!(type_code, Some(7 | 8)) && stored_operands.len() == 1 && loci.len() == 1 {
+            if let Some(root) = entities
+                .iter()
+                .find(|entity| entity.id.as_str().ends_with(":reference-root-point"))
+            {
+                loci.insert(0, SketchLocus::Entity(root.id.clone()));
+            }
+        }
+        let id = SketchConstraintId::mint(design_identity_text(
+            "sketch-constraint",
+            object,
+            format_args!(":{}", index + 1),
+        ))
+        .map_err(CodecError::malformed)?;
+        let stored = StoredConstraint {
+            id: id.clone(),
+            code: type_code,
+            type_malformed,
+            driving: bool_attr(node, "IsDriving"),
+            operands: stored_operands,
+            parameter: parameter.clone(),
+            value: node
+                .attribute("Value")
+                .and_then(|value| value.parse::<f64>().ok()),
+            name: nonempty_attr(node, "Name"),
+            active: bool_attr(node, "IsActive"),
+            orientation: node
+                .attribute("Orientation")
+                .and_then(|value| value.parse().ok()),
+            metadata: nonempty_attr(node, "MetaData"),
+            visible: bool_attr(node, "IsVisible"),
+            virtual_space: bool_attr(node, "IsInVirtualSpace"),
+            label_distance: stated_label(node, "LabelDistance"),
+            label_position: stated_label(node, "LabelPosition"),
+            native_ref: Some(property.id.clone()),
+            alignment,
+        };
+        let definition = arena_definition(ctx, &stored, entities, &loci, all_resolved)?;
         constraints.push(SketchConstraint {
             id,
             sketch: sketch.clone(),
             definition: cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(definition)
                 .map_err(cadmpeg_core::CodecError::malformed)?,
-            name: nonempty_attr(node, "Name"),
-            driving: bool_attr(node, "IsDriving"),
-            active: bool_attr(node, "IsActive"),
-            virtual_space: bool_attr(node, "IsInVirtualSpace"),
-            visible: bool_attr(node, "IsVisible"),
-            orientation: node
-                .attribute("Orientation")
-                .and_then(|value| value.parse().ok()),
-            label_distance: label_attr(node, "LabelDistance"),
-            label_position: label_attr(node, "LabelPosition"),
-            metadata: nonempty_attr(node, "MetaData"),
-            native_ref: Some(property.id.clone()),
+            name: stored.name.clone(),
+            driving: stored.driving,
+            active: stored.active,
+            virtual_space: stored.virtual_space,
+            visible: stored.visible,
+            orientation: stored.orientation,
+            label_distance: stored.label_distance.and_then(|value| {
+                cadmpeg_ir::sketches::SketchLabelValue::try_from(value.get()).ok()
+            }),
+            label_position: stored.label_position.and_then(|value| {
+                cadmpeg_ir::sketches::SketchLabelValue::try_from(value.get()).ok()
+            }),
+            metadata: stored.metadata.clone(),
+            native_ref: stored.native_ref.clone(),
         });
+        stored_constraints.push(stored);
     }
-    Ok((constraints, parameters))
+    Ok(ParsedConstraints {
+        constraints,
+        stored: stored_constraints,
+        parameters,
+    })
+}
+
+/// A finite label distance or position.
+fn stated_label(node: roxmltree::Node<'_, '_>, name: &str) -> Option<FiniteReal> {
+    FiniteReal::new(label_attr(node, name)?.get())
 }
 
 fn symmetry_constraint(
     loci: &[SketchLocus],
-    entities: &[SketchEntity],
+    entities: &[ReadEntity],
 ) -> Option<SketchConstraintDefinitionInput> {
     let [first, second, third] = loci else {
         return None;
     };
     let entity = entities
         .iter()
-        .find(|candidate| candidate.id() == locus_entity(third))?;
+        .find(|candidate| candidate.id == *locus_entity(third))?;
     let first = copy_constraint_locus(first);
     let second = copy_constraint_locus(second);
     match third {
-        SketchLocus::Entity(axis)
-            if matches!(
-                entity.geometry.definition(),
-                SketchGeometryDefinition::Line { .. }
-                    | SketchGeometryDefinition::ReferenceLine { .. }
-            ) =>
-        {
+        SketchLocus::Entity(axis) if entity.geometry.is_linear() => {
             Some(SketchConstraintDefinitionInput::Symmetric {
                 first,
                 second,
                 axis: axis.clone(),
             })
         }
-        SketchLocus::Entity(_)
-            if !matches!(
-                entity.geometry.definition(),
-                SketchGeometryDefinition::Point { .. }
-            ) =>
-        {
-            None
-        }
+        SketchLocus::Entity(_) if !entity.geometry.is_point() => None,
         // A line segment's mid position and a closed curve's endpoints are
         // not neutral loci.
-        SketchLocus::Center(_)
-            if !matches!(
-                entity.geometry.definition(),
-                SketchGeometryDefinition::Circle { .. }
-                    | SketchGeometryDefinition::Arc { .. }
-                    | SketchGeometryDefinition::Ellipse { .. }
-                    | SketchGeometryDefinition::ExternalReference { .. }
-                    | SketchGeometryDefinition::Native { .. }
-            ) =>
-        {
-            None
-        }
-        SketchLocus::Start(_) | SketchLocus::End(_)
-            if matches!(
-                entity.geometry.definition(),
-                SketchGeometryDefinition::Circle { .. }
-            ) =>
-        {
-            None
-        }
+        SketchLocus::Center(_) if !entity.geometry.admits_center() => None,
+        SketchLocus::Start(_) | SketchLocus::End(_) if entity.geometry.is_circle() => None,
         _ => Some(SketchConstraintDefinitionInput::PointSymmetric {
             first,
             second,
@@ -3057,54 +3308,196 @@ fn symmetry_constraint(
 
 fn midpoint_constraint(
     kind: i64,
-    operands: &[(i64, i64)],
-    entities: &[SketchEntity],
-) -> Result<Option<SketchConstraintDefinitionInput>, CodecError> {
+    operands: &[StoredOperand],
+    entities: &[ReadEntity],
+) -> Option<SketchConstraintDefinitionInput> {
     if kind != 1 || operands.len() != 2 {
-        return Ok(None);
+        return None;
     }
     for (midpoint_index, point_index) in [(0, 1), (1, 0)] {
-        let (entity, position) = operands[midpoint_index];
-        if position != 3 {
+        if operands[midpoint_index].position != 3 {
             continue;
         }
-        let Some(midpoint) = resolve_operand(entity, position, entities)? else {
-            return Ok(None);
-        };
-        let Some(bounded) = entities
+        let midpoint = operand_locus(&operands[midpoint_index].target, entities)?;
+        let bounded = entities
             .iter()
-            .find(|candidate| candidate.id() == locus_entity(&midpoint))
-        else {
-            return Ok(None);
-        };
-        if !matches!(
-            *bounded.geometry.definition(),
-            SketchGeometryDefinition::Line { .. }
-        ) {
+            .find(|candidate| candidate.id == *locus_entity(&midpoint))?;
+        if !bounded.geometry.is_line() {
             continue;
         }
-        let (entity, position) = operands[point_index];
-        let Some(point) = resolve_operand(entity, position, entities)? else {
-            return Ok(None);
-        };
-        let Some(point_entity) = entities
+        let point = operand_locus(&operands[point_index].target, entities)?;
+        let point_entity = entities
             .iter()
-            .find(|candidate| candidate.id() == locus_entity(&point))
-        else {
-            return Ok(None);
-        };
-        if !matches!(
-            *point_entity.geometry.definition(),
-            SketchGeometryDefinition::Point { .. }
-        ) {
+            .find(|candidate| candidate.id == *locus_entity(&point))?;
+        if !point_entity.geometry.is_point() {
             continue;
         }
-        return Ok(Some(SketchConstraintDefinitionInput::Midpoint {
+        return Some(SketchConstraintDefinitionInput::Midpoint {
             point,
-            entity: bounded.id().clone(),
-        }));
+            entity: bounded.id.clone(),
+        });
     }
-    Ok(None)
+    None
+}
+
+/// The locus a stored operand names, where the entity it names is in `entities`.
+fn operand_locus(target: &OperandTarget, entities: &[ReadEntity]) -> Option<SketchLocus> {
+    match target {
+        OperandTarget::Locus(locus) => Some(copy_constraint_locus(locus)),
+        OperandTarget::Frame(principal) => {
+            let suffix = match principal {
+                PrincipalEntity::XAxis => ":reference-horizontal-axis",
+                PrincipalEntity::YAxis => ":reference-vertical-axis",
+                PrincipalEntity::Origin => ":reference-root-point",
+                _ => return None,
+            };
+            let entity = entities
+                .iter()
+                .find(|candidate| candidate.id.as_str().ends_with(suffix))?;
+            Some(SketchLocus::Entity(entity.id.clone()))
+        }
+        OperandTarget::Unresolved(_) => None,
+    }
+}
+
+fn entity_is_external(id: &SketchEntityId) -> bool {
+    let Some((_, tail)) = id.as_str().rsplit_once(":external:") else {
+        return false;
+    };
+    !tail.is_empty() && tail.chars().all(|character| character.is_ascii_digit())
+}
+
+fn native_operands(
+    operands: &[StoredOperand],
+    entities: &[ReadEntity],
+) -> Result<Vec<SketchNativeOperand>, CodecError> {
+    let mut native_operands = Vec::new();
+    for operand in operands {
+        let resolved_curve = match &operand.target {
+            OperandTarget::Locus(locus) => entities
+                .iter()
+                .any(|entity| entity.id == *locus_entity(locus) && !entity_is_external(&entity.id)),
+            OperandTarget::Frame(_) | OperandTarget::Unresolved(_) => false,
+        };
+        if resolved_curve {
+            continue;
+        }
+        let native_kind = NonBlankString::new(format!("position:{}", operand.position))
+            .ok_or_else(|| CodecError::malformed("constraint operand position is blank"))?;
+        let object_index = match operand.target {
+            OperandTarget::Unresolved(entity) => u32::try_from(entity).ok(),
+            OperandTarget::Frame(_) | OperandTarget::Locus(_) => None,
+        };
+        native_operands.push(SketchNativeOperand {
+            native_kind,
+            field: None,
+            object_index,
+            native_ref: None,
+        });
+    }
+    Ok(native_operands)
+}
+
+/// The arena constraint, made from the stored row and the curves already read.
+fn arena_definition(
+    ctx: &DecodeContext<'_>,
+    stored: &StoredConstraint,
+    entities: &[ReadEntity],
+    loci: &[SketchLocus],
+    all_resolved: bool,
+) -> Result<SketchConstraintDefinitionInput, CodecError> {
+    if stored.code == Some(15) && all_resolved {
+        if let Some(alignment) = stored.alignment.as_ref() {
+            if let Some(kind) = arena_alignment(alignment) {
+                return Ok(SketchConstraintDefinitionInput::InternalAlignment {
+                    helper: alignment.helper.clone(),
+                    parent: alignment.parent.clone(),
+                    alignment: kind,
+                });
+            }
+        }
+    }
+    if all_resolved && !loci.is_empty() {
+        match stored.code {
+            Some(20) => {
+                return Ok(SketchConstraintDefinitionInput::Group {
+                    elements: copy_constraint_loci(loci),
+                });
+            }
+            Some(21) => {
+                if let Some(metadata) = stored.metadata.as_deref() {
+                    if let Some(definition) = text_constraint(ctx, metadata, loci)? {
+                        return Ok(definition);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(code) = stored.code {
+        if let Some(definition) = midpoint_constraint(code, &stored.operands, entities) {
+            return Ok(definition);
+        }
+    }
+    if stored.code == Some(14) && all_resolved {
+        if let Some(definition) = symmetry_constraint(loci, entities) {
+            return Ok(definition);
+        }
+    }
+    if let Some(code) = stored.code {
+        if let Some(definition) =
+            neutral_constraint(code, loci, stored.parameter.as_ref(), all_resolved)?
+        {
+            return Ok(definition);
+        }
+    }
+    let name = match stored.code {
+        Some(code) => constraint_kind(code),
+        None if stored.type_malformed => "malformed_type",
+        None => "missing_type",
+    };
+    let native_kind = NonBlankString::new(name.to_owned())
+        .ok_or_else(|| CodecError::malformed("empty native constraint kind"))?;
+    let mut native_entities = Vec::new();
+    for locus in loci {
+        native_entities.push(locus_entity(locus).clone());
+    }
+    Ok(SketchConstraintDefinitionInput::Native {
+        native_kind,
+        native_state: None,
+        native_flags: None,
+        native_properties: BTreeMap::new(),
+        entities: native_entities,
+        parameter: stored.parameter.clone(),
+        operands: native_operands(&stored.operands, entities)?,
+    })
+}
+
+fn text_constraint(
+    ctx: &DecodeContext<'_>,
+    metadata: &str,
+    loci: &[SketchLocus],
+) -> Result<Option<SketchConstraintDefinitionInput>, CodecError> {
+    let metadata = match ctx.parse_json_value(metadata, "fcstd constraint text metadata parse") {
+        Ok(metadata) => metadata,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => return Ok(None),
+    };
+    let Some(text) = metadata.get("text").and_then(serde_json::Value::as_str) else {
+        return Ok(None);
+    };
+    Ok(Some(SketchConstraintDefinitionInput::Text {
+        elements: copy_constraint_loci(loci),
+        text: text.to_owned(),
+        font: metadata
+            .get("font")
+            .and_then(serde_json::Value::as_str)
+            .map(ToOwned::to_owned),
+        is_text_height: metadata
+            .get("isTextHeight")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true),
+    }))
 }
 
 fn bool_attr(node: roxmltree::Node<'_, '_>, name: &str) -> Option<bool> {
@@ -3154,6 +3547,7 @@ struct PlacementExpressionParameter<'a> {
 
 fn append_placement_expression_parameters(
     parameters: &mut Vec<DesignParameter>,
+    reads: &mut Vec<StoredParameter>,
     objects: &[ObjectRecord],
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
 ) -> Result<(), CodecError> {
@@ -3220,14 +3614,14 @@ fn append_placement_expression_parameters(
 
     let mut last_ordinals = HashMap::<FeatureId, u32>::new();
     let mut existing_parameters = HashSet::<(FeatureId, String)>::new();
-    for parameter in parameters.iter() {
+    for parameter in reads.iter() {
         let Some(owner) = parameter.owner.as_ref() else {
             continue;
         };
         last_ordinals
             .entry(owner.clone())
-            .and_modify(|ordinal| *ordinal = (*ordinal).max(parameter.ordinal))
-            .or_insert(parameter.ordinal);
+            .and_modify(|ordinal| *ordinal = (*ordinal).max(parameter.position))
+            .or_insert(parameter.position);
         if parameter.name.starts_with("Placement.Base.") {
             existing_parameters.insert((owner.clone(), parameter.name.clone()));
         }
@@ -3277,27 +3671,27 @@ fn append_placement_expression_parameters(
                 native_ref.clone(),
             );
         }
-        parameters.push(DesignParameter {
-            product_definition: None,
-            id: ParameterId::mint(design_identity_text(
-                "parameter",
-                object,
-                format_args!(":{}", cadmpeg_ir::ids::IdentityKey::encode_segment(&name)),
-            ))
-            .map_err(CodecError::malformed)?,
-            owner: Some(owner),
-            ordinal,
-            name,
-            expression: need
-                .expression
-                .map_or_else(|| raw_value.clone(), |(_, expression)| expression),
-            display: None,
-            value: Some(ParameterValue::Length(value)),
-            dependencies: DistinctMembers::default(),
-            properties: retained,
-            pmi: None,
-            native_ref: Some(placement.id.clone()),
-        });
+        admit_parameter(
+            parameters,
+            reads,
+            StoredParameter {
+                id: ParameterId::mint(design_identity_text(
+                    "parameter",
+                    object,
+                    format_args!(":{}", cadmpeg_ir::ids::IdentityKey::encode_segment(&name)),
+                ))
+                .map_err(CodecError::malformed)?,
+                owner: Some(owner),
+                position: ordinal,
+                name,
+                expression: need
+                    .expression
+                    .map_or_else(|| raw_value.clone(), |(_, expression)| expression),
+                value: Some(StoredValue::Length(value)),
+                properties: retained,
+                native_ref: Some(placement.id.clone()),
+            },
+        );
     }
     Ok(())
 }
@@ -4038,18 +4432,13 @@ fn int_attr(node: roxmltree::Node<'_, '_>, name: &str) -> Option<i64> {
 fn resolve_operand(
     entity: i64,
     position: i64,
-    entities: &[SketchEntity],
+    entities: &[ReadEntity],
 ) -> Result<Option<SketchLocus>, CodecError> {
     let reference = |suffix: &str| {
-        entities
+        Ok(entities
             .iter()
-            .find(|candidate| candidate.id().as_str().ends_with(suffix))
-            .map(|candidate| {
-                SketchEntityId::mint(candidate.id().as_str().to_owned())
-                    .map_err(CodecError::malformed)
-                    .map(SketchLocus::Entity)
-            })
-            .transpose()
+            .find(|candidate| candidate.id.as_str().ends_with(suffix))
+            .map(|candidate| SketchLocus::Entity(candidate.id.clone())))
     };
     match (entity, position) {
         (-1, 0) => return reference(":reference-horizontal-axis"),
@@ -4069,11 +4458,11 @@ fn resolve_operand(
         let suffix = format!(":external:{external_index}");
         let Some(entity) = entities
             .iter()
-            .find(|candidate| candidate.id().as_str().ends_with(&suffix))
+            .find(|candidate| candidate.id.as_str().ends_with(&suffix))
         else {
             return Ok(None);
         };
-        return sketch_locus(entity, position);
+        return Ok(entity.geometry.locus(entity.id.clone(), position));
     }
     let Some(entity) = usize::try_from(entity)
         .ok()
@@ -4081,27 +4470,7 @@ fn resolve_operand(
     else {
         return Ok(None);
     };
-    sketch_locus(entity, position)
-}
-
-fn sketch_locus(entity: &SketchEntity, position: i64) -> Result<Option<SketchLocus>, CodecError> {
-    if !matches!(position, 0..=3) {
-        return Ok(None);
-    }
-    let id = entity.id().clone();
-    if matches!(
-        *entity.geometry.definition(),
-        SketchGeometryDefinition::Point { .. }
-    ) {
-        return Ok(Some(SketchLocus::Entity(id)));
-    }
-    Ok(Some(match position {
-        0 => SketchLocus::Entity(id),
-        1 => SketchLocus::Start(id),
-        2 => SketchLocus::End(id),
-        3 => SketchLocus::Center(id),
-        _ => return Ok(None),
-    }))
+    Ok(entity.geometry.locus(entity.id.clone(), position))
 }
 
 fn locus_entity(locus: &SketchLocus) -> &SketchEntityId {
@@ -4162,15 +4531,15 @@ fn constraint_kind(kind: i64) -> &'static str {
 fn sketch_geometry(
     kind: &str,
     attributes: &BTreeMap<String, String>,
-) -> Result<SketchGeometry, CodecError> {
+) -> Result<SketchCurve, CodecError> {
     if !kind.chars().any(|character| !character.is_whitespace()) {
         return Err(CodecError::malformed("native_kind must not be empty"));
     }
     let number = |name: &str| attributes.get(name).and_then(|value| value.parse().ok());
-    let native = || -> Result<SketchGeometry, CodecError> {
+    let native = || -> Result<SketchCurve, CodecError> {
         let native_kind = cadmpeg_core::text::NonBlankString::new(kind.to_owned())
             .ok_or_else(|| CodecError::malformed("native_kind must not be empty"))?;
-        Ok(SketchGeometry::native(native_kind))
+        Ok(SketchCurve::Native { native_kind })
     };
     if matches!(kind, "Part::GeomArcOfCircle" | "ArcOfCircle") {
         let frame_angle = number("AngleXU").unwrap_or(0.0);
@@ -4184,16 +4553,15 @@ fn sketch_geometry(
                 FiniteReal::new(number("StartAngle").or_else(|| number("FirstParameter"))?)?;
             let end = FiniteReal::new(number("EndAngle").or_else(|| number("LastParameter"))?)?;
             let frame_angle = FiniteReal::new(frame_angle)?;
-            SketchGeometry::from_parts(SketchGeometryDefinition::Arc {
+            Some(SketchCurve::Arc {
                 center,
                 radius,
                 start_angle: cadmpeg_ir::scalar::Angle::new(start.get() + frame_angle.get())?,
                 end_angle: cadmpeg_ir::scalar::Angle::new(end.get() + frame_angle.get())?,
             })
-            .ok()
         })();
         return match admitted {
-            Some(geometry) => Ok(geometry),
+            Some(curve) => Ok(curve),
             None => native(),
         };
     }
@@ -4209,12 +4577,10 @@ fn sketch_geometry(
                     number("EndX"),
                     number("EndY"),
                 ) {
-                    (Some(start_x), Some(start_y), Some(end_x), Some(end_y)) => {
-                        SketchGeometryDefinition::Line {
-                            start: Point2::new(start_x, start_y),
-                            end: Point2::new(end_x, end_y),
-                        }
-                    }
+                    (Some(start_x), Some(start_y), Some(end_x), Some(end_y)) => SketchCurve::Line {
+                        start: Point2::new(start_x, start_y),
+                        end: Point2::new(end_x, end_y),
+                    },
                     _ => return None,
                 }
             } else if matches!(
@@ -4243,13 +4609,11 @@ fn sketch_geometry(
                     (Some(x), Some(y), Some(angle), Some(major), Some(minor), Some(bounds))
                         if major > 0.0 && minor > 0.0 =>
                     {
-                        SketchGeometryDefinition::Ellipse {
+                        SketchCurve::Ellipse {
                             center: Point2::new(x, y),
                             major_angle: cadmpeg_ir::scalar::Angle::new(angle)?,
-                            radii: cadmpeg_ir::sketches::EllipseRadii {
-                                major_radius: Length::new(major)?,
-                                minor_radius: Length::new(minor)?,
-                            },
+                            major_radius: Length::new(major)?,
+                            minor_radius: Length::new(minor)?,
                             bounds: match bounds {
                                 Some([start, end]) => Some([
                                     cadmpeg_ir::scalar::Angle::new(start)?,
@@ -4284,7 +4648,7 @@ fn sketch_geometry(
                     (Some(x), Some(y), Some(angle), Some(major), Some(minor), Some(bounds))
                         if major > 0.0 && minor > 0.0 =>
                     {
-                        SketchGeometryDefinition::Hyperbola {
+                        SketchCurve::Hyperbola {
                             center: Point2::new(x, y),
                             major_angle: cadmpeg_ir::scalar::Angle::new(angle)?,
                             major_radius: Length::new(major)?,
@@ -4314,7 +4678,7 @@ fn sketch_geometry(
                     bounds,
                 ) {
                     (Some(x), Some(y), Some(angle), Some(focal), Some(bounds)) if focal > 0.0 => {
-                        SketchGeometryDefinition::Parabola {
+                        SketchCurve::Parabola {
                             vertex: Point2::new(x, y),
                             axis_angle: cadmpeg_ir::scalar::Angle::new(angle)?,
                             focal_length: Length::new(focal)?,
@@ -4325,20 +4689,18 @@ fn sketch_geometry(
                 }
             } else if matches!(kind, "Part::GeomCircle" | "Circle") {
                 match (number("CenterX"), number("CenterY"), number("Radius")) {
-                    (Some(x), Some(y), Some(radius)) if radius > 0.0 => {
-                        SketchGeometryDefinition::Circle {
-                            center: Point2::new(x, y),
-                            radius: Length::new(radius)?,
-                        }
-                    }
-                    (Some(x), Some(y), Some(0.0)) => SketchGeometryDefinition::Point {
+                    (Some(x), Some(y), Some(radius)) if radius > 0.0 => SketchCurve::Circle {
+                        center: Point2::new(x, y),
+                        radius: Length::new(radius)?,
+                    },
+                    (Some(x), Some(y), Some(0.0)) => SketchCurve::Point {
                         position: Point2::new(x, y),
                     },
                     _ => return None,
                 }
             } else if kind == "Part::GeomPoint" {
                 match (number("X"), number("Y")) {
-                    (Some(x), Some(y)) => SketchGeometryDefinition::Point {
+                    (Some(x), Some(y)) => SketchCurve::Point {
                         position: Point2::new(x, y),
                     },
                     _ => return None,
@@ -4349,7 +4711,7 @@ fn sketch_geometry(
         )
     };
     match project() {
-        Some(definition) => SketchGeometry::try_from(definition).map_err(CodecError::malformed),
+        Some(curve) => Ok(curve),
         None => native(),
     }
 }
@@ -5360,504 +5722,6 @@ fn parametric_helix_definition(
             clockwise,
             segment_turns,
             construction_style,
-        },
-    )))
-}
-
-/// The draft angles an extrude states, one per native taper property.
-///
-/// `taper` and `taper_reverse` are read for every extrude. `taper_second` is
-/// read only when the extent is two-sided, because `TaperAngle2` belongs to the
-/// second side and a one-sided or midplane extent states no second side; on
-/// those the field is `None` without the property being parsed.
-struct ExtrudeDrafts {
-    /// `TaperAngle`: the draft of the first (or only, or symmetric) side.
-    taper: Option<cadmpeg_ir::scalar::SlopeAngle>,
-    /// `TaperAngleRev`: the draft of the reverse side of a `Part::Extrusion`.
-    taper_reverse: Option<cadmpeg_ir::scalar::SlopeAngle>,
-    /// `TaperAngle2`: the draft of the second side of a two-sided extent.
-    taper_second: Option<cadmpeg_ir::scalar::SlopeAngle>,
-}
-
-/// The draft angle the extrude states under `key`, in canonical radians.
-///
-/// `FreeCAD` writes every taper property unconditionally and spells "no draft"
-/// with the native sentinel `0`, so a stated zero decodes to absence. A stated
-/// non-zero angle is degrees; `SlopeAngle` admits it after the conversion to
-/// radians and refuses a value that is not finite or whose magnitude is not
-/// strictly below half pi, which is the draft that folds the drafted face onto
-/// the sweep direction. That refusal is reported, not swallowed: dropping it
-/// would delete the whole feature over one property.
-fn taper_angle(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    key: &str,
-) -> Result<Option<cadmpeg_ir::scalar::SlopeAngle>, CodecError> {
-    let Some(degrees) = scalar_named(ctx, properties, key)?.filter(|angle| angle.get() != 0.0)
-    else {
-        return Ok(None);
-    };
-    cadmpeg_ir::scalar::SlopeAngle::try_from(degrees.get().to_radians())
-        .map(Some)
-        .map_err(|error| CodecError::malformed(format_args!("{key}: {error}")))
-}
-
-/// Whether the record states the legacy two-length extent.
-fn legacy_two_length_extent(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<bool, CodecError> {
-    Ok(property(properties, "SideType").is_none()
-        && enumeration_selector(ctx, properties, "Type", 0)? == Some(4))
-}
-
-/// The extent kind the extrude record states: 0 one-sided, 1 two-sided,
-/// 2 midplane.
-fn extrude_side_type(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<Option<u64>, CodecError> {
-    Ok(if legacy_two_length_extent(ctx, properties)? {
-        Some(1)
-    } else if required!(bool_selector(ctx, properties, "Midplane", false)?) {
-        Some(2)
-    } else if property(properties, "SideType").is_some() {
-        enumeration_selector(ctx, properties, "SideType", 0)?
-    } else {
-        Some(0)
-    })
-}
-
-fn extrusion_definition(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-    profile: ProfileRef,
-    profile_normal: Option<Vector3>,
-    sketches: &[Sketch],
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let face_maker_class = if kind == "Part::Extrusion" {
-        match property(properties, "FaceMakerClass") {
-            Some(property) => string_property_value(ctx, property)?,
-            None => None,
-        }
-    } else {
-        None
-    };
-    // `TaperAngle2` states the draft of a second, independent side. The
-    // property set an extrude record means depends on its extent kind, so the
-    // reader decides the kind first and reads the second side's draft only
-    // for the kind that carries one. A one-sided or midplane extrude has no
-    // second side: reading a property its kind does not carry is over-reach,
-    // and refusing the whole feature over it deletes what the record states.
-    let taper_second = if extrude_side_type(ctx, properties)? == Some(1) {
-        taper_angle(ctx, properties, "TaperAngle2")?
-    } else {
-        None
-    };
-    let drafts = ExtrudeDrafts {
-        taper: taper_angle(ctx, properties, "TaperAngle")?,
-        taper_reverse: taper_angle(ctx, properties, "TaperAngleRev")?,
-        taper_second,
-    };
-    extrusion_shape(
-        ctx,
-        kind,
-        properties,
-        (profile, profile_normal),
-        sketches,
-        &drafts,
-        face_maker_class,
-    )
-}
-
-fn extrusion_shape(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-    profile_and_normal: (ProfileRef, Option<Vector3>),
-    sketches: &[Sketch],
-    drafts: &ExtrudeDrafts,
-    face_maker_class: Option<String>,
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let (profile, profile_normal) = profile_and_normal;
-    if kind == "Part::Extrusion" {
-        let raw_direction = vector_property(ctx, properties, "Dir")?;
-        let direction_magnitude = raw_direction.map(|direction| direction.get().norm());
-        let direction_mode = required!(enumeration_selector(ctx, properties, "DirMode", 0)?);
-        let (direction, direction_source) = match direction_mode {
-            0 => (
-                Some(required!(cadmpeg_ir::units::UnitVector3::normalized(
-                    required!(raw_direction).get()
-                ))),
-                ExtrusionDirectionSource::Custom {},
-            ),
-            1 => {
-                let reference = required!(property(properties, "DirLink"));
-                if reference.links().len() != 1 {
-                    return Ok(None);
-                }
-                (
-                    Some(required!(cadmpeg_ir::units::UnitVector3::normalized(
-                        required!(raw_direction).get()
-                    ))),
-                    ExtrusionDirectionSource::Edge {
-                        reference: PathRef::Native(reference.id.clone()),
-                    },
-                )
-            }
-            // `FreeCAD` stores the profile normal it computes in `Dir`.
-            2 => (
-                match &profile {
-                    ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id)) => sketches
-                        .iter()
-                        .find(|sketch| sketch.id == *sketch_id)
-                        .and_then(Sketch::resolved_placement)
-                        .map(|(_, normal, _)| normal.get())
-                        .or(profile_normal),
-                    _ => profile_normal,
-                }
-                .or(raw_direction.map(cadmpeg_ir::features::geometry::FiniteVector3::get))
-                .and_then(cadmpeg_ir::units::UnitVector3::normalized),
-                ExtrusionDirectionSource::ProfileNormal {},
-            ),
-            _ => return Ok(None),
-        };
-        let signed_length = |name| -> Result<_, CodecError> {
-            Ok(match scalar_named(ctx, properties, name)? {
-                Some(value) => Some(value),
-                None => Some(FiniteReal::ZERO),
-            })
-        };
-        let mut forward = required!(signed_length("LengthFwd")?).get();
-        let reverse = required!(signed_length("LengthRev")?).get();
-        if forward == 0.0 && reverse == 0.0 {
-            forward =
-                required!(direction_magnitude.filter(|value| value.is_finite() && *value > 0.0));
-        }
-        let symmetric = required!(bool_selector(ctx, properties, "Symmetric", false)?);
-        let (extent, reverse_direction) = if symmetric {
-            // A symmetric extent mirrors one side across the profile plane, so
-            // its single side carries the taper once (from `TaperAngle`).
-            (
-                ExtrudeExtent::Symmetric {
-                    side: ExtrudeSide {
-                        termination: LinearTermination::Blind {
-                            length: required!(cadmpeg_ir::scalar::NonZeroLength::new(required!(
-                                (forward != 0.0).then_some(forward.abs())
-                            ),)),
-                        },
-                        draft: drafts.taper,
-                    },
-                },
-                false,
-            )
-        } else {
-            let forward_travel = (forward != 0.0).then_some((forward, drafts.taper));
-            let reverse_travel = (reverse != 0.0).then_some((-reverse, drafts.taper_reverse));
-            let same_side = forward_travel
-                .zip(reverse_travel)
-                .is_some_and(|((first, _), (second, _))| first.signum() == second.signum());
-            if same_side && drafts.taper != drafts.taper_reverse {
-                return Ok(None);
-            }
-            let farthest = |positive: bool| {
-                [forward_travel, reverse_travel]
-                    .into_iter()
-                    .flatten()
-                    .filter(|(travel, _)| (*travel > 0.0) == positive)
-                    .max_by(|left, right| left.0.abs().total_cmp(&right.0.abs()))
-            };
-            let positive = farthest(true);
-            let negative = farthest(false);
-            match (positive, negative) {
-                (Some((length, draft)), None) => (
-                    ExtrudeExtent::OneSided {
-                        side: ExtrudeSide {
-                            termination: LinearTermination::Blind {
-                                length: required!(cadmpeg_ir::scalar::NonZeroLength::new(length)),
-                            },
-                            draft,
-                        },
-                    },
-                    false,
-                ),
-                (None, Some((length, draft))) => (
-                    ExtrudeExtent::OneSided {
-                        side: ExtrudeSide {
-                            termination: LinearTermination::Blind {
-                                length: required!(cadmpeg_ir::scalar::NonZeroLength::new(-length)),
-                            },
-                            draft,
-                        },
-                    },
-                    true,
-                ),
-                (Some((first, first_draft)), Some((second, second_draft))) => (
-                    ExtrudeExtent::TwoSided {
-                        first: ExtrudeSide {
-                            termination: LinearTermination::Blind {
-                                length: required!(cadmpeg_ir::scalar::NonZeroLength::new(first)),
-                            },
-                            draft: first_draft,
-                        },
-                        second: ExtrudeSide {
-                            termination: LinearTermination::Blind {
-                                length: required!(cadmpeg_ir::scalar::NonZeroLength::new(-second)),
-                            },
-                            draft: second_draft,
-                        },
-                    },
-                    false,
-                ),
-                (None, None) => return Ok(None),
-            }
-        };
-        let reversed =
-            reverse_direction ^ required!(bool_selector(ctx, properties, "Reversed", false)?);
-        let direction = match direction {
-            Some(direction) => cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-                vector: cadmpeg_ir::features::geometry::FeatureDirection3::from(if reversed {
-                    direction.reversed()
-                } else {
-                    direction
-                }),
-                source: Some(direction_source),
-            },
-            None if reversed => {
-                cadmpeg_ir::features::extents::ExtrudeDirection::ReversedProfileNormal {}
-            }
-            None => cadmpeg_ir::features::extents::ExtrudeDirection::ProfileNormal {},
-        };
-        let face_maker = if property(properties, "FaceMakerClass").is_some() {
-            let maker = required!(FaceMaker::new(required!(face_maker_class)));
-            if property(properties, "FaceMakerMode").is_some()
-                && required!(u32::try_from(required!(integer_property(
-                    ctx,
-                    properties,
-                    "FaceMakerMode"
-                )?))
-                .ok())
-                    != maker.mode()
-            {
-                return Ok(None);
-            }
-            Some(maker)
-        } else {
-            None
-        };
-        let inner_wire_taper = if property(properties, "InnerWireTaper").is_some() {
-            Some(
-                match required!(integer_property(ctx, properties, "InnerWireTaper")?) {
-                    0 => InnerWireTaper::Inverted,
-                    1 => InnerWireTaper::SameAsOuter,
-                    _ => return Ok(None),
-                },
-            )
-        } else {
-            None
-        };
-        return Ok(Some(FeatureDefinition::Operation(
-            FeatureOperation::Extrude {
-                profile,
-                direction,
-                start: cadmpeg_ir::features::extents::ExtrudeStart::ProfilePlane {},
-                extent,
-                op: BooleanOp::NewBody,
-                solid: Some(required!(bool_selector(ctx, properties, "Solid", false)?)),
-                face_maker,
-                inner_wire_taper,
-                length_along_profile_normal: None,
-                allow_multi_profile_faces: None,
-            },
-        )));
-    }
-    let legacy_two_lengths = legacy_two_length_extent(ctx, properties)?;
-    let termination = |side: u8| -> Result<Option<LinearTermination>, CodecError> {
-        let suffix = if side == 1 { "" } else { "2" };
-        let type_name = format!("Type{suffix}");
-        let length_name = format!("Length{suffix}");
-        let offset_name = format!("Offset{suffix}");
-        let face_name = format!("UpToFace{suffix}");
-        let shape_name = format!("UpToShape{suffix}");
-        let termination_type = if legacy_two_lengths {
-            0
-        } else {
-            required!(enumeration_selector(ctx, properties, &type_name, 0)?)
-        };
-        let offset = if property(properties, &offset_name).is_some() {
-            Some(Length::from_assigned_real(required!(scalar_named(
-                ctx,
-                properties,
-                &offset_name,
-            )?)))
-        } else {
-            None
-        };
-        Ok(match termination_type {
-            0 => Some(LinearTermination::Blind {
-                length: required!(cadmpeg_ir::scalar::NonZeroLength::from_assigned_real(
-                    required!(scalar_named(ctx, properties, &length_name,)?)
-                )),
-            }),
-            1 if kind.contains("Pocket") => Some(LinearTermination::ThroughAll {}),
-            1 => Some(LinearTermination::ToLast {}),
-            2 => Some(LinearTermination::ToFirst {}),
-            3 => Some(LinearTermination::ToFace {
-                face: cadmpeg_ir::features::selections::FaceSelection::Native(
-                    required!(singular_operand(properties, &face_name))
-                        .id
-                        .clone(),
-                ),
-                offset,
-            }),
-            5 => Some(LinearTermination::ToShape {
-                target: cadmpeg_ir::features::selections::FaceSelection::Native(
-                    required!(singular_operand(properties, &shape_name))
-                        .id
-                        .clone(),
-                ),
-            }),
-            _ => None,
-        })
-    };
-    let side_type = required!(extrude_side_type(ctx, properties)?);
-    // `TaperAngle2` describes a second, independent side and reaches the IR
-    // only when the extent actually carries one (`SideType` 1 / two-sided). A
-    // symmetric (Midplane) pad mirrors side one, so it has no second side to
-    // receive it; the native property remains retained but maps nowhere.
-    let extent = match side_type {
-        0 => ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: required!(termination(1)?),
-                draft: drafts.taper,
-            },
-        },
-        1 => ExtrudeExtent::TwoSided {
-            first: ExtrudeSide {
-                termination: required!(termination(1)?),
-                draft: drafts.taper,
-            },
-            second: ExtrudeSide {
-                termination: required!(termination(2)?),
-                draft: drafts.taper_second,
-            },
-        },
-        2 => ExtrudeExtent::Symmetric {
-            side: ExtrudeSide {
-                termination: required!(termination(1)?),
-                draft: drafts.taper,
-            },
-        },
-        _ => return Ok(None),
-    };
-    let use_custom = required!(bool_selector(ctx, properties, "UseCustomVector", false)?);
-    let is_nonempty_link = |link: Option<&crate::native::LinkTarget>| {
-        link.is_some_and(|link| link.document().is_some() || link.object().is_some())
-    };
-    let reference_axis = property(properties, "ReferenceAxis").filter(|property| {
-        property
-            .links()
-            .iter()
-            .any(|link| is_nonempty_link(link.as_ref()))
-    });
-    if reference_axis.is_some_and(|property| {
-        property
-            .links()
-            .iter()
-            .filter(|link| is_nonempty_link(link.as_ref()))
-            .count()
-            != 1
-    }) {
-        return Ok(None);
-    }
-    let mut direction = if use_custom {
-        cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-            vector: cadmpeg_ir::features::geometry::FeatureDirection3::from(required!(
-                cadmpeg_ir::units::UnitVector3::normalized(
-                    required!(vector_property(ctx, properties, "Direction")?).get(),
-                )
-            )),
-            source: Some(ExtrusionDirectionSource::Custom {}),
-        }
-    } else if let Some(reference_axis) = reference_axis {
-        cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-            vector: cadmpeg_ir::features::geometry::FeatureDirection3::from(required!(
-                cadmpeg_ir::units::UnitVector3::normalized(
-                    required!(vector_property(ctx, properties, "Direction")?).get(),
-                )
-            )),
-            source: Some(ExtrusionDirectionSource::Edge {
-                reference: PathRef::Native(reference_axis.id.clone()),
-            }),
-        }
-    } else {
-        let normal = match &profile {
-            ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id)) => sketches
-                .iter()
-                .find(|sketch| sketch.id == *sketch_id)
-                .and_then(Sketch::resolved_placement)
-                .map(|(_, normal, _)| normal.get())
-                .or(profile_normal),
-            ProfileRef::Planar(PlanarProfileRef::Native(_)) => profile_normal,
-            _ => return Ok(None),
-        }
-        .and_then(cadmpeg_ir::units::UnitVector3::normalized);
-        match normal {
-            Some(vector) => cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-                vector: cadmpeg_ir::features::geometry::FeatureDirection3::from(vector),
-                source: Some(ExtrusionDirectionSource::ProfileNormal {}),
-            },
-            None => cadmpeg_ir::features::extents::ExtrudeDirection::ProfileNormal {},
-        }
-    };
-    // A Pocket cuts against the sketch normal unless `Reversed`; a Pad goes
-    // along it unless `Reversed`. A custom `Direction` is used as stored, and
-    // a `ReferenceAxis` direction is stored already negated for a Pocket, so
-    // only the sketch-normal direction of a non-symmetric Pocket flips here.
-    let from_profile_normal = !use_custom && reference_axis.is_none();
-    let pocket_flip = kind.contains("Pocket") && side_type != 2 && from_profile_normal;
-    if pocket_flip ^ required!(bool_selector(ctx, properties, "Reversed", false)?) {
-        use cadmpeg_ir::features::extents::ExtrudeDirection;
-        match &mut direction {
-            ExtrudeDirection::Explicit { vector, .. } => *vector = vector.reversed(),
-            ExtrudeDirection::ProfileNormal {} => {
-                direction = ExtrudeDirection::ReversedProfileNormal {};
-            }
-            ExtrudeDirection::ReversedProfileNormal {} => {
-                direction = ExtrudeDirection::ProfileNormal {};
-            }
-            ExtrudeDirection::Unresolved {} => return Ok(None),
-        }
-    }
-    let length_along_profile_normal = Some(required!(bool_selector(
-        ctx,
-        properties,
-        "AlongSketchNormal",
-        true
-    )?));
-    let allow_multi_profile_faces = Some(required!(bool_selector(
-        ctx,
-        properties,
-        "AllowMultiFace",
-        false
-    )?));
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::Extrude {
-            profile,
-            direction,
-            start: cadmpeg_ir::features::extents::ExtrudeStart::ProfilePlane {},
-            extent,
-            op: if kind.contains("Pocket") {
-                BooleanOp::Cut
-            } else {
-                BooleanOp::Join
-            },
-            solid: Some(true),
-            face_maker: None,
-            inner_wire_taper: None,
-            length_along_profile_normal,
-            allow_multi_profile_faces,
         },
     )))
 }
@@ -9547,62 +9411,6 @@ fn is_design_object(kind: &str) -> bool {
             "Part::RuledSurface" | "Part::Section" | "Part::Mirroring" | "Part::ProjectOnSurface"
         )
         || kind == "PartDesign::FeatureBase"
-}
-
-pub(crate) fn census(
-    objects: &[ObjectRecord],
-    features: &[Feature],
-) -> Result<Vec<crate::native::DesignCensusRecord>, CodecError> {
-    let mut features_by_native = HashMap::new();
-    for feature in features {
-        if let Some(native_ref) = feature.native_ref.as_deref() {
-            features_by_native.insert(native_ref, feature);
-        }
-    }
-    let mut census = Vec::new();
-    for object in objects
-        .iter()
-        .filter(|object| is_design_object(&object.type_name))
-    {
-        let feature = features_by_native
-            .get(object.id().as_str())
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "design object {} has no neutral history projection",
-                    object.id()
-                ))
-            })?;
-        let (definition, post_processed) = match feature.evaluation.definition() {
-            FeatureDefinition::PostProcess { operation, .. } => (operation, true),
-            FeatureDefinition::Operation(operation) => (operation, false),
-        };
-        let value = cadmpeg_ir::hash::finite_json::to_json_value(definition).map_err(|error| {
-            CodecError::malformed(format_args!(
-                "cannot classify design feature {}: {error}",
-                feature.id
-            ))
-        })?;
-        let semantic_kind = value
-            .get("kind")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "design feature {} has no semantic family tag",
-                    feature.id
-                ))
-            })?;
-        let semantic_kind = semantic_kind.to_owned();
-        census.push(crate::native::DesignCensusRecord {
-            id: crate::native::native_child_id("design-census", object.id(), "projection"),
-            object: object.id().to_owned(),
-            type_name: object.type_name.clone(),
-            feature: feature.id.as_str().to_owned(),
-            semantic_kind,
-            post_processed,
-        });
-    }
-    census.sort_by(|left, right| left.id.cmp(&right.id));
-    Ok(census)
 }
 
 #[cfg(test)]

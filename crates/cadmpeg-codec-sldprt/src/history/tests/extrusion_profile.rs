@@ -20,7 +20,7 @@ fn decode_projects_cut_extrude_with_canonical_length() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Cut" Type="CutExtrude" id="9"><Dimension Name="Depth">0.5in</Dimension></Extrusion></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -54,7 +54,7 @@ fn decode_projects_compact_extrusion_with_unresolved_extent() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Compact" Type="Extrusion" id="9"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -129,7 +129,7 @@ fn decode_does_not_globalize_configuration_local_extrusion_termination() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default"/><Configuration Name="Blind"/><Extrusion Name="Boss" Type="Extrusion" id="9"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -215,18 +215,6 @@ fn decode_does_not_globalize_configuration_local_extrusion_termination() {
             .feature_states
             .get(&feature_id)
     );
-
-    let mut edited = decoded.ir().clone();
-    let replacement = edited.model.configurations[0].feature_states[&feature_id].clone();
-    edited.model.configurations[1]
-        .feature_states
-        .insert(feature_id, replacement);
-    let error =
-        crate::test_support::plan_inherited_write_declined(&edited, decoded.source_fidelity());
-    assert!(
-        error.contains("configuration design-state edit has no complete native lane encoding"),
-        "unexpected error: {error}"
-    );
 }
 
 #[test]
@@ -237,7 +225,7 @@ fn decode_binds_adjacent_profile_feature_to_extrusion() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Sketch Name="Profile" Type="Sketch" id="8"/>
             <Extrusion Name="Boss" Type="Extrusion" id="9"/>
@@ -289,7 +277,7 @@ fn decode_does_not_globalize_configuration_local_adjacent_profile() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default"/><Configuration Name="Alternate"/><Sketch Name="Profile A" Type="Sketch" id="7"/><Sketch Name="Profile B" Type="Sketch" id="8"/><Extrusion Name="Boss" Type="Extrusion" id="9"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -369,7 +357,7 @@ fn decode_binds_following_profile_marked_as_dissected_child() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Sketch Name="Previous" Type="Sketch" id="7"/>
             <Extrusion Name="Boss" Type="Extrusion" id="9"/>
@@ -422,7 +410,7 @@ fn decode_binds_profile_to_inline_extrusion_with_ambiguous_class_token() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Sketch Name="Profile" Type="Sketch" id="8"/>
             <Extrusion Name="Cut" Type="Localized" id="9"/>
@@ -481,7 +469,7 @@ fn decode_projects_generic_extrusion_with_explicit_operation() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Generic" Type="Extrusion" id="10" Operation="NewBody"><Dimension Name="Depth">6mm</Dimension></Extrusion></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -519,7 +507,7 @@ fn decode_projects_hyphenated_extrusion_operations() {
         let mut source = sldprt_with_body(&triangle_body());
         source.extend(make_block(
             0x42,
-            "Contents/Keywords",
+            "swXmlContents/KeyWords",
             format!(
                 "<Keywords><Extrusion Name=\"Extrude1\" Type=\"{kind}\"><Dimension Name=\"D1\">25</Dimension></Extrusion></Keywords>"
             )
@@ -548,7 +536,7 @@ fn decode_binds_generic_extrusion_to_its_dissectable_sketch_child() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Extrude1" Type="Extrusion" id="8" DissectableChildren="3"><Dimension Name="D1">25</Dimension></Extrusion><Sketch Name="Sketch1" Type="Sketch" id="3"/></Keywords>"#,
     ));
     let original = source.clone();
@@ -681,7 +669,7 @@ fn decode_projects_feature_input_extrusion_operations() {
             add_solidworks_version(&mut source, if padding == 8 { 17_000 } else { 11_000 });
             source.extend(make_block(
                 0x42,
-                "Contents/Keywords",
+                "swXmlContents/KeyWords",
                 br#"<Keywords><Extrusion Name="Extrude1" Type="Extrusion" id="8"><Dimension Name="D1">25</Dimension></Extrusion></Keywords>"#,
             ));
             source.extend(make_block(
@@ -715,7 +703,7 @@ fn decode_projects_feature_input_extrusion_operations() {
         let mut source = sldprt_with_body(&triangle_body());
         source.extend(make_block(
             0x42,
-            "Contents/Keywords",
+            "swXmlContents/KeyWords",
             br#"<Keywords><Extrusion Name="Extrude1" Type="Extrusion" id="8"><Dimension Name="D1">25</Dimension></Extrusion></Keywords>"#,
         ));
         source.extend(make_block(
@@ -767,7 +755,7 @@ fn decode_projects_feature_input_extrusion_operations() {
         add_solidworks_version(&mut source, 17_000);
         source.extend(make_block(
             0x42,
-            "Contents/Keywords",
+            "swXmlContents/KeyWords",
             format!(
                 "<Keywords><Extrusion Name=\"Extrude1\" Type=\"{kind}\" id=\"8\"><Dimension Name=\"D1\">25</Dimension></Extrusion></Keywords>"
             )
@@ -809,7 +797,7 @@ fn decode_projects_feature_input_extrusion_operations() {
         let mut source = sldprt_with_body(&triangle_body());
         source.extend(make_block(
             0x42,
-            "Contents/Keywords",
+            "swXmlContents/KeyWords",
             br#"<Keywords><Extrusion Name="Extrude1" Type="Extrusion" id="8"><Dimension Name="D1">25</Dimension></Extrusion></Keywords>"#,
         ));
         source.extend(make_block(

@@ -18,7 +18,9 @@ use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, Selection, Witness};
-use cadmpeg_ir::features::evaluation::{FeatureInputTopology, FeatureResultTopology};
+use cadmpeg_ir::features::evaluation::{
+    FeatureInputTopology, FeatureResultTopology, HistoricalEdgeGeometry,
+};
 use cadmpeg_ir::features::selections::EdgeSelection;
 use cadmpeg_ir::features::{Feature as LegacyFeature, FeatureOperation as LegacyOperation};
 use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
@@ -236,7 +238,7 @@ fn input_cut(input: &FeatureInputTopology, operands: &InputOperands<'_>) -> Vec<
             || sample.carrier.is_some()
             || sample.start.is_some() != sample.end.is_some()
             || !edge_witnesses(sample.edge.as_str()).is_some_and(|witnesses| {
-                let witness = Witness::edge_sample(sample);
+                let witness = edge_witness(sample);
                 witnesses.iter().any(|held| **held == witness)
             })
     }) {
@@ -313,6 +315,21 @@ fn generated_edges(feature: &LegacyFeature) -> Vec<(&str, &str)> {
                 .map(|edge| (edge.feature.as_str(), edge.local_id.as_str()))
         })
         .collect()
+}
+
+/// The witness of an edge as a feature's stored input state samples it: its
+/// interior point, the carrier tangent there, and its two end points where
+/// both are stored.
+pub(super) fn edge_witness(sample: &HistoricalEdgeGeometry) -> Witness {
+    Witness {
+        point: Some(sample.interior),
+        direction: sample.tangent,
+        endpoints: sample
+            .start
+            .zip(sample.end)
+            .map(|(start, end)| [start, end]),
+        ..Witness::default()
+    }
 }
 
 #[cfg(test)]

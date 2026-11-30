@@ -4,13 +4,13 @@
 use super::super::holes::placement::ExtrusionSpan;
 use super::nurbs::{oriented_sketch_nurbs_curve, sketch_nurbs_curve, sketch_nurbs_pcurve};
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
-use cadmpeg_ir::document::CadIr;
+use crate::decode::section::SectionGeometry;
 use cadmpeg_ir::geometry::{
     nurbs::NurbsCurve, pcurve::PcurveGeometry, CurveGeometry, SolvedCurveGeometry,
 };
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition, SketchId};
+use cadmpeg_ir::sketches::SketchId;
 
 macro_rules! require_some {
     ($value:expr) => {
@@ -29,11 +29,11 @@ const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
 
 fn sketch_geometry_endpoints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    geometry: &SketchGeometry,
+    geometry: &SectionGeometry,
 ) -> Result<Option<[[f64; 2]; 2]>, cadmpeg_core::CodecError> {
-    let endpoints = match geometry.definition() {
-        SketchGeometryDefinition::Line { start, end } => Some([[start.u, start.v], [end.u, end.v]]),
-        SketchGeometryDefinition::Arc {
+    let endpoints = match geometry {
+        SectionGeometry::Line { start, end } => Some([[start.u, start.v], [end.u, end.v]]),
+        SectionGeometry::Arc {
             center,
             radius,
             start_angle,
@@ -48,11 +48,11 @@ fn sketch_geometry_endpoints(
                 center.v + radius.get() * end_angle.get().sin(),
             ],
         ]),
-        SketchGeometryDefinition::Circle { center, radius } => {
+        SectionGeometry::Circle { center, radius } => {
             let seam = [center.u + radius.get(), center.v];
             Some([seam, seam])
         }
-        SketchGeometryDefinition::Nurbs { .. } => {
+        SectionGeometry::Nurbs { .. } => {
             let Some(nurbs) = sketch_nurbs_curve(geometry) else {
                 return Ok(None);
             };
@@ -78,66 +78,32 @@ fn sketch_geometry_endpoints(
     Ok(endpoints.filter(|points| points.iter().flatten().all(|value| value.is_finite())))
 }
 
-fn unique_profile_sketch<'a>(
-    ir: &'a CadIr,
-    sketch_id: &SketchId,
-) -> Option<&'a cadmpeg_ir::sketches::Sketch> {
-    let mut found = None;
-    for sketch in &ir.model.sketches {
-        if sketch.id == *sketch_id {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(sketch);
-        }
-    }
-    found
-}
-
-fn unique_profile_entity<'a>(
-    ir: &'a CadIr,
-    sketch_id: &SketchId,
-    entity_id: &cadmpeg_ir::sketches::SketchEntityId,
-) -> Option<&'a cadmpeg_ir::sketches::SketchEntity> {
-    let mut found = None;
-    for entity in &ir.model.sketch_entities {
-        if entity.sketch == *sketch_id && entity.id() == entity_id {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(entity);
-        }
-    }
-    found
-}
-
 pub(in super::super) fn connected_sketch_profile_vertices(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     sketch_id: &SketchId,
 ) -> Result<
     impl ExactSizeIterator<Item = (usize, Vec<[f64; 2]>)> + std::fmt::Debug,
     cadmpeg_core::CodecError,
 > {
-    let Some(sketch) = unique_profile_sketch(ir, sketch_id) else {
+    let Some(section) = source_carriers.section(sketch_id) else {
         return Ok(Vec::new().into_iter());
     };
     let mut profiles = Vec::new();
-    for (profile_index, profile) in sketch.profiles.iter().enumerate() {
+    for (profile_index, profile) in section.profiles.iter().enumerate() {
         if profile.is_empty() {
             continue;
         }
         let mut uses = Vec::new();
         let mut valid = true;
         for entity_use in profile {
-            let Some(geometry) = unique_profile_entity(ir, sketch_id, &entity_use.entity)
-                .map(|entity| source_carriers.sketch_geometry(entity))
-            else {
+            let Some(curve) = section.curve(&entity_use.entity) else {
                 valid = false;
                 break;
             };
-            let Some([mut start, mut end]) = sketch_geometry_endpoints(ctx, geometry)? else {
+            let Some([mut start, mut end]) =
+                sketch_geometry_endpoints(ctx, &curve.stored.geometry)?
+            else {
                 valid = false;
                 break;
             };
@@ -352,15 +318,15 @@ pub(in super::super) fn circular_pcurve(
 }
 
 pub(in super::super) fn extrusion_cap_pcurve(
-    geometry: &SketchGeometry,
+    geometry: &SectionGeometry,
     reversed: bool,
     start: [f64; 2],
     end: [f64; 2],
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Result<Option<PcurveGeometry>, cadmpeg_core::CodecError> {
-    match geometry.definition() {
-        SketchGeometryDefinition::Arc {
+    match geometry {
+        SectionGeometry::Arc {
             center,
             radius,
             start_angle,
@@ -386,7 +352,7 @@ pub(in super::super) fn extrusion_cap_pcurve(
                 refusal,
             )
         }
-        SketchGeometryDefinition::Circle { center, radius } => {
+        SectionGeometry::Circle { center, radius } => {
             let [start_angle, end_angle] = oriented_full_turn_angles(reversed);
             circular_pcurve(
                 [center.u, center.v],
@@ -397,7 +363,7 @@ pub(in super::super) fn extrusion_cap_pcurve(
                 refusal,
             )
         }
-        SketchGeometryDefinition::Nurbs { .. } => {
+        SectionGeometry::Nurbs { .. } => {
             Ok(sketch_nurbs_pcurve(geometry, reversed, record, refusal))
         }
         _ => Ok(line_pcurve(start, end)),
@@ -405,17 +371,14 @@ pub(in super::super) fn extrusion_cap_pcurve(
 }
 
 pub(in super::super) fn extrusion_side_uvs(
-    geometry: &SketchGeometry,
+    geometry: &SectionGeometry,
     reversed: bool,
     start: [f64; 2],
     end: [f64; 2],
     span: ExtrusionSpan,
 ) -> [[[f64; 2]; 2]; 4] {
-    if matches!(
-        geometry.definition(),
-        SketchGeometryDefinition::Nurbs { .. }
-    ) {
-        if let SketchGeometryDefinition::Nurbs { curve } = geometry.definition() {
+    if matches!(geometry, SectionGeometry::Nurbs { .. }) {
+        if let SectionGeometry::Nurbs { curve } = geometry {
             let degree = usize::try_from(curve.degree()).ok();
             let range = degree.and_then(|degree| {
                 Some([
@@ -436,18 +399,18 @@ pub(in super::super) fn extrusion_side_uvs(
             }
         }
     }
-    let [first, second] = match geometry.definition() {
-        SketchGeometryDefinition::Arc {
+    let [first, second] = match geometry {
+        SectionGeometry::Arc {
             start_angle,
             end_angle,
             ..
         } if reversed => [end_angle.get(), start_angle.get()],
-        SketchGeometryDefinition::Arc {
+        SectionGeometry::Arc {
             start_angle,
             end_angle,
             ..
         } => [start_angle.get(), end_angle.get()],
-        SketchGeometryDefinition::Circle { .. } => oriented_full_turn_angles(reversed),
+        SectionGeometry::Circle { .. } => oriented_full_turn_angles(reversed),
         _ => [0.0, (end[0] - start[0]).hypot(end[1] - start[1])],
     };
     [
@@ -542,13 +505,13 @@ pub(in super::super) enum ProfileGeometry {
 }
 
 impl ProfileGeometry {
-    fn from_sketch(geometry: SketchGeometry) -> Option<Self> {
-        Some(match geometry.into_definition() {
-            SketchGeometryDefinition::Line { start, end } => Self::Line {
+    fn from_sketch(geometry: SectionGeometry) -> Option<Self> {
+        Some(match geometry {
+            SectionGeometry::Line { start, end } => Self::Line {
                 start: start.get(),
                 end: end.get(),
             },
-            SketchGeometryDefinition::Arc {
+            SectionGeometry::Arc {
                 center,
                 radius,
                 start_angle,
@@ -559,40 +522,29 @@ impl ProfileGeometry {
                 start_angle,
                 end_angle,
             },
-            SketchGeometryDefinition::Circle { center, radius } => Self::Circle {
+            SectionGeometry::Circle { center, radius } => Self::Circle {
                 center: center.get(),
                 radius: cadmpeg_ir::scalar::Length::from(radius),
             },
-            SketchGeometryDefinition::Nurbs { curve } => Self::Nurbs { curve },
+            SectionGeometry::Nurbs { curve } => Self::Nurbs { curve },
             _ => return None,
         })
     }
 
-    pub(super) fn to_sketch(&self) -> Option<SketchGeometry> {
-        SketchGeometry::try_from(match self {
-            Self::Line { start, end } => SketchGeometryDefinition::Line {
-                start: *start,
-                end: *end,
-            },
+    pub(super) fn to_sketch(&self) -> Option<SectionGeometry> {
+        match self {
+            Self::Line { start, end } => SectionGeometry::line(*start, *end),
             Self::Arc {
                 center,
                 radius,
                 start_angle,
                 end_angle,
-            } => SketchGeometryDefinition::Arc {
-                center: *center,
-                radius: *radius,
-                start_angle: *start_angle,
-                end_angle: *end_angle,
-            },
-            Self::Circle { center, radius } => SketchGeometryDefinition::Circle {
-                center: *center,
-                radius: *radius,
-            },
-            Self::Nurbs { curve } => SketchGeometryDefinition::Nurbs {
+            } => SectionGeometry::arc(*center, *radius, *start_angle, *end_angle),
+            Self::Circle { center, radius } => SectionGeometry::circle(*center, *radius),
+            Self::Nurbs { curve } => Ok(SectionGeometry::Nurbs {
                 curve: curve.clone(),
-            },
-        })
+            }),
+        }
         .ok()
     }
 }
@@ -608,7 +560,7 @@ pub(in super::super) struct ProfileEntity {
 impl ProfileEntity {
     pub(in super::super) fn new(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        geometry: SketchGeometry,
+        geometry: SectionGeometry,
         reversed: bool,
     ) -> Result<Option<Self>, cadmpeg_core::CodecError> {
         let Some([mut start, mut end]) = sketch_geometry_endpoints(ctx, &geometry)? else {
@@ -769,33 +721,25 @@ pub(in super::super) type ExtrusionProfile = Vec<ProfileEntity>;
 
 pub(in super::super) fn resolved_sketch_profiles(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     sketch_id: &SketchId,
     minimum_entity_count: usize,
 ) -> Result<Option<Vec<ExtrusionProfile>>, cadmpeg_core::CodecError> {
-    let Some(sketch) = unique_profile_sketch(ir, sketch_id) else {
+    let Some(section) = source_carriers.section(sketch_id) else {
         return Ok(None);
     };
-    if sketch.profiles.is_empty() {
+    if section.profiles.is_empty() {
         return Ok(None);
     }
     let mut profiles = Vec::new();
-    for profile in &sketch.profiles {
+    for profile in &section.profiles {
         let mut geometries = Vec::new();
         for entity_use in profile {
-            let Some(entity) = unique_profile_entity(ir, sketch_id, &entity_use.entity) else {
+            let Some(curve) = section.curve(&entity_use.entity) else {
                 return Ok(None);
             };
-            let source_geometry = source_carriers.sketch_geometry(entity);
-            let source_geometry = match source_geometry.definition() {
-                SketchGeometryDefinition::Nurbs { curve } => SketchGeometry::nurbs(curve.clone()),
-                SketchGeometryDefinition::Line { .. }
-                | SketchGeometryDefinition::Arc { .. }
-                | SketchGeometryDefinition::Circle { .. } => source_geometry.clone(),
-                _ => return Ok(None),
-            };
-            let Some(row) = ProfileEntity::new(ctx, source_geometry, entity_use.reversed)? else {
+            let geometry = curve.stored.geometry.clone();
+            let Some(row) = ProfileEntity::new(ctx, geometry, entity_use.reversed)? else {
                 return Ok(None);
             };
             geometries.push(row);
@@ -1336,7 +1280,7 @@ fn profile_nurbs_polyline(
 
 fn nurbs_profile_signed_area_twice(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    geometry: &SketchGeometry,
+    geometry: &SectionGeometry,
     reversed: bool,
 ) -> Result<Option<f64>, cadmpeg_core::CodecError> {
     let Some(nurbs) = oriented_sketch_nurbs_curve(geometry, reversed) else {

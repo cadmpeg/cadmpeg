@@ -28,6 +28,12 @@ mod writers;
 /// there and must state a helper [`null_refusing_helpers`] derives.
 const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
     (
+        "crates/cadmpeg-ir/src/geometry/sampled.rs",
+        "PolygonalSurface",
+        "chordal_deflection",
+        "PolygonalSurfaceWire",
+    ),
+    (
         "crates/cadmpeg-ir/src/features/sweeps.rs",
         "SweepCircularRegion",
         "wall_thickness",
@@ -142,12 +148,6 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "ProceduralSurfaceDefinitionWire::Unknown",
     ),
     (
-        "crates/cadmpeg-ir/src/document.rs",
-        "CadIr",
-        "repro",
-        "CadIrReadWire",
-    ),
-    (
         "crates/cadmpeg-ir/src/repro.rs",
         "Bundle",
         "incomplete_reason",
@@ -218,6 +218,18 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "FaceSidedness",
         "containment",
         "FaceSidednessWire",
+    ),
+    (
+        "crates/cadmpeg-ir/src/pmi.rs",
+        "TextStyle",
+        "font_family",
+        "TextStyleWire",
+    ),
+    (
+        "crates/cadmpeg-ir/src/pmi.rs",
+        "TextStyle",
+        "height",
+        "TextStyleWire",
     ),
 ];
 

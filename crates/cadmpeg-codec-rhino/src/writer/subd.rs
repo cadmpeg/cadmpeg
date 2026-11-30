@@ -12,7 +12,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::FiniteBinary32;
+use cadmpeg_ir::scalar::{FiniteBinary32, FiniteReal};
 use cadmpeg_ir::subd::{SubdCage, SubdEdgeTag, SubdScheme, SubdSymmetryKind, SubdVertexTag};
 use cadmpeg_ir::transform::Transform;
 
@@ -532,7 +532,7 @@ pub(super) fn payload(
         });
         let face_total = count_u16(edge_faces[index].len())?;
         level.extend(face_total.to_le_bytes());
-        for value in edge.sector_coefficients() {
+        for value in edge.sector_coefficients().unwrap_or([FiniteReal::ZERO; 2]) {
             level.extend(value.get().to_le_bytes());
         }
         let [start, end] = edge

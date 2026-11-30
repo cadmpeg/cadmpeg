@@ -845,6 +845,10 @@ fn part_properties(part: &SceneRecord, definition: &mut ProductDefinition) {
             PropertyValue::Integer(value) => value.to_string(),
             PropertyValue::Text(text) => text.clone(),
         };
+        if key.as_str() == "Title" {
+            definition.title = Some(value);
+            continue;
+        }
         definition.bom_properties.insert(key, value);
     }
 }

@@ -368,15 +368,17 @@ fn pmi_added_to_a_native_part_is_named_on_the_patched_path() {
     assert!(decoded.ir().model.pmi.is_empty());
     let id = "sldprt:model:pmi#added";
     decoded.ir_mut().model.pmi.push(cadmpeg_ir::PmiAnnotation {
+        unstated: None,
         id: cadmpeg_ir::ids::PmiId::mint(id).unwrap(),
         name: Some("datum A".into()),
         visible: None,
-        targets: vec![cadmpeg_ir::PmiTarget::ShapeAspect {
-            source_id: cadmpeg_core::text::NonBlankString::new("F1").unwrap(),
-        }
+        targets: vec![cadmpeg_ir::PmiTarget::unresolved(
+            cadmpeg_ir::codec_id!("sldprt"),
+            cadmpeg_core::text::NonBlankString::new("F1").unwrap(),
+        )
         .into()],
         definition: cadmpeg_ir::PmiDefinition::Datum {
-            identification: "A".into(),
+            identification: cadmpeg_core::text::NonBlankString::new("A"),
         },
         native_ref: None,
         native_options: cadmpeg_ir::design::options::NativeOptions::new(),
@@ -398,44 +400,6 @@ fn pmi_added_to_a_native_part_is_named_on_the_patched_path() {
     );
     let note = loss(&plan.report().losses, "writer.pmi-omitted").unwrap();
     assert!(note.message.contains(id), "{}", note.message);
-}
-
-#[test]
-fn a_native_operation_of_another_format_is_dropped_with_its_dependents_and_named() {
-    use cadmpeg_ir::features::{
-        evaluation::FeatureEvaluation, FeatureDefinition, FeatureOperation,
-    };
-    let mut ir = written_cube();
-    let mut insert = sketch_feature("other:model:feature#insert", 0);
-    insert.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        FeatureOperation::Native {
-            kind: "Component Insert".into(),
-            parameters: std::collections::BTreeMap::new(),
-        },
-    ));
-    let mut dependent = sketch_feature("other:model:feature#dependent", 1);
-    dependent.dependencies.insert(insert.id.clone());
-    let kept = sketch_feature("other:model:feature#kept", 2);
-    ir.model.features.extend([insert, dependent, kept]);
-    let losses = plan_losses(&ir);
-    let note = losses
-        .iter()
-        .find(|loss| {
-            loss.code.local_code() == "writer.features-omitted"
-                && loss.message.contains("other:model:feature#insert")
-        })
-        .unwrap_or_else(|| panic!("{losses:#?}"));
-    assert!(
-        note.message.contains("other:model:feature#dependent")
-            && note.message.contains("native operation of another format"),
-        "{}",
-        note.message
-    );
-    assert!(
-        !note.message.contains("other:model:feature#kept"),
-        "{}",
-        note.message
-    );
 }
 
 #[test]

@@ -2,7 +2,7 @@
 use crate::features::geometry::FinitePoint3;
 use crate::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
 use crate::math::Point3;
-use crate::scalar::FiniteReal;
+use crate::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_core::serde_erase::json;
 
 fn raw(parameters: Option<[f64; 3]>) -> PolylineSamples {
@@ -68,7 +68,7 @@ fn polyline_construction_preserves_diagnostic_order() {
     );
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     assert_eq!(
-        PolylineCurve::from_checked_samples(checked(Some([0., 0., 0.])), -1.)
+        PolylineCurve::from_checked_samples(checked(Some([0., 0., 0.])), Some(-1.))
             .expect_err("negative deflection")
             .to_string(),
         "chordal_deflection must be finite and non-negative"
@@ -96,7 +96,7 @@ fn checked_polyline_construction_moves_sample_rows() {
                 let address = points.as_ptr();
                 let curve = PolylineCurve::from_checked_samples(
                     PolylineSamples::Unparameterized { points },
-                    0.25,
+                    Some(0.25),
                 )
                 .expect("valid");
                 let PolylineSamples::Unparameterized { points } = &curve.samples else {
@@ -109,7 +109,7 @@ fn checked_polyline_construction_moves_sample_rows() {
                 let address = vertices.as_ptr();
                 let curve = PolylineCurve::from_checked_samples(
                     PolylineSamples::Parameterized { vertices },
-                    0.25,
+                    Some(0.25),
                 )
                 .expect("valid");
                 let PolylineSamples::Parameterized { vertices } = &curve.samples else {
@@ -119,6 +119,9 @@ fn checked_polyline_construction_moves_sample_rows() {
                 curve
             }
         };
-        assert_eq!(curve.chordal_deflection().get(), 0.25);
+        assert_eq!(
+            curve.chordal_deflection().map(NonNegativeReal::get),
+            Some(0.25)
+        );
     }
 }

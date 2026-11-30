@@ -847,15 +847,32 @@ fn project<'a>(
             sketch,
         )
         .refuse(ContourRefusal::Profile)?;
-    let profile = PlanarProfileRef::sketch_entities(sketch.id.clone(), curves)
-        .ok()
-        .refuse(ContourRefusal::Profile)?;
-    let construction = values
-        .construction(profile)
-        .refuse(ContourRefusal::Distance)?;
+    let profile = crate::feature::maps::ProfileRead::Entities {
+        sketch: sketch.id.clone(),
+        entities: curves,
+    };
+    profile.arena_planar().refuse(ContourRefusal::Profile)?;
+    let side = match values.side {
+        SheetMetalContourThicknessSide::Centered => {
+            crate::feature::operation::ContourSide::Centered
+        }
+        SheetMetalContourThicknessSide::Left => crate::feature::operation::ContourSide::Left,
+        SheetMetalContourThicknessSide::Right => crate::feature::operation::ContourSide::Right,
+    };
+    let operation = crate::feature::operation::Operation::Contour {
+        profile,
+        direction: values.direction,
+        distance: values.distance,
+        thickness: values.thickness,
+        inside_radius: values.inside_radius,
+        side,
+        neutral: None,
+    };
+    let stated = operation.arena().refuse(ContourRefusal::Distance)?;
     let (id, result) = crate::feature::plate_result(ctx, children.plate, index)
         .refuse(ContourRefusal::Result)??;
     ctx.charge_entities(1, "project Inventor contour flange")?;
+    index.note_operation(&children.plate.id(), operation);
     let mut source_properties = BTreeMap::new();
     for (name, value) in [
         ("owning_flange", flange.id()),
@@ -883,9 +900,7 @@ fn project<'a>(
             source_tag: Some("sheet_metal_contour_flange".into()),
             source_text: None,
             source_content: FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::SheetMetalContourFlange { construction },
-            )),
+            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(stated)),
             native_ref: Some(children.plate.id()),
         },
         result,

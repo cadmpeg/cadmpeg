@@ -2,15 +2,14 @@
 
 use super::super::{declared_solver_rows, synchronize_segment_count};
 use super::fixtures::base_definition;
+use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
 use crate::decode::sketch::coordinates::resolved_section_points;
 use crate::decode::sketch_transfer::constraints::section_dimension_constraints;
 use crate::decode::with_service_context;
 use crate::feature::definitions::test_support::append_points;
 use crate::feature::definitions::{ScalarLane, VariableType};
 use cadmpeg_ir::features::ParameterId;
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntityId, SketchId, SketchLocus,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 #[test]
 fn section_solver_linear_dimensions_require_complete_unique_semantics() {
@@ -97,21 +96,20 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
     )
     .clear();
     assert_eq!(
-        *(with_service_context(|ctx| section_dimension_constraints(
+        with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &distance_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::VerticalDistance {
-            first: SketchLocus::Start(
+            .kind,
+        SectionRelationKind::VerticalDistance {
+            first: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                     .expect("valid test fixture")
             ),
-            second: SketchLocus::End(
+            second: SectionLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                     .expect("valid test fixture")
             ),
@@ -132,16 +130,15 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         }],
     );
     assert!(matches!(
-        with_service_context(|ctx| section_dimension_constraints(
+        &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &conflicting_spanning_distance,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     let mut conflicting_saved_spanning_distance = distance_definition.clone();
     conflicting_saved_spanning_distance.order_table =
@@ -175,16 +172,15 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
             offset: 96,
         });
     assert!(matches!(
-        with_service_context(|ctx| section_dimension_constraints(
+        &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &conflicting_saved_spanning_distance,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     let mut agreeing_saved_spanning_distance = conflicting_saved_spanning_distance.clone();
     let crate::feature::definitions::FeatureSavedEntity::Line(line) =
@@ -200,16 +196,15 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
     };
     line.endpoints[1][0] = Some(0.0);
     assert!(matches!(
-        with_service_context(|ctx| section_dimension_constraints(
+        &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &agreeing_saved_spanning_distance,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::VerticalDistance { .. }
+            .kind,
+        SectionRelationKind::VerticalDistance { .. }
     ));
     let mut schema_orientation = distance_definition.clone();
     let schema_dimension = &mut schema_orientation
@@ -255,16 +250,15 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         }],
     });
     assert_eq!(
-        *(with_service_context(|ctx| section_dimension_constraints(
+        with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &schema_orientation,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::Vertical {
+            .kind,
+        SectionRelationKind::Vertical {
             entity: SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                 .expect("valid test fixture"),
         }
@@ -276,16 +270,15 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         .rows[0]
         .value = crate::feature::definitions::DimensionValue::Resolved(1.0);
     assert!(matches!(
-        with_service_context(|ctx| section_dimension_constraints(
+        &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &schema_orientation,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     let mut separate_point_distance = distance_definition.clone();
     separate_point_distance
@@ -299,16 +292,15 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         [Some(15), Some(16), Some(15), Some(1)],
     ]);
     assert!(matches!(
-        with_service_context(|ctx| section_dimension_constraints(
+        &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &separate_point_distance,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     let mut coincident_point_keys = separate_point_distance.clone();
     coincident_point_keys
@@ -321,16 +313,15 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         .expect("point 5")
         .value = ScalarLane::Value(0.0);
     assert!(matches!(
-        with_service_context(|ctx| section_dimension_constraints(
+        &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &coincident_point_keys,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     separate_point_distance
         .segments
@@ -340,16 +331,15 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         .edit_ordinary(|rows| rows.retain(|segment| !segment.point_ids().contains(&5)));
     synchronize_segment_count(&mut separate_point_distance);
     assert!(matches!(
-        with_service_context(|ctx| section_dimension_constraints(
+        &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &separate_point_distance,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     let mut incidence_oriented_distance = distance_definition.clone();
     incidence_oriented_distance
@@ -386,21 +376,20 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         .expect("skamp header")
         .declared_count = 1;
     assert_eq!(
-        *(with_service_context(|ctx| section_dimension_constraints(
+        with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &incidence_oriented_distance,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::HorizontalDistance {
-            first: SketchLocus::Start(
+            .kind,
+        SectionRelationKind::HorizontalDistance {
+            first: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                     .expect("valid test fixture")
             ),
-            second: SketchLocus::End(
+            second: SectionLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                     .expect("valid test fixture")
             ),
@@ -422,16 +411,15 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         offset: 82,
     };
     assert!(matches!(
-        with_service_context(|ctx| section_dimension_constraints(
+        &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &incomplete_skamps,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     let mut conflicting_orientation = incidence_oriented_distance.clone();
     let mut vertical = conflicting_orientation
@@ -461,16 +449,15 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         .expect("skamp header")
         .declared_count = 2;
     assert!(matches!(
-        with_service_context(|ctx| section_dimension_constraints(
+        &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &conflicting_orientation,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     let mut solver_definition = distance_definition.clone();
     declared_solver_rows(
@@ -606,21 +593,20 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         .insert(crate::feature::segment_rows::SegmentRow::Ordinary(incident));
     synchronize_segment_count(&mut shared_vertex_definition);
     assert_eq!(
-        *(with_service_context(|ctx| section_dimension_constraints(
+        with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &shared_vertex_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::VerticalDistance {
-            first: SketchLocus::Start(
+            .kind,
+        SectionRelationKind::VerticalDistance {
+            first: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                     .expect("valid test fixture")
             ),
-            second: SketchLocus::End(
+            second: SectionLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                     .expect("valid test fixture")
             ),
@@ -709,13 +695,13 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         ));
     synchronize_segment_count(&mut duplicate_measured_segment);
     assert!(matches!(
-        with_service_context(|ctx| section_dimension_constraints(ctx,
+        &with_service_context(|ctx| section_dimension_constraints(ctx,
             &duplicate_measured_segment,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         )).expect("test section solve")[0]
             .0
-            .definition.kind(),
-        SketchConstraintDefinitionInput::Native {
+            .kind,
+        SectionRelationKind::Native {
             ref native_kind,
             ..
         } if native_kind == "creo:relation:0"
@@ -730,13 +716,13 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
                 crate::feature::definitions::FeatureSegmentKind::Line([8, 9]);
         });
     assert!(matches!(
-        with_service_context(|ctx| section_dimension_constraints(ctx,
+        &with_service_context(|ctx| section_dimension_constraints(ctx,
             &duplicate_measured_segment,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         )).expect("test section solve")[0]
             .0
-            .definition.kind(),
-        SketchConstraintDefinitionInput::Native {
+            .kind,
+        SectionRelationKind::Native {
             ref native_kind,
             ..
         } if native_kind == "creo:relation:0"
@@ -749,16 +735,15 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         .rows[0]
         .dimension_type = 10;
     assert!(matches!(
-        with_service_context(|ctx| section_dimension_constraints(
+        &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &angular_distance,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native {
+            .kind,
+        SectionRelationKind::Native {
             ref native_kind,
             ..
         } if native_kind == "creo:relation:0"
@@ -790,8 +775,8 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
     })
     .expect("test section solve");
     assert!(matches!(
-        duplicate_constraint[0].0.definition.kind(),
-        SketchConstraintDefinitionInput::Native {
+        &duplicate_constraint[0].0.kind,
+        SectionRelationKind::Native {
             native_kind,
             native_properties,
             parameter: None,
@@ -806,8 +791,79 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
             ])
             && matches!(operands.as_slice(), [operand]
                 if operand.native_kind == "relat_ptr"
-                    && operand.object_index == Some(8)
-                    && operand.field.is_none()
-                    && operand.native_ref.as_deref() == Some("creo:featdefs:sketch#917"))
+                    && operand.object_index == 8
+                    && operand.field.is_none())
     ));
+}
+
+#[test]
+fn unequal_axis_distances_reject_contradicting_parameter_bindings() {
+    use crate::decode::sketch_transfer::constraints::section_dimension_constraints_with_losses;
+    use crate::feature::definitions::{DimensionValue, FeatureSectionPoint};
+
+    let sketch = SketchId::mint("creo:model:sketch#917").expect("sketch");
+    for (horizontal, expected) in [(true, 7.0), (false, 11.0)] {
+        for contradicts in [false, true] {
+            let mut definition = super::fixtures::distance_definition(&base_definition());
+            crate::feature::definitions::test_support::replace_points(
+                definition.variables.as_mut().expect("variables"),
+                vec![
+                    FeatureSectionPoint {
+                        point_id: 1,
+                        u: Some(0.0),
+                        v: Some(0.0),
+                    },
+                    FeatureSectionPoint {
+                        point_id: 2,
+                        u: Some(if horizontal { 7.0 } else { 0.0 }),
+                        v: Some(if horizontal { 0.0 } else { 11.0 }),
+                    },
+                ],
+            );
+            definition
+                .segments
+                .as_mut()
+                .expect("segments")
+                .rows
+                .edit_ordinary(|rows| {
+                    rows[0].vertical_horizontal = Some(u32::from(horizontal));
+                });
+            definition.dimensions.as_mut().expect("dimensions").rows[0].value =
+                DimensionValue::Resolved(if contradicts {
+                    if horizontal {
+                        11.0
+                    } else {
+                        7.0
+                    }
+                } else {
+                    expected
+                });
+            let mut losses = Vec::new();
+            let constraints = with_service_context(|ctx| {
+                section_dimension_constraints_with_losses(ctx, &definition, &sketch, &mut losses)
+            })
+            .expect("constraints");
+            assert_eq!(constraints.len(), 1);
+            assert_eq!(losses.len(), usize::from(contradicts));
+            if contradicts {
+                assert!(matches!(
+                    &constraints[0].0.kind,
+                    SectionRelationKind::Native {
+                        parameter: None,
+                        ..
+                    }
+                ));
+            } else if horizontal {
+                assert!(matches!(
+                    &constraints[0].0.kind,
+                    SectionRelationKind::HorizontalDistance { .. }
+                ));
+            } else {
+                assert!(matches!(
+                    &constraints[0].0.kind,
+                    SectionRelationKind::VerticalDistance { .. }
+                ));
+            }
+        }
+    }
 }

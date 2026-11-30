@@ -60,7 +60,7 @@ pub(in crate::design_v11) fn project_from(
         .retain(|definition| definition.id.as_str() != ROOT);
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let maps = crate::resolved_features::assembly::ConfigurationMaps::new();
     let bodies = ir
         .geometry
@@ -77,6 +77,8 @@ pub(in crate::design_v11) fn project_from(
             configuration_samples: &ConfigurationSamples::new(),
             parameter_histories,
             lanes,
+            datums: &crate::resolved_features::datums::Datums::default(),
+            configuration_datums: &[],
             configuration_maps: &maps,
             bodies,
             persistent: super::super::Persistent {
@@ -98,6 +100,7 @@ pub(in crate::design_v11) fn project_from(
         &mut losses,
     )
     .unwrap();
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
     losses
 }
 
@@ -340,7 +343,8 @@ fn a_sketch_under_the_annotations_node_is_a_group_member_that_owns_its_dimension
             .definition
             .operation,
         FeatureOperation::Unresolved {
-            family: cadmpeg_ir::design::feature::OperationFamily::Extrude
+            family: cadmpeg_ir::design::feature::OperationFamily::Extrude,
+            ..
         }
     ));
 }

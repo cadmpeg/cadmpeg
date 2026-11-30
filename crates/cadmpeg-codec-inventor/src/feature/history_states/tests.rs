@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use cadmpeg_asm::kernel_header::RefWidth;
@@ -638,13 +638,26 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
         wrapper_link(&wrappers[2], &links[1]),
         wrapper_link(&wrappers[3], &links[1]),
     ];
+    let split_id = split.id();
     let features = [split, base, native_base, plain, untagged];
+    let mut operations = BTreeMap::new();
+    operations.insert(
+        split_id,
+        crate::feature::operation::Operation::SplitBody {
+            targets: crate::feature::maps::BodyOperand::one(wrappers[0].id()),
+            tool: crate::feature::operation::SplitTool::Surface {
+                native: "tool".to_owned(),
+            },
+            extend: None,
+        },
+    );
     let inputs = |wrapper_links| Inputs {
         features: &features,
         model_features: &model,
         kernel_links: &links,
         wrapper_links,
         properties: &wrappers,
+        operations: &operations,
     };
     let records = join(&index(), &inputs(&joins));
     let summary: Vec<_> = records
@@ -698,6 +711,7 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
             kernel_links: &links,
             wrapper_links: &joins,
             properties: &wrappers,
+            operations: &BTreeMap::new(),
         },
     );
     assert_eq!(
@@ -724,7 +738,22 @@ fn a_split_with_a_local_target_binds_through_its_wrapper_link() {
         }),
     )];
     let joins = [wrapper_link(&wrappers[0], &links[0])];
+    let split_id = split.id();
     let features = [split];
+    let mut operations = BTreeMap::new();
+    operations.insert(
+        split_id,
+        crate::feature::operation::Operation::SplitBody {
+            targets: crate::feature::maps::BodyOperand::local(
+                wrappers[0].id(),
+                vec![wrappers[0].id()],
+            ),
+            tool: crate::feature::operation::SplitTool::Surface {
+                native: "tool".to_owned(),
+            },
+            extend: None,
+        },
+    );
     let records = join(
         &index(),
         &Inputs {
@@ -733,6 +762,7 @@ fn a_split_with_a_local_target_binds_through_its_wrapper_link() {
             kernel_links: &links,
             wrapper_links: &joins,
             properties: &wrappers,
+            operations: &operations,
         },
     );
     // Source 5 first appears in state 1, which loses key 9.
@@ -750,6 +780,7 @@ fn a_validated_arena_refuses_a_forged_record() {
         kernel_links: &[],
         wrapper_links: &[],
         properties: &[],
+        operations: &BTreeMap::new(),
     };
     let carrier = ActiveCarrierRecord::Unavailable {
         id: "fixture".to_owned(),

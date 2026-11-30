@@ -13,13 +13,13 @@ use cadmpeg_ir::geometry::{
 
 use crate::decode;
 use crate::loss::F3dLossCode;
-use crate::writer::primitives::{f3d_native, validate_assembly_projection};
+use crate::writer::primitives::f3d_native;
 use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
-use cadmpeg_ir::codec::write::saved::adopt_configurations;
 use cadmpeg_ir::report::loss::LossNote;
+pub(crate) mod design;
 pub(crate) mod edits;
 mod geometry;
-pub(crate) mod parameters;
+pub(super) mod parameters;
 pub(crate) mod records;
 mod user_knots;
 use edits::{
@@ -55,47 +55,29 @@ use records::{
 /// `source_image` must match the F3D source represented by `target`. The
 /// function validates changed topology, geometry, design, sketch, history, and
 /// appearance fields before patching records. Unsupported edits return
-/// [`CodecError::NotImplemented`]. The configuration tables are written as
-/// the configurations state them, and `losses` takes what they state
-/// otherwise.
+/// [`CodecError::NotImplemented`], except those of the design, which the
+/// patch leaves as the archive stores them and returns. The configuration
+/// tables are written as the configurations state them, and `losses` takes
+/// what they state otherwise.
 ///
-/// Completeness of the patch is checked by rebuilding the document from the
-/// baseline plus the supported edits and comparing its machine-local content
-/// digest to the target's. Both sides are computed here, in this process, from
-/// this binary, which is the only setting in which
+/// Completeness of the patch outside the design is checked by rebuilding the
+/// document from the baseline plus the supported edits and comparing its
+/// machine-local content digest to the target's. Both sides are computed here,
+/// in this process, from this binary, which is the only setting in which
 /// [`decode::document_local_sha256`] means anything; the comparison is bitwise
 /// because the question is whether an unsupported field moved at all.
-///
-/// `restored` is the source image as the restore of a write read from CADIR
-/// decoded it in `ctx`; the patch decodes the image itself without one.
 pub(crate) fn write_semantic(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     target: &CadIr,
     source_image: &[u8],
-    restored: Option<&super::RetainedArchive<'_>>,
     writer: &mut dyn Write,
     notes: &mut Vec<String>,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
-    if !target.model.omitted_arenas_held() {
-        return Err(CodecError::NotImplemented(
-            "the document is edited since decode and was read from CADIR, which does not carry \
-             the feature, parameter, configuration, and joint arenas the F3D patch compares \
-             edits against; write it from the decoded source file"
-                .into(),
-        ));
-    }
+) -> Result<Vec<design::Dropped>, CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
-    let opened;
-    let source = match restored {
-        Some(source) => source,
-        None => {
-            opened = ctx.with_arena(&arena, |ctx| {
-                super::RetainedArchive::read(ctx, source_image)
-            })?;
-            &opened
-        }
-    };
+    let source = &ctx.with_arena(&arena, |ctx| {
+        super::RetainedArchive::read(ctx, source_image)
+    })?;
     let baseline = &source.decoded;
     let mut table_losses = Vec::new();
     if baseline.report().losses.iter().any(|loss| {
@@ -112,43 +94,52 @@ pub(crate) fn write_semantic(
     }
     let baseline_native = f3d_native(ctx, baseline.ir())?;
     let target_native = f3d_native(ctx, target)?;
-    let mut rebased = parameters::active_edits(target, baseline.ir());
-    let parameter_target = rebased.as_ref().map_or(target, |rebased| &rebased.ir);
-    let active_edits = baseline_native
-        .as_ref()
-        .filter(|_| target.model.configurations != baseline.ir().model.configurations)
-        .map(|native| {
-            crate::writer::generate::configuration_table::active_parameter_edits(target, native)
-        })
-        .transpose()?
-        .unwrap_or_default();
+    let (edits, dropped) = design::edits(baseline.ir(), target)?;
+    let mut rebased = if edits.is_empty() {
+        None
+    } else {
+        parameters::active_edits(target, baseline.ir())
+    };
     let parameter_edits = parameters::Parameters::plan(
         ctx,
         source_image,
-        baseline,
-        parameter_target,
+        source,
+        rebased
+            .as_ref()
+            .map(|rebased| design::parameter_edits(&baseline.ir().design, &rebased.ir.design))
+            .as_deref()
+            .unwrap_or(&edits),
         baseline_native.as_ref(),
-        active_edits,
     )?;
     if let Some(rebased) = &mut rebased {
         parameters::keep_unwritten_overrides(rebased, target, &parameter_edits.written);
+        if edits
+            .iter()
+            .filter_map(design::Edit::parameter)
+            .any(|parameter| rebased.parameters.contains_key(&parameter.id))
+        {
+            table_losses.append(&mut rebased.losses);
+        }
     }
     let table_target = rebased.as_ref().map_or(target, |rebased| &rebased.ir);
-    let mut tables = target_native
+    let tables = target_native
         .as_ref()
+        .filter(|native| {
+            edits.contains(&design::Edit::Configurations)
+                || !parameter_edits.written.is_empty()
+                || baseline_native.as_ref().is_none_or(|stored| {
+                    stored.design_configurations != native.design_configurations
+                })
+        })
         .map(|native| {
             crate::writer::generate::configuration_table::patched(
                 table_target,
                 native,
-                &parameter_edits.own,
+                &baseline.ir().design,
                 &parameter_edits.written,
             )
         })
         .transpose()?;
-    if let Some(tables) = &mut tables {
-        table_losses.append(&mut tables.losses);
-    }
-    validate_assembly_projection(ctx, target, target_native.as_ref())?;
     let natives = PatchNatives {
         baseline: baseline_native.as_ref(),
         target: target_native.as_ref(),
@@ -284,9 +275,11 @@ pub(crate) fn write_semantic(
         baseline_native
             .as_ref()
             .map_or(&[][..], |native| native.design_configurations.as_slice()),
-        tables
-            .as_ref()
-            .map_or(&[][..], |tables| tables.destination.documents.as_ref()),
+        match (&tables, &target_native) {
+            (Some(tables), _) => tables.destination.documents.as_ref(),
+            (None, Some(native)) => &native.design_configurations,
+            (None, None) => &[],
+        },
     )?;
     validate_act_appearance_bindings(natives, baseline.ir(), target)?;
     let body_transform_edits =
@@ -415,13 +408,6 @@ pub(crate) fn write_semantic(
         .geometry
         .procedural_curves
         .clone_from(&target.geometry.procedural_curves);
-    supported_target
-        .model
-        .configurations
-        .clone_from(&target.model.configurations);
-    adopt_configurations(&mut supported_target.design, &target.design);
-    parameters::adopt(&mut supported_target, target);
-    parameters::adopt_status(&mut supported_target.design, &target.design);
     if let (Some(mut supported), Some(target_native)) =
         (baseline_native.clone(), target_native.as_ref())
     {
@@ -511,11 +497,13 @@ pub(crate) fn write_semantic(
                 .namespace_mut(cadmpeg_ir::codec_id!("f3d")),
         )?;
     }
-    supported_target
-        .model
-        .adopt_omitted_arenas_baseline(&target.model);
+    let mut stated = target.clone();
+    for document in [&mut supported_target, &mut stated] {
+        document.design = cadmpeg_ir::document::Design::default();
+        document.model.drop_omitted_arenas();
+    }
     if decode::document_local_sha256(ctx, &supported_target)?
-        != decode::document_local_sha256(ctx, target)?
+        != decode::document_local_sha256(ctx, &stated)?
     {
         return Err(CodecError::NotImplemented(
             "modified F3D IR contains edits beyond supported point, line, and plane carriers"
@@ -869,20 +857,14 @@ pub(crate) fn write_semantic(
     parameter_edits.verify(ctx, &output, table_target, &mut table_losses)?;
     parameter_edits.stale_losses(target, &mut table_losses);
     if let Some(tables) = tables {
-        tables.destination.read_back(
-            ctx.policy(),
-            &output,
-            table_target,
-            &parameter_edits.own,
-            target_native
-                .as_ref()
-                .map_or(&[], |native| native.design_parameter_scopes.as_slice()),
-            &mut table_losses,
-        );
+        table_losses.extend(tables.losses);
+        tables
+            .destination
+            .read_back(ctx.policy(), &output, table_target, &mut table_losses);
     }
     writer.write_all(&output)?;
     losses.extend(table_losses);
-    Ok(())
+    Ok(dropped)
 }
 
 /// The shift from a subset curve's local parameter onto its ACIS parameter,

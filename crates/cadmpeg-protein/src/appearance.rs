@@ -2,8 +2,9 @@
 //! Neutral projection of Protein texture assets and material property names.
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{BumpMap, TextureMap2d, TextureRef};
+use cadmpeg_ir::appearance::{BumpMap, TextureAssetId, TextureMap2d, TextureRef};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 #[derive(Clone, PartialEq)]
@@ -21,8 +22,14 @@ pub struct TextureAsset {
 impl TextureAsset {
     /// Bind this texture to an appearance property.
     pub fn to_ref(&self, _ctx: &DecodeContext<'_>, slot: &str) -> Result<TextureRef, CodecError> {
+        let asset_guid = NonBlankString::new(self.asset_guid.clone()).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "Protein asset {} states a blank GUID",
+                self.asset_guid
+            ))
+        })?;
         Ok(TextureRef {
-            asset_guid: self.asset_guid.clone(),
+            asset_guid: TextureAssetId::Guid(asset_guid),
             slot: slot.to_owned(),
             schema: self.schema.clone(),
             paths: self.paths.clone(),
@@ -58,7 +65,7 @@ pub fn texture_asset(
     ) {
         return Ok(TextureAssetResult::NotTexture);
     }
-    let mut distances = [Length::ZERO; 5];
+    let mut distances = [None; 5];
     let mut unknown_count = 0_usize;
     for (index, suffix) in [
         "RealWorldOffsetX",
@@ -74,7 +81,7 @@ pub fn texture_asset(
             break;
         }
         match distance_property(record, suffix) {
-            Ok(Some(value)) => distances[index] = value,
+            Ok(Some(value)) => distances[index] = Some(value),
             Ok(None) => {}
             Err(DistanceError::UnknownUnit(_)) => unknown_count += 1,
             Err(DistanceError::NonFinite) => {
@@ -111,8 +118,8 @@ pub fn texture_asset(
     });
     let urn = source_urn.cloned();
     let mapping = TextureMap2d {
-        map_channel: integer_property(record, "MapChannel").unwrap_or(1),
-        uvw_source: integer_property(record, "MapChannel_UVWSource_Advanced").unwrap_or(0),
+        map_channel: integer_property(record, "MapChannel"),
+        uvw_source: integer_property(record, "MapChannel_UVWSource_Advanced"),
         u_offset: finite_float_property(record, "UOffset", FiniteReal::ZERO),
         v_offset: finite_float_property(record, "VOffset", FiniteReal::ZERO),
         u_scale: finite_float_property(record, "UScale", FiniteReal::ONE),
@@ -139,9 +146,10 @@ pub fn texture_asset(
     };
     let bump = if record.schema == "BumpMapSchema" {
         Some(BumpMap {
-            normal_map: integer_property(record, "bumpmap_Type") == Some(1),
+            normal_map: integer_property(record, "bumpmap_Type").map(|value| value == 1),
             depth: distances[4],
-            normal_scale: finite_float_property(record, "bumpmap_NormalScale", FiniteReal::ONE),
+            normal_scale: property_with_suffix(record, "bumpmap_NormalScale")
+                .and_then(crate::property::PropertyValue::float_value),
         })
     } else {
         None

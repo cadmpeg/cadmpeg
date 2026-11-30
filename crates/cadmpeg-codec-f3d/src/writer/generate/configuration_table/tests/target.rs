@@ -3,19 +3,20 @@
 //! patch path, on a held decode whose table names row `a` active: the Design
 //! stream stores the state of the active row (f3d.md §1.2).
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::parameters::ParameterValue as LegacyValue;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
 
-use super::super::{generated, patched, stated_rows};
+use super::super::columns::Columns;
+use super::super::{generated, patched, stated_rows, Destinations};
 use crate::design_v11::configurations::rebase::rebased;
 use crate::design_v11::configurations::ActiveRows;
 use crate::integration_tests::configuration_wire as wire;
 use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
-use crate::writer::primitives::{configuration_targets, decoded_configurations};
+use crate::writer::generate::design::parameters::{native_or_neutral, ParameterSource};
 
 /// `ir` with the configuration table documents the generator writes for
 /// it, the configuration whose row the root record names, and the losses of
@@ -24,13 +25,24 @@ fn generated_on(ir: &CadIr) -> (CadIr, Option<String>, Vec<LossNote>) {
     let rebased = rebased(ir);
     let target = rebased.as_ref().map_or(ir, |rebased| &rebased.ir);
     let native = f3d_native(target);
-    let targets = configuration_targets(target, &native);
-    let decoded = decoded_configurations(&native.design_configurations, &targets).unwrap();
+    let ParameterSource::Native(parameters) = native_or_neutral(target, &native).unwrap() else {
+        panic!("native parameter records");
+    };
+    let destinations = Destinations {
+        parameters: parameters.destinations(),
+        features: None,
+    };
+    let mut columns = Columns::new(&native, &target.design);
+    if let Some(rebased) = &rebased {
+        columns.rebase(rebased);
+    }
+    columns.place(&destinations.parameters);
+    let decoded = columns.decoded(&native.design_configurations).unwrap();
     let mut losses = Vec::new();
     let stated = stated_rows(
         target,
         &decoded.configurations,
-        &targets,
+        &columns,
         &rebased
             .as_ref()
             .map(|rebased| rebased.parameters.keys().cloned().collect())
@@ -43,14 +55,17 @@ fn generated_on(ir: &CadIr) -> (CadIr, Option<String>, Vec<LossNote>) {
         &native.design_configurations,
         &decoded,
         &stated,
-        &targets,
-        None,
+        &columns,
+        &destinations,
         &mut losses,
     )
     .unwrap();
     let documents = written.documents.into_owned();
     let mut out = target.clone();
-    update_f3d_native(&mut out, |native| native.design_configurations = documents);
+    update_f3d_native(&mut out, |native| {
+        native.design_configurations = documents;
+        native.design_parameter_owners.clear();
+    });
     (out, plan.active().map(str::to_owned), losses)
 }
 
@@ -58,7 +73,7 @@ fn generated_on(ir: &CadIr) -> (CadIr, Option<String>, Vec<LossNote>) {
 /// whether it writes them, and the losses of the tables.
 fn patched_on(ir: &CadIr) -> (CadIr, bool, Vec<LossNote>) {
     let native = f3d_native(ir);
-    let patched = patched(ir, &native, &ir.model.parameters, &BTreeSet::new()).unwrap();
+    let patched = patched(ir, &native, &ir.design, &BTreeMap::new()).unwrap();
     let mut out = ir.clone();
     let written = matches!(&patched.destination.documents, std::borrow::Cow::Owned(_));
     if let std::borrow::Cow::Owned(documents) = patched.destination.documents {
@@ -148,11 +163,47 @@ fn the_generator_writes_the_base_into_a_row_made_active() {
     );
 }
 
-/// An edit of the active cell in the v10 rows alone: the patch writes no
-/// Design stream parameter, so the cell states the Design stream value and
-/// the edit is charged once.
+/// A row's cell states whether a feature is computed, so a definition that a
+/// configuration gives the feature is charged.
 #[test]
-fn the_patch_writes_the_design_stream_value_over_a_v10_edit_of_the_active_cell() {
+fn the_generator_charges_a_definition_a_cell_cannot_state() {
+    let (decoded, fixture) = wire::fixture(true);
+    let mut ir = decoded.ir().clone();
+    let definition = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id == fixture.feature)
+        .unwrap()
+        .definition
+        .clone();
+    let b = wire::named_mut(&mut ir, "B");
+    b.overrides.features.insert(
+        fixture.feature.clone(),
+        cadmpeg_ir::design::configuration::FeatureStateOverride {
+            suppressed: Some(true),
+            definition: Some(definition),
+        },
+    );
+    let b = b.id.clone();
+    let (_, _, losses) = generated_on(&ir);
+    let path = format!(
+        "design.configurations[{b}].overrides.features[{}].definition",
+        fixture.feature
+    );
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code.to_string() == "export/edit.dropped" && loss.message.contains(&path)
+        }),
+        "{losses:#?}"
+    );
+}
+
+/// An edit of the active cell in the old rows alone is not an edit: the
+/// patch reads the design configuration, so it does not rewrite the table
+/// and does not charge the unseen row.
+#[test]
+fn the_patch_ignores_an_old_row_edit_of_the_active_cell() {
     let (decoded, fixture) = wire::fixture(true);
     let mut ir = decoded.ir().clone();
     let a = wire::named(&ir, "A").id.clone();
@@ -168,15 +219,11 @@ fn the_patch_writes_the_design_stream_value_over_a_v10_edit_of_the_active_cell()
         fixture.width.clone(),
         LegacyValue::Length(Length::new(3.0).unwrap()),
     );
-    let (expression, millimetres) = wire::own(&ir, &fixture.width);
-    let (out, written, losses) = patched_on(&ir);
-    assert!(written, "{losses:#?}");
-    let (text, value) = wire::parameter_cell(&out, &fixture.entry, "a", &fixture.width);
-    assert_eq!(text, expression, "{losses:#?}");
-    assert!((value - millimetres / 10.0).abs() < 1e-9, "{value}");
-    assert_eq!(
-        wire::pinned(&losses, &a, &fixture.width).len(),
-        1,
+    let (_expression, _millimetres) = wire::own(&ir, &fixture.width);
+    let (_out, written, losses) = patched_on(&ir);
+    assert!(!written, "{losses:#?}");
+    assert!(
+        wire::pinned(&losses, &a, &fixture.width).is_empty(),
         "{losses:#?}"
     );
     assert!(

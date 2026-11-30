@@ -6,15 +6,15 @@ use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i32, truncate_f64_to_i
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::{AnnotationBuilder, Annotations};
+use record::{Parameter, Value as ParameterValue};
 
 use crate::legacy_entity::LegacyEvaluatedValueNames;
 use crate::native::{CatiaLegacyTextField, CatiaNative};
 
 mod parameter_names;
+pub(crate) mod record;
 
 const FORMULA_INTEGER_LOWER: f64 = -9_223_372_036_854_775_808.0;
 const FORMULA_OUTPUT_EXPRESSION_OPERATION: &str = "retain CATIA formula output expression";
@@ -24,7 +24,6 @@ pub(crate) fn transfer_parameters(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
     native: &CatiaNative,
-    annotations: &mut Annotations,
     graph_scope: &crate::decode::ModelingGraphScope,
 ) -> Result<FormulaTransfer, cadmpeg_core::CodecError> {
     let entities = native
@@ -78,7 +77,7 @@ pub(crate) fn transfer_parameters(
     };
     let legacy_transfer = collect_legacy_parameters(ctx, native, &mut candidates, legacy_scope)?;
     let mut relation_program_parameters =
-        BTreeMap::<ParameterId, Option<(DesignParameter, FormulaParameterType)>>::new();
+        BTreeMap::<ParameterId, Option<(Parameter, FormulaParameterType)>>::new();
     for program_entity in native
         .entity_records
         .iter()
@@ -114,7 +113,7 @@ pub(crate) fn transfer_parameters(
                 }
             } else {
                 let id = candidate.parameter.id.clone();
-                let parameter = copy_design_parameter(&candidate.parameter)?;
+                let parameter = candidate.parameter.clone();
                 relation_program_parameters.insert(id, Some((parameter, candidate.parameter_type)));
             }
             match candidates.get(&candidate.parameter.id) {
@@ -268,10 +267,7 @@ pub(crate) fn transfer_parameters(
         let input_parameters = transferred
             .iter()
             .map(|candidate| -> Result<_, cadmpeg_core::CodecError> {
-                Ok((
-                    copy_design_parameter(&candidate.parameter)?,
-                    candidate.parameter_type,
-                ))
+                Ok((candidate.parameter.clone(), candidate.parameter_type))
             })
             .collect::<Result<Vec<_>, _>>()?;
         if let Some(output) = formula
@@ -315,9 +311,7 @@ pub(crate) fn transfer_parameters(
                                 input_parameters,
                             });
                             ctx.charge_entities(1, "admit CATIA formula candidate")?;
-                            let mut output_dependencies =
-                                cadmpeg_ir::features::selections::DistinctMembers::default();
-                            output_dependencies.extend(dependencies);
+                            let output_dependencies = distinct_dependencies(dependencies);
                             let output_name = output_value.name.value.clone();
                             ctx.retain_bytes(
                                 cadmpeg_core::decode::u64_from_index(
@@ -332,21 +326,17 @@ pub(crate) fn transfer_parameters(
                             transferred.push(FormulaParameterCandidate {
                                 literal: false,
                                 literal_value: output_literal,
-                                parameter: DesignParameter {
-                                    product_definition: None,
+                                parameter: Parameter {
                                     id: output_id,
-                                    owner: None,
                                     ordinal: 0,
                                     name: output_name,
                                     expression: output_expression,
-                                    display: None,
                                     value: published_value,
                                     dependencies: output_dependencies,
                                     properties: parameter_properties(
                                         parameter_type.as_str(),
                                         Some(output_value.binding.value.as_str()),
                                     )?,
-                                    pmi: None,
                                     native_ref: Some(output_native_ref),
                                 },
                                 parameter_type,
@@ -360,7 +350,7 @@ pub(crate) fn transfer_parameters(
         }
 
         for candidate in transferred {
-            merge_formula_parameter_candidate(&mut candidates, &mut conflicting_inputs, candidate)?;
+            merge_formula_parameter_candidate(&mut candidates, &mut conflicting_inputs, candidate);
         }
     }
 
@@ -403,7 +393,7 @@ pub(crate) fn transfer_parameters(
             continue;
         };
         programs.push(program);
-        merge_formula_parameter_candidate(&mut candidates, &mut conflicting_inputs, candidate)?;
+        merge_formula_parameter_candidate(&mut candidates, &mut conflicting_inputs, candidate);
     }
 
     for id in &conflicting_inputs {
@@ -565,14 +555,6 @@ pub(crate) fn transfer_parameters(
                     .is_some_and(|chain| definition_chain_typed_value(chain).is_some())
         })
         .count();
-    let mut annotation_builder = AnnotationBuilder::resume(std::mem::take(annotations));
-    for candidate in &parameters {
-        annotation_builder.derived(&candidate.parameter.id, "properties")?;
-        if !candidate.role.is_formula_output() && candidate.parameter.dependencies.is_empty() {
-            annotation_builder.derived(&candidate.parameter.id, "expression")?;
-        }
-    }
-    *annotations = annotation_builder.build();
     let literal_value_count = parameters
         .iter()
         .filter(|candidate| candidate.literal_value == Some(true))
@@ -581,10 +563,14 @@ pub(crate) fn transfer_parameters(
         .iter()
         .filter(|candidate| candidate.literal_value == Some(false))
         .count();
-    for candidate in parameters {
-        ir.model.parameters.push(candidate.parameter);
+    let mut admitted = parameters
+        .into_iter()
+        .map(|candidate| candidate.parameter)
+        .collect::<Vec<_>>();
+    parameter_names::normalize(&mut admitted)?;
+    for parameter in &admitted {
+        ir.model.parameters.push(parameter.arena()?);
     }
-    parameter_names::normalize(&mut ir.model.parameters)?;
     let typed_parameter_count = transferred
         .checked_sub(legacy_transfer.parameters)
         .ok_or_else(|| {
@@ -601,6 +587,7 @@ pub(crate) fn transfer_parameters(
         literal_value_count,
         contradicted_literal_count,
         consumed_object_records,
+        parameters: admitted,
     })
 }
 
@@ -721,18 +708,14 @@ fn definition_chain_parameter_candidate(
     Ok(Some(FormulaParameterCandidate {
         literal,
         literal_value: literal.then_some(true),
-        parameter: DesignParameter {
-            product_definition: None,
+        parameter: Parameter {
             id,
-            owner: None,
             ordinal: 0,
             name: String::new(),
             expression,
-            display: None,
             value,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+            dependencies: Vec::new(),
             properties,
-            pmi: None,
             native_ref: Some(entity.id.clone()),
         },
         parameter_type,
@@ -755,6 +738,8 @@ pub(crate) struct FormulaTransfer {
     /// Formula outputs whose stored literal the evaluated expression contradicts.
     pub(crate) contradicted_literal_count: usize,
     pub(crate) consumed_object_records: HashSet<String>,
+    /// The admitted parameters, in source order, after their names are made unique.
+    pub(crate) parameters: Vec<Parameter>,
 }
 
 #[derive(Default)]
@@ -861,18 +846,14 @@ fn collect_legacy_parameters(
             let candidate = FormulaParameterCandidate {
                 literal,
                 literal_value: literal.then_some(true),
-                parameter: DesignParameter {
-                    product_definition: None,
+                parameter: Parameter {
                     id: parameter_id,
-                    owner: None,
                     ordinal: 0,
                     name: parameter_name,
                     expression,
-                    display: None,
                     value,
-                    dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+                    dependencies: Vec::new(),
                     properties: parameter_properties(parameter_type.as_str(), None)?,
-                    pmi: None,
                     native_ref: Some(native_ref),
                 },
                 parameter_type,
@@ -923,18 +904,14 @@ fn collect_legacy_parameters(
             let candidate = FormulaParameterCandidate {
                 literal: false,
                 literal_value: None,
-                parameter: DesignParameter {
-                    product_definition: None,
+                parameter: Parameter {
                     id: parameter_id,
-                    owner: None,
                     ordinal: 0,
                     name: parameter_name,
                     expression: parameter_expression(&value),
-                    display: None,
                     value: Some(value),
-                    dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+                    dependencies: Vec::new(),
                     properties: parameter_properties("String", None)?,
-                    pmi: None,
                     native_ref: Some(native_ref),
                 },
                 parameter_type: FormulaParameterType::String,
@@ -985,18 +962,14 @@ fn collect_legacy_parameters(
             let candidate = FormulaParameterCandidate {
                 literal: false,
                 literal_value: None,
-                parameter: DesignParameter {
-                    product_definition: None,
+                parameter: Parameter {
                     id: parameter_id,
-                    owner: None,
                     ordinal: 0,
                     name: parameter_name,
                     expression: parameter_expression(&value),
-                    display: None,
                     value: Some(value),
-                    dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+                    dependencies: Vec::new(),
                     properties: parameter_properties("Integer", None)?,
-                    pmi: None,
                     native_ref: Some(native_ref),
                 },
                 parameter_type: FormulaParameterType::Integer,
@@ -1053,10 +1026,8 @@ fn collect_legacy_parameters(
                 }
             }
             let expression = evaluation.expression.to_owned();
-            let mut dependencies = cadmpeg_ir::features::selections::DistinctMembers::default();
-            dependencies.extend(evaluation.dependencies);
             candidate.parameter.expression = expression;
-            candidate.parameter.dependencies = dependencies;
+            candidate.parameter.dependencies = distinct_dependencies(evaluation.dependencies);
             candidate.role = FormulaParameterRole::FormulaOutput { fallback: None };
             transfer.formulas += 1;
         }
@@ -1314,7 +1285,7 @@ fn resolved_or_intrinsic_legacy_type<'a>(
 }
 
 struct FormulaParameterCandidate {
-    parameter: DesignParameter,
+    parameter: Parameter,
     parameter_type: FormulaParameterType,
     role: FormulaParameterRole,
     source_order: u64,
@@ -1352,7 +1323,7 @@ impl FormulaParameterType {
 enum FormulaParameterRole {
     Input,
     FormulaOutput {
-        fallback: Option<Box<(DesignParameter, FormulaParameterType)>>,
+        fallback: Option<Box<(Parameter, FormulaParameterType)>>,
     },
 }
 
@@ -1392,21 +1363,17 @@ fn typed_entity_parameter_candidate(
     Ok(Some(FormulaParameterCandidate {
         literal,
         literal_value: literal.then_some(true),
-        parameter: DesignParameter {
-            product_definition: None,
+        parameter: Parameter {
             id,
-            owner: None,
             ordinal: 0,
             name,
             expression,
-            display: None,
             value,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+            dependencies: Vec::new(),
             properties: parameter_properties(
                 parameter_type.as_str(),
                 Some(parameter.binding.value.as_str()),
             )?,
-            pmi: None,
             native_ref: Some(native_ref),
         },
         parameter_type,
@@ -1443,14 +1410,14 @@ struct FormulaProgramCandidate {
     expression_entity: String,
     output: ParameterId,
     inputs: Vec<ParameterId>,
-    input_parameters: Vec<(DesignParameter, FormulaParameterType)>,
+    input_parameters: Vec<(Parameter, FormulaParameterType)>,
 }
 
 fn merge_formula_parameter_candidate(
     candidates: &mut BTreeMap<ParameterId, FormulaParameterCandidate>,
     conflicting_inputs: &mut BTreeSet<ParameterId>,
     mut candidate: FormulaParameterCandidate,
-) -> Result<(), cadmpeg_core::CodecError> {
+) {
     match candidates.get_mut(&candidate.parameter.id) {
         Some(existing) if !formula_parameter_candidates_agree(existing, &candidate) => {
             match (
@@ -1477,7 +1444,7 @@ fn merge_formula_parameter_candidate(
         {
             candidate.role = FormulaParameterRole::FormulaOutput {
                 fallback: Some(Box::new((
-                    copy_design_parameter(&existing.parameter)?,
+                    existing.parameter.clone(),
                     existing.parameter_type,
                 ))),
             };
@@ -1499,7 +1466,6 @@ fn merge_formula_parameter_candidate(
             candidates.insert(key, candidate);
         }
     }
-    Ok(())
 }
 
 fn relation_program_output_candidate<'a>(
@@ -1640,27 +1606,22 @@ fn relation_program_output_candidate<'a>(
     )?;
     let output_expression = expression.expression.value.clone();
     let output_native_ref = output_entity.id.clone();
-    let mut output_dependencies = cadmpeg_ir::features::selections::DistinctMembers::default();
-    output_dependencies.extend(dependencies.iter().cloned());
+    let output_dependencies = distinct_dependencies(dependencies.iter().cloned());
     let (published_value, output_literal) = published_output_value(value, evaluated_expression);
     let candidate = FormulaParameterCandidate {
         literal: false,
         literal_value: output_literal,
-        parameter: DesignParameter {
-            product_definition: None,
+        parameter: Parameter {
             id: candidate_id,
-            owner: None,
             ordinal: 0,
             name: output_name,
             expression: output_expression,
-            display: None,
             value: published_value,
             dependencies: output_dependencies,
             properties: parameter_properties(
                 parameter_type.as_str(),
                 Some(output_value.binding.value.as_str()),
             )?,
-            pmi: None,
             native_ref: Some(output_native_ref),
         },
         parameter_type,
@@ -1701,27 +1662,21 @@ fn formula_parameter_candidates_agree(
 /// Whether a formula output and an input view describe one parameter. An
 /// output whose evaluated expression contradicts its stored literal keeps no
 /// value, and its input view keeps that literal.
-fn formula_output_matches_input(
-    output: &FormulaParameterCandidate,
-    input: &DesignParameter,
-) -> bool {
+fn formula_output_matches_input(output: &FormulaParameterCandidate, input: &Parameter) -> bool {
     let formula = &output.parameter;
     let value_agrees = formula.value == input.value
         || (output.literal_value == Some(false) && formula.value.is_none());
     formula.id == input.id
-        && formula.owner == input.owner
         && formula.ordinal == input.ordinal
         && formula.name == input.name
-        && formula.display == input.display
         && value_agrees
         && formula.properties == input.properties
-        && formula.pmi == input.pmi
         && formula.native_ref == input.native_ref
 }
 
 fn formula_parameter_candidate_accepts_input(
     candidate: &FormulaParameterCandidate,
-    input: &(DesignParameter, FormulaParameterType),
+    input: &(Parameter, FormulaParameterType),
 ) -> bool {
     if candidate.parameter_type != input.1 {
         return false;
@@ -1782,6 +1737,17 @@ fn uncontradicted_literal(
     (!contradicted).then_some(value)
 }
 
+/// Parameters in source order, dropping a name already present.
+fn distinct_dependencies(ids: impl IntoIterator<Item = ParameterId>) -> Vec<ParameterId> {
+    let mut dependencies = Vec::new();
+    for id in ids {
+        if !dependencies.contains(&id) {
+            dependencies.push(id);
+        }
+    }
+    dependencies
+}
+
 pub(crate) fn parameter_expression(value: &ParameterValue) -> String {
     match value {
         ParameterValue::Length(value) => format!("{} mm", value.get()),
@@ -1791,66 +1757,6 @@ pub(crate) fn parameter_expression(value: &ParameterValue) -> String {
         ParameterValue::Boolean(value) => value.to_string(),
         ParameterValue::String(value) => string_literal_expression(value).unwrap_or_default(),
     }
-}
-
-fn copy_design_parameter(
-    source: &DesignParameter,
-) -> Result<DesignParameter, cadmpeg_core::CodecError> {
-    let id = source.id.clone();
-    let owner = source.owner.clone();
-    let name = source.name.clone();
-    let expression = source.expression.clone();
-    let value = source.value.clone();
-    let dependencies = source.dependencies.clone();
-    let mut properties = BTreeMap::new();
-    for (key, value) in &source.properties {
-        let key = key.as_str().to_owned();
-        let key = cadmpeg_core::text::NonBlankString::new(key)
-            .ok_or_else(|| cadmpeg_core::CodecError::malformed("blank CATIA parameter property"))?;
-        let value = value.to_owned();
-        properties.insert(key, value);
-    }
-    let pmi = match &source.pmi {
-        Some(pmi) => {
-            let subtype = match &pmi.subtype {
-                cadmpeg_ir::features::parameters::PmiDimensionSubtype::Native(kind) => {
-                    cadmpeg_ir::features::parameters::PmiDimensionSubtype::Native(kind.to_owned())
-                }
-                other => other.clone(),
-            };
-            Some(cadmpeg_ir::features::parameters::ParameterPmi {
-                subtype,
-                precision: pmi.precision,
-                display_text: pmi
-                    .display_text
-                    .as_ref()
-                    .map(std::borrow::ToOwned::to_owned),
-                basic: pmi.basic,
-                inspection: pmi.inspection,
-                reference_only: pmi.reference_only,
-                native_ref: pmi.native_ref.clone(),
-            })
-        }
-        None => None,
-    };
-    let native_ref = source
-        .native_ref
-        .as_ref()
-        .map(std::borrow::ToOwned::to_owned);
-    Ok(DesignParameter {
-        product_definition: None,
-        id,
-        owner,
-        ordinal: source.ordinal,
-        name,
-        expression,
-        display: source.display,
-        value,
-        dependencies,
-        properties,
-        pmi,
-        native_ref,
-    })
 }
 
 fn string_literal_expression(value: &str) -> Option<String> {
@@ -3957,7 +3863,9 @@ fn neutral_parameter_id(native_id: &str) -> Result<ParameterId, cadmpeg_core::Co
 
 #[cfg(test)]
 mod parser_tests {
+    use super::record::Value as ParameterValue;
     use super::tests::{evaluated, evaluated_with_mode};
+    use super::Parameter;
     use super::{
         evaluate_legacy_output_assignment, finite_scalar, formula_parameter_candidates_agree,
         parameter_expression, static_formula_value, string_literal_expression,
@@ -3965,8 +3873,6 @@ mod parser_tests {
         EvaluatedFormulaValue, FormulaDimension, FormulaParameterCandidate, FormulaParameterRole,
         FormulaParameterType, TypedParameterEvaluation,
     };
-    use cadmpeg_ir::features::parameters::DesignParameter;
-    use cadmpeg_ir::features::parameters::ParameterValue;
     use cadmpeg_ir::features::ParameterId;
     use std::collections::BTreeMap;
 
@@ -3974,20 +3880,16 @@ mod parser_tests {
         FormulaParameterCandidate {
             literal: false,
             literal_value: None,
-            parameter: DesignParameter {
+            parameter: Parameter {
                 id: ParameterId::mint("synthetic:test:id#parameter".to_string())
                     .expect("identity grammar"),
-                owner: None,
                 ordinal: 0,
                 name: "Value".to_string(),
                 expression: String::new(),
-                display: None,
                 value: None,
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+                dependencies: Vec::new(),
                 properties: BTreeMap::new(),
-                pmi: None,
                 native_ref: Some("native-parameter".to_string()),
-                product_definition: None,
             },
             parameter_type,
             role: FormulaParameterRole::Input,
@@ -4707,7 +4609,7 @@ mod parser_tests {
     #[test]
     fn design_parameter_copy_keeps_dependencies_and_properties() {
         let mut parameter = unset_candidate(FormulaParameterType::String).parameter;
-        parameter.dependencies.insert(
+        parameter.dependencies.push(
             ParameterId::mint("synthetic:test:id#dependency".to_string())
                 .expect("identity grammar"),
         );
@@ -4715,7 +4617,13 @@ mod parser_tests {
             cadmpeg_core::nonblank_literal!("source"),
             "value".to_string(),
         );
-        let admitted = super::copy_design_parameter(&parameter).expect("copy design parameter");
+        let admitted = parameter.clone();
+        let arena = parameter.arena().expect("arena copy");
+        assert_eq!(
+            arena.dependencies.as_slice(),
+            parameter.dependencies.as_slice()
+        );
+        assert_eq!(arena.properties, parameter.properties);
         assert_eq!(admitted, parameter);
     }
 
@@ -4727,8 +4635,7 @@ mod parser_tests {
             &mut candidates,
             &mut std::collections::BTreeSet::new(),
             candidate,
-        )
-        .expect("merge formula parameter candidate");
+        );
         assert_eq!(candidates.len(), 1);
     }
 

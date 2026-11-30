@@ -217,7 +217,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -232,7 +231,6 @@
             "usd:stage:occurrence#/Assembly/BoltB",
             "usd:stage:occurrence#/Assembly/Plate"
           ],
-          "representations": [],
           "source_name": "Assembly",
           "storage": {
             "kind": "embedded"
@@ -248,7 +246,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Assembly/Plate/Large"
           ],
-          "representations": [],
           "source_name": "Plate",
           "storage": {
             "kind": "embedded"
@@ -262,7 +259,6 @@
           "kind": "object",
           "native_ref": "/Assembly/Plate/Large",
           "occurrences": [],
-          "representations": [],
           "source_name": "Large",
           "storage": {
             "kind": "embedded"
@@ -278,7 +274,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Assembly/BoltA/Shank"
           ],
-          "representations": [],
           "source_name": "Bolt",
           "storage": {
             "kind": "embedded"
@@ -292,7 +287,6 @@
           "kind": "object",
           "native_ref": "/Assembly/BoltA/Shank",
           "occurrences": [],
-          "representations": [],
           "source_name": "Shank",
           "storage": {
             "kind": "embedded"
@@ -306,7 +300,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Assembly"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -415,8 +408,7 @@
           "texture_coordinates": [],
           "triangle_groups": []
         }
-      ],
-      "view_presentations": []
+      ]
     },
     "native": {},
     "process": {
@@ -435,7 +427,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -526,7 +518,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

@@ -13,7 +13,6 @@ use crate::ids::{
     AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, OccurrenceId, PmiId, PointId,
     ProductDefinitionId, RegionId, ShellId, SurfaceId, VertexId,
 };
-use crate::presentation::PresentationId;
 use crate::references::InstanceTarget;
 use crate::scalar::FiniteReal;
 use crate::semantic_annotations::SemanticAnnotationId;
@@ -71,8 +70,6 @@ pub enum AttributeTarget {
     SemanticAnnotation(SemanticAnnotationId),
     /// Attribute is owned by a drawing record.
     Drawing(DrawingId),
-    /// Attribute is owned by a view presentation.
-    ViewPresentation(PresentationId),
     /// A configuration's own value of the like-named attribute of its
     /// scope's definition.
     Configuration(ConfigurationId),
@@ -108,8 +105,6 @@ pub enum AttributeValue {
     Parameter(ParameterId),
     /// A fixed- or variable-length numeric vector value.
     Vector(#[cfg_attr(feature = "schema", schemars(with = "Vec<f64>"))] Vec<FiniteReal>),
-    /// An ordered map, repeated keys kept.
-    Map(Vec<AttributeMapEntry>),
     /// A link to sub-elements of a local object.
     SubReference {
         /// The source's object name, or `None` for the attribute's own
@@ -141,19 +136,6 @@ pub enum AttributeValue {
     /// An empty link slot.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     EmptyReference,
-    /// A typed JSON tree.
-    Json(AttributeJson),
-}
-
-/// One entry of an ordered attribute map.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct AttributeMapEntry {
-    /// The entry's key.
-    pub key: String,
-    /// The entry's value.
-    pub value: String,
 }
 
 /// A typed JSON value.

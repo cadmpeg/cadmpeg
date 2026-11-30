@@ -2,13 +2,13 @@
 
 use super::super::{declared_solver_rows, section_skamp_constraints};
 use super::fixtures::base_definition;
+use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+use crate::decode::section::SectionGeometry;
+use crate::decode::sketch::axis::SectionAxis;
 use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints_for_geometry;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchEntityId, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchLocus,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::BTreeMap;
 
 #[test]
@@ -49,20 +49,22 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("point").expect("nonempty source identity"),
-            ),
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("point")
+                    .expect("nonempty source identity"),
+            },
         ),
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("point").expect("nonempty source identity"),
-            ),
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("point")
+                    .expect("nonempty source identity"),
+            },
         ),
     ]);
     assert_eq!(
-        *(crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_pair,
             &sketch,
@@ -70,15 +72,14 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         ))
         .expect("test section solve")[0]
             .0
-            .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::CoincidentLoci {
-            loci: vec![
-                SketchLocus::Entity(
+            .kind,
+        SectionRelationKind::CoincidentLoci {
+            loci: [
+                SectionLocus::Entity(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
                         .expect("valid test fixture")
                 ),
-                SketchLocus::Entity(
+                SectionLocus::Entity(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
                         .expect("valid test fixture")
                 ),
@@ -88,12 +89,13 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
     let missing_point_geometry = BTreeMap::from([(
         SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
             .expect("valid test fixture"),
-        SketchGeometry::native(
-            cadmpeg_core::text::NonBlankString::new("point").expect("nonempty source identity"),
-        ),
+        SectionGeometry::Native {
+            native_kind: cadmpeg_core::text::NonBlankString::new("point")
+                .expect("nonempty source identity"),
+        },
     )]);
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_pair,
             &sketch,
@@ -101,9 +103,8 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     let mut point_coincidence_definition = definition.clone();
     let point_coincidence_relations = point_coincidence_definition
@@ -132,20 +133,19 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         .expect("skamp header")
         .declared_count = 1;
     assert_eq!(
-        *(section_skamp_constraints(
+        section_skamp_constraints(
             &point_coincidence_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         )[0]
         .0
-        .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::CoincidentLoci {
-            loci: vec![
-                SketchLocus::Entity(
+        .kind,
+        SectionRelationKind::CoincidentLoci {
+            loci: [
+                SectionLocus::Entity(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
                         .expect("valid test fixture")
                 ),
-                SketchLocus::Center(
+                SectionLocus::Center(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                         .expect("valid test fixture")
                 ),
@@ -175,15 +175,14 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         point_entity,
     ];
     assert_eq!(
-        *(section_skamp_constraints(
+        section_skamp_constraints(
             &point_coincidence_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         )[0]
         .0
-        .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::PointOnObject {
-            point: SketchLocus::Entity(
+        .kind,
+        SectionRelationKind::PointOnObject {
+            point: SectionLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
                     .expect("valid test fixture")
             ),
@@ -211,15 +210,14 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         },
     ];
     assert_eq!(
-        *(section_skamp_constraints(
+        section_skamp_constraints(
             &point_coincidence_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         )[0]
         .0
-        .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::PointOnObject {
-            point: SketchLocus::Entity(
+        .kind,
+        SectionRelationKind::PointOnObject {
+            point: SectionLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
                     .expect("valid test fixture")
             ),
@@ -258,33 +256,30 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, 0.0),
-                end: Point2::new(1.0, 0.0),
-            })
-            .expect("valid test fixture"),
+            SectionGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))
+                .expect("valid test fixture"),
         ),
         (
             native_endpoint.clone(),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("solver_only_section_entity")
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("solver_only_section_entity")
                     .expect("nonempty source identity"),
-            ),
+            },
         ),
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-                center: Point2::new(0.0, 0.0),
-                radius: Length::new(1.0).expect("finite length fixture"),
-                start_angle: Angle::new(0.0).expect("finite angle fixture"),
-                end_angle: Angle::new(std::f64::consts::FRAC_PI_2).expect("finite angle fixture"),
-            })
+            SectionGeometry::arc(
+                Point2::new(0.0, 0.0),
+                Length::new(1.0).expect("finite length fixture"),
+                Angle::new(0.0).expect("finite angle fixture"),
+                Angle::new(std::f64::consts::FRAC_PI_2).expect("finite angle fixture"),
+            )
             .expect("valid test fixture"),
         ),
     ]);
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
@@ -292,9 +287,8 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     let point_coincidence_relations = point_coincidence_definition
         .relations
@@ -316,7 +310,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         sense: 0,
     };
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
@@ -324,9 +318,8 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     point_coincidence_definition
         .relations
@@ -339,7 +332,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         .items[1]
         .sense = 4;
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
@@ -347,9 +340,8 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     let point_coincidence_relations = point_coincidence_definition
         .relations
@@ -392,9 +384,10 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
     unresolved_arc_geometry.insert(
         SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
             .expect("valid test fixture"),
-        SketchGeometry::native(
-            cadmpeg_core::text::NonBlankString::new("arc").expect("nonempty source identity"),
-        ),
+        SectionGeometry::Native {
+            native_kind: cadmpeg_core::text::NonBlankString::new("arc")
+                .expect("nonempty source identity"),
+        },
     );
     let inactive = crate::decode::with_service_context(|ctx| {
         section_skamp_constraints_for_geometry(
@@ -406,18 +399,18 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
     })
     .expect("test section solve");
     assert_eq!(
-        *(inactive[0].0.definition).kind(),
-        SketchConstraintDefinitionInput::SameCoordinate {
-            relation: cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
-                SketchLocus::End(
+        inactive[0].0.kind,
+        SectionRelationKind::SameCoordinate {
+            relation: crate::decode::section::relation::SameCoordinate::try_new(
+                SectionLocus::End(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                         .expect("valid test fixture")
                 ),
-                SketchLocus::Center(
+                SectionLocus::Center(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                         .expect("valid test fixture")
                 ),
-                SketchCoordinateAxis::U
+                SectionAxis::U
             )
             .expect("valid test fixture")
         }
@@ -444,13 +437,13 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
     unresolved_arc_geometry.insert(
         SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
             .expect("valid test fixture"),
-        SketchGeometry::native(
-            cadmpeg_core::text::NonBlankString::new("solver_only_section_entity")
+        SectionGeometry::Native {
+            native_kind: cadmpeg_core::text::NonBlankString::new("solver_only_section_entity")
                 .expect("nonempty source identity"),
-        ),
+        },
     );
     assert_eq!(
-        *(crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
@@ -458,19 +451,18 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         ))
         .expect("test section solve")[0]
             .0
-            .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::SameCoordinate {
-            relation: cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
-                SketchLocus::End(
+            .kind,
+        SectionRelationKind::SameCoordinate {
+            relation: crate::decode::section::relation::SameCoordinate::try_new(
+                SectionLocus::End(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
                         .expect("valid test fixture")
                 ),
-                SketchLocus::Start(
+                SectionLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                         .expect("valid test fixture")
                 ),
-                SketchCoordinateAxis::U
+                SectionAxis::U
             )
             .expect("valid test fixture")
         }
@@ -511,10 +503,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         )
     })
     .expect("test section solve");
-    assert_eq!(
-        inactive_type_fifteen[0].0.definition,
-        inactive[0].0.definition
-    );
+    assert_eq!(inactive_type_fifteen[0].0.kind, inactive[0].0.kind);
     point_coincidence_definition
         .relations
         .as_mut()
@@ -525,7 +514,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         .rows_mut()[0]
         .flags = 3;
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
@@ -533,9 +522,8 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     let type_fifteen = &mut point_coincidence_definition
         .relations
@@ -568,7 +556,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         },
     ];
     assert_eq!(
-        *(crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &inactive_tangent_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
@@ -576,14 +564,13 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         ))
         .expect("test section solve")[0]
             .0
-            .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::TangentLoci {
-            first: SketchLocus::End(
+            .kind,
+        SectionRelationKind::TangentLoci {
+            first: SectionLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                     .expect("valid test fixture")
             ),
-            second: SketchLocus::Start(
+            second: SectionLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
                     .expect("valid test fixture")
             ),
@@ -599,7 +586,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         .rows_mut()[0]
         .status = 1;
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &inactive_tangent_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
@@ -607,9 +594,8 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     let mut inactive_point_on_curve_definition = point_coincidence_definition.clone();
     let inactive_point_on_curve = &mut inactive_point_on_curve_definition
@@ -635,21 +621,22 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("line").expect("nonempty source identity"),
-            ),
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("line")
+                    .expect("nonempty source identity"),
+            },
         ),
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("circle")
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("circle")
                     .expect("nonempty source identity"),
-            ),
+            },
         ),
     ]);
     assert_eq!(
-        *(crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &inactive_point_on_curve_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
@@ -657,10 +644,9 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         ))
         .expect("test section solve")[0]
             .0
-            .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::PointOnObject {
-            point: SketchLocus::Center(
+            .kind,
+        SectionRelationKind::PointOnObject {
+            point: SectionLocus::Center(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
                     .expect("valid test fixture")
             ),
@@ -678,7 +664,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         .rows_mut()[0]
         .status = 1;
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &inactive_point_on_curve_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
@@ -686,10 +672,9 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::PointOnObject {
-            point: SketchLocus::Center(_),
+            .kind,
+        SectionRelationKind::PointOnObject {
+            point: SectionLocus::Center(_),
             ..
         }
     ));
@@ -721,29 +706,30 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:97".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("point").expect("nonempty source identity"),
-            ),
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("point")
+                    .expect("nonempty source identity"),
+            },
         ),
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:98".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("circle")
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("circle")
                     .expect("nonempty source identity"),
-            ),
+            },
         ),
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("circle")
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("circle")
                     .expect("nonempty source identity"),
-            ),
+            },
         ),
     ]);
     assert_eq!(
-        *(crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &inactive_point_symmetry_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
@@ -751,18 +737,17 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         ))
         .expect("test section solve")[0]
             .0
-            .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::PointSymmetric {
-            first: SketchLocus::Center(
+            .kind,
+        SectionRelationKind::PointSymmetric {
+            first: SectionLocus::Center(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:98".to_string())
                     .expect("valid test fixture")
             ),
-            second: SketchLocus::Center(
+            second: SectionLocus::Center(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
                     .expect("valid test fixture")
             ),
-            center: SketchLocus::Entity(
+            center: SectionLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:97".to_string())
                     .expect("valid test fixture")
             ),
@@ -778,7 +763,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         .rows_mut()[0]
         .status = 1;
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &inactive_point_symmetry_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
@@ -786,9 +771,8 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     point_coincidence_definition
         .relations
@@ -809,8 +793,8 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
     })
     .expect("test section solve");
     assert!(matches!(
-        active_native_arc[0].0.definition.kind(),
-        SketchConstraintDefinitionInput::SameCoordinate { .. }
+        &active_native_arc[0].0.kind,
+        SectionRelationKind::SameCoordinate { .. }
     ));
     let point_coincidence_relations = point_coincidence_definition
         .relations
@@ -870,7 +854,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         .rows_mut()[1]
         .status = 0;
     assert_eq!(
-        *(crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
@@ -878,9 +862,8 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         ))
         .expect("test section solve")[0]
             .0
-            .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::Horizontal {
+            .kind,
+        SectionRelationKind::Horizontal {
             entity: native_endpoint,
         }
     );
@@ -910,7 +893,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         },
     ];
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
@@ -918,12 +901,11 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Horizontal { .. }
+            .kind,
+        SectionRelationKind::Horizontal { .. }
     ));
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
@@ -931,9 +913,8 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         ))
         .expect("test section solve")[1]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Midpoint { .. }
+            .kind,
+        SectionRelationKind::Midpoint { .. }
     ));
     point_coincidence_definition
         .relations
@@ -946,7 +927,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         .items[1]
         .sense = 0;
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &point_coincidence_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
@@ -954,8 +935,7 @@ fn section_solver_incidence_requires_available_geometry_and_active_semantics() {
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Horizontal { .. }
+            .kind,
+        SectionRelationKind::Horizontal { .. }
     ));
 }

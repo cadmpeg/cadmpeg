@@ -21,12 +21,17 @@ mod coverage;
 mod curve_expressions;
 mod expanded;
 mod feature_history;
+mod feature_record;
+mod feature_result;
 mod holes;
 mod native;
 mod native_records;
+mod operation;
+mod parameter;
 mod pmi;
 mod quadratic;
 mod records;
+mod section;
 mod sketch;
 mod sketch_ids;
 mod sketch_transfer;
@@ -73,6 +78,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         unknowns,
         coverage,
         brep_diagnostics,
+        transferred_geometry,
         transfer_losses,
         given_up,
     } = if ctx.container_only() {
@@ -86,6 +92,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         &ir,
         coverage,
         &brep_diagnostics,
+        transferred_geometry,
         ctx.container_only(),
     )?;
     body.losses.extend(transfer_losses);
@@ -97,6 +104,16 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         )?,
         cadmpeg_ir::products::ExternalDocument::default(),
     )? {
+        definition.units = scan
+            .framing
+            .principal_unit
+            .and_then(crate::legacy::PrincipalUnitSystem::length_unit)
+            .map(|length| cadmpeg_ir::design::units::UnitSystem {
+                length,
+                angle: None,
+                mass: None,
+                time: None,
+            });
         definition.kind.get_or_insert(
             if crate::decode::assembly::declares_assembly(&scan.framing.version_line) {
                 cadmpeg_ir::products::ProductDefinitionKind::Assembly

@@ -43,6 +43,7 @@ fn from<T: DeserializeOwned>(value: Value) -> T {
 
 fn feature(name: &str, operation: Value) -> Feature {
     Feature {
+        unstated: None,
         id: id("feature", name),
         name: None,
         suppressed: None,
@@ -137,6 +138,7 @@ fn timeline(features: Vec<Feature>) -> CadIr {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     ir.design.features = features;
     ir.design
@@ -458,6 +460,45 @@ fn a_resolved_plane_whose_axes_are_not_perpendicular_is_an_error() {
 }
 
 #[test]
+fn a_container_result_is_the_result_of_an_ordered_container() {
+    let combine = |container: &str| {
+        feature(
+            "combine",
+            json!({"kind": "combine", "value": {
+                "tools": named(json!({"kind": "current"}), vec![json!({
+                    "target": {"kind": "container_result", "value": container},
+                })]),
+                "op": {"kind": "join"},
+                "native_options": {}, "source_settings": {},
+            }}),
+        )
+    };
+    let ir = timeline(vec![combine(&key("container", "timeline"))]);
+    assert_clean(&ir);
+    assert_finding(
+        &timeline(vec![combine(&key("container", "missing"))]),
+        Check::Design,
+        Severity::Error,
+        "a pick names a result's container that does not exist",
+    );
+    let mut unordered = ir;
+    let Container::Ordered { id, members, .. } = unordered.design.containers[0].clone() else {
+        panic!("an ordered container");
+    };
+    unordered.design.containers[0] = Container::Unordered {
+        id,
+        kind: crate::design::container::UnorderedKind::Group,
+        members: members.into_iter().collect(),
+    };
+    assert_finding(
+        &unordered,
+        Check::Design,
+        Severity::Error,
+        "which is not an ordered container",
+    );
+}
+
+#[test]
 fn a_principal_entity_a_datum_restates_is_picked_through_the_datum() {
     let mut features = planes();
     features.push(feature(
@@ -645,9 +686,8 @@ fn a_group_member_is_pinned_only_after_a_member_with_a_result_of_its_own() {
         "with no result of its own in any configuration",
     );
     let mut ir = grouped(pinned_after("feature", &key("feature", "a")));
-    ir.design.features[0].definition.operation = FeatureOperation::Unresolved {
-        family: crate::design::feature::OperationFamily::Extrude,
-    };
+    ir.design.features[0].definition.operation =
+        FeatureOperation::unresolved(crate::design::feature::OperationFamily::Extrude);
     assert_clean(&ir);
 }
 
@@ -658,7 +698,7 @@ fn grouped_beside_a_current_state() -> CadIr {
     let mut ir = grouped(json!({"kind": "current"}));
     ir.design.features.push(feature(
         "c",
-        json!({"kind": "unresolved", "value": {"family": "extrude"}}),
+        json!({"kind": "unresolved", "value": {"family": "extrude", "native_options": {}, "source_settings": {}}}),
     ));
     let Container::Unordered { members, .. } = &mut ir.design.containers[0] else {
         unreachable!()
@@ -742,9 +782,8 @@ fn a_group_member_attached_to_a_suppressed_member_orders_it_before_its_picks() {
     // A suppressed extrude is stateless (§5.4), so it has no state that the
     // current geometry could hold.
     let mut ir = grouped_beside_a_current_state();
-    ir.design.features[0].definition.operation = FeatureOperation::Unresolved {
-        family: crate::design::feature::OperationFamily::Extrude,
-    };
+    ir.design.features[0].definition.operation =
+        FeatureOperation::unresolved(crate::design::feature::OperationFamily::Extrude);
     ir.design.features[0].suppressed = Some(crate::design::dimension::Dimension::Literal(true));
     assert_clean(&ir);
 }
@@ -943,29 +982,32 @@ fn current_pick(target: PickTarget) -> Picked {
     }
 }
 
-/// The current geometry's scope publishes one pick.
-fn publish(ir: &mut CadIr, target: Picked) {
-    ir.design
-        .publications
-        .push(crate::design::configuration::Publication {
-            id: id("publication", "1"),
-            scope: id("product_definition", "part"),
-            name: cadmpeg_core::text::NonBlankString::new("face").unwrap(),
-            target,
-        });
+/// Adds one current-state pick to the second datum's source options.
+fn attach_current_pick(ir: &mut CadIr, target: Picked) {
+    let FeatureOperation::Datum(datum) = &mut ir.design.features[1].definition.operation else {
+        panic!("expected a datum");
+    };
+    let selection = from(named(
+        json!({"kind": "current"}),
+        vec![json::to_value(target).unwrap()],
+    ));
+    datum.native_options.insert(
+        crate::codec_name!("test:pick"),
+        crate::design::options::NativeOption::Selection(selection),
+    );
 }
 
 #[test]
 fn an_entity_pick_matches_a_name_of_its_anchored_state() {
     let mut ir = named_cube();
-    publish(
+    attach_current_pick(
         &mut ir,
         current_pick(PickTarget::Entity(generated("face", "a"))),
     );
     assert_clean(&ir);
 
     let mut ir = named_cube();
-    publish(
+    attach_current_pick(
         &mut ir,
         current_pick(PickTarget::Entity(generated("face", "b"))),
     );
@@ -986,7 +1028,7 @@ fn an_entity_pick_matches_a_name_of_its_anchored_state() {
         },
     ] {
         let mut ir = named_cube();
-        publish(&mut ir, current_pick(PickTarget::Entity(name.clone())));
+        attach_current_pick(&mut ir, current_pick(PickTarget::Entity(name.clone())));
         let errors: Vec<_> = findings(&ir)
             .into_iter()
             .filter(|finding| finding.severity == Severity::Error)
@@ -998,7 +1040,7 @@ fn an_entity_pick_matches_a_name_of_its_anchored_state() {
     let mut ir = named_cube();
     let mut pick = current_pick(PickTarget::Entity(generated("face", "a")));
     pick.resolved = Some(vec![EntityRef::Face(id("face", "elsewhere"))]);
-    publish(&mut ir, pick);
+    attach_current_pick(&mut ir, pick);
     assert_finding(
         &ir,
         Check::Design,
@@ -1014,7 +1056,7 @@ fn a_witness_body_is_closed_over_its_own_references() {
     body.shells.clear();
     let mut pick = current_pick(PickTarget::Native { within: None });
     pick.witness = Some(witness_body(body));
-    publish(&mut ir, pick);
+    attach_current_pick(&mut ir, pick);
     let findings = findings(&ir);
     assert!(
         findings
@@ -1043,7 +1085,7 @@ fn a_witness_body_meets_the_rules_of_one_topology() {
         let mut ir = named_cube();
         let mut pick = current_pick(PickTarget::Native { within: None });
         pick.witness = Some(witness_body(body));
-        publish(&mut ir, pick);
+        attach_current_pick(&mut ir, pick);
         findings(&ir)
             .into_iter()
             .filter(|finding| finding.message.starts_with("witness body:"))
