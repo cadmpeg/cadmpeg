@@ -12,8 +12,8 @@ use crate::scalar::PositiveReal;
 #[test]
 fn a_scale_layout_or_stage_has_one_coordinate() {
     let scale = || ScaleLayout {
-        factor: Dimension::Literal(PositiveReal::new(2.0).unwrap()),
-        count: Dimension::Literal(2),
+        factor: Some(Dimension::Literal(PositiveReal::new(2.0).unwrap())),
+        count: Some(Dimension::Literal(2)),
         center: Locus::Centroid,
     };
     let composite =
@@ -48,8 +48,8 @@ fn a_scale_layout_or_stage_has_one_coordinate() {
 fn a_composite_scale_stage_divides_the_instances_before_it() {
     let scale = |count| {
         CompositeStage::Scale(ScaleLayout {
-            factor: Dimension::Literal(PositiveReal::new(2.0).unwrap()),
-            count: Dimension::Literal(count),
+            factor: Some(Dimension::Literal(PositiveReal::new(2.0).unwrap())),
+            count: Some(Dimension::Literal(count)),
             center: Locus::Centroid,
         })
     };

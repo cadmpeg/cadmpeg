@@ -715,6 +715,7 @@ impl super::Builder<'_, '_, '_, '_> {
         let id = crate::ids::joint_feature(path);
         let name = self.stage.find(path).map(|prim| prim.name.clone());
         self.ir.design.features.push(Feature {
+            unstated: None,
             id: id.clone(),
             name,
             suppressed: Some(Dimension::Literal(!data.enabled)),

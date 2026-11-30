@@ -104,11 +104,12 @@ fn root() -> ProductDefinitionId {
 
 fn feature(id: &str, family: OperationFamily) -> Feature {
     Feature {
+        unstated: None,
         id: FeatureId::mint(id).expect("identity grammar"),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved { family },
+            operation: FeatureOperation::unresolved(family),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,
@@ -184,6 +185,7 @@ fn scoped_cube() -> CadIr {
             ParameterDefinition::Expression(Expression::Source {
                 dialect: ExpressionDialect::SolidWorks,
                 tokens: vec![ExpressionToken::Text("5".into())],
+                unplaced: Vec::new(),
             }),
             Some(5.0),
         ),
@@ -439,6 +441,7 @@ fn a_parameter_with_no_cache_and_no_expressible_expression_is_not_written() {
         ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::SolidWorks,
             tokens: vec![ExpressionToken::Text("\"D1@Sketch1\" * 2".into())],
+            unplaced: Vec::new(),
         }),
         None,
     ));
@@ -448,6 +451,29 @@ fn a_parameter_with_no_cache_and_no_expressible_expression_is_not_written() {
         .iter()
         .any(|message| message.contains("no cached value")
             && message.contains(parameter_id("uncached").as_str())));
+}
+
+#[test]
+fn a_source_text_with_an_unplaced_reference_is_written_as_its_value() {
+    let mut ir = scoped_cube();
+    ir.design.parameters.push(parameter(
+        "double",
+        "Double",
+        ParameterDefinition::Expression(Expression::Source {
+            dialect: ExpressionDialect::Fusion,
+            tokens: vec![ExpressionToken::Text("Breadth * 2".into())],
+            unplaced: vec![ParameterRef {
+                target: RefTarget::Parameter(parameter_id("width")),
+                through: None,
+            }],
+        }),
+        Some(120.0),
+    ));
+    let (report, decoded_ir) = write(&ir);
+    assert_length(&decoded_ir, "Double", "120 mm", 120.0);
+    assert!(loss(&report, "export/parameter.flattened")
+        .iter()
+        .any(|message| message.contains(parameter_id("double").as_str())));
 }
 
 #[test]

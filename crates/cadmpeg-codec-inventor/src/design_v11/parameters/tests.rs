@@ -102,6 +102,7 @@ fn source_expression_retains_text_references_and_cache() {
                 }),
                 ExpressionToken::Text("; mm; ul)".into())
             ],
+            unplaced: Vec::new(),
         })
     );
     assert_eq!(

@@ -362,7 +362,7 @@ fn span(
             })
         }
         RevolveExtent::Symmetric { termination } => Ok(Span::Symmetric {
-            amount: amount(termination, false)?.1,
+            amount: Some(amount(termination, false)?.1),
             measure: Some(SymmetricMeasure::Total),
         }),
         RevolveExtent::TwoSided { first, second } => {

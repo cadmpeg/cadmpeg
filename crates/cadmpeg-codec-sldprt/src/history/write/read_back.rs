@@ -444,7 +444,12 @@ impl<'a> Judge<'a> {
                     .iter()
                     .find(|configuration| &configuration.id == id)
             });
-            if active.is_some_and(|configuration| marked.contains(&configuration.name)) {
+            if active.is_some_and(|configuration| {
+                configuration
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| marked.contains(name.as_str()))
+            }) {
                 if let Some(Value::Array(current)) = expected
                     .record_mut("design.scopes", scope.definition.as_str())
                     .and_then(|record| record.get_mut("current"))

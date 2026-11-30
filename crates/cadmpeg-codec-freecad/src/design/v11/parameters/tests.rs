@@ -268,6 +268,7 @@ fn a_cell_reads_its_content_as_freecad_does() {
             tokens: vec![cadmpeg_ir::design::expr::ExpressionToken::Text(
                 "3 dm".to_owned()
             )],
+            unplaced: Vec::new(),
         })
     );
     assert_eq!(cell("A8").unit, None);

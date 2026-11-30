@@ -104,7 +104,8 @@
                     "kind": "text",
                     "value": "+25.4[mm]"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -146,7 +147,8 @@
                     "kind": "text",
                     "value": "2"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -201,7 +203,8 @@
                     "kind": "text",
                     "value": ",25.4[mm])"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -243,7 +246,8 @@
                     "kind": "text",
                     "value": "0"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
