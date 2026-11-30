@@ -12597,6 +12597,105 @@ offset = 0
 size = 22
 note = "The name tail head, as in mate_name_tail, and bytes with no stated field."
 
+[[record]]
+name = "mate_concentric_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mates.rs"
+kind = "byte"
+section = "11.3"
+anchor = "16-byte concentric tail"
+size = 16
+endianness = "little"
+note = "Offsets are from 16 bytes before the end of a concentric mate record."
+
+[[record.field]]
+name = "empty_strings"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "two empty framed strings"
+endianness = "n/a"
+value = [255, 254, 255, 0, 255, 254, 255, 0]
+
+[[record.field]]
+name = "lock_rotation"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "the u32 rotation lock"
+
+[[record.field]]
+name = "end_mark"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "and u32 `0xffffffff`"
+value = 4294967295
+
+[[record]]
+name = "mate_distance_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mates.rs"
+kind = "byte"
+section = "11.3"
+anchor = "16-byte distance tail"
+size = 16
+endianness = "little"
+note = "Offsets are from 16 bytes before the end of a distance mate record."
+
+[[record.field]]
+name = "unflipped"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "the u16 distance flip word"
+
+[[record.field]]
+name = "close"
+offset = 2
+type = "bytes[14]"
+source = "spec"
+anchor = "then the bytes `01 00 03 00 00 00 03 00 00 00 00 00 00 00`"
+endianness = "n/a"
+value = [1, 0, 3, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
+name = "mate_angle_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mates.rs"
+kind = "byte"
+section = "11.3"
+anchor = "38-byte angle tail"
+size = 38
+endianness = "little"
+note = "Offsets are from 38 bytes before the end of an angle mate record."
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 `24`"
+value = 24
+
+[[record.field]]
+name = "unflipped"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the u32 angle flip word"
+
+[[record.field]]
+name = "unit_pair"
+offset = 22
+type = "bytes[16]"
+source = "spec"
+anchor = "then the f64 values `1` and `-1`"
+endianness = "n/a"
+value = [0, 0, 0, 0, 0, 0, 240, 63, 0, 0, 0, 0, 0, 0, 240, 191]
+
+[[record.gap]]
+offset = 8
+size = 14
+note = "The specification states no field."
+
 [[not_applicable]]
 area = "ResolvedFeatures sketch and feature-input markers (§2)"
 reason = "The remaining marker layouts are about 125 distinct records, each one prose paragraph stating marker-relative offsets for a specific record length. The fixed-offset layouts above cover the currently tabulated profile, sketch-input, and reference-plane forms; the remaining paragraphs are transcribable in principle and can be added incrementally."

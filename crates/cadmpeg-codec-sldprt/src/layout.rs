@@ -3185,6 +3185,74 @@ pub(crate) mod mate_parameter_value {
     pub(crate) const VALUE: usize = 22;
 }
 
+/// Byte offsets for the `mate_concentric_tail` record.
+///
+/// Spec §11.3. Record length 16 B.
+///
+/// ```text
+/// Offsets are from 16 bytes before the end of a concentric mate record.
+/// ```
+pub(crate) mod mate_concentric_tail {
+    /// Record length in bytes. Spec §11.3.
+    pub(crate) const LEN: usize = 16;
+    /// Offset of `empty_strings` (`bytes[8]`). Spec §11.3.
+    pub(crate) const EMPTY_STRINGS: usize = 0;
+    /// Stated value of `empty_strings` (`bytes[8]`). Spec §11.3.
+    pub(crate) const EMPTY_STRINGS_VALUE: [u8; 8] =
+        [0xff, 0xfe, 0xff, 0x00, 0xff, 0xfe, 0xff, 0x00];
+    /// Offset of `lock_rotation` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const LOCK_ROTATION: usize = 8;
+    /// Offset of `end_mark` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const END_MARK: usize = 12;
+    /// Stated value of `end_mark` (`u32`). Spec §11.3.
+    pub(crate) const END_MARK_VALUE: u32 = 0xffff_ffff;
+}
+
+/// Byte offsets for the `mate_distance_tail` record.
+///
+/// Spec §11.3. Record length 16 B.
+///
+/// ```text
+/// Offsets are from 16 bytes before the end of a distance mate record.
+/// ```
+pub(crate) mod mate_distance_tail {
+    /// Record length in bytes. Spec §11.3.
+    pub(crate) const LEN: usize = 16;
+    /// Offset of `unflipped` (`u16`, little-endian). Spec §11.3.
+    pub(crate) const UNFLIPPED: usize = 0;
+    /// Offset of `close` (`bytes[14]`). Spec §11.3.
+    pub(crate) const CLOSE: usize = 2;
+    /// Stated value of `close` (`bytes[14]`). Spec §11.3.
+    pub(crate) const CLOSE_VALUE: [u8; 14] = [
+        0x01, 0x00, 0x03, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+}
+
+/// Byte offsets for the `mate_angle_tail` record.
+///
+/// Spec §11.3. Record length 38 B.
+///
+/// ```text
+/// Offsets are from 38 bytes before the end of an angle mate record.
+/// ```
+pub(crate) mod mate_angle_tail {
+    /// Record length in bytes. Spec §11.3.
+    pub(crate) const LEN: usize = 38;
+    /// Offset of `lead` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const LEAD: usize = 0;
+    /// Stated value of `lead` (`u32`). Spec §11.3.
+    pub(crate) const LEAD_VALUE: u32 = 0x0000_0018;
+    /// Offset of `unflipped` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const UNFLIPPED: usize = 4;
+    /// Offset of `unit_pair` (`bytes[16]`). Spec §11.3.
+    pub(crate) const UNIT_PAIR: usize = 22;
+    /// Stated value of `unit_pair` (`bytes[16]`). Spec §11.3.
+    pub(crate) const UNIT_PAIR_VALUE: [u8; 16] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0,
+        0xbf,
+    ];
+}
+
 /// Byte offsets for the `swift_gtol_display_head` record.
 ///
 /// Spec §2.1. Record length 10 B.

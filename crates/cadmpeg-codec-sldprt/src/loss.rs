@@ -498,6 +498,9 @@ pub(crate) enum SldprtLossCode {
     /// A fact of a mate list is not read: a record, its class, a field, a
     /// value or the occurrence of a component name.
     AssemblyMateUnread,
+    /// The dimension flip of a distance or angle mate is read on an assumed
+    /// meaning of its word.
+    AssemblyMateFlipAssumed,
     /// Assembly occurrences reference component documents that the decoder
     /// does not open.
     AssemblyComponentsExternal,
@@ -890,6 +893,7 @@ impl SldprtLossCode {
             Self::AssemblyStructureNotTransferred => "assembly.structure-not-transferred",
             Self::AssemblyMatesNotTransferred => "assembly.mates-not-transferred",
             Self::AssemblyMateUnread => "assembly.mate-unread",
+            Self::AssemblyMateFlipAssumed => "assembly.mate-flip-assumed",
             Self::AssemblyComponentsExternal => "assembly.components-external",
             Self::AssemblyVirtualComponentsNotTransferred => {
                 "assembly.virtual-components-not-transferred"
@@ -1138,6 +1142,7 @@ impl SldprtLossCode {
             Self::MetadataMassPropertiesNotCompared => Severity::Warning,
             Self::AssemblyMatesNotTransferred
             | Self::AssemblyMateUnread
+            | Self::AssemblyMateFlipAssumed
             | Self::AssemblyVirtualComponentsNotTransferred
             | Self::AssemblyEmbeddedDocumentsNotTransferred
             | Self::DesignFolderDropped
@@ -1265,6 +1270,7 @@ impl SldprtLossCode {
             Self::AssemblyStructureNotTransferred
             | Self::AssemblyMatesNotTransferred
             | Self::AssemblyMateUnread
+            | Self::AssemblyMateFlipAssumed
             | Self::AssemblySuppressedComponentsOmitted
             | Self::AssemblyPlacementUnresolved
             | Self::AssemblyConfigurationsNotTransferred
@@ -1812,6 +1818,7 @@ mod tests {
                 "assembly.structure-not-transferred",
                 "assembly.mates-not-transferred",
                 "assembly.mate-unread",
+                "assembly.mate-flip-assumed",
                 "assembly.components-external",
                 "assembly.virtual-components-not-transferred",
                 "assembly.suppressed-components-omitted",

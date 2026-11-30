@@ -15,6 +15,9 @@ use cadmpeg_ir::scalar::FiniteReal;
 use serde::Serialize;
 
 use crate::framed_string::read_framed_string;
+use crate::layout::mate_angle_tail as angle_tail;
+use crate::layout::mate_concentric_tail as concentric_tail;
+use crate::layout::mate_distance_tail as distance_tail;
 use crate::layout::mate_list_header as list_header;
 use crate::layout::mate_name_tail as name_tail;
 use crate::layout::mate_operand_head as operand_head;
@@ -39,6 +42,8 @@ const CLASS_REFERENCE: u16 = 0x8000;
 /// The mate classes whose value is the record's `D1` parameter.
 const DISTANCE_CLASS: &str = "moMateDistanceDim_c";
 const ANGLE_CLASS: &str = "moMatePlanarAngleDim_c";
+/// The mate class whose record ends with the rotation lock.
+const CONCENTRIC_CLASS: &str = "moMateConcentric";
 /// A framed string that holds `D1`.
 const VALUE_PARAMETER_NAME: [u8; 8] = [0xff, 0xfe, 0xff, 0x02, b'D', 0, b'1', 0];
 
@@ -94,6 +99,12 @@ pub(super) struct MateRecord {
     /// The value of an angle mate, in radians.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) angle: Option<FiniteReal>,
+    /// Whether the dimension of a distance or angle mate is flipped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) dimension_flip: Option<bool>,
+    /// Whether a concentric mate locks the rotation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) lock_rotation: Option<bool>,
 }
 
 /// The mates read from the mate lists of a document.
@@ -102,6 +113,8 @@ pub(super) struct Mates {
     pub(super) records: Vec<MateRecord>,
     /// Each fact the reader did not read, in section order.
     pub(super) unread: Vec<String>,
+    /// The mates whose dimension flip is read, in section order.
+    pub(super) flips_assumed: Vec<String>,
 }
 
 /// The occurrence of each instance name that the assembly of the document
@@ -256,7 +269,9 @@ pub(super) fn read_list(
             }
         }
 
+        let record = bytes.get(head.name_end..end).unwrap_or_default();
         let (mut distance, mut angle) = (None, None);
+        let (mut dimension_flip, mut lock_rotation) = (None, None);
         match class.as_deref() {
             Some(DISTANCE_CLASS) => {
                 distance = parameter(bytes, head.name_end, end)
@@ -264,14 +279,31 @@ pub(super) fn read_list(
                 if distance.is_none() {
                     mates.unread.push(format!("{label}: distance"));
                 }
+                dimension_flip = distance_flip(record);
+                if dimension_flip.is_none() {
+                    mates.unread.push(format!("{label}: dimension flip"));
+                }
             }
             Some(ANGLE_CLASS) => {
                 angle = parameter(bytes, head.name_end, end).and_then(FiniteReal::new);
                 if angle.is_none() {
                     mates.unread.push(format!("{label}: angle"));
                 }
+                dimension_flip = angle_flip(record);
+                if dimension_flip.is_none() {
+                    mates.unread.push(format!("{label}: dimension flip"));
+                }
+            }
+            Some(CONCENTRIC_CLASS) => {
+                lock_rotation = rotation_lock(record);
+                if lock_rotation.is_none() {
+                    mates.unread.push(format!("{label}: rotation lock"));
+                }
             }
             _ => {}
+        }
+        if dimension_flip.is_some() {
+            mates.flips_assumed.push(label);
         }
 
         let key = IdentityKey::encode_segment(&format!("{configuration}-{ordinal}"));
@@ -288,6 +320,8 @@ pub(super) fn read_list(
             components,
             distance,
             angle,
+            dimension_flip,
+            lock_rotation,
         });
     }
     Ok(())
@@ -485,6 +519,57 @@ fn parameter(bytes: &[u8], start: usize, end: usize) -> Option<f64> {
     });
     let value = values.next()?;
     values.next().is_none().then_some(value)
+}
+
+/// The last `length` bytes of a record.
+fn tail(record: &[u8], length: usize) -> Option<&[u8]> {
+    record.get(record.len().checked_sub(length)?..)
+}
+
+/// The rotation lock at the end of a concentric record.
+fn rotation_lock(record: &[u8]) -> Option<bool> {
+    let tail = tail(record, concentric_tail::LEN)?;
+    if tail.get(concentric_tail::EMPTY_STRINGS..concentric_tail::LOCK_ROTATION)?
+        != concentric_tail::EMPTY_STRINGS_VALUE
+        || View::u32_le_at(tail, concentric_tail::END_MARK)? != concentric_tail::END_MARK_VALUE
+    {
+        return None;
+    }
+    match View::u32_le_at(tail, concentric_tail::LOCK_ROTATION)? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+/// The dimension flip near the end of a distance record. The stored word is
+/// `1` for a dimension that is not flipped.
+fn distance_flip(record: &[u8]) -> Option<bool> {
+    let tail = tail(record, distance_tail::LEN)?;
+    if tail.get(distance_tail::CLOSE..distance_tail::LEN)? != distance_tail::CLOSE_VALUE {
+        return None;
+    }
+    flipped(u32::from(View::u16_le_at(tail, distance_tail::UNFLIPPED)?))
+}
+
+/// The dimension flip near the end of an angle record. The stored word is
+/// `1` for a dimension that is not flipped.
+fn angle_flip(record: &[u8]) -> Option<bool> {
+    let tail = tail(record, angle_tail::LEN)?;
+    if View::u32_le_at(tail, angle_tail::LEAD)? != angle_tail::LEAD_VALUE
+        || tail.get(angle_tail::UNIT_PAIR..angle_tail::LEN)? != angle_tail::UNIT_PAIR_VALUE
+    {
+        return None;
+    }
+    flipped(View::u32_le_at(tail, angle_tail::UNFLIPPED)?)
+}
+
+fn flipped(unflipped: u32) -> Option<bool> {
+    match unflipped {
+        0 => Some(true),
+        1 => Some(false),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

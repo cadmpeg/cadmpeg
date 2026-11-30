@@ -307,6 +307,14 @@ pub(crate) fn read(
             mates.records.len()
         )));
     }
+    if !mates.flips_assumed.is_empty() {
+        native.push_loss(SldprtLossCode::AssemblyMateFlipAssumed.note(format!(
+            "The dimension flip of {} mate(s) is read on the assumption that a flip word of `1` \
+             near the end of the record states a dimension that is not flipped: {}.",
+            mates.flips_assumed.len(),
+            named(&mates.flips_assumed)
+        )));
+    }
     if !mates.unread.is_empty() {
         native.push_loss(SldprtLossCode::AssemblyMateUnread.note(format!(
             "{} fact(s) of the mate lists are not read: {}.",

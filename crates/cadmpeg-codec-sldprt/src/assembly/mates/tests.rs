@@ -56,6 +56,8 @@ struct Mate {
     count: u32,
     texts: Vec<&'static str>,
     value: Option<f64>,
+    /// The bytes that end the record.
+    tail: Vec<u8>,
 }
 
 fn mate(class: Class, name: &'static str, id: u32) -> Mate {
@@ -68,6 +70,7 @@ fn mate(class: Class, name: &'static str, id: u32) -> Mate {
         count: 2,
         texts: vec!["left-1@top", "right-1@top"],
         value: None,
+        tail: Vec::new(),
     }
 }
 
@@ -90,6 +93,32 @@ fn record(mate: &Mate) -> Vec<u8> {
         bytes.extend([0, 0]);
         bytes.extend(value.to_le_bytes());
     }
+    bytes.extend(&mate.tail);
+    bytes
+}
+
+/// The end of a concentric record with the rotation lock word `lock`.
+fn concentric_tail(lock: u32) -> Vec<u8> {
+    let mut bytes = [framed(""), framed("")].concat();
+    bytes.extend(lock.to_le_bytes());
+    bytes.extend(u32::MAX.to_le_bytes());
+    bytes
+}
+
+/// The end of a distance record with the flip word `word`.
+fn distance_tail(word: u16) -> Vec<u8> {
+    let mut bytes = word.to_le_bytes().to_vec();
+    bytes.extend([1, 0, 3, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]);
+    bytes
+}
+
+/// The end of an angle record with the flip word `word`.
+fn angle_tail(word: u32) -> Vec<u8> {
+    let mut bytes = 24_u32.to_le_bytes().to_vec();
+    bytes.extend(word.to_le_bytes());
+    bytes.extend([0; 14]);
+    bytes.extend(1.0_f64.to_le_bytes());
+    bytes.extend((-1.0_f64).to_le_bytes());
     bytes
 }
 
@@ -124,6 +153,13 @@ fn read(bytes: &[u8]) -> Mates {
     )
     .expect("read");
     mates
+}
+
+/// A mate whose record ends with an unlocked concentric tail.
+fn concentric(class: Class, name: &'static str, id: u32) -> Mate {
+    let mut mate = mate(class, name, id);
+    mate.tail = concentric_tail(0);
+    mate
 }
 
 fn classes(mates: &Mates) -> Vec<Option<&str>> {
@@ -207,9 +243,9 @@ fn a_class_reference_names_the_first_class_or_the_only_other_class() {
         4,
         &[
             mate(Class::New("moMateCoincident"), "Coincident1", 30),
-            mate(Class::New("moMateConcentric"), "Concentric1", 31),
+            concentric(Class::New("moMateConcentric"), "Concentric1", 31),
             mate(Class::Reference(BASE), "Coincident2", 32),
-            mate(Class::Reference(BASE + 9), "Concentric2", 33),
+            concentric(Class::Reference(BASE + 9), "Concentric2", 33),
         ],
     ));
     assert_eq!(
@@ -230,7 +266,7 @@ fn a_class_reference_after_two_later_classes_states_no_class() {
         4,
         &[
             mate(Class::New("moMateCoincident"), "Coincident1", 30),
-            mate(Class::New("moMateConcentric"), "Concentric1", 31),
+            concentric(Class::New("moMateConcentric"), "Concentric1", 31),
             mate(Class::New("moMateParallel"), "Parallel1", 32),
             mate(Class::Reference(BASE + 9), "Concentric2", 33),
         ],
@@ -299,8 +335,10 @@ fn a_mate_with_four_operands_keeps_each_component_name() {
 fn a_distance_is_millimetres_and_an_angle_is_radians() {
     let mut distance = mate(Class::New("moMateDistanceDim_c"), "Distance1", 31);
     distance.value = Some(0.012);
+    distance.tail = distance_tail(1);
     let mut angle = mate(Class::New("moMatePlanarAngleDim_c"), "Angle1", 32);
     angle.value = Some(std::f64::consts::FRAC_PI_4);
+    angle.tail = angle_tail(1);
     let mates = read(&list(2, &[distance, angle]));
     assert_eq!(mates.unread, Vec::<String>::new());
     let distance = mates.records[0].distance.expect("a distance").get();
@@ -312,13 +350,65 @@ fn a_distance_is_millimetres_and_an_angle_is_radians() {
 }
 
 #[test]
-fn a_distance_mate_without_its_parameter_is_reported() {
+fn a_distance_mate_without_its_parameter_or_tail_is_reported() {
     let mates = read(&list(
         1,
         &[mate(Class::New("moMateDistanceDim_c"), "Distance1", 31)],
     ));
     assert_eq!(mates.records[0].distance, None);
-    assert_eq!(mates.unread, ["mate list 0 mate Distance1: distance"]);
+    assert_eq!(mates.records[0].dimension_flip, None);
+    assert_eq!(
+        mates.unread,
+        [
+            "mate list 0 mate Distance1: distance",
+            "mate list 0 mate Distance1: dimension flip",
+        ]
+    );
+    assert_eq!(mates.flips_assumed, Vec::<String>::new());
+}
+
+#[test]
+fn a_flip_word_of_zero_is_a_flipped_dimension_and_the_reading_is_named() {
+    for (word, flip) in [(1, false), (0, true)] {
+        let mut distance = mate(Class::New("moMateDistanceDim_c"), "Distance1", 31);
+        distance.value = Some(0.005);
+        distance.tail = distance_tail(word);
+        let mut angle = mate(Class::New("moMatePlanarAngleDim_c"), "Angle1", 32);
+        angle.value = Some(std::f64::consts::FRAC_PI_6);
+        angle.tail = angle_tail(u32::from(word));
+        // A record ends where the next record starts.
+        let mates = read(&list(2, &[distance, angle]));
+        assert_eq!(mates.unread, Vec::<String>::new());
+        assert_eq!(mates.records[0].dimension_flip, Some(flip));
+        assert_eq!(mates.records[1].dimension_flip, Some(flip));
+        assert_eq!(
+            mates.flips_assumed,
+            ["mate list 0 mate Distance1", "mate list 0 mate Angle1"]
+        );
+    }
+}
+
+#[test]
+fn the_rotation_lock_ends_a_concentric_record() {
+    for (word, lock) in [(0, Some(false)), (1, Some(true)), (2, None)] {
+        let mut concentric = mate(Class::New("moMateConcentric"), "Concentric1", 30);
+        concentric.tail = concentric_tail(word);
+        let mates = read(&list(
+            2,
+            &[
+                concentric,
+                mate(Class::New("moMateCoincident"), "Coincident1", 31),
+            ],
+        ));
+        assert_eq!(mates.records[0].lock_rotation, lock);
+        assert_eq!(mates.records[1].lock_rotation, None);
+        let unread: &[&str] = if lock.is_some() {
+            &[]
+        } else {
+            &["mate list 0 mate Concentric1: rotation lock"]
+        };
+        assert_eq!(mates.unread, unread);
+    }
 }
 
 #[test]

@@ -988,6 +988,32 @@ fn mate_records_are_native_records_that_name_root_occurrences() {
 }
 
 #[test]
+fn a_read_dimension_flip_names_its_assumption() {
+    let mut list = mate_list();
+    // The same record as a distance mate, with its flip word and close.
+    let class = b"moMateDistanceDim_c";
+    list.splice(10..28, [19, 0].into_iter().chain(*class));
+    list.extend([1, 0, 1, 0, 3, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]);
+    let scan = synthetic_scan(
+        vec![
+            named_block(super::TREE_SECTION, tree().into_bytes()),
+            named_block("Contents/Config-0-MatesList", list),
+        ],
+        Vec::new(),
+    );
+    let projection = super::read(&ctx(), &scan)
+        .expect("read")
+        .expect("an assembly document");
+    assert_eq!(projection.mates()[0].dimension_flip, Some(false));
+    assert!(codes(&projection).contains(
+        &SldprtLossCode::AssemblyMateFlipAssumed
+            .kind()
+            .local_code()
+            .to_string()
+    ));
+}
+
+#[test]
 fn a_further_differing_mate_list_of_one_configuration_is_reported() {
     let mut other = mate_list();
     other.push(0);
