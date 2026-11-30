@@ -81,6 +81,19 @@ impl Names {
         }
     }
 
+    /// Whether the timeline lists `feature`.
+    pub(super) fn lists(&self, feature: &FeatureId) -> bool {
+        self.order.contains_key(feature)
+    }
+
+    /// Whether the timeline lists `feature` before `holder`.
+    pub(super) fn precedes(&self, feature: &FeatureId, holder: &FeatureId) -> bool {
+        self.order
+            .get(feature)
+            .zip(self.order.get(holder))
+            .is_some_and(|(feature, holder)| feature < holder)
+    }
+
     fn producer(&self, kind: NameKind, id: u32) -> Option<FeatureId> {
         let owner = match kind {
             NameKind::Face | NameKind::Surface => self.surfaces.get(&id),
@@ -115,13 +128,10 @@ impl Names {
     /// geometry id `id`: by its name where its producer comes before the
     /// selecting feature, and by its native name otherwise.
     pub(super) fn pick(&self, kind: NameKind, id: u32, holder: &FeatureId) -> Picked {
-        let before = |feature: &FeatureId| {
-            self.order
-                .get(feature)
-                .zip(self.order.get(holder))
-                .is_some_and(|(producer, holder)| producer < holder)
-        };
-        let target = match self.producer(kind, id).filter(before) {
+        let producer = self
+            .producer(kind, id)
+            .filter(|producer| self.precedes(producer, holder));
+        let target = match producer {
             Some(feature) => PickTarget::Entity(Self::name(kind, feature)),
             None => PickTarget::Native { within: None },
         };

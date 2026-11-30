@@ -325,9 +325,9 @@ fn pmi_fit_cache_is_cleared_only_for_dependent_dimensions() {
     };
     let fit = |cached: FitDeviations| Tolerance::Fit {
         fit: LimitsAndFits {
-            form_variance: "H".into(),
+            form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
             zone: FitZone::Hole,
-            grade: "7".into(),
+            grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
             source: None,
         },
         mate: None,
@@ -338,6 +338,7 @@ fn pmi_fit_cache_is_cleared_only_for_dependent_dimensions() {
         dimension.nominal = Some(nominal);
         dimension.tolerance = Some(tolerance);
         PmiAnnotation {
+            unstated: None,
             id: id("pmi", key),
             name: None,
             visible: None,

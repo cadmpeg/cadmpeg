@@ -339,7 +339,12 @@ fn composite_projects_stored_geometry_with_ordered_result_bodies() {
         );
         assert!(result.faces().is_empty() && result.edges().is_empty());
         let joined = projection.bodies.into_iter().collect::<HashMap<_, _>>();
-        crate::feature::body_selection::project(&mut ir, &joined, &fixture.inventory());
+        crate::feature::body_selection::project(
+            &mut ir,
+            &joined,
+            &fixture.inventory(),
+            &mut std::collections::BTreeMap::new(),
+        );
         assert_eq!(
             ir.model.features[0].evaluation.outputs().as_slice(),
             [body("target"), body("other")]

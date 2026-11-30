@@ -7,8 +7,6 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::selection::{
@@ -18,82 +16,24 @@ use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::evaluation::FeatureInputTopology;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::FeatureInputTopologyId;
-use cadmpeg_ir::native::NativeNamespace;
 use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::CadIr;
 
+use super::records::Records;
 use super::{selections, sketch};
 use crate::ids::native_stream;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::parameters::DesignParameterOwner;
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::edge_identity::{DesignEdgeIdentityOperand, DesignEdgeOperand};
 use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignProfileCurveSelection,
 };
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::DesignFaceOperand;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
-
-/// The operand records of a Fusion document.
-#[derive(Default)]
-pub(super) struct Records {
-    pub(super) groups: Vec<DesignConstructionOperandGroup>,
-    pub(super) faces: Vec<DesignFaceOperand>,
-    pub(super) entities: Vec<DesignEntitySelectionOperand>,
-    pub(super) profile_curves: Vec<DesignProfileCurveSelection>,
-    pub(super) edge_identities: Vec<DesignEdgeIdentityOperand>,
-    pub(super) edges: Vec<DesignEdgeOperand>,
-    pub(super) placements: Vec<DesignSketchPlacement>,
-}
-
-/// Whether an operation of the design reads the operand records of a scope of
-/// `kind`.
-pub(super) fn reads(kind: &DesignFeatureKind) -> bool {
-    matches!(
-        kind,
-        DesignFeatureKind::Extrude
-            | DesignFeatureKind::Revolve
-            | DesignFeatureKind::Combine
-            | DesignFeatureKind::Split
-            | DesignFeatureKind::SplitFace
-            | DesignFeatureKind::DeleteFace
-            | DesignFeatureKind::SurfaceDeleteFace
-            | DesignFeatureKind::Hole
-            | DesignFeatureKind::Shell
-            | DesignFeatureKind::Sweep
-            | DesignFeatureKind::Pipe
-            | DesignFeatureKind::RPattern
-            | DesignFeatureKind::RectangularPattern
-            | DesignFeatureKind::CPattern
-            | DesignFeatureKind::CircularPattern
-            | DesignFeatureKind::Mirror
-            | DesignFeatureKind::PathPattern
-            | DesignFeatureKind::WorkPlane
-            | DesignFeatureKind::WorkAxis
-            | DesignFeatureKind::WorkPoint
-    )
-}
-
-impl Records {
-    pub(super) fn load(
-        ctx: &DecodeContext<'_>,
-        namespace: &NativeNamespace,
-    ) -> Result<Self, CodecError> {
-        Ok(Self {
-            groups: namespace.arena_as_for_decode(ctx, "design_construction_operand_groups")?,
-            faces: namespace.arena_as_for_decode(ctx, "design_face_operands")?,
-            entities: namespace.arena_as_for_decode(ctx, "design_entity_selection_operands")?,
-            profile_curves: namespace
-                .arena_as_for_decode(ctx, "design_profile_curve_selections")?,
-            edge_identities: namespace.arena_as_for_decode(ctx, "design_edge_identity_operands")?,
-            edges: namespace.arena_as_for_decode(ctx, "design_edge_operands")?,
-            placements: namespace.arena_as_for_decode(ctx, "design_sketch_placements")?,
-        })
-    }
-}
 
 /// The stream, the record index of the scope, and the record index of an
 /// operand of that scope.
@@ -116,6 +56,7 @@ pub(super) struct Read<'a> {
     entities: HashMap<OperandKey<'a>, Option<&'a DesignEntitySelectionOperand>>,
     profile_curves: HashMap<OperandKey<'a>, Option<&'a DesignProfileCurveSelection>>,
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
+    scalar_owners: HashMap<OperandKey<'a>, Option<&'a DesignParameterOwner>>,
     placements: HashMap<(&'a str, u64), Option<&'a DesignSketchPlacement>>,
     curves: HashMap<(&'a str, u32, u64), Vec<&'a SketchCurveIdentity>>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
@@ -141,15 +82,13 @@ fn unique<K: Eq + std::hash::Hash, V>(
 impl<'a> Read<'a> {
     pub(super) fn new(
         records: &'a Records,
-        scopes: &'a [DesignParameterScope],
-        curves: &'a [SketchCurveIdentity],
         ir: &'a CadIr,
         sketches: &'a sketch::Sketches,
         features: &'a BTreeSet<FeatureId>,
     ) -> Self {
         let model = &ir.model;
         let mut groups = HashMap::<_, Vec<_>>::new();
-        for group in &records.groups {
+        for group in &records.design_construction_operand_groups {
             if let Some(stream) = native_stream(&group.id) {
                 groups
                     .entry((stream, group.scope_record_index))
@@ -161,7 +100,7 @@ impl<'a> Read<'a> {
             groups.sort_by_key(|group| group.scope_reference_ordinal);
         }
         let mut by_owner = HashMap::<_, Vec<_>>::new();
-        for curve in curves {
+        for curve in &records.sketch_curve_identities {
             if let (Some(stream), Some(owner)) = (native_stream(&curve.id), curve.owner_reference) {
                 by_owner
                     .entry((stream, owner, curve.primary_id.get()))
@@ -204,36 +143,40 @@ impl<'a> Read<'a> {
         Self {
             model,
             features,
-            face_operands: &records.faces,
-            curve_records: curves,
-            scopes: unique(scopes.iter().filter_map(|scope| {
+            face_operands: &records.design_face_operands,
+            curve_records: &records.sketch_curve_identities,
+            scopes: unique(records.design_parameter_scopes.iter().filter_map(|scope| {
                 Some(((native_stream(&scope.id)?, scope.record_index), scope))
             })),
             groups,
-            faces: unique(records.faces.iter().filter_map(|operand| {
+            faces: unique(records.design_face_operands.iter().filter_map(|operand| {
                 let stream = native_stream(&operand.id)?;
                 Some((
                     (stream, operand.scope_record_index, operand.record_index()),
                     operand,
                 ))
             })),
-            entities: unique(records.entities.iter().filter_map(|operand| {
-                let stream = native_stream(&operand.id)?;
-                Some((
-                    (stream, operand.scope_record_index, operand.record_index()),
-                    operand,
-                ))
-            })),
-            profile_curves: unique(records.profile_curves.iter().filter_map(|operand| {
-                let stream = native_stream(&operand.id)?;
-                Some((
-                    (stream, operand.scope_record_index, operand.record_index),
-                    operand,
-                ))
-            })),
+            entities: unique(records.design_entity_selection_operands.iter().filter_map(
+                |operand| {
+                    let stream = native_stream(&operand.id)?;
+                    Some((
+                        (stream, operand.scope_record_index, operand.record_index()),
+                        operand,
+                    ))
+                },
+            )),
+            profile_curves: unique(records.design_profile_curve_selections.iter().filter_map(
+                |operand| {
+                    let stream = native_stream(&operand.id)?;
+                    Some((
+                        (stream, operand.scope_record_index, operand.record_index),
+                        operand,
+                    ))
+                },
+            )),
             edges: unique(
                 records
-                    .edge_identities
+                    .design_edge_identity_operands
                     .iter()
                     .filter_map(|operand| {
                         let stream = native_stream(&operand.id)?;
@@ -242,27 +185,44 @@ impl<'a> Read<'a> {
                             (None, operand.resolved_edge_slot?),
                         ))
                     })
-                    .chain(records.edges.iter().filter_map(|operand| {
+                    .chain(records.design_edge_operands.iter().filter_map(|operand| {
                         let stream = native_stream(&operand.id)?;
                         Some((
                             (stream, operand.scope_record_index, operand.record_index()),
                             (operand.recipe_state_id, operand.resolved_edge_slot?),
                         ))
                     }))
-                    .chain(records.entities.iter().filter_map(|operand| {
-                        let stream = native_stream(&operand.id)?;
-                        Some((
-                            (stream, operand.scope_record_index, operand.record_index()),
-                            (None, operand.resolved_edge_slot?),
-                        ))
-                    })),
+                    .chain(
+                        records
+                            .design_entity_selection_operands
+                            .iter()
+                            .filter_map(|operand| {
+                                let stream = native_stream(&operand.id)?;
+                                Some((
+                                    (stream, operand.scope_record_index, operand.record_index()),
+                                    (None, operand.resolved_edge_slot?),
+                                ))
+                            }),
+                    ),
             ),
-            placements: unique(records.placements.iter().filter_map(|placement| {
+            scalar_owners: unique(records.design_parameter_owners.iter().filter_map(|owner| {
+                let stream = native_stream(owner.id())?;
                 Some((
-                    (native_stream(&placement.id)?, placement.entity_id.suffix()),
-                    placement,
+                    (stream, owner.scope_record_index(), owner.record_index()),
+                    owner,
                 ))
             })),
+            placements: unique(
+                records
+                    .design_sketch_placements
+                    .iter()
+                    .filter_map(|placement| {
+                        Some((
+                            (native_stream(&placement.id)?, placement.entity_id.suffix()),
+                            placement,
+                        ))
+                    }),
+            ),
             curves: by_owner,
             sketch_entities: unique(planar.chain(spatial)),
             sketches: held_sketches,
@@ -339,6 +299,16 @@ impl<'a> Read<'a> {
     ) -> Option<&'a DesignEntitySelectionOperand> {
         let key = (native_stream(&scope.id)?, scope.record_index, record);
         *self.entities.get(&key)?
+    }
+
+    /// The scalar owner of `scope` at `record`.
+    pub(super) fn scalar_owner(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> Option<&'a DesignParameterOwner> {
+        let key = (native_stream(&scope.id)?, scope.record_index, record);
+        *self.scalar_owners.get(&key)?
     }
 
     /// The face operand of `scope` at `record`.

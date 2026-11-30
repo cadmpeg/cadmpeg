@@ -6,7 +6,6 @@ use super::super::feature_history::dimensions::planned_feature_dimension_paramet
 use super::super::feature_history::link::{
     section_entity_is_generated_profile, section_generated_profile_surface_kinds,
 };
-use super::super::feature_history::outputs::owned_section_feature_id;
 use super::super::native::annotate;
 use super::super::sketch::coordinates::resolved_section_coordinates;
 use super::super::sketch::geometry::{
@@ -22,8 +21,8 @@ use super::super::sketch::radii::{
 };
 use super::super::sketch::skamp::section_segment_rows;
 use super::super::sketch_ids::{
-    feature_definition_has_sketch_design, model_sketch_id, sketch_constraint_id, sketch_entity_id,
-    sketch_feature_id, sketch_native_ref,
+    feature_definition_has_sketch_design, listed_section_feature_id, model_sketch_id,
+    sketch_constraint_id, sketch_entity_id, sketch_feature_id, sketch_native_ref,
 };
 use super::super::uniqueness::unique_feature_section_transform;
 use super::entities::{transfer_section_entities, SectionEntityTransfer};
@@ -865,7 +864,7 @@ pub(in super::super) fn transfer_sketches(
                 native_ref: Some(sketch_native_ref(&sketch_id)),
             },
         )?;
-        if owned_section_feature_id(scan, definition.identity.id()).is_none() {
+        if listed_section_feature_id(scan, definition.identity.id()).is_none() {
             let Some(feature_id) = sketch_feature_id(&sketch_id) else {
                 continue;
             };
@@ -884,7 +883,7 @@ pub(in super::super) fn transfer_sketches(
                     source_tag: Some("section".to_owned()),
                     ..ArenaCopy::default()
                 },
-                ..FeatureRecord::new(feature_id, Operation::Sketch(Some(sketch_id.clone())))
+                ..FeatureRecord::new(feature_id, Operation::Section(sketch_id.clone()))
             })?;
         }
     }

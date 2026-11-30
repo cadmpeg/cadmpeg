@@ -267,10 +267,10 @@ fn cad_identifier_binds_unique_primary_topology_and_preserves_fallback() {
             .iter()
             .map(|target| target.entity.clone())
             .collect::<Vec<_>>(),
-        [PmiTarget::ShapeAspect {
-            source_id: cadmpeg_core::text::NonBlankString::new("F10")
-                .expect("nonempty source identity")
-        }]
+        [PmiTarget::unresolved(
+            cadmpeg_ir::codec_id!("sldprt"),
+            cadmpeg_core::text::NonBlankString::new("F10").expect("nonempty source identity")
+        )]
     );
 }
 

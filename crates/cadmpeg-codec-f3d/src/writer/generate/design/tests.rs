@@ -619,9 +619,9 @@ fn a_fit_is_written_as_no_tolerance() {
     ir.design.parameters.extend([DesignParameter {
         tolerance: Some(Tolerance::Fit {
             fit: LimitsAndFits {
-                form_variance: "H".into(),
+                form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
                 zone: FitZone::Hole,
-                grade: "7".into(),
+                grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
                 source: None,
             },
             mate: None,

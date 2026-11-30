@@ -18,8 +18,7 @@ pub(super) fn check_tolerances(index: &DesignRecords<'_>, findings: &mut Vec<Fin
     }
 }
 
-/// A designation's `form_variance` holds capital letters only, and its
-/// `grade` is not empty.
+/// A designation's `form_variance` holds capital letters only.
 fn check_designation(
     entity: &str,
     what: &str,
@@ -27,23 +26,17 @@ fn check_designation(
     findings: &mut Vec<Finding>,
 ) {
     let letters = &designation.form_variance;
-    if letters.is_empty() || !letters.chars().all(|letter| letter.is_ascii_uppercase()) {
+    if !letters
+        .as_str()
+        .chars()
+        .all(|letter| letter.is_ascii_uppercase())
+    {
         super::error(
             findings,
             entity,
             crate::rule!(
                 "design.parameter-designation-not-capital-letters-only",
                 "parameter's {what} designation {letters:?} is not capital letters only"
-            ),
-        );
-    }
-    if designation.grade.is_empty() {
-        super::error(
-            findings,
-            entity,
-            crate::rule!(
-                "design.parameter-designation-states-empty-grade",
-                "parameter's {what} designation states an empty grade"
             ),
         );
     }

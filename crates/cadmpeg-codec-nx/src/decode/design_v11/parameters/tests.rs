@@ -54,14 +54,13 @@ fn projected(records: &[serde_json::Value]) -> Vec<DesignParameter> {
         .unwrap();
     let definition = ProductDefinitionId::mint("nx:document:product-definition#root").unwrap();
     let mut losses = Vec::new();
-    project(&mut ir, &definition, &mut losses).unwrap();
+    let parameters = state(&ir, &[], &definition, &mut losses).unwrap();
     assert!(losses.is_empty());
-    ir.design.parameters
+    parameters
 }
 
-fn positions(ir: &CadIr) -> Vec<(&str, Option<u32>)> {
-    ir.design
-        .parameters
+fn positions(parameters: &[DesignParameter]) -> Vec<(&str, Option<u32>)> {
+    parameters
         .iter()
         .map(|parameter| {
             (
@@ -93,14 +92,13 @@ fn an_expression_is_placed_by_the_record_order_of_its_table() {
             .namespace_mut(cadmpeg_ir::codec_id!("nx"))
             .set_arena(&ctx, "expressions", &records)
             .unwrap();
-        project(&mut ir, &definition, &mut Vec::new()).unwrap();
-        ir
+        state(&ir, &[], &definition, &mut Vec::new()).unwrap()
     };
-    let ir = install(&[("a", "b + 1", TABLE, 10), ("b", "2", TABLE, 20)]);
-    assert_eq!(positions(&ir), [("a", Some(0)), ("b", Some(1))]);
+    let parameters = install(&[("a", "b + 1", TABLE, 10), ("b", "2", TABLE, 20)]);
+    assert_eq!(positions(&parameters), [("a", Some(0)), ("b", Some(1))]);
     let other = "nx:om-entry-0:feature#equations-1";
-    let ir = install(&[("a", "b + 1", TABLE, 10), ("b", "2", other, 20)]);
-    assert_eq!(positions(&ir), [("a", None), ("b", None)]);
+    let parameters = install(&[("a", "b + 1", TABLE, 10), ("b", "2", other, 20)]);
+    assert_eq!(positions(&parameters), [("a", None), ("b", None)]);
 }
 
 fn definition_json(parameter: &DesignParameter) -> serde_json::Value {
