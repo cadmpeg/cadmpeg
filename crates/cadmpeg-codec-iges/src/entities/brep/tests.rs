@@ -63,7 +63,6 @@ fn source_edge_selection_matches_the_edge_occurrence_endpoints() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.edges.extend([
         Edge {
@@ -78,7 +77,6 @@ fn source_edge_selection_matches_the_edge_occurrence_endpoints() {
                 VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
         Edge {
             id: EdgeId::mint("test:model:edge#matching-occurrence").expect("identity grammar"),
@@ -92,7 +90,6 @@ fn source_edge_selection_matches_the_edge_occurrence_endpoints() {
                 VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
     ]);
 
@@ -131,7 +128,6 @@ fn source_edge_selection_rejects_multiple_matching_occurrences() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.edges.extend([
         Edge {
@@ -146,7 +142,6 @@ fn source_edge_selection_rejects_multiple_matching_occurrences() {
                 VertexId::mint("test:model:vertex#first-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
         Edge {
             id: EdgeId::mint("test:model:edge#second-occurrence").expect("identity grammar"),
@@ -160,7 +155,6 @@ fn source_edge_selection_rejects_multiple_matching_occurrences() {
                 VertexId::mint("test:model:vertex#second-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
     ]);
 
@@ -815,7 +809,6 @@ fn test_coedge(id: &str, sense: Sense) -> Coedge {
         sense,
         pcurves: Vec::new(),
         use_curve: None,
-        native_ref: None,
     }
 }
 

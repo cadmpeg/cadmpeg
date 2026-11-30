@@ -154,6 +154,7 @@ fn spanned(twice: bool) -> CadIr {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     ir
 }
@@ -290,6 +291,7 @@ fn driven(prototype: &str) -> CadIr {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     ir.design.features[0].driven_by = Some(Driver::Feature(feature("cut")));
     ir
@@ -331,9 +333,7 @@ fn coupling_joints_pick_joint_features() {
         .push(fixture::unresolved("other", OperationFamily::Extrude));
     assert_finding(&ir, "which is no Joint feature");
     for feature in &mut ir.design.features[1..] {
-        feature.definition.operation = FeatureOperation::Unresolved {
-            family: OperationFamily::Joint,
-        };
+        feature.definition.operation = FeatureOperation::unresolved(OperationFamily::Joint);
     }
     assert_no_finding_containing(&ir, "which is no Joint feature");
 }

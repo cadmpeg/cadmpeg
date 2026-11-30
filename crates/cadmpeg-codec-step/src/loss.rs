@@ -273,6 +273,8 @@ pub(crate) enum StepLossCode {
     OccurrenceNoWritableProduct,
     /// Occurrence metadata values were not represented.
     OccurrenceMetadataOmitted,
+    /// A suppressed occurrence cannot be represented in STEP.
+    OccurrenceSuppressedOmitted,
     /// An instance that shows its own bodies or nested placements was
     /// written as an occurrence of a product definition of its own.
     InstanceDefinitionSplit,
@@ -283,6 +285,8 @@ pub(crate) enum StepLossCode {
     InstancePrototypeBodiesOmitted,
     /// PMI annotations were not written.
     PmiAnnotationNotWritten,
+    /// A PMI dimension was written under an assumed or restated characteristic.
+    PmiDimensionKindAssumed,
     /// An all-around scope has fewer than two writable geometric components.
     PmiAllAroundComponentsUnresolved,
     /// Source-object associations were not represented.
@@ -422,6 +426,39 @@ pub(crate) enum StepLossCode {
     /// The faces on a spindle `TOROIDAL_SURFACE` do not select one sheet, so
     /// the surface carries no sheet selection.
     TorusSheetUnresolved,
+    /// Several text occurrences of one callout each stay their own presentation.
+    CalloutTextApart,
+    /// A shape aspect that PMI names has no geometric item, so it stays unresolved.
+    PmiAspectUnresolved,
+    /// A shape aspect has no part in the direction that its relationships state,
+    /// so it takes those of the other direction.
+    PmiAspectDirectionAssumed,
+    /// A geometric tolerance relationship does not join two segments of one kind.
+    PmiToleranceRelationshipUnmapped,
+    /// A leader curve's points cannot be stated in the presentation's plane.
+    PmiLeaderPathUnplaced,
+    /// The value-format qualifiers of one dimension differ.
+    PmiValueFormatDisagreed,
+    /// A dimension names more than one orientation.
+    PmiOrientationAmbiguous,
+    /// A location's two sides are not a split the dimension can state.
+    PmiLocationSidesUnstated,
+    /// A two-dimensional carrier is not in exactly one sheet or view.
+    PmiDrawingFrameUnstated,
+    /// An association names a product shape that is not a known product.
+    PmiProductTargetUnresolved,
+    /// A dimension's type qualifier has no member of the dimension to fill.
+    PmiTypeQualifierUnread,
+    /// A geometric tolerance tolerances a dimension, which is no target.
+    PmiToleranceOnDimension,
+    /// A dimension of a kind without a path follows a path.
+    PmiDimensionPathOmitted,
+    /// A curve or a mesh that an annotation occurrence draws has no carrier of its presentation.
+    PmiPresentationElementOmitted,
+    /// Some occurrences of a callout are hidden and others are not.
+    CalloutVisibilityMixed,
+    /// An angular dimension states an angle selection other than small, large, or equal.
+    PmiAngleSelectionUnparsed,
 }
 }
 
@@ -566,10 +603,12 @@ impl StepLossCode {
             Self::OccurrenceExternalProduct => "occurrence.external-product",
             Self::OccurrenceNoWritableProduct => "occurrence.no-writable-product",
             Self::OccurrenceMetadataOmitted => "occurrence.metadata-omitted",
+            Self::OccurrenceSuppressedOmitted => "occurrence.suppressed-omitted",
             Self::InstanceDefinitionSplit => "product.instance-definition-split",
             Self::InstancePathUnresolved => "product.instance-path-unresolved",
             Self::InstancePrototypeBodiesOmitted => "product.instance-prototype-bodies-omitted",
             Self::PmiAnnotationNotWritten => "pmi.annotation-not-written",
+            Self::PmiDimensionKindAssumed => "pmi.dimension-kind-assumed",
             Self::PmiAllAroundComponentsUnresolved => "pmi.all-around-components-unresolved",
             Self::SourceAssociationOmitted => "source.association-omitted",
             Self::DisplayColorUnstyled => "appearance.display-color-unstyled",
@@ -630,6 +669,22 @@ impl StepLossCode {
             Self::CsgProfileGapClosed => "csg.profile-gap-closed",
             Self::CsgDesignUnscoped => "csg.design-unscoped",
             Self::TorusSheetUnresolved => "geometry.torus-sheet-unresolved",
+            Self::CalloutTextApart => "pmi.callout-text-apart",
+            Self::PmiAspectUnresolved => "pmi.aspect-unresolved",
+            Self::PmiAspectDirectionAssumed => "pmi.aspect-direction-assumed",
+            Self::PmiToleranceRelationshipUnmapped => "pmi.tolerance-relationship-unmapped",
+            Self::PmiLeaderPathUnplaced => "pmi.leader-path-unplaced",
+            Self::PmiValueFormatDisagreed => "pmi.value-format-disagreed",
+            Self::PmiOrientationAmbiguous => "pmi.orientation-ambiguous",
+            Self::PmiLocationSidesUnstated => "pmi.location-sides-unstated",
+            Self::PmiDrawingFrameUnstated => "pmi.drawing-frame-unstated",
+            Self::PmiProductTargetUnresolved => "pmi.product-target-unresolved",
+            Self::PmiTypeQualifierUnread => "pmi.type-qualifier-unread",
+            Self::PmiToleranceOnDimension => "pmi.tolerance-on-dimension",
+            Self::PmiDimensionPathOmitted => "pmi.dimension-path-omitted",
+            Self::PmiPresentationElementOmitted => "pmi.presentation-element-omitted",
+            Self::CalloutVisibilityMixed => "pmi.callout-visibility-mixed",
+            Self::PmiAngleSelectionUnparsed => "pmi.angle-selection-unparsed",
         }
     }
 
@@ -842,6 +897,7 @@ impl StepLossCode {
             Self::NauoPlacementUnresolved
             | Self::BodyConflictingMappedPlacements
             | Self::AssemblyOccurrenceOmittedNoParentProduct
+            | Self::OccurrenceSuppressedOmitted
             | Self::InstancePathUnresolved
             | Self::AssemblyJointOmitted => LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::NoExportableSolids => LossTaxonomy::NoExportableSolids,
@@ -868,11 +924,28 @@ impl StepLossCode {
             Self::ParametricDesignRecordsOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::SemanticAnnotationOmitted
             | Self::PmiAnnotationNotWritten
+            | Self::PmiDimensionKindAssumed
             | Self::PmiAllAroundComponentsUnresolved
             | Self::PmiZoneUnresolved
             | Self::PmiDimensionModifierUnresolved
             | Self::PmiDimensionKindQuantityMismatch
-            | Self::DimensionalLimitsOmitted => LossTaxonomy::PmiOmitted,
+            | Self::DimensionalLimitsOmitted
+            | Self::CalloutTextApart
+            | Self::PmiAspectUnresolved
+            | Self::PmiAspectDirectionAssumed
+            | Self::PmiToleranceRelationshipUnmapped
+            | Self::PmiLeaderPathUnplaced
+            | Self::PmiValueFormatDisagreed
+            | Self::PmiOrientationAmbiguous
+            | Self::PmiLocationSidesUnstated
+            | Self::PmiDrawingFrameUnstated
+            | Self::PmiProductTargetUnresolved
+            | Self::PmiTypeQualifierUnread
+            | Self::PmiToleranceOnDimension
+            | Self::PmiDimensionPathOmitted
+            | Self::PmiPresentationElementOmitted
+            | Self::CalloutVisibilityMixed
+            | Self::PmiAngleSelectionUnparsed => LossTaxonomy::PmiOmitted,
             Self::DocumentAssetOmitted => LossTaxonomy::AssetNotTransferred,
             Self::OccurrenceExternalProduct => LossTaxonomy::AssemblyComponentsExternal,
             Self::SourceAssociationOmitted => LossTaxonomy::SourceAssociationOmitted,
@@ -1054,10 +1127,12 @@ mod tests {
                 "occurrence.external-product",
                 "occurrence.no-writable-product",
                 "occurrence.metadata-omitted",
+                "occurrence.suppressed-omitted",
                 "product.instance-definition-split",
                 "product.instance-path-unresolved",
                 "product.instance-prototype-bodies-omitted",
                 "pmi.annotation-not-written",
+                "pmi.dimension-kind-assumed",
                 "pmi.all-around-components-unresolved",
                 "source.association-omitted",
                 "appearance.display-color-unstyled",
@@ -1116,6 +1191,22 @@ mod tests {
                 "csg.profile-gap-closed",
                 "csg.design-unscoped",
                 "geometry.torus-sheet-unresolved",
+                "pmi.callout-text-apart",
+                "pmi.aspect-unresolved",
+                "pmi.aspect-direction-assumed",
+                "pmi.tolerance-relationship-unmapped",
+                "pmi.leader-path-unplaced",
+                "pmi.value-format-disagreed",
+                "pmi.orientation-ambiguous",
+                "pmi.location-sides-unstated",
+                "pmi.drawing-frame-unstated",
+                "pmi.product-target-unresolved",
+                "pmi.type-qualifier-unread",
+                "pmi.tolerance-on-dimension",
+                "pmi.dimension-path-omitted",
+                "pmi.presentation-element-omitted",
+                "pmi.callout-visibility-mixed",
+                "pmi.angle-selection-unparsed",
             ]
         );
     }

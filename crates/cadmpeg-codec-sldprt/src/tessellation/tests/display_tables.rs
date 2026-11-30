@@ -544,3 +544,31 @@ fn join_verdict_without_a_face_withholds() {
         PersistentJoinVerdict::Withhold(PersistentJoinWithhold::InvalidTokens)
     );
 }
+
+#[test]
+fn foreign_auxiliary_channels_are_not_display_list_descriptors() {
+    use cadmpeg_ir::tessellation::{ChannelAddressing, TessellationChannel};
+    let channel = |size, kind, data| {
+        TessellationChannel::new(ChannelAddressing::Vertex {}, size, kind, Some(2), data)
+            .expect("channel")
+    };
+    let own = vec![
+        channel(4, cadmpeg_ir::codec_name!("sldprt:8"), vec![]),
+        channel(
+            4,
+            cadmpeg_ir::codec_name!("sldprt:8"),
+            4_u32.to_le_bytes().to_vec(),
+        ),
+        channel(1, cadmpeg_ir::codec_name!("sldprt:8"), vec![]),
+    ];
+    assert!(super::super::auxiliary_channels_are_consistent(&[3], &own));
+    let foreign = vec![
+        channel(4, cadmpeg_ir::codec_name!("other:8"), vec![]),
+        own[1].clone(),
+        own[2].clone(),
+    ];
+    assert!(!super::super::auxiliary_channels_are_consistent(
+        &[3],
+        &foreign
+    ));
+}

@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -1007,7 +1009,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -1025,7 +1026,6 @@
             "usd:stage:occurrence#/Curves/CatmullRom",
             "usd:stage:occurrence#/Curves/Arc"
           ],
-          "representations": [],
           "source_name": "Curves",
           "storage": {
             "kind": "embedded"
@@ -1041,7 +1041,6 @@
           "kind": "object",
           "native_ref": "/Curves/Arc",
           "occurrences": [],
-          "representations": [],
           "source_name": "Arc",
           "storage": {
             "kind": "embedded"
@@ -1057,7 +1056,6 @@
           "kind": "object",
           "native_ref": "/Curves/Bezier",
           "occurrences": [],
-          "representations": [],
           "source_name": "Bezier",
           "storage": {
             "kind": "embedded"
@@ -1073,7 +1071,6 @@
           "kind": "object",
           "native_ref": "/Curves/CatmullRom",
           "occurrences": [],
-          "representations": [],
           "source_name": "CatmullRom",
           "storage": {
             "kind": "embedded"
@@ -1089,7 +1086,6 @@
           "kind": "object",
           "native_ref": "/Curves/Loop",
           "occurrences": [],
-          "representations": [],
           "source_name": "Loop",
           "storage": {
             "kind": "embedded"
@@ -1105,7 +1101,6 @@
           "kind": "object",
           "native_ref": "/Curves/Polyline",
           "occurrences": [],
-          "representations": [],
           "source_name": "Polyline",
           "storage": {
             "kind": "embedded"
@@ -1121,7 +1116,6 @@
           "kind": "object",
           "native_ref": "/Curves/Splines",
           "occurrences": [],
-          "representations": [],
           "source_name": "Splines",
           "storage": {
             "kind": "embedded"
@@ -1135,7 +1129,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Curves"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -1145,13 +1138,26 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -1233,7 +1239,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

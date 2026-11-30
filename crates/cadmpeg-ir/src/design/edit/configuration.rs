@@ -4,10 +4,7 @@
 //! The current geometry holds each scope's active configuration. Changing it
 //! exchanges, per current state of the scope, that state's extent with the
 //! incoming configuration's evaluation at the same position, and keeps every
-//! state the document holds that has a spelling. A current state at an
-//! unstated rollback is read as built through its container's end; its
-//! outgoing state has no spelling as an evaluation (part 10), so it is left
-//! out and reported.
+//! state the document holds.
 
 use std::collections::BTreeSet;
 
@@ -16,15 +13,17 @@ use serde::Serialize;
 
 use super::states::{reached, remove, upsert, State};
 use super::wire::{exchange_constructions, rewrite};
-use super::{malformed, ConfigurationSwitch, EditError};
+use super::{malformed, EditError};
 use crate::design::container::Container;
 use crate::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use crate::design::ids::EvaluationId;
-use crate::design::refs::{Evaluated, Member, Position};
+use crate::design::refs::{Evaluated, Member, Position, StateRef};
+use crate::document::Process;
 use crate::features::ConfigurationId;
 use crate::ids::{BodyId, ProductDefinitionId};
+use crate::process::state::{ProcessBase, ProcessContent};
 use crate::CadIr;
 
 /// What one current state exchanges.
@@ -36,9 +35,12 @@ struct Exchange {
     /// The incoming configuration's evaluation at the state's position, and
     /// its resolved state.
     incoming: Option<(EvaluationId, State)>,
-    /// Whether the state is at an unstated rollback, where its outgoing state
-    /// has no spelling as an evaluation.
-    unspelled: bool,
+}
+
+struct StateMove {
+    outgoing: StateRef,
+    incoming: StateRef,
+    ids: BTreeSet<String>,
 }
 
 /// The key part of an id: the text after its `#`.
@@ -51,6 +53,22 @@ fn namespace(id: &str) -> Option<String> {
     let (space, _) = id.split_once('#')?;
     let mut parts = space.splitn(3, ':');
     Some(format!("{}:{}:", parts.next()?, parts.next()?))
+}
+
+/// Rebases every process state based on the design state `from` onto `to`,
+/// which holds the same resolved state.
+fn rebase_process(process: &mut Process, from: &StateBase, to: &StateBase) {
+    for state in &mut process.states {
+        if let Some(ProcessContent {
+            base: ProcessBase::Design(base),
+            ..
+        }) = &mut state.content
+        {
+            if base == from {
+                base.clone_from(to);
+            }
+        }
+    }
 }
 
 fn position_key(at: &Position) -> String {
@@ -132,7 +150,7 @@ impl CadIr {
         &mut self,
         scope: &ProductDefinitionId,
         configuration: &ConfigurationId,
-    ) -> Result<ConfigurationSwitch, EditError> {
+    ) -> Result<(), EditError> {
         let record = self
             .design
             .design_scope(scope)
@@ -145,12 +163,12 @@ impl CadIr {
         {
             return Err(EditError::UnknownConfiguration(configuration.clone()));
         }
-        let outgoing = record
-            .active_configuration
-            .clone()
-            .ok_or_else(|| EditError::UnknownConfiguration(configuration.clone()))?;
-        if &outgoing == configuration {
-            return Ok(ConfigurationSwitch::default());
+        if record.unstated.is_some() {
+            return Err(EditError::Unstated(scope.as_str().to_owned()));
+        }
+        let outgoing = record.active_configuration.clone();
+        if outgoing.as_ref() == Some(configuration) {
+            return Ok(());
         }
         let mut exchanges = Vec::new();
         for (index, current) in record.current.iter().enumerate() {
@@ -159,15 +177,16 @@ impl CadIr {
                 .design
                 .evaluations
                 .iter()
-                .find(|evaluation| {
+                .filter(|evaluation| {
                     &evaluation.scope == scope
                         && evaluation.configuration.as_ref() == Some(configuration)
+                        && evaluation.content.is_some()
                         && (evaluation.of == Evaluated::State(current.at.clone())
                             || end
                                 .as_ref()
                                 .is_some_and(|end| evaluation.of == Evaluated::State(end.clone())))
-                        && evaluation.content.is_some()
                 })
+                .min_by_key(|evaluation| evaluation.of != Evaluated::State(current.at.clone()))
                 .map(|evaluation| evaluation.id.clone());
             let incoming = match incoming {
                 Some(id) => {
@@ -180,7 +199,6 @@ impl CadIr {
                 index,
                 outgoing: self.extent(scope, current)?,
                 incoming,
-                unspelled: end.is_some(),
             });
         }
         let leaving: BTreeSet<BodyId> = exchanges
@@ -203,49 +221,173 @@ impl CadIr {
             .filter(|body| !leaving.contains(body))
             .collect();
         let kept = reached(&self.geometry, &staying)?;
+        let moves = outgoing.as_ref().map_or_else(Vec::new, |outgoing| {
+            self.prepare_model_moves(scope, outgoing, &exchanges)
+        });
+        self.retarget_outgoing_model(&moves)?;
         let scope_at = self
             .design
             .scopes
             .iter()
             .position(|candidate| &candidate.definition == scope)
             .ok_or_else(|| EditError::UnknownScope(scope.clone()))?;
-        let mut switch = ConfigurationSwitch::default();
-        for exchange in exchanges.iter().filter(|exchange| exchange.unspelled) {
-            let at = self.design.scopes[scope_at].current[exchange.index]
-                .at
-                .clone();
-            self.rebase_off_current(scope, &at)?;
-            switch.unspelled.push(at);
-        }
         for exchange in &exchanges {
-            self.retire(scope, scope_at, &outgoing, exchange, &kept)?;
+            self.retire(scope, scope_at, outgoing.as_ref(), exchange, &kept)?;
         }
         for exchange in exchanges {
             self.install(scope, scope_at, exchange);
         }
-        self.exchange_scope_constructions(scope, &outgoing, configuration)?;
+        if let Some(outgoing) = &outgoing {
+            self.exchange_scope_constructions(scope, outgoing, configuration)?;
+        }
         self.design.scopes[scope_at].active_configuration = Some(configuration.clone());
+        self.retarget_incoming_model(&moves);
         self.geometry.finalize();
         self.design.finalize();
-        Ok(switch)
+        Ok(())
+    }
+
+    fn prepare_model_moves(
+        &self,
+        scope: &ProductDefinitionId,
+        outgoing: &ConfigurationId,
+        exchanges: &[Exchange],
+    ) -> Vec<StateMove> {
+        let spanned = self.spanned_definitions(scope);
+        let mut moves = Vec::new();
+        for exchange in exchanges {
+            let Some((incoming_id, _)) = &exchange.incoming else {
+                continue;
+            };
+            let Some(incoming) = self
+                .design
+                .evaluations
+                .iter()
+                .find(|evaluation| &evaluation.id == incoming_id)
+            else {
+                continue;
+            };
+            let Some(current) = self
+                .design
+                .design_scope(scope)
+                .and_then(|scope| scope.current.get(exchange.index))
+            else {
+                continue;
+            };
+            let mut ids = super::states::ids(&exchange.outgoing.records);
+            for mesh in &self.model.tessellations {
+                if mesh.state.is_some() {
+                    continue;
+                }
+                let belongs = match &mesh.of {
+                    crate::tessellation::Meshed::Body { body, .. } => ids.contains(body.as_str()),
+                    crate::tessellation::Meshed::Definition { definition, .. } => {
+                        spanned.contains(definition.as_str())
+                    }
+                    _ => false,
+                };
+                if belongs {
+                    ids.insert(mesh.id.as_str().to_owned());
+                }
+            }
+            moves.push(StateMove {
+                outgoing: StateRef {
+                    configuration: Some(outgoing.clone()),
+                    of: Evaluated::State(current.at.clone()),
+                },
+                incoming: StateRef {
+                    configuration: incoming.configuration.clone(),
+                    of: incoming.of.clone(),
+                },
+                ids,
+            });
+        }
+        moves
+    }
+
+    fn retarget_outgoing_model(&mut self, moves: &[StateMove]) -> Result<(), EditError> {
+        let states = crate::design::normalize::states::States::new(&self.design);
+        let reach = crate::design::normalize::states::Reach::new(&states, self);
+        let mut reached = Vec::new();
+        crate::design::normalize::states::each_target(&self.model, |_, path, state| {
+            reached.push(
+                moves
+                    .iter()
+                    .map(|movement| state.is_none() && reach.reached(path, &movement.outgoing))
+                    .collect::<Vec<_>>(),
+            );
+        });
+        let mut reached = reached.into_iter();
+        crate::design::normalize::states::each_target_entity_mut(
+            &mut self.model,
+            |_, entity, _, state| {
+                let flags = reached.next().unwrap_or_default();
+                let ids = super::wire::entity_ids(entity);
+                if let Some(movement) = moves.iter().zip(flags).find_map(|(movement, reached)| {
+                    (reached && !ids.is_empty() && ids.iter().all(|id| movement.ids.contains(id)))
+                        .then_some(movement)
+                }) {
+                    *state = Some(movement.outgoing.clone());
+                }
+            },
+        )
+        .map_err(malformed)?;
+        for mesh in &mut self.model.tessellations {
+            if mesh.state.is_none() {
+                if let Some(movement) = moves
+                    .iter()
+                    .find(|movement| movement.ids.contains(mesh.id.as_str()))
+                {
+                    mesh.state = Some(movement.outgoing.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn retarget_incoming_model(&mut self, moves: &[StateMove]) {
+        let states = crate::design::normalize::states::States::new(&self.design);
+        let reach = crate::design::normalize::states::Reach::new(&states, self);
+        let mut reached = Vec::new();
+        crate::design::normalize::states::each_target(&self.model, |_, path, state| {
+            reached.push(state.as_ref().is_some_and(|state| {
+                moves
+                    .iter()
+                    .any(|movement| &movement.incoming == state && reach.reached(path, state))
+            }));
+        });
+        let mut reached = reached.into_iter();
+        crate::design::normalize::states::each_target_state_mut(&mut self.model, |_, _, state| {
+            if reached.next() == Some(true) {
+                *state = None;
+            }
+        });
+        for mesh in &mut self.model.tessellations {
+            if mesh
+                .state
+                .as_ref()
+                .is_some_and(|state| moves.iter().any(|movement| &movement.incoming == state))
+            {
+                mesh.state = None;
+            }
+        }
     }
 
     /// Writes one current state's outgoing extent into an evaluation of the
     /// outgoing configuration, rebases the evaluations based on that state
     /// onto it, and, where an incoming state replaces it, removes from the
     /// geometry the outgoing records that no staying body reaches, with
-    /// their names and owners. A state at an unstated rollback writes no
-    /// evaluation: the caller has rebased what was based on it.
+    /// their names and owners.
     fn retire(
         &mut self,
         scope: &ProductDefinitionId,
         scope_at: usize,
-        outgoing: &ConfigurationId,
+        outgoing: Option<&ConfigurationId>,
         exchange: &Exchange,
         kept: &BTreeSet<String>,
     ) -> Result<(), EditError> {
         let current = self.design.scopes[scope_at].current[exchange.index].clone();
-        if !exchange.unspelled {
+        if let Some(outgoing) = outgoing {
             self.write_outgoing(scope, outgoing, exchange, &current)?;
         }
         if exchange.incoming.is_none() {
@@ -271,13 +413,19 @@ impl CadIr {
             definition.bodies.retain(|body| {
                 !(outgoing_bodies.contains(body) && leaving.contains(body.as_str()))
             });
+            for entry in &mut definition.instance_bodies {
+                entry.bodies.retain(|body| !leaving.contains(body.as_str()));
+            }
+            definition
+                .instance_bodies
+                .retain(|entry| !entry.bodies.is_empty());
         }
         Ok(())
     }
 
     /// Writes one current state's outgoing extent into an evaluation of the
     /// outgoing configuration at the state's position, and rebases the
-    /// evaluations based on that state onto it.
+    /// evaluations and process states based on that state onto it.
     fn write_outgoing(
         &mut self,
         scope: &ProductDefinitionId,
@@ -286,12 +434,10 @@ impl CadIr {
         current: &crate::design::evaluation::CurrentState,
     ) -> Result<(), EditError> {
         let id = self.mint_evaluation(outgoing, &current.at)?;
-        let installed = exchange.incoming.is_some();
         let owners = exchange
             .outgoing
             .owners
             .iter()
-            .filter(|_| installed)
             .map(|(body, owner)| (body.clone(), Some(owner.clone())))
             .collect();
         let written = Evaluation {
@@ -313,7 +459,12 @@ impl CadIr {
                         .collect(),
                     owners,
                     members: std::collections::BTreeMap::new(),
-                    instance_bodies: std::collections::BTreeMap::new(),
+                    instance_bodies: exchange
+                        .outgoing
+                        .instance_bodies
+                        .iter()
+                        .map(|(path, bodies)| (path.clone(), Some(bodies.clone())))
+                        .collect(),
                     poses: current
                         .poses
                         .iter()
@@ -334,6 +485,11 @@ impl CadIr {
                 }
             }
         }
+        rebase_process(
+            &mut self.process,
+            &from_current,
+            &StateBase::Evaluation(id.clone()),
+        );
         self.design.evaluations.push(written);
         Ok(())
     }
@@ -361,7 +517,11 @@ impl CadIr {
         let mut names = self.design.names.entries().clone();
         names.extend(state.names);
         self.design.names = names.into();
+        let instance_bodies: BTreeSet<&BodyId> = state.instance_bodies.values().flatten().collect();
         for body in &bodies {
+            if instance_bodies.contains(body) {
+                continue;
+            }
             let owner = state.owners.get(body).unwrap_or(scope);
             if let Some(definition) = self
                 .model
@@ -371,6 +531,46 @@ impl CadIr {
             {
                 if !definition.bodies.contains(body) {
                     definition.bodies.push(body.clone());
+                }
+            }
+        }
+        for (path, incoming_bodies) in state.instance_bodies {
+            let owner = path
+                .0
+                .first()
+                .and_then(|step| match &step.occurrence {
+                    crate::design::selection::StepRef::Occurrence(id) => {
+                        state.members.get(id).cloned().or_else(|| {
+                            crate::products::owner(&self.model.product_definitions, id)
+                                .map(|owner| owner.id.clone())
+                        })
+                    }
+                    crate::design::selection::StepRef::Native(_) => None,
+                })
+                .unwrap_or_else(|| scope.clone());
+            if let Some(definition) = self
+                .model
+                .product_definitions
+                .iter_mut()
+                .find(|definition| definition.id == owner)
+            {
+                if let Some(entry) = definition
+                    .instance_bodies
+                    .iter_mut()
+                    .find(|entry| entry.occurrence == path)
+                {
+                    for body in incoming_bodies {
+                        if !entry.bodies.contains(&body) {
+                            entry.bodies.push(body);
+                        }
+                    }
+                } else {
+                    definition
+                        .instance_bodies
+                        .push(crate::products::InstanceBodies {
+                            occurrence: path,
+                            bodies: incoming_bodies,
+                        });
                 }
             }
         }
@@ -397,6 +597,7 @@ impl CadIr {
                 }
             }
         }
+        rebase_process(&mut self.process, &to_current, &from_current);
         let target = &mut self.design.scopes[scope_at].current[exchange.index];
         target.bodies = bodies;
         target.poses = state.poses;

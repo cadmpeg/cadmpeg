@@ -1892,11 +1892,33 @@ The compact class of a member names its feature kind. Each class below has the o
 | `Patch` | `GSMFill` |
 | `Knit` | `GSMAssemble`, `CloseSurface` |
 | `Graft` | `SewSurface` |
-| `Extract` | `GSMExtract` |
+| `Extract` | `GSMExtract`, `GSMBoundary` |
 | `Extend` | `GSMExtrapol` |
 | `TransformBodies` | `GSMTranslate`, `GSMRotate`, `GSMSymmetry` |
-| `Curve` | `GSMLine`, `GSMLinePtDir`, `GSMLinePtPt`, `GSMAxisLine`, `GSMHelix`, `GSMSpiral`, `GSMIntersect`, `GSMProject`, `GSMCombine`, `GSMBoundary` |
+| `Curve` | `GSMLine`, `GSMLinePtDir`, `GSMLinePtPt`, `GSMAxisLine`, `GSMHelix`, `GSMSpiral`, `GSMIntersect`, `GSMProject`, `GSMCombine` |
 | `SheetMetal` | `ShePart`, `PredefinedFlange`, `CATSmd_Stamp`, `CATSmCorner`, `CATSmCutOut`, `CATSmd_Extrusion`, `CATSmd_Wall`, `CATSmd_NewWallOnEdge`, `CATSm_ExtrudedHolePunch`, `CATSmd_BendExtremity` |
+
+The class of a member whose payload is not read states its operation, with each operand the operation needs an unread selection, and the feature is marked `unstated` (CADIR v11 §5.10). These readings come from the class:
+
+| Classes | Stated by the class |
+|---|---|
+| `Pad`, `Shaft`, `Rib`, `Stiffener` | the feature adds material: `Join`, or `NewBody` where it is the body's first material |
+| `Pocket`, `Groove`, `Slot` | the feature removes material: `Cut` |
+| `GSMExtrude` | a sheet that is a body of its own |
+| `GSMOffset`, `GSMAssemble` | a body of its own |
+| `Thickness` | an offset that moves the faces |
+| `TritangentFillet` | a full round |
+| `RemoveFace` | the neighbouring faces extend to close the gap |
+| `CloseSurface` | planar caps close the surface |
+| `Split`, `SewSurface` | the feature acts on the body that lists it |
+| `Add`, `Remove`, `Assemble`, `Intersect` | the feature acts on the body that lists it, and absorbs its tool |
+| `GSMTrim` | the elements trim each other |
+| `GSMBoundary` | an extract of the surface's boundary |
+| `GSMSpiral` | a helix of the spiral shape |
+
+A solid feature is a body's first material where the body stores no `ListOfImports` segment, every listed member has its first placement in the body, and each earlier member is a sketch, a datum, a curve, a surface feature other than a loft, or a nested set. A loft counts as material: `GSMLoft` does not tell a solid from a surface. The file stores no Boolean for a solid feature, so a stated `NewBody` is inferred. The classes of the families `Sketch`, `Loft`, `Pattern`, `TemplateInstance`, and `TransformBodies`, and every `SheetMetal` class except `CATSmd_Wall`, store the form of the operation in their payload. Where that payload is not read the operation is unresolved in its family.
+
+A design object that the decoder admits as a plane or a sketch states one native option, on the datum or on the sketch. `catia:parents` is an ordered selection of the earlier admitted features that its payload relations select, in relation order. A pick names the feature where the container orders it before the holder or is unordered. Elsewhere the pick's native name is the design object.
 
 The root also lists records that hold no operation: `MechanicalPartProperties` (the part's properties), `TTRSSet` (its annotation set), `RelationSet` and `ParameterSet` (its relation and parameter sets), `String` (a parameter), `GSMWSupportSet` (its work-on-support set), and `StDynAnalysisRootNodeFeature` (its analysis root).
 

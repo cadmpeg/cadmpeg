@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -744,7 +746,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [
         {
           "id": "iges:model:layer#0",
@@ -771,18 +772,6 @@
               "entity": {
                 "face": "iges:model:face#D37:D35",
                 "kind": "face"
-              }
-            },
-            {
-              "entity": {
-                "curve": "iges:model:curve#D7",
-                "kind": "curve"
-              }
-            },
-            {
-              "entity": {
-                "curve": "iges:model:curve#D9",
-                "kind": "curve"
               }
             },
             {
@@ -817,6 +806,18 @@
             },
             {
               "entity": {
+                "curve": "iges:model:curve#D7",
+                "kind": "curve"
+              }
+            },
+            {
+              "entity": {
+                "curve": "iges:model:curve#D9",
+                "kind": "curve"
+              }
+            },
+            {
+              "entity": {
                 "kind": "surface",
                 "surface": "iges:model:surface#D5"
               }
@@ -834,7 +835,6 @@
           "id": "iges:model:product-definition#root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -844,8 +844,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "iges": {
@@ -3875,9 +3874,23 @@
         "views": []
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -3962,7 +3975,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": [

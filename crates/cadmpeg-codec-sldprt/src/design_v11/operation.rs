@@ -120,7 +120,7 @@ fn principal<K: ConstructionKind>(entity: PrincipalEntity) -> Construction<K> {
 }
 
 fn unresolved(family: OperationFamily) -> FeatureOperation {
-    FeatureOperation::Unresolved { family }
+    FeatureOperation::unresolved(family)
 }
 
 /// The native operation of `feature`, written `sldprt:<type>`.

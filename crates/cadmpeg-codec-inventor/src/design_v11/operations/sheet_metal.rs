@@ -20,8 +20,8 @@ use cadmpeg_ir::features::FeatureOperation as LegacyOperation;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
-use super::selections::SketchData;
-use super::{selections, swept, Projected};
+use super::{swept, Projected};
+use selections::SketchData;
 
 pub(super) fn operation(
     value: &LegacyOperation,
@@ -253,15 +253,15 @@ fn contour(
                 Thickness::Symmetric(Dimension::Literal(value_thickness))
             }
             Some(old::sheet_metal::SheetMetalContourThicknessSide::Left) => Thickness::OneSide {
-                value: Dimension::Literal(value_thickness),
+                value: Some(Dimension::Literal(value_thickness)),
                 side: Some(WallSide::Left),
             },
             Some(old::sheet_metal::SheetMetalContourThicknessSide::Right) => Thickness::OneSide {
-                value: Dimension::Literal(value_thickness),
+                value: Some(Dimension::Literal(value_thickness)),
                 side: Some(WallSide::Right),
             },
             None => Thickness::OneSide {
-                value: Dimension::Literal(value_thickness),
+                value: Some(Dimension::Literal(value_thickness)),
                 side: None,
             },
         }),
@@ -299,3 +299,37 @@ fn contour(
 mod tests;
 
 mod attachments;
+
+mod selections {
+    pub(super) use super::super::selections::named;
+    use super::Projected;
+    use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, SetSelection};
+    use cadmpeg_ir::features::profiles::PlanarProfileRef;
+    #[derive(Clone, Copy, Default)]
+    pub(super) struct SketchData<'a> {
+        pub(super) sketches: &'a [cadmpeg_ir::sketches::Sketch],
+    }
+    pub(super) fn planar(
+        value: &PlanarProfileRef,
+        data: SketchData<'_>,
+    ) -> Projected<OrderedSelection> {
+        use super::super::selections::{native, picked, selection};
+        match value {
+            PlanarProfileRef::Sketch(id) if data.sketches.iter().any(|s| &s.id == id) => {
+                selection(vec![picked(PickTarget::Sketch(id.clone()))])
+            }
+            PlanarProfileRef::Native(text) => native(text),
+            _ => Err("the profile selection is unresolved"),
+        }
+    }
+    pub(super) fn face(
+        value: &cadmpeg_ir::features::selections::FaceSelection,
+    ) -> Projected<SetSelection> {
+        match value {
+            cadmpeg_ir::features::selections::FaceSelection::Native(text) => {
+                super::super::selections::native(text)
+            }
+            _ => Err("the face selection is unresolved"),
+        }
+    }
+}

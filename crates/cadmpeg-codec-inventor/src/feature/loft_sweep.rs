@@ -18,33 +18,26 @@ pub(crate) mod slots;
 pub(crate) mod sweep;
 pub(crate) mod validation;
 
-pub(crate) fn retained_control_losses<'a>(
-    features: impl IntoIterator<Item = (&'a cadmpeg_ir::features::FeatureDefinition, Option<&'a str>)>,
+pub(crate) fn retained_control_losses(
+    nodes: super::node::Nodes<'_>,
     refused_surface_lofts: &std::collections::HashSet<String>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, NativeFeatureKind};
     use slots::Family;
 
     let mut sweeps = 0_usize;
     let mut lofts = 0_usize;
     let mut surface_lofts = 0_usize;
-    for (definition, native_ref) in features {
-        if let FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: NativeFeatureKind::Other(kind),
-            ..
-        }) = definition
+    for (node, kind) in nodes.native() {
+        if kind == Family::Sweep.native_name() {
+            sweeps += 1;
+        } else if kind == Family::SolidLoft.native_name() {
+            lofts += 1;
+        } else if kind == Family::SurfaceLoft.native_name()
+            && !refused_surface_lofts.contains(&node.record)
         {
-            if kind == Family::Sweep.native_name() {
-                sweeps += 1;
-            } else if kind == Family::SolidLoft.native_name() {
-                lofts += 1;
-            } else if kind == Family::SurfaceLoft.native_name()
-                && !native_ref.is_some_and(|id| refused_surface_lofts.contains(id))
-            {
-                // A surface loft that the wrapper guard refused has its own
-                // operation loss, so it is not counted here.
-                surface_lofts += 1;
-            }
+            // A surface loft that the wrapper guard refused has its own
+            // operation loss, so it is not counted here.
+            surface_lofts += 1;
         }
     }
     let mut losses = Vec::new();

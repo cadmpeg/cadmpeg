@@ -142,7 +142,6 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
         target: entity.into(),
         name: "Part Number".into(),
         values,
-        native_ref: None,
     };
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.design
@@ -185,7 +184,7 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
         attribute(ON_DOCUMENT, AttributeTarget::Document, Vec::new()),
     ]);
     let mut value = json::to_value(&ir).unwrap();
-    value["scope"] = cadmpeg_core::json!({"model": true, "design": false});
+    value["scope"] = cadmpeg_core::json!({"model": true, "design": false, "process": false});
     let (read, _, _) = CadIr::read(
         value.to_string().as_bytes(),
         &crate::document::read::ReadOptions::default(),
@@ -394,7 +393,7 @@ struct NeutralEncoder;
 impl EncoderBackend for NeutralEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -558,12 +557,12 @@ fn plan_never_refuses_on_scope_and_notes_a_shortfall() {
         assert_eq!(
             depth_notes(&plan),
             [&format!(
-                "the document records {recorded} depth; the f3d writer plans from full, so it \
+                "the document records {recorded} depth; the f3d writer plans from design, so it \
                  wrote what the document holds"
             )]
         );
     }
-    let full = recorded_at(DecodeDepth::Full);
+    let full = recorded_at(DecodeDepth::Design);
     let plan = F3dCoverageEncoder(ArenaCoverage::Complete)
         .plan(EncodeInput::new(&full, None))
         .unwrap();
@@ -586,12 +585,12 @@ fn a_geometry_request_encoder_plans_a_container_document_with_a_note() {
 
 #[test]
 fn the_cadir_encoder_writes_the_depth_a_document_records() {
-    assert_eq!(CadirEncoder.request(), DecodeDepth::Full);
+    assert_eq!(CadirEncoder.request(), DecodeDepth::Design);
     for depth in [
         DecodeDepth::Container,
         DecodeDepth::Geometry,
         DecodeDepth::Design,
-        DecodeDepth::Full,
+        DecodeDepth::Design,
     ] {
         let ir = recorded_at(depth);
         let plan = CadirEncoder.plan(EncodeInput::new(&ir, None)).unwrap();
@@ -680,6 +679,7 @@ macro_rules! uniform_dispositions {
             ArenaDispositions {
                 $($field: disposition,)*
                 design: super::DesignArenaDispositions::uniform(disposition),
+                process: super::ProcessArenaDispositions::uniform(disposition),
             }
         }
     };
@@ -692,7 +692,7 @@ struct CoverageEncoder(ArenaCoverage);
 impl EncoderBackend for CoverageEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -786,6 +786,30 @@ fn an_omitted_design_arena_is_charged_only_without_v10_design_records() {
     assert!(losses[0].message.contains("`spreadsheets`"), "{losses:?}");
 }
 
+/// A payload that reads no arena the CADIR wire omits writes none of what a
+/// v10 design record restates, so it is charged as the document read from
+/// CADIR JSON is.
+#[test]
+fn a_payload_that_reads_no_wire_omitted_arena_charges_the_design_home_alone() {
+    let mut ir = CadIr::empty();
+    ir.design.spreadsheets.push(design_sheet("v11"));
+    let mut dispositions = uniform_dispositions(ArenaDisposition::Omitted);
+    macro_rules! ignore {
+        ($($field:ident: $ty:ty, $class:ident, $home:ident;)*) => {
+            |dispositions: &mut ArenaDispositions| {
+                $(dispositions.$field = ArenaDisposition::Ignored;)*
+            }
+        };
+    }
+    (crate::document::wire_omitted_arenas!(ignore))(&mut dispositions);
+    let coverage = ArenaCoverage::Declared(dispositions);
+    let read = coverage_losses(&ir, coverage);
+    assert_eq!(read.len(), 1, "{read:?}");
+
+    ir.model.spreadsheets.push(v10_sheet());
+    assert_eq!(coverage_losses(&ir, coverage), read);
+}
+
 /// No v10 record restates an evaluation, so an omitted `design.evaluations`
 /// arena is charged while the document holds v10 design records.
 #[test]
@@ -874,6 +898,36 @@ fn an_omitted_design_sketch_arena_is_charged() {
 }
 
 #[test]
+fn an_omitted_process_arena_is_charged_as_a_process_record() {
+    let mut ir = CadIr::empty();
+    ir.process
+        .groups
+        .push(crate::process::groups::ProcessGroup {
+            id: crate::design::ids::ProcessGroupId::try_from("test:process:group#1".to_owned())
+                .unwrap(),
+            kind: crate::process::groups::GroupKind::Method,
+            name: None,
+            parent: None,
+            native_ref: None,
+        });
+    let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
+    dispositions.process.groups = ArenaDisposition::Omitted;
+    let losses = coverage_losses(&ir, ArenaCoverage::Declared(dispositions));
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert_eq!(losses[0].code.local_code(), "arena.omitted");
+    assert_eq!(
+        losses[0].code.taxonomy(),
+        crate::report::loss::LossTaxonomy::ProcessRecordOmitted
+    );
+    assert!(losses[0].message.contains("`process.groups`"), "{losses:?}");
+    assert!(coverage_losses(
+        &ir,
+        ArenaCoverage::Declared(uniform_dispositions(ArenaDisposition::Written))
+    )
+    .is_empty());
+}
+
+#[test]
 fn the_wrapper_charges_one_loss_per_omitted_nonempty_arena() {
     let ir = unit_cube().expect("valid unit cube fixture");
     assert_eq!(ir.geometry.faces.len(), 6);
@@ -907,21 +961,29 @@ fn the_wrapper_charges_one_loss_per_omitted_nonempty_arena() {
 /// (§3.2).
 #[test]
 fn an_arena_omitted_loss_lists_the_sorted_ids_after_the_count() {
-    let cube = unit_cube().expect("valid unit cube fixture");
     let mut ir = CadIr::empty();
     for ordinal in [2, 10, 1] {
-        let mut point = cube.geometry.points[0].clone();
-        point.id = crate::ids::PointId::try_from(format!("test:geometry:point#{ordinal}")).unwrap();
-        ir.geometry.points.push(point);
+        ir.process
+            .groups
+            .push(crate::process::groups::ProcessGroup {
+                id: crate::design::ids::ProcessGroupId::try_from(format!(
+                    "test:process:group#{ordinal}"
+                ))
+                .unwrap(),
+                kind: crate::process::groups::GroupKind::Method,
+                name: None,
+                parent: None,
+                native_ref: None,
+            });
     }
     let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
-    dispositions.points = ArenaDisposition::Omitted;
+    dispositions.process.groups = ArenaDisposition::Omitted;
     let losses = coverage_losses(&ir, ArenaCoverage::Declared(dispositions));
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert_eq!(
         losses[0].message,
-        "the cadir write does not represent model arena `points`: 3 record(s) omitted: \
-         test:geometry:point#1, test:geometry:point#10, test:geometry:point#2"
+        "the cadir write does not represent model arena `process.groups`: 3 record(s) omitted: \
+         test:process:group#1, test:process:group#10, test:process:group#2"
     );
 }
 
@@ -964,6 +1026,79 @@ fn the_unwritable_and_residual_codes_are_listed_warnings() {
     assert_eq!(note.code.local_code(), "record.residual-unavailable");
     assert_eq!(note.severity, Severity::Warning);
     assert!(super::value_unwritable("x", "r", Vec::<String>::new()).is_none());
+}
+
+#[test]
+fn a_writer_reports_the_members_its_target_does_not_hold() {
+    use cadmpeg_core::text::NonBlankString;
+
+    use crate::design::feature::Driver;
+    use crate::design::refs::ConfigurationRef;
+    use crate::products::{GeneratedFrom, Occurrence, Representation, RepresentationRef};
+    use crate::validate::design::fixture;
+
+    let mut ir = fixture::document();
+    let part = ir.model.product_definitions[0].id.clone();
+    ir.model.product_definitions[0].generated_from = Some(GeneratedFrom {
+        definition: Some(part.clone()),
+        configuration: Some(ConfigurationRef::Named(
+            NonBlankString::new("base").unwrap(),
+        )),
+    });
+    ir.model.product_definitions[0].active = Some(false);
+    ir.model.product_definitions[0].representations = Some(vec![Representation {
+        name: NonBlankString::new("simplified").unwrap(),
+        content: None,
+        native_ref: None,
+    }]);
+    ir.design.features[0].driven_by = Some(Driver::Feature(fixture::id("feature", "fillet")));
+    let occurrence: crate::ids::OccurrenceId = fixture::id("occurrence", "a");
+    ir.model.occurrences.push({
+        let mut occurrence = Occurrence::new(occurrence.clone(), part, None);
+        occurrence.representation = Some(RepresentationRef::Named(
+            NonBlankString::new("simplified").unwrap(),
+        ));
+        occurrence
+    });
+
+    let reasons = [
+        "cannot store the representations of these product definitions",
+        "cannot store the factory a table-driven member came from for these product definitions",
+        "cannot store the deactivation of these product definitions",
+        "cannot store the driving feature of these features",
+        "cannot store which representation of their prototype these occurrences show",
+    ];
+    let f3d = F3dCoverageEncoder(ArenaCoverage::Complete)
+        .plan(EncodeInput::new(&ir, None))
+        .unwrap();
+    let messages: Vec<_> = f3d
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.message.as_str())
+        .collect();
+    for reason in reasons {
+        assert!(
+            messages.iter().any(|message| message.contains(reason)),
+            "{reason} missing from {messages:?}"
+        );
+    }
+
+    let cadir = CadirEncoder.plan(EncodeInput::new(&ir, None)).unwrap();
+    let cadir_messages: Vec<_> = cadir
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.message.as_str())
+        .collect();
+    for reason in reasons {
+        assert!(
+            cadir_messages
+                .iter()
+                .all(|message| !message.contains(reason)),
+            "{reason} charged on CADIR: {cadir_messages:?}"
+        );
+    }
 }
 
 #[test]
@@ -1015,7 +1150,7 @@ struct F3dCoverageEncoder(ArenaCoverage);
 impl EncoderBackend for F3dCoverageEncoder {
     const FORMAT: FormatId = FormatId::new("f3d");
     const NAME: &'static str = "F3D";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -1243,7 +1378,7 @@ struct LossyEncoder(Vec<crate::report::loss::LossNote>);
 impl EncoderBackend for LossyEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -1412,7 +1547,7 @@ struct LimitsEncoder(std::cell::Cell<Option<cadmpeg_core::decode::ResourceLimits
 impl EncoderBackend for LimitsEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -1450,7 +1585,7 @@ struct NestingEncoder;
 impl EncoderBackend for NestingEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -1500,7 +1635,7 @@ struct ReusingEncoder {
 impl EncoderBackend for ReusingEncoder {
     const FORMAT: FormatId = FormatId::new("test");
     const NAME: &'static str = "test";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = true;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -1580,7 +1715,7 @@ struct ReusingCatalogEncoder;
 impl EncoderBackend for ReusingCatalogEncoder {
     const FORMAT: FormatId = FormatId::new("test");
     const NAME: &'static str = "test";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(CATALOG_WRITE_TARGETS, Some(1));
@@ -1657,7 +1792,7 @@ struct ScratchFailureEncoder;
 impl EncoderBackend for ScratchFailureEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -1793,48 +1928,4 @@ fn the_cadir_writer_restates_an_expression_past_its_bound() {
             crate::design::expr::Expression::Source { tokens, .. }
         ) if tokens.is_empty()
     ));
-}
-
-/// `repro` outside every record is written unstated where it passes the
-/// document bound.
-#[test]
-fn the_cadir_writer_writes_repro_past_the_document_bound_unstated() {
-    let mut ir = unit_cube().unwrap();
-    let finding = Finding {
-        rule: crate::rule_name!("test.unresolved-link"),
-        check: Check::NativeLinks,
-        severity: Severity::Error,
-        entity: None,
-        related: Vec::new(),
-        message: "unresolved link".into(),
-    };
-    ir.repro = Some(Box::new(crate::repro::BundleMetadata {
-        signature: crate::repro::Signature::new(
-            &finding,
-            crate::codec_id!("cadir"),
-            crate::repro::Stage::Check,
-        ),
-        roots: Vec::new(),
-        context: (0..crate::bounds::MAX_DOCUMENT_DEPTH)
-            .fold(crate::attributes::AttributeJson::Null, |inner, _| {
-                crate::attributes::AttributeJson::Array(vec![inner])
-            }),
-        manifest: Vec::new(),
-        incomplete_reason: None,
-    }));
-    let plan = CadirEncoder
-        .plan(EncodeInput::new(&ir, None))
-        .expect("repro past the bound does not refuse the write");
-    assert!(
-        plan.report()
-            .losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "value.unwritable"
-                && loss.message.contains("repro"))
-    );
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    let read = CadIr::from_json(std::str::from_utf8(&written).unwrap())
-        .expect("the written bytes read back");
-    assert!(read.repro.is_none());
 }

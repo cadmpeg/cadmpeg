@@ -848,9 +848,9 @@ fn plain_frame_transfers_with_ordered_datum_system() {
     let labels: Vec<_> = annotations
         .iter()
         .filter_map(|annotation| match &annotation.definition {
-            PmiDefinition::Datum { identification } => {
-                Some((annotation.id.clone(), identification.as_str()))
-            }
+            PmiDefinition::Datum {
+                identification: Some(identification),
+            } => Some((annotation.id.clone(), identification.as_str())),
             _ => None,
         })
         .collect();
@@ -1022,7 +1022,7 @@ fn a_frame_row_outside_its_grammar_gives_up_the_row_with_its_tolerance() {
 }
 
 #[test]
-fn a_datum_feature_with_an_empty_label_gives_up_the_feature_with_its_datum() {
+fn a_datum_feature_with_an_empty_label_keeps_the_datum_without_an_identifier() {
     let mut fixture = frame_fixture(9, 0);
     fixture.put(
         DATUM_FEATURE_AT,
@@ -1032,15 +1032,18 @@ fn a_datum_feature_with_an_empty_label_gives_up_the_feature_with_its_datum() {
     let (annotations, outcome) = run(&fixture, FRAME_OWNER_AT);
     assert!(annotations
         .iter()
-        .all(|annotation| annotation.id.as_str() != pmi(DATUM_OWNER_AT)));
-    assert_eq!(
-        refused(&outcome),
-        [(DATUM_FEATURE_AT, Some(pmi(DATUM_OWNER_AT).as_str()))]
-    );
+        .any(|annotation| annotation.id.as_str() == pmi(DATUM_OWNER_AT)
+            && matches!(
+                annotation.definition,
+                PmiDefinition::Datum {
+                    identification: None
+                }
+            )));
+    assert!(refused(&outcome).is_empty());
 }
 
 #[test]
-fn an_empty_label_charge_names_no_datum_that_another_feature_keeps() {
+fn an_empty_label_shares_the_datum_that_another_feature_names() {
     let mut fixture = frame_fixture(9, 0);
     fixture.put(
         SECOND_DATUM_FEATURE_AT,
@@ -1051,7 +1054,7 @@ fn an_empty_label_charge_names_no_datum_that_another_feature_keeps() {
     assert!(annotations
         .iter()
         .any(|annotation| annotation.id.as_str() == pmi(DATUM_OWNER_AT)));
-    assert_eq!(refused(&outcome), [(SECOND_DATUM_FEATURE_AT, None)]);
+    assert!(refused(&outcome).is_empty());
 }
 
 #[test]

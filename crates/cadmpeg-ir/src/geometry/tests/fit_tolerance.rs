@@ -185,6 +185,8 @@ fn parameterized_curve_definition() -> ProceduralCurveDefinition {
                 flags: true,
             }),
         },
+
+        fit_tolerance: None,
     }
 }
 
@@ -251,23 +253,27 @@ fn requiring_a_fit_tolerance_refuses_a_layout_that_states_no_solved_cache() {
 
 fn revision_exact_definition() -> ProceduralSurfaceDefinition {
     ProceduralSurfaceDefinition::Exact(
-        crate::geometry::surface_payloads::ExactSurfacePayload::try_new(ExactSpline::Revision {
-            intervals: [[None, None], [None, None]],
-            extension: 0,
-            form: Box::new(RevisionSurfaceForm {
-                revision: crate::scalar::PositiveI64::new(1).expect("positive revision"),
-                support_bounds: [None; 4],
-                reference_endpoints: [None; 2],
-                second_endpoints: [None; 2],
-                flags: Vec::new(),
-                cache: RevisionCacheForm::SolvedCache {
-                    fit_tolerance: FitTolerance::try_new(0.25).expect("admissible fit tolerance"),
-                },
-                discontinuities: std::array::from_fn(|_| Vec::new()),
-                tail_flag: false,
-                trailing_flags: Vec::new(),
+        crate::geometry::surface_payloads::ExactSurfacePayload::try_new(
+            None,
+            Some(ExactSpline::Revision {
+                intervals: [[None, None], [None, None]],
+                extension: 0,
+                form: Box::new(RevisionSurfaceForm {
+                    revision: crate::scalar::PositiveI64::new(1).expect("positive revision"),
+                    support_bounds: [None; 4],
+                    reference_endpoints: [None; 2],
+                    second_endpoints: [None; 2],
+                    flags: Vec::new(),
+                    cache: RevisionCacheForm::SolvedCache {
+                        fit_tolerance: FitTolerance::try_new(0.25)
+                            .expect("admissible fit tolerance"),
+                    },
+                    discontinuities: std::array::from_fn(|_| Vec::new()),
+                    tail_flag: false,
+                    trailing_flags: Vec::new(),
+                }),
             }),
-        })
+        )
         .expect("exact spline surface payload"),
     )
 }
@@ -402,4 +408,72 @@ fn scaling_an_existing_revision_tolerance_keeps_its_cache_form() {
         .scale_cache_fit_tolerance(scale(f64::MAX))
         .expect("parameterized curve has no fit tolerance");
     assert_eq!(parameterized, before_scale);
+}
+
+fn scalar_surface_curve() -> ProceduralCurveDefinition {
+    ProceduralCurveDefinition::SurfaceCurve {
+        family: SurfaceCurveFamily::Parametric {
+            context: IntcurveSupportContext::try_new(
+                [
+                    IntcurveSupportSide {
+                        surface: None,
+                        pcurve: None,
+                    },
+                    IntcurveSupportSide {
+                        surface: None,
+                        pcurve: None,
+                    },
+                ],
+                [0.0, 1.0],
+                [Vec::new(), Vec::new(), Vec::new()],
+            )
+            .expect("finite ordered support context"),
+            tail: None,
+        },
+        fit_tolerance: None,
+    }
+}
+
+/// The fit tolerance of a surface curve that has no ASM cache-first tail is a
+/// scalar. A document that states both homes is refused.
+#[test]
+fn a_surface_curve_fit_tolerance_is_a_scalar_apart_from_a_cache_first_tail() {
+    let mut definition = scalar_surface_curve();
+    definition
+        .set_legacy_cache(LegacyCache::try_new(1.0e-5).expect("admissible fit tolerance"))
+        .expect("a surface curve without a tail states the scalar");
+    assert_eq!(
+        definition.cache_fit_tolerance().map(FitTolerance::get),
+        Some(1.0e-5)
+    );
+    let value = json::to_value(&definition).expect("surface curve serializes");
+    assert_eq!(
+        value["fit_tolerance"],
+        json::to_value(1.0e-5_f64).expect("number")
+    );
+    assert!(value["family"].get("tail").is_none());
+    let read: ProceduralCurveDefinition =
+        json::from_value(value.clone()).expect("scalar surface curve reads");
+    assert_eq!(read, definition);
+
+    let mut null_spelling = value;
+    null_spelling["fit_tolerance"] = json::to_value(Option::<f64>::None).expect("null");
+    assert!(json::from_value::<ProceduralCurveDefinition>(null_spelling).is_err());
+
+    definition.clear_legacy_cache();
+    assert_eq!(definition.cache_fit_tolerance(), None);
+
+    let mut tailed = parameterized_curve_definition();
+    let before = tailed.clone();
+    assert_eq!(
+        tailed.set_legacy_cache(LegacyCache::try_new(1.0e-5).expect("admissible fit tolerance")),
+        Err(CacheContractError::Layout(
+            "a surface curve states a fit tolerance and a cache-first tail"
+        ))
+    );
+    assert_eq!(tailed, before);
+
+    let mut both = json::to_value(&before).expect("tailed surface curve serializes");
+    both["fit_tolerance"] = json::to_value(1.0e-5_f64).expect("number");
+    assert!(json::from_value::<ProceduralCurveDefinition>(both).is_err());
 }

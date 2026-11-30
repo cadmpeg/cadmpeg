@@ -9,10 +9,12 @@ use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, PropertyRecord};
 use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::sweeps::{SolidSweepOperation, SweepShape};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+
+use super::extrude::ReadExtrude;
 
 fn is_solid_feature(kind: &str) -> bool {
     let Some(name) = kind.strip_prefix("PartDesign::") else {
@@ -84,12 +86,11 @@ fn set_additive_operation(operation: &mut FeatureOperation, starts_body: bool) {
     }
 }
 
-pub(super) fn bind_first_features(
-    ir: &mut CadIr,
-    objects: &[ObjectRecord],
-    properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
-    losses: &mut Vec<LossNote>,
-) {
+/// Whether each solid member is the first solid of an empty body.
+pub(super) fn starting_members<'a>(
+    objects: &'a [ObjectRecord],
+    properties_by_owner: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
+) -> HashMap<&'a str, bool> {
     let kinds = objects
         .iter()
         .map(|object| (object.id().as_str(), object.type_name.as_str()))
@@ -120,22 +121,42 @@ pub(super) fn bind_first_features(
             );
         }
     }
+    starts_body
+}
+
+pub(super) fn bind_first_features(
+    ir: &mut CadIr,
+    objects: &[ObjectRecord],
+    properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
+    extrudes: &BTreeMap<FeatureId, ReadExtrude>,
+    losses: &mut Vec<LossNote>,
+) {
+    let starts_body = starting_members(objects, properties_by_owner);
     for feature in &mut ir.model.features {
         let Some(native) = feature.native_ref.as_deref() else {
             continue;
         };
-        let Some(&starts_body) = starts_body.get(native) else {
+        let Some(&starts) = starts_body.get(native) else {
             continue;
         };
+        if let Some(read) = extrudes.get(&feature.id) {
+            if read.removal_without_base {
+                losses.push(
+                    FreecadLossCode::FeatureRemovalWithoutBase
+                        .note(format!("{native} starts a removal from an empty body")),
+                );
+            }
+            continue;
+        }
         let mut removal = false;
         feature.evaluation.edit(|definition, _| {
             let (FeatureDefinition::Operation(operation)
             | FeatureDefinition::PostProcess { operation, .. }) = definition;
             match boolean_of(operation) {
                 Some(BooleanOp::Join | BooleanOp::NewBody) => {
-                    set_additive_operation(operation, starts_body);
+                    set_additive_operation(operation, starts);
                 }
-                Some(BooleanOp::Cut | BooleanOp::Intersect) => removal = starts_body,
+                Some(BooleanOp::Cut | BooleanOp::Intersect) => removal = starts,
                 _ => {}
             }
         });

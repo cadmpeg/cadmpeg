@@ -18,7 +18,10 @@ use crate::loss::F3dLossCode;
 /// states before the design segment is classified.
 fn brep_less_geometry_report() -> cadmpeg_ir::codec::DecodeBody {
     cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(false),
+        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            false,
+        ),
         coverage: cadmpeg_ir::report::decode::Coverage::default(),
         losses: vec![
             F3dLossCode::GeometryNotTransferred.note("stated before classification"),
@@ -164,7 +167,6 @@ fn component_body_coverage_uses_saved_edge_origin_and_keeps_ordinary_bodies() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     })
     .collect::<Vec<_>>();
@@ -190,7 +192,7 @@ fn component_body_coverage_uses_saved_edge_origin_and_keeps_ordinary_bodies() {
     assert!(loss.message.starts_with("2 saved free-edge bodies"));
     let definition: cadmpeg_ir::products::ProductDefinition =
         json::from_value(cadmpeg_core::json!({
-            "id": "f3d:design:product-definition#1", "kind": "part", "bodies": [], "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [], "instance_bodies": [], "representations": []
+            "id": "f3d:design:product-definition#1", "kind": "part", "bodies": [], "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [], "instance_bodies": []
         }))
         .unwrap();
     ir.model.product_definitions.push(definition);

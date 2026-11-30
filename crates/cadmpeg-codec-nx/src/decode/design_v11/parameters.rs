@@ -8,7 +8,7 @@
 //! every other formula keeps its text, with each name it resolves as a
 //! reference.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroI8;
 
 use cadmpeg_core::text::NonBlankString;
@@ -18,11 +18,11 @@ use cadmpeg_ir::design::expr::{
     self, BinaryOp, Expression, ExpressionDialect, ExpressionToken, Function, MulOp, Neutral, Node,
     UnaryOp,
 };
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
-use cadmpeg_ir::design::projection::fields::{ModelParameterField, ParameterField};
+use cadmpeg_ir::design::parameter::{
+    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::DesignParameter as LegacyParameter;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::NativeConvertError;
@@ -30,50 +30,120 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
 use crate::loss::NxLossCode;
+use crate::native::operation::Operation;
 
-/// The parameters of the scope of `definition`, one per decoded expression,
+/// One expression the design states, with the parameter id its record mints.
+struct Row {
+    id: ParameterId,
+    native_ref: String,
+    owner_record: Option<String>,
+    name: String,
+    unit: String,
+    text: String,
+    table: String,
+}
+
+/// The parameters of a scope.
+pub(super) struct Parameters {
+    pub(super) stated: Vec<DesignParameter>,
+    /// The parameters whose unit, or a name of whose formula, is unread.
+    pub(super) unread: Vec<ParameterId>,
+}
+
+/// The parameters of the scope of `definition`, one per expression record,
 /// each placed by the record order of the one expression table that holds
-/// them.
-pub(super) fn project(
-    ir: &mut CadIr,
+/// them. The owner is the record the expression names, and only when that
+/// record is a history feature; every other expression is a user parameter
+/// of the scope.
+pub(super) fn state(
+    ir: &CadIr,
+    operations: &[Operation],
     definition: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
-) -> Result<(), NativeConvertError> {
+) -> Result<Parameters, NativeConvertError> {
     let places = match ir.native.namespace("nx") {
         Some(namespace) => crate::native::om::expression_places(namespace)?,
         None => BTreeMap::new(),
     };
-    let mut tables = BTreeMap::<Option<&FeatureId>, BTreeMap<&str, Vec<&LegacyParameter>>>::new();
-    for parameter in &ir.model.parameters {
-        tables
-            .entry(parameter.owner.as_ref())
-            .or_default()
-            .entry(parameter.name.as_str())
-            .or_default()
-            .push(parameter);
+    let expressions = match ir.native.namespace("nx") {
+        Some(namespace) => crate::native::om::stated_expressions(namespace)?,
+        None => Vec::new(),
+    };
+    let history = operations
+        .iter()
+        .map(|operation| &operation.id)
+        .collect::<BTreeSet<_>>();
+    let mut rows = Vec::with_capacity(expressions.len());
+    for expression in expressions {
+        let Some(id) = crate::native::expression_parameter_id(&expression.id) else {
+            continue;
+        };
+        rows.push(Row {
+            id,
+            native_ref: expression.id,
+            owner_record: expression.owner_record,
+            name: expression.name,
+            unit: expression.unit,
+            text: expression.text,
+            table: expression.table,
+        });
     }
-    let mut parameters = Vec::with_capacity(ir.model.parameters.len());
-    for parameter in &ir.model.parameters {
-        let Some(name) = NonBlankString::new(parameter.name.clone()) else {
+    let mut tables = BTreeMap::<&str, BTreeMap<&str, Vec<usize>>>::new();
+    for (index, row) in rows.iter().enumerate() {
+        tables
+            .entry(row.table.as_str())
+            .or_default()
+            .entry(row.name.as_str())
+            .or_default()
+            .push(index);
+    }
+    let mut parameters = Vec::with_capacity(rows.len());
+    let mut unread = Vec::new();
+    for index in 0..rows.len() {
+        let id = rows[index].id.clone();
+        let native_ref = rows[index].native_ref.clone();
+        let owner_record = rows[index].owner_record.clone();
+        let unit = rows[index].unit.clone();
+        let text = rows[index].text.clone();
+        let table = rows[index].table.clone();
+        let Some(name) = NonBlankString::new(rows[index].name.clone()) else {
             losses.push(NxLossCode::ParameterUnnamed.note(format!(
-                "NX expression {} stores a blank name and has no design record.",
-                parameter.id
+                "NX expression {id} stores a blank name and has no design record."
             )));
             continue;
         };
-        let declared = declared(parameter);
-        let names = &tables[&parameter.owner.as_ref()];
-        let definition_expression = expression(&parameter.expression, &declared, names);
-        let value = literal_value(&parameter.expression, &declared);
+        let declared = declared(&unit);
+        let resolve = |name: &str| {
+            let named = tables.get(table.as_str())?.get(name)?;
+            let index = match named.as_slice() {
+                [index] => *index,
+                several => {
+                    let mut of_unit = several.iter().filter(|index| rows[**index].unit == unit);
+                    let (Some(index), None) = (of_unit.next(), of_unit.next()) else {
+                        return None;
+                    };
+                    *index
+                }
+            };
+            let row = &rows[index];
+            Some((row.id.clone(), row.unit.clone()))
+        };
+        if matches!(declared.kind, ValueKind::Native(_)) || !reads_names(&text, &resolve) {
+            unread.push(id.clone());
+        }
+        let definition_expression = expression(&text, &declared, &resolve);
+        let value = literal_value(&text, &declared);
+        let owner = owner_record.as_deref().and_then(|record| {
+            let feature = FeatureId::mint(record).ok()?;
+            history
+                .contains(&feature)
+                .then_some(ParameterOwner::Feature(feature))
+        });
         parameters.push(DesignParameter {
-            id: parameter.id.clone(),
+            id,
             scope: definition.clone(),
-            owner: None,
-            position: parameter
-                .native_ref
-                .as_ref()
-                .and_then(|expression| places.get(expression))
-                .copied(),
+            owner,
+            position: places.get(&native_ref).copied(),
             name: Some(name),
             kind: declared.kind,
             unit: declared.unit,
@@ -85,41 +155,13 @@ pub(super) fn project(
             comment: None,
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
-            native_ref: parameter.native_ref.clone(),
+            native_ref: Some(native_ref),
         });
     }
-    ir.design.parameters.extend(parameters);
-    ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(())
-}
-
-/// The model parameter fields [`project`] reads to build `field`. The
-/// declared unit is in `properties`; the names a formula resolves are those
-/// of the parameters with its owner.
-#[deny(clippy::wildcard_enum_match_arm)]
-pub(super) fn inputs(field: ParameterField) -> &'static [ModelParameterField] {
-    match field {
-        ParameterField::Name => &[ModelParameterField::Name],
-        ParameterField::Kind | ParameterField::Unit => &[ModelParameterField::Properties],
-        ParameterField::Definition => &[
-            ModelParameterField::ExpressionText,
-            ModelParameterField::Properties,
-            ModelParameterField::Owner,
-        ],
-        ParameterField::Value => &[
-            ModelParameterField::ExpressionText,
-            ModelParameterField::Properties,
-        ],
-        ParameterField::NativeRef | ParameterField::Position => &[ModelParameterField::NativeRef],
-        ParameterField::Scope
-        | ParameterField::Owner
-        | ParameterField::Display
-        | ParameterField::Tolerance
-        | ParameterField::Decimals
-        | ParameterField::Comment
-        | ParameterField::NativeOptions
-        | ParameterField::SourceSettings => &[],
-    }
+    Ok(Parameters {
+        stated: parameters,
+        unread,
+    })
 }
 
 /// A parameter's declared quantity and unit, from its expression header.
@@ -130,8 +172,8 @@ struct Declared {
 
 /// The declared quantity of a unit token whose symbols are unit symbols, the
 /// newton, or the hertz; every other token is a native kind.
-fn declared(parameter: &LegacyParameter) -> Declared {
-    let token = match parameter.properties.get("unit").map_or("", String::as_str) {
+fn declared(token: &str) -> Declared {
+    let token = match token {
         "millimeter" => "mm",
         "inch" => "in",
         "degree" => "degrees",
@@ -315,19 +357,36 @@ fn tokens(text: &str) -> Option<Vec<(usize, Token<'_>)>> {
     Some(out)
 }
 
+/// Whether each name of a formula that is not the name of a function resolves.
+fn reads_names(text: &str, resolve: &impl Fn(&str) -> Option<(ParameterId, String)>) -> bool {
+    let Some(lexed) = tokens(text) else {
+        return false;
+    };
+    let mut tokens = lexed
+        .iter()
+        .map(|(_, token)| *token)
+        .filter(|token| !matches!(token, Token::Space(_)))
+        .peekable();
+    while let Some(token) = tokens.next() {
+        let Token::Name(name) = token else {
+            continue;
+        };
+        if tokens.peek() != Some(&Token::Mark('(')) && resolve(name).is_none() {
+            return false;
+        }
+    }
+    true
+}
+
 /// The expression of a formula: the neutral tree where it translates, else
 /// the source text with each resolved name as a reference.
 fn expression(
     text: &str,
     declared: &Declared,
-    names: &BTreeMap<&str, Vec<&LegacyParameter>>,
+    resolve: &impl Fn(&str) -> Option<(ParameterId, String)>,
 ) -> Expression {
-    let resolve = |name: &str| match names.get(name).map(Vec::as_slice) {
-        Some([target]) => Some(*target),
-        _ => None,
-    };
     if let Some(neutral) =
-        literal_tree(text, declared).or_else(|| neutral(text, &declared.kind, &resolve))
+        literal_tree(text, declared).or_else(|| neutral(text, &declared.kind, resolve))
     {
         return Expression::Neutral(Neutral(neutral));
     }
@@ -337,12 +396,12 @@ fn expression(
     let mut cursor = 0;
     for (start, token) in lexed.iter().flatten() {
         if let Token::Name(name) = token {
-            if let Some(target) = resolve(name) {
+            if let Some((id, _)) = resolve(name) {
                 pending.push_str(&text[cursor..*start]);
                 if !pending.is_empty() {
                     tokens_out.push(ExpressionToken::Text(std::mem::take(&mut pending)));
                 }
-                tokens_out.push(ExpressionToken::Reference(reference(&target.id)));
+                tokens_out.push(ExpressionToken::Reference(reference(&id)));
                 cursor = start + name.len();
             }
         }
@@ -354,6 +413,7 @@ fn expression(
     Expression::Source {
         dialect: ExpressionDialect::Nx,
         tokens: tokens_out,
+        unplaced: Vec::new(),
     }
 }
 
@@ -369,10 +429,10 @@ enum Group {
 /// has the declared quantity. A formula that holds a number among other
 /// terms is read under Rule H1, and NX stores no value to test it against
 /// (§5.13), so it keeps its source text.
-fn neutral<'a>(
+fn neutral(
     text: &str,
     kind: &ValueKind,
-    resolve: &dyn Fn(&str) -> Option<&'a LegacyParameter>,
+    resolve: &impl Fn(&str) -> Option<(ParameterId, String)>,
 ) -> Option<Node<ParameterRef>> {
     let ValueKind::Quantity(expected) = kind else {
         return None;
@@ -411,13 +471,13 @@ fn neutral<'a>(
                 groups.push(Group::Plain);
             }
             Token::Name(name) => {
-                let target = resolve(name)?;
-                let reference = reference(&target.id);
+                let (id, unit) = resolve(name)?;
+                let reference = reference(&id);
                 let index = match refs.iter().position(|known| *known == reference) {
                     Some(index) => index,
                     None => {
                         refs.push(reference);
-                        quantities.push(quantity_of(&declared(target).kind));
+                        quantities.push(quantity_of(&declared(&unit).kind));
                         refs.len() - 1
                     }
                 };

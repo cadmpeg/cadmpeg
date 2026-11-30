@@ -600,7 +600,12 @@ pub enum SheetMetalKind {
         /// The corners, each an edge of the sheet's thickness at a corner.
         corners: SetSelection,
         /// The radius or the chamfer leg.
-        size: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_size"
+        )]
+        size: Option<Dimension<PositiveLength>>,
         /// The shape of the break.
         shape: CornerBreak,
     },
@@ -628,7 +633,12 @@ pub enum SheetMetalKind {
         entry: Option<SetSelection>,
         /// The distance of the flange's tip from the entry face, the thickness
         /// included.
-        height: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_height"
+        )]
+        height: Option<Dimension<PositiveLength>>,
         /// The radius of the flange's root on the die side, that plus the
         /// thickness on the punch side; `None` leaves the root sharp.
         #[serde(
@@ -826,7 +836,12 @@ pub enum RipWidth {
     /// The lips `gap` apart.
     Gap {
         /// The gap.
-        gap: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_gap"
+        )]
+        gap: Option<Dimension<PositiveLength>>,
         /// Where the gap lies against the path. `None` is not stated.
         #[serde(
             default,
@@ -862,7 +877,12 @@ pub struct Convert {
     /// The face that stays in place.
     pub fixed: SetSelection,
     /// The sheet thickness.
-    pub thickness: Dimension<PositiveLength>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_thickness"
+    )]
+    pub thickness: Option<Dimension<PositiveLength>>,
     /// How the sheet is built.
     pub from: ConvertFrom,
     /// The rips.
@@ -916,7 +936,12 @@ pub struct ConvertRip {
     /// The path, `Edges` or `Sketched`.
     pub path: RipPath,
     /// The gap.
-    pub gap: Dimension<PositiveLength>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_gap"
+    )]
+    pub gap: Option<Dimension<PositiveLength>>,
 }
 
 /// Where a converted sheet lies against the solid's faces.
@@ -1000,7 +1025,12 @@ pub struct VertexBend {
     /// The vertex.
     pub vertex: SetSelection,
     /// The radius.
-    pub radius: Dimension<PositiveLength>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_radius"
+    )]
+    pub radius: Option<Dimension<PositiveLength>>,
     /// Which radius `radius` is.
     #[serde(
         default,
@@ -1022,7 +1052,12 @@ pub enum StampOutline {
         /// The centre.
         center: Construction<kinds::Point>,
         /// The diameter.
-        diameter: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_diameter"
+        )]
+        diameter: Option<Dimension<PositiveLength>>,
     },
 }
 
@@ -1039,9 +1074,19 @@ pub enum StampForm {
         outline: StampOutline,
         /// The distance from the entry face to the floor's face on the same
         /// side.
-        height: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_height"
+        )]
+        height: Option<Dimension<PositiveLength>>,
         /// The walls' angle to the sheet plane.
-        wall_angle: Dimension<Angle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_wall_angle"
+        )]
+        wall_angle: Option<Dimension<Angle>>,
         /// The rim bend's radius on the die-side face, that plus the thickness
         /// on the punch side.
         #[serde(
@@ -1071,14 +1116,34 @@ pub enum StampForm {
         )]
         placement: Option<Construction<kinds::Frame>>,
         /// The plateau's height above the sheet.
-        height: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_height"
+        )]
+        height: Option<Dimension<PositiveLength>>,
         /// The legs' angle.
-        wall_angle: Dimension<Angle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_wall_angle"
+        )]
+        wall_angle: Option<Dimension<Angle>>,
         /// The strip's base length on the entry face between the legs' sharp
         /// contours.
-        length: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_length"
+        )]
+        length: Option<Dimension<PositiveLength>>,
         /// The strip's width.
-        width: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_width"
+        )]
+        width: Option<Dimension<PositiveLength>>,
         /// The rim bend's radius.
         #[serde(
             default,
@@ -1105,11 +1170,26 @@ pub enum StampForm {
         /// The line of the profile the sheet is cut along.
         open_edge: SetSelection,
         /// The flap's depth below the entry face at the open edge.
-        depth: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_depth"
+        )]
+        depth: Option<Dimension<PositiveLength>>,
         /// The flap's tilt to the sheet.
-        flap_angle: Dimension<Angle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_flap_angle"
+        )]
+        flap_angle: Option<Dimension<Angle>>,
         /// The side walls' angle.
-        wall_angle: Dimension<Angle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_wall_angle"
+        )]
+        wall_angle: Option<Dimension<Angle>>,
         /// The rim bend's radius.
         #[serde(
             default,
@@ -1124,13 +1204,28 @@ pub enum StampForm {
         /// The curve.
         path: ProfileRef,
         /// The rise of the entry-side arc above the entry face.
-        height: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_height"
+        )]
+        height: Option<Dimension<PositiveLength>>,
         /// The entry-side arc's radius; the other face's arc has that plus the
         /// thickness on the same centre.
-        section_radius: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_section_radius"
+        )]
+        section_radius: Option<Dimension<PositiveLength>>,
         /// The radius of the end spheres; the other face's has that plus the
         /// thickness.
-        end_radius: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_end_radius"
+        )]
+        end_radius: Option<Dimension<PositiveLength>>,
     },
     /// A groove pressed across one bend from its outer side, symmetric about
     /// the plane through `at` normal to the bend's axis, running square to the
@@ -1142,15 +1237,35 @@ pub enum StampForm {
         at: Construction<kinds::Point>,
         /// The chord, in the mid-plane, between the two flanges' outer faces
         /// along the groove's bottom.
-        length: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_length"
+        )]
+        length: Option<Dimension<PositiveLength>>,
         /// The radius of the groove's bottom, a cylinder whose axis runs across
         /// the bend.
-        bottom_radius: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_bottom_radius"
+        )]
+        bottom_radius: Option<Dimension<PositiveLength>>,
         /// The side walls' angle against the sheet.
-        wall_angle: Dimension<Angle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_wall_angle"
+        )]
+        wall_angle: Option<Dimension<Angle>>,
         /// The rims' fillet radius on the inner-face side, that plus the
         /// thickness on the outer.
-        rim_radius: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_rim_radius"
+        )]
+        rim_radius: Option<Dimension<PositiveLength>>,
     },
 }
 
@@ -1403,15 +1518,30 @@ pub enum FlangeWidth {
     /// A width centred on the edge's midpoint.
     Centered {
         /// The width.
-        width: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_width"
+        )]
+        width: Option<Dimension<PositiveLength>>,
     },
     /// The part of the edge left `first` in from its start and `second` in from
     /// its end.
     FromEnds {
         /// The setback from the start.
-        first: Dimension<NonNegativeLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_first"
+        )]
+        first: Option<Dimension<NonNegativeLength>>,
         /// The setback from the end.
-        second: Dimension<NonNegativeLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_second"
+        )]
+        second: Option<Dimension<NonNegativeLength>>,
     },
     /// `width` of the edge's line, starting `offset` from the point `from` and
     /// running in the edge's direction, or ending there and running against it
@@ -1420,18 +1550,33 @@ pub enum FlangeWidth {
         /// The reference point.
         from: Box<Construction<kinds::Point>>,
         /// The offset from the point.
-        offset: Dimension<Length>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_offset"
+        )]
+        offset: Option<Dimension<Length>>,
         /// The width.
-        width: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_width"
+        )]
+        width: Option<Dimension<PositiveLength>>,
         /// Whether the width ends at the offset point and runs against the
         /// edge's direction.
-        reversed: bool,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_reversed"
+        )]
+        reversed: Option<bool>,
     },
     /// One pair of setbacks per selected edge, in edge order.
-    PerEdge(Vec<[Dimension<PositiveLength>; 2]>),
+    PerEdge(Vec<[Option<Dimension<PositiveLength>>; 2]>),
     /// One width per selected edge, in edge order, each centred on that edge's
     /// midpoint.
-    CenteredPerEdge(Vec<Dimension<PositiveLength>>),
+    CenteredPerEdge(Vec<Option<Dimension<PositiveLength>>>),
 }
 
 /// The line a flange's distance height is measured from.
@@ -1624,7 +1769,12 @@ pub enum HemForm {
     /// parallel to the face at the gap.
     Flat {
         /// The length.
-        length: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_length"
+        )]
+        length: Option<Dimension<PositiveLength>>,
         /// The tight gap the source stores, where it stores one.
         #[serde(
             default,
@@ -1637,27 +1787,62 @@ pub enum HemForm {
     /// parallel to the face at the gap.
     Open {
         /// The length.
-        length: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_length"
+        )]
+        length: Option<Dimension<PositiveLength>>,
         /// The gap.
-        gap: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_gap"
+        )]
+        gap: Option<Dimension<PositiveLength>>,
     },
     /// A fold to an inner radius of `radius` beyond 180°, with a straight
     /// return tangent to the fold whose inner face ends `gap` from the face.
     Teardrop {
         /// The inner radius.
-        radius: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_radius"
+        )]
+        radius: Option<Dimension<PositiveLength>>,
         /// The length.
-        length: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_length"
+        )]
+        length: Option<Dimension<PositiveLength>>,
         /// The gap.
-        gap: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_gap"
+        )]
+        gap: Option<Dimension<PositiveLength>>,
     },
     /// An arc of inner radius `radius` through `angle`, tangent to the face at
     /// the edge, with no straight part.
     Rolled {
         /// The inner radius.
-        radius: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_radius"
+        )]
+        radius: Option<Dimension<PositiveLength>>,
         /// The angle.
-        angle: Dimension<Angle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_angle"
+        )]
+        angle: Option<Dimension<Angle>>,
     },
     /// A source hem form whose meaning is not established.
     Native(NonBlankString),
@@ -1704,6 +1889,17 @@ cadmpeg_core::named_optional_field!(deserialize_thickness<T>, T, "thickness");
 cadmpeg_core::named_optional_field!(deserialize_width<T>, T, "width");
 cadmpeg_core::named_optional_field!(deserialize_width_ratio<T>, T, "width_ratio");
 cadmpeg_core::named_optional_field!(deserialize_zone<T>, T, "zone");
+cadmpeg_core::named_optional_field!(deserialize_size<T>, T, "size");
+cadmpeg_core::named_optional_field!(deserialize_diameter<T>, T, "diameter");
+cadmpeg_core::named_optional_field!(deserialize_wall_angle<T>, T, "wall_angle");
+cadmpeg_core::named_optional_field!(deserialize_length<T>, T, "length");
+cadmpeg_core::named_optional_field!(deserialize_flap_angle<T>, T, "flap_angle");
+cadmpeg_core::named_optional_field!(deserialize_section_radius<T>, T, "section_radius");
+cadmpeg_core::named_optional_field!(deserialize_end_radius<T>, T, "end_radius");
+cadmpeg_core::named_optional_field!(deserialize_bottom_radius<T>, T, "bottom_radius");
+cadmpeg_core::named_optional_field!(deserialize_first<T>, T, "first");
+cadmpeg_core::named_optional_field!(deserialize_second<T>, T, "second");
+cadmpeg_core::named_optional_field!(deserialize_reversed<T>, T, "reversed");
 
 #[cfg(test)]
 mod tests;

@@ -17,10 +17,9 @@ pub(crate) const CLASS: Uuid = Uuid::from_canonical([
 
 #[derive(Debug, Clone)]
 pub(crate) struct Detail {
-    pub(crate) source_range: Range<usize>,
-    pub(crate) view_range: Range<usize>,
     pub(crate) boundary: DecodedCurve,
-    pub(crate) page_per_model_ratio: NonNegativeReal,
+    /// Page length per model length.
+    pub(crate) page_per_model_ratio: Option<NonNegativeReal>,
 }
 
 fn anonymous<'a>(
@@ -62,9 +61,8 @@ pub(crate) fn decode(
         });
     }
     let view_start = outer.position();
-    let (view, view_next, _view_minor) =
+    let (_view, view_next, _view_minor) =
         anonymous(data, view_start, outer.end(), archive, "detail view state")?;
-    let view_range = view.position()..view.end();
     outer.skip(view_next - outer.position())?;
 
     let boundary_start = outer.position();
@@ -81,17 +79,19 @@ pub(crate) fn decode(
     )?;
     boundary.skip_remaining()?;
     outer.skip(boundary_next - outer.position())?;
-    let page_per_model_ratio = if minor >= 1 { outer.f64()? } else { 0.0 };
-    let page_per_model_ratio = NonNegativeReal::new(page_per_model_ratio).ok_or_else(|| {
-        GeometryError::malformed(
-            outer.position() - 8,
-            "detail page-to-model ratio is invalid",
-        )
-    })?;
+    let page_per_model_ratio = if minor >= 1 {
+        let ratio = NonNegativeReal::new(outer.f64()?).ok_or_else(|| {
+            GeometryError::malformed(
+                outer.position() - 8,
+                "detail page-to-model ratio is invalid",
+            )
+        })?;
+        Some(ratio)
+    } else {
+        None
+    };
     outer.skip_remaining()?;
     Ok(Detail {
-        source_range: range,
-        view_range,
         boundary: DecodedCurve::leaf(
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
             crate::loss::Diagnostics::new(),
@@ -156,6 +156,36 @@ mod tests {
     }
 
     #[test]
+    fn a_detail_states_its_ratio_and_boundary() {
+        use crate::test_support::{native_feature, native_option, option_picks, real_option};
+        for minor in [0, 1] {
+            let mut content = anonymous(2, &[7, 8, 9]);
+            content.extend(anonymous(4, &boundary()));
+            if minor >= 1 {
+                content.extend(0.25_f64.to_le_bytes());
+            }
+            let scan = crate::test_support::test_dump::scan_with_objects(&[
+                crate::test_support::test_dump::object_record_with_payload(
+                    ArchiveVersion::V5,
+                    0x8000,
+                    super::CLASS.to_wire(),
+                    &anonymous(minor, &content),
+                ),
+            ]);
+            let result = crate::decode::decode_for_test(&scan);
+            let feature = native_feature(result.ir(), "detail_view");
+            assert_eq!(
+                native_option(feature, "page_per_model_ratio").cloned(),
+                (minor >= 1).then(|| real_option(0.25))
+            );
+            let boundary = option_picks(native_option(feature, "boundary"));
+            assert!(result.ir().geometry.curves.iter().any(|curve| {
+                curve.id.as_str() == format!("rhino:object:curve#{}", boundary[0])
+            }));
+        }
+    }
+
+    #[test]
     fn negative_detail_ratio_is_refused_at_its_source_offset() {
         let bytes = detail_with_ratio(-0.5);
         let offset = bytes
@@ -183,7 +213,7 @@ mod tests {
     }
 
     #[test]
-    fn decodes_boundary_and_bounds_native_view_state() {
+    fn decodes_boundary_past_the_native_view_state() {
         let view = anonymous(2, &[7, 8, 9]);
         let mut boundary_body = boundary();
         boundary_body.extend([0xaa, 0xbb]);
@@ -196,8 +226,7 @@ mod tests {
 
         let detail =
             decode(&bytes, 0..bytes.len(), ArchiveVersion::V8).expect("required invariant");
-        assert_eq!(detail.page_per_model_ratio.get(), 0.5);
-        assert_eq!(&bytes[detail.view_range], &[7, 8, 9]);
+        assert_eq!(detail.page_per_model_ratio.map(f64::from), Some(0.5));
         let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(boundary)) =
             detail.boundary.reported_geometry()
         else {
@@ -207,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn minor_zero_defaults_ratio_and_skips_outer_suffix() {
+    fn minor_zero_stores_no_ratio_and_skips_outer_suffix() {
         let view = anonymous(0, &[7, 8, 9]);
         let boundary = anonymous(0, &boundary());
         let mut content = view;
@@ -218,8 +247,7 @@ mod tests {
         let detail =
             decode(&bytes, 0..bytes.len(), ArchiveVersion::V8).expect("required invariant");
 
-        assert_eq!(detail.page_per_model_ratio.get(), 0.0);
-        assert_eq!(&bytes[detail.view_range], &[7, 8, 9]);
+        assert_eq!(detail.page_per_model_ratio, None);
     }
 
     #[test]

@@ -76,6 +76,33 @@ pub(super) fn check_operations(index: &DesignRecords<'_>, findings: &mut Vec<Fin
     sheet_metal::check_rules(index, findings);
 }
 
+/// An operand its operation needs is absent only where the feature is marked
+/// `unstated` (§5.10).
+pub(super) fn check_unread(
+    index: &DesignRecords<'_>,
+    held: &[super::Held<'_>],
+    findings: &mut Vec<Finding>,
+) {
+    for record in held {
+        for (configured, operand) in &record.unread {
+            let marked = configured
+                .or(record.holder.feature())
+                .and_then(|feature| index.features.get(feature))
+                .is_some_and(|feature| feature.unstated.is_some());
+            if !marked {
+                error(
+                    findings,
+                    record.holder.record(),
+                    crate::rule!(
+                        "design.operand-absent-feature-not-marked-unstated",
+                        "{operand} is absent and the feature is not marked unstated"
+                    ),
+                );
+            }
+        }
+    }
+}
+
 /// The `Boolean` field of an operation's result.
 pub(super) enum BooleanField<'a> {
     /// The operation's result has no `Boolean`.
@@ -209,7 +236,7 @@ fn check_operation(
         FeatureOperation::Fillet(fillet) => dressup::check_fillet(site, fillet, findings),
         FeatureOperation::Chamfer(chamfer) => dressup::check_chamfer(site, chamfer, findings),
         FeatureOperation::Shell(shell) => dressup::check_shell(site, shell, findings),
-        FeatureOperation::Draft(draft) => dressup::check_draft(site, draft, findings),
+        FeatureOperation::Draft(draft) => dressup::check_draft(index, site, draft, findings),
         FeatureOperation::Thicken(thicken) => {
             dressup::check_thicken(index, site, thicken, findings);
         }
@@ -268,6 +295,7 @@ fn check_operation(
         | FeatureOperation::DeleteBodies(_)
         | FeatureOperation::Extract(_)
         | FeatureOperation::UnsewFaces(_)
+        | FeatureOperation::MaterialRemoval
         | FeatureOperation::Stored { .. }
         | FeatureOperation::Unresolved { .. }
         | FeatureOperation::Native { .. } => {}

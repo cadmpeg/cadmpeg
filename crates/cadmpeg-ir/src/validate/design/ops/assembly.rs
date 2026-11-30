@@ -31,7 +31,7 @@ use crate::scalar::{Angle, Length};
 
 use super::super::constructions::input_selections;
 use super::super::dimensions::Bound;
-use super::super::records::{DesignRecords, MemberKey, Namer};
+use super::super::records::{members, DesignRecords, MemberKey, Namer};
 
 /// The definition whose `occurrences` lists an occurrence (§8.1).
 fn owner<'a>(index: &DesignRecords<'a>, occurrence: &str) -> Option<&'a str> {
@@ -83,7 +83,7 @@ fn check_owned(
     let Some(scope) = site.scope else {
         return;
     };
-    if !index.spanned_definitions(scope).contains(owner) {
+    if !index.may_span(scope, owner) {
         error(
             findings,
             site.entity,
@@ -339,6 +339,7 @@ pub(super) fn check_joint(
                         FeatureOperation::Joint(_)
                         | FeatureOperation::Unresolved {
                             family: OperationFamily::Joint,
+                            ..
                         }
                         | FeatureOperation::Native { .. },
                     ) => true,
@@ -911,51 +912,63 @@ fn excluded_operation(operation: &FeatureOperation) -> Option<&'static str> {
         Op::Place(_)
         | Op::Unresolved {
             family: Family::Place,
+            ..
         } => Some("Place"),
         Op::PlaceSet(_)
         | Op::Unresolved {
             family: Family::PlaceSet,
+            ..
         } => Some("PlaceSet"),
         Op::Joint(_)
         | Op::Unresolved {
             family: Family::Joint,
+            ..
         } => Some("Joint"),
         Op::RigidGroup(_)
         | Op::Unresolved {
             family: Family::RigidGroup,
+            ..
         } => Some("RigidGroup"),
         Op::ComponentPattern(_)
         | Op::Unresolved {
             family: Family::ComponentPattern,
+            ..
         } => Some("ComponentPattern"),
         Op::MirrorComponents(_)
         | Op::Unresolved {
             family: Family::MirrorComponents,
+            ..
         } => Some("MirrorComponents"),
         Op::Stored { .. } => Some("Stored"),
         Op::DeleteBodies(_)
         | Op::Unresolved {
             family: Family::DeleteBodies,
+            ..
         } => Some("DeleteBodies"),
         Op::TransformBodies(_)
         | Op::Unresolved {
             family: Family::TransformBodies,
+            ..
         } => Some("TransformBodies"),
         Op::Flex(_)
         | Op::Unresolved {
             family: Family::Flex,
+            ..
         } => Some("Flex"),
         Op::Graft(_)
         | Op::Unresolved {
             family: Family::Graft,
+            ..
         } => Some("Graft"),
         Op::Knit(_)
         | Op::Unresolved {
             family: Family::Knit,
+            ..
         } => Some("Knit"),
         Op::Mesh(_)
         | Op::Unresolved {
             family: Family::Mesh,
+            ..
         } => Some("Mesh"),
         Op::Split(split) if matches!(split.mode, SplitMode::Mutual { .. }) => {
             Some("a Split in Mutual mode")
@@ -1013,7 +1026,8 @@ pub(super) fn check_component(
         return;
     };
     let spanned = index.spanned_definitions(scope);
-    if spanned.len() < 2 || !spanned.contains(component.as_str()) {
+    if !index.spans_marked(&spanned) && (spanned.len() < 2 || !spanned.contains(component.as_str()))
+    {
         error(
             findings,
             feature.id.as_str(),
@@ -1026,7 +1040,8 @@ pub(super) fn check_component(
     }
 }
 
-/// A feature with `driven_by` is in a scope other than its driver's.
+/// A driving feature is a feature of the design, in a scope other than the
+/// driven one's.
 pub(super) fn check_driven_by(
     index: &DesignRecords<'_>,
     feature: &Feature,
@@ -1035,6 +1050,18 @@ pub(super) fn check_driven_by(
     let Some(Driver::Feature(driver)) = &feature.driven_by else {
         return;
     };
+    if !index.features.contains_key(driver.as_str()) {
+        error(
+            findings,
+            feature.id.as_str(),
+            crate::rule!(
+                "design.feature-driven-names-no-feature-design",
+                "the feature is driven by {}, which is no feature of the design",
+                driver.as_str()
+            ),
+        );
+        return;
+    }
     let own = index.scope_of(MemberKey::Feature(feature.id.as_str()));
     let driver_scope = index.scope_of(MemberKey::Feature(driver.as_str()));
     if own.is_some() && own == driver_scope {
@@ -1050,19 +1077,94 @@ pub(super) fn check_driven_by(
     }
 }
 
+/// Part 10 (§6.7): "A feature whose `driven_by` names an assembly feature that
+/// holds no `Native` participants is a feature of the definition one of its
+/// `Definitions` participants resolves in." The definitions the driver's
+/// configuration overrides state are read with its own; a context with an
+/// unstated effect, or whose selections do not list their participants, is
+/// not checked.
+pub(super) fn check_driven_definition(
+    index: &DesignRecords<'_>,
+    feature: &Feature,
+    findings: &mut Vec<Finding>,
+) {
+    let Some(Driver::Feature(driver)) = &feature.driven_by else {
+        return;
+    };
+    let Some(record) = index.features.get(driver.as_str()) else {
+        return;
+    };
+    let design = &index.ir.design;
+    let overrides = design
+        .configurations
+        .iter()
+        .map(|configuration| &configuration.overrides)
+        .chain(
+            design
+                .arrangements
+                .iter()
+                .map(|arrangement| &arrangement.overrides),
+        )
+        .filter_map(|overrides| overrides.features.get(driver)?.definition.as_ref());
+    let mut targets = BTreeSet::new();
+    let mut stated = false;
+    for definition in std::iter::once(&record.definition).chain(overrides) {
+        let Some(context) = &definition.assembly else {
+            continue;
+        };
+        stated = true;
+        if context
+            .participants
+            .keys()
+            .any(|key| matches!(key, None | Some(ContextEffect::Native(_))))
+        {
+            return;
+        }
+        let Some(paths) = participant_paths(context, |key| {
+            matches!(key, Some(ContextEffect::Definitions))
+        }) else {
+            return;
+        };
+        targets.extend(
+            paths
+                .into_iter()
+                .filter_map(|path| path_prototype(index, path)),
+        );
+    }
+    let own = feature
+        .component
+        .as_ref()
+        .map(crate::ids::ProductDefinitionId::as_str)
+        .or_else(|| index.scope_of(MemberKey::Feature(feature.id.as_str())));
+    if let (true, Some(own)) = (stated, own) {
+        if !targets.contains(own) {
+            error(
+                findings,
+                feature.id.as_str(),
+                crate::rule!(
+                    "design.feature-driven-definitions-participants-resolve-no",
+                    "the feature is driven by {}, whose Definitions participants resolve in no definition it belongs to",
+                    driver.as_str()
+                ),
+            );
+        }
+    }
+}
+
 /// Every occurrence has at most one creating feature; two `Place`s of one
 /// occurrence are members of one ordered container; no other combine,
 /// component pattern, or mirror names the occurrence a `Combine` creates,
 /// and the combine is before every placement that names it, in that
 /// placement's container chain (§5.3).
 pub(super) fn check_occurrence_creators(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
-    let mut order: BTreeMap<&str, (&str, usize)> = BTreeMap::new();
+    let mut order: BTreeMap<&str, &str> = BTreeMap::new();
     for container in &index.ir.design.containers {
-        if let Container::Ordered { id, members, .. } = container {
-            for (at, member) in members.iter().enumerate() {
-                if let MemberKey::Feature(feature) = MemberKey::of(member) {
-                    order.entry(feature).or_insert((id.as_str(), at));
-                }
+        if matches!(container, Container::Unordered { .. }) {
+            continue;
+        }
+        for member in members(container) {
+            if let MemberKey::Feature(feature) = MemberKey::of(member) {
+                order.entry(feature).or_insert(container.id().as_str());
             }
         }
     }
@@ -1075,7 +1177,7 @@ pub(super) fn check_occurrence_creators(index: &DesignRecords<'_>, findings: &mu
             .collect();
         let containers: BTreeSet<Option<&str>> = places
             .iter()
-            .map(|feature| order.get(feature).map(|(container, _)| *container))
+            .map(|feature| order.get(feature).copied())
             .collect();
         if places.len() > 1 && (containers.len() > 1 || containers.contains(&None)) {
             error(
@@ -1168,7 +1270,7 @@ fn check_own_occurrence(
             && occurrence.prototype.as_str() == prototype
             && owner(index, id).is_some_and(|owner| spanned.contains(owner))
     });
-    if !own {
+    if !own && !index.spans_marked(&spanned) {
         error(
             findings,
             site.entity,
@@ -1190,7 +1292,7 @@ fn container_chain<'a>(index: &DesignRecords<'a>, feature: &str) -> Option<Vec<(
             return (!chain.is_empty()).then_some(chain);
         };
         let container = index.containers.get(parent)?;
-        let at = super::super::records::members(container)
+        let at = members(container)
             .into_iter()
             .position(|candidate| MemberKey::of(candidate) == member)?;
         chain.push((parent, at));
@@ -1201,24 +1303,23 @@ fn container_chain<'a>(index: &DesignRecords<'a>, feature: &str) -> Option<Vec<(
 
 /// Whether one of two features is before the other in the other's container
 /// chain (§5.3): their innermost common container is ordered. `None` where
-/// either chain is not known.
+/// either chain is not known, or that container states no order.
 fn ordered_pair(index: &DesignRecords<'_>, first: &str, second: &str) -> Option<bool> {
     let first = container_chain(index, first)?;
     let second = container_chain(index, second)?;
     let common = first
         .iter()
         .find(|(container, _)| second.iter().any(|(other, _)| other == container));
-    Some(common.is_some_and(|(container, _)| {
-        matches!(
-            index.containers.get(container),
-            Some(Container::Ordered { .. })
-        )
-    }))
+    match common.and_then(|(container, _)| index.containers.get(container)) {
+        Some(Container::Unstated { .. }) => None,
+        common => Some(matches!(common, Some(Container::Ordered { .. }))),
+    }
 }
 
 /// Whether `first` is before `second` in `second`'s container chain (§5.3):
 /// their innermost common container is ordered and lists `first`'s branch
-/// first. `None` where either chain is not known.
+/// first. `None` where either chain is not known, or that container states
+/// no order.
 fn precedes(index: &DesignRecords<'_>, first: &str, second: &str) -> Option<bool> {
     let first = container_chain(index, first)?;
     let second = container_chain(index, second)?;
@@ -1228,12 +1329,13 @@ fn precedes(index: &DesignRecords<'_>, first: &str, second: &str) -> Option<bool
             .find(|(other, _)| other == container)
             .map(|(_, other_at)| (*container, *at, *other_at))
     });
-    Some(common.is_some_and(|(container, at, other_at)| {
-        matches!(
-            index.containers.get(container),
-            Some(Container::Ordered { .. })
-        ) && at < other_at
-    }))
+    let Some((container, at, other_at)) = common else {
+        return Some(false);
+    };
+    match index.containers.get(container) {
+        Some(Container::Unstated { .. }) => None,
+        common => Some(matches!(common, Some(Container::Ordered { .. })) && at < other_at),
+    }
 }
 
 /// Part 10 (§6.7): "A `Coupling` whose `joints` is absent has connectors that
@@ -1428,79 +1530,6 @@ fn check_participant_operands(
             }
         }
         _ => {}
-    }
-}
-
-/// Part 10 (§6.7): "A feature whose `driven_by` names an assembly feature that
-/// holds no `Native` participants is a feature of the definition one of its
-/// `Definitions` participants resolves in." The definitions the driver's
-/// configuration overrides state are read with its own; a context with an
-/// unstated effect, or whose selections do not list their participants, is
-/// not checked.
-pub(super) fn check_driven_definition(
-    index: &DesignRecords<'_>,
-    feature: &Feature,
-    findings: &mut Vec<Finding>,
-) {
-    let Some(Driver::Feature(driver)) = &feature.driven_by else {
-        return;
-    };
-    let Some(record) = index.features.get(driver.as_str()) else {
-        return;
-    };
-    let design = &index.ir.design;
-    let overrides = design
-        .configurations
-        .iter()
-        .map(|configuration| &configuration.overrides)
-        .chain(
-            design
-                .arrangements
-                .iter()
-                .map(|arrangement| &arrangement.overrides),
-        )
-        .filter_map(|overrides| overrides.features.get(driver)?.definition.as_ref());
-    let mut targets = BTreeSet::new();
-    let mut stated = false;
-    for definition in std::iter::once(&record.definition).chain(overrides) {
-        let Some(context) = &definition.assembly else {
-            continue;
-        };
-        stated = true;
-        if context
-            .participants
-            .keys()
-            .any(|key| matches!(key, None | Some(ContextEffect::Native(_))))
-        {
-            return;
-        }
-        let Some(paths) = participant_paths(context, |key| {
-            matches!(key, Some(ContextEffect::Definitions))
-        }) else {
-            return;
-        };
-        targets.extend(
-            paths
-                .into_iter()
-                .filter_map(|path| path_prototype(index, path)),
-        );
-    }
-    let own = feature
-        .component
-        .as_ref()
-        .map(crate::ids::ProductDefinitionId::as_str)
-        .or_else(|| index.scope_of(MemberKey::Feature(feature.id.as_str())));
-    if let (true, Some(own)) = (stated, own) {
-        if !targets.contains(own) {
-            error(
-                findings,
-                feature.id.as_str(),
-                crate::rule!("design.feature-driven-definitions-participants-resolve-no", 
-                    "the feature is driven by {}, whose Definitions participants resolve in no definition it belongs to",
-                    driver.as_str()
-                ),
-            );
-        }
     }
 }
 

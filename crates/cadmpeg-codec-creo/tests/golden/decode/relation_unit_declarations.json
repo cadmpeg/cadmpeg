@@ -24,16 +24,42 @@
         {
           "definition": {
             "operation": {
-              "kind": "native",
+              "kind": "curve",
               "value": {
-                "kind": "creo:CurveFromEquation",
+                "definition": {
+                  "kind": "equation",
+                  "value": {
+                    "coordinates": {
+                      "kind": "native",
+                      "value": "creo:depdb:curve_expression#active-7-102"
+                    },
+                    "frame": {
+                      "after": [],
+                      "inputs": [
+                        {
+                          "reference": {
+                            "kind": "picks",
+                            "value": {
+                              "at": {
+                                "kind": "input"
+                              },
+                              "picks": {
+                                "kind": "unread"
+                              }
+                            }
+                          }
+                        }
+                      ],
+                      "resolved_in": {}
+                    }
+                  }
+                },
                 "native_options": {},
                 "source_settings": {}
               }
             }
           },
           "id": "creo:depdb:curve_expression_feature#7-102",
-          "name": "Curve Equation 7",
           "native_ref": "creo:depdb:curve_expression#active-7-102"
         }
       ],
@@ -104,7 +130,8 @@
                     "kind": "text",
                     "value": "+25.4[mm]"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -146,7 +173,8 @@
                     "kind": "text",
                     "value": "2"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -201,7 +229,8 @@
                     "kind": "text",
                     "value": ",25.4[mm])"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -243,7 +272,8 @@
                     "kind": "text",
                     "value": "0"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -263,6 +293,8 @@
           "source_settings": {}
         }
       ],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -331,7 +363,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -341,7 +372,6 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -351,8 +381,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "creo": {
@@ -471,16 +500,27 @@
         ]
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
-        "section.0.name": "DEPDB_DATA",
         "section.0.raw_name": "DEPDB_DATA",
-        "section.0.role": "metadata",
-        "unresolved_feature_state_selection_count": "0",
         "version_line": "#UGC:2 P c"
       },
       "identity": {
@@ -961,7 +1001,7 @@
     ],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

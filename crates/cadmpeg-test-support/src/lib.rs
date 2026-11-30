@@ -20,6 +20,7 @@ pub mod catia;
 pub mod compound;
 pub mod decode;
 pub mod depth;
+pub mod design;
 pub mod detection;
 pub mod edit;
 pub mod golden;

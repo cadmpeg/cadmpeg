@@ -15,13 +15,13 @@ use super::lofts::{
 };
 use super::procedural_curves::CompoundComponent;
 use super::procedural_curves::DirectedParameterRange;
+use super::procedural_surfaces::ExactSpline;
 use super::procedural_surfaces::TaperSurfaceKind;
-use super::procedural_surfaces::{ExactSpline, SplineSurfaceParameters};
 use super::revision_forms::RevisionSurfaceForm;
 use super::skin_surfaces::{NetSurfaceConstruction, SkinSurfaceConstruction};
 use super::sweep_surfaces::SweepSurfaceConstruction;
 use super::variable_blends::VariableBlendConstruction;
-use super::OffsetExtension;
+use super::OffsetAsm;
 use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::ids::{CurveId, SurfaceId};
@@ -112,8 +112,14 @@ pub struct TaperSurfaceConstruction {
     /// Subtype-specific taper tail.
     taper: TaperSurfaceKind<FiniteReal, FiniteVector3>,
     /// Cache contract: the revision-gated form, or the legacy
-    /// solved-cache tolerance this construction states instead.
-    cache: CacheContract<RevisionSurfaceForm<Vec<bool>, FiniteReal>>,
+    /// solved-cache tolerance this construction states instead. Absent: it
+    /// states neither.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_contract"
+    )]
+    cache: Option<CacheContract<RevisionSurfaceForm<Vec<bool>, FiniteReal>>>,
 }
 
 #[derive(Deserialize)]
@@ -136,8 +142,14 @@ struct TaperSurfaceConstructionWire {
     /// Subtype-specific taper tail.
     taper: TaperSurfaceKind,
     /// Cache contract: the revision-gated form, or the legacy
-    /// solved-cache tolerance this construction states instead.
-    cache: CacheContract<RevisionSurfaceForm>,
+    /// solved-cache tolerance this construction states instead. Absent: it
+    /// states neither.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_contract"
+    )]
+    cache: Option<CacheContract<RevisionSurfaceForm>>,
 }
 
 impl TaperSurfaceConstruction {
@@ -146,7 +158,10 @@ impl TaperSurfaceConstruction {
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
         super::legacy_cache::write_revision_form_tolerance(
-            self.cache.form_mut().map(|form| &mut form.cache),
+            self.cache
+                .as_mut()
+                .and_then(CacheContract::form_mut)
+                .map(|form| &mut form.cache),
             write,
         )
     }
@@ -158,15 +173,14 @@ impl TaperSurfaceConstruction {
         pcurve: Option<PcurveGeometry>,
         parameter: f64,
         taper: TaperSurfaceKind,
-        cache: CacheContract<RevisionSurfaceForm>,
+        cache: Option<CacheContract<RevisionSurfaceForm>>,
     ) -> Result<Self, ProceduralGeometryError> {
-        let (Some(taper), Some(cache)) =
-            (taper.admit(), cache.admit_form(RevisionSurfaceForm::admit))
-        else {
-            return Err(ProceduralGeometryError::Payload(
-                "taper surface parameter or subtype tail is invalid",
-            ));
-        };
+        const INVALID: ProceduralGeometryError =
+            ProceduralGeometryError::Payload("taper surface parameter or subtype tail is invalid");
+        let taper = taper.admit().ok_or(INVALID)?;
+        let cache = cache
+            .map(|cache| cache.admit_form(RevisionSurfaceForm::admit).ok_or(INVALID))
+            .transpose()?;
 
         Ok(Self {
             support,
@@ -200,8 +214,8 @@ impl TaperSurfaceConstruction {
         &self.taper
     }
     /// Return the revision form.
-    pub const fn revision_form(&self) -> Option<&RevisionSurfaceForm<Vec<bool>, FiniteReal>> {
-        self.cache.form()
+    pub fn revision_form(&self) -> Option<&RevisionSurfaceForm<Vec<bool>, FiniteReal>> {
+        self.cache.as_ref().and_then(CacheContract::form)
     }
 }
 
@@ -241,9 +255,15 @@ pub struct ExtrusionSurfaceConstruction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     native_position: Option<FinitePoint3>,
     /// Cache contract: the revision-gated form, or the legacy
-    /// solved-cache tolerance this construction states instead.
+    /// solved-cache tolerance this construction states instead. Absent: it
+    /// states neither.
     /// The directrix parameter interval is `parameter_interval`.
-    cache: CacheContract<RevisionSurfaceForm<Vec<bool>, FiniteReal>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_contract"
+    )]
+    cache: Option<CacheContract<RevisionSurfaceForm<Vec<bool>, FiniteReal>>>,
 }
 
 #[derive(Deserialize)]
@@ -271,9 +291,15 @@ struct ExtrusionSurfaceConstructionWire {
     )]
     native_position: Option<Point3>,
     /// Cache contract: the revision-gated form, or the legacy
-    /// solved-cache tolerance this construction states instead.
+    /// solved-cache tolerance this construction states instead. Absent: it
+    /// states neither.
     /// The directrix parameter interval is `parameter_interval`.
-    cache: CacheContract<RevisionSurfaceForm>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_contract"
+    )]
+    cache: Option<CacheContract<RevisionSurfaceForm>>,
 }
 
 impl ExtrusionSurfaceConstruction {
@@ -282,7 +308,10 @@ impl ExtrusionSurfaceConstruction {
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
         super::legacy_cache::write_revision_form_tolerance(
-            self.cache.form_mut().map(|form| &mut form.cache),
+            self.cache
+                .as_mut()
+                .and_then(CacheContract::form_mut)
+                .map(|form| &mut form.cache),
             write,
         )
     }
@@ -293,11 +322,15 @@ impl ExtrusionSurfaceConstruction {
         parameter_interval: Option<[f64; 2]>,
         direction: Vector3,
         native_position: Option<Point3>,
-        cache: CacheContract<RevisionSurfaceForm>,
+        cache: Option<CacheContract<RevisionSurfaceForm>>,
     ) -> Result<Self, ProceduralGeometryError> {
-        let cache = cache.admit_form(RevisionSurfaceForm::admit).ok_or(
-            ProceduralGeometryError::Payload("Extrusion.cache is invalid"),
-        )?;
+        let cache = cache
+            .map(|cache| {
+                cache.admit_form(RevisionSurfaceForm::admit).ok_or(
+                    ProceduralGeometryError::Payload("Extrusion.cache is invalid"),
+                )
+            })
+            .transpose()?;
         Ok(Self {
             directrix,
             parameter_interval: parameter_interval
@@ -325,7 +358,7 @@ impl ExtrusionSurfaceConstruction {
     /// and a legacy cache contract has no condition of its own, so nothing is
     /// checked.
     #[must_use]
-    pub const fn legacy(
+    pub fn legacy(
         directrix: CurveId,
         parameter_interval: Option<FiniteVector<2>>,
         direction: FiniteVector3,
@@ -337,7 +370,7 @@ impl ExtrusionSurfaceConstruction {
             parameter_interval,
             direction,
             native_position,
-            cache: CacheContract::Legacy { cache },
+            cache: cache.map(|cache| CacheContract::Legacy { cache }),
         }
     }
     /// Return the directrix.
@@ -368,8 +401,8 @@ impl ExtrusionSurfaceConstruction {
         self.native_position = native_position;
     }
     /// Return the revision form.
-    pub const fn revision_form(&self) -> Option<&RevisionSurfaceForm<Vec<bool>, FiniteReal>> {
-        self.cache.form()
+    pub fn revision_form(&self) -> Option<&RevisionSurfaceForm<Vec<bool>, FiniteReal>> {
+        self.cache.as_ref().and_then(CacheContract::form)
     }
 }
 
@@ -451,9 +484,15 @@ pub struct RevolutionSurfaceConstruction {
     /// Whether the source parameter directions are transposed.
     transposed: bool,
     /// Cache contract: the revision-gated form, or the legacy
-    /// solved-cache tolerance this construction states instead.
+    /// solved-cache tolerance this construction states instead. Absent: it
+    /// states neither.
     /// The profile curve's optional endpoints are `reference_endpoints`.
-    cache: CacheContract<RevisionSurfaceForm<Vec<bool>, FiniteReal>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_contract"
+    )]
+    cache: Option<CacheContract<RevisionSurfaceForm<Vec<bool>, FiniteReal>>>,
 }
 
 #[derive(Deserialize)]
@@ -489,9 +528,15 @@ struct RevolutionSurfaceConstructionWire {
     /// Whether the source parameter directions are transposed.
     transposed: bool,
     /// Cache contract: the revision-gated form, or the legacy
-    /// solved-cache tolerance this construction states instead.
+    /// solved-cache tolerance this construction states instead. Absent: it
+    /// states neither.
     /// The profile curve's optional endpoints are `reference_endpoints`.
-    cache: CacheContract<RevisionSurfaceForm>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_contract"
+    )]
+    cache: Option<CacheContract<RevisionSurfaceForm>>,
 }
 
 impl RevolutionSurfaceConstruction {
@@ -500,7 +545,10 @@ impl RevolutionSurfaceConstruction {
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
         super::legacy_cache::write_revision_form_tolerance(
-            self.cache.form_mut().map(|form| &mut form.cache),
+            self.cache
+                .as_mut()
+                .and_then(CacheContract::form_mut)
+                .map(|form| &mut form.cache),
             write,
         )
     }
@@ -515,11 +563,15 @@ impl RevolutionSurfaceConstruction {
         angular_parameter_interval: Option<[f64; 2]>,
         parameter_interval: Option<[f64; 2]>,
         transposed: bool,
-        cache: CacheContract<RevisionSurfaceForm>,
+        cache: Option<CacheContract<RevisionSurfaceForm>>,
     ) -> Result<Self, ProceduralGeometryError> {
-        let cache = cache.admit_form(RevisionSurfaceForm::admit).ok_or(
-            ProceduralGeometryError::Payload("revolution cache form is invalid"),
-        )?;
+        let cache = cache
+            .map(|cache| {
+                cache.admit_form(RevisionSurfaceForm::admit).ok_or(
+                    ProceduralGeometryError::Payload("revolution cache form is invalid"),
+                )
+            })
+            .transpose()?;
         let angular_interval = admit_revolution_interval(
             angular_interval,
             "revolution angular_interval must be finite and strictly increasing",
@@ -556,7 +608,7 @@ impl RevolutionSurfaceConstruction {
     /// parts. The axis and interval types state their contracts, and a legacy
     /// cache contract has no condition of its own, so nothing is checked.
     #[must_use]
-    pub const fn legacy(
+    pub fn legacy(
         directrix: CurveId,
         (axis_origin, axis_direction): (FinitePoint3, UnitVector3),
         angular_interval: IncreasingParameterInterval,
@@ -573,7 +625,7 @@ impl RevolutionSurfaceConstruction {
             angular_parameter_interval,
             parameter_interval,
             transposed,
-            cache: CacheContract::Legacy { cache },
+            cache: cache.map(|cache| CacheContract::Legacy { cache }),
         }
     }
     /// Return the directrix.
@@ -615,8 +667,8 @@ impl RevolutionSurfaceConstruction {
         &self.transposed
     }
     /// Return the revision form.
-    pub const fn revision_form(&self) -> Option<&RevisionSurfaceForm<Vec<bool>, FiniteReal>> {
-        self.cache.form()
+    pub fn revision_form(&self) -> Option<&RevisionSurfaceForm<Vec<bool>, FiniteReal>> {
+        self.cache.as_ref().and_then(CacheContract::form)
     }
 }
 
@@ -636,6 +688,9 @@ impl TryFrom<RevolutionSurfaceConstructionWire> for RevolutionSurfaceConstructio
 }
 
 /// Admitted offset surface parameters.
+///
+/// `asm` is present only when a reader took an ASM offset record. A fit
+/// tolerance stated without that record is `cache`. Stating both is refused.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "OffsetSurfaceConstructionWire"))]
@@ -645,25 +700,32 @@ pub struct OffsetSurfaceConstruction {
     support: SurfaceId,
     /// Signed offset distance, in document length units.
     distance: FiniteReal,
-    /// Native U parameter-direction sense enum, when carried.
+    /// Whether a B-spline support continues outside its active knot rectangle
+    /// in its boundary tangent planes. `true`: each parameter outside the
+    /// rectangle is clamped to the nearest boundary value, and the support is
+    /// `S(u, v) = S(uc, vc) + (u - uc) Su(uc, vc) + (v - vc) Sv(uc, vc)` with
+    /// the normal of `(uc, vc)`. `false`: the source states that the support
+    /// does not continue. Absent: the source states neither.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_u_sense"
+        deserialize_with = "deserialize_linear_support_extension"
     )]
-    u_sense: Option<i64>,
-    /// Native V parameter-direction sense enum, when carried.
+    linear_support_extension: Option<bool>,
+    /// Solved-cache fit contract stated apart from an ASM offset record.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_v_sense"
+        deserialize_with = "deserialize_cache"
     )]
-    v_sense: Option<i64>,
-    /// Whether the support continues as ruled linear strips outside its
-    /// active NURBS rectangle.
-    linear_support_extension: bool,
-    /// Legacy conditional extension flags or the revision-gated form.
-    extension: OffsetExtension<FiniteReal>,
+    cache: Option<LegacyCache>,
+    /// ASM offset record, when a reader took one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_offset_asm"
+    )]
+    asm: Option<OffsetAsm<FiniteReal>>,
 }
 
 #[derive(Deserialize)]
@@ -674,25 +736,32 @@ struct OffsetSurfaceConstructionWire {
     support: SurfaceId,
     /// Signed offset distance, in document length units.
     distance: f64,
-    /// Native U parameter-direction sense enum, when carried.
+    /// Whether a B-spline support continues outside its active knot rectangle
+    /// in its boundary tangent planes. `true`: each parameter outside the
+    /// rectangle is clamped to the nearest boundary value, and the support is
+    /// `S(u, v) = S(uc, vc) + (u - uc) Su(uc, vc) + (v - vc) Sv(uc, vc)` with
+    /// the normal of `(uc, vc)`. `false`: the source states that the support
+    /// does not continue. Absent: the source states neither.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_u_sense"
+        deserialize_with = "deserialize_linear_support_extension"
     )]
-    u_sense: Option<i64>,
-    /// Native V parameter-direction sense enum, when carried.
+    linear_support_extension: Option<bool>,
+    /// Solved-cache fit contract stated apart from an ASM offset record.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_v_sense"
+        deserialize_with = "deserialize_cache"
     )]
-    v_sense: Option<i64>,
-    /// Whether the support continues as ruled linear strips outside its
-    /// active NURBS rectangle.
-    linear_support_extension: bool,
-    /// Legacy conditional extension flags or the revision-gated form.
-    extension: OffsetExtension,
+    cache: Option<LegacyCache>,
+    /// ASM offset record, when a reader took one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_offset_asm"
+    )]
+    asm: Option<OffsetAsm>,
 }
 
 impl OffsetSurfaceConstruction {
@@ -705,58 +774,51 @@ impl OffsetSurfaceConstruction {
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
         super::legacy_cache::write_revision_form_tolerance(
-            match &mut self.extension {
-                OffsetExtension::Revision { form } => Some(&mut form.cache),
-                OffsetExtension::Legacy { .. } => None,
+            match &mut self.asm {
+                Some(OffsetAsm::Revision { form }) => Some(&mut form.cache),
+                _ => None,
             },
             write,
         )
     }
 
-    /// Admit the construction parameters.
+    /// Admit an offset that states an ASM record.
     pub fn try_new(
         support: SurfaceId,
         distance: f64,
-        u_sense: Option<i64>,
-        v_sense: Option<i64>,
-        linear_support_extension: bool,
-        extension: OffsetExtension,
+        asm: OffsetAsm,
     ) -> Result<Self, ProceduralGeometryError> {
-        let extension = extension.admit().ok_or(ProceduralGeometryError::Payload(
-            "Offset.extension is invalid",
-        ))?;
+        let asm = asm
+            .admit()
+            .ok_or(ProceduralGeometryError::Payload("Offset.asm is invalid"))?;
         Ok(Self {
             support,
             distance: FiniteReal::new(distance).ok_or(ProceduralGeometryError::Payload(
                 "Offset.distance is not finite",
             ))?,
-            u_sense,
-            v_sense,
-            linear_support_extension,
-            extension,
+            linear_support_extension: None,
+            cache: None,
+            asm: Some(asm),
         })
     }
-    /// Build an offset with a legacy extension from admitted parts. The
-    /// distance type states finiteness, and a legacy extension has no
-    /// condition of its own, so nothing is checked.
+
+    /// An offset whose source stated no ASM record and no fit tolerance.
     #[must_use]
-    pub const fn legacy(
-        support: SurfaceId,
-        distance: FiniteReal,
-        u_sense: Option<i64>,
-        v_sense: Option<i64>,
-        linear_support_extension: bool,
-        flags: super::LegacyExtensionFlags,
-        cache: Option<LegacyCache>,
-    ) -> Self {
+    pub const fn neutral(support: SurfaceId, distance: FiniteReal) -> Self {
         Self {
             support,
             distance,
-            u_sense,
-            v_sense,
-            linear_support_extension,
-            extension: OffsetExtension::Legacy { flags, cache },
+            linear_support_extension: None,
+            cache: None,
+            asm: None,
         }
+    }
+
+    /// State whether the support continues in its boundary tangent planes.
+    #[must_use]
+    pub const fn with_linear_support_extension(mut self, continues: bool) -> Self {
+        self.linear_support_extension = Some(continues);
+        self
     }
     /// Return the support.
     pub fn support(&self) -> &SurfaceId {
@@ -766,35 +828,41 @@ impl OffsetSurfaceConstruction {
     pub fn distance(&self) -> FiniteReal {
         self.distance
     }
-    /// Return the u sense.
-    pub fn u_sense(&self) -> &Option<i64> {
-        &self.u_sense
+    /// Return the ASM record, when one was stated.
+    pub fn asm(&self) -> Option<&OffsetAsm<FiniteReal>> {
+        self.asm.as_ref()
     }
-    /// Return the v sense.
-    pub fn v_sense(&self) -> &Option<i64> {
-        &self.v_sense
-    }
-    /// Return whether the support extends as ruled linear strips.
-    pub fn linear_support_extension(&self) -> bool {
+    /// Return whether the support continues in its boundary tangent planes,
+    /// when the source states it.
+    pub fn linear_support_extension(&self) -> Option<bool> {
         self.linear_support_extension
-    }
-    /// Return the extension.
-    pub fn extension(&self) -> &OffsetExtension<FiniteReal> {
-        &self.extension
     }
 }
 
 impl TryFrom<OffsetSurfaceConstructionWire> for OffsetSurfaceConstruction {
     type Error = ProceduralGeometryError;
     fn try_from(wire: OffsetSurfaceConstructionWire) -> Result<Self, Self::Error> {
-        Self::try_new(
-            wire.support,
-            wire.distance,
-            wire.u_sense,
-            wire.v_sense,
-            wire.linear_support_extension,
-            wire.extension,
-        )
+        if wire.cache.is_some() && wire.asm.is_some() {
+            return Err(ProceduralGeometryError::Payload(
+                "an offset states a fit tolerance and an ASM form",
+            ));
+        }
+        let asm = wire
+            .asm
+            .map(|asm| {
+                asm.admit()
+                    .ok_or(ProceduralGeometryError::Payload("Offset.asm is invalid"))
+            })
+            .transpose()?;
+        Ok(Self {
+            support: wire.support,
+            distance: FiniteReal::new(wire.distance).ok_or(ProceduralGeometryError::Payload(
+                "Offset.distance is not finite",
+            ))?,
+            linear_support_extension: wire.linear_support_extension,
+            cache: wire.cache,
+            asm,
+        })
     }
 }
 
@@ -1161,10 +1229,16 @@ pub struct SumSurfaceConstruction {
     /// Surface base point.
     basepoint: FiniteVector3,
     /// Cache contract: the revision-gated form, or the legacy
-    /// solved-cache tolerance this construction states instead.
+    /// solved-cache tolerance this construction states instead. Absent: it
+    /// states neither.
     /// The first curve's optional endpoints are `reference_endpoints`
     /// and the second curve's are `second_endpoints`.
-    cache: CacheContract<RevisionSurfaceForm<Vec<bool>, FiniteReal>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_contract"
+    )]
+    cache: Option<CacheContract<RevisionSurfaceForm<Vec<bool>, FiniteReal>>>,
 }
 
 #[derive(Deserialize)]
@@ -1178,8 +1252,14 @@ struct SumSurfaceConstructionWire {
     /// Surface base point.
     basepoint: Vector3,
     /// Cache contract: the revision-gated form, or the legacy
-    /// solved-cache tolerance this construction states instead.
-    cache: CacheContract<RevisionSurfaceForm>,
+    /// solved-cache tolerance this construction states instead. Absent: it
+    /// states neither.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_contract"
+    )]
+    cache: Option<CacheContract<RevisionSurfaceForm>>,
 }
 
 impl SumSurfaceConstruction {
@@ -1188,7 +1268,10 @@ impl SumSurfaceConstruction {
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
         super::legacy_cache::write_revision_form_tolerance(
-            self.cache.form_mut().map(|form| &mut form.cache),
+            self.cache
+                .as_mut()
+                .and_then(CacheContract::form_mut)
+                .map(|form| &mut form.cache),
             write,
         )
     }
@@ -1198,11 +1281,15 @@ impl SumSurfaceConstruction {
         first: CurveId,
         second: CurveId,
         basepoint: Vector3,
-        cache: CacheContract<RevisionSurfaceForm>,
+        cache: Option<CacheContract<RevisionSurfaceForm>>,
     ) -> Result<Self, ProceduralGeometryError> {
-        let cache = cache.admit_form(RevisionSurfaceForm::admit).ok_or(
-            ProceduralGeometryError::Payload("sum cache form is invalid"),
-        )?;
+        let cache = cache
+            .map(|cache| {
+                cache.admit_form(RevisionSurfaceForm::admit).ok_or(
+                    ProceduralGeometryError::Payload("sum cache form is invalid"),
+                )
+            })
+            .transpose()?;
         Ok(Self {
             first,
             second,
@@ -1230,8 +1317,8 @@ impl SumSurfaceConstruction {
         self.basepoint = basepoint;
     }
     /// Return the revision form.
-    pub const fn revision_form(&self) -> Option<&RevisionSurfaceForm<Vec<bool>, FiniteReal>> {
-        self.cache.form()
+    pub fn revision_form(&self) -> Option<&RevisionSurfaceForm<Vec<bool>, FiniteReal>> {
+        self.cache.as_ref().and_then(CacheContract::form)
     }
 }
 
@@ -1248,55 +1335,113 @@ impl TryFrom<SumSurfaceConstructionWire> for SumSurfaceConstruction {
 #[cfg_attr(feature = "schema", schemars(with = "ExactSurfacePayloadWire"))]
 #[serde(try_from = "ExactSurfacePayloadWire")]
 pub struct ExactSurfacePayload {
-    spline: ExactSpline<FiniteReal>,
+    /// Active U and V parameter rectangle of the spline.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_parameter_ranges"
+    )]
+    parameter_ranges: Option<[[FiniteReal; 2]; 2]>,
+    /// Solved-cache fit contract stated apart from an ASM record.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_cache"
+    )]
+    cache: Option<LegacyCache>,
+    /// ASM exact-spline record, when a reader took one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_exact_asm"
+    )]
+    asm: Option<ExactSpline<FiniteReal>>,
 }
 #[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct ExactSurfacePayloadWire {
-    /// Exact spline surface.
-    spline: ExactSpline,
+    /// Active U and V parameter rectangle of the spline, each an ordered
+    /// `[lo, hi]` pair. Absent where `asm` is a revision record, which states
+    /// its own intervals; required elsewhere.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_parameter_ranges"
+    )]
+    parameter_ranges: Option<[[f64; 2]; 2]>,
+    /// Solved-cache fit contract stated apart from an ASM record.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_cache"
+    )]
+    cache: Option<LegacyCache>,
+    /// ASM exact-spline record, when a reader took one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_exact_asm"
+    )]
+    asm: Option<ExactSpline>,
 }
 impl ExactSurfacePayload {
     /// Admit the construction parameters.
-    pub fn try_new(spline: ExactSpline) -> Result<Self, ProceduralGeometryError> {
-        let spline = spline
-            .admit()
-            .filter(|spline| match spline {
-                ExactSpline::Legacy { ranges, .. } => ranges.iter().all(ordered),
-                ExactSpline::Revision { .. } => true,
-            })
-            .ok_or(ProceduralGeometryError::Payload(
-                "exact spline surface parameter fields are invalid",
-            ))?;
-        Ok(Self { spline })
+    pub fn try_new(
+        parameter_ranges: Option<[[f64; 2]; 2]>,
+        asm: Option<ExactSpline>,
+    ) -> Result<Self, ProceduralGeometryError> {
+        const INVALID: ProceduralGeometryError =
+            ProceduralGeometryError::Payload("exact spline surface parameter fields are invalid");
+        let revision = matches!(asm, Some(ExactSpline::Revision { .. }));
+        let parameter_ranges = match parameter_ranges {
+            Some(ranges) if !revision => Some(
+                FiniteReal::grid(ranges)
+                    .filter(|ranges| ranges.iter().all(ordered))
+                    .ok_or(INVALID)?,
+            ),
+            None if revision => None,
+            Some(_) | None => return Err(INVALID),
+        };
+        Ok(Self {
+            parameter_ranges,
+            cache: None,
+            asm: asm.map(|asm| asm.admit().ok_or(INVALID)).transpose()?,
+        })
     }
 
-    /// Build a legacy construction from admitted U and V parameter intervals.
+    /// Build a construction from admitted U and V parameter intervals, with no
+    /// ASM record.
     #[must_use]
-    pub fn from_legacy_intervals(
-        u: IncreasingParameterInterval,
-        v: IncreasingParameterInterval,
-        extension: i64,
-        cache: Option<LegacyCache>,
-    ) -> Self {
+    pub fn from_intervals(u: IncreasingParameterInterval, v: IncreasingParameterInterval) -> Self {
         Self {
-            spline: ExactSpline::Legacy {
-                ranges: [u.finite_endpoints(), v.finite_endpoints()],
-                extension,
-                cache,
-            },
+            parameter_ranges: Some([u.finite_endpoints(), v.finite_endpoints()]),
+            cache: None,
+            asm: None,
         }
     }
-    /// Return the spline.
-    pub fn spline(&self) -> &ExactSpline<FiniteReal> {
-        &self.spline
+    /// Return the active U and V parameter rectangle. A revision ASM record
+    /// states intervals in its place.
+    pub fn parameter_ranges(&self) -> Option<[[FiniteReal; 2]; 2]> {
+        self.parameter_ranges
+    }
+    /// Return the ASM record, when one was stated.
+    pub fn asm(&self) -> Option<&ExactSpline<FiniteReal>> {
+        self.asm.as_ref()
     }
 }
 impl TryFrom<ExactSurfacePayloadWire> for ExactSurfacePayload {
     type Error = ProceduralGeometryError;
     fn try_from(wire: ExactSurfacePayloadWire) -> Result<Self, Self::Error> {
-        Self::try_new(wire.spline)
+        if wire.cache.is_some() && wire.asm.is_some() {
+            return Err(ProceduralGeometryError::Payload(
+                "an exact spline states a fit tolerance and an ASM record",
+            ));
+        }
+        Ok(Self {
+            cache: wire.cache,
+            ..Self::try_new(wire.parameter_ranges, wire.asm)?
+        })
     }
 }
 
@@ -1352,6 +1497,84 @@ impl TryFrom<CompoundSurfacePayloadWire> for CompoundSurfacePayload {
     }
 }
 
+/// Closure of a loft surface in one parameter direction.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+pub enum LoftClosure<R = f64> {
+    /// The surface is open.
+    Open {},
+    /// The surface is closed.
+    Closed {
+        /// Parameter interval of the closed direction, an ordered `[lo, hi]`
+        /// pair. A null bound is one the record leaves open. Stated by a
+        /// revision record only.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_closure_interval"
+        )]
+        interval: Option<[Option<R>; 2]>,
+    },
+    /// The surface is closed and its parameter is periodic.
+    Periodic {},
+}
+
+/// ASM loft record, filled only by a reader of one. Every pair is U, then V.
+// A source states raw scalars; a `LoftSurfacePayload` holds the admitted
+// record, whose scalars are `FiniteReal` values.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+pub enum LoftLayout<R = f64> {
+    /// Pre-revision loft record.
+    Legacy {
+        /// Ordered U and V parameter intervals.
+        ranges: [[R; 2]; 2],
+        /// Closure of the U and V directions, with no interval.
+        closures: [LoftClosure<R>; 2],
+        /// ASM singularity codes of the U and V directions.
+        singularities: [i64; 2],
+        /// ASM loft mode code.
+        mode: i64,
+        /// Native bridge tokens in source order.
+        bridge: Vec<LoftBridgeToken<R>>,
+        /// Solved-cache fit contract, absent when the record states none.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_cache"
+        )]
+        cache: Option<LegacyCache>,
+    },
+    /// Revision-gated loft record. It holds no singularity codes, mode or
+    /// bridge.
+    Revision {
+        /// Closure of the U and V directions. A closed direction states its
+        /// interval. The record does not state whether it is periodic.
+        closures: [LoftClosure<R>; 2],
+        /// Revision-gated form.
+        form: Box<LoftRevisionForm<R>>,
+    },
+}
+
 /// Admitted loft surface construction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -1360,17 +1583,7 @@ impl TryFrom<CompoundSurfacePayloadWire> for CompoundSurfacePayload {
 pub struct LoftSurfacePayload {
     sections: [LoftSection<FiniteReal, FiniteVector3>; 2],
 
-    parameters: SplineSurfaceParameters<FiniteReal>,
-
-    closures: [i64; 2],
-
-    singularities: [i64; 2],
-
-    mode: i64,
-
-    bridge: Vec<LoftBridgeToken<FiniteReal>>,
-
-    cache: CacheContract<LoftRevisionForm<FiniteReal>>,
+    layout: LoftLayout<FiniteReal>,
 }
 #[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -1379,105 +1592,71 @@ struct LoftSurfacePayloadWire {
     /// The two loft sections.
     sections: [LoftSection; 2],
 
-    /// Spline surface parameters.
-    parameters: SplineSurfaceParameters,
-
-    /// Native closure codes of the two parameter directions.
-    closures: [i64; 2],
-
-    /// Native singularity codes of the two parameter directions.
-    singularities: [i64; 2],
-
-    /// Native loft mode code.
-    mode: i64,
-
-    /// Native bridge tokens in source order.
-    bridge: Vec<LoftBridgeToken>,
-
-    /// Cache contract: the revision-gated loft form, or the legacy solved-cache tolerance this construction states instead.
-    cache: CacheContract<LoftRevisionForm>,
+    /// ASM loft record.
+    layout: LoftLayout,
 }
 impl LoftSurfacePayload {
     /// Admit the construction parameters.
     pub fn try_new(
         sections: [LoftSection; 2],
-        parameters: SplineSurfaceParameters,
-        closures: [i64; 2],
-        singularities: [i64; 2],
-        mode: i64,
-        bridge: Vec<LoftBridgeToken>,
-        cache: CacheContract<LoftRevisionForm>,
+        layout: LoftLayout,
     ) -> Result<Self, ProceduralGeometryError> {
         let [first, second] = sections;
-        let (Some(parameters), Some(first), Some(second), Some(cache), Some(bridge)) = (
-            parameters.admit().filter(|parameters| match parameters {
-                SplineSurfaceParameters::OrderedRanges { ranges } => ranges.iter().all(ordered),
-                SplineSurfaceParameters::RevisionRanges { .. } => true,
-            }),
+        let (Some(first), Some(second), Some(layout)) = (
             first.admit(),
             second.admit(),
-            cache.admit_form(LoftRevisionForm::admit),
-            bridge
-                .into_iter()
-                .map(LoftBridgeToken::admit)
-                .collect::<Option<Vec<_>>>(),
+            layout.admit().filter(|layout| match layout {
+                LoftLayout::Legacy {
+                    ranges, closures, ..
+                } => {
+                    ranges.iter().all(ordered)
+                        && closures.iter().all(|closure| {
+                            !matches!(closure, LoftClosure::Closed { interval: Some(_) })
+                        })
+                }
+                LoftLayout::Revision { closures, .. } => {
+                    closures.iter().all(|closure| match closure {
+                        LoftClosure::Open {} => true,
+                        // A reversed pair is the empty interval of an open
+                        // direction.
+                        LoftClosure::Closed {
+                            interval: Some([Some(lower), Some(upper)]),
+                        } => lower <= upper,
+                        LoftClosure::Closed { interval } => interval.is_some(),
+                        LoftClosure::Periodic {} => false,
+                    })
+                }
+            }),
         ) else {
             return Err(ProceduralGeometryError::Payload(
                 "loft construction payload is invalid",
             ));
         };
-        let sections = [first, second];
         Ok(Self {
-            sections,
-            parameters,
-            closures,
-            singularities,
-            mode,
-            bridge,
-            cache,
+            sections: [first, second],
+            layout,
         })
     }
     /// Return the sections.
     pub fn sections(&self) -> &[LoftSection<FiniteReal, FiniteVector3>; 2] {
         &self.sections
     }
-    /// Return the parameters.
-    pub fn parameters(&self) -> &SplineSurfaceParameters<FiniteReal> {
-        &self.parameters
-    }
-    /// Return the closures.
-    pub fn closures(&self) -> &[i64; 2] {
-        &self.closures
-    }
-    /// Return the singularities.
-    pub fn singularities(&self) -> &[i64; 2] {
-        &self.singularities
-    }
-    /// Return the mode.
-    pub fn mode(&self) -> &i64 {
-        &self.mode
-    }
-    /// Return the bridge.
-    pub fn bridge(&self) -> &Vec<LoftBridgeToken<FiniteReal>> {
-        &self.bridge
+    /// Return the ASM loft record.
+    pub fn layout(&self) -> &LoftLayout<FiniteReal> {
+        &self.layout
     }
     /// Return the revision form.
     pub const fn revision_form(&self) -> Option<&LoftRevisionForm<FiniteReal>> {
-        self.cache.form()
+        match &self.layout {
+            LoftLayout::Revision { form, .. } => Some(form),
+            LoftLayout::Legacy { .. } => None,
+        }
     }
 }
 impl TryFrom<LoftSurfacePayloadWire> for LoftSurfacePayload {
     type Error = ProceduralGeometryError;
     fn try_from(wire: LoftSurfacePayloadWire) -> Result<Self, Self::Error> {
-        Self::try_new(
-            wire.sections,
-            wire.parameters,
-            wire.closures,
-            wire.singularities,
-            wire.mode,
-            wire.bridge,
-            wire.cache,
-        )
+        Self::try_new(wire.sections, wire.layout)
     }
 }
 
@@ -2069,7 +2248,15 @@ pub struct BlendSurfacePayload {
 
     /// Cache contract: the native rolling-ball construction, which states its
     /// own cache form, or the legacy solved-cache tolerance stated instead.
-    cache: CacheContract<Box<RollingBallConstruction<FiniteReal, FiniteVector3, FinitePoint3>>>,
+    /// Absent: it states neither.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_contract"
+    )]
+    cache: Option<
+        CacheContract<Box<RollingBallConstruction<FiniteReal, FiniteVector3, FinitePoint3>>>,
+    >,
 
     #[serde(skip)]
     native_ranges: Option<[OrderedOptionalRange; 2]>,
@@ -2097,7 +2284,13 @@ struct BlendSurfacePayloadWire {
 
     /// Cache contract: the native rolling-ball construction, which states its
     /// own cache form, or the legacy solved-cache tolerance stated instead.
-    cache: CacheContract<Box<RollingBallConstruction>>,
+    /// Absent: it states neither.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_contract"
+    )]
+    cache: Option<CacheContract<Box<RollingBallConstruction>>>,
 }
 impl BlendSurfacePayload {
     /// Admit the construction parameters.
@@ -2106,21 +2299,25 @@ impl BlendSurfacePayload {
         spine: Option<CurveId>,
         radius: BlendRadiusLaw,
         cross_section: BlendCrossSection,
-        cache: CacheContract<Box<RollingBallConstruction>>,
+        cache: Option<CacheContract<Box<RollingBallConstruction>>>,
     ) -> Result<Self, ProceduralGeometryError> {
         let mut native_ranges = None;
         let cache = cache
-            .admit_form(|construction| {
-                let construction = (*construction).admit()?;
-                native_ranges = Some([
-                    OrderedOptionalRange::new(construction.u_range)?,
-                    OrderedOptionalRange::new(construction.v_range)?,
-                ]);
-                Some(Box::new(construction))
+            .map(|cache| {
+                cache
+                    .admit_form(|construction| {
+                        let construction = (*construction).admit()?;
+                        native_ranges = Some([
+                            OrderedOptionalRange::new(construction.u_range)?,
+                            OrderedOptionalRange::new(construction.v_range)?,
+                        ]);
+                        Some(Box::new(construction))
+                    })
+                    .ok_or(ProceduralGeometryError::Payload(
+                        "rolling-ball blend construction payload is invalid",
+                    ))
             })
-            .ok_or(ProceduralGeometryError::Payload(
-                "rolling-ball blend construction payload is invalid",
-            ))?;
+            .transpose()?;
         Ok(Self {
             supports,
             spine,
@@ -2150,7 +2347,10 @@ impl BlendSurfacePayload {
     pub fn native(
         &self,
     ) -> Option<&RollingBallConstruction<FiniteReal, FiniteVector3, FinitePoint3>> {
-        self.cache.form().map(Box::as_ref)
+        self.cache
+            .as_ref()
+            .and_then(CacheContract::form)
+            .map(Box::as_ref)
     }
 
     /// Return the admitted U and V ranges of the native construction.
@@ -2179,9 +2379,9 @@ impl ExactSurfacePayload {
             super::revision_forms::RevisionSurfaceParameterization<FiniteReal>,
         >,
     > {
-        match &self.spline {
-            ExactSpline::Revision { form, .. } => Some(&form.cache),
-            ExactSpline::Legacy { .. } => None,
+        match &self.asm {
+            Some(ExactSpline::Revision { form, .. }) => Some(&form.cache),
+            Some(ExactSpline::Legacy { .. }) | None => None,
         }
     }
     pub(super) fn write_revision_fit_tolerance(
@@ -2189,9 +2389,9 @@ impl ExactSurfacePayload {
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
         super::legacy_cache::write_revision_form_tolerance(
-            match &mut self.spline {
-                ExactSpline::Revision { form, .. } => Some(&mut form.cache),
-                ExactSpline::Legacy { .. } => None,
+            match &mut self.asm {
+                Some(ExactSpline::Revision { form, .. }) => Some(&mut form.cache),
+                Some(ExactSpline::Legacy { .. }) | None => None,
             },
             write,
         )
@@ -2206,14 +2406,20 @@ impl LoftSurfacePayload {
             super::revision_forms::RevisionSurfaceParameterization<FiniteReal>,
         >,
     > {
-        self.cache.form().map(|form| &form.cache)
+        match &self.layout {
+            LoftLayout::Revision { form, .. } => Some(&form.cache),
+            LoftLayout::Legacy { .. } => None,
+        }
     }
     pub(super) fn write_revision_fit_tolerance(
         &mut self,
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
         super::legacy_cache::write_revision_form_tolerance(
-            self.cache.form_mut().map(|form| &mut form.cache),
+            match &mut self.layout {
+                LoftLayout::Revision { form, .. } => Some(&mut form.cache),
+                LoftLayout::Legacy { .. } => None,
+            },
             write,
         )
     }
@@ -2229,7 +2435,7 @@ impl SweepSurfacePayload {
     > {
         self.native
             .as_ref()
-            .and_then(|construction| construction.cache.form())
+            .and_then(|construction| construction.cache.as_ref().and_then(CacheContract::form))
             .map(|form| &form.cache)
     }
     pub(super) fn write_revision_fit_tolerance(
@@ -2239,7 +2445,12 @@ impl SweepSurfacePayload {
         super::legacy_cache::write_revision_form_tolerance(
             self.native
                 .as_mut()
-                .and_then(|construction| construction.cache.form_mut())
+                .and_then(|construction| {
+                    construction
+                        .cache
+                        .as_mut()
+                        .and_then(CacheContract::form_mut)
+                })
                 .map(|form| &mut form.cache),
             write,
         )
@@ -2254,7 +2465,11 @@ impl DeformableSurfacePayload {
             super::revision_forms::RevisionSurfaceParameterization<FiniteReal>,
         >,
     > {
-        self.construction.cache.form().map(|form| &form.cache)
+        self.construction
+            .cache
+            .as_ref()
+            .and_then(CacheContract::form)
+            .map(|form| &form.cache)
     }
     pub(super) fn write_revision_fit_tolerance(
         &mut self,
@@ -2263,7 +2478,8 @@ impl DeformableSurfacePayload {
         super::legacy_cache::write_revision_form_tolerance(
             self.construction
                 .cache
-                .form_mut()
+                .as_mut()
+                .and_then(CacheContract::form_mut)
                 .map(|form| &mut form.cache),
             write,
         )
@@ -2278,7 +2494,10 @@ impl BlendSurfacePayload {
             super::revision_forms::RevisionSurfaceParameterization<FiniteReal>,
         >,
     > {
-        self.cache.form().map(|construction| &construction.cache)
+        self.cache
+            .as_ref()
+            .and_then(CacheContract::form)
+            .map(|construction| &construction.cache)
     }
     pub(super) fn write_revision_fit_tolerance(
         &mut self,
@@ -2286,7 +2505,8 @@ impl BlendSurfacePayload {
     ) -> super::legacy_cache::RevisionCacheWrite {
         super::legacy_cache::write_revision_form_tolerance(
             self.cache
-                .form_mut()
+                .as_mut()
+                .and_then(CacheContract::form_mut)
                 .map(|construction| &mut construction.cache),
             write,
         )
@@ -2455,17 +2675,14 @@ impl TaperSurfaceConstruction {
     /// Solved-cache fit contract this construction states, absent when a
     /// revision-gated form states it instead.
     #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        match self.cache.legacy_fit_tolerance() {
-            Some(fit_tolerance) => Some(LegacyCache { fit_tolerance }),
-            None => None,
-        }
+    pub fn legacy_cache(&self) -> Option<LegacyCache> {
+        self.cache.as_ref().and_then(CacheContract::legacy_cache)
     }
 
     /// Mutable legacy solved-cache slot, absent when a revision-gated form
     /// states the tolerance instead.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        self.cache.legacy_cache_mut().map(LegacyCacheSlot::Optional)
+        CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
     }
 }
 
@@ -2473,17 +2690,14 @@ impl ExtrusionSurfaceConstruction {
     /// Solved-cache fit contract this construction states, absent when a
     /// revision-gated form states it instead.
     #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        match self.cache.legacy_fit_tolerance() {
-            Some(fit_tolerance) => Some(LegacyCache { fit_tolerance }),
-            None => None,
-        }
+    pub fn legacy_cache(&self) -> Option<LegacyCache> {
+        self.cache.as_ref().and_then(CacheContract::legacy_cache)
     }
 
     /// Mutable legacy solved-cache slot, absent when a revision-gated form
     /// states the tolerance instead.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        self.cache.legacy_cache_mut().map(LegacyCacheSlot::Optional)
+        CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
     }
 }
 
@@ -2491,17 +2705,14 @@ impl RevolutionSurfaceConstruction {
     /// Solved-cache fit contract this construction states, absent when a
     /// revision-gated form states it instead.
     #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        match self.cache.legacy_fit_tolerance() {
-            Some(fit_tolerance) => Some(LegacyCache { fit_tolerance }),
-            None => None,
-        }
+    pub fn legacy_cache(&self) -> Option<LegacyCache> {
+        self.cache.as_ref().and_then(CacheContract::legacy_cache)
     }
 
     /// Mutable legacy solved-cache slot, absent when a revision-gated form
     /// states the tolerance instead.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        self.cache.legacy_cache_mut().map(LegacyCacheSlot::Optional)
+        CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
     }
 }
 
@@ -2509,74 +2720,88 @@ impl SumSurfaceConstruction {
     /// Solved-cache fit contract this construction states, absent when a
     /// revision-gated form states it instead.
     #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        match self.cache.legacy_fit_tolerance() {
-            Some(fit_tolerance) => Some(LegacyCache { fit_tolerance }),
-            None => None,
-        }
+    pub fn legacy_cache(&self) -> Option<LegacyCache> {
+        self.cache.as_ref().and_then(CacheContract::legacy_cache)
     }
 
     /// Mutable legacy solved-cache slot, absent when a revision-gated form
     /// states the tolerance instead.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        self.cache.legacy_cache_mut().map(LegacyCacheSlot::Optional)
+        CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
     }
 }
 
 impl LoftSurfacePayload {
-    /// Solved-cache fit contract this construction states, absent when a
-    /// revision-gated form states it instead.
+    /// Solved-cache fit contract the legacy ASM record states, absent when
+    /// the record stated none or the layout is the revision form.
     #[must_use]
     pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        match self.cache.legacy_fit_tolerance() {
-            Some(fit_tolerance) => Some(LegacyCache { fit_tolerance }),
-            None => None,
+        match &self.layout {
+            LoftLayout::Legacy { cache, .. } => *cache,
+            LoftLayout::Revision { .. } => None,
         }
     }
 
-    /// Mutable legacy solved-cache slot, absent when a revision-gated form
-    /// states the tolerance instead.
+    /// Mutable legacy solved-cache slot, absent when the layout is the
+    /// revision form.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        self.cache.legacy_cache_mut().map(LegacyCacheSlot::Optional)
+        match &mut self.layout {
+            LoftLayout::Legacy { cache, .. } => Some(LegacyCacheSlot::Optional(cache)),
+            LoftLayout::Revision { .. } => None,
+        }
     }
 }
 
 impl ExactSurfacePayload {
-    /// Solved-cache fit contract the legacy spline layout states.
+    /// Solved-cache fit contract stated apart from a revision record: that of
+    /// the legacy ASM record, or the construction's own where no ASM record was
+    /// stated.
     #[must_use]
     pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        match &self.spline {
-            ExactSpline::Legacy { cache, .. } => *cache,
-            ExactSpline::Revision { .. } => None,
+        match &self.asm {
+            Some(ExactSpline::Legacy { cache, .. }) => *cache,
+            Some(ExactSpline::Revision { .. }) => None,
+            None => self.cache,
         }
     }
 
-    /// Mutable legacy solved-cache slot, absent when the revision spline
-    /// layout states the tolerance instead.
+    /// Mutable slot of [`Self::legacy_cache`], absent when the revision record
+    /// states the tolerance instead.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        match &mut self.spline {
-            ExactSpline::Legacy { cache, .. } => Some(LegacyCacheSlot::Optional(cache)),
-            ExactSpline::Revision { .. } => None,
+        match &mut self.asm {
+            Some(ExactSpline::Legacy { cache, .. }) => Some(LegacyCacheSlot::Optional(cache)),
+            Some(ExactSpline::Revision { .. }) => None,
+            None => Some(LegacyCacheSlot::Optional(&mut self.cache)),
         }
     }
 }
 
 impl OffsetSurfaceConstruction {
-    /// Solved-cache fit contract the legacy extension states.
+    /// Solved-cache fit contract stated apart from a revision form.
+    ///
+    /// The construction cache is that contract when no ASM record was stated.
+    /// A legacy ASM record carries its own cache. A document does not state
+    /// both.
     #[must_use]
     pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        match &self.extension {
-            OffsetExtension::Legacy { cache, .. } => *cache,
-            OffsetExtension::Revision { .. } => None,
+        if self.cache.is_some() {
+            return self.cache;
+        }
+        match &self.asm {
+            Some(OffsetAsm::Legacy { cache, .. }) => *cache,
+            _ => None,
         }
     }
 
-    /// Mutable legacy solved-cache slot, absent when the revision extension
-    /// states the tolerance instead.
+    /// Mutable legacy solved-cache slot.
+    ///
+    /// A neutral offset writes the construction cache. A legacy ASM record
+    /// writes the cache it carries. A revision form states none.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        match &mut self.extension {
-            OffsetExtension::Legacy { cache, .. } => Some(LegacyCacheSlot::Optional(cache)),
-            OffsetExtension::Revision { .. } => None,
+        match &mut self.asm {
+            Some(OffsetAsm::Legacy { cache, .. }) => Some(LegacyCacheSlot::Optional(cache)),
+            Some(_) => None,
+            None => Some(LegacyCacheSlot::Optional(&mut self.cache)),
         }
     }
 }
@@ -2584,19 +2809,17 @@ impl OffsetSurfaceConstruction {
 impl DeformableSurfacePayload {
     /// Solved-cache fit contract this construction states.
     #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        match self.construction.cache.legacy_fit_tolerance() {
-            Some(fit_tolerance) => Some(LegacyCache { fit_tolerance }),
-            None => None,
-        }
+    pub fn legacy_cache(&self) -> Option<LegacyCache> {
+        self.construction
+            .cache
+            .as_ref()
+            .and_then(CacheContract::legacy_cache)
     }
 
     /// Mutable legacy solved-cache slot, absent when a revision-gated form
     /// states the tolerance instead.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        self.construction
-            .cache
-            .legacy_cache_mut()
+        CacheContract::legacy_cache_home(&mut self.construction.cache)
             .map(LegacyCacheSlot::Optional)
     }
 }
@@ -2607,8 +2830,8 @@ impl SweepSurfacePayload {
     pub fn legacy_cache(&self) -> Option<LegacyCache> {
         self.native
             .as_ref()
-            .and_then(|construction| construction.cache.legacy_fit_tolerance())
-            .map(|fit_tolerance| LegacyCache { fit_tolerance })
+            .and_then(|construction| construction.cache.as_ref())
+            .and_then(CacheContract::legacy_cache)
     }
 
     /// Mutable legacy solved-cache slot of the native construction. A sweep
@@ -2617,7 +2840,7 @@ impl SweepSurfacePayload {
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
         self.native
             .as_mut()
-            .and_then(|construction| construction.cache.legacy_cache_mut())
+            .and_then(|construction| CacheContract::legacy_cache_home(&mut construction.cache))
             .map(LegacyCacheSlot::Optional)
     }
 }
@@ -2625,17 +2848,14 @@ impl SweepSurfacePayload {
 impl BlendSurfacePayload {
     /// Solved-cache fit contract this construction states.
     #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        match self.cache.legacy_fit_tolerance() {
-            Some(fit_tolerance) => Some(LegacyCache { fit_tolerance }),
-            None => None,
-        }
+    pub fn legacy_cache(&self) -> Option<LegacyCache> {
+        self.cache.as_ref().and_then(CacheContract::legacy_cache)
     }
 
     /// Mutable legacy solved-cache slot, absent when a revision-gated form
     /// states the tolerance instead.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        self.cache.legacy_cache_mut().map(LegacyCacheSlot::Optional)
+        CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
     }
 }
 
@@ -2655,8 +2875,19 @@ cadmpeg_core::named_optional_field!(
     [f64; 2],
     "angular_parameter_interval"
 );
-cadmpeg_core::named_optional_field!(deserialize_u_sense, i64, "u_sense");
-cadmpeg_core::named_optional_field!(deserialize_v_sense, i64, "v_sense");
+cadmpeg_core::named_optional_field!(
+    deserialize_linear_support_extension,
+    bool,
+    "linear_support_extension"
+);
+cadmpeg_core::named_optional_field!(deserialize_offset_asm, OffsetAsm, "asm");
+cadmpeg_core::named_optional_field!(deserialize_exact_asm, ExactSpline, "asm");
+cadmpeg_core::named_optional_field!(deserialize_closure_interval<R>, [Option<R>; 2], "interval");
+cadmpeg_core::named_optional_field!(
+    deserialize_parameter_ranges,
+    [[f64; 2]; 2],
+    "parameter_ranges"
+);
 cadmpeg_core::named_optional_field!(
     deserialize_subset_surface_construction_u_sense,
     bool,
@@ -2674,3 +2905,4 @@ cadmpeg_core::named_optional_field!(deserialize_spine, CurveId, "spine");
 mod identity_rewrite;
 
 cadmpeg_core::named_optional_field!(deserialize_self_intersect, bool, "self_intersect");
+cadmpeg_core::named_optional_field!(deserialize_contract<F>, CacheContract<F>, "cache");

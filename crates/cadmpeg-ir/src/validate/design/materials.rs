@@ -45,7 +45,7 @@ pub(super) fn check<'a>(
     for configuration in &ir.design.configurations {
         let at = configuration.id.as_str();
         let scope = configuration.scope.as_str();
-        let spanned = index.records.spanned_definitions(scope);
+        let stands = index.records.definitions.contains_key(scope);
         let active = index
             .records
             .scopes
@@ -79,7 +79,7 @@ pub(super) fn check<'a>(
                 }
                 let definition = resolving_definition(index, Some(&configuration.scope), pick);
                 if let Some(definition) = definition {
-                    if !spanned.is_empty() && !spanned.contains(definition) {
+                    if stands && !index.records.may_span(scope, definition) {
                         super::error(findings, at, crate::rule!("design.material-target-picks-no-definition-scope", "a material's target picks in {definition}, which is no definition the scope spans"));
                     }
                 }
@@ -102,7 +102,7 @@ pub(super) fn check<'a>(
                             };
                             let owner = owners.get(body.as_str());
                             if let Some(owner) = owner {
-                                if !spanned.is_empty() && !spanned.contains(owner) {
+                                if stands && !index.records.may_span(scope, owner) {
                                     super::error(findings, at, crate::rule!("design.material-target-resolves-body-no-definition", "a material's target resolves to {}, a body of {owner}, which is no definition the scope spans", body.as_str()));
                                 }
                             }
@@ -143,6 +143,8 @@ fn picks_bodies(pick: &Picked) -> bool {
         }
         PickTarget::Native { .. }
         | PickTarget::FeatureResult(_)
+        | PickTarget::ContainerResult(_)
+        | PickTarget::Publication(_)
         | PickTarget::TemplateInput { .. } => true,
         PickTarget::Sketch(_)
         | PickTarget::SketchEntity(_)

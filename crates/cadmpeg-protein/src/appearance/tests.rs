@@ -163,3 +163,18 @@ fn a_non_finite_texture_float_property_is_refused() {
         assert!(texture_for_test(&finite).is_ok(), "{suffix}");
     }
 }
+
+#[test]
+fn texture_optional_properties_are_present_only_when_stated() {
+    let record = float_record("BumpMapSchema", "bumpmap_NormalScale", 0.0);
+    let super::TextureAssetResult::Usable(texture) = texture_for_test(&record).unwrap() else {
+        panic!("texture is usable");
+    };
+    assert_eq!(texture.mapping.map_channel, None);
+    assert_eq!(texture.mapping.uvw_source, None);
+    assert_eq!(texture.mapping.real_world_offset_x, None);
+    assert_eq!(texture.mapping.real_world_scale_x, None);
+    let bump = texture.bump.unwrap();
+    assert_eq!(bump.depth, None);
+    assert_eq!(bump.normal_scale.unwrap().get(), 0.0);
+}

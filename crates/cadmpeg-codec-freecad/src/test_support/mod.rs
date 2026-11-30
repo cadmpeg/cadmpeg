@@ -100,6 +100,69 @@ pub(crate) fn non_placement_losses(
         .collect()
 }
 
+pub(crate) fn assert_native_feature_losses(
+    result: &cadmpeg_ir::codec::DecodeResult,
+    names: &[&str],
+    native_code: &str,
+    ignore_placement: bool,
+) {
+    let features = names
+        .iter()
+        .map(|name| {
+            result
+                .ir()
+                .model
+                .features
+                .iter()
+                .find(|feature| feature.name.as_deref() == Some(name))
+                .expect("feature")
+        })
+        .collect::<Vec<_>>();
+    let losses = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            !ignore_placement || loss.code.local_code() != "feature.primitive-placement-unresolved"
+        })
+        .collect::<Vec<_>>();
+    for feature in &features {
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.code.local_code() == native_code
+                    && loss
+                        .provenance
+                        .as_ref()
+                        .and_then(|provenance| provenance.tag.as_deref())
+                        == feature.native_ref.as_deref())
+                .count(),
+            1,
+            "{losses:?}"
+        );
+    }
+    for loss in losses {
+        assert_eq!(loss.code.namespace(), "fcstd");
+        if loss.code.local_code() == native_code {
+            assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Blocking);
+            assert!(features.iter().any(|feature| loss
+                .provenance
+                .as_ref()
+                .and_then(|provenance| provenance.tag.as_deref())
+                == feature.native_ref.as_deref()));
+        } else {
+            assert_eq!(loss.code.local_code(), "feature.native-value-omitted");
+            assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+            assert!(
+                features
+                    .iter()
+                    .any(|feature| loss.message.contains(feature.id.as_str())),
+                "{loss:?}"
+            );
+        }
+    }
+}
+
 /// `ir` with its geometry replaced by the state that object `object` stores
 /// (§5.4): the state after its feature, which an evaluation or the current
 /// state at the feature's position holds, or, with `tool`, the feature's
