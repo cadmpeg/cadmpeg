@@ -33,6 +33,7 @@ use super::super::super::sketch::{CurveGeometry, PlannedCurve, PlannedSketch};
 use super::super::roster::segment;
 use super::super::sketch::{feature_id, frame, picked, point2, principal, sketch_id, Source};
 use super::super::{loss, neutral, number, parameter_id, write, write_bytes};
+use super::NESTED_MEET;
 use super::{
     blind, decoded_extrude, entry, kinds, loops, planned, reference_at, sketch_and_extrude_of,
     square, u32_at, u64_at, CONTACT, SIDE, TOLERANCE,
@@ -199,18 +200,17 @@ fn loops_that_cross_or_touch_are_refused() {
         (round(&[outer, ([1.0, 0.0], 2.0), ([1.0, 0.0], 2.0)]), TWICE),
         // Two holes of a square that cross.
         (squared(&[([-1.0, 0.0], 2.0), ([1.0, 0.0], 2.0)]), PIECE),
-        // A hole that touches the outer circle from inside divides its
-        // region into two that meet.
-        (round(&[([0.0, 0.0], 5.0), ([3.0, 0.0], 2.0)]), SEVERAL),
+        // A circle that touches the outer circle from inside.
+        (round(&[([0.0, 0.0], 5.0), ([3.0, 0.0], 2.0)]), NESTED_MEET),
         // A hole closer to the outer circle than the tolerance.
         (
             round(&[([0.0, 0.0], 5.0), ([3.0 - CONTACT / 2.0, 0.0], 2.0)]),
-            SEVERAL,
+            NESTED_MEET,
         ),
         // A hole that crosses the outer circle.
         (round(&[([0.0, 0.0], 2.0), ([1.5, 0.0], 1.0)]), SEVERAL),
         // A hole that touches an edge of the square.
-        (squared(&[([3.0, 0.0], 2.0)]), SEVERAL),
+        (squared(&[([3.0, 0.0], 2.0)]), NESTED_MEET),
         // A hole that crosses an edge of the square.
         (squared(&[([4.0, 0.0], 2.0)]), SEVERAL),
     ];

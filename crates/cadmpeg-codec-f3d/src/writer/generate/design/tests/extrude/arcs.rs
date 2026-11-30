@@ -32,6 +32,7 @@ use super::super::roster::segment;
 use super::super::sketch::{feature_id, frame, picked, point2, principal, sketch_id, Source};
 use super::super::{loss, write, write_bytes};
 use super::holes::{depth, links, mint, named_faces, tracked_sides};
+use super::NESTED_MEET;
 use super::{
     blind, entry, kinds, loops, planned, reference_at, sketch_and_extrude_of, u32_at, u64_at,
     CONTACT, SIDE, TOLERANCE,
@@ -388,13 +389,20 @@ fn loops_with_arcs_that_cross_or_touch_are_refused() {
         ]),
     ];
     let several = Err("its profile has several regions");
+    let nested = Err(NESTED_MEET);
     let meet = Err("loops of its profile meet");
     let piece = Err("its profile holds a piece of a sketch curve");
     let refusals = |cases: &[PlannedSketch<'_>]| cases.iter().map(loops).collect::<Vec<_>>();
     assert_eq!(
         (refusals(&loops_meet), refusals(&holes_meet)),
         (
-            vec![several; loops_meet.len()],
+            vec![
+                several.clone(),
+                nested.clone(),
+                nested.clone(),
+                nested,
+                several
+            ],
             vec![piece, meet.clone(), meet]
         )
     );
@@ -521,10 +529,7 @@ fn a_hole_beyond_the_chord_of_an_arc_is_inside_the_loop() {
 fn meets_by_gap(name: &str, case: impl Fn(f64) -> Vec<Draw>) {
     let id = feature_id(name);
     let sketch = sketch_id(name);
-    for (gap, expected) in [
-        (CONTACT / 2.0, Err("its profile has several regions")),
-        (2.0 * CONTACT, Ok(2)),
-    ] {
+    for (gap, expected) in [(CONTACT / 2.0, Err(NESTED_MEET)), (2.0 * CONTACT, Ok(2))] {
         assert_eq!(
             loops(&drawn(&id, &sketch, &case(gap))).map(|loops| loops.len()),
             expected,

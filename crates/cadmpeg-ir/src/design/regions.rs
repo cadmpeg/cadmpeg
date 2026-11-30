@@ -402,14 +402,18 @@ impl Curve {
     }
 
     /// Twice the signed area under the traversal from `from` to `to`, as the
-    /// integral of `u dv - v du`.
-    fn doubled_area(self, from: f64, to: f64) -> f64 {
+    /// integral of `u dv - v du` with `u` and `v` measured from `about`. In
+    /// the sum over a ring that closes within a tolerance, a point of the ring
+    /// keeps the gaps from counting by their distance from the origin.
+    fn doubled_area(self, from: f64, to: f64, about: Point2) -> f64 {
+        let offset = |at: Point2| Point2::new(at.u - about.u, at.v - about.v);
         match self {
             Self::Line { .. } => {
-                let (a, b) = (self.point_at(from), self.point_at(to));
+                let (a, b) = (offset(self.point_at(from)), offset(self.point_at(to)));
                 a.u * b.v - b.u * a.v
             }
             Self::Arc { center, radius, .. } | Self::Circle { center, radius } => {
+                let center = offset(center);
                 radius * radius * (to - from)
                     + radius
                         * (center.u * (to.portable_sin() - from.portable_sin())
@@ -523,6 +527,7 @@ fn circle_circle(first: Point2, radius: f64, second: Point2, other: f64) -> Vec<
 }
 
 /// What the entities of a sketch are for cutting.
+#[derive(Debug)]
 enum Slot {
     /// A non-construction curve, by position in the curve list.
     Curve(usize),
@@ -532,8 +537,20 @@ enum Slot {
     Unread,
 }
 
+/// Where the curves of a sketch cut one of them.
+#[derive(Debug)]
+struct Cuts {
+    /// The parameters at which the curves that are read cut it, in ascending
+    /// order, without duplicates and without its own ends.
+    read: Vec<f64>,
+    /// Whether a curve that is not read may cut it too: its box is not clear
+    /// of the curve's box.
+    open: bool,
+}
+
 /// The non-construction curves of one sketch and the cut points found on
 /// them so far.
+#[derive(Debug)]
 pub struct Arrangement {
     sketch: SketchId,
     curves: Vec<Curve>,
@@ -542,15 +559,15 @@ pub struct Arrangement {
     /// The entity of each curve.
     entities: Vec<SketchEntityId>,
     slots: BTreeMap<SketchEntityId, Slot>,
-    /// The cut parameters of each curve, found when the curve is first used.
-    cuts: Vec<OnceCell<Projected<Vec<f64>>>>,
+    /// The cuts of each curve, found when the curve is first used.
+    cuts: Vec<OnceCell<Cuts>>,
     /// The faces, found when they are first asked for.
     faces: OnceCell<Projected<Faces>>,
 }
 
 /// The arrangements of the sketches of one document, each built when its
 /// sketch is first asked for.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Arrangements {
     by_sketch: RefCell<BTreeMap<SketchId, Projected<Rc<Arrangement>>>>,
 }
@@ -645,29 +662,19 @@ impl Arrangement {
         })
     }
 
-    /// The cut parameters of one curve in ascending order, without
-    /// duplicates and without its own ends. A curve that is not read cuts the
-    /// curve unless its box is clear of the curve's box.
+    /// The parameters at which the sketch cuts one curve, where every curve
+    /// that may cut it is read.
     fn cuts(&self, index: usize) -> Projected<&[f64]> {
-        self.cuts[index]
-            .get_or_init(|| self.find_cuts(index))
-            .as_ref()
-            .map(Vec::as_slice)
-            .map_err(|reason| *reason)
-    }
-
-    fn find_cuts(&self, index: usize) -> Projected<Vec<f64>> {
-        let curve = self.curves[index];
-        let around = curve.bounds();
-        if self
-            .unread
-            .iter()
-            .filter_map(|unread| unread.bounds)
-            .any(|bounds| bounds.meets(around, EPS_USE_END_MM))
-            || self.unread.iter().any(|unread| unread.bounds.is_none())
-        {
+        let cuts = self.cuts[index].get_or_init(|| self.find_cuts(index));
+        if cuts.open {
             return Err(UNREAD_CURVE);
         }
+        Ok(&cuts.read)
+    }
+
+    fn find_cuts(&self, index: usize) -> Cuts {
+        let curve = self.curves[index];
+        let around = curve.bounds();
         let own_ends = curve.ends();
         let mut found = Vec::new();
         for (at, other) in self.curves.iter().enumerate() {
@@ -711,13 +718,24 @@ impl Arrangement {
         {
             cuts.pop();
         }
-        Ok(cuts)
+        Cuts {
+            read: cuts,
+            open: self.unread.iter().any(|unread| {
+                unread
+                    .bounds
+                    .is_none_or(|bounds| bounds.meets(around, EPS_USE_END_MM))
+            }),
+        }
     }
 
-    /// The pieces of one curve, in the piece order of the format.
+    /// The pieces into which the curves that are read cut one curve, in the
+    /// piece order of the format.
     fn pieces(&self, index: usize) -> Projected<Vec<Covered>> {
         let curve = self.curves[index];
-        let cuts = self.cuts(index)?;
+        let cuts = self.cuts[index]
+            .get_or_init(|| self.find_cuts(index))
+            .read
+            .as_slice();
         let [first, last] = curve.domain();
         let bounds = match cuts {
             [start, ..] if curve.closed() => [cuts, &[start + TAU]].concat(),
@@ -815,10 +833,13 @@ impl Arrangement {
                 return Err("a trimmed boundary ring does not close");
             }
         }
-        let doubled = steps
-            .iter()
-            .map(|step| self.curves[step.curve].doubled_area(step.from, step.to))
-            .sum::<f64>();
+        let doubled = steps.first().map_or(0.0, |first| {
+            let about = self.curves[first.curve].point_at(first.from);
+            steps
+                .iter()
+                .map(|step| self.curves[step.curve].doubled_area(step.from, step.to, about))
+                .sum()
+        });
         if doubled.abs() <= 2.0 * EPS_RING_AREA_MM2 {
             return Err("a trimmed boundary ring encloses no area");
         }

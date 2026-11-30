@@ -1037,6 +1037,10 @@ fn entry(curve: usize, reversed: bool) -> LoopEntry {
     LoopEntry { curve, reversed }
 }
 
+/// Why a profile that nests loops that meet is refused.
+pub(super) const NESTED_MEET: &str =
+    "loops of the profile meet, and whether one bounds a hole in the other is not established";
+
 /// A profile that picks the whole of `sketch`.
 fn whole(sketch: &SketchId) -> Selection<Ordered> {
     Selection {
@@ -1119,7 +1123,7 @@ fn loops(sketch: &PlannedSketch<'_>) -> Result<Vec<ProfileLoop>, &'static str> {
         mirrored: sketch.mirrored,
     };
     let arrangement = Arrangement::new(&entities, sketch.sketch)?;
-    profile(&planned, &arrangement, &whole(sketch.sketch))
+    Ok(profile(&planned, &arrangement, &whole(sketch.sketch))?.loops)
 }
 
 /// The one loop of `sketch`'s profile.

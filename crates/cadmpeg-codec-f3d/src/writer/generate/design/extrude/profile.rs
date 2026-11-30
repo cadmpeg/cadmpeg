@@ -34,6 +34,16 @@ pub(in crate::writer::generate::design) struct ProfileLoop {
     pub(in crate::writer::generate::design) entries: Vec<LoopEntry>,
 }
 
+/// The region that a profile takes of its sketch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::writer::generate::design) struct ProfileRegion {
+    /// Its loops in stored order.
+    pub(in crate::writer::generate::design) loops: Vec<ProfileLoop>,
+    /// Whether a written curve of the sketch that bounds nothing runs inside
+    /// it (f3d-open-items.md DR-654).
+    pub(in crate::writer::generate::design) open_curve: bool,
+}
+
 const NOT_CLOSED: &str = "its profile is not closed";
 const SEVERAL_REGIONS: &str = "its profile has several regions";
 const DIVIDED: &str = "other curves of its sketch divide its profile";
@@ -106,18 +116,19 @@ fn ring(
     })
 }
 
-/// The loops of the one region that the profile `selection` takes of
+/// The one region that the profile `selection` takes of
 /// `sketch`, whose curves are arranged in `arrangement`. The region is one
 /// face of the arrangement, its boundary whole curves, and no two of its
 /// loops meet. The exterior loop comes first, counterclockwise from the
 /// curve of side token `3`; one circle is one entry. Each hole runs
 /// clockwise from the curve of its lowest token, a hole circle against its
 /// direction, and the holes follow in the order of the first curve of each.
+/// No loop lists a curve that bounds nothing.
 pub(in crate::writer::generate::design) fn profile(
     sketch: &PlannedSketch<'_>,
     arrangement: &Arrangement,
     selection: &ProfileRef,
-) -> Result<Vec<ProfileLoop>, &'static str> {
+) -> Result<ProfileRegion, &'static str> {
     let faces = arrangement.faces()?.faces();
     let regions = arrangement.taken(selection)?;
     let region = match regions.as_slice() {
@@ -139,5 +150,11 @@ pub(in crate::writer::generate::design) fn profile(
         .map(|hole| ring(sketch, hole, true))
         .collect::<Result<Vec<_>, _>>()?;
     holes.sort_by_key(|hole| hole.entries.iter().map(|entry| entry.curve).min());
-    Ok(std::iter::once(exterior).chain(holes).collect())
+    Ok(ProfileRegion {
+        loops: std::iter::once(exterior).chain(holes).collect(),
+        open_curve: face
+            .open
+            .iter()
+            .any(|curve| matches!(sketch.entities.get(curve), Some(Entity::Curve(_)))),
+    })
 }

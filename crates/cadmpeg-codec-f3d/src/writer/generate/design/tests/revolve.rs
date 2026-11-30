@@ -1060,3 +1060,24 @@ fn one_region_of_two_is_turned_as_that_region() {
         Err("its profile has several regions".to_owned())
     );
 }
+
+/// A line inside the profile region that bounds nothing is no entry of the
+/// Revolve's loops.
+#[test]
+fn an_open_curve_inside_the_turned_region_is_named() {
+    let mut sketch = profile(&tube(), Some(0.0));
+    let middle = f64::midpoint(INNER, OUTER);
+    sketch.entity(
+        "open",
+        PlanarCurve::Line {
+            start: Plane::Xz.at(middle, 0.25 * HEIGHT),
+            end: Plane::Xz.at(middle, 0.75 * HEIGHT),
+        },
+        &[],
+    );
+    let ir = design(revolved(&tube()), sketch, revolve(Some(axis("axis"))));
+    assert_eq!(decided(&ir), Ok(4));
+    let (report, _) = write(&ir);
+    let residual = loss(&report, "export/record.residual-unavailable").join("\n");
+    assert!(residual.contains("DR-654"), "{residual}");
+}

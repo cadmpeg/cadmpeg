@@ -40,6 +40,14 @@ pub(super) const FIRST_SELECTION_IDENTITY: u64 = 4;
 /// The key of the first side-face entry.
 const FIRST_SIDE_KEY: u64 = 3;
 
+/// The residual entry of a profile whose region holds an open curve of its
+/// sketch: the loops of its region identity record `regions` omit the curve.
+pub(super) fn open_curve_entry(regions: u32) -> String {
+    format!(
+        "record {regions} (the profile loops list no piece of a sketch curve that ends inside the profile region, f3d-open-items.md DR-654)"
+    )
+}
+
 /// The scope, its record-timestamp table, its item-tail companion and its
 /// tracked-results table.
 #[derive(Clone, Debug)]

@@ -13,7 +13,6 @@ use cadmpeg_ir::design::ops::swept::{Extrude, Revolve};
 use cadmpeg_ir::design::options::ProfileRef;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
-use cadmpeg_ir::design::regions::Arrangements;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::document::CadIr;
@@ -21,7 +20,7 @@ use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::sketches::SketchId;
 
-use super::extrude::profile::{profile, ProfileLoop};
+use super::extrude::profile::{profile, ProfileRegion};
 use super::extrude::{self, ExtrudePlan};
 use super::parameters::{OwnedParameter, ParameterPlan};
 use super::revolve::{self, RevolvePlan};
@@ -318,13 +317,11 @@ pub(super) fn plan<'a>(
         }
         chain.push((position, feature, operation));
     }
-    let arrangements = Arrangements::default();
     let rows = |position: usize, feature: &'a FeatureId, body, items_before| Rows {
         target,
         scope,
         features,
         sketches,
-        arrangements: &arrangements,
         feature,
         position,
         ends: run.ends,
@@ -408,7 +405,6 @@ pub(super) fn rolled_back<'a>(
         scope,
         features,
         sketches,
-        arrangements: &Arrangements::default(),
         feature,
         position,
         ends: true,
@@ -444,8 +440,6 @@ pub(super) struct Rows<'a, 'p> {
     scope: &'a DesignScope,
     features: &'p [&'a FeatureId],
     pub(super) sketches: &'p SketchPlan<'a>,
-    /// The arrangements of the sketches of `target`.
-    arrangements: &'p Arrangements,
     pub(super) feature: &'a FeatureId,
     /// The feature's position in `features`.
     position: usize,
@@ -474,9 +468,9 @@ pub(super) struct Profiled<'a, 'p> {
     /// one for each `Sketch` item and each `WorkPlane` item before them, two
     /// for each geometry item.
     pub(super) preceding: usize,
-    /// The loops of the profile region in stored order: the exterior loop
+    /// The profile region. Its loops are in stored order: the exterior loop
     /// in ring order from the curve of side token `3`, then the holes.
-    pub(super) loops: Vec<ProfileLoop>,
+    pub(super) region: ProfileRegion,
     /// The linear tolerance, in mm.
     pub(super) linear: f64,
 }
@@ -502,9 +496,10 @@ impl<'a, 'p> Rows<'a, 'p> {
         }
         let linear = target.tolerances.linear.get().max(MIN_LINEAR_TOLERANCE);
         let arrangement = self
+            .sketches
             .arrangements
             .get(&target.design.sketch_entities, planned.sketch)?;
-        let loops = profile(planned, &arrangement, selection)?;
+        let region = profile(planned, &arrangement, selection)?;
         if planned.mirrored {
             return Err("its sketch is written mirrored on its origin plane");
         }
@@ -521,7 +516,7 @@ impl<'a, 'p> Rows<'a, 'p> {
                     .filter(|plane| plane.first < after)
                     .count()
                 + 2 * self.items_before,
-            loops,
+            region,
             linear,
         })
     }
