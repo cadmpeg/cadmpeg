@@ -3161,7 +3161,7 @@ pub(super) fn project(
                 crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence)),
                 ProceduralSurfaceDefinition::Exact(
                     cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::from_legacy_intervals(
-                        u_range, v_range, 0, None,
+                        u_range, v_range, None, None,
                     ),
                 ),
                 Some(RecordBounds::from_finite([

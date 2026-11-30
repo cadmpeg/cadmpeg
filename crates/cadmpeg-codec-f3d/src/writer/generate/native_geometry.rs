@@ -601,7 +601,9 @@ fn native_procedural_surface_definition(
                             native_f64(bytes, *value);
                         }
                     }
-                    native_i64(bytes, *extension);
+                    // The Fusion record requires this integer. An unstated
+                    // extension is still that record, with zero in the slot.
+                    native_i64(bytes, extension.unwrap_or(0));
                 }
             }
             bytes.push(0x10);

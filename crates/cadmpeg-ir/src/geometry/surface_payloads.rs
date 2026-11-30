@@ -1273,11 +1273,13 @@ impl ExactSurfacePayload {
     }
 
     /// Build a legacy construction from admitted U and V parameter intervals.
+    ///
+    /// `extension` is the ASM integer when the source stated one.
     #[must_use]
     pub fn from_legacy_intervals(
         u: IncreasingParameterInterval,
         v: IncreasingParameterInterval,
-        extension: i64,
+        extension: Option<i64>,
         cache: Option<LegacyCache>,
     ) -> Self {
         Self {

@@ -94,7 +94,7 @@ fn procedural_surface_stores_hold_their_admitted_construction_records() {
     // Admission tests finiteness; the store tests the range order.
     let spline = ExactSpline::Legacy {
         ranges: [[0.0, 1.0], [-2.0, 2.0]],
-        extension: 0,
+        extension: None,
         cache: None,
     };
     let exact = ExactSurfacePayload::try_new(spline.clone()).unwrap();
@@ -103,7 +103,7 @@ fn procedural_surface_stores_hold_their_admitted_construction_records() {
         assert_eq!(
             ExactSurfacePayload::try_new(ExactSpline::Legacy {
                 ranges,
-                extension: 0,
+                extension: None,
                 cache: None,
             })
             .unwrap_err(),

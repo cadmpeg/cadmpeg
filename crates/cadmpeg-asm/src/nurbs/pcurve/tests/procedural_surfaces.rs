@@ -699,7 +699,7 @@ fn exact_surface_uses_leading_cache_ranges_then_extension() {
             assert!((ranges[0][1] - 2.0).abs() < f64::EPSILON);
             assert!((ranges[1][0] - -3.0).abs() < f64::EPSILON);
             assert!((ranges[1][1] - 4.0).abs() < f64::EPSILON);
-            assert_eq!(extension, 9);
+            assert_eq!(extension, Some(9));
             assert!((fit_tolerance - 0.01).abs() < f64::EPSILON * 10.0);
         }
     }

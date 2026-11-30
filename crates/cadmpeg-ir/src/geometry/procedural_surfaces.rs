@@ -72,8 +72,16 @@ pub enum ExactSpline<R = f64> {
     Legacy {
         /// Ordered U and V parameter ranges.
         ranges: [[R; 2]; 2],
-        /// Native ASM extension integer following the ranges.
-        extension: i64,
+        /// ASM extension integer read after the ranges.
+        ///
+        /// `None` means the source did not state one. A stated zero stays
+        /// zero: absence and zero are different facts.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_exact_extension"
+        )]
+        extension: Option<i64>,
         /// Solved-cache fit contract this layout states itself.
         #[serde(
             default,
@@ -663,4 +671,5 @@ pub enum TaperSurfaceKind<R = f64, V = Vector3> {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_cache, LegacyCache, "cache");
+cadmpeg_core::named_optional_field!(deserialize_exact_extension, i64, "extension");
 cadmpeg_core::named_optional_field!(deserialize_record, UnknownId, "record");

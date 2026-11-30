@@ -1504,7 +1504,7 @@ mod route_tests {
                 cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::try_new(
                     cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
                         ranges: [[0.0, 1.0], [0.0, 1.0]],
-                        extension: 0,
+                        extension: None,
                         cache: None,
                     },
                 )

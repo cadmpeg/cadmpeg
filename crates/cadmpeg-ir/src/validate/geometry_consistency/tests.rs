@@ -999,7 +999,7 @@ fn procedural_surface_carrier_requires_its_exact_owner() {
         id: construction.clone(),
         definition: ProceduralSurfaceDefinition::Exact(crate::geometry::surface_payloads::ExactSurfacePayload::try_new(crate::geometry::procedural_surfaces::ExactSpline::Legacy {
                 ranges: [[0.0, 1.0], [0.0, 1.0]],
-                extension: 0,
+                extension: None,
     cache: None,
 }).unwrap()),
         cache_fit_tolerance: None,
@@ -1402,7 +1402,7 @@ fn pcurve_surface_mismatch_is_flagged() {
             crate::geometry::surface_payloads::ExactSurfacePayload::try_new(
                 crate::geometry::procedural_surfaces::ExactSpline::Legacy {
                     ranges: [[0.0, 1.0], [0.0, 1.0]],
-                    extension: 0,
+                    extension: None,
                     cache: None,
                 },
             )

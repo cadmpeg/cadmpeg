@@ -4056,7 +4056,7 @@ fn exact_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
         DecodedProceduralSurfaceDefinition::Exact {
             spline: cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
                 ranges: parameter_ranges,
-                extension,
+                extension: Some(extension),
                 cache: None,
             },
         },

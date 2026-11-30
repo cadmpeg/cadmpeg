@@ -302,7 +302,7 @@ fn typed_support_definition_supplies_the_cache_fit() {
         definition: ProceduralSurfaceDefinition::Exact(
             crate::geometry::surface_payloads::ExactSurfacePayload::try_new(crate::geometry::procedural_surfaces::ExactSpline::Legacy {
                 ranges: [[0.0, 4.0], [0.0, 4.0]],
-                extension: 0,
+                extension: None,
                 cache: None,
             }).unwrap()
         ),

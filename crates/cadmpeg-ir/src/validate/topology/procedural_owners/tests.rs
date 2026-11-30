@@ -19,7 +19,7 @@ fn cube_with_procedural(users: &[usize]) -> crate::CadIr {
     let definition = ProceduralSurfaceDefinition::Exact(
         ExactSurfacePayload::try_new(ExactSpline::Legacy {
             ranges: [[0.0, 1.0], [0.0, 1.0]],
-            extension: 0,
+            extension: None,
             cache: None,
         })
         .unwrap(),

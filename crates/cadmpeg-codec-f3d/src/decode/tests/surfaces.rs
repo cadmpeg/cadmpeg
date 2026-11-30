@@ -177,7 +177,7 @@ fn generated_exact_spline_surfaces_decode_and_write_source_less() {
                 cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::try_new(
                     ExactSpline::Legacy {
                         ranges: [[-2.0, 3.0], [-4.0, 5.0]],
-                        extension: 7,
+                        extension: Some(7),
                         cache: Some(
                             cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(0.015)
                                 .expect("fit tolerance")
@@ -211,7 +211,7 @@ fn generated_exact_spline_surfaces_decode_and_write_source_less() {
                 cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::try_new(
                     ExactSpline::Legacy {
                         ranges: [[-2.0, 3.0], [-4.0, 5.0]],
-                        extension: 7,
+                        extension: Some(7),
                         cache: Some(
                             cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(0.015)
                                 .expect("fit tolerance")

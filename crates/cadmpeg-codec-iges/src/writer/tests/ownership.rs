@@ -66,7 +66,7 @@ fn exact_surface_export_keeps_its_active_rectangle() {
                 ProceduralSurfaceDefinition::Exact(ExactSurfacePayload::from_legacy_intervals(
                     IncreasingParameterInterval::new([0.0, 3.0]).unwrap(),
                     IncreasingParameterInterval::new([1.0, 4.0]).unwrap(),
-                    0,
+                    None,
                     None,
                 )),
                 None,

@@ -230,7 +230,7 @@ fn an_exact_spline_layout_carries_only_the_keys_its_own_arm_owns() {
     };
     let legacy = ExactSurfacePayload::try_new(ExactSpline::Legacy {
         ranges: [[0.0, 1.0]; 2],
-        extension: 0,
+        extension: None,
         cache: None,
     })
     .unwrap();
@@ -240,9 +240,15 @@ fn an_exact_spline_layout_carries_only_the_keys_its_own_arm_owns() {
     )
     .unwrap();
     assert_eq!(
-        ExactSurfacePayload::from_legacy_intervals(interval, interval, 0, None),
+        ExactSurfacePayload::from_legacy_intervals(interval, interval, None, None),
         legacy
     );
+    let stated_zero = ExactSurfacePayload::try_new(ExactSpline::Legacy {
+        ranges: [[0.0, 1.0]; 2],
+        extension: Some(0),
+        cache: None,
+    })
+    .unwrap();
     let revision = ExactSurfacePayload::try_new(ExactSpline::Revision {
         intervals: [[Some(0.0), Some(1.0)]; 2],
         extension: 0,
@@ -252,8 +258,21 @@ fn an_exact_spline_layout_carries_only_the_keys_its_own_arm_owns() {
 
     let legacy_wire = json::to_value(&legacy).unwrap();
     assert_eq!(legacy_wire["spline"]["kind"], cadmpeg_core::json!("legacy"));
+    assert!(legacy_wire["spline"].get("extension").is_none());
     assert!(legacy_wire.get("parameters").is_none());
     assert!(legacy_wire.get("revision_form").is_none());
+    let zero_wire = json::to_value(&stated_zero).unwrap();
+    assert_eq!(zero_wire["spline"]["extension"], cadmpeg_core::json!(0));
+    assert_eq!(
+        json::from_value::<ExactSurfacePayload>(zero_wire).unwrap(),
+        stated_zero
+    );
+    let mut null_extension = legacy_wire.clone();
+    null_extension["spline"]["extension"] = cadmpeg_core::json!(null);
+    let error = json::from_value::<ExactSurfacePayload>(null_extension)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("extension"), "{error}");
     let revision_wire = json::to_value(&revision).unwrap();
     assert_eq!(
         revision_wire["spline"]["kind"],
@@ -296,7 +315,7 @@ fn exact_and_compound_payloads_reject_nonfinite_nested_parameters() {
     let exact = |range| {
         ExactSurfacePayload::try_new(ExactSpline::Legacy {
             ranges: [range, [0.0, 1.0]],
-            extension: 0,
+            extension: None,
             cache: None,
         })
     };
