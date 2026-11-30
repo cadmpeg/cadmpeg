@@ -66,37 +66,30 @@ fn typed_profile_regions_preserve_holes_and_refuse_ambiguous_loops() {
             SketchEntity::new(
                 neutral_sketch_curve_id(&sketch_id, id, 0),
                 sketch_id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                    center: Point2::new(0.0, 0.0),
-                    radius: Length::new(radius).unwrap(),
-                })
-                .unwrap(),
+                SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap())
+                    .unwrap(),
             )
         })
         .collect();
     let mut sketches = [Sketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(
-            entities
-                .iter()
-                .map(|entity| {
-                    vec![SketchEntityUse {
-                        entity: entity.id().clone(),
-                        reversed: false,
-                    }]
-                })
-                .collect::<Vec<_>>(),
-        )
-        .unwrap(),
+        profiles: entities
+            .iter()
+            .map(|entity| {
+                vec![SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed: false,
+                }]
+            })
+            .collect::<Vec<_>>(),
         native_ref: None,
     }];
     let mut first = selection(10, 0, 11, true);
@@ -146,9 +139,9 @@ fn typed_profile_regions_preserve_holes_and_refuse_ambiguous_loops() {
     selections[0].groups[0].region[1].entries[0].primary_id = 11;
     assert!(resolve(&sketches, &selections).is_none());
     selections[0].groups[0].region[1].entries[0].primary_id = 12;
-    let mut profiles = sketches[0].profiles.iter().cloned().collect::<Vec<_>>();
+    let mut profiles = sketches[0].profiles.clone();
     profiles.push(profiles[0].clone());
-    sketches[0].profiles = cadmpeg_ir::sketches::SketchProfiles::try_from(profiles).unwrap();
+    sketches[0].profiles = profiles;
     assert!(resolve(&sketches, &selections).is_none());
 }
 
@@ -169,37 +162,30 @@ fn typed_profile_without_a_scope_placement_joins_the_container_its_scope_record_
             SketchEntity::new(
                 neutral_sketch_curve_id(&sketch_id, id, 0),
                 sketch_id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                    center: Point2::new(0.0, 0.0),
-                    radius: Length::new(radius).unwrap(),
-                })
-                .unwrap(),
+                SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap())
+                    .unwrap(),
             )
         })
         .collect();
     let sketches = [Sketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(
-            entities
-                .iter()
-                .map(|entity| {
-                    vec![SketchEntityUse {
-                        entity: entity.id().clone(),
-                        reversed: false,
-                    }]
-                })
-                .collect::<Vec<_>>(),
-        )
-        .unwrap(),
+        profiles: entities
+            .iter()
+            .map(|entity| {
+                vec![SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed: false,
+                }]
+            })
+            .collect::<Vec<_>>(),
         native_ref: None,
     }];
     let resolve = |placements: &[DesignSketchPlacement], containers: Vec<u32>| {
@@ -253,37 +239,30 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
             SketchEntity::new(
                 neutral_sketch_curve_id(&sketch_id, id, 0),
                 sketch_id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                    center: Point2::new(0.0, 0.0),
-                    radius: Length::new(radius).unwrap(),
-                })
-                .unwrap(),
+                SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap())
+                    .unwrap(),
             )
         })
         .collect();
     let sketches = [Sketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(
-            entities
-                .iter()
-                .map(|entity| {
-                    vec![SketchEntityUse {
-                        entity: entity.id().clone(),
-                        reversed: false,
-                    }]
-                })
-                .collect::<Vec<_>>(),
-        )
-        .unwrap(),
+        profiles: entities
+            .iter()
+            .map(|entity| {
+                vec![SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed: false,
+                }]
+            })
+            .collect::<Vec<_>>(),
         native_ref: None,
     }];
 
@@ -416,37 +395,30 @@ fn two_circle_profile_fixture() -> (
             SketchEntity::new(
                 neutral_sketch_curve_id(&sketch_id, id, 0),
                 sketch_id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                    center: Point2::new(x * 10.0, 0.0),
-                    radius: Length::new(1.0).unwrap(),
-                })
-                .unwrap(),
+                SketchGeometry::circle(Point2::new(x * 10.0, 0.0), Length::new(1.0).unwrap())
+                    .unwrap(),
             )
         })
         .collect();
     let sketches = [Sketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(
-            entities
-                .iter()
-                .map(|entity| {
-                    vec![SketchEntityUse {
-                        entity: entity.id().clone(),
-                        reversed: false,
-                    }]
-                })
-                .collect::<Vec<_>>(),
-        )
-        .unwrap(),
+        profiles: entities
+            .iter()
+            .map(|entity| {
+                vec![SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed: false,
+                }]
+            })
+            .collect::<Vec<_>>(),
         native_ref: None,
     }];
     (group, placements, sketch_id, curves, entities, sketches)

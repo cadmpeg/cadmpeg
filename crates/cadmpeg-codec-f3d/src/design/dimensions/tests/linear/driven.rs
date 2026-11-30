@@ -179,7 +179,7 @@ fn a_driven_text_style_makes_the_constraint_driven() {
     } = exact_pair();
     let project = |annotation_frames: &[DesignDimensionAnnotationFrame],
                    presentation_frames: &[DesignDimensionPresentationFrame]| {
-        crate::design::dimensions::project_dimension_constraints_with_presentations(
+        crate::design::dimensions::project_dimension_constraints(
             &crate::design::dimensions::DimensionConstraintInputs {
                 placements: std::slice::from_ref(&placement),
                 parameters: std::slice::from_ref(&parameter),

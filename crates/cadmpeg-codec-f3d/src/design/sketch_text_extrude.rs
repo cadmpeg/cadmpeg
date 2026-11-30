@@ -2,11 +2,11 @@
 //! Sketch-text profiles of `Extrude` scopes.
 
 use crate::design::extrusions::Extrusion;
+use crate::design::sketches::SketchEntity;
 use crate::ids::native_stream;
 use crate::records::sketch_geometry::SketchText;
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::SketchEntity;
 
 /// One sketch-profile operand whose `N+3` record is a text selection.
 #[derive(Debug, Clone, Copy)]

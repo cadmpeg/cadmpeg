@@ -384,6 +384,7 @@ fn oriented_direction_for_selection(
     reversed: bool,
     selection: Option<u32>,
 ) -> Option<cadmpeg_ir::features::geometry::FeatureDirection3> {
+    use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
     use cadmpeg_ir::features::extents::AngularTermination;
     use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
     use cadmpeg_ir::features::operation_settings::BooleanOp;
@@ -391,10 +392,7 @@ fn oriented_direction_for_selection(
     use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveConstruction, RevolveExtent};
     use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
-    use cadmpeg_ir::sketches::{
-        Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-        SketchGeometryDefinition, SketchId, SketchPlacement,
-    };
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:scope#12",
@@ -427,18 +425,13 @@ fn oriented_direction_for_selection(
     let entity = SketchEntity::new(
         SketchEntityId::mint("generated:test:sketch-entity#1").unwrap(),
         sketch_id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(start[0], start[1]),
-            end: Point2::new(end[0], end[1]),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1])).unwrap(),
     );
     let mut sketch = Sketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
@@ -451,19 +444,13 @@ fn oriented_direction_for_selection(
             }]]
         } else {
             Vec::new()
-        }
-        .try_into()
-        .unwrap(),
+        },
         native_ref: None,
     };
     let extra = SketchEntity::new(
         SketchEntityId::mint("generated:test:sketch-entity#2").unwrap(),
         sketch_id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(-10.0, 0.0),
-            end: Point2::new(10.0, 0.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(-10.0, 0.0), Point2::new(10.0, 0.0)).unwrap(),
     );
     if selection.is_some() {
         sketch.profiles = vec![
@@ -475,9 +462,7 @@ fn oriented_direction_for_selection(
                 entity: extra.id().clone(),
                 reversed: false,
             }],
-        ]
-        .try_into()
-        .unwrap();
+        ];
     }
     let profile = match selection {
         Some(0) => PlanarProfileRef::sketch_profiles(sketch_id.clone(), vec![0]).unwrap(),

@@ -1,35 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::sketches::{Sketch, SketchEntityUse};
 use cadmpeg_ir::features::profiles::SketchProfileRegion;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{Sketch, SketchEntityId, SketchEntityUse, SketchId, SketchPlacement};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 fn whole_sketch_test_sketch(profile_count: u32) -> Sketch {
     let mut sketch = Sketch {
         id: SketchId::mint("synthetic:test:sketch#whole").unwrap(),
         name: None,
-        configuration: None,
         visible: None,
         native_ref: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: Vec::new(),
     };
-    sketch.profiles = cadmpeg_ir::sketches::SketchProfiles::try_from(
-        (0..profile_count)
-            .map(|index| {
-                vec![SketchEntityUse {
-                    entity: SketchEntityId::mint(format!("synthetic:test:curve#{index}")).unwrap(),
-                    reversed: false,
-                }]
-            })
-            .collect::<Vec<_>>(),
-    )
-    .unwrap();
+    sketch.profiles = (0..profile_count)
+        .map(|index| {
+            vec![SketchEntityUse {
+                entity: SketchEntityId::mint(format!("synthetic:test:curve#{index}")).unwrap(),
+                reversed: false,
+            }]
+        })
+        .collect::<Vec<_>>();
     sketch
 }
 

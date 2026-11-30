@@ -188,6 +188,7 @@ fn notes(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
         native,
+        &crate::design::sketches::Sketches::default(),
     )
     .unwrap();
     report

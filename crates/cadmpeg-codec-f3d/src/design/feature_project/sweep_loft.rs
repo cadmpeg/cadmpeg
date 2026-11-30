@@ -4,6 +4,9 @@
 use crate::design::face_resolve::resolved_historical_face_group;
 use crate::design::face_resolve::resolved_loft_edge_profile_group;
 use crate::design::face_resolve::resolved_profile_face_group;
+use crate::design::sketches::{
+    SpatialSketchEntityUse, SpatialSketchGeometry, SpatialSketchProfile,
+};
 
 use crate::design::feature_project::resolved_loft_path;
 use crate::design::feature_project::unique_feature_match;
@@ -75,8 +78,9 @@ pub(super) fn loft_sketch_point(
             .iter()
             .filter(|entity| entity.native_ref.as_deref() == Some(point.id.as_str())),
     )?;
-    let cadmpeg_ir::sketches::SketchGeometryDefinition::Point { position } =
-        entity.geometry.definition()
+    let crate::design::sketches::SketchGeometry::Curve(
+        cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(position),
+    ) = &entity.geometry
     else {
         return None;
     };
@@ -577,13 +581,11 @@ pub(in crate::design) fn project_fixed_sweep(
 
 pub(super) fn spatial_sketch_entity_endpoints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    entity: &cadmpeg_ir::sketches::SpatialSketchEntity,
+    entity: &crate::design::sketches::SpatialSketchEntity,
 ) -> Result<Option<[Point3; 2]>, CodecError> {
-    use cadmpeg_ir::sketches::SpatialSketchGeometryDefinition;
-
-    match entity.geometry.definition() {
-        SpatialSketchGeometryDefinition::Line { start, end } => Ok(Some([start.get(), end.get()])),
-        SpatialSketchGeometryDefinition::Arc {
+    match &entity.geometry {
+        SpatialSketchGeometry::Line { start, end } => Ok(Some([start.get(), end.get()])),
+        SpatialSketchGeometry::Arc {
             center,
             normal,
             reference_direction,
@@ -602,7 +604,7 @@ pub(super) fn spatial_sketch_entity_endpoints(
             };
             Ok(Some([at(start_angle.get()), at(end_angle.get())]))
         }
-        SpatialSketchGeometryDefinition::Nurbs { curve } if !curve.periodic() => {
+        SpatialSketchGeometry::Nurbs { curve } if !curve.periodic() => {
             let Ok(degree) = usize::try_from(curve.degree()) else {
                 return Ok(None);
             };
@@ -632,26 +634,18 @@ pub(super) fn spatial_sketch_entity_endpoints(
 /// exhausts `budget`.
 pub(in crate::design) fn closed_spatial_sketch_profiles(
     ctx: &DecodeContext<'_>,
-    entities: &[&cadmpeg_ir::sketches::SpatialSketchEntity],
+    entities: &[&crate::design::sketches::SpatialSketchEntity],
     tolerance: f64,
     budget: &cadmpeg_core::decode::WorkBudget,
-) -> Result<Option<Vec<cadmpeg_ir::sketches::SpatialSketchProfile>>, CodecError> {
-    use cadmpeg_ir::sketches::{
-        SpatialSketchEntityUse, SpatialSketchGeometryDefinition, SpatialSketchProfile,
-    };
-
+) -> Result<Option<Vec<crate::design::sketches::SpatialSketchProfile>>, CodecError> {
     if !tolerance.is_finite() || tolerance <= 0.0 {
         return Ok(Some(Vec::new()));
     }
     let mut profiles = Vec::new();
     let mut edges = Vec::new();
-    for entity in entities
-        .iter()
-        .copied()
-        .filter(|entity| !entity.construction)
-    {
-        match entity.geometry.definition() {
-            SpatialSketchGeometryDefinition::Circle {
+    for entity in entities.iter().copied() {
+        match &entity.geometry {
+            SpatialSketchGeometry::Circle {
                 center,
                 normal,
                 reference_direction,
@@ -661,7 +655,7 @@ pub(in crate::design) fn closed_spatial_sketch_profiles(
                     entity: entity.id().clone(),
                     reversed: false,
                 }];
-                if let Ok(profile) = SpatialSketchProfile::try_new(
+                if let Some(profile) = SpatialSketchProfile::new(
                     center.get(),
                     *normal.as_raw(),
                     *reference_direction.as_raw(),
@@ -775,10 +769,10 @@ pub(in crate::design) fn closed_spatial_sketch_profiles(
                 reversed,
             });
         }
-        if let Ok(profile) = SpatialSketchProfile::try_new(origin, normal, u_axis, boundary) {
+        if let Some(profile) = SpatialSketchProfile::new(origin, normal, u_axis, boundary) {
             profiles.push(profile);
         }
     }
-    profiles.sort_by(|a, b| a.boundary()[0].entity.cmp(&b.boundary()[0].entity));
+    profiles.sort_by(|a, b| a.boundary[0].entity.cmp(&b.boundary[0].entity));
     Ok(Some(profiles))
 }

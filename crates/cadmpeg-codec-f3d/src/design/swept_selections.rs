@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What extrusions and revolutions select as their profiles, axes and limits.
 
+use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
@@ -9,7 +11,7 @@ use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalFaceId};
-use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchGeometryDefinition, SketchId};
+use cadmpeg_ir::sketches::SketchId;
 
 use crate::design::extrude_travel::LimitGroups;
 use crate::design::extrusions::Extrusion;
@@ -393,8 +395,8 @@ fn sole_region(
         entity.sketch == sketch.id
             && !entity.construction
             && !matches!(
-                entity.geometry.definition(),
-                SketchGeometryDefinition::Point { .. }
+                &entity.geometry,
+                SketchGeometry::Curve(PlanarCurve::Point(_))
             )
             && !outer.iter().any(|usage| usage.entity == *entity.id())
     };

@@ -6,13 +6,14 @@ use super::{
     ScopedExtrudeProfileResolution,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
+use crate::design::sketches::Sketch;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
-use cadmpeg_ir::sketches::{Sketch, SketchEntityId};
+use cadmpeg_ir::sketches::SketchEntityId;
 
 pub(super) fn resolve(
     group: &DesignConstructionOperandGroup,
@@ -144,7 +145,7 @@ pub(super) fn resolve_stale(
                     return Ok(None);
                 }
                 named.push(entity.clone());
-                members.push(cadmpeg_ir::sketches::SketchEntityUse {
+                members.push(crate::design::sketches::SketchEntityUse {
                     entity,
                     reversed: direction == 1,
                 });

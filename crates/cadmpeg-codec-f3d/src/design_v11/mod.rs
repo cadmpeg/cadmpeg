@@ -96,6 +96,8 @@ use crate::loss::F3dLossCode;
 pub(crate) struct Sources<'a> {
     /// The stored records of the document.
     pub(crate) records: &'a Records,
+    /// The sketches of the document.
+    pub(crate) sketches: &'a crate::design::sketches::Sketches,
     /// The archive of the document.
     pub(crate) scan: &'a ContainerScan<'a>,
     /// The ASM history of each parameter scope that binds one, by scope id.
@@ -151,8 +153,17 @@ pub(crate) fn project(
         &records.design_sketch_placements,
         &mut Vec::new(),
     );
-    if ir.model.sketches.is_empty()
-        && ir.model.spatial_sketches.is_empty()
+    let merged;
+    let sketches = match sources {
+        Some(sources) => sources.sketches,
+        // The decode of each document raises the losses of this read.
+        None => {
+            merged = records.sketches(ctx, &stored, ir.tolerances.linear.get())?;
+            &merged
+        }
+    };
+    if sketches.planar.is_empty()
+        && sketches.spatial.is_empty()
         && timelines
             .iter()
             .all(|timeline| timeline.frame().items().is_empty())

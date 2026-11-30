@@ -1220,26 +1220,10 @@ fn the_design_point_keeps_the_stored_flag_lanes() {
         "closure": {"selector": 0, "state": 0}, "companion": {"incident_curves": []}
     }))
     .unwrap();
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model = model;
-    crate::test_support::with_decode_context(|ctx| {
-        ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
-            .set_arena(ctx, "sketch_points", &[point])
-            .unwrap();
-        super::super::project(
-            ctx,
-            &mut ir,
-            cadmpeg_core::decode::DecodeDepth::Design,
-            &crate::design_v11::joint::RootOperands::new(),
-            None,
-            &mut Vec::new(),
-        )
-        .unwrap();
-    });
-    let point = ir
-        .design
-        .sketch_entities
+    let incidence = super::Incidence::from_records(&[], std::slice::from_ref(&point));
+    let (out, _) = restated(&model, &incidence);
+    let point = out
+        .entities
         .iter()
         .find(|point| point.id.as_str() == entity("p1"))
         .unwrap();

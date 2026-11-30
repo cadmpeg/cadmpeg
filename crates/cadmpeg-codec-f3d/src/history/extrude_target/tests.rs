@@ -8,7 +8,7 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::extrusion::{extrusion, travel};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::sketches::{SketchId, SketchPlacement};
+use cadmpeg_ir::sketches::SketchId;
 
 const LINEAR_TOLERANCE: f64 = 1.0e-8;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
@@ -84,9 +84,8 @@ fn fixture() -> (
     let sketch = Sketch {
         id: SketchId::mint("f3d:test:sketch#180").unwrap(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),

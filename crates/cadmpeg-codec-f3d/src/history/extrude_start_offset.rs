@@ -4,6 +4,7 @@
 //! The stored offset of a selected-face start runs along the outward normal
 //! of the start face. The neutral offset runs along the travel direction.
 
+use crate::design::sketches::Sketch;
 use std::collections::HashMap;
 
 use cadmpeg_ir::features::extents::{ExtrudeDirection, ExtrudeStart};
@@ -12,7 +13,6 @@ use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::Sketch;
 
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use crate::records::feature::scope::DesignParameterScope;
@@ -28,7 +28,7 @@ pub(crate) fn travel(
         ExtrudeDirection::ProfileNormal {} | ExtrudeDirection::ReversedProfileNormal {} => {
             let sketch = crate::design::face_resolve::extrude_profile_sketch_id(profile)
                 .and_then(|id| sketches.iter().find(|sketch| sketch.id == *id))?;
-            let (_, normal, _) = sketch.resolved_placement()?;
+            let crate::design::sketches::SketchFrame { normal, .. } = sketch.frame;
             if matches!(direction, ExtrudeDirection::ReversedProfileNormal {}) {
                 normal.get().scale(-1.0)
             } else {

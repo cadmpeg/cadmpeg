@@ -15,10 +15,6 @@ use cadmpeg_ir::features::Feature;
 use cadmpeg_ir::geometry::Surface;
 use cadmpeg_ir::products::{AssemblyJoint, Occurrence};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchConstraint, SketchEntity, SpatialSketch, SpatialSketchConstraint,
-    SpatialSketchEntity,
-};
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, Face, Region, Shell};
 use cadmpeg_ir::units::Tolerances;
@@ -294,12 +290,6 @@ pub(super) struct DesignModel {
     pub(super) feature_input_topologies: Vec<FeatureInputTopology>,
     pub(super) feature_result_topologies:
         Vec<cadmpeg_ir::features::evaluation::FeatureResultTopology>,
-    pub(super) sketches: Vec<Sketch>,
-    pub(super) sketch_entities: Vec<SketchEntity>,
-    pub(super) sketch_constraints: Vec<SketchConstraint>,
-    pub(super) spatial_sketches: Vec<SpatialSketch>,
-    pub(super) spatial_sketch_entities: Vec<SpatialSketchEntity>,
-    pub(super) spatial_sketch_constraints: Vec<SpatialSketchConstraint>,
 }
 
 impl DesignModel {
@@ -312,12 +302,6 @@ impl DesignModel {
             assets,
             feature_input_topologies,
             feature_result_topologies,
-            sketches,
-            sketch_entities,
-            sketch_constraints,
-            spatial_sketches,
-            spatial_sketch_entities,
-            spatial_sketch_constraints,
         } = self;
         model.features = features;
         model.history_bodies = history_bodies;
@@ -325,12 +309,6 @@ impl DesignModel {
         model.assets.extend(assets);
         model.feature_input_topologies = feature_input_topologies;
         model.feature_result_topologies = feature_result_topologies;
-        model.sketches = sketches;
-        model.sketch_entities = sketch_entities;
-        model.sketch_constraints = sketch_constraints;
-        model.spatial_sketches = spatial_sketches;
-        model.spatial_sketch_entities = spatial_sketch_entities;
-        model.spatial_sketch_constraints = spatial_sketch_constraints;
     }
 }
 
@@ -339,6 +317,8 @@ impl DesignModel {
 pub(super) struct DesignOutputs {
     pub(super) native: DesignNative,
     pub(super) model: DesignModel,
+    /// The sketches, of which the sketch arenas are a copy.
+    pub(super) sketches: crate::design::sketches::Sketches,
     /// Losses in decode order. They follow the geometry losses.
     pub(super) losses: Vec<LossNote>,
     /// Parts the design decode gave up.
@@ -1192,47 +1172,52 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         (geometry.faces, geometry.surfaces),
         &prereqs.design_types,
     );
-    let planar = crate::design::sketch_project::project_sketch_design(
+    let unprofiled_at = losses.len();
+    let mut sketches = crate::design::sketches::read(
         ctx,
-        &crate::design::sketch_project::SketchProjectInputs::new(
-            &design.design_sketch_placements,
-            &design.sketch_points,
-            &design.sketch_curve_identities,
-            &design.sketch_relations,
-            &design.sketch_texts,
-        )
-        .with_foot_origin(&foot_origin_placements),
+        &crate::design::sketches::Sources {
+            features: &crate::design::features::read(
+                &design.design_parameter_scopes,
+                &crate::design::features::ordinals(&design.design_parameter_scopes, timelines),
+                &design.design_sketch_placements,
+                &mut Vec::new(),
+            ),
+            placements: &design.design_sketch_placements,
+            foot_origin: &foot_origin_placements,
+            points: &design.sketch_points,
+            curves: &design.sketch_curve_identities,
+            texts: &design.sketch_texts,
+            surfaces: &design.sketch_surfaces,
+            relations: &design.sketch_relations,
+            parameters: &prereqs.design_parameters,
+            owners: &prereqs.design_parameter_owners,
+            companions: &design.design_parameter_companions,
+            pairs: &design.design_dimension_locus_pairs,
+            null_pairs: &design.design_dimension_null_locus_pairs,
+            groups: &design.design_dimension_locus_groups,
+            annotation_frames: &design.design_dimension_annotation_frames,
+            presentation_frames: &design.design_dimension_presentation_frames,
+            recipe_records: &design.design_dimension_recipe_records,
+            linear_tolerance: geometry.tolerances.linear.get(),
+        },
+        &mut losses,
+    )?;
+    let unprofiled = crate::design::sketch_project::close_profiles(
+        ctx,
+        &mut sketches.planar,
+        &sketches.entities,
         geometry.tolerances.linear.get(),
     )?;
-    model.sketches = planar.sketches;
-    model.sketch_entities = planar.entities;
-    let unprofiled_at = losses.len();
-    let unprofiled = planar.unprofiled;
-    let spatial = crate::design::sketch_project::project_spatial_sketch_design(
-        ctx,
-        (&design.design_sketch_placements, &foot_origin_placements),
-        &design.sketch_points,
-        &design.sketch_curve_identities,
-        &design.sketch_surfaces,
-        &design.sketch_relations,
-        crate::design::feature_project::SpatialProfileSearch {
-            linear_tolerance: geometry.tolerances.linear.get(),
-            work: crate::design::feature_project::SPATIAL_PROFILE_SEARCH_WORK,
-        },
-    )?;
-    model.spatial_sketches = spatial.sketches;
-    model.spatial_sketch_entities = spatial.entities;
-    losses.extend(spatial.losses);
     crate::design::datum::arena::bind_work_point_sketch_point_constructions(
         &mut model.features,
         &design.design_parameter_scopes,
-        &model.sketch_entities,
-        &model.spatial_sketch_entities,
+        &sketches.entities,
+        &sketches.spatial_entities,
     );
     crate::design::feature_project::hole::bind_hole_sketch_point_profiles(
         &mut model.features,
         &design.design_parameter_scopes,
-        &model.sketch_entities,
+        &sketches.entities,
     );
     let mut extrusions = crate::design::extrusions::read(
         ctx,
@@ -1267,7 +1252,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &mut extrusions,
             &design.sketch_text_extrude_candidates,
             &design.sketch_texts,
-            &model.sketch_entities,
+            &sketches.entities,
         ),
     );
     crate::design::feature_project::sweep_loft::bind_loft_sketch_point_sections(
@@ -1276,8 +1261,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             groups: &design.design_construction_operand_groups,
             entity_operands: &design.design_entity_selection_operands,
             sketch_points: &design.sketch_points,
-            sketches: &model.sketches,
-            sketch_entities: &model.sketch_entities,
+            sketches: &sketches.planar,
+            sketch_entities: &sketches.entities,
         },
     );
     let profile_work = crate::design::geometry::ProfileGeometryWork::new();
@@ -1290,10 +1275,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             operands: &design.design_entity_selection_operands,
             placements: &design.design_sketch_placements,
             curve_identities: &design.sketch_curve_identities,
-            sketches: &model.sketches,
-            sketch_entities: &model.sketch_entities,
-            spatial_sketches: &model.spatial_sketches,
-            spatial_sketch_entities: &model.spatial_sketch_entities,
+            sketches: &sketches.planar,
+            sketch_entities: &sketches.entities,
+            spatial_sketches: &sketches.spatial,
+            spatial_sketch_entities: &sketches.spatial_entities,
         },
     )?;
     crate::design::profile_select::bind_split_face_sketch_selections(
@@ -1305,10 +1290,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             operands: &design.design_entity_selection_operands,
             placements: &design.design_sketch_placements,
             curve_identities: &design.sketch_curve_identities,
-            sketches: &model.sketches,
-            sketch_entities: &model.sketch_entities,
-            spatial_sketches: &model.spatial_sketches,
-            spatial_sketch_entities: &model.spatial_sketch_entities,
+            sketches: &sketches.planar,
+            sketch_entities: &sketches.entities,
+            spatial_sketches: &sketches.spatial,
+            spatial_sketch_entities: &sketches.spatial_entities,
         },
     );
     crate::design::profile_select::bind_path_pattern_sketch_selections(
@@ -1320,10 +1305,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             operands: &design.design_entity_selection_operands,
             placements: &design.design_sketch_placements,
             curve_identities: &design.sketch_curve_identities,
-            sketches: &model.sketches,
-            sketch_entities: &model.sketch_entities,
-            spatial_sketches: &model.spatial_sketches,
-            spatial_sketch_entities: &model.spatial_sketch_entities,
+            sketches: &sketches.planar,
+            sketch_entities: &sketches.entities,
+            spatial_sketches: &sketches.spatial,
+            spatial_sketch_entities: &sketches.spatial_entities,
         },
     );
     crate::design::profile_select::bind_surface_trim_sketch_selections(
@@ -1335,10 +1320,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             operands: &design.design_entity_selection_operands,
             placements: &design.design_sketch_placements,
             curve_identities: &design.sketch_curve_identities,
-            sketches: &model.sketches,
-            sketch_entities: &model.sketch_entities,
-            spatial_sketches: &model.spatial_sketches,
-            spatial_sketch_entities: &model.spatial_sketch_entities,
+            sketches: &sketches.planar,
+            sketch_entities: &sketches.entities,
+            spatial_sketches: &sketches.spatial,
+            spatial_sketch_entities: &sketches.spatial_entities,
         },
     );
     losses.extend(
@@ -1354,10 +1339,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 entity_selection_operands: &design.design_entity_selection_operands,
                 placements: &design.design_sketch_placements,
                 curve_identities: &design.sketch_curve_identities,
-                sketches: &model.sketches,
-                sketch_entities: &model.sketch_entities,
-                spatial_sketches: &model.spatial_sketches,
-                spatial_sketch_entities: &model.spatial_sketch_entities,
+                sketches: &sketches.planar,
+                sketch_entities: &sketches.entities,
+                spatial_sketches: &sketches.spatial,
+                spatial_sketch_entities: &sketches.spatial_entities,
                 linear_tolerance: geometry.tolerances.linear.get(),
                 angular_tolerance: geometry.tolerances.angular.get(),
             },
@@ -1370,8 +1355,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     );
     crate::design::revolutions::orient(
         &mut revolutions,
-        &model.sketches,
-        &model.sketch_entities,
+        &sketches.planar,
+        &sketches.entities,
         (
             geometry.tolerances.linear.get(),
             geometry.tolerances.angular.get(),
@@ -1380,8 +1365,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     crate::design::feature_project::revolve::orient_revolve_axes(
         &mut model.features,
         &design.design_parameter_scopes,
-        &model.sketches,
-        &model.sketch_entities,
+        &sketches.planar,
+        &sketches.entities,
         (
             geometry.tolerances.linear.get(),
             geometry.tolerances.angular.get(),
@@ -1391,8 +1376,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut model.features,
         &design.design_parameter_scopes,
         &design.design_sketch_placements,
-        &model.sketches,
-        &model.spatial_sketches,
+        &sketches.planar,
+        &sketches.spatial,
     )?;
     super::mesh_operations::bind_features(
         ctx,
@@ -1403,7 +1388,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             owners: &prereqs.design_parameter_owners,
             parameters: &prereqs.design_parameters,
             placements: &design.design_sketch_placements,
-            sketches: &model.sketches,
+            sketches: &sketches.planar,
             foot_origin: &foot_origin_placements,
         },
         &mut losses,
@@ -1447,22 +1432,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_parameter_scopes,
         &mut losses,
     )?;
-    losses.extend(crate::design::sketch_names::bind_sketch_names(
-        &model.features,
-        &design.design_parameter_scopes,
-        &design.design_sketch_placements,
-        &mut model.sketches,
-        &mut model.spatial_sketches,
-    ));
-    model.spatial_sketch_constraints =
-        crate::design::sketch_project::project_spatial_sketch_constraints(
-            &design.design_sketch_placements,
-            &design.sketch_relations,
-            &design.sketch_points,
-            &design.sketch_curve_identities,
-            &design.sketch_surfaces,
-            &model.spatial_sketch_entities,
-        );
     losses.extend(
         crate::design::profile_select::face_profile_sets::bind_extrude_face_profile_sets(
             &mut extrusions,
@@ -1482,7 +1451,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &crate::design::profile_select::ExtrudeBindInputs {
                 groups: &design.design_extrude_selection_groups,
                 members: &design.design_extrude_selection_members,
-                sketches: &model.sketches,
+                sketches: &sketches.planar,
                 curve_resolution: &crate::design::profile_select::SketchCurveSelectionResolution {
                     scopes: &design.design_parameter_scopes,
                     profile_curves: &design.design_profile_curve_selections,
@@ -1490,15 +1459,15 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                     operands: &design.design_entity_selection_operands,
                     placements: &design.design_sketch_placements,
                     curve_identities: &design.sketch_curve_identities,
-                    sketches: &model.sketches,
-                    sketch_entities: &model.sketch_entities,
-                    spatial_sketches: &model.spatial_sketches,
-                    spatial_sketch_entities: &model.spatial_sketch_entities,
+                    sketches: &sketches.planar,
+                    sketch_entities: &sketches.entities,
+                    spatial_sketches: &sketches.spatial,
+                    spatial_sketch_entities: &sketches.spatial_entities,
                 },
                 resolution: crate::design::profile_select::ExtrudeProfileResolution {
-                    entities: &model.sketch_entities,
-                    spatial_sketches: &model.spatial_sketches,
-                    spatial_entities: &model.spatial_sketch_entities,
+                    entities: &sketches.entities,
+                    spatial_sketches: &sketches.spatial,
+                    spatial_entities: &sketches.spatial_entities,
                     histories: &design.asm_histories,
                     scope_histories: &scope_histories,
                     linear_tolerance: geometry.tolerances.linear.get(),
@@ -1514,8 +1483,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let unprofiled = crate::design::profile_select::unprofiled_region_losses(
         ctx,
         unprofiled,
-        &model.sketches,
-        &model.sketch_entities,
+        &sketches.planar,
+        &sketches.entities,
         geometry.tolerances.linear.get(),
     )?;
     losses.splice(
@@ -1523,12 +1492,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         crate::design::profile_select::unprofiled_curve_losses(
             unprofiled,
             &model.features,
-            &model.sketch_entities,
+            &sketches.entities,
         ),
     );
     crate::history::extrude_start_offset::orient_historical_starts(
         &mut model.features,
-        &model.sketches,
+        &sketches.planar,
         &design.design_parameter_scopes,
         &scope_histories,
         &design.asm_histories,
@@ -1536,7 +1505,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     );
     let (targets, target_losses) = crate::history::extrude_target::bind(
         &extrusions,
-        &model.sketches,
+        &sketches.planar,
         &mut crate::history::extrude_target::Inputs {
             groups: &design.design_construction_operand_groups,
             operands: &mut design.design_face_operands,
@@ -1564,73 +1533,14 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     };
     crate::design::face_resolve::bind_extrude_start_planes(
         &mut model.features,
-        &model.sketches,
+        &sketches.planar,
         &mut extrude_face_resolution,
     );
     crate::design::face_resolve::bind_extrude_target_faces(
         &mut model.features,
-        &model.sketches,
+        &sketches.planar,
         &mut extrude_face_resolution,
     );
-    model.sketch_constraints = crate::design::constraints::project_sketch_constraints(
-        ctx,
-        &design.design_sketch_placements,
-        &prereqs.design_parameters,
-        (
-            &design.sketch_points,
-            &design.sketch_curve_identities,
-            &design.sketch_texts,
-        ),
-        &design.sketch_relations,
-        &model.sketch_entities,
-    )?;
-    let constraint_inputs = crate::design::dimensions::DimensionConstraintInputs {
-        placements: &design.design_sketch_placements,
-        parameters: &prereqs.design_parameters,
-        owners: &prereqs.design_parameter_owners,
-        pairs: &design.design_dimension_locus_pairs,
-        groups: &design.design_dimension_locus_groups,
-        annotation_frames: &design.design_dimension_annotation_frames,
-        null_pairs: &design.design_dimension_null_locus_pairs,
-        companions: &design.design_parameter_companions,
-        recipe_records: &design.design_dimension_recipe_records,
-        points: &design.sketch_points,
-        curves: &design.sketch_curve_identities,
-        entities: &model.sketch_entities,
-    };
-    let dimension_constraints = if design.design_dimension_presentation_frames.is_empty() {
-        crate::design::dimensions::project_dimension_constraints(
-            &constraint_inputs,
-            &model.spatial_sketches,
-            geometry.tolerances.linear.get(),
-        )
-    } else {
-        crate::design::dimensions::project_dimension_constraints_with_presentations(
-            &constraint_inputs,
-            &design.design_dimension_presentation_frames,
-            &model.spatial_sketches,
-            geometry.tolerances.linear.get(),
-        )
-    };
-    model.sketch_constraints.extend(dimension_constraints);
-    let spatial_dimension_constraints =
-        crate::design::dimensions::project_spatial_dimension_constraints(
-            &constraint_inputs,
-            &model.spatial_sketches,
-            &model.spatial_sketch_entities,
-            geometry.tolerances.linear.get(),
-        );
-    model
-        .spatial_sketch_constraints
-        .extend(spatial_dimension_constraints);
-    crate::design::dimensions::bind_offset_dimension_parameters(
-        &mut model.sketch_constraints,
-        &prereqs.design_parameters,
-    );
-    model.sketch_constraints.sort_by(|a, b| a.id.cmp(&b.id));
-    model
-        .spatial_sketch_constraints
-        .sort_by(|a, b| a.id.cmp(&b.id));
     crate::history::face_admission::admit_feature_input_faces(
         &mut model.features,
         &model.feature_input_topologies,
@@ -1645,8 +1555,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             groups: &design.design_construction_operand_groups,
             faces: &design.design_face_operands,
             bodies: &design.design_body_recipe_operands,
-            sketches: &model.sketches,
-            entities: &model.sketch_entities,
+            sketches: &sketches.planar,
+            entities: &sketches.entities,
         },
     )?;
     selected.state(
@@ -1659,8 +1569,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             groups: &design.design_construction_operand_groups,
             placements: &design.design_sketch_placements,
             curves: &design.sketch_curve_identities,
-            sketches: &model.sketches,
-            entities: &model.sketch_entities,
+            sketches: &sketches.planar,
+            entities: &sketches.entities,
         },
     );
     crate::history::input_states::bind(
@@ -1790,6 +1700,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     Ok(DesignOutputs {
         native: design,
         model,
+        sketches,
         losses,
         given_up,
     })

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::profile_select::unprofiled_curve_losses;
+use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::loss::F3dLossCode;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::extents::{
@@ -18,20 +19,14 @@ use cadmpeg_ir::features::{
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::NonZeroLength;
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::BTreeMap;
 
 fn line(sketch: &SketchId, id: &str) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(id).unwrap(),
         sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(1.0, 0.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
     )
 }
 
@@ -137,19 +132,18 @@ fn open_curve_keeps_its_loss_without_a_selecting_feature_or_in_another_sketch() 
     assert_eq!(notes[0].code, F3dLossCode::SketchCurveUnprofiled.kind());
 }
 
-fn empty_sketch(id: SketchId) -> cadmpeg_ir::sketches::Sketch {
-    cadmpeg_ir::sketches::Sketch {
+fn empty_sketch(id: SketchId) -> crate::design::sketches::Sketch {
+    crate::design::sketches::Sketch {
         id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
             cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
             cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: Vec::new(),
         native_ref: None,
     }
 }
@@ -161,11 +155,7 @@ fn interior_intersections_report_region_boundaries_and_keep_open_curve_warnings(
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             sketch.id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start.0, start.1),
-                end: Point2::new(end.0, end.1),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
         )
     };
     let entities = vec![
@@ -213,11 +203,7 @@ fn construction_curve_keeps_an_open_chain_out_of_the_region_diagnostic() {
         SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:id#edge-{index}")).unwrap(),
             sketch.id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start.0, start.1),
-                end: Point2::new(end.0, end.1),
-            })
-            .unwrap(),
+            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
         )
         .with_construction(index == 3)
     })

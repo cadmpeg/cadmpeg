@@ -3,6 +3,8 @@
 use super::super::{bind_loft_and_revolve_sketch_selections, SketchProfileResolution};
 use super::group;
 use crate::design::revolutions::Revolution;
+use crate::design::sketches::Sketch;
+use crate::design::sketches::SketchGeometry;
 use crate::ids::neutral_sketch_id;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::sketch_placement::DesignSketchPlacement;
@@ -11,7 +13,6 @@ use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::profiles::{LoftSection, PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, LoftGuidance};
-use cadmpeg_ir::sketches::{Sketch, SketchPlacement};
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
@@ -100,14 +101,12 @@ fn binding_with_regions(
     let sketch_entities: Vec<_> = [(11, 115, 9.0), (12, 116, 2.0)]
         .into_iter()
         .map(|(id, secondary, radius)| {
-            cadmpeg_ir::sketches::SketchEntity::new(
+            crate::design::sketches::SketchEntity::new(
                 crate::ids::neutral_sketch_curve_id(&sketch_id, id, secondary),
                 sketch_id.clone(),
-                cadmpeg_ir::sketches::SketchGeometry::try_from(
-                    cadmpeg_ir::sketches::SketchGeometryDefinition::Circle {
-                        center: cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                        radius: cadmpeg_ir::scalar::Length::new(radius).unwrap(),
-                    },
+                SketchGeometry::circle(
+                    cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                    cadmpeg_ir::scalar::Length::new(radius).unwrap(),
                 )
                 .unwrap(),
             )
@@ -121,21 +120,17 @@ fn binding_with_regions(
     let sketches = [Sketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(
-            sketch_entities
-                .iter()
-                .map(|entity| {
-                    vec![cadmpeg_ir::sketches::SketchEntityUse {
-                        entity: entity.id().clone(),
-                        reversed: false,
-                    }]
-                })
-                .collect::<Vec<_>>(),
-        )
-        .unwrap(),
+        frame: crate::design::test_support::sketch_frame(),
+        profiles: sketch_entities
+            .iter()
+            .map(|entity| {
+                vec![crate::design::sketches::SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed: false,
+                }]
+            })
+            .collect::<Vec<_>>(),
         native_ref: None,
     }];
     let placements = [placement];
@@ -300,19 +295,15 @@ fn loft_compact_profile_zero_flags_bind_without_an_assumption_loss() {
 
 #[test]
 fn a_role_0x5_loft_section_of_planar_sketch_curves_binds_as_sketch_entities() {
+    use crate::design::sketches::{SketchEntity, SketchGeometry};
     use crate::ids::neutral_sketch_curve_id;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 
     let placement = super::placement();
     let sketch = neutral_sketch_id(&placement);
     let curves = [super::curve(30, 100, 101), super::curve(31, 200, 201)];
     let line = |start: (f64, f64), end: (f64, f64)| {
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(start.0, start.1),
-            end: Point2::new(end.0, end.1),
-        })
-        .unwrap()
+        SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap()
     };
     let sketch_entities = [
         SketchEntity::new(
@@ -329,10 +320,9 @@ fn a_role_0x5_loft_section_of_planar_sketch_curves_binds_as_sketch_entities() {
     let sketches = [Sketch {
         id: sketch.clone(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        frame: crate::design::test_support::sketch_frame(),
+        profiles: Vec::new(),
         native_ref: None,
     }];
     let mut section_group = group();

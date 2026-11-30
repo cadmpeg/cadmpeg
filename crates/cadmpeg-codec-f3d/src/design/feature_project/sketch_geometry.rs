@@ -12,8 +12,8 @@ pub(crate) fn bind_sketch_feature_geometry(
     features: &mut [cadmpeg_ir::features::Feature],
     scopes: &[DesignParameterScope],
     placements: &[DesignSketchPlacement],
-    sketches: &[cadmpeg_ir::sketches::Sketch],
-    spatial_sketches: &[cadmpeg_ir::sketches::SpatialSketch],
+    sketches: &[crate::design::sketches::Sketch],
+    spatial_sketches: &[crate::design::sketches::SpatialSketch],
 ) -> Result<(), CodecError> {
     use cadmpeg_ir::features::datums::{DatumPointConstruction, SketchPointSelection};
     use cadmpeg_ir::features::profiles::{LoftSection, PathRef, PlanarProfileRef, ProfileRef};

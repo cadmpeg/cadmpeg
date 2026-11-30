@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reconcile planar Extrude termination recipes with their stored caps.
 
+use crate::design::sketches::{Sketch, SketchFrame};
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
@@ -9,7 +10,6 @@ use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::Sketch;
 
 use super::output_chain::OutputChain;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
@@ -172,8 +172,8 @@ fn reconciled(
         .collect();
     let sketch = crate::design::face_resolve::extrude_profile_sketch_id(profile)
         .and_then(|id| sketches.iter().find(|sketch| sketch.id == *id))
-        .and_then(Sketch::resolved_placement);
-    let selected = sketch.and_then(|(origin, normal, _)| {
+        .map(|sketch| sketch.frame);
+    let selected = sketch.and_then(|SketchFrame { origin, normal, .. }| {
         let sweep = normal.get().scale(travel.sign()?).unit()?;
         let start = match &travel.start {
             TravelStart::ProfilePlane => Some(origin.get()),

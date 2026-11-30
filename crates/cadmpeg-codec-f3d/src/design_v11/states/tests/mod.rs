@@ -227,6 +227,7 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
     let history_owners = std::collections::HashMap::new();
     let sources = super::super::Sources {
         records: &super::super::records::Records::default(),
+        sketches: &crate::design::sketches::Sketches::default(),
         scan: &scan,
         scope_histories: &scope_histories,
         history_owners: &history_owners,

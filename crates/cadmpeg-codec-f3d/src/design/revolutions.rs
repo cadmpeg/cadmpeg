@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The revolutions of a design, as their records state them.
 
+use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::geometry::Surface;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::sketches::{Sketch, SketchEntity};
+
 use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::units::UnitVector3;
 

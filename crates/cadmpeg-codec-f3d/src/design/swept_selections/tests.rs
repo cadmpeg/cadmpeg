@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::sketches::{SketchEntityUse, SketchGeometry};
 use cadmpeg_ir::features::profiles::ProfileRef;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{
-    SketchEntityId, SketchEntityUse, SketchGeometry, SketchPlacement, SketchProfiles,
-};
+use cadmpeg_ir::sketches::SketchEntityId;
 
 use super::*;
 use crate::design::face_resolve::historical_face_selection_with_native;
@@ -32,15 +31,14 @@ fn sketch(loops: usize) -> Sketch {
     Sketch {
         id: SketchId::mint("f3d:model:sketch#1").unwrap(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: SketchProfiles::try_from(profiles.collect::<Vec<_>>()).unwrap(),
+        profiles: profiles.collect::<Vec<_>>(),
         native_ref: None,
     }
 }
@@ -48,12 +46,8 @@ fn sketch(loops: usize) -> Sketch {
 fn circle(name: usize) -> SketchEntity {
     let center = Point2::new(0.0, 0.0);
     let radius = cadmpeg_ir::scalar::Length::new(1.0).unwrap();
-    let circle = SketchGeometryDefinition::Circle { center, radius };
-    SketchEntity::new(
-        curve(name),
-        sketch(1).id,
-        SketchGeometry::try_from(circle).unwrap(),
-    )
+    let circle = SketchGeometry::circle(center, radius).unwrap();
+    SketchEntity::new(curve(name), sketch(1).id, circle)
 }
 
 fn boundary(names: &[usize]) -> Vec<BoundaryUse> {

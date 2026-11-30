@@ -2,9 +2,8 @@
 use super::{
     neutral_sketch_id, neutral_spatial_sketch_id, project_dimension_constraints,
     DesignDimensionLocus, DesignDimensionLocusGroup, DesignDimensionLocusPair,
-    DesignParameterCompanion, DesignSketchPlacement, Point2, SketchConstraintDefinitionInput,
-    SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchPoint,
-    SpatialSketch,
+    DesignParameterCompanion, DesignSketchPlacement, Point2, SketchConstraintDefinition,
+    SketchEntity, SketchEntityId, SketchGeometry, SketchPoint, SpatialSketch,
 };
 #[test]
 fn spatial_distance_projects_vertical_distance_and_skips_spatial_sketches() {
@@ -192,10 +191,7 @@ fn spatial_distance_projects_vertical_distance_and_skips_spatial_sketches() {
                 SketchEntityId::mint(format!("synthetic:test:id#point-{}", point.record_index))
                     .unwrap(),
                 sketch.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                    position: point.coordinates(),
-                })
-                .unwrap(),
+                SketchGeometry::point(point.coordinates()).unwrap(),
             )
             .with_native_ref(Some(point.id.clone()))
         })
@@ -221,14 +217,13 @@ fn spatial_distance_projects_vertical_distance_and_skips_spatial_sketches() {
 
     assert_eq!(constraints.len(), 1);
     assert!(matches!(
-        constraints[0].definition.kind(),
-        SketchConstraintDefinitionInput::VerticalDistance { .. }
+        &constraints[0].definition,
+        SketchConstraintDefinition::VerticalDistance { .. }
     ));
 
     let spatial_sketch = SpatialSketch {
         id: neutral_spatial_sketch_id(&placement),
         name: None,
-        configuration: None,
         visible: None,
         profiles: Vec::new(),
         native_ref: Some(placement.id.clone()),

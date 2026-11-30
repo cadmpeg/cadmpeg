@@ -2108,7 +2108,7 @@ pub(crate) struct ExtrudeFaceResolution<'a> {
 /// Resolve native selected-face Extrude starts by sketch-plane coincidence.
 pub(crate) fn bind_extrude_start_planes(
     features: &mut [cadmpeg_ir::features::Feature],
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    sketches: &[crate::design::sketches::Sketch],
     resolution: &mut ExtrudeFaceResolution<'_>,
 ) {
     use cadmpeg_ir::features::extents::ExtrudeStart;
@@ -2252,7 +2252,7 @@ fn model_face_outward(
 /// native.
 pub(crate) fn bind_extrude_target_faces(
     features: &mut [cadmpeg_ir::features::Feature],
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    sketches: &[crate::design::sketches::Sketch],
     resolution: &mut ExtrudeFaceResolution<'_>,
 ) {
     use cadmpeg_ir::features::extents::{ExtrudeDirection, ExtrudeExtent};
@@ -2275,9 +2275,11 @@ pub(crate) fn bind_extrude_target_faces(
             let Some(sketch) = sketches.iter().find(|sketch| sketch.id == *sketch_id) else {
                 break 'feature_edit;
             };
-            let Some((sketch_origin, profile_normal, _)) = sketch.resolved_placement() else {
-                break 'feature_edit;
-            };
+            let crate::design::sketches::SketchFrame {
+                origin: sketch_origin,
+                normal: profile_normal,
+                ..
+            } = sketch.frame;
             let sweep_direction = match direction {
                 ExtrudeDirection::ProfileNormal {} => profile_normal,
                 ExtrudeDirection::ReversedProfileNormal {} => profile_normal.negated(),
@@ -2511,7 +2513,7 @@ pub(super) fn retain_face_operand_resolution(
 
 fn face_coincident_with_sketch(
     candidate: &cadmpeg_ir::ids::FaceId,
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    sketch: &crate::design::sketches::Sketch,
     faces: &[cadmpeg_ir::topology::Face],
     surfaces: &[cadmpeg_ir::geometry::Surface],
     linear_tolerance: f64,
@@ -2530,9 +2532,11 @@ fn face_coincident_with_sketch(
     };
     let origin = plane_surface.origin().get();
     let normal = plane_surface.frame().axis().as_raw();
-    let Some((sketch_origin, sketch_normal, _)) = sketch.resolved_placement() else {
-        return false;
-    };
+    let crate::design::sketches::SketchFrame {
+        origin: sketch_origin,
+        normal: sketch_normal,
+        ..
+    } = sketch.frame;
     parallel_vectors(*normal, sketch_normal.get(), angular_tolerance)
         && point_plane_distance(origin, sketch_origin.get(), sketch_normal.get())
             <= linear_tolerance

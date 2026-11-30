@@ -5,12 +5,19 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeNamespace;
 
+use crate::design::decode::placement_construction::work_planes::foot_origin_placements;
+use crate::design::features::Feature;
+use crate::design::sketches::{Sketches, Sources};
 use crate::native::F3dNative;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
+use crate::records::dimension_locus_arenas::{
+    DesignDimensionLocusPairs, DesignDimensionNullLocusPairs,
+};
 use crate::records::dimensions::{
-    DesignDimensionAnnotationFrame, DesignDimensionPresentationFrame,
+    DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionLocusPair,
+    DesignDimensionPresentationFrame, DesignDimensionRecipeRecord,
 };
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
@@ -18,11 +25,14 @@ use crate::records::feature::joint_motion::DesignJointMotion;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::records::mesh::DesignMeshFeature;
-use crate::records::parameters::{DesignParameter, DesignParameterOwner};
+use crate::records::parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner};
 use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
-use crate::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
+use crate::records::sketch_geometry::{
+    SketchCurveIdentity, SketchPoint, SketchSurface, SketchText,
+};
 use crate::records::sketch_placement::DesignSketchPlacement;
+use crate::records::sketch_relations::SketchRelation;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::edge_identity::{DesignEdgeIdentityOperand, DesignEdgeOperand};
 use crate::records::topology::entity_selection::{
@@ -42,6 +52,8 @@ macro_rules! declare_records {
         #[derive(Default)]
         pub(crate) struct Records {
             $(pub(super) $field: Vec<$record>,)*
+            pub(super) design_dimension_locus_pairs: DesignDimensionLocusPairs,
+            pub(super) design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs,
             /// Whether the document stores an ASM history.
             pub(super) stored_histories: bool,
         }
@@ -54,6 +66,16 @@ macro_rules! declare_records {
             ) -> Result<Self, CodecError> {
                 Ok(Self {
                     $($field: namespace.arena_as_for_decode(ctx, stringify!($field))?,)*
+                    design_dimension_locus_pairs: namespace
+                        .arena_as_for_decode::<DesignDimensionLocusPair>(
+                            ctx,
+                            "design_dimension_locus_pairs",
+                        )?
+                        .try_into()
+                        .map_err(cadmpeg_ir::NativeConvertError::InvalidCollection)?,
+                    design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs::from_entries(
+                        namespace.arena_as_for_decode(ctx, "design_dimension_null_locus_pairs")?,
+                    )?,
                     stored_histories: namespace
                         .arenas()
                         .iter()
@@ -70,6 +92,8 @@ macro_rules! declare_records {
                 )*
                 Self {
                     $($field: native.$field,)*
+                    design_dimension_locus_pairs: native.design_dimension_locus_pairs,
+                    design_dimension_null_locus_pairs: native.design_dimension_null_locus_pairs,
                     stored_histories: !native.asm_histories.is_empty(),
                 }
             }
@@ -98,6 +122,12 @@ declare_records! {
     design_sketch_placements: DesignSketchPlacement, |record| &record.id;
     sketch_curve_identities: SketchCurveIdentity, |record| &record.id;
     sketch_points: SketchPoint, |record| &record.id;
+    sketch_texts: SketchText, |record| &record.id;
+    sketch_surfaces: SketchSurface, |record| &record.id;
+    sketch_relations: SketchRelation, |record| &record.id;
+    design_parameter_companions: DesignParameterCompanion, |record| record.id();
+    design_dimension_locus_groups: DesignDimensionLocusGroup, |record| &record.id;
+    design_dimension_recipe_records: DesignDimensionRecipeRecord, |record| &record.id;
     design_sheet_metal_settings: DesignSheetMetalSettings, |record| record.id();
     design_body_bindings: DesignBodyBinding, |record| record.id();
     design_joint_motions: DesignJointMotion, |record| &record.id;
@@ -106,4 +136,44 @@ declare_records! {
     design_mesh_features: DesignMeshFeature, |record| &record.id;
     design_component_occurrences: DesignComponentOccurrence, |record| &record.id;
     xref_references: XrefReference, |record| &record.id;
+}
+
+impl Records {
+    /// The sketches of the records, whose planar sketches hold no profile.
+    pub(super) fn sketches(
+        &self,
+        ctx: &DecodeContext<'_>,
+        features: &[Feature<'_>],
+        linear_tolerance: f64,
+    ) -> Result<Sketches, CodecError> {
+        let foot_origin = foot_origin_placements(
+            &self.design_sketch_placements,
+            &self.design_parameter_scopes,
+            &self.design_placement_constructions,
+        );
+        crate::design::sketches::read(
+            ctx,
+            &Sources {
+                features,
+                placements: &self.design_sketch_placements,
+                foot_origin: &foot_origin,
+                points: &self.sketch_points,
+                curves: &self.sketch_curve_identities,
+                texts: &self.sketch_texts,
+                surfaces: &self.sketch_surfaces,
+                relations: &self.sketch_relations,
+                parameters: &self.design_parameters,
+                owners: &self.design_parameter_owners,
+                companions: &self.design_parameter_companions,
+                pairs: &self.design_dimension_locus_pairs,
+                null_pairs: &self.design_dimension_null_locus_pairs,
+                groups: &self.design_dimension_locus_groups,
+                annotation_frames: &self.design_dimension_annotation_frames,
+                presentation_frames: &self.design_dimension_presentation_frames,
+                recipe_records: &self.design_dimension_recipe_records,
+                linear_tolerance,
+            },
+            &mut Vec::new(),
+        )
+    }
 }

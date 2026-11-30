@@ -285,7 +285,7 @@ fn select_through(
                     curve.secondary_id,
                 )
             };
-            cadmpeg_ir::sketches::SketchEntity::new(
+            crate::design::sketches::SketchEntity::new(
                 id,
                 sketch.id.clone(),
                 source_entities[usize::try_from(curve.primary_id.get() - 1).unwrap()]

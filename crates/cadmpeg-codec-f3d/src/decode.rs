@@ -161,7 +161,7 @@ impl<'a> DimensionCompanionSources<'a> {
 
 fn unresolved_dimension_companion_count(
     sources: &DimensionCompanionSources<'_>,
-    ir: &CadIr,
+    sketches: &crate::design::sketches::Sketches,
 ) -> usize {
     use std::collections::{HashMap, HashSet};
 
@@ -230,10 +230,10 @@ fn unresolved_dimension_companion_count(
             record.companion_record_index,
         ));
     }
-    for constraint in &ir.model.sketch_constraints {
+    for constraint in &sketches.constraints {
         if !matches!(
-            constraint.definition.kind(),
-            cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Native { .. }
+            constraint.definition,
+            crate::design::sketches::SketchConstraintDefinition::Native { .. }
         ) {
             if let Some(native_ref) = &constraint.native_ref {
                 if let Some(companion) = sources
@@ -1279,12 +1279,12 @@ fn incomplete_feature_families(ir: &CadIr) -> std::collections::BTreeMap<&str, u
 fn design_projection_gaps(
     ir: &CadIr,
     native: &F3dNative,
+    sketches: &crate::design::sketches::Sketches,
 ) -> Result<DesignProjectionGaps, CodecError> {
     use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeStart, LinearTermination};
     use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
     use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, NativeFeatureKind};
-    use cadmpeg_ir::sketches::SketchConstraintDefinitionInput;
     use std::collections::HashSet;
 
     let source_lost_edge_reference_ids = native
@@ -1293,38 +1293,35 @@ fn design_projection_gaps(
         .map(|reference| reference.id.as_str())
         .collect::<std::collections::HashSet<_>>();
     let mut complete_edge_selection_native_ids = HashSet::<String>::new();
-    let projected_constraint_refs = ir
-        .model
-        .sketch_constraints
+    let projected_constraint_refs = sketches
+        .constraints
         .iter()
         .filter_map(|constraint| constraint.native_ref.as_deref())
         .chain(
-            ir.model
-                .spatial_sketch_constraints
+            sketches
+                .spatial_constraints
                 .iter()
                 .filter_map(|constraint| constraint.native_ref.as_deref()),
         )
         .collect::<std::collections::HashSet<_>>();
-    let projected_sketch_refs = ir
-        .model
-        .sketches
+    let projected_sketch_refs = sketches
+        .planar
         .iter()
         .filter_map(|sketch| sketch.native_ref.as_deref())
         .chain(
-            ir.model
-                .spatial_sketches
+            sketches
+                .spatial
                 .iter()
                 .filter_map(|sketch| sketch.native_ref.as_deref()),
         )
         .collect::<std::collections::HashSet<_>>();
-    let projected_sketch_entity_refs = ir
-        .model
-        .sketch_entities
+    let projected_sketch_entity_refs = sketches
+        .entities
         .iter()
         .filter_map(|entity| entity.native_ref.as_deref())
         .chain(
-            ir.model
-                .spatial_sketch_entities
+            sketches
+                .spatial_entities
                 .iter()
                 .filter_map(|entity| entity.native_ref.as_deref()),
         )
@@ -1389,55 +1386,19 @@ fn design_projection_gaps(
             unprojected_history_dependencies += 1;
         }
     }
-    let projected_dimension_parameters = ir.model
-            .sketch_constraints
-            .iter()
-            .flat_map(|constraint| {
-                crate::design::dimensions::constraint_parameters(constraint.definition.kind())
-            })
-            .chain(
-                ir.model.spatial_sketch_constraints.iter().filter_map(
-                    |constraint| match constraint.definition.kind() {
-                        cadmpeg_ir::sketches::SpatialSketchConstraintDefinitionInput::Native {
-                            parameter,
-                            ..
-                        } => parameter.as_ref(),
-                        cadmpeg_ir::sketches::SpatialSketchConstraintDefinitionInput::PointDistance {
-                            parameter,
-                            ..
-                        }
-                        | cadmpeg_ir::sketches::SpatialSketchConstraintDefinitionInput::PointLineDistance {
-                            parameter,
-                            ..
-                        }
-                        | cadmpeg_ir::sketches::SpatialSketchConstraintDefinitionInput::ParallelLineDistance {
-                            parameter,
-                            ..
-                        }
-                        | cadmpeg_ir::sketches::SpatialSketchConstraintDefinitionInput::RepeatedParallelLineDistance {
-                            parameter,
-                            ..
-                        }
-                        | cadmpeg_ir::sketches::SpatialSketchConstraintDefinitionInput::LineLength {
-                            parameter,
-                            ..
-                        }
-                        | cadmpeg_ir::sketches::SpatialSketchConstraintDefinitionInput::RepeatedLineLength {
-                            parameter,
-                            ..
-                        }
-                        | cadmpeg_ir::sketches::SpatialSketchConstraintDefinitionInput::ParallelLineSetDistance {
-                            parameter,
-                            ..
-                        } => Some(parameter),
-                        cadmpeg_ir::sketches::SpatialSketchConstraintDefinitionInput::Offset {
-                            parameter,
-                            ..
-                        } => parameter.as_ref().map(|parameter| &parameter.id),
-                        _ => None,
-                    },
-                ),
-            ).collect::<std::collections::HashSet<_>>();
+    let projected_dimension_parameters = sketches
+        .constraints
+        .iter()
+        .flat_map(|constraint| {
+            crate::design::dimensions::constraint_parameters(&constraint.definition)
+        })
+        .chain(
+            sketches
+                .spatial_constraints
+                .iter()
+                .filter_map(|constraint| constraint.definition.parameter()),
+        )
+        .collect::<std::collections::HashSet<_>>();
 
     let native_sketch_relation_ids = native
         .sketch_relations
@@ -1446,10 +1407,10 @@ fn design_projection_gaps(
         .collect::<std::collections::HashSet<_>>();
     let mut native_sketch_relations = 0;
     let mut native_dimensions = 0;
-    for constraint in &ir.model.sketch_constraints {
+    for constraint in &sketches.constraints {
         if !matches!(
-            constraint.definition.kind(),
-            SketchConstraintDefinitionInput::Native { .. }
+            constraint.definition,
+            crate::design::sketches::SketchConstraintDefinition::Native { .. }
         ) {
             continue;
         }
@@ -1463,10 +1424,10 @@ fn design_projection_gaps(
             native_dimensions += 1;
         }
     }
-    for constraint in &ir.model.spatial_sketch_constraints {
+    for constraint in &sketches.spatial_constraints {
         if !matches!(
-            constraint.definition.kind(),
-            cadmpeg_ir::sketches::SpatialSketchConstraintDefinitionInput::Native { .. }
+            constraint.definition,
+            crate::design::sketches::SpatialSketchConstraintDefinition::Native { .. }
         ) {
             continue;
         }
@@ -2358,6 +2319,7 @@ fn report_design_projection_gaps(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     native: &F3dNative,
+    sketches: &crate::design::sketches::Sketches,
 ) -> Result<(), CodecError> {
     let scopes_by_id: std::collections::HashMap<&str, _> = native
         .design_parameter_scopes
@@ -2436,7 +2398,7 @@ fn report_design_projection_gaps(
             );
         }
     }
-    let gaps = design_projection_gaps(ir, native)?;
+    let gaps = design_projection_gaps(ir, native, sketches)?;
     report.losses.extend(crate::history::stored_bodies::losses(
         &ir.model.features,
         &native.design_parameter_scopes,
@@ -3193,6 +3155,7 @@ struct F3dDecodeSession<'a> {
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    sketches: crate::design::sketches::Sketches,
 }
 
 impl<'a> F3dDecodeSession<'a> {
@@ -3315,6 +3278,7 @@ impl<'a> F3dDecodeSession<'a> {
                 component_definitions_by_record: std::collections::BTreeMap::new(),
                 scope_histories: std::collections::HashMap::new(),
                 history_owners: std::collections::HashMap::new(),
+                sketches: crate::design::sketches::Sketches::default(),
             },
             SessionPath::Geometry(Box::new(GeometrySessionPath {
                 index: GeometryIndex {
@@ -3380,6 +3344,7 @@ impl<'a> F3dDecodeSession<'a> {
                 component_definitions_by_record: std::collections::BTreeMap::new(),
                 scope_histories: std::collections::HashMap::new(),
                 history_owners: std::collections::HashMap::new(),
+                sketches: crate::design::sketches::Sketches::default(),
             },
             SessionPath::Bodyless {
                 mesh_projection,
@@ -3706,12 +3671,15 @@ impl<'a> F3dDecodeSession<'a> {
         let design_intent::DesignOutputs {
             native,
             model,
+            sketches,
             losses,
             mut given_up,
         } = design;
         self.report.losses.extend(losses);
         self.given_up.append(&mut given_up);
         model.store(&mut self.ir.model);
+        crate::design::sketches::arena::fill(&sketches, &mut self.ir.model);
+        self.sketches = sketches;
         native
     }
 
@@ -3988,7 +3956,7 @@ impl<'a> F3dDecodeSession<'a> {
                         &mut self.report,
                         unresolved_dimension_companion_count(
                             &DimensionCompanionSources::new(&prereqs, design),
-                            &self.ir,
+                            &self.sketches,
                         ),
                     );
                 }
@@ -4024,7 +3992,13 @@ impl<'a> F3dDecodeSession<'a> {
                         &mut self.report.losses,
                     )?;
                     self.scope_histories = consumers.bindings;
-                    report_design_projection_gaps(&mut self.report, ctx, &self.ir, &self.native)?;
+                    report_design_projection_gaps(
+                        &mut self.report,
+                        ctx,
+                        &self.ir,
+                        &self.native,
+                        &self.sketches,
+                    )?;
                 }
                 index
             }
@@ -4032,7 +4006,7 @@ impl<'a> F3dDecodeSession<'a> {
                 let unresolved_companions = match &design {
                     DesignState::Projected(design) => unresolved_dimension_companion_count(
                         &DimensionCompanionSources::new(&prereqs, design),
-                        &self.ir,
+                        &self.sketches,
                     ),
                     DesignState::Absent => 0,
                 };
@@ -4061,7 +4035,13 @@ impl<'a> F3dDecodeSession<'a> {
                 reconcile_appearance_loss(&mut self.report, &self.ir, inputs.has_appearance);
                 let mesh_projection = inputs.mesh_projection;
                 if projected {
-                    report_design_projection_gaps(&mut self.report, ctx, &self.ir, &self.native)?;
+                    report_design_projection_gaps(
+                        &mut self.report,
+                        ctx,
+                        &self.ir,
+                        &self.native,
+                        &self.sketches,
+                    )?;
                 }
                 ctx.admit_entities(
                     u64_from_index(self.ir.entity_count()),
@@ -4100,8 +4080,8 @@ impl<'a> F3dDecodeSession<'a> {
                             } else {
                                 self.native.design_body_members.len()
                             },
-                        sketch_entities: self.ir.model.sketch_entities.len()
-                            + self.ir.model.spatial_sketch_entities.len(),
+                        sketch_entities: self.sketches.entities.len()
+                            + self.sketches.spatial_entities.len(),
                         reference_images: self.native.design_canvas_images.len(),
                         design_records: self.native.geometry_record_count(),
                         xref_unparsed: xref.is_err(),
@@ -4149,6 +4129,7 @@ impl<'a> F3dDecodeSession<'a> {
                         source_attributes: self.source_attributes,
                         scope_histories: self.scope_histories,
                         history_owners: self.history_owners,
+                        sketches: self.sketches,
                         records: self.native.into(),
                     },
                     &mut admitted_entities,
@@ -4209,6 +4190,7 @@ impl<'a> F3dDecodeSession<'a> {
                 source_attributes: self.source_attributes,
                 scope_histories: self.scope_histories,
                 history_owners: self.history_owners,
+                sketches: self.sketches,
                 records: self.native.into(),
             },
             &mut admitted_entities,
@@ -4301,6 +4283,7 @@ pub(crate) fn decode_scanned(
             let mut projected = crate::design_v11::Projected::default();
             let sources = crate::design_v11::Sources {
                 records: &decoded.records,
+                sketches: &decoded.sketches,
                 scan,
                 scope_histories: &decoded.scope_histories,
                 history_owners: &decoded.history_owners,
@@ -4425,6 +4408,7 @@ fn decode_scanned_document<'a>(
                 source_attributes,
                 scope_histories: std::collections::HashMap::new(),
                 history_owners: std::collections::HashMap::new(),
+                sketches: crate::design::sketches::Sketches::default(),
                 records: crate::design_v11::records::Records::default(),
             },
             &mut admitted_entities,
@@ -5632,6 +5616,7 @@ pub(crate) struct AuthoredDecoded {
     /// body-map pair, by pair id.
     pub(crate) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    pub(crate) sketches: crate::design::sketches::Sketches,
     /// The stored records that the design reads.
     pub(crate) records: crate::design_v11::records::Records,
 }
@@ -5660,6 +5645,7 @@ struct RetainedArtifacts {
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    sketches: crate::design::sketches::Sketches,
     /// The stored records that the design reads.
     records: crate::design_v11::records::Records,
 }
@@ -5726,6 +5712,7 @@ fn decode_result(
         source_fidelity,
         scope_histories: retained.scope_histories,
         history_owners: retained.history_owners,
+        sketches: retained.sketches,
         records: retained.records,
     })
 }

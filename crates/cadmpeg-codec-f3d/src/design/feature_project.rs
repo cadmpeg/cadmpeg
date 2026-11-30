@@ -1752,8 +1752,8 @@ pub(crate) struct LoftPointSources<'a> {
     pub(crate) entity_operands:
         &'a [crate::records::topology::entity_selection::DesignEntitySelectionOperand],
     pub(crate) sketch_points: &'a [crate::records::sketch_geometry::SketchPoint],
-    pub(crate) sketches: &'a [cadmpeg_ir::sketches::Sketch],
-    pub(crate) sketch_entities: &'a [cadmpeg_ir::sketches::SketchEntity],
+    pub(crate) sketches: &'a [crate::design::sketches::Sketch],
+    pub(crate) sketch_entities: &'a [crate::design::sketches::SketchEntity],
 }
 
 /// Derive the neutral material-side flag from F3D's signed Draft angle.

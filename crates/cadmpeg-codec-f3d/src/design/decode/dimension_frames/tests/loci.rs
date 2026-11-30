@@ -12,11 +12,11 @@ use crate::design::dimensions::{
 use crate::design::test_support::parameter_record;
 use crate::records::{parameters::DesignParameterOwner, sketch_relations::SketchRelation};
 
-use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    SketchAxis, SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-    SketchGeometryDefinition, SketchId,
+use crate::design::sketches::{
+    SketchAxis, SketchConstraintDefinition, SketchEntity, SketchGeometry,
 };
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::HashSet;
 
 #[test]
@@ -171,17 +171,13 @@ fn dimension_null_locus_pair_preserves_null_and_typed_roles() {
     let entity = SketchEntity::new(
         SketchEntityId::mint("f3d:model:sketch-entity#line").unwrap(),
         SketchId::mint("f3d:model:sketch#axis-angle").unwrap(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(1.0, 1.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)).unwrap(),
     );
     let parameter = cadmpeg_ir::features::ParameterId::mint("f3d:model:parameter#angle")
         .expect("identity grammar");
     assert!(matches!(
         null_locus_dimension_definition(&axis_pair, &entity, "Angular Dimension-2", std::f64::consts::FRAC_PI_4, parameter.clone(), TEST_LINEAR_TOLERANCE),
-        Some(SketchConstraintDefinitionInput::AngleToAxis {
+        Some(SketchConstraintDefinition::AngleToAxis {
             entity: ref actual_entity,
             axis: SketchAxis::Horizontal,
             parameter: ref actual_parameter,
@@ -231,15 +227,15 @@ fn dimension_null_locus_pair_preserves_null_and_typed_roles() {
     let radial_entity = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#f3d:model:sketch-entity:circle").unwrap(),
         SketchId::mint("f3d:model:sketch#radial").unwrap(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(0.0, 0.0),
-            radius: cadmpeg_ir::scalar::Length::new(1.000_000_014_901_161_2).unwrap(),
-        })
+        SketchGeometry::circle(
+            Point2::new(0.0, 0.0),
+            cadmpeg_ir::scalar::Length::new(1.000_000_014_901_161_2).unwrap(),
+        )
         .unwrap(),
     );
     assert!(matches!(
         null_locus_dimension_definition(&pair, &radial_entity, "Diameter Dimension-2", 0.2, parameter.clone(), TEST_LINEAR_TOLERANCE),
-        Some(SketchConstraintDefinitionInput::Diameter {
+        Some(SketchConstraintDefinition::Diameter {
             entity: ref actual_entity,
             parameter: ref actual_parameter,
         }) if actual_entity == radial_entity.id() && actual_parameter == &parameter
