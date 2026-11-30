@@ -22,19 +22,19 @@ fn sketch_selections_sort_entities_and_sweep_selections_keep_source_order() {
         let compact = format!("%B5$QueryM5Sa$entityTypeBa$EntityTypeS4$EDGESb$historyTypeS8$CREATIONSb$operationIdB2$IdA1Sb$path.wireOpS9$queryTypeB9$QueryTypeSd$SKETCH_ENTITYSe$sketchEntityIdS1${native}");
         queries.push(json!({"queryString":format!("query=qCompressed(1.0,{},id);", json::to_string(&compact).unwrap())}));
     }
-    let source_count = entities.len();
     let sketches = [SolvedSketch {
         id: SketchId::mint(id("sketch", "path")).unwrap(),
         owner: id("feature", "path"),
         name: None,
-        frame: Some(SketchFrame {
+        frame: SketchFrame {
             origin: [0.0; 3],
             normal: [0.0, 0.0, 1.0],
             u_axis: [1.0, 0.0, 0.0],
-        }),
+        },
         entities,
-        source_count,
+        carriers: Vec::new(),
         relations: Vec::new(),
+        unread: false,
     }];
     let sorted = sketch_entities(&queries, &sketches, "EDGE").unwrap();
     assert_eq!(

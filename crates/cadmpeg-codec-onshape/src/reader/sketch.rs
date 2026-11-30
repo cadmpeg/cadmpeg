@@ -7,7 +7,9 @@ const EPS_FRAME_ROUNDOFF: f64 = 64.0 * f64::EPSILON;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::json;
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::document::Model;
+use cadmpeg_ir::features::parameters::DesignParameter;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId};
 use serde_json::Value;
@@ -16,13 +18,13 @@ use super::Report;
 use super::{
     coordinate, definition,
     features::{parameter, quantity, queries},
-    id, number, optional_rows, push, query as compressed, rows, text, topology, Mapping,
+    id, number, optional_rows, query as compressed, rows, text, topology, Mapping,
 };
 
 mod record;
 pub(in crate::reader) use record::{
-    admit_model_sketches, find, find_entity, Locus, LocusKind, SketchFrame, SolvedEntity,
-    SolvedGeometry, SolvedRelation, SolvedSketch,
+    find, find_entity, Locus, LocusKind, Relation, SketchFrame, SolvedEntity, SolvedGeometry,
+    SolvedRelation, SolvedSketch,
 };
 const ORIGIN_ID: &str = "IB";
 pub(super) fn frame(
@@ -408,6 +410,7 @@ pub(super) fn map(
         }
     }
     let frame = SketchFrame::from_json(&plane)?;
+    frame.value()?;
     let mut loci = BTreeMap::new();
     let mut entities = Vec::new();
     for entity in rows(feature, "entities")? {
@@ -478,8 +481,8 @@ pub(super) fn map(
             }
         }
         let geometry = match geometry(entity) {
-            Ok(geometry) => match geometry.arena() {
-                Ok(_) => geometry,
+            Ok(geometry) => match geometry.arena().and_then(|_| geometry.design().map(|_| ())) {
+                Ok(()) => geometry,
                 Err(reason) => {
                     report.push_coded(
                         native,
@@ -509,21 +512,18 @@ pub(super) fn map(
         .get("name")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let source_count = entities.len();
     let mut sketch = SolvedSketch {
         id: sketch_id.clone(),
         owner: id("feature", native),
         name,
-        frame: Some(frame),
+        frame,
         entities,
-        source_count,
+        carriers: Vec::new(),
         relations: Vec::new(),
+        unread: false,
     };
     for constraint in optional_rows(feature, "constraints")? {
-        let parameter_count = model.parameters.len();
-        let entity_count = sketch.entities.len();
-        let relation_count = sketch.relations.len();
-        let result = constraint_row(
+        let stated = constraint_row(
             constraint,
             native,
             &plane,
@@ -531,16 +531,30 @@ pub(super) fn map(
             &sketch.entities,
             model,
             unresolved,
-        );
-        match result {
+        )
+        .and_then(|stated| {
+            let repeats = stated
+                .relations
+                .iter()
+                .any(|relation| sketch.relations.iter().any(|known| known.id == relation.id));
+            if repeats {
+                return Err("sketch constraint ids repeat".into());
+            }
+            Ok(stated)
+        });
+        match stated {
             Ok(stated) => {
-                sketch.entities.extend(stated.entities);
+                if let Some(parameter) = stated.parameter {
+                    model.parameters.push(parameter);
+                }
+                sketch.carriers.extend(stated.carrier);
                 sketch.relations.extend(stated.relations);
             }
             Err(reason) => {
-                model.parameters.truncate(parameter_count);
-                sketch.entities.truncate(entity_count);
-                sketch.relations.truncate(relation_count);
+                match native_row(constraint, native, &loci, &sketch) {
+                    Ok(relation) => sketch.relations.push(relation),
+                    Err(_) => sketch.unread = true,
+                }
                 let kind = constraint
                     .get("constraintType")
                     .and_then(Value::as_str)
@@ -556,7 +570,7 @@ pub(super) fn map(
             }
         }
     }
-    sketch.arena(model)?;
+    sketch.arena()?.push(model);
     inputs.sketches.borrow_mut().push(sketch);
     Ok(definition(
         "sketch",
@@ -565,8 +579,43 @@ pub(super) fn map(
 }
 
 struct StatedConstraint {
-    entities: Vec<SolvedEntity>,
+    carrier: Option<SolvedEntity>,
     relations: Vec<SolvedRelation>,
+    parameter: Option<DesignParameter>,
+}
+
+/// The relation of a constraint the reader does not read. A parameter that
+/// names a point or curve of the sketch is an operand.
+fn native_row(
+    constraint: &Value,
+    native: &str,
+    loci: &BTreeMap<String, Locus>,
+    sketch: &SolvedSketch,
+) -> Mapping<SolvedRelation> {
+    let id = record::mint_constraint(native, text(constraint, "entityId")?)?;
+    if sketch.relations.iter().any(|relation| relation.id == id) {
+        return Err("sketch constraint ids repeat".into());
+    }
+    let mut operands = Vec::new();
+    let mut rest = Vec::new();
+    for parameter in optional_rows(constraint, "parameters")? {
+        let locus = parameter
+            .get("value")
+            .and_then(Value::as_str)
+            .and_then(|operand| loci.get(operand))
+            .filter(|locus| {
+                locus.kind == LocusKind::Entity || locus_position(locus, &sketch.entities).is_ok()
+            });
+        match locus {
+            Some(locus) => operands.push(locus.clone()),
+            None => rest.push(parameter.clone()),
+        }
+    }
+    Ok(SolvedRelation {
+        id,
+        constraint_type: text(constraint, "constraintType")?.to_owned(),
+        relation: Relation::Native { operands, rest },
+    })
 }
 
 fn locus_position(locus: &Locus, entities: &[SolvedEntity]) -> Mapping<Point2> {
@@ -647,6 +696,50 @@ pub(super) fn constraint_output(constraint: &Value) -> Mapping<ConstraintOutput>
     })
 }
 
+fn dimension_record(
+    dimension: &Value,
+    angular: bool,
+    id: &cadmpeg_ir::features::ParameterId,
+    native: &str,
+    value: Option<f64>,
+    model: &Model,
+    unresolved: &BTreeSet<String>,
+) -> Mapping<DesignParameter> {
+    let owner = super::id("feature", native);
+    let ordinal = model
+        .parameters
+        .iter()
+        .filter(|parameter| {
+            parameter
+                .owner
+                .as_ref()
+                .is_some_and(|scope| scope.as_str() == owner)
+        })
+        .count();
+    let stated = super::expression::definition(
+        dimension,
+        if angular {
+            super::expression::Dimension::Angle
+        } else {
+            super::expression::Dimension::Length
+        },
+        model,
+        unresolved,
+    )?;
+    let kind = if angular { "angle" } else { "length" };
+    let mut properties = stated.properties;
+    if value.is_none() {
+        properties["quantity_kind"] = json!(kind);
+    }
+    let mut record = json!({"id": id, "owner": owner, "ordinal": ordinal,
+        "name": format!("dimension{}", model.parameters.len()), "dependencies": stated.dependencies,
+        "properties": properties, "expression": stated.expression});
+    if let Some(value) = value {
+        record["value"] = json!({"kind":kind,"value":value});
+    }
+    json::from_value(record).map_err(|error| error.to_string())
+}
+
 fn constraint_row(
     constraint: &Value,
     native: &str,
@@ -675,15 +768,39 @@ fn constraint_row(
         }
         Ok(locus.entity)
     };
-    let mut extra_entities = Vec::new();
-    let mut extra_relations = Vec::new();
-    let definition = match kind {
-        "HORIZONTAL" | "VERTICAL" | "FIX" => {
-            json!({"kind": if kind == "FIX" { "fixed" } else if kind == "HORIZONTAL" { "horizontal" } else { "vertical" }, "entity": entity("localFirst")?.as_str()})
-        }
-        "PARALLEL" | "PERPENDICULAR" | "TANGENT" | "EQUAL" | "CONCENTRIC" => {
-            json!({"kind": kind.to_ascii_lowercase(), "first": entity("localFirst")?.as_str(), "second": entity("localSecond")?.as_str()})
-        }
+    let mut carrier = None;
+    let mut relations = Vec::new();
+    let mut parameter_record = None;
+    let relation = match kind {
+        "HORIZONTAL" => Relation::Horizontal {
+            of: entity("localFirst")?,
+        },
+        "VERTICAL" => Relation::Vertical {
+            of: entity("localFirst")?,
+        },
+        "FIX" => Relation::Fixed {
+            of: entity("localFirst")?,
+        },
+        "PARALLEL" => Relation::Parallel {
+            first: entity("localFirst")?,
+            second: entity("localSecond")?,
+        },
+        "PERPENDICULAR" => Relation::Perpendicular {
+            first: entity("localFirst")?,
+            second: entity("localSecond")?,
+        },
+        "TANGENT" => Relation::Tangent {
+            first: entity("localFirst")?,
+            second: entity("localSecond")?,
+        },
+        "EQUAL" => Relation::Equal {
+            first: entity("localFirst")?,
+            second: entity("localSecond")?,
+        },
+        "CONCENTRIC" => Relation::Concentric {
+            first: entity("localFirst")?,
+            second: entity("localSecond")?,
+        },
         "COINCIDENT" if parameter(constraint, "externalSecond").is_ok() => {
             let [query] = queries(constraint, "externalSecond")? else {
                 return Err("multiple external constraint references are not supported yet".into());
@@ -697,13 +814,17 @@ fn constraint_row(
             if (at.u - u).abs() > POINT_U_TOLERANCE || (at.v - v).abs() > POINT_V_TOLERANCE {
                 return Err("the point coincident with the origin is not at the origin in the solved sketch; this constraint is not supported yet".into());
             }
-            json!({"kind":"point_coordinate_values", "point":point.json(),"values":[u, v]})
+            Relation::OnOrigin {
+                point,
+                origin: [u, v],
+            }
         }
-        "COINCIDENT" => {
-            json!({"kind": "coincident_loci", "loci": [locus("localFirst")?.json(), locus("localSecond")?.json()]})
-        }
+        "COINCIDENT" => Relation::Coincident {
+            first: locus("localFirst")?,
+            second: locus("localSecond")?,
+        },
         "MIDPOINT" => {
-            let midpoint = locus("localMidpoint")?;
+            let point = locus("localMidpoint")?;
             let first = locus("localEntity1")?;
             let second = locus("localEntity2")?;
             let a = locus_position(&first, entities)?;
@@ -711,13 +832,13 @@ fn constraint_row(
             if a == b {
                 return Err("a midpoint needs two distinct source points".into());
             }
-            let carrier = SketchEntityId::mint(id(
+            let line = SketchEntityId::mint(id(
                 "entity",
                 &format!("{native}/midpoint/{}", text(constraint, "entityId")?),
             ))
             .map_err(|_| "the sketch entity id is not an id")?;
-            extra_entities.push(SolvedEntity {
-                id: carrier.clone(),
+            carrier = Some(SolvedEntity {
+                id: line.clone(),
                 construction: true,
                 endpoint_refs: Vec::new(),
                 geometry: SolvedGeometry::Line { start: a, end: b },
@@ -726,18 +847,23 @@ fn constraint_row(
                 ("a", LocusKind::Start, first),
                 ("b", LocusKind::End, second),
             ] {
-                extra_relations.push(SolvedRelation {
+                relations.push(SolvedRelation {
                     id: SketchConstraintId::mint(format!("{}-{suffix}", cid.as_str()))
                         .map_err(|_| "the sketch constraint id is not an id")?,
-                    definition: json!({"kind":"coincident_loci","loci":[
-                        {"kind": endpoint.as_str(), "value": carrier.as_str()},
-                        source.json(),
-                    ]}),
-                    active: None,
-                    driving: None,
+                    constraint_type: kind.to_owned(),
+                    relation: Relation::Coincident {
+                        first: Locus {
+                            kind: endpoint,
+                            entity: line.clone(),
+                        },
+                        second: source,
+                    },
                 });
             }
-            json!({"kind":"midpoint","point":midpoint.json(),"entity":carrier.as_str()})
+            Relation::Midpoint {
+                point,
+                carrier: line,
+            }
         }
         "LENGTH" | "DISTANCE" | "RADIUS" | "DIAMETER" | "ANGLE" => {
             if super::boolean_field(constraint, "drivenDimension")? {
@@ -762,71 +888,60 @@ fn constraint_row(
                     Err(reason)
                 }
             })?;
-            let value = quantity(dimension, kind == "ANGLE", model, unresolved).ok();
-            let pid = id(
+            let stated = quantity(dimension, kind == "ANGLE", model, unresolved).ok();
+            let value = cadmpeg_ir::features::ParameterId::mint(id(
                 "parameter",
                 &format!("{native}/{}", text(constraint, "entityId")?),
-            );
-            let parameter_ordinal = model.parameters.len();
-            let owner = id("feature", native);
-            let ordinal_in_owner = model
-                .parameters
-                .iter()
-                .filter(|parameter| {
-                    parameter
-                        .owner
-                        .as_ref()
-                        .is_some_and(|scope| scope.as_str() == owner)
-                })
-                .count();
-            let stated = super::expression::definition(
+            ))
+            .map_err(|_| "the sketch dimension id is not an id")?;
+            parameter_record = Some(dimension_record(
                 dimension,
-                if kind == "ANGLE" {
-                    super::expression::Dimension::Angle
-                } else {
-                    super::expression::Dimension::Length
-                },
+                kind == "ANGLE",
+                &value,
+                native,
+                stated,
                 model,
                 unresolved,
-            )?;
-            let kind_name = if kind == "ANGLE" { "angle" } else { "length" };
-            let mut properties = stated.properties;
-            if value.is_none() {
-                properties["quantity_kind"] = json!(kind_name);
-            }
-            let mut record = json!({"id": pid, "owner": owner, "ordinal": ordinal_in_owner,
-                "name": format!("dimension{parameter_ordinal}"), "dependencies": stated.dependencies,
-                "properties": properties, "expression": stated.expression});
-            if let Some(value) = value {
-                record["value"] = json!({"kind":kind_name,"value":value});
-            }
-            push(&mut model.parameters, record)?;
+            )?);
             match kind {
-                "LENGTH" => {
-                    json!({"kind": "distance", "entities": [entity("localFirst")?.as_str()], "parameter": pid})
-                }
-                "DISTANCE" => {
-                    json!({"kind": "distance_loci", "first": locus("localFirst")?.json(), "second": locus("localSecond")?.json(), "parameter": pid})
-                }
-                "ANGLE" => {
-                    json!({"kind": "angle", "first": entity("localFirst")?.as_str(), "second": entity("localSecond")?.as_str(), "parameter": pid})
-                }
-                _ => {
-                    json!({"kind": kind.to_ascii_lowercase(), "entity": entity("localFirst")?.as_str(), "parameter": pid})
-                }
+                "LENGTH" => Relation::Length {
+                    of: entity("localFirst")?,
+                    value,
+                },
+                "DISTANCE" => Relation::Distance {
+                    first: locus("localFirst")?,
+                    second: locus("localSecond")?,
+                    value,
+                },
+                "ANGLE" => Relation::Angle {
+                    first: entity("localFirst")?,
+                    second: entity("localSecond")?,
+                    value,
+                },
+                "RADIUS" => Relation::Radius {
+                    of: entity("localFirst")?,
+                    value,
+                },
+                _ => Relation::Diameter {
+                    of: entity("localFirst")?,
+                    value,
+                },
             }
         }
         _ => return Err(format!("{kind} sketch constraints are not supported yet")),
     };
-    extra_relations.push(SolvedRelation {
+    relations.push(SolvedRelation {
         id: cid,
-        definition,
-        active: None,
-        driving: None,
+        constraint_type: kind.to_owned(),
+        relation,
     });
+    for relation in &relations {
+        relation.arena(&record::mint_sketch(native)?)?;
+    }
     Ok(StatedConstraint {
-        entities: extra_entities,
-        relations: extra_relations,
+        carrier,
+        relations,
+        parameter: parameter_record,
     })
 }
 

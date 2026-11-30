@@ -337,9 +337,7 @@ pub(super) fn sketch_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) ->
     }
     let sketch =
         sketch::find(sketches, sketch_id).ok_or("the axis sketch has no resolved frame")?;
-    let frame = sketch
-        .frame
-        .ok_or("the axis sketch has no resolved frame")?;
+    let frame = sketch.frame;
     let origin = frame.origin;
     let u = frame.u_axis;
     let normal = frame.normal;

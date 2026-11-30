@@ -4,18 +4,23 @@
 //! Regions, the design sketch builder, and sketch-entity selections read this
 //! record. The v10 sketch arenas are a copy for writers.
 
-use std::collections::BTreeSet;
-
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, Planar, PlanarCurve};
 use cadmpeg_ir::document::Model;
-use cadmpeg_ir::features::FeatureOperation;
+use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::sketches::{
-    Sketch, SketchConstraintId, SketchEntity, SketchEntityId, SketchGeometry,
-    SketchGeometryDefinition, SketchId,
+    Sketch, SketchConstraint, SketchConstraintId, SketchEntity, SketchEntityId, SketchGeometry,
+    SketchId,
 };
+use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
 use serde_json::Value;
 
 use super::super::{id, topology, Mapping};
@@ -44,6 +49,26 @@ impl SketchFrame {
             "origin": topology::point(self.origin),
             "normal": topology::point(self.normal),
             "u_axis": topology::point(self.u_axis),
+        })
+    }
+
+    /// The design's form of the frame.
+    pub(in crate::reader) fn value(self) -> Mapping<FrameValue> {
+        let origin =
+            FinitePoint3::new(self.origin.into()).ok_or("the sketch frame is unresolved")?;
+        let axis = |value: [f64; 3]| {
+            let vector = FiniteVector3::new(value.into()).ok_or("the sketch axis is degenerate")?;
+            UnitVector3::normalized_nonzero(vector).ok_or("the sketch axis is degenerate")
+        };
+        let x_axis = axis(self.u_axis)?;
+        let z_axis = axis(self.normal)?;
+        let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))
+            .ok_or("the sketch frame is degenerate")?;
+        Ok(FrameValue {
+            origin,
+            x_axis,
+            y_axis,
+            z_axis,
         })
     }
 }
@@ -85,10 +110,8 @@ pub(in crate::reader) enum SolvedGeometry {
         points: Vec<Point2>,
     },
     Native {
-        native_kind: String,
+        native_kind: NonBlankString,
     },
-    /// A stored curve kind the design does not state.
-    Uncovered,
 }
 
 impl SolvedGeometry {
@@ -101,7 +124,6 @@ impl SolvedGeometry {
             Self::Ellipse { .. } => "ellipse",
             Self::Nurbs { .. } => "nurbs",
             Self::Native { .. } => "native",
-            Self::Uncovered => "uncovered",
         }
     }
 
@@ -166,57 +188,77 @@ impl SolvedGeometry {
                 },
             }),
             Self::Native { native_kind } => {
-                json!({"kind": "native", "native_kind": native_kind})
+                json!({"kind": "native", "native_kind": native_kind.as_str()})
             }
-            Self::Uncovered => json!({"kind": "uncovered"}),
         }
     }
 
+    /// The sketch arena's copy of the geometry.
     pub(in crate::reader) fn arena(&self) -> Mapping<SketchGeometry> {
-        if matches!(self, Self::Uncovered) {
-            return Err("the sketch curve kind has no design form".into());
-        }
         json::from_value(self.json())
             .map_err(|error| format!("sketch geometry admission failed ({error})"))
     }
 
-    fn from_model(geometry: &SketchGeometry) -> Self {
-        use SketchGeometryDefinition as Kind;
-        match geometry.definition().to_raw() {
-            Kind::Point { position } => Self::Point { position },
-            Kind::Line { start, end } => Self::Line { start, end },
-            Kind::Circle { center, radius } => Self::Circle {
-                center,
-                radius: radius.get(),
+    /// The design's form of the geometry.
+    pub(in crate::reader) fn design(&self) -> Mapping<EntityDefinition<Planar>> {
+        let point =
+            |point: Point2| FinitePoint2::new(point).ok_or("the sketch point is not finite");
+        let length = |value| PositiveLength::new(value).ok_or("the sketch radius is not positive");
+        let angle = |value| Angle::new(value).ok_or("the sketch angle is not finite");
+        Ok(EntityDefinition::Free(match self {
+            Self::Point { position } => PlanarCurve::Point(point(*position)?),
+            Self::Line { start, end } => PlanarCurve::Line {
+                start: point(*start)?,
+                end: point(*end)?,
             },
-            Kind::Arc {
+            Self::Circle { center, radius } => PlanarCurve::Circle {
+                center: point(*center)?,
+                radius: length(*radius)?,
+            },
+            Self::Arc {
                 center,
                 radius,
                 start_angle,
                 end_angle,
-            } => Self::Arc {
-                center,
-                radius: radius.get(),
-                start_angle: start_angle.get(),
-                end_angle: end_angle.get(),
+            } => PlanarCurve::Arc {
+                center: point(*center)?,
+                radius: length(*radius)?,
+                start: angle(*start_angle)?,
+                end: angle(*end_angle)?,
             },
-            Kind::Ellipse {
+            Self::Ellipse {
                 center,
                 major_angle,
-                radii,
+                major_radius,
+                minor_radius,
                 bounds,
-            } => Self::Ellipse {
-                center,
-                major_angle: major_angle.get(),
-                major_radius: radii.major_radius.get(),
-                minor_radius: radii.minor_radius.get(),
-                bounds: bounds.map(|[start, end]| [start.get(), end.get()]),
-            },
-            Kind::Native { native_kind } => Self::Native {
-                native_kind: native_kind.as_str().to_owned(),
-            },
-            _ => Self::Uncovered,
-        }
+            } => {
+                let (sin, cos) = major_angle.portable_sin_cos();
+                PlanarCurve::Ellipse {
+                    center: point(*center)?,
+                    major: UnitVector2::new([cos, sin])
+                        .ok_or("the sketch ellipse axis is degenerate")?,
+                    radii: [length(*major_radius)?, length(*minor_radius)?],
+                    range: bounds
+                        .map(|[start, end]| Ok::<_, String>([angle(start)?, angle(end)?]))
+                        .transpose()?,
+                }
+            }
+            Self::Nurbs {
+                degree,
+                knots,
+                points,
+            } => PlanarCurve::Nurbs(spline(degree, knots, points)?),
+            Self::Native { native_kind } => {
+                return Ok(EntityDefinition::Defined {
+                    form: Box::new(EntityForm::Native(
+                        NonBlankString::new(format!("onshape:{}", native_kind.as_str()))
+                            .ok_or("the sketch native curve kind is blank")?,
+                    )),
+                    solved: None,
+                });
+            }
+        }))
     }
 
     pub(in crate::reader) fn at(&self, key: &str) -> Mapping<Point2> {
@@ -313,22 +355,145 @@ impl LocusKind {
     }
 }
 
-/// One relation of a solved sketch, in the form the design builder already reads.
+/// What one relation of a solved sketch states.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::reader) enum Relation {
+    Fixed {
+        of: SketchEntityId,
+    },
+    Horizontal {
+        of: SketchEntityId,
+    },
+    Vertical {
+        of: SketchEntityId,
+    },
+    Parallel {
+        first: SketchEntityId,
+        second: SketchEntityId,
+    },
+    Perpendicular {
+        first: SketchEntityId,
+        second: SketchEntityId,
+    },
+    Tangent {
+        first: SketchEntityId,
+        second: SketchEntityId,
+    },
+    Equal {
+        first: SketchEntityId,
+        second: SketchEntityId,
+    },
+    Concentric {
+        first: SketchEntityId,
+        second: SketchEntityId,
+    },
+    Coincident {
+        first: Locus,
+        second: Locus,
+    },
+    /// The point lies on the model origin, at `origin` in the sketch.
+    OnOrigin {
+        point: Locus,
+        origin: [f64; 2],
+    },
+    Midpoint {
+        point: Locus,
+        carrier: SketchEntityId,
+    },
+    Length {
+        of: SketchEntityId,
+        value: ParameterId,
+    },
+    Distance {
+        first: Locus,
+        second: Locus,
+        value: ParameterId,
+    },
+    Angle {
+        first: SketchEntityId,
+        second: SketchEntityId,
+        value: ParameterId,
+    },
+    Radius {
+        of: SketchEntityId,
+        value: ParameterId,
+    },
+    Diameter {
+        of: SketchEntityId,
+        value: ParameterId,
+    },
+    /// A stored constraint the reader does not read. `operands` is the local
+    /// geometry it names and `rest` its other stored parameters.
+    Native {
+        operands: Vec<Locus>,
+        rest: Vec<Value>,
+    },
+}
+
+/// One relation of a solved sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) struct SolvedRelation {
     pub(in crate::reader) id: SketchConstraintId,
-    pub(in crate::reader) definition: Value,
-    pub(in crate::reader) active: Option<bool>,
-    pub(in crate::reader) driving: Option<bool>,
+    /// The `constraintType` of the row that states the relation.
+    pub(in crate::reader) constraint_type: String,
+    pub(in crate::reader) relation: Relation,
 }
 
 impl SolvedRelation {
-    fn arena(&self, sketch: &SketchId) -> Mapping<cadmpeg_ir::sketches::SketchConstraint> {
+    /// The sketch-constraint arena's copy of the relation. The arena holds no
+    /// copy of a constraint the reader does not read.
+    pub(in crate::reader) fn arena(&self, sketch: &SketchId) -> Mapping<Option<SketchConstraint>> {
+        let pair = |kind: &str, first: &SketchEntityId, second: &SketchEntityId| json!({"kind": kind, "first": first.as_str(), "second": second.as_str()});
+        let single = |kind: &str, of: &SketchEntityId| json!({"kind": kind, "entity": of.as_str()});
+        let definition = match &self.relation {
+            Relation::Fixed { of } => single("fixed", of),
+            Relation::Horizontal { of } => single("horizontal", of),
+            Relation::Vertical { of } => single("vertical", of),
+            Relation::Parallel { first, second } => pair("parallel", first, second),
+            Relation::Perpendicular { first, second } => pair("perpendicular", first, second),
+            Relation::Tangent { first, second } => pair("tangent", first, second),
+            Relation::Equal { first, second } => pair("equal", first, second),
+            Relation::Concentric { first, second } => pair("concentric", first, second),
+            Relation::Coincident { first, second } => {
+                json!({"kind": "coincident_loci", "loci": [first.json(), second.json()]})
+            }
+            Relation::OnOrigin { point, origin } => {
+                json!({"kind": "point_coordinate_values", "point": point.json(), "values": origin})
+            }
+            Relation::Midpoint { point, carrier } => {
+                json!({"kind": "midpoint", "point": point.json(), "entity": carrier.as_str()})
+            }
+            Relation::Length { of, value } => {
+                json!({"kind": "distance", "entities": [of.as_str()], "parameter": value.as_str()})
+            }
+            Relation::Distance {
+                first,
+                second,
+                value,
+            } => {
+                json!({"kind": "distance_loci", "first": first.json(), "second": second.json(), "parameter": value.as_str()})
+            }
+            Relation::Angle {
+                first,
+                second,
+                value,
+            } => {
+                json!({"kind": "angle", "first": first.as_str(), "second": second.as_str(), "parameter": value.as_str()})
+            }
+            Relation::Radius { of, value } => {
+                json!({"kind": "radius", "entity": of.as_str(), "parameter": value.as_str()})
+            }
+            Relation::Diameter { of, value } => {
+                json!({"kind": "diameter", "entity": of.as_str(), "parameter": value.as_str()})
+            }
+            Relation::Native { .. } => return Ok(None),
+        };
         json::from_value(json!({
             "id": self.id.as_str(),
             "sketch": sketch.as_str(),
-            "definition": self.definition,
+            "definition": definition,
         }))
+        .map(Some)
         .map_err(|error| format!("the resolved construction is not supported yet ({error})"))
     }
 }
@@ -339,18 +504,24 @@ pub(in crate::reader) struct SolvedSketch {
     pub(in crate::reader) id: SketchId,
     pub(in crate::reader) owner: String,
     pub(in crate::reader) name: Option<String>,
-    pub(in crate::reader) frame: Option<SketchFrame>,
+    pub(in crate::reader) frame: SketchFrame,
+    /// The entities the record stores.
     pub(in crate::reader) entities: Vec<SolvedEntity>,
-    /// Source entities occupy `entities[..source_count]`. Midpoint carriers
-    /// follow, so the arena copy can push source entities, the sketch, then
-    /// the carriers.
-    pub(in crate::reader) source_count: usize,
+    /// The construction lines that carry its midpoints.
+    pub(in crate::reader) carriers: Vec<SolvedEntity>,
     pub(in crate::reader) relations: Vec<SolvedRelation>,
+    /// Whether `relations` lacks a stored constraint.
+    pub(in crate::reader) unread: bool,
 }
 
 impl SolvedSketch {
     pub(in crate::reader) fn entity(&self, id: &str) -> Option<&SolvedEntity> {
-        self.entities.iter().find(|entity| entity.id.as_str() == id)
+        self.all_entities().find(|entity| entity.id.as_str() == id)
+    }
+
+    /// The stored entities, then the midpoint carriers.
+    pub(in crate::reader) fn all_entities(&self) -> impl Iterator<Item = &SolvedEntity> {
+        self.entities.iter().chain(&self.carriers)
     }
 
     pub(in crate::reader) fn has_native_geometry(&self) -> bool {
@@ -359,48 +530,11 @@ impl SolvedSketch {
             .any(|entity| entity.geometry.is_native())
     }
 
-    /// A copy of a v10 sketch already on the IR, for a sketch that did not
-    /// come from a Part Studio feature record.
-    fn from_model(source: &Sketch, owner: &str, entities: &[SketchEntity]) -> Self {
-        let frame = source
-            .placement
-            .resolved()
-            .map(|(origin, normal, u_axis)| SketchFrame {
-                origin: (*origin.as_raw()).into(),
-                normal: (*normal.as_raw()).into(),
-                u_axis: (*u_axis.as_raw()).into(),
-            });
-        let entities: Vec<_> = entities
-            .iter()
-            .filter(|entity| entity.sketch == source.id)
-            .map(|entity| SolvedEntity {
-                id: entity.id().clone(),
-                construction: entity.construction,
-                endpoint_refs: entity.endpoint_refs.clone(),
-                geometry: SolvedGeometry::from_model(&entity.geometry),
-            })
-            .collect();
-        let source_count = entities.len();
-        Self {
-            id: source.id.clone(),
-            owner: owner.to_owned(),
-            name: source.name.clone(),
-            frame,
-            entities,
-            source_count,
-            relations: Vec::new(),
-        }
-    }
-
     /// The sketch arena's copy of this record.
     pub(in crate::reader) fn arena_sketch(&self) -> Mapping<Sketch> {
-        let placement = match self.frame {
-            Some(frame) => json!({"kind": "resolved", "frame": frame.json()}),
-            None => json!({"kind": "unresolved"}),
-        };
         let mut sketch = json!({
             "id": self.id.as_str(),
-            "placement": placement,
+            "placement": {"kind": "resolved", "frame": self.frame.json()},
             "profiles": [],
         });
         if let Some(name) = &self.name {
@@ -415,34 +549,53 @@ impl SolvedSketch {
 
     /// The sketch-entity arena's copies of this record's entities.
     pub(in crate::reader) fn arena_entities(&self) -> Mapping<Vec<SketchEntity>> {
-        self.entities
-            .iter()
+        self.all_entities()
             .map(|entity| entity.arena(&self.id))
             .collect()
     }
 
-    fn arena_constraints(&self) -> Mapping<Vec<cadmpeg_ir::sketches::SketchConstraint>> {
-        self.relations
-            .iter()
-            .map(|relation| relation.arena(&self.id))
-            .collect()
+    /// The copy of this record in the sketch arenas.
+    pub(in crate::reader) fn arena(&self) -> Mapping<ArenaSketch> {
+        Ok(ArenaSketch {
+            sketch: self.arena_sketch()?,
+            entities: self.arena_entities()?,
+            constraints: self
+                .relations
+                .iter()
+                .filter_map(|relation| relation.arena(&self.id).transpose())
+                .collect::<Mapping<_>>()?,
+        })
     }
+}
 
-    /// Copies this record into the v10 sketch arenas for writers.
-    pub(in crate::reader) fn arena(&self, model: &mut Model) -> Mapping<()> {
-        let source = self.source_count.min(self.entities.len());
-        for entity in &self.entities[..source] {
-            model.sketch_entities.push(entity.arena(&self.id)?);
-        }
-        model.sketches.push(self.arena_sketch()?);
-        for entity in &self.entities[source..] {
-            model.sketch_entities.push(entity.arena(&self.id)?);
-        }
-        for constraint in self.arena_constraints()? {
-            model.sketch_constraints.push(constraint);
-        }
-        Ok(())
+/// The copy of a solved sketch in the sketch arenas.
+pub(in crate::reader) struct ArenaSketch {
+    sketch: Sketch,
+    entities: Vec<SketchEntity>,
+    constraints: Vec<SketchConstraint>,
+}
+
+impl ArenaSketch {
+    pub(in crate::reader) fn push(self, model: &mut Model) {
+        model.sketch_entities.extend(self.entities);
+        model.sketches.push(self.sketch);
+        model.sketch_constraints.extend(self.constraints);
     }
+}
+
+/// The spline of `degree` over `knots` with the poles `points`.
+fn spline(degree: &Value, knots: &[Value], points: &[Point2]) -> Mapping<PcurveNurbs> {
+    let degree = degree
+        .as_u64()
+        .and_then(|degree| u32::try_from(degree).ok())
+        .ok_or("the spline degree is missing")?;
+    let knots = knots
+        .iter()
+        .map(Value::as_f64)
+        .collect::<Option<Vec<_>>>()
+        .ok_or("a spline knot is not a number")?;
+    PcurveNurbs::from_lanes(degree, knots, points.to_vec(), None, false)
+        .map_err(|error| error.to_string())
 }
 
 pub(in crate::reader) fn mint_sketch(native: &str) -> Mapping<SketchId> {
@@ -462,35 +615,6 @@ pub(in crate::reader) fn mint_constraint(
         .map_err(|_| "the sketch constraint id is not an id".into())
 }
 
-/// Copy each v10 sketch a model feature names that the Part Studio record
-/// did not already hold, so design projection still isolates one sketch.
-pub(in crate::reader) fn admit_model_sketches(model: &Model, solved: &mut Vec<SolvedSketch>) {
-    let mut known: BTreeSet<String> = solved
-        .iter()
-        .map(|sketch| sketch.id.as_str().to_owned())
-        .collect();
-    for feature in &model.features {
-        let FeatureOperation::Sketch { sketch } = feature.evaluation.definition().operation()
-        else {
-            continue;
-        };
-        let Some(id) = sketch.id() else {
-            continue;
-        };
-        if !known.insert(id.as_str().to_owned()) {
-            continue;
-        }
-        let Some(source) = model.sketches.iter().find(|row| &row.id == id) else {
-            continue;
-        };
-        solved.push(SolvedSketch::from_model(
-            source,
-            feature.id.as_str(),
-            &model.sketch_entities,
-        ));
-    }
-}
-
 pub(in crate::reader) fn find<'a>(
     sketches: &'a [SolvedSketch],
     id: &str,
@@ -506,8 +630,8 @@ pub(in crate::reader) fn find_entity<'a>(
 }
 
 pub(in crate::reader) fn native_geometry(reason: &str) -> SolvedGeometry {
-    let kind = format!("Onshape {reason}");
-    let native_kind = NonBlankString::new(kind.clone())
-        .map_or_else(|| "Onshape unsupported sketch geometry".into(), |_| kind);
-    SolvedGeometry::Native { native_kind }
+    SolvedGeometry::Native {
+        native_kind: NonBlankString::new(format!("Onshape {reason}"))
+            .unwrap_or_else(|| cadmpeg_core::nonblank_const!("Onshape sketch geometry")),
+    }
 }

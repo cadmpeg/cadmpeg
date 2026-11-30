@@ -203,19 +203,19 @@ fn stored_frame_sketches(clockwise: bool) -> Vec<super::super::sketch::SolvedSke
             geometry: geometry_from_json(&g),
         })
         .collect();
-    let source_count = entities.len();
     vec![SolvedSketch {
         id: SketchId::mint("synthetic:model:sketch#frame").unwrap(),
         owner: "synthetic:model:feature#frame".into(),
         name: None,
-        frame: Some(SketchFrame {
+        frame: SketchFrame {
             origin: [0.0; 3],
             normal: [0.0, 0.0, 1.0],
             u_axis: [1.0, 0.0, 0.0],
-        }),
+        },
         entities,
-        source_count,
+        carriers: Vec::new(),
         relations: Vec::new(),
+        unread: false,
     }]
 }
 
@@ -459,30 +459,30 @@ fn line_contact_far_past_an_endpoint_is_separate() {
     assert!(separated(&first, &second).unwrap());
 }
 
-fn tangent_sketches(
-    sketch: &str,
-    active: Option<bool>,
-    driving: Option<bool>,
-) -> Vec<super::super::sketch::SolvedSketch> {
-    use super::super::sketch::{SketchFrame, SolvedRelation, SolvedSketch};
-    use cadmpeg_ir::sketches::{SketchConstraintId, SketchId};
+fn tangent_sketches(sketch: &str) -> Vec<super::super::sketch::SolvedSketch> {
+    use super::super::sketch::{Relation, SketchFrame, SolvedRelation, SolvedSketch};
+    use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
+    let entity = |id: &str| SketchEntityId::mint(id).unwrap();
     vec![SolvedSketch {
         id: SketchId::mint(sketch).unwrap(),
         owner: "synthetic:model:feature#tangent".into(),
         name: None,
-        frame: Some(SketchFrame {
+        frame: SketchFrame {
             origin: [0.0; 3],
             normal: [0.0, 0.0, 1.0],
             u_axis: [1.0, 0.0, 0.0],
-        }),
+        },
         entities: Vec::new(),
-        source_count: 0,
+        carriers: Vec::new(),
         relations: vec![SolvedRelation {
             id: SketchConstraintId::mint("synthetic:model:sketch-constraint#0").unwrap(),
-            definition: json!({"kind":"tangent","first":"synthetic:model:sketch-entity#0","second":"synthetic:model:sketch-entity#1"}),
-            active,
-            driving,
+            constraint_type: "TANGENT".into(),
+            relation: Relation::Tangent {
+                first: entity("synthetic:model:sketch-entity#0"),
+                second: entity("synthetic:model:sketch-entity#1"),
+            },
         }],
+        unread: false,
     }]
 }
 
@@ -494,15 +494,12 @@ fn tangent_edges() -> Vec<Edge> {
 }
 
 #[test]
-fn only_an_applied_constraint_of_the_region_sketch_states_a_contact() {
-    for (constraint_sketch, active, driving, attached) in [
-        ("synthetic:model:sketch#a", None, None, true),
-        ("synthetic:model:sketch#a", Some(true), Some(true), true),
-        ("synthetic:model:sketch#b", None, None, false),
-        ("synthetic:model:sketch#a", Some(false), None, false),
-        ("synthetic:model:sketch#a", None, Some(false), false),
+fn only_a_constraint_of_the_region_sketch_states_a_contact() {
+    for (constraint_sketch, attached) in [
+        ("synthetic:model:sketch#a", true),
+        ("synthetic:model:sketch#b", false),
     ] {
-        let sketches = tangent_sketches(constraint_sketch, active, driving);
+        let sketches = tangent_sketches(constraint_sketch);
         let mut edges = tangent_edges();
         attach_tangencies(
             "synthetic:model:sketch#a",
@@ -516,7 +513,7 @@ fn only_an_applied_constraint_of_the_region_sketch_states_a_contact() {
                 .tangent_peers
                 .contains("synthetic:model:sketch-entity#1"),
             attached,
-            "{constraint_sketch} {active:?} {driving:?}"
+            "{constraint_sketch}"
         );
     }
 }

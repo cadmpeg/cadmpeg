@@ -29,6 +29,7 @@ use cadmpeg_ir::design::selection::{
     StepRef,
 };
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
@@ -64,7 +65,7 @@ pub(in crate::reader) fn project(
         };
         let feature = joint_feature(&stated.mate.id)?;
         features.push(Feature {
-            unstated: None,
+            unstated: stated.mate.unread.then_some(Unstated::Members),
             id: feature,
             name: None,
             suppressed: Some(Dimension::Literal(stated.mate.suppressed)),
@@ -81,7 +82,7 @@ pub(in crate::reader) fn project(
                             angle: None,
                         },
                         limits: Vec::new(),
-                        drives: stated.mate.drives.clone(),
+                        drives: Vec::new(),
                     },
                     alignment: stated.mate.alignment.clone(),
                     native_options: NativeOptions::new(),
@@ -93,7 +94,7 @@ pub(in crate::reader) fn project(
             },
             placement: None,
             component: stated.component.clone(),
-            native_ref: stated.mate.native_ref.clone(),
+            native_ref: None,
         });
     }
     if features.is_empty() && grounded.is_empty() {
@@ -194,7 +195,7 @@ fn frame_connector(frame: &Transform, path: &[OccurrenceId]) -> Result<JointConn
                 relation: Relation::Coincident,
             }),
             reference: Some(InputReference::Picks(Selection {
-                at: Anchor::Current,
+                at: Anchor::Input,
                 picks: Picks::Named(
                     Members::new(vec![component])
                         .map_err(|reason| CodecError::malformed(reason.to_owned()))?,

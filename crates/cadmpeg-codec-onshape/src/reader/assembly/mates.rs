@@ -8,7 +8,7 @@ use crate::error::Error;
 use crate::loss::OnshapeLossCode;
 use crate::reader::{id, optional_rows, rows, text, Mapping};
 use cadmpeg_ir::design::construction::FrameAxis;
-use cadmpeg_ir::design::ops::shared::{Alignment, JointDrive, JointMotion};
+use cadmpeg_ir::design::ops::shared::{Alignment, JointMotion};
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::products::JointId;
 use cadmpeg_ir::transform::Transform;
@@ -18,10 +18,6 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// One evaluated mate, as the assembly record stores it.
-///
-/// The design `Joint` is stated from this record. `drives` is the motors and
-/// springs the record states; none are read today, so the vector is empty and
-/// unclassified quantities stay a `MateLimitsUnresolved` loss.
 #[derive(Debug, Clone)]
 pub(in crate::reader) struct Mate {
     pub(in crate::reader) id: JointId,
@@ -32,9 +28,8 @@ pub(in crate::reader) struct Mate {
     pub(in crate::reader) listed: Vec<String>,
     pub(in crate::reader) suppressed: bool,
     pub(in crate::reader) nested: bool,
-    pub(in crate::reader) unresolved_sense: bool,
-    pub(in crate::reader) native_ref: Option<String>,
-    pub(in crate::reader) drives: Vec<JointDrive>,
+    /// Whether the record stores a quantity of the mate that is not read.
+    pub(in crate::reader) unread: bool,
 }
 
 const MATE_AXIS_DOT_TOLERANCE: f64 = 1e-12;
@@ -103,9 +98,9 @@ pub(super) fn project(
             continue;
         }
         match mate(structure, feature, path, suppressed) {
-            Ok(mapped) => {
-                if !structure.joint_ids.insert(mapped.mate.id.clone()) {
-                    if kept.get(&mapped.mate.id) == Some(&feature) {
+            Ok(mut mate) => {
+                if !structure.joint_ids.insert(mate.id.clone()) {
+                    if kept.get(&mate.id) == Some(&feature) {
                         structure.mate_loss(
                             &mut notes,
                             native,
@@ -122,11 +117,8 @@ pub(super) fn project(
                     }
                     continue;
                 }
-                kept.insert(mapped.mate.id.clone(), feature);
-                let nested = mapped.mate.nested;
-                let unresolved_sense = mapped.mate.unresolved_sense;
-                structure.mates.push(mapped.mate);
-                if nested {
+                kept.insert(mate.id.clone(), feature);
+                if mate.nested {
                     structure.mate_loss(
                         &mut notes,
                         native,
@@ -134,7 +126,7 @@ pub(super) fn project(
                         "nested matedCS is interpreted in the placed part coordinates; ONSHAPE-011",
                     )?;
                 }
-                if unresolved_sense {
+                if mate.alignment.is_none() {
                     structure.mate_loss(
                         &mut notes,
                         native,
@@ -142,10 +134,12 @@ pub(super) fn project(
                         "solved connector world frames leave the axis sense unstated",
                     )?;
                 }
-                let parameters = quantities(structure, assembly, feature, &mut notes)?;
-                if !parameters.is_empty() {
+                let unread = quantities(structure, assembly, feature, &mut notes)?;
+                mate.unread = unread.partial || !unread.ids.is_empty();
+                structure.mates.push(mate);
+                if !unread.ids.is_empty() {
                     structure.mate_loss(&mut notes, native, OnshapeLossCode::MateLimitsUnresolved,
-                        format!("enabled or unclassified mate parameters retain their native response; ids: {}", parameters.join(", ")))?;
+                        format!("enabled or unclassified mate parameters retain their native response; ids: {}", unread.ids.join(", ")))?;
                 }
             }
             Err((code, reason)) => structure.mate_loss(&mut notes, native, code, reason)?,
@@ -204,9 +198,6 @@ fn dropped_joint(
     Some((joint, needs?))
 }
 
-struct MappedMate {
-    mate: Mate,
-}
 struct Connector {
     frame: Transform,
     world: Option<Transform>,
@@ -214,7 +205,7 @@ struct Connector {
     /// The native path from the root to the mated occurrence.
     steps: Vec<String>,
 }
-type MateResult = Result<MappedMate, (OnshapeLossCode, String)>;
+type MateResult = Result<Mate, (OnshapeLossCode, String)>;
 fn unsupported(reason: String) -> (OnshapeLossCode, String) {
     (OnshapeLossCode::MateUnsupported, reason)
 }
@@ -265,21 +256,16 @@ fn mate(
             .and_then(Value::as_bool)
             .unwrap_or(false);
     let nested = first.nested || second.nested;
-    let unresolved_sense = alignment.is_none();
-    Ok(MappedMate {
-        mate: Mate {
-            id: joint,
-            motion,
-            alignment,
-            frames: [first.frame, second.frame],
-            native_paths: [first.steps, second.steps],
-            listed: path.to_vec(),
-            suppressed,
-            nested,
-            unresolved_sense,
-            native_ref: None,
-            drives: Vec::new(),
-        },
+    Ok(Mate {
+        id: joint,
+        motion,
+        alignment,
+        frames: [first.frame, second.frame],
+        native_paths: [first.steps, second.steps],
+        listed: path.to_vec(),
+        suppressed,
+        nested,
+        unread: false,
     })
 }
 fn alignment(first: Option<Transform>, second: Option<Transform>) -> Option<Alignment> {
@@ -376,12 +362,21 @@ fn mated_frame(entity: &Value) -> Mapping<Transform> {
     Ok(frame)
 }
 
+/// The stored quantities of a mate that are not read.
+#[derive(Default)]
+struct Unread {
+    ids: Vec<String>,
+    /// Whether a list of quantities is not read, or not read to its end.
+    partial: bool,
+}
+
 fn quantities(
     structure: &mut Structure<'_, '_>,
     assembly: &Value,
     feature: &Value,
     notes: &mut usize,
-) -> Result<Vec<String>, Error> {
+) -> Result<Unread, Error> {
+    let mut partial = false;
     let eid = assembly
         .get("elementId")
         .and_then(Value::as_str)
@@ -404,11 +399,15 @@ fn quantities(
                 OnshapeLossCode::AssemblyRecordUnsupported,
                 "mate parameters require an array; retained the native response",
             )?;
+            partial = true;
             continue;
         };
         for parameter in rows {
             if !structure.admit_mate_work()? {
-                return Ok(Vec::new());
+                return Ok(Unread {
+                    partial: true,
+                    ..Unread::default()
+                });
             }
             let native = parameter
                 .get("parameterId")
@@ -425,7 +424,10 @@ fn quantities(
         if let Some(fields) = owner.as_object() {
             for (name, value) in fields {
                 if !structure.admit_mate_work()? {
-                    return Ok(Vec::new());
+                    return Ok(Unread {
+                        partial: true,
+                        ..Unread::default()
+                    });
                 }
                 let lower = name.to_ascii_lowercase();
                 if lower.contains("limit") || lower.contains("offset") {
@@ -487,7 +489,10 @@ fn quantities(
         }
         ids.insert(name);
     }
-    Ok(ids.into_iter().collect())
+    Ok(Unread {
+        ids: ids.into_iter().collect(),
+        partial,
+    })
 }
 
 /// Lowercase words of a parameter name, split at separators and camel-case

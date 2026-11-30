@@ -30,6 +30,7 @@ use crate::loss::OnshapeLossCode;
 pub(in crate::reader) mod assembly;
 mod constraints;
 mod operation;
+mod options;
 mod parameters;
 mod sketches;
 
@@ -400,7 +401,6 @@ pub(super) fn project(
             &format!("{reason}; the design states the constraint native"),
         );
     }
-    let sketch_failures = sketched.failures;
     let definition = owner(ctx, ir)?;
     let stated_sketches: BTreeSet<&str> = ir
         .design
@@ -451,20 +451,15 @@ pub(super) fn project(
             model: &ir.model,
         };
         let thin = source.and_then(|source| Some((source.thin.as_ref()?, source)));
-        let typed = match (thin, sketch_failures.get(&model.id)) {
-            (Some((thin, source)), _) => match operation::thin(thin, source, &context) {
+        let typed = match thin {
+            Some((thin, source)) => match operation::thin(thin, source, &context) {
                 Ok(operation) => Ok((operation, None)),
                 Err(reason) => {
                     thin_refused.push((name.to_owned(), reason));
                     Err(None)
                 }
             },
-            (None, Some(reason)) => Err(Some((
-                FeatureOperation::unresolved(OperationFamily::Sketch),
-                OnshapeLossCode::DesignOperationUnresolved,
-                format!("{reason}; the model record carries the decoded sketch"),
-            ))),
-            (None, None) => operation::project(model, source, &context)
+            None => operation::project(model, source, &context)
                 .map_err(|fallback| Some((fallback.operation, fallback.code, fallback.reason))),
         };
         let legacy_loss = source.and_then(|source| source.legacy_loss.as_ref());
@@ -528,16 +523,12 @@ pub(super) fn project(
         }
         let typed_operation = !matches!(
             operation,
-            FeatureOperation::Sketch(_)
-                | FeatureOperation::Native { .. }
-                | FeatureOperation::Unresolved { .. }
+            FeatureOperation::Native { .. } | FeatureOperation::Unresolved { .. }
         );
-        let unstated = source
-            .filter(|_| typed_operation)
-            .is_some_and(|source| source.usage.unread())
-            .then_some(Unstated::Members);
+        let unstated = sketched.unread.contains(&model.id)
+            || typed_operation && source.is_some_and(|source| source.usage.unread());
         designed.push(Feature {
-            unstated,
+            unstated: unstated.then_some(Unstated::Members),
             id: model.id.clone(),
             name: model.name.clone(),
             suppressed: model.suppressed.map(Dimension::Literal),

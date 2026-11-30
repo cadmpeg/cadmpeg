@@ -381,7 +381,13 @@ pub(super) fn read<'a>(
                 .source_holds(cadmpeg_core::decode::ArenaClass::Design);
         }
     } else if let Some(root) = root {
-        crate::reader::design::assembly::project(ctx, &mut model.ir, &root, &mates, &grounded)?;
+        cadmpeg_ir::design::projection::project_layer(
+            ctx,
+            "Onshape assembly",
+            &mut model.ir,
+            &mut report.notes,
+            |ir, _| crate::reader::design::assembly::project(ctx, ir, &root, &mates, &grounded),
+        )?;
     }
     Ok(model)
 }
@@ -553,9 +559,52 @@ struct Structure<'a, 'ctx> {
 impl Structure<'_, '_> {
     /// Each mate whose native paths every placement resolves, with those
     /// paths as occurrence ids of the definition that lists the mate.
-    fn resolved_mates(&self) -> Vec<crate::reader::design::assembly::StatedMate> {
-        let steps = |path: &[String]| {
-            (1..=path.len())
+    fn resolved_mates(&mut self) -> Vec<crate::reader::design::assembly::StatedMate> {
+        let mates = std::mem::take(&mut self.mates);
+        let mut stated = Vec::with_capacity(mates.len());
+        for mate in mates {
+            match self.mate_paths(&mate) {
+                Some((connectors, component)) => {
+                    stated.push(crate::reader::design::assembly::StatedMate {
+                        mate,
+                        connectors,
+                        component,
+                    });
+                }
+                None => self.report.push_coded(
+                    mate.id.as_str(),
+                    OnshapeLossCode::MateUnsupported,
+                    "mate occurrence path is unresolved",
+                ),
+            }
+        }
+        stated
+    }
+
+    /// The occurrence paths of the connectors of `mate`, and the definition
+    /// that lists it where that is not the root.
+    fn mate_paths(
+        &self,
+        mate: &mates::Mate,
+    ) -> Option<([Vec<OccurrenceId>; 2], Option<ProductDefinitionId>)> {
+        let component = if mate.listed.is_empty() {
+            None
+        } else {
+            let placed = self.placements.get(&mate.listed)?;
+            Some(
+                self.model
+                    .ir
+                    .model
+                    .occurrences
+                    .iter()
+                    .find(|occurrence| occurrence.id == placed.id)?
+                    .prototype
+                    .clone(),
+            )
+        };
+        // A path starts at the definition that lists the mate.
+        let local = |path: &[String]| {
+            (mate.listed.len() + 1..=path.len())
                 .map(|level| {
                     self.placements
                         .get(&path[..level])
@@ -563,37 +612,8 @@ impl Structure<'_, '_> {
                 })
                 .collect::<Option<Vec<_>>>()
         };
-        self.mates
-            .iter()
-            .filter_map(|mate| {
-                let component = if mate.listed.is_empty() {
-                    None
-                } else {
-                    let placed = self.placements.get(&mate.listed)?;
-                    Some(
-                        self.model
-                            .ir
-                            .model
-                            .occurrences
-                            .iter()
-                            .find(|occurrence| occurrence.id == placed.id)?
-                            .prototype
-                            .clone(),
-                    )
-                };
-                // A path starts at the definition that lists the mate.
-                let local = |path: &[String]| {
-                    let steps = steps(path)?;
-                    steps.get(mate.listed.len()..).map(<[_]>::to_vec)
-                };
-                let [first, second] = &mate.native_paths;
-                Some(crate::reader::design::assembly::StatedMate {
-                    mate: mate.clone(),
-                    connectors: [local(first)?, local(second)?],
-                    component,
-                })
-            })
-            .collect()
+        let [first, second] = &mate.native_paths;
+        Some(([local(first)?, local(second)?], component))
     }
 }
 fn element_id(eid: &str) -> bool {

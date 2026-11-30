@@ -38,7 +38,7 @@ use crate::loss::OnshapeLossCode;
 use crate::reader::{features, Mapping as SourceMapping};
 
 mod dressup;
-mod picks;
+pub(in crate::reader::design) mod picks;
 
 use picks::{pick, selection};
 

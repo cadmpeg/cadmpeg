@@ -408,7 +408,7 @@ fn mate_quantity_losses_name_enabled_and_unknown_parameter_ids() {
             members["assemblies/assembly/features.json"]["features"] =
                 json!([{"featureId":"nativeMate","parameters":parameters}]);
         });
-        let (_, report) = decode(&bytes);
+        let (model, report) = decode(&bytes);
         assert_eq!(
             loss(
                 &report,
@@ -416,6 +416,14 @@ fn mate_quantity_losses_name_enabled_and_unknown_parameter_ids() {
                 Charge::Note
             ),
             expected.is_some()
+        );
+        // A quantity that is not read, or a list that is no array, leaves
+        // the joint unstated in part.
+        assert_eq!(
+            joint_features(&model.ir)[0].unstated,
+            (expected.is_some() || !parameters.is_array())
+                .then_some(cadmpeg_ir::topology::Unstated::Members),
+            "{parameters}"
         );
         if let Some(id) = expected {
             assert!(report.losses().iter().any(|loss| loss.detail.contains(id)));

@@ -13,7 +13,10 @@ const OUTPUT_BYTES: usize = 8 << 20;
 const BUDGET_LOSS: &str = "the sketch region recovery work or boundary output budget is exhausted; simplify the sketch or split the bundle";
 
 fn entity_count(sketches: &[SolvedSketch]) -> usize {
-    sketches.iter().map(|sketch| sketch.entities.len()).sum()
+    sketches
+        .iter()
+        .map(|sketch| sketch.all_entities().count())
+        .sum()
 }
 
 fn relation_count(sketches: &[SolvedSketch]) -> usize {
@@ -661,14 +664,10 @@ fn attach_tangencies(
         return Ok(());
     };
     for relation in &solved.relations {
-        if relation.active == Some(false) || relation.driving == Some(false) {
+        let sketch::Relation::Tangent { first, second } = &relation.relation else {
             continue;
-        }
-        if relation.definition.get("kind").and_then(Value::as_str) != Some("tangent") {
-            continue;
-        }
-        let first = text(&relation.definition, "first")?;
-        let second = text(&relation.definition, "second")?;
+        };
+        let [first, second] = [first.as_str(), second.as_str()];
         peers.entry(first.into()).or_default().insert(second.into());
         peers.entry(second.into()).or_default().insert(first.into());
     }

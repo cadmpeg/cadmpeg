@@ -404,7 +404,7 @@ fn read_profile(
     }
     let sketch_id = text(profile, "value")?;
     let sketch = sketch::find(sketches, sketch_id).ok_or("source sketch is missing")?;
-    let frame = sketch.frame.ok_or("the sketch frame is unresolved")?;
+    let frame = sketch.frame;
     let origin = frame.origin;
     let normal = unit(frame.normal)?;
     let x = unit(frame.u_axis)?;
