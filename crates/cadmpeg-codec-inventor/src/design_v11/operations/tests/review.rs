@@ -112,12 +112,11 @@ fn oriented_chamfer_sizes_keep_the_support_side_native() {
 fn extrusion_draft_keeps_unread_sign_and_neutral_plane_native() {
     for angle in [-0.2, 0.2] {
         let mut recorded = extrude_record();
-        let operation::Operation::Extrude {
-            extent: operation::Extent::Two { first, .. },
-            ..
-        } = &mut recorded
-        else {
+        let operation::Operation::Extrude { extent, .. } = &mut recorded else {
             panic!("extrude")
+        };
+        let operation::Extent::Two { first, .. } = extent.as_mut() else {
+            panic!("extent")
         };
         first.draft = Some(cadmpeg_ir::scalar::SlopeAngle::new(angle).expect("draft"));
         let mut ir = part(extrude());
@@ -205,12 +204,11 @@ fn validator_checks_the_shared_projection_and_native_gate() {
     value.sets.clear();
     assert_eq!(validate(&fillet).expect("altered fillet").len(), 1);
     let mut recorded = extrude_record();
-    let operation::Operation::Extrude {
-        extent: operation::Extent::Two { first, .. },
-        ..
-    } = &mut recorded
-    else {
+    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
         panic!("extrude")
+    };
+    let operation::Extent::Two { first, .. } = extent.as_mut() else {
+        panic!("extent")
     };
     first.draft = Some(cadmpeg_ir::scalar::SlopeAngle::new(0.2).expect("draft"));
     let mut ir = part(extrude());
@@ -290,17 +288,17 @@ fn assert_canonical_native_round_trip(operation: &LegacyOperation) {
     let mut ir = part(operation.clone());
     let losses = if matches!(operation, LegacyOperation::Extrude { .. }) {
         let mut recorded = extrude_record();
-        if let (
-            LegacyOperation::Extrude {
-                extent: ExtrudeExtent::TwoSided { first, .. },
-                ..
-            },
-            operation::Operation::Extrude {
-                extent: operation::Extent::Two { first: side, .. },
-                ..
-            },
-        ) = (operation, &mut recorded)
+        if let LegacyOperation::Extrude {
+            extent: ExtrudeExtent::TwoSided { first, .. },
+            ..
+        } = operation
         {
+            let operation::Operation::Extrude { extent, .. } = &mut recorded else {
+                panic!("extrude")
+            };
+            let operation::Extent::Two { first: side, .. } = extent.as_mut() else {
+                panic!("extent")
+            };
             side.draft = first.draft;
         }
         project_noted(&mut ir, recorded)

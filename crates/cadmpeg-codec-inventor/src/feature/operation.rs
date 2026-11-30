@@ -172,9 +172,6 @@ pub(crate) enum SplitTool {
 }
 
 /// The operation a feature record states.
-///
-/// One record per feature, so a large arm is the operand itself.
-#[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
 pub(crate) enum Operation {
     Combine {
@@ -220,7 +217,7 @@ pub(crate) enum Operation {
         profile: ProfileRead,
         direction: UnitVector3,
         origin: ExtrudeOrigin,
-        extent: Extent,
+        extent: Box<Extent>,
         op: BodyBoolean,
         solid: bool,
     },
@@ -711,7 +708,7 @@ impl Operation {
             profile,
             direction,
             origin: origin_of(start)?,
-            extent: extent_of(extent)?,
+            extent: Box::new(extent_of(extent)?),
             op: boolean_of(op)?,
             solid,
         })

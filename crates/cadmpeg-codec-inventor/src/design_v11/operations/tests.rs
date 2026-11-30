@@ -118,10 +118,10 @@ fn extrude_record() -> operation::Operation {
         profile: native_profile(PROFILE_NAME),
         direction: unit(0.0, 0.0, -2.0),
         origin: operation::ExtrudeOrigin::ProfilePlane,
-        extent: operation::Extent::Two {
+        extent: Box::new(operation::Extent::Two {
             first: blind(8.0),
             second: blind(3.0),
-        },
+        }),
         op: operation::BodyBoolean::Cut,
         solid: true,
     }
@@ -199,7 +199,7 @@ fn symmetric_extrude_keeps_total_travel() {
     let operation::Operation::Extrude { extent, .. } = &mut recorded else {
         panic!("extrude");
     };
-    *extent = operation::Extent::Symmetric(blind(6.0));
+    **extent = operation::Extent::Symmetric(blind(6.0));
     let FeatureOperation::Extrude(value) = admit(&recorded) else {
         panic!("extrude");
     };
@@ -1170,7 +1170,7 @@ fn next_material_exit_stays_native_when_v11_has_a_first_face_limit() {
     let operation::Operation::Extrude { extent, .. } = &mut recorded else {
         panic!("extrude");
     };
-    *extent = operation::Extent::One(operation::Side {
+    **extent = operation::Extent::One(operation::Side {
         termination: operation::Termination::ThroughNext,
         draft: None,
     });
@@ -1551,7 +1551,7 @@ fn extrude_plane_targets_keep_frames_native_names_and_source_modes() {
         native: cadmpeg_core::nonblank_literal!("inventor:pmdc:plane#start"),
         source: operation::PlaneSource::WorkPlane,
     });
-    *extent = operation::Extent::One(operation::Side {
+    **extent = operation::Extent::One(operation::Side {
         termination: operation::Termination::ToPlane(operation::PlaneTarget {
             plane,
             native: cadmpeg_core::nonblank_literal!("inventor:pmdc:plane#end"),
@@ -1616,7 +1616,7 @@ fn an_extrude_to_a_native_face_projects_a_geometry_limit_and_validates() {
     let operation::Operation::Extrude { extent, .. } = &mut recorded else {
         panic!("extrude");
     };
-    *extent = operation::Extent::One(operation::Side {
+    **extent = operation::Extent::One(operation::Side {
         termination: operation::Termination::ToFace {
             native: SELECTION.to_owned(),
         },
