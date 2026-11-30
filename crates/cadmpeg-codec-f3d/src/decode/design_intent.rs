@@ -886,10 +886,15 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     for scope in &mut design.design_parameter_scopes {
         scope.form_cages = form_cages.remove(&scope.id).unwrap_or_default();
     }
+    let scopes = design
+        .design_parameter_scopes
+        .iter()
+        .filter(|scope| timeline_scopes.contains(&scope.id))
+        .collect::<Vec<_>>();
     let canvas_assets = crate::design::decode::canvas::project_canvas_images(
         ctx,
         scan,
-        &design.design_parameter_scopes,
+        &scopes,
         &design.design_canvas_images,
         &mut model.features,
     )?;
@@ -897,7 +902,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let decal_assets = crate::design::decode::decal::project_decal_images(
         ctx,
         scan,
-        &design.design_parameter_scopes,
+        &scopes,
         &design.design_decal_images,
         crate::design::decode::decal::DecalTargets {
             groups: &design.design_construction_operand_groups,
