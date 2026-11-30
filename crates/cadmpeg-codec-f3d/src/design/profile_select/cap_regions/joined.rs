@@ -5,14 +5,15 @@ use super::{
     face_cap, oriented_loops, outlines_agree, parallel_plane, sample_regions, trimmed_selection,
     unique_state, Agreement, Cap, ParallelPlane, Piece, PlaneFrame, PARALLEL_CAP,
 };
+use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::history_records::{
     AsmHistoricalEnvelope, AsmHistoricalTopology, AsmHistoricalTransition,
 };
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::sketches::{Sketch, SketchEntityId, SketchGeometryDefinition};
@@ -836,13 +837,13 @@ pub(in crate::design::profile_select) fn candidate(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
     states: (i64, i64),
-    sweep: super::compact::Sweep<'_>,
+    sweep: &ExtrudeTravel,
     named: &[SketchEntityId],
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
-    if !matches!(sweep.operation, BooleanOp::Join) {
+    if sweep.operation != DesignExtrudeOperation::Join {
         return Ok(None);
     }
-    let Some(span) = super::compact::blind_interval(&sweep) else {
+    let Some(span) = super::compact::blind_interval(sweep) else {
         return Ok(None);
     };
     let Some((after, state)) = unique_state(resolution.histories, states.0) else {

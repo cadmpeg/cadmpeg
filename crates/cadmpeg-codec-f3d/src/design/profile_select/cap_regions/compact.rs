@@ -8,13 +8,11 @@ use super::{
     parallel_plane_indexed, sample_regions, unique_state, Agreement, Cap, HistoricalTopologyIndex,
     ParallelPlane, Piece, PlaneFrame, PlaneSides, PARALLEL_CAP, SIDE_OFFSET, STRAIGHT_CARRIER,
 };
+use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::history_records::AsmHistoricalTopology;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::extents::{
-    ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
-};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::{HashMap, HashSet};
@@ -24,20 +22,12 @@ mod two_sided;
 const PERPENDICULAR_SIDE: f64 = 1.0e-9;
 const TRANSVERSE_CYLINDER: f64 = 1.0e-9;
 
-#[derive(Clone, Copy)]
-pub(in crate::design::profile_select) struct Sweep<'a> {
-    pub(in crate::design::profile_select) operation: &'a BooleanOp,
-    pub(in crate::design::profile_select) start: &'a ExtrudeStart,
-    pub(in crate::design::profile_select) direction: &'a ExtrudeDirection,
-    pub(in crate::design::profile_select) extent: &'a ExtrudeExtent,
-}
-
 pub(in crate::design::profile_select) fn selection_agrees(
     sketch: &cadmpeg_ir::sketches::Sketch,
     resolution: super::super::ScopedExtrudeProfileResolution<'_>,
     candidate: &ProfileRef,
     state_ids: (i64, i64),
-    sweep: Sweep<'_>,
+    travel: &ExtrudeTravel,
 ) -> Result<bool, CodecError> {
     let current = match candidate {
         ProfileRef::Planar(PlanarProfileRef::SketchProfiles { profiles, .. }) => {
@@ -60,7 +50,7 @@ pub(in crate::design::profile_select) fn selection_agrees(
     let Some((before, _)) = unique_state(resolution.histories, state_ids.1) else {
         return Ok(false);
     };
-    let Some((near, far)) = signed_interval(&sweep) else {
+    let Some((near, far)) = signed_interval(travel) else {
         return Ok(false);
     };
     let Some(frame) = PlaneFrame::of_sketch(sketch) else {
@@ -565,7 +555,7 @@ pub(in crate::design::profile_select) fn removed_candidate(
     sketch: &cadmpeg_ir::sketches::Sketch,
     resolution: super::super::ScopedExtrudeProfileResolution<'_>,
     state_ids: (i64, i64),
-    sweep: Sweep<'_>,
+    travel: &ExtrudeTravel,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some((after, state)) = unique_state(resolution.histories, state_ids.0) else {
         return Ok(None);
@@ -617,7 +607,7 @@ pub(in crate::design::profile_select) fn removed_candidate(
         floor_regions(
             &sampled,
             &planes,
-            signed_interval(&sweep).map(|(_, far)| far),
+            signed_interval(travel).map(|(_, far)| far),
             tolerance,
         )
     } else {
@@ -636,7 +626,7 @@ pub(in crate::design::profile_select) fn removed_candidate(
         resolution,
         &ProfileRef::Planar(candidate.clone()),
         state_ids,
-        sweep,
+        travel,
     )? {
         Ok(Some(candidate))
     } else {
@@ -678,17 +668,20 @@ pub(in crate::design::profile_select) fn added_candidate(
     sketch: &cadmpeg_ir::sketches::Sketch,
     resolution: super::super::ScopedExtrudeProfileResolution<'_>,
     state_ids: (i64, i64),
-    sweep: Sweep<'_>,
+    travel: &ExtrudeTravel,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
-    if matches!(sweep.extent, ExtrudeExtent::TwoSided { .. })
-        || matches!(sweep.start, ExtrudeStart::OffsetProfilePlane { .. })
+    if matches!(travel.sides, TravelSides::Two(..))
+        || matches!(travel.start, TravelStart::Offset(_))
     {
-        return two_sided::added_candidate(sketch, resolution, state_ids, sweep);
+        return two_sided::added_candidate(sketch, resolution, state_ids, travel);
     }
-    if !matches!(sweep.operation, BooleanOp::Join | BooleanOp::NewBody) {
+    if !matches!(
+        travel.operation,
+        DesignExtrudeOperation::Join | DesignExtrudeOperation::NewBody
+    ) {
         return Ok(None);
     }
-    let Some((near, far)) = blind_interval(&sweep) else {
+    let Some((near, far)) = blind_interval(travel) else {
         return Ok(None);
     };
     let Some((after, state)) = unique_state(resolution.histories, state_ids.0) else {
@@ -751,36 +744,26 @@ pub(in crate::design::profile_select) fn added_candidate(
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
 }
 
-fn signed_interval(sweep: &Sweep<'_>) -> Option<(f64, f64)> {
-    if !matches!(sweep.operation, BooleanOp::Cut) {
+fn signed_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
+    if travel.operation != DesignExtrudeOperation::Cut {
         return None;
     }
-    blind_interval(sweep)
+    blind_interval(travel)
 }
 
-/// The signed heights along the profile normal where a blind one-sided sweep
+/// The signed heights along the profile normal where a blind one-sided travel
 /// starts and ends: `(0, signed length)` from the profile plane, and
 /// `(offset, offset + signed length)` from an offset plane.
-pub(super) fn blind_interval(sweep: &Sweep<'_>) -> Option<(f64, f64)> {
-    let near = match sweep.start {
-        ExtrudeStart::ProfilePlane {} => 0.0,
-        ExtrudeStart::OffsetProfilePlane { offset } => offset.get(),
-        _ => return None,
+pub(super) fn blind_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
+    let near = match travel.start {
+        TravelStart::ProfilePlane => 0.0,
+        TravelStart::Offset(offset) => offset,
+        TravelStart::Faces { .. } | TravelStart::Unread => return None,
     };
-    let ExtrudeExtent::OneSided { side } = sweep.extent else {
+    let TravelSides::One(end) = &travel.sides else {
         return None;
     };
-    if side.draft.is_some() {
-        return None;
-    }
-    let LinearTermination::Blind { length } = side.termination else {
-        return None;
-    };
-    match sweep.direction {
-        ExtrudeDirection::ProfileNormal {} => Some((near, near + length.get())),
-        ExtrudeDirection::ReversedProfileNormal {} => Some((near, near - length.get())),
-        _ => None,
-    }
+    Some((near, near + travel.sign()? * end.blind()?))
 }
 
 fn lateral_carrier_agrees(
@@ -1016,32 +999,26 @@ fn edge_height_is_bounded(
 /// from its start plane along its direction, or on both sides of the profile
 /// plane for a symmetric extent. `None` for a start, direction or
 /// side that is not a blind distance without draft.
-fn extent_interval(sweep: &Sweep<'_>) -> Option<(f64, f64)> {
-    let start = match sweep.start {
-        ExtrudeStart::ProfilePlane {} => 0.0,
-        ExtrudeStart::OffsetProfilePlane { offset } => offset.get(),
-        _ => return None,
+fn extent_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
+    let start = match travel.start {
+        TravelStart::ProfilePlane => 0.0,
+        TravelStart::Offset(offset) => offset,
+        TravelStart::Faces { .. } | TravelStart::Unread => return None,
     };
-    let sign = match sweep.direction {
-        ExtrudeDirection::ProfileNormal {} => 1.0,
-        ExtrudeDirection::ReversedProfileNormal {} => -1.0,
-        _ => return None,
-    };
-    let blind = |side: &ExtrudeSide| match side.termination {
-        LinearTermination::Blind { length } if side.draft.is_none() => Some(length.get()),
-        _ => None,
-    };
-    let (first, second) = match sweep.extent {
-        ExtrudeExtent::OneSided { side } => (start, start + sign * blind(side)?),
-        ExtrudeExtent::TwoSided { first, second } => {
-            (start - sign * blind(second)?, start + sign * blind(first)?)
-        }
-        ExtrudeExtent::Symmetric { side } => {
+    let sign = travel.sign()?;
+    let (first, second) = match &travel.sides {
+        TravelSides::One(end) => (start, start + sign * end.blind()?),
+        TravelSides::Two(first, second) => (
+            start - sign * second.blind()?,
+            start + sign * first.blind()?,
+        ),
+        TravelSides::Symmetric(end) => {
             // The mirrored side spans both sides of the profile plane, not of
             // an offset start.
-            let half = blind(side)? / 2.0;
+            let half = end.blind()? / 2.0;
             (-half, half)
         }
+        TravelSides::Unread => return None,
     };
     Some((first.min(second), first.max(second)))
 }
@@ -1203,13 +1180,13 @@ pub(in crate::design::profile_select) fn intersect_candidate(
     sketch: &cadmpeg_ir::sketches::Sketch,
     resolution: super::super::ScopedExtrudeProfileResolution<'_>,
     state_ids: (i64, i64),
-    sweep: Sweep<'_>,
+    travel: &ExtrudeTravel,
     named: &HashSet<cadmpeg_ir::sketches::SketchEntityId>,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
-    if !matches!(sweep.operation, BooleanOp::Intersect) || named.is_empty() {
+    if travel.operation != DesignExtrudeOperation::Intersect || named.is_empty() {
         return Ok(None);
     }
-    let Some((low, high)) = extent_interval(&sweep) else {
+    let Some((low, high)) = extent_interval(travel) else {
         return Ok(None);
     };
     let Some((after, state)) = unique_state(resolution.histories, state_ids.0) else {

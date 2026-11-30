@@ -1,4 +1,5 @@
-use super::project_features;
+use super::{arena, read, Sources};
+use crate::design::components::paths::LocalOccurrencePaths;
 use crate::design::components::ComponentInserts;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
@@ -7,7 +8,39 @@ use crate::records::feature::scope::{
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::selections::{DistinctMembers, InsertedComponents};
 use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::products::Occurrence;
+use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeMap;
+
+/// The arena features and the losses of the occurrences that `scopes` place.
+pub(crate) fn project(
+    features: &mut [Feature],
+    scopes: &[DesignParameterScope],
+    sources: &Sources<'_>,
+) -> Vec<LossNote> {
+    let mut scopes = scopes.to_vec();
+    let losses = read(&mut scopes, features, sources);
+    arena(features, &scopes).expect("placed occurrences");
+    losses
+}
+
+pub(crate) fn project_features(
+    features: &mut [Feature],
+    scopes: &[DesignParameterScope],
+    paths: &LocalOccurrencePaths,
+    occurrences: &[Occurrence],
+) -> Vec<LossNote> {
+    project(
+        features,
+        scopes,
+        &Sources {
+            references: &[],
+            paths,
+            carriers: &[],
+            occurrences,
+        },
+    )
+}
 
 fn scope() -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(
@@ -79,8 +112,12 @@ fn authored_partial_insert_retains_placement_and_an_unresolved_source() {
         [&F3dLossCode::ComponentInsertContainerAssumed.kind()]
     );
     let mut feature = feature(&scope);
-    let losses =
-        project_features(std::slice::from_mut(&mut feature), scopes, &occurrences).unwrap();
+    let losses = project_features(
+        std::slice::from_mut(&mut feature),
+        scopes,
+        &LocalOccurrencePaths::default(),
+        &occurrences,
+    );
     assert_eq!(
         feature.evaluation.definition(),
         &FeatureDefinition::Operation(FeatureOperation::InsertComponent {
@@ -101,9 +138,9 @@ fn an_insert_without_a_projected_occurrence_retains_native_membership() {
     let losses = project_features(
         std::slice::from_mut(&mut feature),
         std::slice::from_ref(&scope),
+        &LocalOccurrencePaths::default(),
         &[],
-    )
-    .unwrap();
+    );
     let FeatureDefinition::Operation(FeatureOperation::InsertComponents {
         components: InsertedComponents::Native { native },
     }) = feature.evaluation.definition()
@@ -118,13 +155,6 @@ fn an_insert_without_a_projected_occurrence_retains_native_membership() {
         losses[0].code,
         F3dLossCode::FeatureComponentInsertMembershipAssumed.kind()
     );
-    assert!(project_features(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&scope),
-        &[]
-    )
-    .unwrap()
-    .is_empty());
 }
 
 #[test]
@@ -136,11 +166,13 @@ fn a_scope_without_an_admitted_placement_keeps_its_current_definition() {
     );
     let mut feature = feature(&scope);
     let before = feature.clone();
-    assert!(
-        project_features(std::slice::from_mut(&mut feature), &[scope], &[])
-            .unwrap()
-            .is_empty()
-    );
+    assert!(project_features(
+        std::slice::from_mut(&mut feature),
+        &[scope],
+        &LocalOccurrencePaths::default(),
+        &[]
+    )
+    .is_empty());
     assert_eq!(feature, before);
 }
 
@@ -166,9 +198,9 @@ fn repeated_native_tokens_keep_per_scope_occurrences_with_membership_assumptions
         let losses = project_features(
             std::slice::from_mut(&mut feature),
             std::slice::from_ref(scope),
+            &LocalOccurrencePaths::default(),
             &[occurrence],
-        )
-        .unwrap();
+        );
         assert_eq!(
             losses[0].code,
             F3dLossCode::FeatureComponentInsertMembershipAssumed.kind()
@@ -223,8 +255,12 @@ fn legacy_partial_insert_projection_names_its_membership_assumption() {
         let (_, occurrences) = inserts.unresolved_occurrences().unwrap();
         assert_eq!(occurrences.len(), 1);
         let mut feature = feature(&scope);
-        let losses =
-            project_features(std::slice::from_mut(&mut feature), scopes, &occurrences).unwrap();
+        let losses = project_features(
+            std::slice::from_mut(&mut feature),
+            scopes,
+            &LocalOccurrencePaths::default(),
+            &occurrences,
+        );
         assert_eq!(
             feature.evaluation.definition(),
             &FeatureDefinition::Operation(FeatureOperation::InsertComponent {
@@ -236,4 +272,49 @@ fn legacy_partial_insert_projection_names_its_membership_assumption() {
             [&F3dLossCode::FeatureComponentInsertMembershipAssumed.kind(),]
         );
     }
+}
+
+#[test]
+fn a_paste_of_a_local_component_places_its_copy() {
+    use crate::records::mesh::DesignOccurrenceKey;
+    use crate::records::sketch_placement::SketchPlacementMatrix;
+    let guid = |digit: &str| {
+        let eight = digit.repeat(8);
+        format!("{eight}-1111-4111-8111-{}", digit.repeat(12))
+    };
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#40",
+        DesignFeatureKind::CopyPaste,
+        40,
+    );
+    if let DesignScopePayloadMut::CopyPaste(slot) = scope.payload_mut() {
+        *slot = Some(super::DesignCopyPasteComponentOperation {
+            relation_record_index: 401,
+            source_occurrence_record_index: 402,
+            copied_occurrence_record_index: 403,
+            component_guid: guid("1").try_into().unwrap(),
+            source_occurrence_guid: guid("2").try_into().unwrap(),
+            copied_occurrence_guid: guid("3").try_into().unwrap(),
+            source_transform: SketchPlacementMatrix::IDENTITY,
+            source_transform_offset: 0,
+            copied_transform: SketchPlacementMatrix::IDENTITY,
+            copied_transform_offset: 0,
+        });
+    }
+    let mut feature = feature(&scope);
+    let losses = project_features(
+        std::slice::from_mut(&mut feature),
+        std::slice::from_ref(&scope),
+        &LocalOccurrencePaths::default(),
+        &[],
+    );
+    assert!(losses.is_empty());
+    assert_eq!(
+        feature.evaluation.definition(),
+        &FeatureDefinition::Operation(FeatureOperation::InsertComponent {
+            occurrence: crate::ids::neutral_component_occurrence_id(
+                &DesignOccurrenceKey::try_from(guid("3")).unwrap()
+            ),
+        })
+    );
 }

@@ -5,25 +5,26 @@ use super::super::{
     changed_planes, face_cap, oriented_loops, outlines_agree, parallel_plane, sample_regions, sole,
     unique_state, Agreement, Cap, ParallelPlane, PlaneFrame, PlaneSides, Sampled, SIDE_OFFSET,
 };
-use super::{deleted_sides, inserted_sides_agree, split_piece, Sweep};
+use super::{deleted_sides, inserted_sides_agree, split_piece};
+use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition};
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::extents::{
-    ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
-};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::sketches::Sketch;
 
-fn travel(sweep: Sweep<'_>, planes: &[PlaneSides], tolerance: f64) -> Option<(f64, f64)> {
-    if !matches!(sweep.operation, BooleanOp::Join | BooleanOp::NewBody) {
+fn travel(sweep: &ExtrudeTravel, planes: &[PlaneSides], tolerance: f64) -> Option<(f64, f64)> {
+    if !matches!(
+        sweep.operation,
+        DesignExtrudeOperation::Join | DesignExtrudeOperation::NewBody
+    ) {
         return None;
     }
-    if matches!(sweep.start, ExtrudeStart::OffsetProfilePlane { .. }) {
-        let (low, high) = super::extent_interval(&sweep)?;
+    if matches!(sweep.start, TravelStart::Offset(_)) {
+        let (low, high) = super::extent_interval(sweep)?;
         return (high - low > tolerance
             && [low, high].into_iter().all(|height| {
                 planes
@@ -32,34 +33,21 @@ fn travel(sweep: Sweep<'_>, planes: &[PlaneSides], tolerance: f64) -> Option<(f6
             }))
         .then_some((low, high));
     }
-    if !matches!(sweep.start, ExtrudeStart::ProfilePlane {}) {
+    if sweep.start != TravelStart::ProfilePlane {
         return None;
     }
-    let base = match sweep.start {
-        ExtrudeStart::ProfilePlane {} => 0.0,
-        ExtrudeStart::OffsetProfilePlane { offset } => offset.get(),
-        _ => return None,
-    };
-    let ExtrudeExtent::TwoSided { first, second } = sweep.extent else {
+    let TravelSides::Two(first, second) = &sweep.sides else {
         return None;
     };
-    let length = |side: &ExtrudeSide| match side.termination {
-        LinearTermination::Blind { length } if side.draft.is_none() => Some(length.get()),
-        _ => None,
-    };
-    let (first, second) = (length(first)?, length(second)?);
+    let (first, second) = (first.blind()?, second.blind()?);
     if first <= 0.0 || second <= 0.0 {
         return None;
     }
-    let sign = match sweep.direction {
-        ExtrudeDirection::ProfileNormal {} => 1.0,
-        ExtrudeDirection::ReversedProfileNormal {} => -1.0,
-        _ => return None,
-    };
-    let first = base + sign * first;
+    let sign = sweep.sign()?;
+    let first = sign * first;
     let mut matching = [-sign * second, sign * second]
         .into_iter()
-        .map(|second| (first.min(base + second), first.max(base + second)))
+        .map(|second| (first.min(second), first.max(second)))
         .filter(|(low, high)| {
             high - low > tolerance
                 && [low, high].into_iter().all(|height| {
@@ -249,7 +237,7 @@ pub(super) fn added_candidate(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
     state_ids: (i64, i64),
-    sweep: Sweep<'_>,
+    sweep: &ExtrudeTravel,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some((after, state)) = unique_state(resolution.histories, state_ids.0) else {
         return Ok(None);

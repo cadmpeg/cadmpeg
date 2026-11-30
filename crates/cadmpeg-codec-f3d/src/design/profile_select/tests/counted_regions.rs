@@ -2,6 +2,52 @@
 //! The regions of a counted profile-region selection.
 
 use super::*;
+use crate::records::feature::emboss::{DesignEmbossConstruction, DesignEmbossControlWords};
+use crate::records::feature::scope::{
+    DesignBaseFlangeScope, DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
+    DesignScopePayloadMut, DesignSweepScope,
+};
+use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
+
+/// A scope of each kind that holds a sketch profile operand.
+fn scopes(operand: &DesignSketchProfileOperand) -> [DesignParameterScope; 4] {
+    let scope =
+        |payload: DesignScopePayload| DesignParameterScope::empty("stream:scope", payload, 7);
+    let owner = |value| crate::records::identity::Located { value, offset: 0 };
+    let mut emboss = scope(DesignScopePayload::Emboss(None));
+    if let DesignScopePayloadMut::Emboss(slot) = emboss.payload_mut() {
+        *slot = Some(DesignEmbossConstruction {
+            control_words: DesignEmbossControlWords::One([0]),
+            native_pair: None,
+            additional_native_pairs: None,
+            depth_owner: owner(90),
+            auxiliary_group: owner(91),
+            horizontal_owner: owner(92),
+            rotation_owner: owner(93),
+            face_group: owner(94),
+            vertical_owner: owner(95),
+            profile_group: owner(96),
+            sketch_profile: Some(operand.clone()),
+        });
+    }
+    [
+        scope(DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+            extrude_profile: Some(operand.clone()),
+            ..DesignExtrudeScope::default()
+        }))),
+        scope(DesignScopePayload::BaseFlange(Some(
+            DesignBaseFlangeScope {
+                base_flange_profile: Some(operand.clone()),
+                ..DesignBaseFlangeScope::default()
+            },
+        ))),
+        scope(DesignScopePayload::Sweep(Some(DesignSweepScope {
+            sweep_profile: Some(operand.clone()),
+            ..DesignSweepScope::default()
+        }))),
+        emboss,
+    ]
+}
 
 #[test]
 fn planar_profile_regions_resolve_by_persistent_curve_members() {
@@ -115,6 +161,41 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
             SketchProfileRegion::loops(0, vec![]).unwrap(),
         ])
     );
+
+    let outer = |region: &cadmpeg_ir::design::selection::SketchRegion| {
+        assert!(region.holes.is_empty());
+        region
+            .outer
+            .iter()
+            .map(|usage| usage.entity.clone())
+            .collect::<Vec<_>>()
+    };
+    for scope in scopes(&operand) {
+        let mut scopes = [scope];
+        let placements = [super::placement()];
+        crate::design::swept_selections::bind_operand_regions(
+            &mut scopes,
+            &crate::design::swept_selections::OperandSources {
+                groups: &[],
+                placements: &placements,
+                curves: &curves,
+                sketches: std::slice::from_ref(&source),
+                entities: &sketch_entities,
+            },
+        );
+        let [bound] = scopes[0].profile_regions.as_slice() else {
+            panic!(
+                "expected the regions of one operand of {:?}",
+                scopes[0].kind()
+            )
+        };
+        assert_eq!(bound.record_index, 10);
+        assert_eq!(bound.selected.sketch, sketch);
+        assert_eq!(
+            bound.selected.regions.iter().map(outer).collect::<Vec<_>>(),
+            [[second_entity.clone()], [first_entity.clone()]]
+        );
+    }
 
     let one_region = |holes: [bool; 2]| {
         let mut operand = operand.clone();
