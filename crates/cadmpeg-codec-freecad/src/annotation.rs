@@ -611,7 +611,7 @@ pub(crate) mod tests {
             .chain(&annotation.source_settings)
             .find(|(key, _)| key.as_str().strip_prefix("fcstd:") == Some(name))
             .unwrap_or_else(|| panic!("{name}"));
-        serde_json::to_value(value).expect("option")
+        cadmpeg_core::serde_erase::json::to_value(value).expect("option")
     }
 
     fn length(value: f64) -> serde_json::Value {
