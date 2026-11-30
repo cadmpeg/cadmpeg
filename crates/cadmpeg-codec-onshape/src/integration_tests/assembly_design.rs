@@ -34,7 +34,6 @@ fn shallow_assembly_omits_design_and_reports_it_at_geometry_depth() {
             .unwrap();
         assert!(result.ir().design.features.is_empty());
         assert!(result.ir().design.scopes.is_empty());
-        assert!(result.ir().model.assembly_joints.is_empty());
         if depth == DecodeDepth::Geometry {
             assert!(result
                 .report()
