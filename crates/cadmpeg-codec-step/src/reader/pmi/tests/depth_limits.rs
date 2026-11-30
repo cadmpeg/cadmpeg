@@ -33,8 +33,7 @@ fn composite_aspect_walk_bounds_depth_and_terminates_cycles() {
         let (ctx, _) = DecodeContext::from_root_bytes(b"", &arena, &policy).expect("root policy");
         let ir = cadmpeg_ir::document::CadIr::empty();
         let mut aspects =
-            super::super::Aspects::new(&exchange, &topology, &ir, BTreeSet::new(), &ctx)
-                .expect("no usage to walk");
+            super::super::Aspects::new(&exchange, &topology, &ir, &ctx).expect("no usage to walk");
         let result = aspects.resolve(1, &ctx);
         if depth == 1 {
             assert!(matches!(result, Err(CodecError::ResourceLimit(refusal))

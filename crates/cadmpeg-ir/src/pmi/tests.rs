@@ -8,7 +8,7 @@ use std::num::NonZeroU32;
 use super::{
     AngleSelection, DatumReference, DatumReferences, DimensionDisplay, DimensionModifier,
     FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn,
-    Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude,
+    Movable, Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude,
     PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
 };
 use crate::design::dimension::Dimension;
@@ -950,9 +950,12 @@ fn a_datum_target_states_the_size_of_its_form_its_datum_and_its_placement() {
         identification: None,
         datum: Some(PmiId::mint("test:model:pmi#datum").expect("valid identity")),
         placement: Some(crate::transform::Transform::identity()),
-        movable: crate::units::NonzeroVector::new([0.0, 1.0, 0.0]),
+        movable: Some(Movable {
+            direction: crate::units::NonzeroVector::new([0.0, 1.0, 0.0]),
+        }),
         basis: Vec::new(),
     });
     assert_eq!(wire["datum"], "test:model:pmi#datum");
-    assert_eq!(wire["movable"], json!([0.0, 1.0, 0.0]));
+    assert_eq!(wire["movable"], json!({"direction": [0.0, 1.0, 0.0]}));
+    assert_eq!(round_trip(&Movable::default()), json!({}));
 }

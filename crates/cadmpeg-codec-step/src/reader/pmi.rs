@@ -17,7 +17,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{PmiId, ProductDefinitionId};
 use cadmpeg_ir::pmi::{
     DatumReference, DimensionModifier, FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits,
-    PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
+    Movable, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
@@ -91,12 +91,7 @@ pub(super) fn decode(
     let mut annotations = Annotations::default();
     let mut parameters =
         datum_targets::parameters(exchange, geometry, &mut typed, &mut losses, ctx)?;
-    let placed = parameters
-        .iter()
-        .filter(|(_, parameters)| parameters.placement.is_some())
-        .map(|(id, _)| *id)
-        .collect();
-    let mut aspects = Aspects::new(exchange, topology, ir, placed, ctx)?;
+    let mut aspects = Aspects::new(exchange, topology, ir, ctx)?;
     let characteristic_values =
         characteristic_values(exchange, geometry, &mut typed, &mut losses, ctx)?;
     for (id, record) in exchange.entities("DATUM") {
@@ -126,7 +121,7 @@ pub(super) fn decode(
                         StepLossCode::MetadataStringInvalid,
                     )
                 }),
-                targets: aspects.resolve(id, ctx)?,
+                targets: aspects.members_of_datum(id, ctx)?,
                 visible: None,
                 definition: PmiDefinition::Datum { identification },
             },
@@ -138,7 +133,7 @@ pub(super) fn decode(
         let Some(record) = exchange.records().get(&id) else {
             continue;
         };
-        let mut parameters = parameters.remove(&id).unwrap_or_default();
+        let parameters = parameters.entry(id).or_default();
         let form = shape_aspect_parameter(record, 1)
             .and_then(|value| {
                 decode_text(
@@ -189,14 +184,24 @@ pub(super) fn decode(
                     form,
                     identification,
                     datum: datum.map(pmi_id),
-                    placement: parameters.placement,
-                    movable: parameters.movable,
+                    placement: None,
+                    movable: parameters.movable.then(Movable::default),
                     basis: region,
                 },
             },
         );
         typed.insert(id);
     }
+
+    datum_targets::state_coordinates(
+        parameters,
+        products,
+        ir,
+        &annotations,
+        exchange,
+        &mut typed,
+        &mut losses,
+    );
 
     for (id, record) in exchange.entities("DATUM_SYSTEM") {
         let constituents = record
@@ -414,10 +419,11 @@ pub(super) fn decode(
                 definition.dimension
             )));
         }
-        if dimension_targets.members_unstated {
-            losses.push(StepLossCode::PmiLocationSidesUnstated.note(format!(
-                "dimension #{id} {dimension_name} does not name two sides with targets"
-            )));
+        if let Some(why) = dimension_targets.unstated {
+            losses.push(
+                StepLossCode::PmiLocationSidesUnstated
+                    .note(format!("dimension #{id} {dimension_name} {}", why.text())),
+            );
         }
         if definition.first_side.is_some() && !definition.dimension.admits_first_side() {
             losses.push(StepLossCode::PmiLocationSidesUnstated.note(format!(
@@ -456,7 +462,7 @@ pub(super) fn decode(
             },
         );
         let annotation = &mut ir.model.pmi[index.get()];
-        if dimension_targets.members_unstated {
+        if dimension_targets.unstated == Some(SidesUnstated::NoAspect) {
             annotation.unstated = Some(Unstated::Members);
         }
         annotation.native_options = native_options;
@@ -1145,8 +1151,28 @@ fn mark_characteristic_representations(
 struct DimensionTargets {
     targets: Vec<InstanceTarget<PmiTarget>>,
     first_side: Option<NonZeroU32>,
-    /// Whether a side of a location has no target here.
-    members_unstated: bool,
+    /// Why `targets` do not divide into the sides that the source states.
+    unstated: Option<SidesUnstated>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SidesUnstated {
+    /// One aspect is both sides, which `dimensional_location` WR1 excludes.
+    OneAspect,
+    /// An attribute is no reference.
+    NoReference,
+    /// An attribute names a record that is no decoded aspect.
+    NoAspect,
+}
+
+impl SidesUnstated {
+    fn text(self) -> &'static str {
+        match self {
+            Self::OneAspect => "names one aspect as both of its sides",
+            Self::NoReference => "does not name its aspects",
+            Self::NoAspect => "names a record that is no shape aspect",
+        }
+    }
 }
 
 /// The targets of the relating aspect before those of the related aspect. An
@@ -1158,7 +1184,10 @@ fn dimension_targets(
     ctx: &DecodeContext<'_>,
 ) -> Result<DimensionTargets, CodecError> {
     let stated = dimensions::sides(record);
-    let members_unstated = !matches!(stated, Some(Sides::Size(_)));
+    let unaspected = match &stated {
+        Some(_) => SidesUnstated::NoAspect,
+        None => SidesUnstated::NoReference,
+    };
     let sides = stated.filter(|sides| match sides {
         Sides::Size(aspect) => *aspect == id || aspects.is_aspect(*aspect),
         Sides::Location(relating, related) => {
@@ -1169,13 +1198,12 @@ fn dimension_targets(
         Some(Sides::Size(aspect)) => Ok(DimensionTargets {
             targets: aspects.resolve(aspect, ctx)?,
             first_side: None,
-            members_unstated: false,
+            unstated: None,
         }),
-        // `dimensional_location` WR1 excludes one aspect at both ends.
         Some(Sides::Location(relating, related)) if relating == related => Ok(DimensionTargets {
             targets: aspects.resolve(relating, ctx)?,
             first_side: None,
-            members_unstated: true,
+            unstated: Some(SidesUnstated::OneAspect),
         }),
         Some(Sides::Location(relating, related)) => {
             let mut targets = aspects.resolve(relating, ctx)?;
@@ -1192,7 +1220,7 @@ fn dimension_targets(
             Ok(DimensionTargets {
                 targets,
                 first_side,
-                members_unstated: first_side.is_none(),
+                unstated: None,
             })
         }
         None => {
@@ -1208,7 +1236,7 @@ fn dimension_targets(
             Ok(DimensionTargets {
                 targets,
                 first_side: None,
-                members_unstated,
+                unstated: Some(unaspected),
             })
         }
     }

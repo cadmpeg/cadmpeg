@@ -4,15 +4,16 @@ use std::num::NonZeroU32;
 
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_inline;
-use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{LimitSide, Tolerance};
 use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_ir::pmi::{
-    AngleSelection, DatumTargetForm, DimensionModifier, MeasuredAlong, PmiAnnotation,
-    PmiDefinition, PmiDimension, PmiDimensionKind, PmiTarget, PresentationForm,
+    AngleSelection, DimensionModifier, MeasuredAlong, PmiAnnotation, PmiDefinition, PmiDimension,
+    PmiDimensionKind, PmiTarget, PresentationForm,
 };
+use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::topology::Unstated;
 
 /// Four aspects #11 to #14, each with one point, and a nominal of 5 mm.
@@ -111,7 +112,7 @@ fn a_location_lists_its_relating_targets_before_its_related_targets() {
     assert_eq!(dimension(&result, 62).first_side, NonZeroU32::new(1));
     assert_eq!(targets(&result, 63), [21]);
     assert_eq!(dimension(&result, 63).first_side, None);
-    assert_eq!(annotation(&result, 63).unstated, Some(Unstated::Members));
+    assert_eq!(annotation(&result, 63).unstated, None);
     assert_eq!(annotation(&result, 62).unstated, None);
 }
 
@@ -132,19 +133,28 @@ fn a_complex_location_does_not_join_the_targets_of_its_aspects() {
 }
 
 #[test]
-fn a_directed_location_with_one_side_is_marked() {
-    let result = decode("#60=DIRECTED_DIMENSIONAL_LOCATION('','',#11,#11);");
+fn only_a_location_with_an_aspect_that_is_not_read_is_marked() {
+    let result = decode(
+        "#60=DIRECTED_DIMENSIONAL_LOCATION('','',#11,#11);
+#61=DIMENSIONAL_LOCATION('','',#11,#41);",
+    );
     assert_eq!(
         dimension(&result, 60).dimension,
         PmiDimensionKind::DirectedLocation
     );
     assert_eq!(dimension(&result, 60).first_side, None);
-    assert_eq!(annotation(&result, 60).unstated, Some(Unstated::Members));
-    assert!(charged(
-        &result,
-        StepLossCode::PmiLocationSidesUnstated,
-        "#60"
-    ));
+    assert_eq!(annotation(&result, 60).unstated, None);
+    assert_eq!(annotation(&result, 61).unstated, Some(Unstated::Members));
+    for dimension in ["#60", "#61"] {
+        assert!(charged(
+            &result,
+            StepLossCode::PmiLocationSidesUnstated,
+            dimension
+        ));
+    }
+    let (text, report) = written(&result);
+    assert!(!text.contains("DIMENSIONAL_LOCATION("), "{text}");
+    assert!(unwritten(&report), "{:#?}", report.losses);
 }
 
 #[test]
@@ -634,106 +644,6 @@ fn a_tolerance_of_a_dimension_that_is_the_feature_loses_nothing() {
     assert_eq!(count(&result, StepLossCode::PmiToleranceOnDimension), 0);
 }
 
-const PLACED_TARGET: &str = "#50=DIRECTION('',(0.,0.,1.));
-#51=DIRECTION('',(1.,0.,0.));
-#52=AXIS2_PLACEMENT_3D('orientation',#24,#50,#51);
-#53=DIRECTION('movable direction',(0.,1.,0.));
-#60=DATUM('','',#3,.F.,'A');
-#62=SHAPE_ASPECT_RELATIONSHIP('','',#61,#60);
-#63=PROPERTY_DEFINITION('',$,#61);
-#64=SHAPE_DEFINITION_REPRESENTATION(#63,#65);
-#71=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(1.25),#1) REPRESENTATION_ITEM('target width'));
-#72=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(2.),#1) REPRESENTATION_ITEM('target length'));
-#73=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(3.),#1) REPRESENTATION_ITEM('target diameter'));
-#74=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(4.),#1) REPRESENTATION_ITEM('depth'));
-";
-
-#[test]
-fn a_placed_datum_target_states_its_datum_form_placement_and_movement() {
-    let length = |value| cadmpeg_ir::scalar::PositiveLength::new(value);
-    for (description, items, expected) in [
-        ("point", "#52", DatumTargetForm::Point),
-        (
-            "line",
-            "#52,#72",
-            DatumTargetForm::Line { length: length(2.) },
-        ),
-        (
-            "rectangle",
-            "#52,#71,#72",
-            DatumTargetForm::Rectangle {
-                length: length(2.),
-                width: length(1.25),
-            },
-        ),
-        (
-            "circle",
-            "#52,#73,#53",
-            DatumTargetForm::Circle {
-                diameter: length(3.),
-            },
-        ),
-        (
-            "circular curve",
-            "#73,#52",
-            DatumTargetForm::CircularCurve {
-                diameter: length(3.),
-            },
-        ),
-    ] {
-        let result = decode(&format!(
-            "{PLACED_TARGET}#61=PLACED_DATUM_TARGET_FEATURE('','{description}',#3,.T.,'1');
-#65=SHAPE_REPRESENTATION_WITH_PARAMETERS('',({items}),#2);"
-        ));
-        let PmiDefinition::DatumTarget {
-            form,
-            datum,
-            placement,
-            movable,
-            ..
-        } = &annotation(&result, 61).definition
-        else {
-            panic!("datum target");
-        };
-        assert_eq!(form.as_ref(), Some(&expected));
-        assert_eq!(datum.as_ref(), Some(&annotation(&result, 60).id));
-        let rows = placement.expect("placement").affine_rows();
-        assert_eq!(rows.map(|row| row[3]), [4., 0., 0.]);
-        assert_eq!(rows.map(|row| row[0]), [1., 0., 0.]);
-        assert_eq!(movable.is_some(), description == "circle");
-        assert!(annotation(&result, 60).targets.is_empty());
-        for code in [
-            StepLossCode::PmiAspectUnresolved,
-            StepLossCode::PmiDatumTargetParameterUnread,
-        ] {
-            assert_eq!(count(&result, code), 0, "{description}");
-        }
-        for id in [63, 64, 65] {
-            assert!(!opaque(&result, id), "#{id}");
-        }
-    }
-}
-
-#[test]
-fn a_datum_target_parameter_with_no_member_is_charged() {
-    let result = decode(&format!(
-        "{PLACED_TARGET}#61=PLACED_DATUM_TARGET_FEATURE('','circle',#3,.T.,'1');
-#65=SHAPE_REPRESENTATION_WITH_PARAMETERS('',(#52,#71,#73,#74),#2);
-#75=DATUM('','',#3,.F.,'B');
-#76=SHAPE_ASPECT_RELATIONSHIP('','',#61,#75);"
-    ));
-    for named in ["target width", "#74", "2 datums"] {
-        assert!(
-            charged(&result, StepLossCode::PmiDatumTargetParameterUnread, named),
-            "{named}"
-        );
-    }
-    assert_eq!(
-        count(&result, StepLossCode::PmiDatumTargetParameterUnread),
-        3
-    );
-}
-
 #[test]
 fn a_datum_target_takes_the_datum_that_relates_to_it_the_other_way() {
     let result = decode(
@@ -747,6 +657,9 @@ fn a_datum_target_takes_the_datum_that_relates_to_it_the_other_way() {
         PmiDefinition::DatumTarget { datum: Some(datum), .. }
             if *datum == annotation(&result, 60).id
     ));
+    assert!(annotation(&result, 60).targets.is_empty());
+    assert_eq!(annotation(&result, 60).unstated, None);
+    assert_eq!(count(&result, StepLossCode::PmiAspectUnresolved), 0);
     assert!(charged(
         &result,
         StepLossCode::PmiAspectDirectionAssumed,
@@ -771,4 +684,102 @@ fn an_aspect_identifies_a_mesh() {
         [target] if matches!(&target.entity, PmiTarget::Tessellation { tessellation } if tessellation.as_str().ends_with("mesh#71"))
     ));
     assert_eq!(count(&result, StepLossCode::PmiAspectUnresolved), 0);
+}
+
+/// Datum A, #60, that a placed target establishes, and no geometry.
+const PLACED_DATUM: &str = "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#60=DATUM('','',#3,.F.,'A');
+#61=PLACED_DATUM_TARGET_FEATURE('','point',#3,.T.,'1');
+#62=SHAPE_ASPECT_RELATIONSHIP('','',#61,#60);
+";
+
+#[test]
+fn a_datum_without_targets_stays_a_side_and_an_end() {
+    let result = decode(&format!(
+        "{PLACED_DATUM}#70=DIMENSIONAL_LOCATION('','',#60,#12);
+#71=(GEOMETRIC_TOLERANCE('','',#50,#11) POSITION_TOLERANCE());
+#72=TOLERANCE_ZONE('','',#3,.F.,(#71),#73);
+#73=TOLERANCE_ZONE_FORM('cylindrical or circular');
+#74=PROJECTED_ZONE_DEFINITION(#72,(),#60,#50);"
+    ));
+    assert_eq!(targets(&result, 70), [61, 22]);
+    assert_eq!(dimension(&result, 70).first_side, NonZeroU32::new(1));
+}
+
+#[test]
+fn a_common_datum_of_placed_datums_has_no_targets() {
+    let result = decode(&format!(
+        "{PLACED_DATUM}#63=DATUM('','',#3,.F.,'B');
+#64=PLACED_DATUM_TARGET_FEATURE('','point',#3,.T.,'1');
+#65=SHAPE_ASPECT_RELATIONSHIP('','',#64,#63);
+#66=(COMMON_DATUM() COMPOSITE_SHAPE_ASPECT() DATUM('A-B') SHAPE_ASPECT('','',#3,.F.));
+#67=SHAPE_ASPECT_RELATIONSHIP('','',#66,#60);
+#68=SHAPE_ASPECT_RELATIONSHIP('','',#66,#63);"
+    ));
+    for datum in [60, 63, 66] {
+        assert!(annotation(&result, datum).targets.is_empty());
+        assert_eq!(annotation(&result, datum).unstated, None);
+    }
+    assert_eq!(count(&result, StepLossCode::PmiAspectUnresolved), 0);
+}
+
+fn written(result: &DecodeResult) -> (String, ExportReport) {
+    let mut output = Vec::new();
+    let options = crate::StepWriteOptions::default();
+    let schema = crate::StepSchema::Ap242Edition3;
+    let report = crate::export::write_step(result.ir(), &mut output, schema, &options);
+    let text = String::from_utf8(output).expect("utf8");
+    (text, report.expect("write"))
+}
+
+fn unwritten(report: &ExportReport) -> bool {
+    let code = StepLossCode::PmiAnnotationNotWritten.kind();
+    report.losses.iter().any(|loss| loss.code == code)
+}
+
+#[test]
+fn a_tolerance_is_written_on_its_dimension_and_a_location_between_its_sides() {
+    let result = decode(
+        "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#61=DIMENSIONAL_LOCATION('','',#13,#11);
+#62=STRAIGHTNESS_TOLERANCE('','',#50,#61);
+#63=COMPOSITE_SHAPE_ASPECT('','',#3,.T.);
+#64=SHAPE_ASPECT_RELATIONSHIP('','',#63,#12);
+#65=SHAPE_ASPECT_RELATIONSHIP('','',#63,#14);
+#66=POSITION_TOLERANCE('','',#50,#11);
+#67=TOLERANCE_ZONE('','',#3,.F.,(#66),#68);
+#68=TOLERANCE_ZONE_FORM('cylindrical or circular');
+#69=PROJECTED_ZONE_DEFINITION(#67,(#13),#63,#50);",
+    );
+    let (text, report) = written(&result);
+    assert!(!unwritten(&report), "{:#?}", report.losses);
+    let read = crate::StepCodec::default()
+        .decode(&mut std::io::Cursor::new(text), &DecodeOptions::default())
+        .expect("decode");
+    let definitions = |result: &DecodeResult| {
+        let mut annotations = result.ir().model.pmi.iter();
+        let dimension = annotations
+            .find_map(|annotation| match &annotation.definition {
+                PmiDefinition::Dimension(dimension) => {
+                    Some((annotation.id.clone(), dimension.first_side))
+                }
+                _ => None,
+            })
+            .expect("dimension");
+        let mut on_dimension = false;
+        let mut ends = Vec::new();
+        for annotation in &result.ir().model.pmi {
+            if let PmiDefinition::GeometricTolerance { zones, .. } = &annotation.definition {
+                let target = PmiTarget::Annotation {
+                    annotation: dimension.0.clone(),
+                };
+                on_dimension |= annotation.targets == [target.into()];
+                let projections = zones.iter().flat_map(|zone| &zone.projections);
+                ends.extend(projections.map(|projection| projection.end.len()));
+            }
+        }
+        (dimension.1, on_dimension, ends)
+    };
+    assert_eq!(definitions(&read), definitions(&result));
+    assert_eq!(definitions(&read), (NonZeroU32::new(1), true, vec![2]));
 }

@@ -16,7 +16,9 @@ use cadmpeg_ir::tessellation::TessellationId;
 
 use super::super::topology::TopologyData;
 use super::super::{source_numeric_id, step_source_id, RecordExt, ValueExt};
-use super::{introduced, is_dimension_name, is_shape_aspect_name, references};
+use super::{
+    introduced, is_datum_target_name, is_dimension_name, is_shape_aspect_name, references,
+};
 use crate::ids::{self, kind};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord};
@@ -80,8 +82,6 @@ pub(super) struct Aspects<'a> {
     related: BTreeMap<u64, Vec<Link>>,
     relating: BTreeMap<u64, Vec<Link>>,
     target_features: BTreeMap<u64, Link>,
-    /// The datum targets that parameters place.
-    placed: BTreeSet<u64>,
     claims: HashSet<u64>,
     charged: BTreeSet<u64>,
     assumed: BTreeSet<u64>,
@@ -95,6 +95,8 @@ struct Found {
     items: BTreeSet<u64>,
     visited: BTreeSet<u64>,
     unresolved: Vec<u64>,
+    /// Whether a datum that only datum targets establish has no items.
+    without_targets: bool,
 }
 
 impl<'a> Aspects<'a> {
@@ -102,7 +104,6 @@ impl<'a> Aspects<'a> {
         exchange: &'a Exchange,
         topology: &'a TopologyData,
         ir: &CadIr,
-        placed: BTreeSet<u64>,
         ctx: &DecodeContext<'_>,
     ) -> Result<Self, CodecError> {
         let mut usages = BTreeMap::<u64, Vec<Usage>>::new();
@@ -139,7 +140,6 @@ impl<'a> Aspects<'a> {
             related,
             relating,
             target_features: datum_target_features(exchange),
-            placed,
             claims: HashSet::new(),
             charged: BTreeSet::new(),
             assumed: BTreeSet::new(),
@@ -159,7 +159,29 @@ impl<'a> Aspects<'a> {
         aspect: u64,
         ctx: &DecodeContext<'_>,
     ) -> Result<Vec<InstanceTarget<PmiTarget>>, CodecError> {
-        let mut found = Found::default();
+        self.find(aspect, Found::default(), ctx)
+    }
+
+    /// The items of the features that establish `datum`. A datum that only
+    /// datum targets establish has none.
+    pub(super) fn members_of_datum(
+        &mut self,
+        datum: u64,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Vec<InstanceTarget<PmiTarget>>, CodecError> {
+        let found = Found {
+            without_targets: true,
+            ..Found::default()
+        };
+        self.find(datum, found, ctx)
+    }
+
+    fn find(
+        &mut self,
+        aspect: u64,
+        mut found: Found,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Vec<InstanceTarget<PmiTarget>>, CodecError> {
         self.collect(aspect, None, &mut found, ctx)?;
         for id in found.unresolved {
             found.targets.push(InstanceTarget::new(unresolved(id)));
@@ -202,13 +224,6 @@ impl<'a> Aspects<'a> {
             .filter(|id| self.has_partial(*id, |name| name == "DATUM"));
         let datum = datums.next()?;
         datums.next().is_none().then_some(datum)
-    }
-
-    /// Whether `aspect` is a datum target whose parameters are all its geometry.
-    fn is_placed_only(&self, aspect: u64) -> bool {
-        self.placed.contains(&aspect)
-            && !self.usages.contains_key(&aspect)
-            && !self.target_features.contains_key(&aspect)
     }
 
     /// The datum that the datum target `target` establishes.
@@ -278,32 +293,34 @@ impl<'a> Aspects<'a> {
     }
 
     /// Collects the items of `aspect`, each in the instance that `path` names.
+    /// Returns whether datum targets establish `aspect` or a part of it and
+    /// `found` is without them.
     fn collect(
         &mut self,
         aspect: u64,
         path: Option<&OccurrencePath>,
         found: &mut Found,
         ctx: &DecodeContext<'_>,
-    ) -> Result<(), CodecError> {
+    ) -> Result<bool, CodecError> {
         if !found.visited.insert(aspect) {
-            return Ok(());
+            return Ok(false);
         }
         let _depth = ctx.enter_nested("step_pmi_composite_aspect_walk")?;
         let exchange = self.exchange;
         let Some(record) = exchange.records().get(&aspect) else {
             found.unresolved.push(aspect);
-            return Ok(());
+            return Ok(false);
         };
         if let Some(component) = component_path(record) {
             let path = self.occurrence_path(component.location);
-            self.collect(component.aspect, Some(&path), found, ctx)?;
+            let by_targets = self.collect(component.aspect, Some(&path), found, ctx)?;
             self.claims.insert(aspect);
             if self.has_partial(component.location, |name| {
                 name == "MULTI_LEVEL_REFERENCE_DESIGNATOR"
             }) {
                 self.claims.insert(component.location);
             }
-            return Ok(());
+            return Ok(by_targets);
         }
         if let Some(link) = self.target_features.get(&aspect).copied() {
             self.claims.insert(link.id);
@@ -322,21 +339,23 @@ impl<'a> Aspects<'a> {
                 )));
             }
         }
-        let mut placed = false;
+        let mut by_targets = found.without_targets
+            && self.has_partial(aspect, |name| name == "DATUM")
+            && parts
+                .iter()
+                .any(|link| self.has_partial(link.aspect, is_datum_target_name));
         for link in parts {
             self.claims.insert(link.id);
-            if self.is_placed_only(link.aspect) {
-                placed = true;
-                continue;
+            if !by_targets || !self.has_partial(link.aspect, is_datum_target_name) {
+                by_targets |= self.collect(link.aspect, path, found, ctx)?;
             }
-            self.collect(link.aspect, path, found, ctx)?;
         }
-        if !placed && found.targets.len() + found.unresolved.len() == stated {
+        if !by_targets && found.targets.len() + found.unresolved.len() == stated {
             found.unresolved.push(aspect);
         } else {
             self.claims.insert(aspect);
         }
-        Ok(())
+        Ok(by_targets)
     }
 
     /// Adds the items that usages of `aspect` identify.

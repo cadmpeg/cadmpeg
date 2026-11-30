@@ -32399,6 +32399,17 @@
         }
       ]
     },
+    "Movable": {
+      "description": "A datum target that moves.",
+      "type": "object",
+      "properties": {
+        "direction": {
+          "description": "The direction in which it moves, in the coordinates of the context\ndefinition of the datum target. Absent where the source states none.",
+          "$ref": "#/$defs/NonzeroVector3"
+        }
+      },
+      "additionalProperties": false
+    },
     "MoveFaces": {
       "description": "Faces moved rigidly by a transformation.",
       "type": "object",
@@ -40770,12 +40781,12 @@
               "$ref": "#/$defs/PmiId"
             },
             "placement": {
-              "description": "The center of the target and its axes, in the coordinates of the\ndefinition that owns the targets: a proper rigid transform. The z\naxis is normal to the surface and points away from the material.",
+              "description": "The center of the target and its axes, in the coordinates of the\ncontext definition: a proper rigid transform. The z axis is normal\nto the surface. The axes of a point carry no meaning. The context\ndefinition is the one that the targets name, or the only one of the\ndocument.",
               "$ref": "#/$defs/Transform"
             },
             "movable": {
-              "description": "The direction in which a movable target moves, in the coordinates of\nthe definition that owns the targets. Absent where the source does not\nstate that the target moves.",
-              "$ref": "#/$defs/NonzeroVector3"
+              "description": "That the target moves. Absent where the source does not state it.",
+              "$ref": "#/$defs/Movable"
             },
             "basis": {
               "description": "The faces, edges, curves, or points that give the region of the\ntarget. The annotation's targets are the feature on which it lies.",

@@ -3,7 +3,7 @@
 
 mod context;
 
-pub use context::general_tolerance_contexts;
+pub use context::{datum_target_contexts, general_tolerance_contexts};
 mod nominals;
 mod tolerances;
 
@@ -15,13 +15,13 @@ use crate::document::CadIr;
 use crate::drawings::DrawingKind;
 use crate::index::identities::BorrowedIdentities;
 use crate::pmi::{
-    DimensionModifier, MeasuredAlong, MeasuredIn, Placement, PmiDefinition, PmiDimensionKind,
-    PmiTarget, PresentationForm, ViewElementRef,
+    DimensionModifier, MeasuredAlong, MeasuredIn, Movable, Placement, PmiDefinition,
+    PmiDimensionKind, PmiTarget, PresentationForm, ViewElementRef,
 };
-use crate::references::InstanceTarget;
 use crate::report::check::Ruled;
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
+use crate::transform::Transform;
 use nominals::BoundParameters;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -96,35 +96,19 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
         })
         .collect();
     let composite_cycles = super::cycles::on_cycles(&composite_graph);
-    let target_graph: BTreeMap<&str, BTreeSet<&str>> = ir
-        .model
-        .pmi
-        .iter()
-        .map(|annotation| {
-            let named = annotation
-                .targets
-                .iter()
-                .filter_map(|target| match &target.entity {
-                    PmiTarget::Annotation { annotation } => Some(annotation.as_str()),
-                    _ => None,
-                });
-            (annotation.id.as_str(), named.collect())
-        })
-        .collect();
-    let target_cycles = super::cycles::on_cycles(&target_graph);
     let context = ir
         .model
         .pmi
         .iter()
-        .any(|annotation| {
-            matches!(
-                &annotation.definition,
-                PmiDefinition::Dimension(dimension)
-                    if matches!(
-                        dimension.tolerance,
-                        Some(crate::design::parameter::Tolerance::General)
-                    )
-            )
+        .any(|annotation| match &annotation.definition {
+            PmiDefinition::Dimension(dimension) => matches!(
+                dimension.tolerance,
+                Some(crate::design::parameter::Tolerance::General)
+            ),
+            PmiDefinition::DatumTarget {
+                placement, movable, ..
+            } => states_coordinates(placement.as_ref(), movable.as_ref()),
+            _ => false,
         })
         .then(|| context::Context::new(ir));
     for annotation in &ir.model.pmi {
@@ -170,26 +154,21 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                 .chain(path_targets)
                 .chain(region)
         };
-        if matches!(annotation.definition, PmiDefinition::Presentation(_))
-            && names_annotation(&annotation.targets)
-            || names_annotation(further())
+        let untoleranced: &[_] = match &annotation.definition {
+            PmiDefinition::GeometricTolerance { .. } => &[],
+            _ => &annotation.targets,
+        };
+        if untoleranced
+            .iter()
+            .chain(further())
+            .any(|target| matches!(target.entity, PmiTarget::Annotation { .. }))
         {
             error(
                 findings,
                 annotation.id.as_str(),
                 crate::rule!(
                     "pmi.annotation-target-misplaced",
-                    "annotation target is not a target of a semantic annotation"
-                ),
-            );
-        }
-        if target_cycles.contains(annotation.id.as_str()) {
-            error(
-                findings,
-                annotation.id.as_str(),
-                crate::rule!(
-                    "pmi.annotation-target-cycle",
-                    "annotation targets form a cycle"
+                    "annotation target is not a target of a geometric tolerance"
                 ),
             );
         }
@@ -369,6 +348,14 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                         ),
                     );
                 }
+                let mut projections = zones.iter().flat_map(|zone| &zone.projections);
+                if stated && projections.any(|projection| projection.end.is_empty()) {
+                    error(
+                        findings,
+                        annotation.id.as_str(),
+                        crate::rule!("pmi.projection-without-end", "projected zone states no end"),
+                    );
+                }
                 if let Some(id) = datum_system {
                     if !matches!(
                         definitions.get(id.as_str()).copied(),
@@ -484,33 +471,21 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                         );
                     }
                 }
-                if stated {
-                    if matches!(
+                if stated
+                    && matches!(
                         dimension.along,
                         Some(MeasuredAlong::SheetX | MeasuredAlong::SheetY)
-                    ) && !matches!(dimension.measured, Some(MeasuredIn::View(_)))
-                    {
-                        error(
-                            findings,
-                            id,
-                            crate::rule!(
-                                "pmi.sheet-axis-without-view",
-                                "sheet axis is stated and the dimension measures no view"
-                            ),
-                        );
-                    }
-                    if dimension.dimension == PmiDimensionKind::DirectedLocation
-                        && dimension.first_side.is_none()
-                    {
-                        error(
-                            findings,
-                            id,
-                            crate::rule!(
-                                "pmi.directed-location-without-first-side",
-                                "directed location dimension states no first side"
-                            ),
-                        );
-                    }
+                    )
+                    && !matches!(dimension.measured, Some(MeasuredIn::View(_)))
+                {
+                    error(
+                        findings,
+                        id,
+                        crate::rule!(
+                            "pmi.sheet-axis-without-view",
+                            "sheet axis is stated and the dimension measures no view"
+                        ),
+                    );
                 }
             }
             PmiDefinition::Presentation(presentation) => {
@@ -596,8 +571,27 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
             }
             PmiDefinition::Datum { .. } => {}
             PmiDefinition::DatumTarget {
-                datum, placement, ..
+                datum,
+                placement,
+                movable,
+                ..
             } => {
+                let definition = context
+                    .as_ref()
+                    .and_then(|context| context.of_datum_target(annotation));
+                if stated
+                    && states_coordinates(placement.as_ref(), movable.as_ref())
+                    && definition.is_none()
+                {
+                    error(
+                        findings,
+                        annotation.id.as_str(),
+                        crate::rule!(
+                            "pmi.datum-target-coordinates-without-context",
+                            "datum target states coordinates and no one definition gives their frame"
+                        ),
+                    );
+                }
                 let is_datum = |id: &crate::ids::PmiId| {
                     matches!(
                         definitions.get(id.as_str()).copied(),
@@ -632,9 +626,8 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
     }
 }
 
-fn names_annotation<'a>(targets: impl IntoIterator<Item = &'a InstanceTarget<PmiTarget>>) -> bool {
-    let mut targets = targets.into_iter();
-    targets.any(|target| matches!(target.entity, PmiTarget::Annotation { .. }))
+fn states_coordinates(placement: Option<&Transform>, movable: Option<&Movable>) -> bool {
+    placement.is_some() || movable.is_some_and(|movable| movable.direction.is_some())
 }
 
 fn is_view(kind: &DrawingKind) -> bool {

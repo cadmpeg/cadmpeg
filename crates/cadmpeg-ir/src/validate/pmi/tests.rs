@@ -15,10 +15,12 @@ use crate::drawings::{Drawing, DrawingId, DrawingKind};
 use crate::features::ParameterId;
 use crate::ids::{CurveId, Identity};
 use crate::ids::{PmiId, ProductDefinitionId};
+use crate::pmi::zones::{ToleranceProjection, ToleranceZone, ToleranceZoneForm};
 use crate::pmi::{
-    AngleSelection, DimensionDisplay, FitZone, LimitsAndFits, MeasuredAlong, MeasuredIn, Placement,
-    PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
-    Presentation, PresentationForm, ViewElementRef,
+    AngleSelection, DimensionDisplay, FitZone, GeometricToleranceKind, LimitsAndFits,
+    MeasuredAlong, MeasuredIn, Movable, Placement, PmiAnnotation, PmiDefinition, PmiDimension,
+    PmiDimensionKind, PmiMagnitude, PmiQuantity, PmiTarget, PmiValue, Presentation,
+    PresentationForm, ViewElementRef,
 };
 use crate::references::InstanceTarget;
 use crate::report::check::{Check, Finding};
@@ -676,23 +678,6 @@ fn a_bound_dimension_restating_its_parameters_tolerance_is_a_warning() {
     assert!(found[0].message.contains("(D61)"));
 }
 
-#[test]
-fn a_directed_location_states_its_first_side_or_is_marked() {
-    let unstated = "directed location dimension states no first side";
-    let mut directed = PmiDimension::new(PmiDimensionKind::DirectedLocation);
-    let mut ir = document([directed.clone()]);
-    ir.model.pmi[0].targets = vec![unresolved("origin"), unresolved("target")];
-    assert_errors(&mut ir, unstated, 1);
-
-    ir.model.pmi[0].unstated = Some(crate::topology::Unstated::Members);
-    assert_errors(&mut ir, "directed location", 0);
-
-    directed.first_side = std::num::NonZeroU32::new(1);
-    let mut ir = document([directed]);
-    ir.model.pmi[0].targets = vec![unresolved("origin"), unresolved("target")];
-    assert_errors(&mut ir, "side", 0);
-}
-
 /// Under `Negated` the tolerance compares in the dimension's sign: the
 /// parameter's mirrored, its lower and upper exchanged and negated (D61).
 #[test]
@@ -1194,24 +1179,16 @@ fn one_key_is_not_both_a_native_option_and_a_source_setting() {
 }
 
 #[test]
-fn an_annotation_target_is_a_dimension_of_a_semantic_annotation() {
+fn an_annotation_target_is_a_dimension_that_a_geometric_tolerance_tolerances() {
     let on = |key: &str| -> InstanceTarget<PmiTarget> {
         PmiTarget::Annotation {
             annotation: pmi_id(key),
         }
         .into()
     };
-    let dimension = |key: &str, targets| {
-        PmiAnnotation::new(
-            pmi_id(key),
-            targets,
-            PmiDefinition::Dimension(PmiDimension::new(PmiDimensionKind::Size)),
-        )
-    };
-    let document = |annotations: Vec<PmiAnnotation>| {
-        let mut ir = CadIr::empty();
-        ir.model.pmi = annotations;
-        ir
+    let dimension = |key: &str, kind, targets| {
+        let dimension = PmiDimension::new(kind);
+        PmiAnnotation::new(pmi_id(key), targets, PmiDefinition::Dimension(dimension))
     };
     let datum = |targets| {
         let definition = PmiDefinition::Datum {
@@ -1219,46 +1196,103 @@ fn an_annotation_target_is_a_dimension_of_a_semantic_annotation() {
         };
         PmiAnnotation::new(pmi_id("datum"), targets, definition)
     };
-    let size = || dimension("size", Vec::new());
-    assert_errors(&mut document(vec![size(), datum(vec![on("size")])]), "", 0);
-    for (annotations, fragment) in [
-        (vec![datum(vec![on("absent")])], "unresolved PMI target"),
+    let mut note = shown("note", None, None);
+    note.targets = vec![on("size")];
+    let misplaced = "is not a target of a geometric tolerance";
+    let path = PmiDimensionKind::CurveLength {
+        path: vec![on("size")],
+    };
+    for (annotation, fragment, count) in [
+        (tolerance("on", vec![on("size")], Vec::new()), "", 0),
         (
-            vec![datum(Vec::new()), dimension("size", vec![on("datum")])],
+            tolerance("on", vec![on("absent")], Vec::new()),
             "unresolved PMI target",
+            1,
         ),
         (
-            vec![dimension("size", vec![on("size")])],
-            "annotation targets form a cycle",
+            tolerance("on", vec![on("on")], Vec::new()),
+            "unresolved PMI target",
+            1,
         ),
+        (datum(vec![on("size")]), misplaced, 1),
         (
-            vec![size(), {
-                let mut note = shown("note", None, None);
-                note.targets = vec![on("size")];
-                note
-            }],
-            "is not a target of a semantic annotation",
+            dimension("other", PmiDimensionKind::Size, vec![on("size")]),
+            misplaced,
+            1,
         ),
+        (dimension("path", path, Vec::new()), misplaced, 1),
+        (note, misplaced, 1),
         (
-            vec![size(), {
-                let mut path = dimension("path", Vec::new());
-                path.definition =
-                    PmiDefinition::Dimension(PmiDimension::new(PmiDimensionKind::CurveLength {
-                        path: vec![on("size")],
-                    }));
-                path
-            }],
-            "is not a target of a semantic annotation",
+            tolerance("on", Vec::new(), vec![projection(vec![on("size")])]),
+            misplaced,
+            1,
         ),
     ] {
-        assert_errors(&mut document(annotations), fragment, 1);
+        let mut ir = CadIr::empty();
+        let size = dimension("size", PmiDimensionKind::Size, Vec::new());
+        ir.model.pmi = vec![size, annotation];
+        assert_errors(&mut ir, fragment, count);
     }
 }
 
+fn projection(end: Vec<InstanceTarget<PmiTarget>>) -> ToleranceProjection {
+    ToleranceProjection {
+        boundaries: Vec::new(),
+        end,
+        length: crate::scalar::PositiveLength::new(1.0).expect("positive"),
+        offset: None,
+    }
+}
+
+fn tolerance(
+    key: &str,
+    targets: Vec<InstanceTarget<PmiTarget>>,
+    projections: Vec<ToleranceProjection>,
+) -> PmiAnnotation {
+    let magnitude = PmiValue::new(0.1, PmiQuantity::Length).expect("finite");
+    let definition = PmiDefinition::GeometricTolerance {
+        tolerance: GeometricToleranceKind::Position,
+        magnitude: PmiMagnitude::new(magnitude).expect("not negative"),
+        defined_unit: None,
+        defined_area_unit: None,
+        defined_area_second_unit: None,
+        datum_system: None,
+        modifiers: Vec::new(),
+        displacement: None,
+        maximum_upper: None,
+        composite_of: None,
+        zones: vec![ToleranceZone {
+            form: ToleranceZoneForm::Spherical,
+            projections,
+        }],
+    };
+    PmiAnnotation::new(pmi_id(key), targets, definition)
+}
+
 #[test]
-fn a_datum_target_names_a_datum_and_is_placed_rigidly() {
-    let target = |datum: Option<&str>, placement| {
-        let mut ir = CadIr::empty();
+fn a_projected_zone_states_its_end_or_is_marked() {
+    let mut ir = CadIr::empty();
+    ir.model.pmi = vec![tolerance("t", Vec::new(), vec![projection(Vec::new())])];
+    assert_errors(&mut ir, "projected zone states no end", 1);
+    ir.model.pmi[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_errors(&mut ir, "", 0);
+}
+
+#[test]
+fn a_datum_target_names_a_datum_and_is_placed_rigidly_in_one_definition() {
+    let target = |datum: Option<&str>, placement, movable, on_product: bool, parts: usize| {
+        let mut ir = crate::examples::unit_cube().expect("unit cube");
+        crate::examples::add_document_root(&mut ir);
+        for part in 1..parts {
+            let id = format!("test:model:product-definition#part{part}");
+            let definition = crate::products::ProductDefinition::new(
+                ProductDefinitionId::mint(id).expect("valid identity"),
+                crate::products::Storage::Embedded,
+            );
+            ir.model.product_definitions.push(definition);
+        }
+        let product = ir.model.product_definitions[0].id.clone();
+        let targets = on_product.then(|| PmiTarget::Product { product }.into());
         ir.model.pmi = vec![
             PmiAnnotation::new(
                 pmi_id("datum"),
@@ -1269,13 +1303,13 @@ fn a_datum_target_names_a_datum_and_is_placed_rigidly() {
             ),
             PmiAnnotation::new(
                 pmi_id("target"),
-                Vec::new(),
+                targets.into_iter().collect(),
                 PmiDefinition::DatumTarget {
                     form: None,
                     identification: None,
                     datum: datum.map(pmi_id),
                     placement,
-                    movable: None,
+                    movable,
                     basis: Vec::new(),
                 },
             ),
@@ -1286,7 +1320,22 @@ fn a_datum_target_names_a_datum_and_is_placed_rigidly() {
     scaled[0][0] = 2.0;
     let scaled = crate::transform::Transform::affine(scaled);
     let rigid = Some(crate::transform::Transform::identity());
-    assert_errors(&mut target(Some("datum"), rigid), "", 0);
-    assert_errors(&mut target(Some("target"), None), "names no datum", 1);
-    assert_errors(&mut target(None, scaled), "not a proper rigid transform", 1);
+    let moves = |direction| Some(Movable { direction });
+    let up = crate::units::NonzeroVector::new([0.0, 0.0, 1.0]);
+    assert_errors(&mut target(Some("datum"), rigid, moves(up), true, 2), "", 0);
+    assert_errors(&mut target(None, rigid, moves(up), false, 1), "", 0);
+    assert_errors(&mut target(None, None, moves(None), false, 2), "", 0);
+    let mut not_datum = target(Some("target"), None, None, true, 1);
+    assert_errors(&mut not_datum, "names no datum", 1);
+    let mut not_rigid = target(None, scaled, None, true, 1);
+    assert_errors(&mut not_rigid, "not a proper rigid transform", 1);
+    let no_frame = "no one definition gives their frame";
+    for mut ir in [
+        target(None, rigid, None, false, 2),
+        target(None, None, moves(up), false, 2),
+    ] {
+        assert_errors(&mut ir, no_frame, 1);
+        ir.model.pmi[1].unstated = Some(crate::topology::Unstated::Members);
+        assert_errors(&mut ir, "", 0);
+    }
 }

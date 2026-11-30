@@ -2707,9 +2707,9 @@ along which the dimension measures. `ANGULAR_SIZE.angle_selection` and
 
 CADIR decision: the targets of a location are those of its relating aspect,
 then those of its related aspect, and the number of the first is `first_side`.
-A location with targets on one side or none, or whose two attributes name one
-aspect, states no `first_side` and `unstated: members`, and reports
-`pmi.location-sides-unstated`. A dimension with a path is a curve
+A location whose two attributes name one aspect states no `first_side` and
+reports `pmi.location-sides-unstated`. A dimension with an attribute that names
+no shape aspect reports it too, and states `unstated: members`. A dimension with a path is a curve
 length along the items of that path. A path, an angle selection or a side that
 the kind of the dimension does not admit is reported.
 
@@ -2814,10 +2814,16 @@ A `SHAPE_ASPECT_RELATIONSHIP` relates a target to its one datum (§6.6). A
 (§6.6.1, table 10, and §6.6.4): the `AXIS2_PLACEMENT_3D` `orientation`, the
 measures `target diameter`, `target length` and `target width`, and the
 `DIRECTION` `movable direction`. CADIR decision: these are `datum`, `placement`,
-the size of the form, and `movable`. A size that the form does not have, an item
-of another name, and a target with several datums report
-`pmi.datum-target-parameter-unread`. A datum whose targets are only placed has
-no target. Identified Cartesian points transfer as
+the size of the form, and `movable` with its direction. The placement and the
+direction are stated where the target has one context definition (CADIR §8) and
+it is that of the `of_shape` of the target. The placement is stated only if each
+item of the target and of its feature agrees with it: the center is the point or
+the center of the circle, or is on the line, the plane or the cylinder, x is
+along the line, and z is along the normal of the circle, the plane or the
+cylinder. The axes of a point are not compared. A placement or a direction that is not stated, a size that the form does not have,
+an item of another name, and a target with several datums report
+`pmi.datum-target-parameter-unread`. A datum that only datum targets establish
+has no targets; another annotation on it has those of the datum targets. Identified Cartesian points transfer as
 typed PMI targets.
 
 A geometric validation property is a `PROPERTY_DEFINITION` named

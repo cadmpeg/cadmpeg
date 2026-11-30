@@ -4,7 +4,7 @@
 use super::{
     DatumReference, DatumReferences, DatumTargetForm, DimensionDisplay, DimensionModifier,
     FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn,
-    Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude,
+    Movable, Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude,
     PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
 };
 
@@ -20,6 +20,7 @@ rewrite_enum!(DatumTargetForm, []; {
     Curve,
     Other(field0),
 });
+rewrite_record!(Movable, []; {direction});
 rewrite_enum!(PmiDimensionKind, []; {
     Size,
     Location,

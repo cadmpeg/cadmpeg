@@ -27,6 +27,7 @@ fn entities(
 
 mod aspect_scope;
 mod associations;
+mod datum_targets;
 mod depth_limits;
 mod dimension_entities;
 mod presentations;
@@ -1237,6 +1238,11 @@ pub(crate) fn ap242_dimension_kinds_emit_concrete_schema_entities() {
         let PmiDefinition::Dimension(relation) = &mut annotation.definition else {
             unreachable!()
         };
+        if kind == DimensionKind::Location {
+            relation.first_side = std::num::NonZeroU32::new(1);
+            annotation.targets.truncate(1);
+            annotation.targets.extend_from_within(..);
+        }
         relation.dimension = kind;
         ir.model.pmi.push(annotation);
     }

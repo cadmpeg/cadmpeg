@@ -620,6 +620,21 @@ pub enum DatumTargetForm {
     Other(cadmpeg_core::text::NonBlankString),
 }
 
+/// A datum target that moves.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Movable {
+    /// The direction in which it moves, in the coordinates of the context
+    /// definition of the datum target. Absent where the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_movement"
+    )]
+    pub direction: Option<NonzeroVector<3>>,
+}
+
 /// Semantic geometric-tolerance characteristic.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -1236,23 +1251,23 @@ pub enum PmiDefinition {
         )]
         datum: Option<PmiId>,
         /// The center of the target and its axes, in the coordinates of the
-        /// definition that owns the targets: a proper rigid transform. The z
-        /// axis is normal to the surface and points away from the material.
+        /// context definition: a proper rigid transform. The z axis is normal
+        /// to the surface. The axes of a point carry no meaning. The context
+        /// definition is the one that the targets name, or the only one of the
+        /// document.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_target_placement"
         )]
         placement: Option<Transform>,
-        /// The direction in which a movable target moves, in the coordinates of
-        /// the definition that owns the targets. Absent where the source does not
-        /// state that the target moves.
+        /// That the target moves. Absent where the source does not state it.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_target_movable"
         )]
-        movable: Option<NonzeroVector<3>>,
+        movable: Option<Movable>,
         /// The faces, edges, curves, or points that give the region of the
         /// target. The annotation's targets are the feature on which it lies.
         basis: Vec<InstanceTarget<PmiTarget>>,
@@ -1424,7 +1439,8 @@ cadmpeg_core::named_optional_field!(deserialize_target_width, PositiveLength, "w
 cadmpeg_core::named_optional_field!(deserialize_target_diameter, PositiveLength, "diameter");
 cadmpeg_core::named_optional_field!(deserialize_target_datum, PmiId, "datum");
 cadmpeg_core::named_optional_field!(deserialize_target_placement, Transform, "placement");
-cadmpeg_core::named_optional_field!(deserialize_target_movable, NonzeroVector<3>, "movable");
+cadmpeg_core::named_optional_field!(deserialize_target_movable, Movable, "movable");
+cadmpeg_core::named_optional_field!(deserialize_movement, NonzeroVector<3>, "direction");
 cadmpeg_core::named_optional_field!(deserialize_unstated, crate::topology::Unstated, "unstated");
 cadmpeg_core::named_optional_field!(deserialize_measured, MeasuredIn, "measured");
 cadmpeg_core::named_optional_field!(deserialize_along, MeasuredAlong, "along");
