@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::edge_hops;
+use super::selection_hops;
 use crate::records::FeatureInputLane;
 use crate::test_support::hops::Class::{Declared, Tag};
 use crate::test_support::hops::{EdgeLane, Hop};
@@ -15,7 +15,7 @@ fn hops(
     declared: &[&str],
     faces: &[&[u32]],
 ) -> Vec<Option<Vec<Vec<u32>>>> {
-    let mut read = edge_hops(lane, declared.iter().copied(), faces.iter().copied());
+    let mut read = selection_hops(lane, declared.iter().copied(), faces.iter().copied());
     lane.edge_selections
         .iter()
         .map(|vector| read.remove(&vector.offset))

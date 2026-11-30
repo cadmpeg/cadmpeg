@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The identity hops of the edge-selection vectors of a lane
+//! The identity hops of the reference vectors of a lane
 //! (`docs/formats/sldprt.md` §2.3).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -39,14 +39,14 @@ const CLASSES: [(&str, u32, usize); 10] = [
     ("moThinOffsetSurfIdRep_c", 78, 1),
 ];
 
-/// The hops of each edge-selection vector of `lane`, by the offset of its
-/// marker, each hop as the `FACE_ID_2001` list of the face it names. A vector
-/// that holds a null entry, a wrapping hop, or a hop whose class is not
-/// established is not listed.
+/// The hops of each edge or surface selection of `lane`, by the offset of its
+/// vector's marker, each hop as the `FACE_ID_2001` list of the face it names.
+/// A vector that holds a null entry, a wrapping hop, or a hop whose class is
+/// not established is not listed.
 ///
 /// `declared` are the identity classes that the lane's `Config-N` declares,
 /// in stream order, and `faces` the `FACE_ID_2001` lists of the part.
-pub(crate) fn edge_hops<'a>(
+pub(crate) fn selection_hops<'a>(
     lane: &'a FeatureInputLane,
     declared: impl Iterator<Item = &'a str>,
     faces: impl Iterator<Item = &'a [u32]>,
@@ -55,13 +55,18 @@ pub(crate) fn edge_hops<'a>(
         return HashMap::new();
     };
     let classes = vectors.classes(declared, faces);
-    lane.edge_selections
-        .iter()
-        .filter_map(|selection| {
-            let marker = usize::try_from(selection.offset).ok()?;
-            Some((selection.offset, vectors.lists(marker, &classes)?))
+    offsets(lane)
+        .filter_map(|offset| {
+            let marker = usize::try_from(offset).ok()?;
+            Some((offset, vectors.lists(marker, &classes)?))
         })
         .collect()
+}
+
+/// The offset of the vector of each edge and surface selection of `lane`.
+fn offsets(lane: &FeatureInputLane) -> impl Iterator<Item = u64> + '_ {
+    let edges = lane.edge_selections.iter().map(|edge| edge.offset);
+    edges.chain(lane.surface_selections.iter().map(|surface| surface.offset))
 }
 
 /// The class of a hop, as the stream writes it.
@@ -90,8 +95,8 @@ struct Vectors<'a> {
 }
 
 impl<'a> Vectors<'a> {
-    /// `None` where the first hops of the lane's edge-selection vectors give
-    /// `moFR_c` no one tag.
+    /// `None` where the first hops of the lane's vectors give `moFR_c` no one
+    /// tag.
     fn new(lane: &'a FeatureInputLane) -> Option<Self> {
         let declarations = lane
             .classes
@@ -112,11 +117,9 @@ impl<'a> Vectors<'a> {
             declarations,
             record: 0,
         };
-        let records = lane
-            .edge_selections
-            .iter()
-            .filter_map(|selection| {
-                let entry = entries(usize::try_from(selection.offset).ok()?)?;
+        let records = offsets(lane)
+            .filter_map(|offset| {
+                let entry = entries(usize::try_from(offset).ok()?)?;
                 let (_, body) = vectors.opening(entry)?;
                 vectors.u16_at(body.checked_add(body::RECORD_TAG)?)
             })

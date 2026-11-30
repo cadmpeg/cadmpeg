@@ -26,11 +26,20 @@ pub(super) struct Context<'a> {
     pub(super) names: &'a Names<'a>,
     /// The feature each member's native record became.
     pub(super) features: &'a HashMap<String, FeatureId>,
+    /// The position of each feature in the timeline.
+    pub(super) order: HashMap<FeatureId, usize>,
     /// The sketches the design states.
     pub(super) sketches: &'a HashSet<SketchId>,
     /// The entities of those sketches.
     pub(super) entities: &'a [SketchEntity<Planar>],
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
+}
+
+impl Context<'_> {
+    /// Whether `feature` precedes `other` in the timeline.
+    pub(super) fn precedes(&self, feature: &FeatureId, other: &FeatureId) -> bool {
+        self.order.get(feature) < self.order.get(other)
+    }
 }
 
 /// What the timeline holds before a feature.

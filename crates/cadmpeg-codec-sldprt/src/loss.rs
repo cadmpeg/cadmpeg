@@ -600,8 +600,9 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeThroughNextUnmapped,
     /// Extrude directions whose source reference is unread.
     DesignExtrudeDirectionReferenceUnread,
-    /// Chamfer dimensions whose reference face is not established.
-    DesignChamferReferenceUnread,
+    /// Operands that a feature's record states and the operation leaves
+    /// unstated.
+    DesignOperandUnread,
     /// Typed extrudes whose sketch holds no profile curve, so their `Sketch`
     /// pick takes no region.
     DesignExtrudeSketchEmpty,
@@ -928,7 +929,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeDirectionReferenceUnread => {
                 "design.extrude-direction-reference-unread"
             }
-            Self::DesignChamferReferenceUnread => "design.chamfer-reference-unread",
+            Self::DesignOperandUnread => "design.operand-unread",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
@@ -1159,7 +1160,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignExtrudeThroughNextUnmapped
             | Self::DesignExtrudeDirectionReferenceUnread
-            | Self::DesignChamferReferenceUnread
+            | Self::DesignOperandUnread
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignSketchDimensionCircle
             | Self::DesignSketchLocusUnplaced
@@ -1292,7 +1293,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignExtrudeThroughNextUnmapped
             | Self::DesignExtrudeDirectionReferenceUnread
-            | Self::DesignChamferReferenceUnread
+            | Self::DesignOperandUnread
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
@@ -1839,7 +1840,7 @@ mod tests {
                 "design.extrude-offset-sense-unread",
                 "design.extrude-through-next-unmapped",
                 "design.extrude-direction-reference-unread",
-                "design.chamfer-reference-unread",
+                "design.operand-unread",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",

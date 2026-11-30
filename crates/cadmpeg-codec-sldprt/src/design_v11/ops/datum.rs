@@ -40,7 +40,7 @@ type Named = (FeatureId, Option<String>);
 
 /// The datums that state less than their source, or an assumed value.
 #[derive(Default)]
-pub(in super::super) struct Losses {
+pub(super) struct Losses {
     /// The datums whose record states no geometry that the decoder reads.
     unread: Vec<Named>,
     /// The planes whose origin and x axis the decoder constructs.
@@ -53,7 +53,7 @@ pub(in super::super) struct Losses {
 }
 
 impl Losses {
-    pub(in super::super) fn notes(&self) -> Vec<LossNote> {
+    pub(super) fn notes(&self) -> Vec<LossNote> {
         [
             (
                 SldprtLossCode::DesignDatumUnresolved,

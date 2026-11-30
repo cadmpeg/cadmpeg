@@ -24,7 +24,7 @@ use super::read::Read;
 use super::revolve::AxisPick;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
-use super::{dressup, extrude, ops, pattern, revolve, sketch, swept};
+use super::{extrude, ops, pattern, revolve, sketch, swept};
 use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
 use crate::resolved_features::side_generators::SideGenerators;
 
@@ -46,7 +46,6 @@ pub(super) struct Typed<'a> {
     pub(super) offset_sense_unread: Option<LossNote>,
     pub(super) through_next_unmapped: Option<LossNote>,
     pub(super) direction_reference_unread: Option<LossNote>,
-    pub(super) chamfer_reference_unread: Option<LossNote>,
     /// The note of the sketch curves stated construction for the state of
     /// their curve record.
     pub(super) state_construction: Option<LossNote>,
@@ -82,9 +81,8 @@ pub(super) struct Typed<'a> {
     /// The notes of the sketches outside the timeline, the entities stated
     /// by their native kind, and the dimensions that bind no parameter.
     pub(super) sketch_notes: Vec<LossNote>,
-    /// The notes of the unresolved user datums and of the typed datums that
-    /// state an assumed value.
-    pub(super) datums: Vec<LossNote>,
+    /// The notes of the operations stated from their records.
+    pub(super) operations: Vec<LossNote>,
 }
 
 /// The scope the typed records belong to, and what the decoder read of
@@ -137,31 +135,26 @@ pub(super) fn project<'a>(
             SideGenerators::derive(model, read.histories, read.lanes)
                 .into_stated(|id| designed.contains(id)),
         );
+    let order = timeline
+        .features
+        .iter()
+        .enumerate()
+        .map(|(index, feature)| (feature.id.clone(), index))
+        .collect();
     let context = swept::Context {
         model,
         read,
         entries,
         names: &names,
         features: &timeline.features_by_record,
+        order,
         sketches: &stated,
         entities: &sketches.entities,
         outside_profile: scope.outside_profile,
     };
-    let mut datum_losses = ops::datum::Losses::default();
-    for feature in &mut timeline.features {
-        let FeatureOperation::Unresolved { family, .. } = feature.definition.operation else {
-            continue;
-        };
-        if let Some(operation) = read
-            .record(feature)
-            .and_then(|record| ops::read(family, feature, record, read, &mut datum_losses))
-        {
-            feature.definition.operation = operation;
-        }
-    }
+    let operations = ops::project(&mut timeline.features, &context);
     let extrudes = extrude::project(&mut timeline.features, &context);
     let revolves = revolve::project(&mut timeline.features, &context);
-    let dressups = dressup::project(&mut timeline.features, &context);
     pattern::project(&mut timeline.features, &context);
     let mut bound = HashMap::<ParameterId, Option<Quantity>>::new();
     for (parameter, quantity) in sketches
@@ -169,7 +162,12 @@ pub(super) fn project<'a>(
         .iter()
         .chain(&extrudes.bound)
         .chain(&revolves.bound)
-        .chain(&dressups.bound)
+        .chain(
+            operations
+                .bound
+                .iter()
+                .map(|(parameter, quantity)| (parameter, quantity)),
+        )
     {
         bound
             .entry(parameter.clone())
@@ -186,13 +184,6 @@ pub(super) fn project<'a>(
         &revolves.unprojected,
     );
     let assumed = assumed(&extrudes.assumed);
-    let chamfer_reference_unread = (!dressups.reference_unread.is_empty()).then(|| {
-        SldprtLossCode::DesignChamferReferenceUnread.note(format!(
-            "{} chamfers retain their dimensions as native options because their reference face and flip are not established: {}",
-            dressups.reference_unread.len(),
-            listed(dressups.reference_unread.iter().map(|id| id.as_str().to_owned()))
-        ))
-    });
     let draft_sense_unread = (!extrudes.draft_sense_unread.is_empty()).then(|| {
         SldprtLossCode::DesignExtrudeDraftSenseUnread.note(format!(
             "{} extrudes retain their draft angle as a native option because its taper sense is not established: {}",
@@ -242,7 +233,7 @@ pub(super) fn project<'a>(
     );
     let revolve_boolean_unstated = boolean_unstated(&revolves.boolean_unstated);
     let revolve_sense_assumed = sense_assumed(&revolves.sense_assumed);
-    let datums = datum_losses.notes();
+    let operations = operations.notes();
     let revolve_profile_differs = profile_differs(
         SldprtLossCode::DesignRevolveProfileDiffers,
         "revolves",
@@ -286,7 +277,6 @@ pub(super) fn project<'a>(
         offset_sense_unread,
         through_next_unmapped,
         direction_reference_unread,
-        chamfer_reference_unread,
         state_construction,
         dimension_circles,
         profile_differs,
@@ -299,7 +289,7 @@ pub(super) fn project<'a>(
         revolve_profile_unchecked,
         revolve_sense_assumed,
         sketch_notes,
-        datums,
+        operations,
     })
 }
 

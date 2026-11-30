@@ -14,7 +14,7 @@ use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::sketches::SketchEntityId;
 
-use super::super::read::selections::EdgeHops;
+use super::super::read::selections::Hops;
 use super::{assert_no_design_findings, no_ids, sketch_and_extrude, timeline_feature};
 
 pub(super) fn entity(key: &str) -> SketchEntityId {
@@ -65,7 +65,7 @@ pub(super) fn project(
             &[],
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
-            EdgeHops::default(),
+            Hops::default(),
             ir.tolerances.angular.get(),
         ),
         &mut timeline,

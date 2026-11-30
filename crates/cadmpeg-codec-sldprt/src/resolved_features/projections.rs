@@ -966,7 +966,19 @@ pub(crate) fn project_compact_edge_selections_with_ids(
                                     .map(|group| std::mem::replace(&mut group.edges, EdgeSelection::Unresolved)),
                             _ => None,
                         };
-                        for RadiusSelectionGroup(radius, selections) in radius_groups {
+                        for RadiusSelectionGroup { stations, selections } in radius_groups {
+                            let radii = stations.into_iter().map(|station| VariableRadius {
+                                parameter: station.position,
+                                radius: Length::from(station.radius),
+                            });
+                            let Ok(points) =
+                                cadmpeg_ir::features::edge_treatments::VariableRadii::new(
+                                    radii.collect(),
+                                )
+                            else {
+                                return Ok(());
+                            };
+                            let radius = RadiusSpec::Variable { points };
                             let edges = if unresolved_edges {
                                 projected_edges(&selections)?
                             } else {
@@ -1143,12 +1155,26 @@ fn compact_generated_edges(
     Some(generated)
 }
 
+/// One radius of a variable fillet along the chain of its edges: the
+/// position, 0 at the start and 1 at the end, and the dimension that holds
+/// the radius.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RadiusStation {
+    pub(crate) position: f64,
+    pub(crate) dimension: String,
+    pub(crate) radius: PositiveLength,
+}
+
+/// The edges of a variable fillet that share their radii.
 #[derive(Debug)]
-struct RadiusSelectionGroup<'a>(RadiusSpec, Vec<&'a FeatureInputEdgeSelection>);
+pub(crate) struct RadiusSelectionGroup<'a> {
+    pub(crate) stations: Vec<RadiusStation>,
+    pub(crate) selections: Vec<&'a FeatureInputEdgeSelection>,
+}
 
 /// Variable fillet records and their histories' lane objects, indexed once
 /// for every fillet a projection pass resolves.
-struct VariableFilletObjects<'a> {
+pub(crate) struct VariableFilletObjects<'a> {
     histories: &'a [crate::records::FeatureHistory],
     lanes: &'a [FeatureInputLane],
     /// The first history holding each record id, and the first variable
@@ -1166,7 +1192,10 @@ struct LaneObjects<'a> {
 }
 
 impl<'a> VariableFilletObjects<'a> {
-    fn new(histories: &'a [crate::records::FeatureHistory], lanes: &'a [FeatureInputLane]) -> Self {
+    pub(crate) fn new(
+        histories: &'a [crate::records::FeatureHistory],
+        lanes: &'a [FeatureInputLane],
+    ) -> Self {
         let mut first_history = HashMap::new();
         let mut fillets = HashMap::new();
         for (history_index, history) in histories.iter().enumerate() {
@@ -1239,7 +1268,7 @@ impl<'a> VariableFilletObjects<'a> {
     }
 }
 
-fn variable_fillet_radius_groups<'a>(
+pub(crate) fn variable_fillet_radius_groups<'a>(
     feature_ref: &str,
     objects: &mut VariableFilletObjects<'_>,
     selections: &[&'a FeatureInputEdgeSelection],
@@ -1282,37 +1311,28 @@ fn variable_fillet_radius_groups<'a>(
     if parameter_names.len() == 2 && has_legacy_edge_control_roster && !has_endpoint_reference {
         let mut ordered_parameters = Vec::new();
         for name in &parameter_names {
-            let parameter = variable_fillet_dimension_index_for_feature(feature, name.as_str())
-                .zip(feature.parameters.get(*name).and_then(|value| {
-                    crate::history::literals::parse_positive_dimension_length_mm(value)
-                }))?;
-            ordered_parameters.push(parameter);
+            let index = variable_fillet_dimension_index_for_feature(feature, name.as_str())?;
+            let radius = feature.parameters.get(*name).and_then(|value| {
+                crate::history::literals::parse_positive_dimension_length_mm(value)
+            })?;
+            ordered_parameters.push((index, name.to_string(), radius));
         }
-        ordered_parameters.sort_unstable_by_key(|(left, _)| *left);
+        ordered_parameters.sort_unstable_by_key(|(left, _, _)| *left);
         if ordered_parameters
             .iter()
             .enumerate()
-            .all(|(expected, (actual, _))| expected == *actual)
+            .all(|(expected, (actual, _, _))| expected == *actual)
         {
             let mut selections = selections.to_vec();
             selections.sort_unstable_by_key(|left| left.ordinal);
-            let mut points = Vec::new();
-            for (parameter, (_, radius)) in ordered_parameters.into_iter().enumerate() {
-                let parameter = f64_from_index(parameter)?;
-                points.push(VariableRadius {
-                    parameter,
-                    radius: Length::from(radius),
-                });
-            }
-            let points = cadmpeg_ir::features::edge_treatments::VariableRadii::new(points).ok()?;
-            return Some(vec![RadiusSelectionGroup(
-                RadiusSpec::Variable { points },
+            return Some(vec![RadiusSelectionGroup {
+                stations: ordered_stations(ordered_parameters)?,
                 selections,
-            )]);
+            }]);
         }
     }
 
-    let mut vertex_radii = HashMap::<[u8; 12], PositiveLength>::new();
+    let mut vertex_radii = HashMap::<[u8; 12], (PositiveLength, String)>::new();
     let mut control_names = HashSet::<String>::new();
     let mut non_vertex_control_names = HashSet::<String>::new();
     let mut non_vertex_control_references = Vec::new();
@@ -1336,10 +1356,10 @@ fn variable_fillet_radius_groups<'a>(
                     })?;
                     match vertex_radii.entry(*vertex.type_signature) {
                         std::collections::hash_map::Entry::Vacant(entry) => {
-                            entry.insert(radius);
+                            entry.insert((radius, name));
                         }
                         std::collections::hash_map::Entry::Occupied(entry)
-                            if !same_dimension_length(entry.get().get(), radius.get()) =>
+                            if !same_dimension_length(entry.get().0.get(), radius.get()) =>
                         {
                             return None;
                         }
@@ -1369,17 +1389,17 @@ fn variable_fillet_radius_groups<'a>(
         }
         let mut ordered_parameters = Vec::new();
         for name in &parameter_names {
-            let parameter = variable_fillet_dimension_index_for_feature(feature, name.as_str())
-                .zip(feature.parameters.get(*name).and_then(|value| {
-                    crate::history::literals::parse_positive_dimension_length_mm(value)
-                }))?;
-            ordered_parameters.push(parameter);
+            let index = variable_fillet_dimension_index_for_feature(feature, name.as_str())?;
+            let radius = feature.parameters.get(*name).and_then(|value| {
+                crate::history::literals::parse_positive_dimension_length_mm(value)
+            })?;
+            ordered_parameters.push((index, name.to_string(), radius));
         }
-        ordered_parameters.sort_unstable_by_key(|(left, _)| *left);
+        ordered_parameters.sort_unstable_by_key(|(left, _, _)| *left);
         if ordered_parameters
             .iter()
             .enumerate()
-            .any(|(expected, (actual, _))| expected != *actual)
+            .any(|(expected, (actual, _, _))| expected != *actual)
             || selections.iter().any(|selection| {
                 selection
                     .references
@@ -1407,19 +1427,10 @@ fn variable_fillet_radius_groups<'a>(
         }
         let mut selections = selections.to_vec();
         selections.sort_unstable_by_key(|left| left.ordinal);
-        let mut points = Vec::new();
-        for (parameter, (_, radius)) in ordered_parameters.into_iter().enumerate() {
-            let parameter = f64_from_index(parameter)?;
-            points.push(VariableRadius {
-                parameter,
-                radius: Length::from(radius),
-            });
-        }
-        let points = cadmpeg_ir::features::edge_treatments::VariableRadii::new(points).ok()?;
-        return Some(vec![RadiusSelectionGroup(
-            RadiusSpec::Variable { points },
+        return Some(vec![RadiusSelectionGroup {
+            stations: ordered_stations(ordered_parameters)?,
             selections,
-        )]);
+        }]);
     }
     if control_names.len() != parameter_names.len()
         || !parameter_names
@@ -1447,7 +1458,7 @@ fn variable_fillet_radius_groups<'a>(
     }
 
     let mut groups = Vec::<(
-        (PositiveLength, PositiveLength),
+        [&(PositiveLength, String); 2],
         Vec<&FeatureInputEdgeSelection>,
     )>::new();
     let mut unassigned = Vec::new();
@@ -1468,9 +1479,11 @@ fn variable_fillet_radius_groups<'a>(
                 else {
                     return None;
                 };
-                let pair = (*first_radius, *second_radius);
-                if let Some((_, grouped)) =
-                    groups.iter_mut().find(|(candidate, _)| *candidate == pair)
+                let pair = [first_radius, second_radius];
+                let same = |candidate: &[&(PositiveLength, String); 2]| {
+                    candidate[0].0 == pair[0].0 && candidate[1].0 == pair[1].0
+                };
+                if let Some((_, grouped)) = groups.iter_mut().find(|(candidate, _)| same(candidate))
                 {
                     grouped.push(selection);
                 } else {
@@ -1492,25 +1505,39 @@ fn variable_fillet_radius_groups<'a>(
     if groups.is_empty() {
         return None;
     }
-    let mut result = Vec::new();
-    for ((first, second), selections) in groups {
-        let raw_points = vec![
-            VariableRadius {
-                parameter: 0.0,
-                radius: Length::from(first),
-            },
-            VariableRadius {
-                parameter: 1.0,
-                radius: Length::from(second),
-            },
-        ];
-        let points = cadmpeg_ir::features::edge_treatments::VariableRadii::new(raw_points).ok()?;
-        result.push(RadiusSelectionGroup(
-            RadiusSpec::Variable { points },
-            selections,
-        ));
-    }
-    Some(result)
+    Some(
+        groups
+            .into_iter()
+            .map(|(ends, selections)| RadiusSelectionGroup {
+                stations: ends
+                    .into_iter()
+                    .zip([0.0, 1.0])
+                    .map(|((radius, dimension), position)| RadiusStation {
+                        position,
+                        dimension: dimension.clone(),
+                        radius: *radius,
+                    })
+                    .collect(),
+                selections,
+            })
+            .collect(),
+    )
+}
+
+/// The stations of a fillet whose dimensions are the ordered radii of its one
+/// chain.
+fn ordered_stations(radii: Vec<(usize, String, PositiveLength)>) -> Option<Vec<RadiusStation>> {
+    radii
+        .into_iter()
+        .enumerate()
+        .map(|(position, (_, dimension, radius))| {
+            Some(RadiusStation {
+                position: f64_from_index(position)?,
+                dimension,
+                radius,
+            })
+        })
+        .collect()
 }
 
 pub(crate) fn project_compact_surface_selections(

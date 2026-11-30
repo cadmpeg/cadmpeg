@@ -16,7 +16,7 @@ use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::check::Check;
 
-use super::read::selections::EdgeHops;
+use super::read::selections::Hops;
 use crate::loss::SldprtLossCode;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
 use crate::test_support::history::resolved_feature_classes_with_ids;
@@ -174,7 +174,10 @@ fn feature_tree_is_one_timeline_of_the_root_definition() {
     ));
     assert_eq!(family("Sketch1"), Some(OperationFamily::Sketch));
     assert_eq!(family("Boss"), Some(OperationFamily::Extrude));
-    assert_eq!(family("Fillet1"), Some(OperationFamily::Fillet));
+    assert!(matches!(
+        feature_named(&ir, "Fillet1").definition.operation,
+        FeatureOperation::Fillet(_)
+    ));
     assert!(matches!(
         &feature_named(&ir, "Odd").definition.operation,
         FeatureOperation::Native { kind, .. } if kind.as_str() == "sldprt:CustomOperation"
@@ -943,7 +946,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             &[],
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
-            EdgeHops::default(),
+            Hops::default(),
             ir.tolerances.angular.get(),
         ),
         &mut timeline,
@@ -1120,7 +1123,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
             &[],
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
-            EdgeHops::default(),
+            Hops::default(),
             ir.tolerances.angular.get(),
         ),
         &mut timeline,
@@ -1190,7 +1193,7 @@ fn typed_timeline_of<'a>(
             lanes,
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
-            EdgeHops::read(lanes, None, no_ids(), active),
+            Hops::read(lanes, None, no_ids(), active),
             ir.tolerances.angular.get(),
         ),
         &mut timeline,
@@ -1689,7 +1692,7 @@ fn members_follow_the_features_they_depend_on() {
             &[],
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
-            EdgeHops::default(),
+            Hops::default(),
             ir.tolerances.angular.get(),
         ),
         &mut timeline,

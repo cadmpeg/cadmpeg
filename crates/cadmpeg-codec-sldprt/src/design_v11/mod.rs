@@ -17,7 +17,6 @@
 //! and no configuration has a stated state.
 
 mod configurations;
-mod dressup;
 mod equations;
 mod extrude;
 mod names;
@@ -228,7 +227,7 @@ pub(crate) fn project(
             lanes,
             datums,
             configured,
-            read::selections::EdgeHops::read(lanes, scan, persistent, active),
+            read::selections::Hops::read(lanes, scan, persistent, active),
             ir.tolerances.angular.get(),
         ),
         &mut timeline,
@@ -248,7 +247,6 @@ pub(crate) fn project(
     losses.extend(typed.offset_sense_unread);
     losses.extend(typed.through_next_unmapped);
     losses.extend(typed.direction_reference_unread);
-    losses.extend(typed.chamfer_reference_unread);
     losses.extend(typed.state_construction);
     losses.extend(typed.dimension_circles);
     losses.extend(typed.profile_differs);
@@ -261,7 +259,7 @@ pub(crate) fn project(
     losses.extend(typed.revolve_profile_unchecked);
     losses.extend(typed.revolve_sense_assumed);
     losses.extend(typed.sketch_notes);
-    losses.extend(typed.datums);
+    losses.extend(typed.operations);
     let mut sketches = typed.sketches;
     let names = typed.names;
     let group = group(std::mem::take(&mut sketches.outside));

@@ -1,31 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The edges a fillet or a chamfer stores.
+//! The edges and faces a record stores.
 
 use std::collections::HashMap;
 
 use super::Read;
 use crate::container::{configuration_index, ContainerScan};
-use crate::records::{self, FeatureInputEdgeSelection, FeatureInputLane};
+use crate::records::{
+    self, FeatureInputEdgeSelection, FeatureInputLane, FeatureInputSurfaceSelection,
+};
 use crate::resolved_features::component_paths::{
     compact_edge_path_value, compact_edge_selection_set_value,
 };
-use crate::resolved_features::hops::edge_hops;
+use crate::resolved_features::hops::selection_hops;
 use crate::resolved_features::names::payload_classes;
-use crate::resolved_features::projections::operand_selections;
+use crate::resolved_features::projections::{
+    operand_selections, variable_fillet_radius_groups, RadiusStation, VariableFilletObjects,
+};
+use crate::resolved_features::terminations::compact_surface_selection_value;
 
 use super::super::names::Persistent;
 use super::super::units::is_configuration;
 
-/// The hops of the edge-selection vectors of the lanes, each as the
-/// `FACE_ID_2001` list of the face it names, by the id of the vector.
+/// The hops of the edge and surface selections of the lanes, each as the
+/// `FACE_ID_2001` list of the face it names, by the id of the selection.
 #[derive(Default)]
-pub(in crate::design_v11) struct EdgeHops {
+pub(in crate::design_v11) struct Hops {
     /// The slot of the active configuration.
     active: Option<usize>,
     by_vector: HashMap<String, Vec<Vec<u32>>>,
 }
 
-impl EdgeHops {
+impl Hops {
     /// The hops of `lanes`, whose `Config-N` streams `scan` holds, in a part
     /// whose faces carry the ids `persistent`.
     pub(in crate::design_v11) fn read(
@@ -36,7 +41,7 @@ impl EdgeHops {
     ) -> Self {
         let mut by_vector = HashMap::new();
         for lane in lanes {
-            if lane.edge_selections.is_empty() {
+            if lane.edge_selections.is_empty() && lane.surface_selections.is_empty() {
                 continue;
             }
             let slot = slot(lane);
@@ -55,8 +60,13 @@ impl EdgeHops {
                 .faces
                 .iter()
                 .map(|identity| identity.values.as_slice());
-            let mut hops = edge_hops(lane, declared, faces);
+            let mut hops = selection_hops(lane, declared, faces);
             for vector in &lane.edge_selections {
+                if let Some(hops) = hops.remove(&vector.offset) {
+                    by_vector.insert(vector.id.clone(), hops);
+                }
+            }
+            for vector in &lane.surface_selections {
                 if let Some(hops) = hops.remove(&vector.offset) {
                     by_vector.insert(vector.id.clone(), hops);
                 }
@@ -72,61 +82,101 @@ fn slot(lane: &FeatureInputLane) -> Option<usize> {
 
 /// The edges a record stores.
 pub(in crate::design_v11) struct StoredEdges<'a> {
-    pub(in crate::design_v11) vectors: Vec<StoredEdge<'a>>,
+    pub(in crate::design_v11) edges: Vec<Stored<'a>>,
     /// The record's own text of them.
     pub(in crate::design_v11) native: String,
+    /// The groups of a variable fillet whose edges share their radii: the
+    /// positions of their edges in `edges`, and the radii. Empty for any
+    /// other record.
+    pub(in crate::design_v11) radii: Vec<(Vec<usize>, Vec<RadiusStation>)>,
 }
 
-/// One edge-selection vector (`sldprt.md` §2).
-pub(in crate::design_v11) struct StoredEdge<'a> {
+/// One edge or face that a record stores (`sldprt.md` §2).
+pub(in crate::design_v11) struct Stored<'a> {
     /// The `FACE_ID_2001` lists of the faces its hops name, where each is
     /// read.
     pub(in crate::design_v11) hops: &'a [Vec<u32>],
     /// The path of its feature-local identifiers.
     pub(in crate::design_v11) path: String,
-    /// The history record whose result holds the edge.
+    /// The history record whose result holds it.
     pub(in crate::design_v11) owner: Option<&'a str>,
 }
 
 impl Read<'_> {
-    /// The edges that `record` stores in the lane of the active
-    /// configuration, else in the first lane that stores them.
+    /// The lane of the active configuration where it holds `stored`, else
+    /// the first lane that does.
+    fn lane(&self, stored: impl Fn(&FeatureInputLane) -> bool) -> Option<&FeatureInputLane> {
+        let active = self
+            .lanes
+            .iter()
+            .find(|lane| self.hops.active.is_some() && slot(lane) == self.hops.active);
+        active
+            .filter(|lane| stored(lane))
+            .or_else(|| self.lanes.iter().find(|lane| stored(lane)))
+    }
+
+    fn hops(&self, vector: &str) -> &[Vec<u32>] {
+        self.hops.by_vector.get(vector).map_or(&[], Vec::as_slice)
+    }
+
+    /// The edges that `record` stores.
     pub(in crate::design_v11) fn edges(
         &self,
         record: &records::Feature,
     ) -> Option<StoredEdges<'_>> {
-        let stored = |lane: &&FeatureInputLane| {
-            lane.edge_selections
-                .iter()
-                .any(|vector| vector.feature_ref == record.id)
-        };
-        let lane = self
-            .lanes
-            .iter()
-            .find(|lane| {
-                self.hops.active.is_some() && slot(lane) == self.hops.active && stored(lane)
-            })
-            .or_else(|| self.lanes.iter().find(stored))?;
-        let owned = lane
-            .edge_selections
-            .iter()
-            .filter(|vector| vector.feature_ref == record.id)
-            .collect::<Vec<&FeatureInputEdgeSelection>>();
+        let owns = |vector: &&FeatureInputEdgeSelection| vector.feature_ref == record.id;
+        let lane = self.lane(|lane| lane.edge_selections.iter().any(|vector| owns(&vector)))?;
+        let owned = lane.edge_selections.iter().filter(owns).collect::<Vec<_>>();
         let operands = operand_selections(&owned);
+        let mut objects = VariableFilletObjects::new(self.histories, std::slice::from_ref(lane));
+        let radii = variable_fillet_radius_groups(&record.id, &mut objects, &operands)
+            .into_iter()
+            .flatten()
+            .map(|group| {
+                let edges = (0..operands.len())
+                    .filter(|&edge| {
+                        let id = &operands[edge].id;
+                        group.selections.iter().any(|selection| &selection.id == id)
+                    })
+                    .collect();
+                (edges, group.stations)
+            })
+            .collect();
         Some(StoredEdges {
             native: compact_edge_selection_set_value(&operands),
-            vectors: operands
+            radii,
+            edges: operands
                 .into_iter()
-                .map(|vector| StoredEdge {
-                    hops: self
-                        .hops
-                        .by_vector
-                        .get(&vector.id)
-                        .map_or(&[], Vec::as_slice),
+                .map(|vector| Stored {
+                    hops: self.hops(&vector.id),
                     path: compact_edge_path_value(vector),
                     owner: vector.terminal_feature_ref.as_deref(),
                 })
                 .collect(),
         })
+    }
+
+    /// The faces that `record` stores, in stream order.
+    pub(in crate::design_v11) fn faces(&self, record: &records::Feature) -> Vec<Stored<'_>> {
+        let owns = |vector: &&FeatureInputSurfaceSelection| vector.feature_ref == record.id;
+        let Some(lane) =
+            self.lane(|lane| lane.surface_selections.iter().any(|vector| owns(&vector)))
+        else {
+            return Vec::new();
+        };
+        let mut owned = lane
+            .surface_selections
+            .iter()
+            .filter(owns)
+            .collect::<Vec<_>>();
+        owned.sort_by_key(|vector| vector.offset);
+        owned
+            .into_iter()
+            .map(|vector| Stored {
+                hops: self.hops(&vector.id),
+                path: compact_surface_selection_value(&vector.components),
+                owner: vector.terminal_feature_ref.as_deref(),
+            })
+            .collect()
     }
 }
