@@ -17,6 +17,7 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{InteriorAngle, PositiveLength, SlopeAngle};
 
+use super::sizes::LENGTH;
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
 use crate::history::literals::{
@@ -295,11 +296,11 @@ const UNREAD_THREAD: ThreadSpec = ThreadSpec {
 pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     let mut major_diameter = None;
     let mut length = Some(ThreadLength::Full);
-    for (name, text) in reader.dimensions() {
-        if let Some(value) = diameter(&text) {
-            major_diameter = Some(reader.dimension(&name, Quantity::LENGTH, value));
-        } else if let Some(value) = parse_positive_dimension_length_mm(&text) {
-            let value = reader.dimension(&name, Quantity::LENGTH, value);
+    for name in reader.dimensions() {
+        let text = &reader.record.parameters[name];
+        if strip_diameter_modifier(text).is_some() {
+            major_diameter = reader.named_size(name, &LENGTH, PositiveLength::new);
+        } else if let Some(value) = reader.named_size(name, &LENGTH, PositiveLength::new) {
             length = Some(ThreadLength::Blind(value));
         }
     }

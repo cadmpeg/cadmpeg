@@ -9,21 +9,18 @@ use cadmpeg_ir::design::options::{
     BooleanOp, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
 };
 use cadmpeg_ir::design::selection::{Anchor, Selection, SetSelection};
-use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Length, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
 use super::super::profile_check::Unchecked;
 use super::super::typed::{listed, profile_differs, profile_unchecked, sketch_empty};
 use super::picks::{coincident, named, text};
+use super::sizes::{ANGLE, LENGTH};
 use super::swept::Profiles;
 use super::Reader;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::history::classify::{is_legacy_history_extrusion, source_depth};
-use crate::history::literals::{
-    parse_angle_rad, parse_positive_dimension_length_mm, sole_length_parameter,
-};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::extrusion_start::StartCondition;
 use crate::resolved_features::terminations::{FaceCondition, SecondDirection, Termination};
@@ -114,7 +111,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     if record.parameters.contains_key("D3") && !depth_is_sole {
         reader.unread("the draft of an extrude");
     }
-    if let Some(value) = reader.named_size("D3", Quantity::ANGLE, parse_angle_rad) {
+    if let Some(value) = reader.named_size("D3", &ANGLE, Angle::new) {
         native_options.insert(
             cadmpeg_ir::codec_name!("sldprt:draft_angle"),
             NativeOption::Angle(value),
@@ -296,13 +293,14 @@ impl Reader<'_> {
     fn depth(&mut self, side: usize) -> Option<Dimension<Length>> {
         DEPTHS[side]
             .iter()
-            .find_map(|name| self.named_size(name, Quantity::LENGTH, length))
+            .find_map(|name| self.named_size(name, &LENGTH, length))
     }
 
     /// The depth that the one dimension of the record holds.
     fn sole_depth(&mut self) -> Option<Dimension<Length>> {
-        let (name, value) = sole_length_parameter(&self.record.parameters)?;
-        let depth = self.dimension(name.as_str(), Quantity::LENGTH, Length::from(value));
+        let mut names = self.record.parameters.keys();
+        let name = names.next().filter(|_| names.next().is_none())?;
+        let depth = self.named_size(name.as_str(), &LENGTH, length)?;
         if let Dimension::Parameter(parameter) = &depth {
             let assumed = (self.feature.id.clone(), parameter.clone());
             self.out.extrudes.assumed.push(assumed);
@@ -313,7 +311,7 @@ impl Reader<'_> {
     /// The depth that the lanes hold as `depth_m` metres.
     fn lane_depth(&mut self, side: usize, depth_m: Option<f64>) -> Option<Dimension<Length>> {
         let depth = PositiveLength::new(depth_m? * 1000.0)?;
-        Some(self.dimension(DEPTHS[side][1], Quantity::LENGTH, Length::from(depth)))
+        self.bind(DEPTHS[side][1], &LENGTH, Some(Length::from(depth)))
     }
 
     /// The face that the surface selection `selection` holds, whose reference
@@ -340,6 +338,6 @@ fn vertex(reference: &str) -> Option<Limit<Length>> {
     Some(Limit::ToPoint(coincident(vertex)))
 }
 
-fn length(text: &str) -> Option<Length> {
-    parse_positive_dimension_length_mm(text).map(Length::from)
+fn length(value: f64) -> Option<Length> {
+    PositiveLength::new(value).map(Length::from)
 }

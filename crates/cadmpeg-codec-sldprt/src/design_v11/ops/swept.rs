@@ -11,16 +11,15 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput, Targets, Thickness,
 };
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, OrderedSelection, PickTarget, Selection};
-use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::sketches::SketchId;
 
 use super::super::profile_check::{Difference, Unchecked};
 use super::super::swept::profile;
+use super::sizes::LENGTH;
 use super::{Out, Reader};
 use crate::history::classify::matches_alnum_ascii;
-use crate::history::literals::parse_positive_dimension_length_mm;
 
 impl Reader<'_> {
     /// The sketch or the curve of the history record `record`.
@@ -217,11 +216,7 @@ pub(super) fn rib(mut reader: Reader<'_>) -> FeatureOperation {
     FeatureOperation::Rib(Box::new(Rib {
         profile: profile.unwrap_or_else(|| reader.unread_picks("the sketch of a rib")),
         thickness: Some(Thickness::OneSide {
-            value: reader.size(
-                Quantity::LENGTH,
-                parse_positive_dimension_length_mm,
-                "the thickness of a rib",
-            ),
+            value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a rib"),
             side: None,
         }),
         growth: None,

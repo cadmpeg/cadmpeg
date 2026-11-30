@@ -10,14 +10,11 @@ use cadmpeg_ir::design::ops::surface::{
 };
 use cadmpeg_ir::design::ops::swept::{Helix, HelixLaw, HelixShape, HelixStart, SpineLimits};
 use cadmpeg_ir::design::options::{BodyForm, NativeOptions, SheetOutput, SolidOutput, Thickness};
-use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
 
+use super::sizes::{ANGLE, LENGTH, REAL};
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
-use crate::history::literals::{
-    parse_angle_rad, parse_dimension_length_mm, parse_positive_dimension_length_mm,
-};
 
 const UNREAD_OUTPUT: SheetOutput = SheetOutput {
     solid: None,
@@ -29,11 +26,7 @@ pub(super) fn thicken(mut reader: Reader<'_>) -> FeatureOperation {
     FeatureOperation::Thicken(Box::new(Thicken {
         faces: reader.stored_faces("the thickened faces"),
         thickness: Some(Thickness::OneSide {
-            value: reader.size(
-                Quantity::LENGTH,
-                parse_positive_dimension_length_mm,
-                "the thickness of a thicken",
-            ),
+            value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a thicken"),
             side: None,
         }),
         boolean: None,
@@ -46,11 +39,7 @@ pub(super) fn offset(mut reader: Reader<'_>) -> FeatureOperation {
     FeatureOperation::Offset(Box::new(Offset {
         sets: vec![OffsetSet {
             faces: reader.stored_faces("the faces of a surface offset"),
-            distance: reader.size(
-                Quantity::LENGTH,
-                parse_dimension_length_mm,
-                "the distance of a surface offset",
-            ),
+            distance: reader.size(&LENGTH, Length::new, "the distance of a surface offset"),
         }],
         result: OffsetResult::Copy(UNREAD_OUTPUT),
         join: None,
@@ -65,11 +54,7 @@ pub(super) fn extend(mut reader: Reader<'_>) -> FeatureOperation {
     FeatureOperation::Extend(Box::new(Extend {
         edges: reader.unread_picks("the edges of a surface extension"),
         limit: reader
-            .size(
-                Quantity::LENGTH,
-                parse_dimension_length_mm,
-                "the distance of a surface extension",
-            )
+            .size(&LENGTH, Length::new, "the distance of a surface extension")
             .map(ExtendLimit::Distance),
         method: None,
         output: None,
@@ -166,14 +151,12 @@ pub(super) fn curve(mut reader: Reader<'_>) -> FeatureOperation {
 /// A helix: its pitch `D4` and its turns `D5`, or the height `D3` and the
 /// turns of a record without a pitch, and its start angle `D7`.
 fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
-    let pitch = reader.named_size("D4", Quantity::LENGTH, parse_positive_dimension_length_mm);
-    let turns = reader.named_size("D5", Quantity::REAL, |text| {
-        PositiveReal::new(text.trim().parse().ok()?)
-    });
+    let pitch = reader.named_size("D4", &LENGTH, PositiveLength::new);
+    let turns = reader.named_size("D5", &REAL, PositiveReal::new);
     let law = match pitch {
         Some(_) => HelixLaw::PitchTurns { pitch, turns },
         None => HelixLaw::HeightTurns {
-            height: reader.named_size("D3", Quantity::LENGTH, parse_positive_dimension_length_mm),
+            height: reader.named_size("D3", &LENGTH, PositiveLength::new),
             turns,
         },
     };
@@ -182,7 +165,7 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
         placement: reader.unread_construction("the frame of a helix"),
         start: Some(HelixStart::Radius {
             radius: None,
-            angle: reader.named_size("D7", Quantity::ANGLE, parse_angle_rad),
+            angle: reader.named_size("D7", &ANGLE, Angle::new),
         }),
         shape: HelixShape::Helix {
             law: Some(law),

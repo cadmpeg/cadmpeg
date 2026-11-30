@@ -1202,12 +1202,22 @@ fn typed_timeline_with<'a>(
 ) {
     let lanes = native.feature_input_lanes.as_slice();
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
-    let entries = super::parameters::Entries::new(
+    let mut entries = super::parameters::Entries::new(
         &native.feature_histories,
         &native.feature_histories,
         &timeline,
     )
     .unwrap();
+    entries.hold(&super::parameters::Readings::new(
+        super::parameters::Decoded::new(
+            &ir.model.parameters,
+            lanes,
+            &crate::resolved_features::assembly::ConfigurationMaps::new(),
+        ),
+        None,
+        None,
+        std::collections::HashMap::new(),
+    ));
     let typed = super::typed::project(
         &ir.model,
         &super::read::Read::new(

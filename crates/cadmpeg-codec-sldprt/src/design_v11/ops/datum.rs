@@ -26,7 +26,6 @@ use cadmpeg_ir::units::UnitVector3;
 use super::super::read::Read;
 use super::super::typed::{listed, named};
 use crate::classification::{classify, FeatureClass};
-use crate::history::literals::parse_angle_rad;
 use crate::history::project::neutral_feature_id;
 use crate::loss::SldprtLossCode;
 use crate::records;
@@ -97,11 +96,13 @@ impl Losses {
     }
 }
 
-/// The datum of `feature`, whose record is `record`.
+/// The datum of `feature`, whose record is `record` and whose first dimension
+/// is an angle where it is `angled`.
 pub(super) fn read(
     feature: &Feature,
     record: &records::Feature,
     read: &Read<'_>,
+    angled: bool,
     losses: &mut Losses,
 ) -> Option<FeatureOperation> {
     let element = element(record, read.datums, read)?;
@@ -117,11 +118,7 @@ pub(super) fn read(
     {
         if plane.constructed {
             losses.constructed_axis.push(datum());
-        } else if record
-            .parameters
-            .get("D1")
-            .is_some_and(|text| parse_angle_rad(text).is_some())
-        {
+        } else if angled {
             losses.angled_axis.push(datum());
         }
     }

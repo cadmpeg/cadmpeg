@@ -17,14 +17,14 @@ use cadmpeg_ir::design::options::{NativeOptions, ProjectionDirection};
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picks, Selection, SetSelection,
 };
-use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features::operation_settings::BodyRetentionMode;
+use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::super::sketch::pick;
+use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
-use crate::history::literals::{parse_angle_rad, parse_dimension_length_mm};
 use crate::history::project::modify::body_retention_mode;
 use crate::records::FeatureInputBodySelection;
 
@@ -207,28 +207,19 @@ pub(super) fn move_faces(mut reader: Reader<'_>) -> FeatureOperation {
         .face_moves
         .get(&reader.record.id);
     let dimensions = reader.dimensions();
-    let angle = matches!(&dimensions[..], [(_, text)] if parse_angle_rad(text).is_some());
-    let distance = matches!(&dimensions[..], [(_, text)]
-        if !angle && parse_dimension_length_mm(text).is_some());
+    let holds = |kind| matches!(dimensions[..], [name] if reader.holds(name, kind));
+    let (angle, distance) = (holds(&ANGLE), holds(&LENGTH));
     let step = match direction {
         _ if angle => TransformStep::Rotate {
             axis: reader.unread_construction("the axis of a face rotation"),
-            angle: reader.size(
-                Quantity::ANGLE,
-                parse_angle_rad,
-                "the angle of a face rotation",
-            ),
+            angle: reader.size(&ANGLE, Angle::new, "the angle of a face rotation"),
         },
         Some(direction) if distance => TransformStep::Translate {
             direction: resolved(
                 UnitVector3::normalized_nonzero((*direction).into()),
                 &mut reader,
             ),
-            distance: reader.size(
-                Quantity::LENGTH,
-                parse_dimension_length_mm,
-                "the distance of a face move",
-            ),
+            distance: reader.size(&LENGTH, Length::new, "the distance of a face move"),
         },
         _ => {
             reader.unread("the motion of a face move");

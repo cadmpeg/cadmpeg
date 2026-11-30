@@ -231,8 +231,17 @@ pub(crate) fn project(
         losses.extend(equations::without_design(&managers, active));
         return Ok(Projection::default());
     }
-    let entries = parameters::Entries::new(histories, parameter_histories, &timeline)?;
+    let mut entries = parameters::Entries::new(histories, parameter_histories, &timeline)?;
     losses.extend(entries.outside(&ir.model.parameters));
+    let mut readings = parameters::Readings::new(
+        parameters::Decoded::new(&ir.model.parameters, lanes, configuration_maps),
+        length,
+        length_places,
+        equations::stored_values(&managers, active, &timeline.features, |feature, name| {
+            entries.owned(feature, name).cloned()
+        }),
+    );
+    entries.hold(&readings);
     let configured = configuration_datums
         .iter()
         .filter(|(configuration, _)| configurations.active.as_ref() != Some(configuration))
@@ -272,21 +281,9 @@ pub(crate) fn project(
         losses.extend(equations::without_design(&managers, active));
         return Ok(Projection::default());
     }
-    let mut readings = parameters::Readings {
-        decoded: parameters::Decoded::new(&ir.model.parameters, lanes, configuration_maps),
-        length_unit: length,
-        length_places,
-        bound: typed.bound,
-        measured: typed.measured,
-        driven: typed.references,
-        manager: equations::stored_values(
-            &managers,
-            active,
-            &timeline.features,
-            |feature, name| entries.owned(feature, name).cloned(),
-        ),
-        confirmed: HashSet::new(),
-    };
+    readings.bound = typed.bound;
+    readings.measured = typed.measured;
+    readings.driven = typed.references;
     let linking = equations::Linking {
         managers: &managers,
         scope: &definition,

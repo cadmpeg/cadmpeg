@@ -10,7 +10,6 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, Ske
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{NativeOptions, SolidOutput};
 use cadmpeg_ir::design::selection::PickTarget;
-use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
@@ -20,10 +19,10 @@ use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use super::super::swept::Context;
 use super::super::typed::{listed, named, profile_differs, profile_unchecked};
 use super::picks::coincident;
+use super::sizes::ANGLE;
 use super::swept::Profiles;
 use super::Reader;
 use crate::brep::graph::LINEAR_RESOLUTION_MM;
-use crate::history::literals::parse_positive_angle_rad;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::axes::{axis_in_plane, RevolutionInput};
 
@@ -150,7 +149,7 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
     /// The span of a revolve, whose record stores its turn sense where it is
     /// `sensed`. A full turn is the same solid in either sense.
     fn turn(&mut self, sensed: bool) -> Option<Span<Angle>> {
@@ -161,7 +160,10 @@ impl Reader<'_> {
                 end: Box::new(Limit::Unread),
             });
         };
-        if (angle.get() - std::f64::consts::TAU).abs() > EPS_REVOLVE_ANGLE_RAD {
+        let full = angle.is_some_and(|angle| {
+            (angle.get() - std::f64::consts::TAU).abs() <= EPS_REVOLVE_ANGLE_RAD
+        });
+        if !full {
             if !sensed {
                 self.unread("the sense of a partial turn");
                 return None;
@@ -169,28 +171,20 @@ impl Reader<'_> {
             let revolve = (self.feature.id.clone(), self.feature.name.clone());
             self.out.revolves.sense.push(revolve);
         }
+        let end = self.bind(name, &ANGLE, angle.map(Angle::from));
         Some(Span::Between {
             start: Box::new(Limit::AtOrigin),
-            end: Box::new(Limit::Amount(self.dimension(
-                &name,
-                Quantity::ANGLE,
-                Angle::from(angle),
-            ))),
+            end: Box::new(end.map_or(Limit::Unread, Limit::Amount)),
         })
     }
 
     /// The dimension of the angle, `Angle` or `D1`, else the first that holds
-    /// an angle, and that angle.
-    fn angle(&self) -> Option<(String, PositiveAngle)> {
-        let dimensions = self.dimensions();
-        let named = |name: &str| {
-            let text = self.record.parameters.get(name)?;
-            Some((name.to_owned(), parse_positive_angle_rad(text)?))
-        };
-        ["Angle", "D1"].into_iter().find_map(named).or_else(|| {
-            dimensions
-                .into_iter()
-                .find_map(|(name, text)| Some((name, parse_positive_angle_rad(&text)?)))
+    /// an angle, and that angle where it is read.
+    fn angle(&self) -> Option<(&'a str, Option<PositiveAngle>)> {
+        let angle = |name| Some((name, self.value(name, &ANGLE, PositiveAngle::new)?.0));
+        ["Angle", "D1"].into_iter().find_map(angle).or_else(|| {
+            let mut names = self.dimensions().into_iter();
+            names.find_map(|name| angle(name).filter(|_| self.holds(name, &ANGLE)))
         })
     }
 

@@ -3,7 +3,10 @@
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ops::body::{Retention, SplitMode, TransformStep};
-use cadmpeg_ir::design::ops::dressup::{DraftAngle, OffsetResult};
+use cadmpeg_ir::design::ops::dressup::{
+    ChamferSize, DraftAngle, FilletSet, FilletSize, OffsetResult,
+};
+use cadmpeg_ir::design::ops::shared::{Limit, PatternLayout, Spacing, Span};
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, ExtendLimit, PatchBounds};
 use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape, HelixStart, SweepSection};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Thickness};
@@ -254,6 +257,78 @@ fn a_thin_class_or_kind_states_no_form_of_its_result() {
         assert_eq!(output.body, None, "{class}");
         assert!(unread(feature, &typed).contains("the wall of a thin feature"));
     }
+}
+
+/// A dimension whose text is an expression holds what its place says.
+#[test]
+fn an_expression_is_the_size_that_its_dimension_names() {
+    let text = "&quot;D1@Other&quot; / 4";
+    bare("Fillet_c", &[("D1", text)], |operation, id| {
+        let Operation::Fillet(fillet) = operation else {
+            panic!("expected fillet")
+        };
+        let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
+        assert!(matches!(&fillet.sets[..],
+            [FilletSet::Edges { section, .. }] if section.size == Some(radius)));
+    });
+    bare(
+        "Chamfer_c",
+        &[("D1", text), ("D2", "45°")],
+        |operation, id| {
+            let Operation::Chamfer(chamfer) = operation else {
+                panic!("expected chamfer")
+            };
+            let size = ChamferSize::DistanceAngle {
+                distance: Some(Dimension::Parameter(id("D1"))),
+                angle: Some(Dimension::Parameter(id("D2"))),
+            };
+            assert_eq!(chamfer.sets[0].size, Some(size));
+        },
+    );
+    bare(
+        "moCirPattern_c",
+        &[("D1", text), ("D3", "360°")],
+        |operation, id| {
+            let Operation::Pattern(pattern) = operation else {
+                panic!("expected pattern")
+            };
+            let PatternLayout::Circular(layout) = &pattern.layout else {
+                panic!("expected a circular layout")
+            };
+            let count = Some(Dimension::Parameter(id("D1")));
+            assert_eq!(layout.angular.spacing, Spacing::Fit { count });
+        },
+    );
+    bare(
+        "moLPattern_c",
+        &[("D1", text), ("D3", text)],
+        |operation, id| {
+            let Operation::Pattern(pattern) = operation else {
+                panic!("expected pattern")
+            };
+            let PatternLayout::Linear(layout) = &pattern.layout else {
+                panic!("expected a linear layout")
+            };
+            let spacing = Spacing::Pitch {
+                count: Some(Dimension::Parameter(id("D1"))),
+                pitch: Some(Dimension::Parameter(id("D3"))),
+            };
+            assert_eq!(layout.first.run.spacing, spacing);
+        },
+    );
+    bare("moRevolution_c", &[("D1", text)], |operation, _| {
+        let Operation::Revolve(revolve) = operation else {
+            panic!("expected revolve")
+        };
+        assert_eq!(revolve.span, None);
+    });
+    bare("moExtrusion_c", &[("D1", text)], |operation, id| {
+        let Operation::Extrude(extrude) = operation else {
+            panic!("expected extrude")
+        };
+        assert!(matches!(&extrude.span, Some(Span::Between { end, .. })
+            if **end == Limit::Amount(Dimension::Parameter(id("D1")))));
+    });
 }
 
 #[test]

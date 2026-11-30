@@ -16,16 +16,12 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::options::Thickness;
 use cadmpeg_ir::design::selection::{MemberOrder, OrderedSelection, Selection, SetSelection};
-use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::scalar::{Fraction, NonNegativeLength, SlopeAngle};
+use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLength, SlopeAngle};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::super::read::selections::{Stored, StoredEdges};
+use super::sizes::{ANGLE, LENGTH};
 use super::{picks, Reader};
-use crate::history::literals::{
-    parse_angle_rad, parse_bounded_angle_rad, parse_dimension_length_mm,
-    parse_positive_dimension_length_mm,
-};
 use crate::history::project::modify::variable_fillet;
 use crate::resolved_features::drafts::DraftAnchor;
 use crate::resolved_features::projections::RadiusStation;
@@ -103,15 +99,14 @@ fn edge_set(edges: OrderedSelection, size: Option<FilletSize>) -> FilletSet {
 /// several, of which the others are unread.
 fn radius(reader: &mut Reader<'_>) -> Option<FilletSize> {
     let dimensions = reader.dimensions();
-    let dimension = match &dimensions[..] {
-        [dimension] => Some(dimension),
-        many => many
-            .iter()
-            .find(|(name, _)| name == "D1" && !variable_fillet(reader.record)),
+    let name = match dimensions[..] {
+        [name] => Some(name),
+        _ if variable_fillet(reader.record) => None,
+        _ => dimensions.iter().copied().find(|name| *name == "D1"),
     };
-    let radius = dimension
-        .and_then(|(name, text)| Some((name, parse_positive_dimension_length_mm(text)?)))
-        .map(|(name, value)| FilletSize::Radius(reader.dimension(name, Quantity::LENGTH, value)));
+    let radius = name
+        .and_then(|name| reader.named_size(name, &LENGTH, PositiveLength::new))
+        .map(FilletSize::Radius);
     if radius.is_none() {
         reader.unread("the radius of a fillet");
     } else if dimensions.len() > 1 {
@@ -157,7 +152,7 @@ fn value_station(
             along: Along::Chain {},
             fraction: Some(Dimension::Literal(Fraction::new(station.position)?)),
         },
-        value: Some(reader.dimension(&station.dimension, Quantity::LENGTH, radius)),
+        value: reader.bind(&station.dimension, &LENGTH, Some(radius)),
     })
 }
 
@@ -167,11 +162,7 @@ pub(super) fn shell(mut reader: Reader<'_>) -> FeatureOperation {
         bodies: None,
         removed: reader.stored_faces("the faces a shell removes"),
         thickness: Some(Thickness::OneSide {
-            value: reader.size(
-                Quantity::LENGTH,
-                parse_positive_dimension_length_mm,
-                "the thickness of a shell",
-            ),
+            value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a shell"),
             side: None,
         }),
         faces: Vec::new(),
@@ -212,11 +203,7 @@ pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
             pull.resolved = Some(direction);
             pull
         });
-    let angle = reader.size(
-        Quantity::ANGLE,
-        |text| SlopeAngle::try_from(parse_angle_rad(text)?).ok(),
-        "the angle of a draft",
-    );
+    let angle = reader.size(&ANGLE, SlopeAngle::new, "the angle of a draft");
     FeatureOperation::Draft(Box::new(Draft {
         sets: vec![DraftSet {
             faces: Some(faces),
@@ -236,11 +223,7 @@ pub(super) fn dome(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the side and the form of a dome");
     FeatureOperation::Dome(Box::new(Dome {
         faces: reader.stored_faces("the faces of a dome"),
-        height: reader.size(
-            Quantity::LENGTH,
-            |text| NonNegativeLength::try_from(parse_dimension_length_mm(text)?).ok(),
-            "the height of a dome",
-        ),
+        height: reader.size(&LENGTH, NonNegativeLength::new, "the height of a dome"),
         concave: None,
         shape: None,
         direction: None,
@@ -284,37 +267,36 @@ pub(super) fn chamfer(mut reader: Reader<'_>) -> FeatureOperation {
 
 fn chamfer_size(reader: &mut Reader<'_>) -> Option<ChamferSize> {
     let dimensions = reader.dimensions();
-    let mut lengths = Vec::new();
-    let mut angles = Vec::new();
-    for (name, text) in &dimensions {
-        if let Some(angle) = parse_bounded_angle_rad(text) {
-            angles.push((name, angle));
-        } else if let Some(length) = parse_positive_dimension_length_mm(text) {
-            lengths.push((name, length));
-        }
-    }
-    let size = match (&lengths[..], &angles[..]) {
-        (&[(name, length)], []) if dimensions.len() == 1 => {
-            ChamferSize::Distance(reader.dimension(name, Quantity::LENGTH, length))
-        }
-        (&[(name, length)], &[(angle_name, angle)]) if dimensions.len() == 2 => {
-            reader.unread("the reference face and the flip of a chamfer");
-            ChamferSize::DistanceAngle {
-                distance: Some(reader.dimension(name, Quantity::LENGTH, length)),
-                angle: Some(reader.dimension(angle_name, Quantity::ANGLE, angle)),
-            }
-        }
-        (&[(first, first_length), (second, second_length)], []) if dimensions.len() == 2 => {
-            reader.unread("the reference face and the flip of a chamfer");
-            ChamferSize::Distances {
-                first: Some(reader.dimension(first, Quantity::LENGTH, first_length)),
-                second: Some(reader.dimension(second, Quantity::LENGTH, second_length)),
-            }
-        }
-        _ => {
-            reader.unread("the size of a chamfer");
-            return None;
-        }
+    let held = |kind| {
+        let names = dimensions.iter().copied();
+        names
+            .filter(|name| reader.holds(name, kind))
+            .collect::<Vec<_>>()
     };
-    Some(size)
+    let (angles, lengths) = (held(&ANGLE), held(&LENGTH));
+    let size = match (&dimensions[..], &angles[..], &lengths[..]) {
+        ([name], [], _) => reader
+            .named_size(name, &LENGTH, PositiveLength::new)
+            .map(ChamferSize::Distance),
+        ([first, second], [angle], _) => {
+            let distance = if first == angle { second } else { first };
+            let distance = reader.named_size(distance, &LENGTH, PositiveLength::new);
+            let angle = reader.named_size(angle, &ANGLE, InteriorAngle::new);
+            (distance.is_some() && angle.is_some())
+                .then_some(ChamferSize::DistanceAngle { distance, angle })
+        }
+        ([_, _], [], [first, second]) => {
+            let [first, second] =
+                [first, second].map(|name| reader.named_size(name, &LENGTH, PositiveLength::new));
+            (first.is_some() && second.is_some())
+                .then_some(ChamferSize::Distances { first, second })
+        }
+        _ => None,
+    };
+    reader.unread(match &size {
+        None => "the size of a chamfer",
+        Some(ChamferSize::Distance(_)) => return size,
+        Some(_) => "the reference face and the flip of a chamfer",
+    });
+    size
 }

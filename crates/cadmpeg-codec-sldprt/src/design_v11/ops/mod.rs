@@ -9,19 +9,19 @@ mod hole;
 mod pattern;
 mod picks;
 mod revolve;
+mod sizes;
 mod surface;
 mod swept;
 
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::swept::{makes_body, Context};
 use super::typed::listed;
 use crate::loss::SldprtLossCode;
-use crate::records::{self, FeatureContent};
+use crate::records;
 
 /// What the readers of a part's operations state besides the operations.
 #[derive(Default)]
@@ -88,73 +88,6 @@ pub(super) struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    /// The dimensions of the record, each name with its text, in the order
-    /// the record lists them.
-    fn dimensions(&self) -> Vec<(String, String)> {
-        self.record
-            .content
-            .iter()
-            .filter_map(|content| match content {
-                FeatureContent::Dimension(name) => {
-                    let text = self.record.parameters.get(name.as_str())?;
-                    Some((name.clone(), text.clone()))
-                }
-                FeatureContent::Feature(_) | FeatureContent::Text(_) => None,
-            })
-            .collect()
-    }
-
-    /// The operand that the dimension `name` holds: its parameter, else the
-    /// `value` of its text.
-    fn dimension<Q>(&mut self, name: &str, quantity: Quantity, value: Q) -> Dimension<Q> {
-        self.bind(name, ValueKind::Quantity(quantity), value)
-    }
-
-    /// [`Self::dimension`] of the kind `kind`.
-    fn bind<Q>(&mut self, name: &str, kind: ValueKind, value: Q) -> Dimension<Q> {
-        match self.context.entries.owned(&self.feature.id, name) {
-            Some(parameter) => {
-                self.out.bound.push((parameter.clone(), kind));
-                Dimension::Parameter(parameter.clone())
-            }
-            None => Dimension::Literal(value),
-        }
-    }
-
-    /// The operand that the dimension `D1` of the record holds, or its one
-    /// dimension, where `parse` reads the text.
-    fn size<Q>(
-        &mut self,
-        quantity: Quantity,
-        parse: impl Fn(&str) -> Option<Q>,
-        operand: &'static str,
-    ) -> Option<Dimension<Q>> {
-        let dimensions = self.dimensions();
-        let held = match &dimensions[..] {
-            [dimension] => Some(dimension),
-            many => many.iter().find(|(name, _)| name == "D1"),
-        };
-        match held.and_then(|(name, text)| Some((name, parse(text)?))) {
-            Some((name, value)) => Some(self.dimension(name, quantity, value)),
-            None => {
-                self.unread(operand);
-                None
-            }
-        }
-    }
-
-    /// The operand that the dimension `name` of the record holds, where
-    /// `parse` reads its text.
-    fn named_size<Q>(
-        &mut self,
-        name: &str,
-        quantity: Quantity,
-        parse: impl Fn(&str) -> Option<Q>,
-    ) -> Option<Dimension<Q>> {
-        let value = parse(self.record.parameters.get(name)?)?;
-        Some(self.dimension(name, quantity, value))
-    }
-
     /// State that the record holds `operand`, which the operation does not
     /// state.
     fn unread(&mut self, operand: &'static str) {
@@ -217,6 +150,7 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
             reader.feature,
             reader.record,
             reader.context.read,
+            reader.holds("D1", &sizes::ANGLE),
             &mut reader.out.datums,
         ),
         OperationFamily::Chamfer => Some(dressup::chamfer(reader)),

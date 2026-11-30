@@ -719,6 +719,27 @@ pub(super) struct Readings<'a> {
     pub(super) confirmed: HashSet<ParameterId>,
 }
 
+impl<'a> Readings<'a> {
+    /// What the decoder read before an operand binds a parameter.
+    pub(super) fn new(
+        decoded: Decoded<'a>,
+        length_unit: Option<UnitSymbol>,
+        length_places: Option<u32>,
+        manager: HashMap<ParameterId, f64>,
+    ) -> Self {
+        Self {
+            decoded,
+            length_unit,
+            length_places,
+            bound: HashMap::new(),
+            measured: HashMap::new(),
+            driven: HashSet::new(),
+            manager,
+            confirmed: HashSet::new(),
+        }
+    }
+}
+
 /// The parameters of the timeline's features and of the equations folders,
 /// before their expressions are read.
 pub(super) struct Entries<'a> {
@@ -728,6 +749,9 @@ pub(super) struct Entries<'a> {
     outside: Vec<Outside>,
     by_owner: HashMap<(FeatureId, String), ParameterId>,
     ids: HashSet<ParameterId>,
+    /// The kind of each parameter before an operand binds it, and its value
+    /// where it is a number.
+    held: HashMap<ParameterId, (ValueKind, Option<f64>)>,
 }
 
 /// A decoder's parameter of a feature outside the timeline that is no
@@ -763,7 +787,28 @@ impl<'a> Entries<'a> {
             outside,
             by_owner,
             ids,
+            held: HashMap::new(),
         })
+    }
+
+    /// Read each parameter from `readings`, which hold what no operand states.
+    pub(super) fn hold(&mut self, readings: &Readings<'_>) {
+        let aliases = Aliases::new(&self.list);
+        let held = self.list.iter().map(|entry| {
+            let reading = read(entry, &aliases, readings, None);
+            let value = reading.value.and_then(|value| match value {
+                ParameterValue::Number(number) => Some(number.get()),
+                ParameterValue::Integer(integer) => exact_integer_f64(integer),
+                _ => None,
+            });
+            (entry.id.clone(), (reading.kind, value))
+        });
+        self.held = held.collect();
+    }
+
+    /// What `parameter` holds before an operand binds it.
+    pub(super) fn held(&self, parameter: &ParameterId) -> Option<&(ValueKind, Option<f64>)> {
+        self.held.get(parameter)
     }
 
     /// The notes naming the decoder's parameters, of `decoded`, that a

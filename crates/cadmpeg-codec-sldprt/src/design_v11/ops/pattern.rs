@@ -3,6 +3,7 @@
 
 use std::f64::consts::TAU;
 
+use cadmpeg_core::convert::truncate_f64_to_u32;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{AxisValue, Construction, ConstructionKind};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -14,14 +15,14 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, Selection};
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::design::units::ValueKind;
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::super::sketch::pick;
+use super::sizes::{ANGLE, LENGTH};
 use super::{datum, picks, Reader};
-use crate::history::literals::{parse_angle_rad, parse_positive_dimension_length_mm};
-use crate::history::project::pattern::{parse_count, pattern_form, NativePatternClass};
+use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
 use crate::resolved_features::patterns::PatternOperands;
 use crate::resolved_features::walked_patterns::{walked_circular, EPS_FULL_TURN_RAD};
@@ -34,8 +35,12 @@ fn one<T: Copy>(values: &[T]) -> Option<T> {
     }
 }
 
-fn length(text: &str) -> Option<Length> {
-    parse_positive_dimension_length_mm(text).map(Length::from)
+fn length(value: f64) -> Option<Length> {
+    PositiveLength::new(value).map(Length::from)
+}
+
+fn count(value: f64) -> Option<u32> {
+    truncate_f64_to_u32(value).filter(|count| *count > 0 && f64::from(*count) == value)
 }
 
 /// The run of `spacing`, its seed first.
@@ -62,20 +67,17 @@ impl Reader<'_> {
     }
 
     fn count(&mut self, name: &str) -> Option<Dimension<u32>> {
-        let text = self.record.parameters.get(name);
-        match text.and_then(|text| parse_count(text)) {
-            Some(count) => Some(self.bind(name, ValueKind::Integer, count)),
-            None => {
-                self.unread("the count of a pattern");
-                None
-            }
+        let count = self.named_size(name, &ValueKind::Integer, count);
+        if count.is_none() {
+            self.unread("the count of a pattern");
         }
+        count
     }
 
     /// The spacing that the dimensions `count` and `pitch` hold.
     fn pitch(&mut self, count: &str, pitch: &str) -> Spacing<Length> {
         let count = self.count(count);
-        let pitch = self.named_size(pitch, Quantity::LENGTH, length);
+        let pitch = self.named_size(pitch, &LENGTH, length);
         if pitch.is_none() {
             self.unread("the spacing of a pattern");
         }
@@ -174,29 +176,28 @@ impl Reader<'_> {
             axis.map(|(origin, direction)| AxisValue { origin, direction }),
         );
         let dimensions = self.dimensions();
-        let held = |reads: fn(&str) -> bool| {
-            let held = dimensions
-                .iter()
-                .filter(|(_, text)| reads(text))
-                .map(|(name, _)| name.as_str())
-                .collect::<Vec<_>>();
-            one(&held)
+        let held = |holds: &dyn Fn(&str) -> bool| {
+            let names = dimensions.iter().copied();
+            one(&names.filter(|name| holds(name)).collect::<Vec<_>>())
         };
-        let count = held(|text| parse_count(text).is_some());
+        let angle = held(&|name| self.holds(name, &ANGLE));
+        let count = held(&|name| {
+            self.holds(name, &ValueKind::Integer)
+                && self.value(name, &ValueKind::Integer, count).is_some()
+        })
+        .or_else(|| held(&|name| Some(name) != angle));
         let count = self.count(count.unwrap_or_default());
-        let angle = held(|text| parse_angle_rad(text).is_some());
-        let turn = angle
-            .and_then(|name| parse_angle_rad(self.record.parameters.get(name)?))
-            .map(Angle::get);
+        let turn = angle.and_then(|name| self.value(name, &ANGLE, Angle::new)?.0);
+        let turn = turn.map(Angle::get);
         let spacing = match angle {
             Some(_) if turn.is_some_and(|turn| (turn - TAU).abs() <= EPS_FULL_TURN_RAD) => {
                 Spacing::Fit { count }
             }
-            Some(name @ "D2") => {
+            Some(name @ "D2") if turn.is_some() => {
                 self.out.pattern_pitches.push(self.feature.id.clone());
                 Spacing::Pitch {
                     count,
-                    pitch: self.named_size(name, Quantity::ANGLE, parse_angle_rad),
+                    pitch: self.named_size(name, &ANGLE, Angle::new),
                 }
             }
             _ => {
