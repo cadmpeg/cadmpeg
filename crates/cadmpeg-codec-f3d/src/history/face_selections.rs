@@ -174,7 +174,7 @@ pub(crate) fn bind_feature_face_selections(
                 cadmpeg_ir::features::FeatureDefinition::Operation(
                     cadmpeg_ir::features::FeatureOperation::MoveFace { faces, motion },
                 ) => {
-                    super::move_face::bind_move_face_selection(
+                    if let Some(reason) = super::move_face::bind_move_face_selection(
                         faces,
                         motion,
                         feature_id,
@@ -187,7 +187,15 @@ pub(crate) fn bind_feature_face_selections(
                             state: selection_state_row,
                             previous: selection_previous_row,
                         },
-                    );
+                    ) {
+                        losses.push(
+                            crate::loss::F3dLossCode::FeatureMoveFaceSelectionUnbound.note(
+                                format!(
+                                    "feature {feature_id} keeps its face group native: {reason}."
+                                ),
+                            ),
+                        );
+                    }
                 }
                 cadmpeg_ir::features::FeatureDefinition::Operation(
                     cadmpeg_ir::features::FeatureOperation::Thicken { faces, .. },

@@ -424,7 +424,7 @@ pub(super) fn bind_move_face_selection(
     groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
     operands: &[DesignFaceOperand],
     states: &MoveFaceStates<'_>,
-) {
+) -> Option<String> {
     let MoveFaceStates {
         histories,
         history,
@@ -432,18 +432,18 @@ pub(super) fn bind_move_face_selection(
         previous,
     } = *states;
     let FaceSelection::Native(native) = selection else {
-        return;
+        return None;
     };
     let mut matching = groups.iter().filter(|group| group.id == *native);
     let (Some(group), None) = (matching.next(), matching.next()) else {
-        return;
+        return Some("the scope has no one marked face group".to_owned());
     };
     if group.scope_record_index != scope.record_index {
-        return;
+        return Some("the marked face group belongs to another scope".to_owned());
     }
     let members: Vec<u32> = group.members().iter().map(|member| member.value).collect();
     let Some(input) = history.topology(previous) else {
-        return;
+        return Some("the input state has no topology".to_owned());
     };
     let stream = crate::ids::native_stream(&scope.id);
     let group_operands: Vec<_> = operands
@@ -465,7 +465,14 @@ pub(super) fn bind_move_face_selection(
         let moved = moved_faces(motion, updated, input, output)?;
         shared_surface_selection(&members, &moved, &group_operands, input)
     }) else {
-        return;
+        return Some(unbound_reason(
+            &members,
+            motion,
+            output,
+            updated.as_ref(),
+            input,
+            recipes.is_some(),
+        ));
     };
     let prefix = crate::ids::feature_input_prefix(feature_id, previous.state_id);
     let selected = faces
@@ -480,6 +487,38 @@ pub(super) fn bind_move_face_selection(
         native.clone(),
     ) {
         *selection = historical;
+    }
+    None
+}
+
+/// Why the transitions and recipes of a group select no face.
+fn unbound_reason(
+    members: &[u32],
+    motion: &FaceMotion,
+    output: Option<&AsmHistoricalTopology>,
+    updated: Option<&BTreeSet<i64>>,
+    input: &AsmHistoricalTopology,
+    recipes: bool,
+) -> String {
+    let distinct = members.iter().collect::<HashSet<_>>().len();
+    let (Some(output), Some(updated)) = (output, updated) else {
+        return format!(
+            "the output state has no topology or the transitions delete a face; {distinct} distinct members"
+        );
+    };
+    match moved_faces_and_blends(motion, updated, input, output) {
+        None => format!(
+            "{} updated faces, one without a plane, cylinder or torus row, or the motion is a rotation, an offset over a torus or a null distance; {distinct} distinct members",
+            updated.len()
+        ),
+        Some(rows) => format!(
+            "{} updated faces, {} moved of which {} on a torus, {} cylinders unchanged by the translation; {distinct} distinct members; member recipes select {}",
+            updated.len(),
+            rows.moved.len(),
+            rows.blends.len(),
+            rows.slid.len(),
+            if recipes { "a face set that the transitions contradict" } else { "no face" }
+        ),
     }
 }
 
