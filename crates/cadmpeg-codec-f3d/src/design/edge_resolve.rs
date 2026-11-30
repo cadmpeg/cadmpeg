@@ -1572,14 +1572,12 @@ fn shared_pass_is_complete(
     scope_groups: &[ScopeTreatmentGroup<'_>],
     selections: &[ScopeGroupSelection],
 ) -> bool {
-    use cadmpeg_ir::features::selections::EdgeSelection;
-
     scope_groups.len() == selections.len()
         && scope_groups
             .iter()
             .zip(selections)
             .all(|(scope_group, selection)| {
-                matches!(selection.edges, EdgeSelection::Historical { .. })
+                matches!(selection.edges, GroupEdges::State { .. })
                     || scope_group.group.is_some_and(|group| {
                         !group.members().is_empty()
                             && group.lost_edge_references.len() == group.members().len()
