@@ -14,7 +14,7 @@ use crate::codec::FormatId;
 use crate::design::container::Container;
 use crate::document::CadIr;
 use crate::ids::ProductDefinitionId;
-use crate::products::{ProductDefinition, Storage};
+use crate::products::{ProductDefinition, RepresentationRef, Storage};
 use crate::report::{
     check::{Finding, ValidationReport},
     export::{
@@ -49,9 +49,10 @@ mod native;
 pub use loss::{
     carried_source_losses, definition_placed, dependency_cycle_broken, edit_dropped,
     edit_dropped_note, edit_unverified, evaluation_missing, evaluation_stale, face_partial,
-    feature_lowered, fit_dropped, fit_restated, link_unwritten, native_records_omitted,
-    output_empty, parameter_flattened, parameter_renamed, partial_topology_omitted, record_invalid,
-    record_residual_unavailable, rule_invalid, solid_partial, value_quantized, value_unwritable,
+    feature_lowered, fit_dropped, fit_restated, general_tolerance_dropped, link_unwritten,
+    native_records_omitted, output_empty, parameter_flattened, parameter_renamed,
+    partial_topology_omitted, record_invalid, record_residual_unavailable, rule_invalid,
+    solid_partial, value_quantized, value_unwritable,
 };
 mod partial;
 pub mod saved;
@@ -93,6 +94,10 @@ pub trait EncoderBackend {
 
     /// Whether the wrapper reports stale current states for this target.
     const REPORT_STALE_CURRENT: bool = true;
+
+    /// Whether the writer writes an instance of a definition that the source
+    /// deactivates as it writes a suppressed one (§4, §8.1).
+    const APPLIES_DEACTIVATION: bool = false;
 
     /// Whether the format stores one definition per file (§3.4, Encode
     /// sets). For such a backend [`Encoder::plan`] produces one output per
@@ -422,6 +427,9 @@ fn plan_output<E: EncoderBackend>(
             incomplete,
         ));
     }
+    if E::NAME != CadirEncoder::NAME {
+        losses.extend(unhomed_members::<E>(input.ir));
+    }
     if E::REPORT_STALE_CURRENT {
         use crate::design::evaluation::EvaluationStatus;
         use crate::design::refs::{Member, Position};
@@ -519,6 +527,118 @@ fn plan_output<E: EncoderBackend>(
     };
     report.synthesis_cause = synthesis_cause;
     Ok((report, coverage, bytes, annotations))
+}
+
+/// The loss of the factory of each table-driven member.
+fn unwritten_factories(format: &str, ir: &CadIr) -> Option<LossNote> {
+    let generated = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|definition| definition.generated_from.is_some())
+        .map(|definition| definition.id.as_str());
+    value_unwritable(
+        format,
+        "cannot store the factory a table-driven member came from for these product definitions",
+        generated,
+    )
+}
+
+/// The losses of the product and feature members that no target but CADIR
+/// holds.
+fn unhomed_members<E: EncoderBackend>(ir: &CadIr) -> Vec<LossNote> {
+    let format = E::NAME;
+    let applied: std::collections::BTreeSet<_> = ir
+        .model
+        .occurrences
+        .iter()
+        .filter(|_| E::APPLIES_DEACTIVATION)
+        .map(|occurrence| &occurrence.prototype)
+        .collect();
+    let mut representations = Vec::new();
+    let mut deactivations = Vec::new();
+    for definition in &ir.model.product_definitions {
+        if definition
+            .representations
+            .as_ref()
+            .is_some_and(|stated| !stated.is_empty())
+            || matches!(
+                definition.default_representation,
+                Some(RepresentationRef::Named(_))
+            )
+        {
+            representations.push(definition.id.as_str());
+        }
+        if definition.active == Some(false) && !applied.contains(&definition.id) {
+            deactivations.push(definition.id.as_str());
+        }
+    }
+    let driven = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| feature.driven_by.is_some())
+        .map(|feature| feature.id.as_str());
+    let mut named = Vec::new();
+    for occurrence in &ir.model.occurrences {
+        if occurrence.representation.is_some()
+            || occurrence
+                .overrides
+                .iter()
+                .any(|nested| nested.representation.is_some())
+        {
+            named.push(occurrence.id.as_str());
+        }
+    }
+    for overrides in ir
+        .design
+        .configurations
+        .iter()
+        .map(|configuration| &configuration.overrides)
+        .chain(
+            ir.design
+                .arrangements
+                .iter()
+                .map(|arrangement| &arrangement.overrides),
+        )
+    {
+        for (id, value) in &overrides.occurrences {
+            if value.representation.is_some()
+                || value
+                    .nested
+                    .iter()
+                    .any(|nested| nested.representation.is_some())
+            {
+                named.push(id.as_str());
+            }
+        }
+    }
+    [
+        value_unwritable(
+            format,
+            "cannot store the representations of these product definitions",
+            representations,
+        ),
+        unwritten_factories(format, ir),
+        value_unwritable(
+            format,
+            "cannot store the deactivation of these product definitions",
+            deactivations,
+        ),
+        value_unwritable(
+            format,
+            "cannot store the driving feature of these features",
+            driven,
+        ),
+        value_unwritable(
+            format,
+            "cannot store which representation of their prototype these occurrences show",
+            named,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// The report, coverage, payload, and annotations of one planned output.
@@ -627,6 +747,7 @@ fn plan_encode_set<E: EncoderBackend>(
             |(_, error)| error,
         ));
     };
+    report.losses.extend(unwritten_factories(E::NAME, input.ir));
     let mut named = std::collections::BTreeSet::new();
     for (output, error) in &unwritten {
         let definition = output

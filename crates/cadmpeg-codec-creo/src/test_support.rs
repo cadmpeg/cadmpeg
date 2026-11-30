@@ -4,6 +4,8 @@
 //! Helpers hand-build `.prt` byte images. They construct raw bytes only;
 //! decode and owner tests own the assertions.
 
+pub(crate) mod general_tolerance;
+
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::Exactness;
 
@@ -278,7 +280,10 @@ pub(crate) fn assert_annotation(
     assert_eq!(provenance.offset, offset);
     assert_eq!(provenance.tag.as_deref(), Some(tag));
     if exactness == Exactness::ByteExact {
-        assert!(!annotations.exactness().contains_key(id));
+        assert!(annotations
+            .exactness()
+            .get(id)
+            .is_none_or(|note| note.entity() == Exactness::ByteExact));
     } else {
         assert_eq!(annotations.exactness()[id].entity(), exactness);
         assert!(annotations.exactness()[id].fields().is_empty());

@@ -80,6 +80,7 @@ fn position_resolves_unique_complete_paths_despite_ambiguous_prefixes_and_the_co
         transform: Some(Transform::identity()),
         suppressed: None,
         visible: None,
+        representation: None,
         overrides: Vec::new(),
         name: None,
         native_ref: Some("f3d:Design/BulkStream.dat:occurrence#key".into()),

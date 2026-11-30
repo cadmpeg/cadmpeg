@@ -76,7 +76,6 @@ impl Sheet {
             id: id(SurfaceId::mint, "surface", "face"),
             geometry: SurfaceGeometry::Solved(surface),
             source_object: None,
-            native_ref: None,
         });
         Self { ir }
     }
@@ -91,7 +90,6 @@ impl Sheet {
             id: id(VertexId::mint, "vertex", key),
             point: id(PointId::mint, "point", key),
             tolerance: None,
-            native_ref: None,
         });
     }
 
@@ -101,7 +99,6 @@ impl Sheet {
             id: id(CurveId::mint, "curve", key),
             geometry: CurveGeometry::Solved(curve),
             source_object: None,
-            native_ref: None,
         });
         self.ir.geometry.edges.push(Edge {
             id: id(EdgeId::mint, "edge", key),
@@ -112,7 +109,6 @@ impl Sheet {
                 id(VertexId::mint, "vertex", ends[1]),
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
 
@@ -134,7 +130,6 @@ impl Sheet {
                 sense: *sense,
                 pcurves: Vec::new(),
                 use_curve: None,
-                native_ref: None,
             });
         }
         geometry.loops.push(Loop {
@@ -149,7 +144,6 @@ impl Sheet {
                 )
                 .expect("a ring"),
             ),
-            native_ref: None,
         });
         self.faced(FaceLoops::classified(
             id(LoopId::mint, "loop", "face"),
@@ -169,7 +163,6 @@ impl Sheet {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         geometry.shells.push(Shell::new(
             id(ShellId::mint, "shell", "sheet"),
@@ -187,7 +180,6 @@ impl Sheet {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         self.ir.finalize();
@@ -660,7 +652,6 @@ fn cut_cylinder_sector(sweep: f64, bottom_pcurve: bool) -> CadIr {
                     .expect("a unit direction"),
             ),
             metadata: PcurveMetadata::general(None, FiniteVector::new([0.0, sweep]), None),
-            native_ref: None,
         });
         ir.geometry
             .coedges
@@ -1003,7 +994,6 @@ fn parameter_line(
             .expect("a unit direction"),
         ),
         metadata: PcurveMetadata::general(None, FiniteVector::new([0.0, length]), None),
-        native_ref: None,
     });
     PcurveUse {
         pcurve,
@@ -1197,7 +1187,6 @@ fn torus_band_across_the_seam() -> CadIr {
             sense,
             pcurves: vec![pcurve],
             use_curve: None,
-            native_ref: None,
         });
         geometry.loops.push(Loop {
             id: id(LoopId::mint, "loop", key),
@@ -1205,7 +1194,6 @@ fn torus_band_across_the_seam() -> CadIr {
             boundary: LoopBoundary::Ring(
                 LoopRing::new(vec![id(CoedgeId::mint, "coedge", key)], Vec::new()).expect("a ring"),
             ),
-            native_ref: None,
         });
         loops.push(id(LoopId::mint, "loop", key));
     }
@@ -1343,7 +1331,6 @@ fn ring_loop(
         sense,
         pcurves: vec![pcurve],
         use_curve: None,
-        native_ref: None,
     });
     geometry.loops.push(Loop {
         id: id(LoopId::mint, "loop", key),
@@ -1351,7 +1338,6 @@ fn ring_loop(
         boundary: LoopBoundary::Ring(
             LoopRing::new(vec![id(CoedgeId::mint, "coedge", key)], Vec::new()).expect("a ring"),
         ),
-        native_ref: None,
     });
     id(LoopId::mint, "loop", key)
 }

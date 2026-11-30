@@ -10,25 +10,22 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use cadmpeg_ir::drawings::{DrawingKind, DrawingSheet};
+use cadmpeg_ir::drawings::{DrawingDefinition, SheetSize, TitleBlockField};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::NonzeroVector;
 
 use crate::loss::FreecadLossCode;
-use crate::native::PropertyRecord;
+use crate::native::{ObjectRecord, PropertyRecord};
 
 type Properties<'a> = BTreeMap<&'a str, Vec<&'a PropertyRecord>>;
 
 pub(super) fn transfer(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
+    objects: &[ObjectRecord],
     properties: &[PropertyRecord],
     entries: &BTreeMap<String, View<'_>>,
 ) -> Result<Vec<LossNote>, CodecError> {
-    if ir.model.drawings.is_empty() {
-        return Ok(Vec::new());
-    }
     let mut indexed = Properties::new();
     for record in properties {
         indexed
@@ -39,18 +36,25 @@ pub(super) fn transfer(
     let properties = &indexed;
     let mut losses = Vec::new();
     for drawing in &mut ir.model.drawings {
-        let owner = drawing.object.as_str();
-        if drawing.kind == DrawingKind::Template {
+        let Some(owner) = drawing
+            .native_ref
+            .as_ref()
+            .map(|identity| identity.as_str().to_owned())
+        else {
+            continue;
+        };
+        if let DrawingDefinition::Template(stated) = &mut drawing.definition {
             let result = template(
                 ctx,
-                owner,
+                &owner,
                 properties,
                 entries,
-                drawing.sheet.as_ref(),
+                stated.size.as_ref(),
+                &stated.fields,
                 &mut losses,
             );
             match result {
-                Ok(content) => drawing.template_geometry = content,
+                Ok(content) => stated.geometry = content,
                 Err(CodecError::ResourceLimit(error)) => {
                     return Err(CodecError::ResourceLimit(error))
                 }
@@ -60,70 +64,8 @@ pub(super) fn transfer(
                 ),
             }
         }
-        if matches!(
-            drawing.kind,
-            DrawingKind::View
-                | DrawingKind::Projection
-                | DrawingKind::Section
-                | DrawingKind::Detail
-        ) {
-            if let Some(property) = property(properties, owner, "XDirection")? {
-                let vector = property.values().first().and_then(|value| {
-                    NonzeroVector::new([
-                        value.attributes.get("valueX")?.parse().ok()?,
-                        value.attributes.get("valueY")?.parse().ok()?,
-                        value.attributes.get("valueZ")?.parse().ok()?,
-                    ])
-                });
-                if property.type_name == "App::PropertyVector" && vector.is_some() {
-                    drawing.x_direction = vector;
-                } else {
-                    losses.push(FreecadLossCode::DrawingViewAxisNotTransferred.note(format!(
-                        "{owner}: XDirection has no admitted finite nonzero model axis"
-                    )));
-                }
-            }
-            if matches!(
-                drawing.runtime_type.as_deref(),
-                Some(
-                    "TechDraw::DrawViewPart"
-                        | "TechDraw::DrawProjGroup"
-                        | "TechDraw::DrawProjGroupItem"
-                        | "TechDraw::DrawViewSection"
-                        | "TechDraw::DrawViewDetail"
-                )
-            ) {
-                losses.push(FreecadLossCode::ViewGeometryNotStored.note(format!(
-                    "{owner}: projected view edges are runtime geometry; source B-rep and view parameters are retained"
-                )));
-            } else {
-                losses.push(FreecadLossCode::ViewGeometryNotTransferred.note(format!(
-                    "{owner}: this view family has no normalized view geometry; native parameters and assets are retained"
-                )));
-            }
-        }
-        if property(properties, owner, "Caption")?.is_some_and(|property| {
-            property.values().iter().any(|value| {
-                value
-                    .attributes
-                    .get("value")
-                    .is_some_and(|text| !text.is_empty())
-            })
-        }) {
-            losses.push(FreecadLossCode::CaptionNotTransferred.note(format!(
-                "{owner}: caption has no normalized page position or physical style; text remains native"
-            )));
-        }
-        if matches!(
-            drawing.kind,
-            DrawingKind::Annotation | DrawingKind::Dimension | DrawingKind::Balloon
-        ) {
-            losses.push(FreecadLossCode::DrawingStyleNotTransferred.note(format!(
-                "{owner}: untyped font properties, alignment, colour, line spacing, rich text, captions and dimension presentation remain native"
-            )));
-        }
     }
-    dimension::transfer(ir, properties, entries, &mut losses)?;
+    dimension::transfer(ir, objects, properties, entries, &mut losses)?;
     for annotation in &mut ir.model.semantic_annotations {
         if !annotation
             .runtime_type
@@ -148,14 +90,6 @@ pub(super) fn transfer(
             }
         }
     }
-    if ir
-        .model
-        .drawings
-        .iter()
-        .any(|drawing| !drawing.physical_content_is_valid())
-    {
-        return Err(CodecError::malformed("invalid physical drawing content"));
-    }
     Ok(losses)
 }
 
@@ -164,7 +98,8 @@ fn template(
     owner: &str,
     properties: &Properties<'_>,
     entries: &BTreeMap<String, View<'_>>,
-    size: Option<&DrawingSheet>,
+    size: Option<&SheetSize>,
+    fields: &[TitleBlockField],
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<cadmpeg_ir::drawings::TemplateGeometry>, CodecError> {
     let result = property(properties, owner, "PageResult")?
@@ -182,8 +117,7 @@ fn template(
         .map_err(|_| CodecError::malformed("template SVG is not UTF-8"))?;
     let xml = ctx.parse_xml(text, "FreeCAD template SVG")?;
     let size = size.ok_or_else(|| CodecError::malformed("template sheet is absent"))?;
-    let editable = size
-        .fields
+    let editable = fields
         .iter()
         .map(|field| (field.name.as_str(), field.value.as_str()))
         .collect();

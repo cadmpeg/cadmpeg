@@ -2,11 +2,13 @@
 //! Nominal thread diameter and abstaining physical-cylinder selection.
 
 use crate::native::features::holes::FeatureSymbolicThread;
+use crate::native::operation::{FaceOperand, SymbolicThread};
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ops::dressup::StandardSize;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{FaceId, ShellId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
@@ -53,31 +55,43 @@ fn positive_decimal(value: &str) -> Option<f64> {
     (value.is_finite() && value > 0.0).then_some(value)
 }
 
-fn nominal_diameter(designation: &str) -> Option<PositiveLength> {
+/// The nominal size a thread designation states.
+struct Nominal {
+    diameter: PositiveLength,
+    pitch: PositiveLength,
+}
+
+fn nominal(designation: &str) -> Option<Nominal> {
     if let Some(metric) = designation.strip_prefix('M') {
         let (diameter, pitch) = metric.split_once('_')?;
-        positive_decimal(
+        let pitch = positive_decimal(
             pitch
                 .strip_prefix("x_")
                 .or_else(|| pitch.strip_prefix("X_"))?,
         )?;
-        return PositiveLength::new(positive_decimal(diameter)?);
+        return Some(Nominal {
+            diameter: PositiveLength::new(positive_decimal(diameter)?)?,
+            pitch: PositiveLength::new(pitch)?,
+        });
     }
     let (fraction, thread) = designation.split_once('-')?;
     let (threads, family) = thread.split_once('_')?;
-    if !matches!(family, "UNC" | "UNF")
-        || !threads.bytes().all(|b| b.is_ascii_digit())
-        || threads.parse::<u32>().ok()? == 0
-    {
+    if !matches!(family, "UNC" | "UNF") || !threads.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
+    let threads = threads.parse::<u32>().ok()?;
     let (numerator, denominator) = fraction.split_once('/')?;
     if !numerator.bytes().all(|b| b.is_ascii_digit())
         || !denominator.bytes().all(|b| b.is_ascii_digit())
     {
         return None;
     }
-    PositiveLength::new(positive_decimal(numerator)? / positive_decimal(denominator)? * 25.4)
+    Some(Nominal {
+        diameter: PositiveLength::new(
+            positive_decimal(numerator)? / positive_decimal(denominator)? * 25.4,
+        )?,
+        pitch: PositiveLength::new(25.4 / f64::from(threads))?,
+    })
 }
 
 fn vertex_parameter(
@@ -245,11 +259,12 @@ fn cylinder_groups(
     Ok(groups)
 }
 
-pub(super) fn definitions<'a>(
+/// The symbolic thread of each operation that one thread record names.
+pub(super) fn threads<'a>(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     threads: &'a [FeatureSymbolicThread],
-) -> Result<BTreeMap<&'a str, FeatureDefinition>, CodecError> {
+) -> Result<BTreeMap<&'a str, SymbolicThread>, CodecError> {
     let mut result = BTreeMap::new();
     if !threads.iter().any(|thread| thread.construction.is_some()) {
         return Ok(result);
@@ -270,45 +285,55 @@ pub(super) fn definitions<'a>(
         {
             continue;
         }
-        let Some(diameter) = nominal_diameter(designation) else {
+        let Some(Nominal { diameter, pitch }) = nominal(designation) else {
             continue;
-        };
-        let point = construction.point_mm();
-        let mut candidates = groups.iter().filter(|group| {
-            let t = dot(point, group.axis);
-            let foot = subtract(point, group.axis.map(|v| t * v));
-            distance(foot, group.foot) <= EPS_AXIS_DISTANCE_MM
-                && t >= group.interval[0] - EPS_AXIS_DISTANCE_MM
-                && t <= group.interval[1] + EPS_AXIS_DISTANCE_MM
-                && group.radius <= diameter.get() / 2.0 + EPS_NOMINAL_RADIUS_MM
-        });
-        let first = candidates.next();
-        let face = if let (Some(group), None) = (first, candidates.next()) {
-            let mut faces = Vec::new();
-            for face in &group.faces {
-                faces.push(face.clone());
-            }
-            FaceSelection::Resolved {
-                faces,
-                native: thread.id.clone(),
-            }
-        } else {
-            FaceSelection::Unresolved
         };
         result.insert(
             thread.operation_label.as_str(),
-            FeatureDefinition::Operation(FeatureOperation::CosmeticThread {
-                face,
+            SymbolicThread {
+                face: cylinder_face(&groups, construction.point_mm(), diameter, &thread.id),
                 diameter: Some(diameter),
-                extent: None,
-                standard: None,
-                designation: None,
-                pitch: None,
-                modeled: None,
-            }),
+                pitch: Some(pitch),
+                standard: standard(thread.profile(), designation),
+                mode: thread.mode().and_then(NonBlankString::new),
+            },
         );
     }
     Ok(result)
+}
+
+fn standard(profile: Option<&str>, designation: &str) -> Option<StandardSize> {
+    Some(StandardSize {
+        standard: NonBlankString::new(profile?)?,
+        kind: None,
+        size: Some(Dimension::Literal(NonBlankString::new(designation)?)),
+        class: None,
+    })
+}
+
+/// The faces of the one cylinder at the construction point that fits inside
+/// the thread.
+fn cylinder_face(
+    groups: &[PhysicalCylinder],
+    point: [f64; 3],
+    diameter: PositiveLength,
+    native: &str,
+) -> FaceOperand {
+    let mut candidates = groups.iter().filter(|group| {
+        let t = dot(point, group.axis);
+        let foot = subtract(point, group.axis.map(|v| t * v));
+        distance(foot, group.foot) <= EPS_AXIS_DISTANCE_MM
+            && t >= group.interval[0] - EPS_AXIS_DISTANCE_MM
+            && t <= group.interval[1] + EPS_AXIS_DISTANCE_MM
+            && group.radius <= diameter.get() / 2.0 + EPS_NOMINAL_RADIUS_MM
+    });
+    match (candidates.next(), candidates.next()) {
+        (Some(group), None) => FaceOperand::Resolved {
+            faces: group.faces.clone(),
+            native: native.to_owned(),
+        },
+        _ => FaceOperand::Unread,
+    }
 }
 
 #[cfg(test)]

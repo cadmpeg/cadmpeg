@@ -1675,13 +1675,11 @@ fn project_native_composite(
             id: start_vertex.clone(),
             point: start_point,
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: end_vertex.clone(),
             point: end_point,
             tolerance: None,
-            native_ref: None,
         },
     ]);
     sequences.record_curve(&curve_id, entry.sequence);
@@ -1706,7 +1704,6 @@ fn project_native_composite(
             self_intersect: None,
         }),
         source_object: Some(source),
-        native_ref: None,
     });
 
     ctx.charge_entities(1, "iges_geometry_composites")?;
@@ -1718,7 +1715,6 @@ fn project_native_composite(
             end_vertex.clone(),
         )),
         tolerance: None,
-        native_ref: None,
     });
     index.add_model_entity(
         &curve_id,
@@ -2252,13 +2248,11 @@ fn project_with_type_130_policy(
                 id: start_vertex.clone(),
                 point: start_point,
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: end_vertex.clone(),
                 point: end_point,
                 tolerance: None,
-                native_ref: None,
             },
         ]);
         sequences.record_curve(&curve_id, entry.sequence);
@@ -2269,7 +2263,6 @@ fn project_with_type_130_policy(
             id: curve_id.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
             source_object: Some(source_object(entry)?),
-            native_ref: None,
         });
 
         ctx.charge_entities(1, "iges_geometry_composites")?;
@@ -2285,7 +2278,6 @@ fn project_with_type_130_policy(
                 end_vertex.clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
         index.add_model_entity(
             &curve_id,

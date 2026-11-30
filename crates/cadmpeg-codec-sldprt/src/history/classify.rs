@@ -6,7 +6,8 @@ use crate::classification::{
     principal_plane_with_siblings, FeatureClass, NativeClassKind,
 };
 use crate::records::{Feature, FeatureContent};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
+use cadmpeg_ir::design::options::BooleanOp;
+use cadmpeg_ir::features::operation_settings::BooleanOp as DecodedOp;
 use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
 use std::collections::HashMap;
 
@@ -368,7 +369,7 @@ pub(super) fn is_extrude(feature: &Feature) -> bool {
 }
 
 /// The sole distinct Keywords dimension of a feature.
-pub(super) fn source_depth(feature: &Feature) -> Option<&str> {
+pub(crate) fn source_depth(feature: &Feature) -> Option<&str> {
     let mut source_dimensions = feature.content.iter().filter_map(|content| match content {
         FeatureContent::Dimension(name) => Some(name.as_str()),
         FeatureContent::Feature(_) | FeatureContent::Text(_) => None,
@@ -379,7 +380,7 @@ pub(super) fn source_depth(feature: &Feature) -> Option<&str> {
 }
 
 /// The classless Keywords `Extrusion` element.
-pub(super) fn is_legacy_history_extrusion(feature: &Feature) -> bool {
+pub(crate) fn is_legacy_history_extrusion(feature: &Feature) -> bool {
     feature.input_class.is_none()
         && feature.xml_tag.eq_ignore_ascii_case("Extrusion")
         && source_depth(feature).is_some()
@@ -398,7 +399,26 @@ pub(crate) fn has_default_extrusion_operation(feature: &Feature) -> bool {
         && extrude_feature_op(feature).is_none()
 }
 
-pub(super) fn extrude_feature_op(feature: &Feature) -> Option<BooleanOp> {
+/// Whether the classless Keywords `Extrusion` element `feature` joins because
+/// one of `candidates` is an earlier sketch.
+pub(crate) fn joins_by_default<'a>(
+    feature: &Feature,
+    candidates: impl IntoIterator<Item = &'a Feature>,
+) -> bool {
+    let id = |source: FeatureSource| source.value().map_or(-1_i64, i64::from);
+    is_legacy_history_extrusion(feature)
+        && feature.source_id.is_some_and(|source| {
+            candidates.into_iter().any(|candidate| {
+                candidate
+                    .source_id
+                    .is_some_and(|earlier| id(earlier) < id(source))
+                    && classify(candidate) == Some(FeatureClass::Sketch)
+                    && candidate.input_class.as_deref() != Some("moOriginProfileFeature_c")
+            })
+        })
+}
+
+pub(crate) fn extrude_feature_op(feature: &Feature) -> Option<BooleanOp> {
     // The native cut class is authoritative over the localized
     // Keywords type token. A localized BossExtrude token can remain on a
     // feature whose feature-input object is the cut class.
@@ -518,17 +538,17 @@ pub(crate) fn matches_alnum_ascii(value: &str, expected: &[u8]) -> bool {
         .eq(expected.iter().copied())
 }
 
-pub(super) fn loft_op(kind: &str) -> Option<BooleanOp> {
+pub(super) fn loft_op(kind: &str) -> Option<DecodedOp> {
     if ["bossloft", "boundaryboss"]
         .iter()
         .any(|name| kind.eq_ignore_ascii_case(name))
     {
-        Some(BooleanOp::Join)
+        Some(DecodedOp::Join)
     } else if ["cutloft", "boundarycut"]
         .iter()
         .any(|name| kind.eq_ignore_ascii_case(name))
     {
-        Some(BooleanOp::Cut)
+        Some(DecodedOp::Cut)
     } else {
         None
     }

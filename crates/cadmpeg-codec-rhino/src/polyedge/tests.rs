@@ -6,26 +6,13 @@ use crate::chunks::ArchiveVersion;
 use crate::test_support::test_archive::class_wrapper;
 use crate::test_support::test_dump::crc_chunk;
 use crate::test_support::test_dump::{
-    object_record_with_payload, point_payload, polyedge_scan_objects, polyedge_segment_parameter,
-    scan_with_objects, set_identity, POINT_CLASS, POLYEDGE_SEGMENT_TARGET,
+    object_record_with_payload, point_payload, polyedge_scan_objects, scan_with_objects,
+    set_identity, POINT_CLASS, POLYEDGE_SEGMENT_TARGET,
 };
+use crate::test_support::{integer_option, native_feature, native_option, option_picks};
 use crate::wire::Uuid;
 
 const OPENNURBS_UNSET_VALUE: f64 = -1.234_321_012_343_21e308;
-
-#[test]
-fn semantic_json_preserves_bytes() {
-    let payload = polyedge_payload();
-    let semantic = crate::decode::with_expand_bytes(&payload, |expand| {
-        let decoded =
-            decode(expand, 0..payload.len(), ArchiveVersion::V8).expect("valid polyedge fixture");
-        super::semantic_json(&decoded).expect("semantic JSON serialized")
-    });
-    assert_eq!(
-        semantic,
-        r#"{"kind":"polyedge_reference","parameters":[0.0,10.0],"segments":[{"component":[2,17],"domain":[10.0,20.0],"edge_domain":[0.0,4.0],"object_id":"00000000-0000-0000-0000-000000000009","proxy_domain":[2.0,6.0],"reversed":true,"trim_domain":[1.0,3.0]}]}"#
-    );
-}
 
 fn polyedge_payload_with_domains(edge_domain: [f64; 2], trim_domain: [f64; 2]) -> Vec<u8> {
     let mut segment = 1_i32.to_le_bytes().to_vec();
@@ -138,10 +125,19 @@ fn polyedge_segment_uuid_resolves_to_the_single_record_that_owns_it() {
     let mut scan = scan_with_objects(&polyedge_scan_objects());
     set_identity(&mut scan, 0, POLYEDGE_SEGMENT_TARGET, "target", None, true);
     let result = crate::decode::decode_for_test(&scan);
+    assert!(result.ir().model.features.is_empty());
+    let feature = native_feature(result.ir(), "polyedge_reference");
     assert_eq!(
-        polyedge_segment_parameter(&result).as_deref(),
-        Some("rhino:object:record#000000")
+        native_option(feature, "segment.count"),
+        Some(&integer_option(1))
     );
+    assert_eq!(
+        option_picks(native_option(feature, "segment.0.object")),
+        [crate::wire::Uuid::from_wire(POLYEDGE_SEGMENT_TARGET).to_string()]
+    );
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::RhinoLossCode::PolyedgeReferencesNotResolved.kind()
+    }));
     assert!(!result
         .report()
         .losses
@@ -158,7 +154,6 @@ fn polyedge_segment_uuid_resolves_to_the_single_record_that_owns_it() {
 fn polyedge_segment_uuid_that_names_no_record_is_charged_and_left_unbound() {
     let scan = scan_with_objects(&polyedge_scan_objects());
     let result = crate::decode::decode_for_test(&scan);
-    assert!(polyedge_segment_parameter(&result).is_none());
     let charged = result
         .report()
         .losses
@@ -193,7 +188,6 @@ fn polyedge_segment_uuid_owned_by_two_records_is_charged_as_ambiguous() {
     set_identity(&mut scan, 0, POLYEDGE_SEGMENT_TARGET, "first", None, true);
     set_identity(&mut scan, 1, POLYEDGE_SEGMENT_TARGET, "second", None, true);
     let result = crate::decode::decode_for_test(&scan);
-    assert!(polyedge_segment_parameter(&result).is_none());
     assert!(result
         .report()
         .losses

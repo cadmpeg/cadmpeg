@@ -372,21 +372,18 @@ fn complex_presentation_annotation_inherits_text_and_placement() {
     )
     .replace(
         "#8=ANNOTATION_TEXT_OCCURRENCE('surface note',(),#7);",
-        "#8=(ANNOTATION_TEXT_OCCURRENCE() ANNOTATION_OCCURRENCE() DRAUGHTING_ANNOTATION_OCCURRENCE() GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('surface note') MAPPED_ITEM(#7,#7));",
+        "#8=(ANNOTATION_TEXT_OCCURRENCE() ANNOTATION_OCCURRENCE() DRAUGHTING_ANNOTATION_OCCURRENCE() GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('surface note') STYLED_ITEM((),#7));",
     );
     let result = StepCodec::default()
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .expect("decode complex presentation PMI");
 
     assert_eq!(result.ir().model.pmi.len(), 1);
-    let PmiDefinition::Presentation {
-        ref text,
-        ref placement,
-        ..
-    } = result.ir().model.pmi[0].definition
-    else {
+    let PmiDefinition::Presentation(presentation) = &result.ir().model.pmi[0].definition else {
         panic!("complex annotation occurrence is not presentation PMI")
     };
+    let text = &presentation.text;
+    let placement = presentation.at_transform();
     assert_eq!(
         result.ir().model.pmi[0].name.as_deref(),
         Some("surface note")
@@ -409,9 +406,10 @@ fn composite_presentation_text_does_not_depend_on_set_order() {
 #4=ANNOTATION_TEXT_OCCURRENCE('note',(),#3);",
     );
 
-    let PmiDefinition::Presentation { ref text, .. } = result.ir().model.pmi[0].definition else {
+    let PmiDefinition::Presentation(presentation) = &result.ir().model.pmi[0].definition else {
         panic!("composite annotation is not presentation PMI")
     };
+    let text = &presentation.text;
     assert!(text.is_none());
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == StepLossCode::PresentationAnnotationTextUnordered.kind()
@@ -443,7 +441,7 @@ fn presentation_graph_search_does_not_hide_unmodeled_tessellated_carriers() {
     )
     .replace(
         "#8=ANNOTATION_TEXT_OCCURRENCE('surface note',(),#7);",
-        "#8=(TESSELLATED_GEOMETRIC_SET((#11)) ANNOTATION_TEXT_OCCURRENCE() ANNOTATION_OCCURRENCE() DRAUGHTING_ANNOTATION_OCCURRENCE() GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('surface note') MAPPED_ITEM(#7,#7));",
+        "#8=(TESSELLATED_GEOMETRIC_SET((#11)) ANNOTATION_TEXT_OCCURRENCE() ANNOTATION_OCCURRENCE() DRAUGHTING_ANNOTATION_OCCURRENCE() GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('surface note') STYLED_ITEM((),#7));",
     )
     .replace(
         "ENDSEC;\nEND-ISO-10303-21;",
@@ -1639,7 +1637,6 @@ pub(crate) fn face_appearance_binding_styles_the_advanced_face() {
         ),
         properties: std::collections::BTreeMap::default(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "test:model:appearance-binding#face"
@@ -1691,7 +1688,6 @@ fn vertex_appearance_binding_styles_the_vertex_point() {
         ),
         properties: std::collections::BTreeMap::default(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "test:model:appearance-binding#vertex"
@@ -1805,15 +1801,16 @@ fn presentation_layer_round_trips_product_occurrence_and_pmi_items() {
     ir.model.occurrences.push(child_occurrence);
     let annotation = PmiId::mint("test:model:pmi#note").expect("identity grammar");
     ir.model.pmi.push(PmiAnnotation {
+        unstated: None,
         id: annotation.clone(),
         name: Some("inspection note".into()),
         visible: None,
         targets: Vec::new(),
-        definition: PmiDefinition::Presentation {
-            text: Some("inspect this assembly".into()),
-            placement: Some(Transform::identity()),
-            semantics: Vec::new(),
-        },
+        definition: PmiDefinition::Presentation(cadmpeg_ir::pmi::Presentation::new(
+            Some("inspect this assembly".into()),
+            Some(cadmpeg_ir::pmi::Placement::plane(Transform::identity())),
+            Vec::new(),
+        )),
         native_ref: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -1900,7 +1897,6 @@ pub(crate) fn face_override_wins_over_body_color_and_body_fills_the_rest() {
         ),
         properties: std::collections::BTreeMap::default(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "test:model:appearance-binding#face"

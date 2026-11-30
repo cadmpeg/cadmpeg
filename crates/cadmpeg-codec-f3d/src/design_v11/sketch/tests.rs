@@ -157,6 +157,7 @@ fn unresolved_sketch(id: &str) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }

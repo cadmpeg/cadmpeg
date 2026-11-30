@@ -17,6 +17,8 @@ fn bodies(bodies: Vec<BodyId>) -> FeatureOperation {
         bodies: Some(bodies),
         tessellations: Vec::new(),
         origin: StoredOrigin::Base {},
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
     }
 }
 
@@ -90,6 +92,8 @@ pub(super) fn meshes(source: &mut Source<'_>) -> Option<FeatureOperation> {
         bodies: Some(Vec::new()),
         tessellations,
         origin: StoredOrigin::Base {},
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
     })
 }
 

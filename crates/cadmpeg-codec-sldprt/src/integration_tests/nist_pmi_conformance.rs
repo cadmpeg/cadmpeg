@@ -26,12 +26,11 @@ fn depicted_names(ir: &CadIr) -> Vec<(Option<String>, Vec<String>)> {
         .pmi
         .iter()
         .filter_map(|annotation| {
-            let PmiDefinition::Presentation {
-                text, semantics, ..
-            } = &annotation.definition
-            else {
+            let PmiDefinition::Presentation(presentation) = &annotation.definition else {
                 return None;
             };
+            let text = &presentation.text;
+            let semantics = &presentation.semantics;
             let mut names = semantics
                 .iter()
                 .map(|id| {
@@ -135,10 +134,13 @@ fn datum_names(ir: &CadIr, system: &cadmpeg_ir::ids::PmiId) -> Vec<String> {
                 .iter()
                 .find(|pmi| pmi.id == reference.datum)
                 .expect("referenced datum");
-            let PmiDefinition::Datum { identification } = &datum.definition else {
+            let PmiDefinition::Datum {
+                identification: Some(identification),
+            } = &datum.definition
+            else {
                 panic!("datum")
             };
-            identification.clone()
+            identification.as_str().to_owned()
         })
         .collect()
 }

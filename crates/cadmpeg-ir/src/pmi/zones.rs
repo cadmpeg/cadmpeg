@@ -61,8 +61,8 @@ impl ToleranceZoneForm {
 pub struct ToleranceProjection {
     /// Features that bound the projected zone.
     pub boundaries: Vec<InstanceTarget<PmiTarget>>,
-    /// Feature at the projection end.
-    pub end: InstanceTarget<PmiTarget>,
+    /// The geometry of the feature at the projection end.
+    pub end: Vec<InstanceTarget<PmiTarget>>,
     /// Positive projection length in millimetres.
     pub length: PositiveLength,
     /// Signed projection offset in millimetres.
@@ -87,7 +87,7 @@ cadmpeg_core::named_optional_field!(deserialize_offset, Length, "offset");
 impl ToleranceProjection {
     /// Features that bound or terminate this projection.
     pub fn targets(&self) -> impl Iterator<Item = &InstanceTarget<PmiTarget>> {
-        self.boundaries.iter().chain(std::iter::once(&self.end))
+        self.boundaries.iter().chain(&self.end)
     }
 }
 

@@ -151,8 +151,10 @@ pub enum EmbeddedTSplineSubtransform {
 pub enum DecodedProceduralSurfaceDefinition {
     /// Exact NURBS construction and retained native parameter fields.
     Exact {
-        /// Complete legacy or revision-gated exact-spline layout.
-        spline: cadmpeg_ir::geometry::procedural_surfaces::ExactSpline,
+        /// The U and V parameter ranges of the pre-revision record.
+        parameter_ranges: Option<[[f64; 2]; 2]>,
+        /// The pre-revision or revision-gated record.
+        asm: cadmpeg_ir::geometry::procedural_surfaces::ExactSpline,
     },
     /// Native compound surface with ordered scalar/component pairs.
     Compound {
@@ -286,7 +288,7 @@ pub enum DecodedProceduralSurfaceDefinition {
 impl DecodedProceduralSurfaceDefinition {
     fn revision_cache_fit_tolerance(&self) -> Option<f64> {
         match self {
-            Self::Exact { spline } => match spline {
+            Self::Exact { asm, .. } => match asm {
                 cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Revision {
                     form, ..
                 } => form
@@ -1049,19 +1051,19 @@ pub enum EmbeddedLoftLayout {
     Legacy {
         /// The ordered parameter ranges.
         ranges: [[f64; 2]; 2],
-        /// The closure enums.
-        closures: [i64; 2],
-        /// The singularity enums.
+        /// The closures of the U and V directions.
+        closures: [cadmpeg_ir::geometry::surface_payloads::LoftClosure; 2],
+        /// The singularity enums of the U and V directions.
         singularities: [i64; 2],
         /// The loft mode.
         mode: i64,
         /// The bridge tokens in stream order.
         bridge: Vec<cadmpeg_ir::geometry::lofts::LoftBridgeToken>,
     },
-    /// The revision form and optional interval bounds.
+    /// The revision form and the closures of the U and V directions.
     Revision(
         Box<cadmpeg_ir::geometry::lofts::LoftRevisionForm>,
-        [[Option<f64>; 2]; 2],
+        [cadmpeg_ir::geometry::surface_payloads::LoftClosure; 2],
     ),
 }
 
@@ -2091,16 +2093,9 @@ fn revision_loft(
             Err(error) => return Some(Err(error)),
         },
     ];
-    let wrap_ranges = [
-        [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ],
-        [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ],
-    ];
+    // The record stores V, then U.
+    let v_closure = wrap_closure(&mut cur)?;
+    let u_closure = wrap_closure(&mut cur)?;
     let mut flags = [false; 4];
     for flag in &mut flags {
         *flag = cur.take_bool()?;
@@ -2124,10 +2119,37 @@ fn revision_loft(
                     discontinuities,
                     tail_flag,
                 }),
-                wrap_ranges,
+                [u_closure, v_closure],
             ),
         }),
     )))
+}
+
+/// The closure a wrap interval of the revision loft states. A reversed pair is
+/// the empty interval of a direction that does not wrap.
+fn wrap_closure(cur: &mut Cur<'_>) -> Option<cadmpeg_ir::geometry::surface_payloads::LoftClosure> {
+    use cadmpeg_ir::geometry::surface_payloads::LoftClosure;
+    let interval = [
+        cur.take_optional_range_value()?.value(),
+        cur.take_optional_range_value()?.value(),
+    ];
+    Some(match interval {
+        [Some(lower), Some(upper)] if lower > upper => LoftClosure::Open {},
+        _ => LoftClosure::Closed {
+            interval: Some(interval),
+        },
+    })
+}
+
+/// The closure a closure slot of the pre-revision loft states.
+fn legacy_loft_closure(code: i64) -> Option<cadmpeg_ir::geometry::surface_payloads::LoftClosure> {
+    use cadmpeg_ir::geometry::surface_payloads::LoftClosure;
+    match code {
+        0 => Some(LoftClosure::Open {}),
+        1 => Some(LoftClosure::Closed { interval: None }),
+        2 => Some(LoftClosure::Periodic {}),
+        _ => None,
+    }
 }
 
 fn loft_spl_sur(
@@ -2151,7 +2173,10 @@ fn loft_spl_sur(
         [cur.take_f64()?, cur.take_f64()?],
         [cur.take_f64()?, cur.take_f64()?],
     ];
-    let closures = [cur.take_enum()?, cur.take_enum()?];
+    let closures = [
+        legacy_loft_closure(cur.take_enum()?)?,
+        legacy_loft_closure(cur.take_enum()?)?,
+    ];
     let singularities = [cur.take_enum()?, cur.take_enum()?];
     let mode = cur.take_long()?;
     let mut bridge = Vec::new();
@@ -4025,7 +4050,8 @@ fn exact_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
         cur.at_scope_end().then_some(())?;
         return Some(DecodedProceduralSurface::revision(
             DecodedProceduralSurfaceDefinition::Exact {
-                spline: cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Revision {
+                parameter_ranges: None,
+                asm: cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Revision {
                     intervals: unextended_ranges,
                     extension,
                     form: Box::new(cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm {
@@ -4054,8 +4080,8 @@ fn exact_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     cur.at_scope_end().then_some(())?;
     Some(DecodedProceduralSurface::legacy(
         DecodedProceduralSurfaceDefinition::Exact {
-            spline: cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
-                ranges: parameter_ranges,
+            parameter_ranges: Some(parameter_ranges),
+            asm: cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
                 extension,
                 cache: None,
             },

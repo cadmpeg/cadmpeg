@@ -47,32 +47,57 @@
                   }
                 },
                 "placement": {
-                  "after": [
+                  "after": [],
+                  "inputs": [
                     {
-                      "kind": "fixed",
-                      "value": [
-                        [
-                          1.0,
-                          0.0,
-                          0.0,
-                          5.0
-                        ],
-                        [
-                          0.0,
-                          1.0,
-                          0.0,
-                          -7.0
-                        ],
-                        [
-                          0.0,
-                          0.0,
-                          1.0,
-                          3.0
-                        ]
-                      ]
+                      "reference": {
+                        "kind": "picks",
+                        "value": {
+                          "at": {
+                            "kind": "input"
+                          },
+                          "picks": {
+                            "kind": "named",
+                            "value": [
+                              {
+                                "native": {
+                                  "codec": "fcstd",
+                                  "value": {
+                                    "kind": "text",
+                                    "value": "Vertex1"
+                                  }
+                                },
+                                "target": {
+                                  "kind": "native",
+                                  "value": {
+                                    "within": {
+                                      "kind": "feature",
+                                      "value": "fcstd:design:feature#Sketch"
+                                    }
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "role": {
+                        "relation": {
+                          "kind": "coincident"
+                        },
+                        "subject": "whole"
+                      }
                     }
                   ],
-                  "inputs": [],
+                  "mode": {
+                    "codec": "fcstd",
+                    "method": {
+                      "kind": "text",
+                      "value": "Translate"
+                    },
+                    "native_options": {},
+                    "source_settings": {}
+                  },
                   "resolved": {
                     "origin": {
                       "x": 5.0,
@@ -133,11 +158,104 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "datum",
               "value": {
-                "family": "datum",
+                "element": {
+                  "kind": "plane",
+                  "value": {
+                    "after": [],
+                    "inputs": [
+                      {
+                        "reference": {
+                          "kind": "picks",
+                          "value": {
+                            "at": {
+                              "kind": "input"
+                            },
+                            "picks": {
+                              "kind": "named",
+                              "value": [
+                                {
+                                  "target": {
+                                    "kind": "principal",
+                                    "value": {
+                                      "container": "fcstd:design:container#Body",
+                                      "entity": "xy_plane"
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        "role": {
+                          "relation": {
+                            "kind": "offset"
+                          },
+                          "subject": "whole"
+                        },
+                        "value": {
+                          "kind": "length",
+                          "value": {
+                            "kind": "literal",
+                            "value": 3.0
+                          }
+                        }
+                      }
+                    ],
+                    "mode": {
+                      "codec": "fcstd",
+                      "method": {
+                        "kind": "text",
+                        "value": "FlatFace"
+                      },
+                      "native_options": {},
+                      "source_settings": {}
+                    },
+                    "resolved": {
+                      "normal": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 3.0
+                      },
+                      "x_axis": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
                 "native_options": {},
-                "source_settings": {}
+                "source_settings": {
+                  "fcstd:Length": {
+                    "kind": "length",
+                    "value": {
+                      "kind": "parameter",
+                      "value": "fcstd:design:parameter#DatumPlane:Length"
+                    }
+                  },
+                  "fcstd:ResizeMode": {
+                    "kind": "integer",
+                    "value": {
+                      "kind": "literal",
+                      "value": 0
+                    }
+                  },
+                  "fcstd:Width": {
+                    "kind": "length",
+                    "value": {
+                      "kind": "literal",
+                      "value": 20.0
+                    }
+                  }
+                }
               }
             }
           },

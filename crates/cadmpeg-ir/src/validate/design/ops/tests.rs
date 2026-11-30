@@ -230,19 +230,6 @@ fn an_unread_profile_and_an_unresolved_operation_are_not_checked() {
 // ----------------------------------------------------------------- shared option types
 
 #[test]
-fn a_native_key_is_in_one_map() {
-    let option = NativeOption::Bool(Dimension::Literal(true));
-    let key = crate::codec_name!("sldprt:flag");
-    assert_finding(
-        &extruding(|e| {
-            e.native_options.insert(key.clone(), option.clone());
-            e.source_settings.insert(key.clone(), option.clone());
-        }),
-        "in both native_options and source_settings",
-    );
-}
-
-#[test]
 fn a_profile_holds_a_pick_of_what_profiles_are_made_of() {
     assert_finding(
         &extruding(|e| e.profile = named(Vec::new())),
@@ -1639,8 +1626,11 @@ fn an_index_has_the_followed_and_composite_coordinates() {
 mod assembly_rules;
 mod bounds;
 mod chain_links;
+mod drivers;
 mod forms;
 mod generators;
+mod options;
+mod own_sketches;
 mod partly_read;
 mod pattern_coordinates;
 mod run_ranges;

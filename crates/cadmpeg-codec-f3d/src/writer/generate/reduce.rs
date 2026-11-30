@@ -1114,7 +1114,6 @@ impl<'a> Reduction<'a> {
                 id: vertex.clone(),
                 point,
                 tolerance: edge.tolerance,
-                native_ref: None,
             });
             edge.ends = Some(EdgeEnds::new(vertex.clone(), vertex));
         }

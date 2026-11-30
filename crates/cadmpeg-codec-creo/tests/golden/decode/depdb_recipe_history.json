@@ -30,7 +30,7 @@
             "operation": {
               "kind": "native",
               "value": {
-                "kind": "creo:tree_node",
+                "kind": "creo:solid_bodies",
                 "native_options": {},
                 "source_settings": {}
               }
@@ -44,7 +44,27 @@
             "operation": {
               "kind": "extrude",
               "value": {
-                "native_options": {},
+                "native_options": {
+                  "creo:parents": {
+                    "kind": "ordered_selection",
+                    "value": {
+                      "at": {
+                        "kind": "input"
+                      },
+                      "picks": {
+                        "kind": "named",
+                        "value": [
+                          {
+                            "target": {
+                              "kind": "feature",
+                              "value": "creo:model:feature#8051"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                },
                 "output": {
                   "boolean": {
                     "kind": "new_body"
@@ -62,7 +82,8 @@
               }
             }
           },
-          "id": "creo:model:feature#8053"
+          "id": "creo:model:feature#8053",
+          "unstated": "members"
         }
       ],
       "names": [],
@@ -715,7 +736,14 @@
   },
   "source_fidelity": {
     "annotations": {
-      "exactness": {},
+      "exactness": {
+        "creo:model:feature#8053": {
+          "fields": {
+            "definition.operation.value.output.boolean": "inferred"
+          },
+          "kind": "fields"
+        }
+      },
       "provenance": {
         "creo:depdb:recipe_row#118": {
           "offset": 118,

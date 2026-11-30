@@ -506,7 +506,6 @@ impl Readings {
                         id: VertexId::mint(format!("synthetic:test:id#vertex-{index}")).unwrap(),
                         point,
                         tolerance: None,
-                        native_ref: None,
                     });
                 }
             }

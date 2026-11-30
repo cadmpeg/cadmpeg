@@ -174,7 +174,6 @@ fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
         id: other_vertex.clone(),
         point,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.shells.push(Shell::with_free_vertex(
         shell.clone(),
@@ -191,7 +190,6 @@ fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
 
@@ -433,7 +431,6 @@ fn a_body_that_terminal_lineage_prunes_does_not_set_the_part_tolerance() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
     }

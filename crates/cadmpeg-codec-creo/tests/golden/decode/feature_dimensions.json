@@ -13,10 +13,6 @@
             "members": [
               {
                 "kind": "feature",
-                "value": "creo:model:sketch_feature#917"
-              },
-              {
-                "kind": "feature",
                 "value": "creo:model:feature#40"
               },
               {
@@ -32,16 +28,42 @@
         {
           "definition": {
             "operation": {
-              "kind": "native",
+              "kind": "curve",
               "value": {
-                "kind": "creo:CurveFromEquation",
+                "definition": {
+                  "kind": "equation",
+                  "value": {
+                    "coordinates": {
+                      "kind": "native",
+                      "value": "creo:depdb:curve_expression#active-7-269"
+                    },
+                    "frame": {
+                      "after": [],
+                      "inputs": [
+                        {
+                          "reference": {
+                            "kind": "picks",
+                            "value": {
+                              "at": {
+                                "kind": "input"
+                              },
+                              "picks": {
+                                "kind": "unread"
+                              }
+                            }
+                          }
+                        }
+                      ],
+                      "resolved_in": {}
+                    }
+                  }
+                },
                 "native_options": {},
                 "source_settings": {}
               }
             }
           },
           "id": "creo:depdb:curve_expression_feature#7-269",
-          "name": "Curve Equation 7",
           "native_ref": "creo:depdb:curve_expression#active-7-269"
         },
         {
@@ -55,11 +77,16 @@
                   "at": {
                     "kind": "input"
                   },
-                  "native": [
-                    "creo:featdefs:sketch#917"
-                  ],
                   "picks": {
-                    "kind": "unread"
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "sketch",
+                          "value": "creo:model:sketch#917"
+                        }
+                      }
+                    ]
                   }
                 },
                 "source_settings": {}
@@ -68,17 +95,8 @@
           },
           "id": "creo:model:feature#40",
           "name": "Extrude id 40",
-          "native_ref": "creo:featdefs:feature_definition#917"
-        },
-        {
-          "definition": {
-            "operation": {
-              "kind": "sketch",
-              "value": "creo:model:sketch#917"
-            }
-          },
-          "id": "creo:model:sketch_feature#917",
-          "native_ref": "creo:featdefs:sketch#917"
+          "native_ref": "creo:featdefs:feature_definition#917",
+          "unstated": "members"
         }
       ],
       "names": [],
@@ -153,7 +171,7 @@
           "native_ref": "creo:featdefs:sketch#917",
           "owner": {
             "kind": "feature",
-            "value": "creo:model:sketch_feature#917"
+            "value": "creo:model:feature#40"
           },
           "position": 0,
           "scope": "creo:model:product_definition#root",
@@ -190,7 +208,7 @@
           "native_ref": "creo:featdefs:sketch#917",
           "owner": {
             "kind": "feature",
-            "value": "creo:model:sketch_feature#917"
+            "value": "creo:model:feature#40"
           },
           "position": 1,
           "scope": "creo:model:product_definition#root",
@@ -236,7 +254,7 @@
           "id": "creo:model:sketch#917",
           "native_options": {},
           "native_ref": "creo:featdefs:sketch#917",
-          "owner": "creo:model:sketch_feature#917",
+          "owner": "creo:model:feature#40",
           "plane": {
             "after": [],
             "inputs": [
@@ -1034,10 +1052,11 @@
           "fields": {},
           "kind": "entity"
         },
-        "creo:model:sketch_feature#917": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
+        "creo:model:timeline#root": {
+          "fields": {
+            "value.members": "inferred"
+          },
+          "kind": "fields"
         }
       },
       "provenance": {
@@ -1090,11 +1109,6 @@
           "offset": 86,
           "stream": "creo:FeatDefs",
           "tag": "unplaced_section"
-        },
-        "creo:model:sketch_feature#917": {
-          "offset": 86,
-          "stream": "creo:FeatDefs",
-          "tag": "section_sketch_feature"
         }
       }
     },

@@ -251,12 +251,11 @@ pub(in super::super) fn transfer_feature_dimensions(
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<(usize, BTreeMap<String, ParameterId>), cadmpeg_core::CodecError> {
-    let mut feature_ids = BTreeSet::new();
-    for feature in &ir.model.features {
-        if !feature_ids.contains(&feature.id) {
-            feature_ids.insert(feature.id.clone());
-        }
-    }
+    let feature_ids = source_carriers
+        .features()
+        .iter()
+        .map(|feature| feature.id.clone())
+        .collect::<BTreeSet<_>>();
     let mut candidates = Vec::new();
     for definition in &scan.features.definitions {
         let Some(sketch) = model_sketch_id(scan, definition) else {

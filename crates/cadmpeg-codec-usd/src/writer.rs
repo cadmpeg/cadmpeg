@@ -920,6 +920,18 @@ impl<'ir> Writer<'ir> {
                 }
             }
         }
+        let definition = self
+            .ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|candidate| candidate.id == occurrence.prototype);
+        // The root prim stands for the root definition, which nothing places.
+        if definition
+            .is_some_and(|prototype| prototype.active == Some(false) && !prototype.is_root())
+        {
+            effective.to_mut().suppressed = Some(true);
+        }
         let occurrence = effective.as_ref();
         let active = self.occurrence_active.last().copied().unwrap_or(true)
             && occurrence.suppressed != Some(true);
@@ -959,12 +971,6 @@ impl<'ir> Writer<'ir> {
                 quoted(occurrence.name.as_deref().unwrap_or_default())
             ));
         }
-        let definition = self
-            .ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|candidate| candidate.id == occurrence.prototype);
         match definition.map(|definition| &definition.storage) {
             Some(Storage::External(document)) => {
                 if let Some(path) = &document.path {
@@ -1155,7 +1161,7 @@ impl<'ir> Writer<'ir> {
             Meshed::Definition { definition, .. } => {
                 !self.definition_meshes.contains_key(definition)
             }
-            Meshed::Display { .. } | Meshed::Pmi { .. } | Meshed::Unresolved => true,
+            Meshed::Display { .. } | Meshed::Presentation { .. } | Meshed::Unresolved => true,
         }
     }
 
@@ -1213,7 +1219,7 @@ impl<'ir> Writer<'ir> {
             .model
             .product_definitions
             .iter()
-            .find(|definition| definition.id == child.prototype)
+            .find(|definition| definition.id == child.prototype && definition.active != Some(false))
             .and_then(|definition| match &definition.storage {
                 Storage::External(document) => Some(document),
                 Storage::Embedded | Storage::File { .. } => None,

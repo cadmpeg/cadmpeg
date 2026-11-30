@@ -821,8 +821,11 @@ impl Context<'_> {
             .zip(&self.roster.sketches.items)
             .zip(1u32..)
         {
+            let Some(feature) = sketch.feature() else {
+                continue;
+            };
             destinations.insert(
-                sketch.feature.clone(),
+                feature.clone(),
                 (
                     records.scope,
                     crate::ids::neutral_feature_id_parts(

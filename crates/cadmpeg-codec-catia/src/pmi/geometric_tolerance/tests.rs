@@ -586,8 +586,7 @@ fn transfers_length_magnitude_ordered_datums_and_source_aspect_across_encodings(
             .as_str();
         assert!(matches!(
             annotation.targets.as_slice(),
-            [target] if matches!(&target.entity, PmiTarget::ShapeAspect { source_id }
-                if source_id.as_str() == expected_source_id)
+            [target] if target.entity.unresolved_text() == Some(expected_source_id)
         ));
         assert_eq!(stats.unresolved_bindings, 4);
         assert_eq!(stats.unresolved_target_bindings, 0);
@@ -610,7 +609,10 @@ fn transfers_length_magnitude_ordered_datums_and_source_aspect_across_encodings(
                     .iter()
                     .find(|p| p.id == r.datum)
                     .expect("datum");
-                let PmiDefinition::Datum { identification } = &datum.definition else {
+                let PmiDefinition::Datum {
+                    identification: Some(identification),
+                } = &datum.definition
+                else {
                     panic!("datum definition");
                 };
                 (identification.as_str(), r.precedence.get(), r.common_group)
@@ -1503,12 +1505,16 @@ fn provenance_retention_refusal_keeps_model_and_annotation_tables_unchanged() {
             std::mem::size_of::<cadmpeg_ir::pmi::PmiAnnotation>() + pmi.id.as_str().len();
         for target in &pmi.targets {
             model_bytes += std::mem::size_of::<cadmpeg_ir::references::InstanceTarget<PmiTarget>>();
-            if let PmiTarget::ShapeAspect { source_id } = &target.entity {
-                model_bytes += source_id.as_str().len();
+            if let Some(source_id) = target.entity.unresolved_text() {
+                model_bytes += source_id.len();
             }
         }
         match &pmi.definition {
-            PmiDefinition::Datum { identification } => model_bytes += identification.len(),
+            PmiDefinition::Datum { identification } => {
+                model_bytes += identification
+                    .as_ref()
+                    .map_or(0, |value| value.as_str().len());
+            }
             PmiDefinition::DatumSystem { references } => {
                 for reference in references.as_slice() {
                     model_bytes +=

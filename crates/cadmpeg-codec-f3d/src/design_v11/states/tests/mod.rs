@@ -73,7 +73,6 @@ fn body(name: &str, label: Option<&str>) -> Body {
         color: None,
         visible: None,
         unstated: None,
-        native_ref: None,
     }
 }
 
@@ -151,6 +150,7 @@ fn design(names: &[&str], at: &str, bodies: Vec<Body>) -> Design {
             },
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: None,
         });
         members.push(Member::Feature(id.clone()));
@@ -1291,7 +1291,6 @@ fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<Read, String>>, UnknownR
             record: Some(spline.clone()),
         }),
         source_object: None,
-        native_ref: None,
     };
     let unknown = UnknownRecord::retained(spline, 0, bytes, Vec::new());
     let unreferenced = UnknownRecord::retained(

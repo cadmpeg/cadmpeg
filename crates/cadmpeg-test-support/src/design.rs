@@ -167,6 +167,7 @@ pub fn push_feature(ir: &mut CadIr, key: &str, operation: FeatureOperation) {
         },
         placement: None,
         component: None,
+        driven_by: None,
         unstated: None,
         native_ref: None,
     });
@@ -258,6 +259,7 @@ pub fn push_length<T>(ir: &mut CadIr, owner: &str, key: &str, millimetres: f64) 
         )),
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),

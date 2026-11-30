@@ -4,54 +4,199 @@
 mod body;
 pub(super) mod datum;
 mod dressup;
+mod extrude;
 mod hole;
 mod pattern;
+mod picks;
+mod revolve;
+mod sizes;
+mod surface;
 mod swept;
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::units::ValueKind;
+use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::report::loss::LossNote;
 
-use super::read::Read;
+use super::swept::{makes_body, Context};
+use super::typed::listed;
+use crate::loss::SldprtLossCode;
 use crate::records;
 
-/// The operation of `family` that the record of `feature` states, `None`
-/// where the family's projection states it from the v10 records.
-pub(super) fn read(
-    family: OperationFamily,
-    feature: &Feature,
-    record: &records::Feature,
-    read: &Read<'_>,
-    losses: &mut datum::Losses,
-) -> Option<FeatureOperation> {
+/// What the readers of a part's operations state besides the operations.
+#[derive(Default)]
+pub(super) struct Out {
+    datums: datum::Losses,
+    extrudes: extrude::Losses,
+    revolves: revolve::Losses,
+    /// The circular patterns whose angle is read as the angle between
+    /// neighbours.
+    pattern_pitches: Vec<FeatureId>,
+    /// The kind of each parameter that an operand binds.
+    pub(super) bound: Vec<(ParameterId, ValueKind)>,
+    /// The operands that a feature's record states and the operation does
+    /// not.
+    unread: Vec<(FeatureId, &'static str)>,
+    /// The fields whose value no record of their feature stores.
+    pub(super) inferred: Vec<(FeatureId, &'static str)>,
+}
+
+impl Out {
+    pub(super) fn notes(&self) -> Vec<LossNote> {
+        let mut notes = self.datums.notes();
+        notes.extend(self.extrudes.notes());
+        notes.extend(self.revolves.notes());
+        if !self.pattern_pitches.is_empty() {
+            let features = self.pattern_pitches.iter();
+            notes.push(SldprtLossCode::DesignPatternAngleAssumed.note(format!(
+                "{} circular patterns read an angle that is no full turn as the angle between \
+                 neighbours: {}",
+                self.pattern_pitches.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        let mut operands = Vec::<(&str, Vec<&FeatureId>)>::new();
+        for (feature, operand) in &self.unread {
+            match operands.iter_mut().find(|(known, _)| known == operand) {
+                Some((_, features)) => features.push(feature),
+                None => operands.push((operand, vec![feature])),
+            }
+        }
+        if !operands.is_empty() {
+            let operands = operands
+                .iter()
+                .map(|(operand, features)| {
+                    let features = features.iter().map(|feature| feature.as_str().to_owned());
+                    format!("{operand}: {}", listed(features))
+                })
+                .collect::<Vec<_>>();
+            notes.push(SldprtLossCode::DesignOperandUnread.note(format!(
+                "operands of features that the decoder does not read: {}",
+                operands.join("; ")
+            )));
+        }
+        notes
+    }
+}
+
+/// A feature, its record, and what its operands are read from.
+pub(super) struct Reader<'a> {
+    feature: &'a Feature,
+    record: &'a records::Feature,
+    context: &'a Context<'a>,
+    /// Whether an earlier unsuppressed member makes or changes a body.
+    body: bool,
+    out: &'a mut Out,
+}
+
+impl Reader<'_> {
+    /// State that the record holds `operand`, which the operation does not
+    /// state.
+    fn unread(&mut self, operand: &'static str) {
+        let unread = (self.feature.id.clone(), operand);
+        if self.out.unread.last() != Some(&unread) {
+            self.out.unread.push(unread);
+        }
+    }
+
+    /// State that the operation's field at `path` holds what no record of the
+    /// feature stores.
+    fn inferred(&mut self, path: &'static str) {
+        self.out.inferred.push((self.feature.id.clone(), path));
+    }
+}
+
+/// State the operation of each `Unresolved` feature whose record a reader
+/// reads, and mark the feature where an operand stays unread.
+pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
+    let mut out = Out::default();
+    let mut body = false;
+    for feature in features {
+        let before = body;
+        body |= makes_body(feature);
+        let FeatureOperation::Unresolved { family, .. } = feature.definition.operation else {
+            continue;
+        };
+        let Some(record) = context.read.record(feature) else {
+            continue;
+        };
+        let unread = out.unread.len();
+        let bound = out.bound.len();
+        let operation = read(
+            family,
+            Reader {
+                feature,
+                record,
+                context,
+                body: before,
+                out: &mut out,
+            },
+        );
+        if let Some(operation) = operation {
+            feature.definition.operation = operation;
+            let offset = context.read.datums.offsets.contains_key(&record.id);
+            let mut names = record.parameters.keys().map(NonBlankString::as_str);
+            let free = names.any(|name| {
+                let parameter = context.entries.owned(&feature.id, name);
+                parameter.is_some_and(|parameter| {
+                    let mut held = out.bound[bound..].iter().map(|(held, _)| held);
+                    !((offset && name == "D1") || held.any(|held| held == parameter))
+                })
+            });
+            if free {
+                let operand = "a dimension that no operand holds";
+                out.unread.push((feature.id.clone(), operand));
+            }
+            if out.unread.len() > unread {
+                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            }
+        }
+    }
+    out
+}
+
+/// The operation of `family` that the record states; `None` for a sketch,
+/// which `sketch::project` states, and for a datum whose record states neither
+/// a reference nor a value.
+fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation> {
     match family {
-        OperationFamily::Combine
-        | OperationFamily::DeleteBodies
-        | OperationFamily::DeleteFaces
-        | OperationFamily::Extend
-        | OperationFamily::Flex
-        | OperationFamily::ImplicitSweep
-        | OperationFamily::Knit
-        | OperationFamily::MoveFaces
-        | OperationFamily::Offset
-        | OperationFamily::Patch
-        | OperationFamily::ReplaceFaces
-        | OperationFamily::Split
-        | OperationFamily::Thicken
-        | OperationFamily::TransformBodies => body::read(record, read),
-        OperationFamily::Datum => datum::read(feature, record, read, losses),
-        OperationFamily::Chamfer
-        | OperationFamily::Dome
-        | OperationFamily::Draft
-        | OperationFamily::Emboss
-        | OperationFamily::Fillet
-        | OperationFamily::Shell => dressup::read(record, read),
-        OperationFamily::Hole | OperationFamily::Thread => hole::read(record, read),
-        OperationFamily::Pattern => pattern::read(record, read),
-        OperationFamily::Curve
-        | OperationFamily::Extrude
-        | OperationFamily::Loft
-        | OperationFamily::Revolve
-        | OperationFamily::Rib
-        | OperationFamily::Sweep => swept::read(record, read),
+        OperationFamily::Combine => Some(body::combine(reader)),
+        OperationFamily::DeleteBodies => Some(body::delete_bodies(reader)),
+        OperationFamily::DeleteFaces => Some(body::delete_faces(reader)),
+        OperationFamily::Flex => Some(body::flex(reader)),
+        OperationFamily::MoveFaces => Some(body::move_faces(reader)),
+        OperationFamily::ReplaceFaces => Some(body::replace_faces(reader)),
+        OperationFamily::Split => Some(body::split(reader)),
+        OperationFamily::TransformBodies => Some(body::transform(reader)),
+        OperationFamily::Datum => datum::read(
+            reader.feature,
+            reader.record,
+            reader.context.read,
+            reader.holds("D1", &sizes::ANGLE),
+            &mut reader.out.datums,
+        ),
+        OperationFamily::Chamfer => Some(dressup::chamfer(reader)),
+        OperationFamily::Dome => Some(dressup::dome(reader)),
+        OperationFamily::Draft => Some(dressup::draft(reader)),
+        OperationFamily::Emboss => Some(dressup::wrap(reader)),
+        OperationFamily::Fillet => Some(dressup::fillet(reader)),
+        OperationFamily::Shell => Some(dressup::shell(reader)),
+        OperationFamily::Hole => Some(hole::hole(reader)),
+        OperationFamily::Thread => Some(hole::thread(reader)),
+        OperationFamily::Pattern => Some(pattern::read(reader)),
+        OperationFamily::Extend => Some(surface::extend(reader)),
+        OperationFamily::ImplicitSweep => Some(surface::ruled(reader)),
+        OperationFamily::Knit => Some(surface::knit(reader)),
+        OperationFamily::Offset => Some(surface::offset(reader)),
+        OperationFamily::Patch => Some(surface::patch(reader)),
+        OperationFamily::Thicken => Some(surface::thicken(reader)),
+        OperationFamily::Curve => Some(surface::curve(reader)),
+        OperationFamily::Extrude => Some(extrude::extrude(reader)),
+        OperationFamily::Revolve => Some(revolve::revolve(reader)),
+        OperationFamily::Loft => Some(swept::loft(reader)),
+        OperationFamily::Rib => Some(swept::rib(reader)),
+        OperationFamily::Sweep => Some(swept::sweep(reader)),
         _ => None,
     }
 }

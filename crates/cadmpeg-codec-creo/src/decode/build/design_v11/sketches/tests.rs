@@ -340,7 +340,9 @@ fn a_stored_frame_is_the_resolved_plane_and_an_unread_one_states_none() {
         ),
         ..section()
     };
-    let SketchPlane::Placed(plane) = project_sketch(&placed, &owner).plane else {
+    let SketchPlane::Placed(plane) =
+        project_sketch(&placed, &owner, Anchor::Input, NativeOptions::new()).plane
+    else {
         panic!("a placed plane");
     };
     assert!(plane.inputs.is_empty());
@@ -348,7 +350,9 @@ fn a_stored_frame_is_the_resolved_plane_and_an_unread_one_states_none() {
     assert_eq!(frame.x_axis, UnitVector3::X_AXIS);
     assert_eq!(frame.y_axis, UnitVector3::Y_AXIS);
     assert_eq!(frame.z_axis, UnitVector3::Z_AXIS);
-    let SketchPlane::Placed(plane) = project_sketch(&section(), &owner).plane else {
+    let SketchPlane::Placed(plane) =
+        project_sketch(&section(), &owner, Anchor::Input, NativeOptions::new()).plane
+    else {
         panic!("a placed plane");
     };
     assert_eq!(plane.resolved, None);
@@ -453,23 +457,4 @@ fn a_section_curve_states_its_millimetre_geometry() {
             direction: UnitVector2::new([0.0, 1.0]).expect("direction"),
         })
     );
-}
-
-/// A section is stated for the feature the decoder joins it to, and only
-/// where the model lists that feature.
-#[test]
-fn a_section_whose_owner_the_model_does_not_list_states_no_sketch() {
-    let mut ir = CadIr::empty();
-    let owners = crate::decode::with_service_context(|ctx| {
-        project(
-            ctx,
-            &crate::test_support::empty_container_scan(),
-            &[section()],
-            &mut ir,
-        )
-    })
-    .expect("projection");
-    assert!(owners.is_empty());
-    assert!(ir.design.sketches.is_empty());
-    assert!(ir.design.sketch_entities.is_empty());
 }

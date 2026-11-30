@@ -83,13 +83,6 @@ pub struct Appearance {
     pub properties: BTreeMap<NonBlankString, FiniteReal>,
     /// Texture assets connected to shader input slots.
     pub textures: Vec<TextureRef>,
-    /// The native record this appearance was projected from.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// The source identity of one texture asset.

@@ -239,7 +239,6 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                     id: cap_surface.clone(),
                     geometry: cap_surface_geometry,
                     source_object: None,
-                    native_ref: None,
                 },
             )?;
             ctx.charge_entities(1, "admit Creo model curves")?;
@@ -263,7 +262,6 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                         .map_err(cadmpeg_core::CodecError::malformed)?,
                     )),
                     source_object: None,
-                    native_ref: None,
                 },
             )?;
             let finite_position = cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
@@ -282,7 +280,6 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                     id: vertex_id.clone(),
                     point: point_id,
                     tolerance: None,
-                    native_ref: None,
                 },
             )?;
             ctx.charge_entities(1, "admit Creo model edges")?;
@@ -301,7 +298,6 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                         vertex_id,
                     )),
                     tolerance: None,
-                    native_ref: None,
                 },
             )?;
             ctx.charge_entities(1, "admit Creo model loops")?;
@@ -315,7 +311,6 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                     )
                     .map_err(cadmpeg_core::CodecError::malformed)?,
                 ),
-                native_ref: None,
             });
             ctx.charge_entities(1, "admit Creo model coedges")?;
             source_carriers.admit_coedge(
@@ -337,7 +332,6 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                         parameter_range: None,
                     }),
                     use_curve: None,
-                    native_ref: None,
                 },
             )?;
             ctx.charge_entities(1, "admit Creo model faces")?;
@@ -356,7 +350,6 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                     name: None,
                     color: None,
                     tolerance: None,
-                    native_ref: None,
                 },
             )?;
             face_ids.push(cap_face);
@@ -373,7 +366,6 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                 id: side_surface.clone(),
                 geometry: side_surface_geometry,
                 source_object: None,
-                native_ref: None,
             },
         )?;
         for (side_index, ((side, _), (coedge, edge, pcurve))) in
@@ -388,7 +380,6 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                     cadmpeg_ir::topology::LoopRing::new(circular_item(coedge.clone()), Vec::new())
                         .map_err(cadmpeg_core::CodecError::malformed)?,
                 ),
-                native_ref: None,
             });
             ctx.charge_entities(1, "admit Creo model coedges")?;
             source_carriers.admit_coedge(
@@ -410,7 +401,6 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                         parameter_range: None,
                     }),
                     use_curve: None,
-                    native_ref: None,
                 },
             )?;
             side_loops.push(loop_id);
@@ -427,7 +417,6 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             },
         )?;
         face_ids.push(side_face);
@@ -451,7 +440,6 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                 name: None,
                 color: None,
                 visible: None,
-                native_ref: None,
                 unstated: None,
             },
         )?;

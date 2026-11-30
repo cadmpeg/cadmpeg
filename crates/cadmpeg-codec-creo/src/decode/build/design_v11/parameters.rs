@@ -32,6 +32,7 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
+use super::sketches::Owners;
 use crate::decode::parameter::{Parameter, ParameterReading, ParameterSource};
 use crate::feature::definitions::DimensionUnit;
 use crate::loss::{CreoLossCode, NAMED_INSTANCES_PER_NOTE};
@@ -56,6 +57,7 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     parameters: &[Parameter],
+    owners: &Owners<'_>,
     length_unit: UnitSymbol,
     definition: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
@@ -70,11 +72,11 @@ pub(super) fn project(
             (&parameter.id, target)
         })
         .collect::<BTreeMap<_, _>>();
-    let positions = positions(parameters);
+    let positions = positions(parameters, owners);
     let mut as_text = Vec::new();
     for parameter in parameters {
         ctx.charge_entities(1, "project Creo v11 parameter")?;
-        let mut design = project_parameter(parameter, definition, length_unit, &targets);
+        let mut design = project_parameter(parameter, owners, definition, length_unit, &targets);
         design.position = positions.get(&parameter.id).copied();
         if let ParameterSource::Assignment { cyclic, .. } = &parameter.source {
             if !cyclic.is_empty() {
@@ -117,7 +119,10 @@ struct Target<'a> {
 /// The row of each section dimension of `parameters` in its definition's
 /// dimension table, where the section dimensions of its owner come from one
 /// table.
-fn positions(parameters: &[Parameter]) -> BTreeMap<&ParameterId, u32> {
+fn positions<'a>(
+    parameters: &'a [Parameter],
+    owners: &Owners<'_>,
+) -> BTreeMap<&'a ParameterId, u32> {
     let rows = parameters
         .iter()
         .filter_map(|parameter| match &parameter.source {
@@ -129,10 +134,13 @@ fn positions(parameters: &[Parameter]) -> BTreeMap<&ParameterId, u32> {
         .collect::<Vec<_>>();
     let mut tables = BTreeMap::<&FeatureId, BTreeSet<u32>>::new();
     for (parameter, table, _) in &rows {
-        tables.entry(&parameter.owner).or_default().insert(*table);
+        tables
+            .entry(owners.stated(&parameter.owner))
+            .or_default()
+            .insert(*table);
     }
     rows.iter()
-        .filter(|(parameter, ..)| tables[&parameter.owner].len() == 1)
+        .filter(|(parameter, ..)| tables[owners.stated(&parameter.owner)].len() == 1)
         .map(|(parameter, _, row)| (&parameter.id, *row))
         .collect()
 }
@@ -170,6 +178,7 @@ pub(super) fn omit_measured_display(ir: &mut CadIr) {
 
 fn project_parameter(
     parameter: &Parameter,
+    owners: &Owners<'_>,
     scope: &ProductDefinitionId,
     length_unit: UnitSymbol,
     targets: &BTreeMap<&ParameterId, Target<'_>>,
@@ -201,7 +210,9 @@ fn project_parameter(
     DesignParameter {
         id: parameter.id.clone(),
         scope: scope.clone(),
-        owner: Some(ParameterOwner::Feature(parameter.owner.clone())),
+        owner: Some(ParameterOwner::Feature(
+            owners.stated(&parameter.owner).clone(),
+        )),
         position: None,
         name: NonBlankString::new(parameter.name.clone()),
         kind,
@@ -210,6 +221,7 @@ fn project_parameter(
         value,
         display,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),

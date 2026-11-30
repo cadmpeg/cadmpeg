@@ -955,14 +955,14 @@ mod tests {
             id: design::id("publication", "entry"),
             scope: design::id("definition", "part"),
             name: NonBlankString::new("entry").unwrap(),
-            target: Picked {
+            target: Some(Picked {
                 target: PickTarget::Native { within: None },
                 context: None,
                 native: None,
                 domain: None,
                 witness: None,
                 resolved: None,
-            },
+            }),
         });
         assert_ne!(local(&publications), base_local);
         assert_ne!(content(&publications), base_content);
@@ -1623,7 +1623,6 @@ mod tests {
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             });
             ir.geometry.procedural_curves.push(ProceduralCurve::new(
                 construction,
@@ -1668,7 +1667,6 @@ mod tests {
                         cache: None,
                     },
                     source_object: None,
-                    native_ref: None,
                 });
             }
             let arena = DecodeArena::new();
