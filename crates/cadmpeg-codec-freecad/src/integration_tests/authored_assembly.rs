@@ -2,10 +2,11 @@
 
 use std::io::Cursor;
 
-use cadmpeg_ir::products::{
-    ExternalDocument, JointLimits, JointOperands, Occurrence, OperandContainer, PairedJointKind,
-    ProductDefinition, Storage,
-};
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::shared::{AxisLimits, JointKind, JointMotion};
+use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::{construction::FrameAxis, dimension::Dimension};
+use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::FcstdCodec;
@@ -163,66 +164,62 @@ fn authored_assembly_keeps_prototypes_occurrences_and_joints() {
         )
     );
     assert!((external.transform.unwrap().affine_rows()[0][3] - 40.0).abs() < LENGTH_TOLERANCE);
-    let joint = model
-        .assembly_joints
+    assert!(model.assembly_joints.is_empty());
+    let feature = decoded
+        .ir()
+        .design
+        .features
         .iter()
-        .find(|j| j.id.as_str().ends_with("#RevoluteJoint:constraint"))
-        .unwrap();
-    assert!(!joint.suppressed);
-    let JointOperands::Pair {
-        kind:
-            PairedJointKind::Revolute {
-                angle: Some(angle),
-                angular_limits: Some(JointLimits::Range(range)),
-            },
-        connectors,
-        offset_frames: Some(offsets),
+        .find(|feature| feature.name.as_deref() == Some("RevoluteJoint"))
+        .expect("revolute joint");
+    assert_eq!(feature.suppressed, Some(Dimension::Literal(false)));
+    let FeatureOperation::Joint(joint) = &feature.definition.operation else {
+        panic!("{:?}", feature.definition.operation);
+    };
+    let JointKind::Motion {
+        motion: JointMotion::Revolute { axis: FrameAxis::Z },
+        limits,
         ..
-    } = joint.operands()
+    } = &joint.kind
     else {
-        panic!("revolute joint")
+        panic!("{:?}", joint.kind);
     };
-    assert!((angle.get() - 12.0_f64.to_radians()).abs() < ANGLE_TOLERANCE);
-    assert!((range.minimum().get() - (-35.0_f64).to_radians()).abs() < ANGLE_TOLERANCE);
-    assert!((range.maximum().get() - 55.0_f64.to_radians()).abs() < ANGLE_TOLERANCE);
-    for (index, (name, subs, z)) in [
-        ("BracketOccurrence", ["Face1", "Edge1"], 0.5),
-        ("PinOccurrence", ["Face2", "Edge3"], -0.5),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let connector = &connectors[index];
-        assert_eq!(
-            connector.operand.object,
-            format!("fcstd:native:object#{name}")
-        );
-        assert!(
-            matches!(&connector.operand.container, OperandContainer::Occurrence { occurrence: id, occurrence_path } if id == &occurrence(name, "instance").id && occurrence_path.is_empty())
-        );
-        assert_eq!(connector.operand.subelements, subs);
-        assert_eq!(connector.detached, index == 0);
-        for (row, expected) in connector.frame.affine_rows().iter().zip([20.0, 6.0, 3.0]) {
-            assert!((row[3] - expected).abs() < LENGTH_TOLERANCE);
-        }
-        assert!((offsets[index].affine_rows()[2][3] - z).abs() < LENGTH_TOLERANCE);
-    }
-    let ground = model
-        .assembly_joints
+    let [AxisLimits::Rotation {
+        axis: FrameAxis::Z,
+        limits: Some(bounds),
+        rest: None,
+    }] = limits.as_slice()
+    else {
+        panic!("{limits:?}");
+    };
+    let degrees = |bound: &Option<Dimension<cadmpeg_ir::scalar::Angle>>| match bound {
+        Some(Dimension::Literal(angle)) => angle.get().to_degrees(),
+        other => panic!("{other:?}"),
+    };
+    assert!((degrees(&bounds.min) + 35.0).abs() < ANGLE_TOLERANCE);
+    assert!((degrees(&bounds.max) - 55.0).abs() < ANGLE_TOLERANCE);
+    let stored_angle = joint
+        .source_settings
         .iter()
-        .find(|j| j.id.as_str().ends_with("#GroundBracket:constraint"))
-        .unwrap();
-    let JointOperands::Grounded { connector, .. } = ground.operands() else {
-        panic!("ground")
+        .find(|(key, _)| key.as_str() == "fcstd:Angle")
+        .map(|(_, option)| option);
+    let Some(NativeOption::Angle(Dimension::Literal(angle))) = stored_angle else {
+        panic!("{:?}", joint.source_settings);
     };
+    assert!((angle.get().to_degrees() - 12.0).abs() < ANGLE_TOLERANCE);
+    assert!(decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .all(|feature| feature.name.as_deref() != Some("GroundBracket")));
     assert_eq!(
-        connector.operand.object,
-        "fcstd:native:object#BracketOccurrence"
+        decoded.ir().design.scopes[0]
+            .occurrences
+            .get(&occurrence("BracketOccurrence", "instance").id)
+            .and_then(|state| state.grounded),
+        Some(true)
     );
-    assert!(
-        matches!(&connector.operand.container, OperandContainer::Occurrence { occurrence: id, occurrence_path } if id == &occurrence("BracketOccurrence", "instance").id && occurrence_path.is_empty())
-    );
-    assert!((connector.frame.affine_rows()[0][3] - 10.0).abs() < LENGTH_TOLERANCE);
 }
 
 #[test]

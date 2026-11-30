@@ -31,7 +31,7 @@ use crate::resolved_features::scalars::FeatureObjectNames;
 /// again for the write.
 ///
 /// Bitwise comparison against the codec digests the decode recorded in
-/// `digests`. Absent digest: sync lanes from the neutral side.
+/// `digests`. Absent digest: configurations are not written.
 pub(crate) fn prepare_configurations_for_write(
     ir: &cadmpeg_ir::CadIr,
     digests: &cadmpeg_ir::source_fidelity::CodecDigests,
@@ -87,7 +87,11 @@ pub(crate) fn prepare_configurations_for_write(
             (None, None) => false,
         };
     if baseline_neutral.is_none() && baseline_native.is_none() {
-        sync_neutral_configurations(&ir.model.configurations, native);
+        if !ir.model.configurations.is_empty() {
+            return Err(CodecError::NotImplemented(
+                "the decode sidecar holds no digest of the SLDPRT configurations".into(),
+            ));
+        }
     } else {
         match (neutral_changed, native_changed) {
             (false, _) => {}
@@ -103,8 +107,12 @@ pub(crate) fn prepare_configurations_for_write(
                     ));
                 }
             }
+            (true, false)
+                if edits.source().is_some_and(|source| {
+                    states_the_records_of(&ir.model.configurations, &source.model.configurations)
+                }) => {}
             (true, false) => {
-                sync_neutral_configurations(&ir.model.configurations, native);
+                sync_neutral_configurations(&ir.model.configurations, native)?;
             }
         }
     }
@@ -123,6 +131,23 @@ pub(crate) fn prepare_configurations_for_write(
         );
     }
     Ok(Vec::new())
+}
+
+/// Whether `configurations` state every Keywords record as `source` states it.
+fn states_the_records_of(
+    configurations: &[DesignConfiguration],
+    source: &[DesignConfiguration],
+) -> bool {
+    configurations.len() == source.len()
+        && configurations.iter().zip(source).all(|(current, stored)| {
+            current.id == stored.id
+                && current.native_ref == stored.native_ref
+                && current.ordinal == stored.ordinal
+                && current.source_index == stored.source_index
+                && current.name == stored.name
+                && current.material == stored.material
+                && current.properties == stored.properties
+        })
 }
 
 /// The notes of the relation points a configuration projection of the
@@ -471,29 +496,23 @@ fn patch_configuration_parameter_scalars(
     Ok(())
 }
 
-/// Resolve neutral/native parameter edit authority before writing.
-///
-/// Bitwise comparison against the machine-local document baseline; see
-/// [`cadmpeg_ir::hash::document_local_sha256`]. Absent baseline: sync lanes from
-/// the neutral side.
+/// Writes neutral configurations to the Keywords records of the source.
 pub(in crate::history) fn sync_neutral_configurations(
     configurations: &[DesignConfiguration],
     native: &mut Option<crate::native::SldprtNative>,
-) {
-    if configurations.is_empty() && native.is_none() {
-        return;
-    }
-    let native = native.get_or_insert_with(crate::native::SldprtNative::default);
-    if native.feature_histories.is_empty() {
-        native.feature_histories.push(FeatureHistory {
-            id: "sldprt:generated:feature-history#0".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: Vec::new(),
-        });
-    }
+) -> Result<(), CodecError> {
+    let Some(native) = native
+        .as_mut()
+        .filter(|native| !native.feature_histories.is_empty())
+    else {
+        return if configurations.is_empty() {
+            Ok(())
+        } else {
+            Err(CodecError::NotImplemented(
+                "the SLDPRT source holds no Keywords history to write the configurations in".into(),
+            ))
+        };
+    };
     let mut configurations = configurations.iter().collect::<Vec<_>>();
     configurations.sort_by_key(|configuration| configuration.ordinal);
     let desired_ids = configurations
@@ -592,6 +611,7 @@ pub(in crate::history) fn sync_neutral_configurations(
             .sort_by_key(|configuration| configuration.ordinal);
     }
     synchronize_history_content_order(native);
+    Ok(())
 }
 
 fn configuration_slot(

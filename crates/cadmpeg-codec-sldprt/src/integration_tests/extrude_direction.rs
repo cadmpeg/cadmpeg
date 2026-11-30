@@ -23,7 +23,11 @@ fn extrusion(native: bool, direction: Option<&str>) -> Vec<u8> {
         "<Keywords><Extrusion Name=\"Extrude\" Type=\"BossExtrude\" id=\"31\" EndCondition=\"Blind\"{direction}><Dimension Name=\"Depth\">10mm</Dimension></Extrusion></Keywords>"
     );
     let mut source = sldprt_with_body(&owned_triangle(0, 700, 0.0));
-    source.extend(make_block(0x42, "Contents/Keywords", keywords.as_bytes()));
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        keywords.as_bytes(),
+    ));
     add_solidworks_version(&mut source, 18000);
     if native {
         source.extend(make_block(
@@ -95,7 +99,11 @@ fn cap_pair(
     let keywords = format!(
         r#"<Keywords><Sketch Name="Sketch1" Type="Sketch" id="1"/><Extrusion Name="Extrude" Type="BossExtrude" id="31" Profile="1" Operation="{operation}" EndCondition="Blind"{attributes}><Dimension Name="Depth">1m</Dimension></Extrusion></Keywords>"#
     );
-    source.extend(make_block(0x42, "Contents/Keywords", keywords.as_bytes()));
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        keywords.as_bytes(),
+    ));
     add_solidworks_version(&mut source, 18000);
     let decoded = SldprtCodec
         .decode(
@@ -359,7 +367,11 @@ fn flagged_part(caps: Option<f64>, alternate: Option<u8>, round: bool) -> (Vec<u
         }
         lane
     };
-    source.extend(make_block(0x42, "Contents/Keywords", keywords.as_bytes()));
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        keywords.as_bytes(),
+    ));
     source.extend(make_block(
         0x45,
         "Contents/Config-0-ResolvedFeatures",
