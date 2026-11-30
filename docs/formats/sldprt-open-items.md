@@ -1305,7 +1305,7 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid.
 
-### EV-43. Object layouts of a stream whose `swVersion` is below 10000
+### EV-44. Object layouts of a stream whose `swVersion` is below 10000
 
 **Question.** Which class bodies after the feature-object block differ in a `ResolvedFeatures` stream whose `swVersion` is below 10000, and which classes of such a stream have no rule?
 
