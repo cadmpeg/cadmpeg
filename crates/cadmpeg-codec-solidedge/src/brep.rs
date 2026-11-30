@@ -135,29 +135,48 @@ fn role_number(text: &[u8]) -> Option<u32> {
     number.parse().ok()
 }
 
-/// The role number that an attribute of the role definition on `body` states.
-fn body_role(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
+/// The value nodes in the `fields` lists of the attributes of the role
+/// definition that `body` owns, in stored order.
+fn role_values<'a>(nodes: &Nodes<'a>, body: u32) -> Vec<Node<'a>> {
     nodes
         .values()
         .copied()
         .filter(|node| node.kind() == kind::ATTRIBUTE && ptr(*node, "owner") == Some(body))
-        .find_map(|attribute| {
-            let definition = *nodes.get(&ptr(attribute, "definition")?)?;
-            let key = *nodes.get(&ptr(definition, "identifier")?)?;
-            (definition.kind() == kind::ATTRIB_DEF
-                && key.kind() == kind::KEY
-                && key.chars("string")? == ROLE_DEFINITION)
-                .then_some(())?;
-            attribute
-                .pointer_list("fields")?
-                .into_iter()
-                .filter(|index| *index > 1)
-                .find_map(|index| {
-                    let values = *nodes.get(&index)?;
-                    (values.kind() == kind::CHAR_VALUES)
-                        .then_some(())
-                        .and_then(|()| role_number(&values.chars("values")?))
-                })
+        .filter(|attribute| {
+            let definition = ptr(*attribute, "definition").and_then(|index| nodes.get(&index));
+            let key = definition
+                .and_then(|definition| ptr(*definition, "identifier"))
+                .and_then(|index| nodes.get(&index));
+            matches!((definition, key), (Some(definition), Some(key))
+                if definition.kind() == kind::ATTRIB_DEF
+                    && key.kind() == kind::KEY
+                    && key.chars("string").as_deref() == Some(ROLE_DEFINITION))
+        })
+        .flat_map(|attribute| attribute.pointer_list("fields").unwrap_or_default())
+        .filter(|index| *index > 1)
+        .filter_map(|index| nodes.get(&index).copied())
+        .collect()
+}
+
+/// The role number that an attribute of the role definition on `body` states.
+fn body_role(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
+    role_values(nodes, body)
+        .into_iter()
+        .filter(|values| values.kind() == kind::CHAR_VALUES)
+        .find_map(|values| role_number(&values.chars("values")?))
+}
+
+/// The body identifier: the first value of the REAL_VALUES node of the role
+/// attribute on `body` (`docs/formats/solidedge.md` §10.1).
+fn body_identifier(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
+    role_values(nodes, body)
+        .into_iter()
+        .filter(|values| values.kind() == kind::REAL_VALUES)
+        .find_map(|values| {
+            let first = *values.reals("values")?.first()?;
+            (first.trunc().to_bits() == first.to_bits())
+                .then(|| cadmpeg_core::convert::truncate_f64_to_u32(first))
+                .flatten()
         })
 }
 fn sense(node: Node<'_>) -> Option<Sense> {
@@ -519,12 +538,15 @@ struct FaceRead {
 }
 
 /// The document of one partition, and the `res_linear` (metres) that each of
-/// its bodies stores.
+/// its bodies stores. `displays` maps a body identifier to its display state
+/// (§10.2); a body whose identifier it does not name has no stated display
+/// state.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     records: &PrimaryRecords<'_>,
     stream: u32,
     origin: &Origin,
+    displays: &BTreeMap<u32, bool>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(CadIr, BTreeMap<BodyId, Option<f64>>), CodecError> {
     let mut nodes = BTreeMap::new();
@@ -579,7 +601,8 @@ pub(crate) fn project(
             transform: None,
             name: None,
             color: None,
-            visible: None,
+            visible: body_identifier(&nodes, body.index())
+                .and_then(|identifier| displays.get(&identifier).copied()),
             unstated: None,
             native_ref: None,
         });
