@@ -9,7 +9,7 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{BooleanOp, NativeOption, NativeOptions, SymmetricMeasure};
-use cadmpeg_ir::design::selection::{Anchor, Selection, SetSelection};
+use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
@@ -370,7 +370,7 @@ impl Reader<'_> {
                     "sldprt:ThroughNext"
                 )))
             }
-            Some(Termination::ToVertex { reference }) => vertex(reference),
+            Some(Termination::ToVertex { reference }) => self.vertex(reference),
             Some(Termination::Face {
                 condition,
                 reference,
@@ -455,6 +455,12 @@ impl Reader<'_> {
         self.bind(DEPTHS[side][1], &LENGTH, Some(Length::from(depth)))
     }
 
+    /// The vertex whose reference in the lanes is `reference`.
+    fn vertex(&mut self, reference: &str) -> Option<Limit<Length>> {
+        let picks = named(std::iter::once(text(reference, None)))?;
+        Some(Limit::ToPoint(coincident(self.selection(picks))))
+    }
+
     /// The face that the surface selection `selection` holds, whose reference
     /// in the lanes is `reference`.
     fn face(&mut self, selection: Option<&str>, reference: Option<&str>) -> SetSelection {
@@ -496,16 +502,6 @@ fn curve(entity: &SketchEntity<Planar>) -> Option<Curve> {
         }
         _ => return None,
     })
-}
-
-/// The vertex whose reference in the lanes is `reference`.
-fn vertex(reference: &str) -> Option<Limit<Length>> {
-    let vertex = Selection {
-        at: Anchor::Input,
-        picks: named(std::iter::once(text(reference, None)))?,
-        native: None,
-    };
-    Some(Limit::ToPoint(coincident(vertex)))
 }
 
 fn length(value: f64) -> Option<Length> {

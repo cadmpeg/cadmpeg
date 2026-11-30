@@ -709,7 +709,8 @@ fn default_direction(ir: &cadmpeg_ir::CadIr) -> ExtrudeDirection {
 /// state of the active configuration itself. Where the solid contradicts
 /// it, the state falls back, and the inactive state of the same extrusion
 /// follows it. Where the solid holds it, both states keep it. The design
-/// states the model's travel, so no reversal is named.
+/// states the model's travel, so no reversal is named, and the active
+/// configuration is where its lane's travel is another one.
 #[test]
 fn an_active_configuration_reversal_takes_the_active_solid_verdict() {
     for side in [1.0, -1.0] {
@@ -735,7 +736,53 @@ fn an_active_configuration_reversal_takes_the_active_solid_verdict() {
         ] {
             assert!(!has(&losses, code), "side={side}: {losses:?}");
         }
+        assert_eq!(
+            names_default(&decoded),
+            side < 0.0,
+            "side={side}: {losses:?}"
+        );
     }
+}
+
+/// Whether a loss names `Extrude` as stated otherwise than by the lane of the
+/// active configuration `Default`.
+fn names_default(decoded: &cadmpeg_ir::codec::DecodeResult) -> bool {
+    let design = &decoded.ir().design;
+    let mut configurations = design.configurations.iter();
+    let default = configurations
+        .find(|configuration| {
+            let name = configuration.name.as_ref();
+            name.is_some_and(|name| *name == "Default")
+        })
+        .expect("the configuration Default");
+    let mut features = design.features.iter();
+    let extrude = features
+        .find(|feature| feature.name.as_deref() == Some("Extrude"))
+        .expect("the extrusion");
+    let named = format!("{} in {}", extrude.id.as_str(), default.id.as_str());
+    let losses = losses(decoded);
+    let code = SldprtLossCode::DesignConfigurationDefinitionUnstated;
+    messages(&losses, code)
+        .iter()
+        .any(|message| message.contains(&named))
+}
+
+/// With no solid to settle the travel, the lanes that state different end
+/// conditions leave the extrusion unreversed, and the active configuration,
+/// whose lane reverses it, is named.
+#[test]
+fn an_active_configuration_reversal_that_the_design_does_not_state_is_named() {
+    let (bytes, _) = lane_flagged(None, Some(1));
+    let decoded = decode(bytes);
+    let mut features = decoded.ir().design.features.iter();
+    let extrude = features.find(|feature| feature.name.as_deref() == Some("Extrude"));
+    let DesignOperation::Extrude(extrude) = &extrude.expect("the extrusion").definition.operation
+    else {
+        panic!("a design extrusion");
+    };
+    let unreversed = Some(DesignDirection::ProfileNormal { reversed: None });
+    assert_eq!(extrude.direction, unreversed);
+    assert!(names_default(&decoded), "{:?}", losses(&decoded));
 }
 
 /// Clearing the model's reversal clears the flag in every lane. The write

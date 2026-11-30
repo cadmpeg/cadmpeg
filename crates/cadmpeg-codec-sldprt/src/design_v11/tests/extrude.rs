@@ -258,6 +258,8 @@ fn each_termination_states_its_limit() {
         ends(&boss),
         (Limit::AtOrigin, Limit::ToPoint(point)) if point.inputs.len() == 1
     ));
+    assert!(boss.noted(SldprtLossCode::DesignOperandNative));
+    assert_eq!(boss.unstated, None);
 }
 
 #[test]
@@ -536,6 +538,7 @@ fn the_solid_settles_no_direction_of_a_configuration() {
             geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
             configured: &configured,
+            active: None,
         },
         no_ids(),
     )

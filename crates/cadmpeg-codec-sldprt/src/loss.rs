@@ -525,8 +525,8 @@ pub(crate) enum SldprtLossCode {
     /// own: the decoder reads one suppression per feature, from the feature
     /// tree, which every configuration shares (DI-110).
     DesignConfigurationSuppressionUnread,
-    /// Features whose definition or sketch the lane of a configuration that
-    /// is not active states otherwise state no definition override. A part
+    /// Features whose definition or sketch is not stated as the lane of a
+    /// configuration states it. A part
     /// whose only lane is of such a configuration states its definitions.
     DesignConfigurationDefinitionUnstated,
     /// A configuration parameter sample lacks a stated expression or identity.
@@ -575,6 +575,8 @@ pub(crate) enum SldprtLossCode {
     /// Operands that a feature's record states and the operation leaves
     /// unstated.
     DesignOperandUnread,
+    /// Operands that a feature picks by a native name alone.
+    DesignOperandNative,
     /// Typed extrudes whose sketch holds no profile curve, so their `Sketch`
     /// pick takes no region.
     DesignExtrudeSketchEmpty,
@@ -882,6 +884,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
             Self::DesignExtrudeThroughNextUnmapped => "design.extrude-through-next-unmapped",
             Self::DesignOperandUnread => "design.operand-unread",
+            Self::DesignOperandNative => "design.operand-native",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
@@ -1098,6 +1101,10 @@ impl SldprtLossCode {
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignExtrudeThroughNextUnmapped
             | Self::DesignOperandUnread
+            | Self::DesignOperandNative
+            | Self::DesignFeatureUnresolved
+            | Self::DesignNativeValueOmitted
+            | Self::DesignDatumUnresolved
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignSketchDimensionCircle
             | Self::DesignSketchLocusUnplaced
@@ -1118,9 +1125,6 @@ impl SldprtLossCode {
             | Self::AssemblySuppressedComponentsOmitted
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyBomExclusionNotTransferred
-            | Self::DesignFeatureUnresolved
-            | Self::DesignNativeValueOmitted
-            | Self::DesignDatumUnresolved
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
             | Self::DesignExtrudeProfileUnchecked
@@ -1229,6 +1233,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignExtrudeThroughNextUnmapped
             | Self::DesignOperandUnread
+            | Self::DesignOperandNative
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
@@ -1748,6 +1753,7 @@ mod tests {
                 "design.extrude-offset-sense-unread",
                 "design.extrude-through-next-unmapped",
                 "design.operand-unread",
+                "design.operand-native",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",

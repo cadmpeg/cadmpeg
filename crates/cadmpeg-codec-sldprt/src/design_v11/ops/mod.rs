@@ -41,6 +41,8 @@ pub(super) struct Out {
     /// The operands that a feature's record states and the operation does
     /// not.
     unread: Vec<(FeatureId, &'static str)>,
+    /// The features that pick what the decoder does not resolve.
+    native: Vec<FeatureId>,
     /// The fields whose value no record of their feature stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
 }
@@ -65,6 +67,15 @@ impl Out {
                 "{} sweeps of a generated circle join the bodies, though no record states that \
                  they merge: {}",
                 self.sweep_merges.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.native.is_empty() {
+            let features = self.native.iter();
+            notes.push(SldprtLossCode::DesignOperandNative.note(format!(
+                "{} features pick an operand that the decoder does not resolve, by its native \
+                 name alone: {}",
+                self.native.len(),
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )));
         }
@@ -181,13 +192,7 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::ReplaceFaces => Some(body::replace_faces(reader)),
         OperationFamily::Split => Some(body::split(reader)),
         OperationFamily::TransformBodies => Some(body::transform(reader)),
-        OperationFamily::Datum => datum::read(
-            reader.feature,
-            reader.record,
-            reader.context.read,
-            reader.holds("D1", &sizes::ANGLE),
-            &mut reader.out.datums,
-        ),
+        OperationFamily::Datum => datum::read(reader),
         OperationFamily::Chamfer => Some(dressup::chamfer(reader)),
         OperationFamily::Dome => Some(dressup::dome(reader)),
         OperationFamily::Draft => Some(dressup::draft(reader)),

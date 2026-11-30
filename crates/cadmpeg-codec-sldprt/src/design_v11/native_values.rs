@@ -16,7 +16,7 @@ use super::parameters::Entries;
 use super::typed::{listed, named};
 use crate::classification::{classify, FeatureClass};
 use crate::loss::SldprtLossCode;
-use crate::records::{FeatureContent, FeatureHistory};
+use crate::records::FeatureHistory;
 
 pub(super) fn project(
     features: &mut [Feature],
@@ -94,20 +94,16 @@ pub(super) fn project(
                 )));
             }
         }
-        if classify(record).is_none()
-            && record.input_class.as_deref() != Some(super::operation::BASE_BODY_CLASS)
-            && (!native_options.is_empty()
-                || record
-                    .content
-                    .iter()
-                    .any(|content| !matches!(content, FeatureContent::Text(_))))
-        {
+        let base_body = record.input_class.as_deref() == Some(super::operation::BASE_BODY_CLASS);
+        let holds_values = !native_options.is_empty() || !record.content.is_empty();
+        if base_body || (classify(record).is_none() && holds_values) {
             retained.push(named(&feature.id, feature.name.as_deref()));
         }
     }
     if !retained.is_empty() {
         losses.push(SldprtLossCode::FeatureNativeKindRetained.note(format!(
-            "{} features keep their native kind, as the decoder has no operation for it: {}",
+            "{} features keep their native kind, and the design states no operation, stored body \
+             or text of them: {}",
             retained.len(),
             listed(retained.into_iter())
         )));

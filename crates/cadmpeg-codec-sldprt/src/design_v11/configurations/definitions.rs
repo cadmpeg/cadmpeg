@@ -4,7 +4,8 @@
 //! The readers read the operations once more from the lane of each
 //! configuration, the active one's included. The geometry of a datum is the
 //! value of its construction in that configuration. A feature whose lane
-//! states it otherwise than the active configuration's is named in a loss.
+//! states it otherwise than the active configuration's is named in a loss, and
+//! so is one that is stated otherwise than by the active configuration's lane.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -22,42 +23,52 @@ use crate::loss::{NamedCount, SldprtLossCode};
 
 /// States in the datums of `features` what `stated`, the features as each
 /// configuration's lane states them, hold, and returns the note of the
-/// features whose own definition is not stated.
+/// features whose own definition is not stated. `current` holds the features
+/// as the active lane states them and the solid settles them.
 pub(in crate::design_v11) fn project(
     configurations: &Configurations,
     features: &mut [Feature],
     stated: &[(ConfigurationId, Vec<Feature>)],
+    current: &[Feature],
     read: &DesignRead,
 ) -> Option<LossNote> {
     let of = |id: &ConfigurationId| stated.iter().find(|(stated, _)| stated == id);
     let active = configurations.active.as_ref();
     let base = active.and_then(of).map(|(_, features)| features);
     let nodes = active.and_then(|id| read.configuration_nodes.get(id));
-    let bound = nodes
-        .unwrap_or(&read.nodes)
-        .iter()
-        .map(|node| (&node.id, sketches(node)))
-        .collect::<HashMap<_, _>>();
+    let stated_nodes = bound(&read.nodes);
+    let active_nodes = bound(nodes.unwrap_or(&read.nodes));
     let mut unstated = NamedCount::default();
     for record in &configurations.records {
-        if active == Some(&record.id) {
-            continue;
-        }
         let mut named = HashSet::new();
         let mut differs = |feature: &FeatureId| {
             if named.insert(feature.clone()) {
                 unstated.push(&format!("{} in {}", feature.as_str(), record.id.as_str()));
             }
         };
-        let own = of(&record.id).map_or(&[][..], |(_, features)| features);
+        let is_active = active == Some(&record.id);
+        let own = if is_active {
+            current
+        } else {
+            of(&record.id).map_or(&[][..], |(_, features)| features)
+        };
         for (at, own) in own.iter().enumerate() {
             let feature = &mut features[at];
-            if !resolve_in(&record.id, feature, own)
-                && !same(own, base.map_or(&*feature, |base| &base[at]))
-            {
+            let states = if is_active {
+                same(own, feature)
+            } else {
+                resolve_in(&record.id, feature, own)
+                    || same(own, base.map_or(&*feature, |base| &base[at]))
+            };
+            if !states {
                 differs(&own.id);
             }
         }
+        let bound = if is_active {
+            &stated_nodes
+        } else {
+            &active_nodes
+        };
         let own = read.configuration_nodes.get(&record.id);
         for node in own.map_or(&[][..], Vec::as_slice) {
             let base = bound.get(&node.id).copied().unwrap_or_default();
@@ -68,16 +79,27 @@ pub(in crate::design_v11) fn project(
     }
     (!unstated.is_empty()).then(|| {
         SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
-            "{} features of a configuration that is not active state no definition of their own \
-             where its lane states another than the active configuration's: no reading separates \
-             a structural difference from a dimension's or a selection's: {unstated}",
+            "{} features are not stated as the lane of a configuration states them. The active \
+             configuration has what all lanes state, and another configuration has the active \
+             one's definition, since no reading separates a structural difference from a \
+             dimension's or a selection's: {unstated}",
             unstated.count()
         ))
     })
 }
 
+type Sketches<'a> = (Option<(&'a SketchId, bool)>, Option<&'a SpatialSketchId>);
+
+/// The sketches that each of `nodes` owns.
+fn bound(nodes: &[Node]) -> HashMap<&FeatureId, Sketches<'_>> {
+    nodes
+        .iter()
+        .map(|node| (&node.id, sketches(node)))
+        .collect()
+}
+
 /// The planar and the spatial sketch that `node` owns.
-fn sketches(node: &Node) -> (Option<(&SketchId, bool)>, Option<&SpatialSketchId>) {
+fn sketches(node: &Node) -> Sketches<'_> {
     (node.owned_sketch(), node.spatial_sketch())
 }
 
