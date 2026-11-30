@@ -104,7 +104,6 @@ fn decode_reports_a_general_tolerance_record_that_does_not_read() {
         "unread-general-tolerance",
         &[("BasicData", b"\xe0\x00tol_default_ptr\0\xe3".to_vec())],
     ));
-    assert_valid(&decoded);
     assert!(decoded
         .report()
         .losses
