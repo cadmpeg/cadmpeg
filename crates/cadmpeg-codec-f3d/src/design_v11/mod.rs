@@ -341,6 +341,11 @@ pub(crate) fn project(
         &ir.model.occurrences,
         crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
     );
+    let index = read::Index::new(
+        records,
+        &ir.model.assets,
+        (&ir.geometry.bodies, &ir.geometry.subds),
+    );
     let mut restated = Vec::new();
     let mut root = None;
     let mut unwalked = Vec::new();
@@ -424,6 +429,7 @@ pub(crate) fn project(
             .iter()
             .filter(|parameter| parameter.scope == definition)
             .collect::<Vec<_>>();
+        let mut scope_sketches = sketch::Sketches::default();
         sketch::project(
             &sketch::Scope {
                 ctx,
@@ -436,7 +442,7 @@ pub(crate) fn project(
                 parameters: &in_scope,
             },
             &mut projected.features,
-            &mut sketches,
+            &mut scope_sketches,
             losses,
         )?;
         let features = projected
@@ -445,11 +451,10 @@ pub(crate) fn project(
             .map(|feature| feature.id.clone())
             .collect::<BTreeSet<_>>();
         let read = read::Read::new(
-            records,
-            ir,
-            &sketches,
+            &index,
+            &scope_sketches,
             &features,
-            &read::Scope {
+            read::Scope {
                 definition: &definition,
                 spanned: &spanned,
                 definitions: &definitions,
@@ -465,6 +470,7 @@ pub(crate) fn project(
             &places,
             losses,
         )?);
+        sketches.append(scope_sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
             active_configuration: scoped_configurations.active.get(&definition).cloned(),

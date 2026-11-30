@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::super::joint::Places;
-use super::super::read::Scope;
+use super::super::read::{Index, Scope};
 use super::super::records::Records;
 use super::*;
 use crate::design::assembly::operand_keys::OperandKeys;
@@ -336,7 +336,12 @@ impl Document {
             definitions: &definitions,
             places: &places,
         };
-        let read = Read::new(&self.records, &self.ir, &self.sketches, &ids, &scope);
+        let index = Index::new(
+            &self.records,
+            &self.ir.model.assets,
+            (&self.ir.geometry.bodies, &self.ir.geometry.subds),
+        );
+        let read = Read::new(&index, &self.sketches, &ids, scope);
         let mut features = [Feature {
             unstated: None,
             id: self.id(),

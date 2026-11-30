@@ -74,6 +74,20 @@ pub(super) struct Sketches {
     pub(super) parameters: Vec<DesignParameter>,
 }
 
+impl Sketches {
+    /// Take the sketches of another design scope.
+    pub(super) fn append(&mut self, mut scope: Self) {
+        self.records.append(&mut scope.records);
+        self.entities.append(&mut scope.entities);
+        self.constraints.append(&mut scope.constraints);
+        self.spatial.append(&mut scope.spatial);
+        self.spatial_entities.append(&mut scope.spatial_entities);
+        self.spatial_constraints
+            .append(&mut scope.spatial_constraints);
+        self.parameters.append(&mut scope.parameters);
+    }
+}
+
 /// The members of a document that no item of a listing timeline lists, keyed
 /// by the document prefix of each: the owners of the planar and spatial
 /// sketches that no feature of `features` owns, and, in a document that is
@@ -471,16 +485,8 @@ pub(super) fn project(
     out: &mut Sketches,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), ResourceLimit> {
-    let mut restated = out
-        .records
-        .iter()
-        .map(|sketch| sketch.id.clone())
-        .collect::<BTreeSet<_>>();
-    let mut spatial = out
-        .spatial
-        .iter()
-        .map(|sketch| sketch.id.clone())
-        .collect::<BTreeSet<_>>();
+    let mut restated = BTreeSet::new();
+    let mut spatial = BTreeSet::new();
     for feature in features {
         let (planar, space) = match &feature.definition.operation {
             FeatureOperation::Sketch(id) => (Some(id), None),

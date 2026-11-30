@@ -87,8 +87,15 @@ pub(crate) fn read(
         };
         selected.scope(revolution.scope, selection);
     }
+    let mut groups = HashMap::<_, Vec<_>>::new();
+    for group in sources.groups {
+        let key = (native_stream(&group.id), group.scope_record_index);
+        groups.entry(key).or_default().push(group);
+    }
     for scope in sources.scopes {
-        for (group, state_id, slots) in limits(scope, targets, sources) {
+        let key = (native_stream(&scope.id), scope.record_index);
+        let groups = groups.get(&key).map_or(&[][..], Vec::as_slice);
+        for (group, state_id, slots) in limits(scope, groups, targets, sources) {
             selected.faces(sources, &group, state_id, &slots, false);
         }
     }
@@ -140,17 +147,15 @@ impl Selected {
     }
 }
 
-/// The groups that limit `scope`, and the state and the faces that each
-/// selects.
+/// The groups of `groups`, the groups of `scope`, that limit it, and the state
+/// and the faces that each selects.
 fn limits(
     scope: &DesignParameterScope,
+    groups: &[&DesignConstructionOperandGroup],
     targets: &Targets,
     sources: &Sources<'_>,
 ) -> Vec<(String, i64, Vec<i64>)> {
-    let groups = sources.groups.iter().filter(|group| {
-        native_stream(&group.id) == native_stream(&scope.id)
-            && group.scope_record_index == scope.record_index
-    });
+    let groups = groups.iter().copied();
     let ends = match scope.payload() {
         DesignScopePayload::Revolve(Some(stored)) => {
             let DesignRevolveTravel::ToTargets(targets) = &stored.travel else {
