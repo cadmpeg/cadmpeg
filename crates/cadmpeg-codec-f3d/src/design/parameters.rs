@@ -15,26 +15,25 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use crate::design::dimensions::{expression_identifiers, frame_readings};
 use crate::design::feature_project::axis_bindings::{AxisBinding, AxisBindings};
-use crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream;
 use crate::design::feature_project::{
     design_angle_unit, design_length_unit, DESIGN_LENGTH_TO_MILLIMETRE,
 };
+use crate::design::features::Ordinals;
 use crate::ids::{self, native_stream};
 use crate::loss::F3dLossCode;
 use crate::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionPresentationFrame,
 };
-use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::{DesignParameter, DesignParameterKind, DesignParameterOwner};
 
 /// The records that state the parameters.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 pub(crate) struct Inputs<'a> {
     pub(crate) parameters: &'a [DesignParameter],
     pub(crate) owners: &'a [DesignParameterOwner],
     pub(crate) scopes: &'a [DesignParameterScope],
-    pub(crate) timelines: &'a [DesignFeatureTimeline],
+    pub(crate) ordinals: Ordinals<'a>,
     pub(crate) annotation_frames: &'a [DesignDimensionAnnotationFrame],
     pub(crate) presentation_frames: &'a [DesignDimensionPresentationFrame],
 }
@@ -173,14 +172,13 @@ pub(crate) fn read(
     inputs: &Inputs<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Parameter>, CodecError> {
-    let ordinals = authored_scope_ordinals_per_stream(inputs.scopes, inputs.timelines)?;
     let mut features = HashMap::new();
     let mut feature_order = HashMap::new();
     for scope in inputs.scopes {
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        if let Some(ordinal) = ordinals.get(&(stream, scope.record_index)) {
+        if let Some(ordinal) = inputs.ordinals.get(&(stream, scope.record_index)) {
             let feature = ids::neutral_feature_id(scope);
             features.insert((stream, scope.record_index), feature.clone());
             feature_order.insert(feature, *ordinal);

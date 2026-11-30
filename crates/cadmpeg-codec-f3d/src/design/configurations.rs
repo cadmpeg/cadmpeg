@@ -469,7 +469,7 @@ pub(crate) fn body_producers(
 /// decode pass that rewrites a feature. `producers` is [`body_producers`]
 /// taken before the owner pass, which can drop output links.
 pub(crate) fn attach(
-    native: &crate::native::F3dNative,
+    native: &mut crate::native::F3dNative,
     model: &mut cadmpeg_ir::document::Model,
     producers: &BTreeSet<cadmpeg_ir::features::FeatureId>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -493,46 +493,69 @@ pub(crate) fn attach(
         "Configuration projection",
     )?
     .unwrap_or_default();
-    let undecided =
-        undecided_suppression(&model.features, &native.design_parameter_scopes, producers);
-    reconcile_active_configurations(&mut model.features, &mut configurations, &undecided)?;
+    let configured = configure(native, producers);
+    reconcile_active_configurations(&mut model.features, &mut configurations, &configured)?;
     model.configurations = configurations;
     Ok(())
 }
 
-pub(crate) fn undecided_suppression(
-    features: &[cadmpeg_ir::features::Feature],
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
+/// State on each scope the suppression that the active row supplies: the row
+/// supplies the state of a feature whose records do not decide it and which is
+/// not of `producers` (f3d.md §1.2). Returns these states by feature.
+fn configure(
+    native: &mut crate::native::F3dNative,
     producers: &BTreeSet<cadmpeg_ir::features::FeatureId>,
-) -> BTreeSet<cadmpeg_ir::features::FeatureId> {
-    let unstored = scopes
+) -> BTreeMap<cadmpeg_ir::features::FeatureId, bool> {
+    let mut configured = BTreeMap::new();
+    let Ok(Some((document, table))) = projected_table(&native.design_configurations) else {
+        return configured;
+    };
+    let active = native.design_configurations[document]
+        .active_row()
+        .filter(|row| row.table_id == table.id);
+    let cells = table
+        .rows
         .iter()
-        .filter(|scope| scope.stored_suppression().is_none())
-        .map(crate::ids::neutral_feature_id)
-        .collect::<BTreeSet<_>>();
-    features
-        .iter()
-        .filter(|feature| {
-            !producers.contains(&feature.id)
-                && (feature.suppressed.is_none() || unstored.contains(&feature.id))
-        })
-        .map(|feature| feature.id.clone())
-        .collect()
+        .filter(|row| active.is_some_and(|active| active.row_id == row.id))
+        .flat_map(|row| &row.cells);
+    for cell in cells {
+        let ConfiguredValue::Feature {
+            record_index,
+            computed,
+        } = cell.value
+        else {
+            continue;
+        };
+        let Some(scope) = unique(
+            native
+                .design_parameter_scopes
+                .iter_mut()
+                .filter(|scope| scope.record_index == record_index),
+            |scope| crate::ids::neutral_feature_id(scope),
+        ) else {
+            continue;
+        };
+        let feature = crate::ids::neutral_feature_id(scope);
+        if scope.stored_suppression().is_none() && !producers.contains(&feature) {
+            scope.configured_suppression = Some(!computed);
+            configured.insert(feature, !computed);
+        }
+    }
+    configured
 }
 
 /// Make the active configurations and the current feature states agree where
 /// the source leaves one of them silent. A table lists only the features it
 /// toggles, so a suppressed feature with no row keeps that state in the active
-/// row. The active row supplies the state of each feature of `undecided`,
-/// whose records do not decide it (f3d.md §1.2). Every other feature keeps
-/// its state, so a row that contradicts it reaches the disagreement finding.
+/// row. The active row supplies the states of `configured`. Every other
+/// feature keeps its state, so a row that contradicts it reaches the disagreement finding.
 /// A row with a suppression column that names no feature could name the
 /// feature that gained a row, so that row records the assumption in a
 /// property.
 pub(crate) fn reconcile_active_configurations(
     features: &mut [cadmpeg_ir::features::Feature],
     configurations: &mut [cadmpeg_ir::features::parameters::DesignConfiguration],
-    undecided: &BTreeSet<cadmpeg_ir::features::FeatureId>,
+    configured: &BTreeMap<cadmpeg_ir::features::FeatureId, bool>,
 ) -> Result<(), CodecError> {
     for configuration in configurations.iter_mut().filter(|row| row.active) {
         let unresolved_column = configuration
@@ -541,9 +564,9 @@ pub(crate) fn reconcile_active_configurations(
             .any(|key| key.as_str().starts_with("suppressed:"));
         for feature in features.iter_mut() {
             match configuration.feature_states.get(&feature.id) {
-                Some(state) => {
-                    if undecided.contains(&feature.id) {
-                        feature.suppressed = Some(state.evaluation.is_suppressed());
+                Some(_) => {
+                    if let Some(suppressed) = configured.get(&feature.id) {
+                        feature.suppressed = Some(*suppressed);
                     }
                 }
                 None => {

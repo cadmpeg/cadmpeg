@@ -438,13 +438,17 @@ fn owned_parameter_projects_under_its_real_scope_feature() {
         crate::design::DesignFeatureFamily::Thread,
         crate::design::DesignFeatureFamily::Combine,
     ] {
-        assert!(super::super::stateless_scope_is_suppressed(family));
+        assert!(crate::design::features::stateless_scope_is_suppressed(
+            family
+        ));
     }
     for family in [
         crate::design::DesignFeatureFamily::Sketch,
         crate::design::DesignFeatureFamily::Mirror,
     ] {
-        assert!(!super::super::stateless_scope_is_suppressed(family));
+        assert!(!crate::design::features::stateless_scope_is_suppressed(
+            family
+        ));
     }
     assert!(matches!(
         features[0].evaluation.definition(),

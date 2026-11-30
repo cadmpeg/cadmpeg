@@ -19,21 +19,19 @@ use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, Paramet
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::document::Model;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature as LegacyFeature, FeatureContent, FeatureDefinition as LegacyDefinition, FeatureId,
-    FeatureOperation as LegacyOperation, ParameterId, SketchFeatureBinding,
-};
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 
+use crate::design::features::Feature as Stored;
 use crate::design::parameters::Parameter;
 use crate::loss::F3dLossCode;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 const OWNER: &str = "f3d:model:feature#sketch:20";
 const SKETCH: &str = "f3d:model:sketch#20";
+const SPATIAL: &str = "f3d:model:spatial-sketch#20";
 
 fn entity(key: &str) -> String {
     format!("f3d:model:sketch-entity#20:{key}")
@@ -47,26 +45,46 @@ fn parameter_id(key: &str) -> String {
     format!("f3d:model:parameter#{key}")
 }
 
-/// The v10 feature `id` whose operation is the planar sketch `sketch`.
-fn sketch_feature(id: &str, sketch: &str) -> LegacyFeature {
-    LegacyFeature {
-        product_definition: None,
-        id: FeatureId::mint(id).unwrap(),
+static SCOPE: std::sync::LazyLock<DesignParameterScope> = std::sync::LazyLock::new(|| {
+    DesignParameterScope::empty(
+        &format!("{STREAM}:design-parameter-scope#20"),
+        DesignFeatureKind::Sketch,
+        20,
+    )
+});
+
+/// The planar and the spatial sketch that the Sketch feature [`OWNER`] places.
+static PLACES: std::sync::LazyLock<(SketchId, SpatialSketchId)> = std::sync::LazyLock::new(|| {
+    (
+        SketchId::mint(SKETCH).unwrap(),
+        SpatialSketchId::mint(SPATIAL).unwrap(),
+    )
+});
+
+static OWNER_ID: std::sync::LazyLock<FeatureId> =
+    std::sync::LazyLock::new(|| FeatureId::mint(OWNER).unwrap());
+
+static PLACED: std::sync::LazyLock<super::Placed<'static>> =
+    std::sync::LazyLock::new(|| HashMap::from([(&*OWNER_ID, &*PLACES)]));
+
+/// The Sketch feature [`OWNER`].
+fn sketch_feature() -> Stored<'static> {
+    Stored {
+        scope: &SCOPE,
+        id: OWNER_ID.clone(),
         ordinal: 0,
-        name: Some("Sketch1".to_owned()),
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(LegacyDefinition::Operation(
-            LegacyOperation::Sketch {
-                sketch: SketchFeatureBinding::Planar(Some(SketchId::mint(sketch).unwrap())),
-            },
-        )),
-        native_ref: Some(format!("{STREAM}:design-parameter-scope#20")),
+        name: "Sketch1".to_owned(),
+        suppressed: false,
+        sketch: Some(PLACES.clone()),
     }
+}
+
+fn work_point() -> DesignParameterScope {
+    DesignParameterScope::empty(
+        &format!("{STREAM}:design-parameter-scope#21"),
+        DesignFeatureKind::WorkPoint,
+        21,
+    )
 }
 
 /// A length parameter `key` of the sketch feature that the source lists
@@ -99,7 +117,6 @@ fn stated() -> [Parameter; 3] {
 /// `absent`, which no record stores, and a horizontal relation.
 fn model() -> Model {
     let mut model = Model::default();
-    model.features = vec![sketch_feature(OWNER, SKETCH)];
     model.parameters = stated().iter().map(Parameter::arena).collect();
     model.sketches = json::from_value(cadmpeg_core::json!([{
         "id": SKETCH, "name": "Sketch1",
@@ -188,6 +205,7 @@ fn scope_with<'a>(
         ctx: Box::leak(Box::new(
             cadmpeg_core::decode::test_support::service_decode_context(),
         )),
+        placed: &PLACED,
         model,
         incidence,
         linear: 1.0e-6,
@@ -204,14 +222,15 @@ fn names(losses: &[LossNote], code: F3dLossCode, record: &str) -> bool {
 }
 
 #[test]
-fn a_sketch_whose_owner_has_no_timeline_item_is_owned_by_its_v10_feature_or_a_minted_one() {
+fn a_sketch_whose_owner_has_no_timeline_item_is_owned_by_its_feature_or_a_minted_one() {
     let mut model = model();
     let mut loose = model.sketches[0].clone();
     loose.id = SketchId::mint("f3d:model:sketch#21").unwrap();
     loose.name = Some("Loose".to_owned());
     model.sketches.push(loose);
 
-    let outside = super::outside(&model, &BTreeSet::new(), &BTreeSet::new()).unwrap();
+    let stored = [sketch_feature()];
+    let outside = super::outside(&model, &stored, &BTreeSet::new(), &BTreeSet::new());
     let owners = outside.get("").unwrap();
     let [owned, minted] = owners.as_slice() else {
         panic!("two owners: {owners:#?}");
@@ -229,7 +248,7 @@ fn a_sketch_whose_owner_has_no_timeline_item_is_owned_by_its_v10_feature_or_a_mi
     );
 
     let timeline = BTreeSet::from([FeatureId::mint(OWNER).unwrap()]);
-    let outside = super::outside(&model, &timeline, &BTreeSet::new()).unwrap();
+    let outside = super::outside(&model, &stored, &timeline, &BTreeSet::new());
     let [minted] = outside.get("").unwrap().as_slice() else {
         panic!("one owner: {outside:#?}");
     };
@@ -239,18 +258,17 @@ fn a_sketch_whose_owner_has_no_timeline_item_is_owned_by_its_v10_feature_or_a_mi
 #[test]
 fn the_group_and_a_minted_owner_of_an_archive_member_take_the_member_key() {
     assert_eq!(
-        super::group_id("").unwrap().as_str(),
+        super::group_id("").as_str(),
         "f3d:design:container#sketches"
     );
     assert_eq!(
-        super::group_id("member.f3d@").unwrap().as_str(),
+        super::group_id("member.f3d@").as_str(),
         "f3d:member.f3d@design:container#sketches"
     );
 
     let mut model = model();
-    model.features.clear();
     model.sketches[0].id = SketchId::mint("f3d:member.f3d@model:sketch#21").unwrap();
-    let outside = super::outside(&model, &BTreeSet::new(), &BTreeSet::new()).unwrap();
+    let outside = super::outside(&model, &[], &BTreeSet::new(), &BTreeSet::new());
     let [minted] = outside.values().flatten().collect::<Vec<_>>()[..] else {
         panic!("one owner: {outside:#?}");
     };
@@ -630,26 +648,21 @@ fn a_relation_on_a_line_end_names_a_point_minted_there() {
 
 #[test]
 fn a_spatial_sketch_is_the_operation_of_its_feature_and_construction_joins_its_group() {
-    const SPATIAL: &str = "f3d:model:spatial-sketch#20";
     let mut model = model();
     model.sketches.clear();
     model.sketch_entities.clear();
     model.sketch_constraints.clear();
-    model.features[0].evaluation = FeatureEvaluation::from_definition(LegacyDefinition::Operation(
-        LegacyOperation::SpatialSketch {
-            sketch: Some(cadmpeg_ir::sketches::SpatialSketchId::mint(SPATIAL).unwrap()),
+    let point_scope = work_point();
+    let point = FeatureId::mint("f3d:model:feature#point:21").unwrap();
+    let stored = [
+        sketch_feature(),
+        Stored {
+            scope: &point_scope,
+            id: point.clone(),
+            sketch: None,
+            ..sketch_feature()
         },
-    ));
-    let mut point = sketch_feature("f3d:model:feature#point:21", SKETCH);
-    point.evaluation = FeatureEvaluation::from_definition(LegacyDefinition::Operation(
-        LegacyOperation::PointGeometry {
-            position: cadmpeg_ir::features::geometry::FinitePoint3::new(
-                cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
-            )
-            .unwrap(),
-        },
-    ));
-    model.features.push(point);
+    ];
     model.spatial_sketches = json::from_value(cadmpeg_core::json!([{
         "id": SPATIAL, "name": "Path", "profiles": []
     }]))
@@ -674,24 +687,22 @@ fn a_spatial_sketch_is_the_operation_of_its_feature_and_construction_joins_its_g
     .unwrap();
 
     let mut losses = Vec::new();
-    let outside = super::outside(&model, &BTreeSet::new(), &BTreeSet::new()).unwrap();
+    let outside = super::outside(&model, &stored, &BTreeSet::new(), &BTreeSet::new());
     let [owner, construction] = outside.get("").unwrap().as_slice() else {
         panic!("a sketch owner and a construction point: {outside:#?}");
     };
     assert_eq!(owner.id.as_str(), OWNER);
     assert_eq!(
         owner.definition.operation,
-        FeatureOperation::SpatialSketch(
-            cadmpeg_ir::sketches::SpatialSketchId::mint(SPATIAL).unwrap()
-        )
+        FeatureOperation::SpatialSketch(SpatialSketchId::mint(SPATIAL).unwrap())
     );
-    assert_eq!(construction.id.as_str(), "f3d:model:feature#point:21");
+    assert_eq!(construction.id, point);
     assert_eq!(
         construction.definition.operation,
         FeatureOperation::unresolved(OperationFamily::Datum)
     );
     let listing = BTreeSet::from([String::new()]);
-    let beside = super::outside(&model, &BTreeSet::new(), &listing).unwrap();
+    let beside = super::outside(&model, &stored, &BTreeSet::new(), &listing);
     assert_eq!(beside.get("").unwrap().len(), 1, "{beside:#?}");
 
     let mut features = [owner.clone()];
@@ -1156,23 +1167,20 @@ fn a_native_relation_states_each_operand_its_record_holds() {
 
 #[test]
 fn a_document_with_no_timeline_item_and_no_sketch_holds_its_construction_features() {
-    let mut model = model();
-    model.sketches.clear();
-    model.features[0].evaluation = FeatureEvaluation::from_definition(LegacyDefinition::Operation(
-        LegacyOperation::PointGeometry {
-            position: cadmpeg_ir::features::geometry::FinitePoint3::new(
-                cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
-            )
-            .unwrap(),
-        },
-    ));
-    let outside = super::outside(&model, &BTreeSet::new(), &BTreeSet::new()).unwrap();
+    let point_scope = work_point();
+    let stored = [Stored {
+        scope: &point_scope,
+        sketch: None,
+        ..sketch_feature()
+    }];
+    let model = Model::default();
+    let outside = super::outside(&model, &stored, &BTreeSet::new(), &BTreeSet::new());
     let [construction] = outside.get("").unwrap().as_slice() else {
         panic!("one construction point: {outside:#?}");
     };
     assert_eq!(construction.id.as_str(), OWNER);
     let listing = BTreeSet::from([String::new()]);
-    let listed = super::outside(&model, &BTreeSet::new(), &listing).unwrap();
+    let listed = super::outside(&model, &stored, &BTreeSet::new(), &listing);
     assert!(listed.is_empty(), "{listed:#?}");
 }
 

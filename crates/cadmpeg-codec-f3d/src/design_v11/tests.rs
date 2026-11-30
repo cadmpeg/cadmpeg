@@ -9,12 +9,11 @@ use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, N
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::units::UnitSymbol;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::features::{
-    Feature as LegacyFeature, FeatureContent, FeatureDefinition as LegacyDefinition, FeatureId,
-    FeatureOperation as LegacyOperation, UnresolvedFamily,
+    FeatureDefinition as LegacyDefinition, FeatureId, FeatureOperation as LegacyOperation,
+    UnresolvedFamily,
 };
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
@@ -23,7 +22,9 @@ use crate::design::parameters::{Driven, Owner, Parameter, Value};
 use crate::records::entity_header::{
     BaseTypeGuid, DesignFeatureTimeline, DesignTimelineFrame, SegmentType, SegmentTypeData,
 };
-use crate::records::feature::scope::DesignScopeTailFlags;
+use crate::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
+};
 use crate::records::identity::{Located, ReferenceRun};
 
 mod history_states;
@@ -67,26 +68,35 @@ fn record_type(guid: &str, entities: Vec<u64>) -> SegmentType {
     .unwrap()
 }
 
-fn legacy(
-    key: &str,
-    ordinal: u64,
-    suppressed: Option<bool>,
-    operation: LegacyOperation,
-) -> LegacyFeature {
-    LegacyFeature {
-        product_definition: None,
-        id: FeatureId::mint(format!("f3d:model:feature#{key}")).unwrap(),
-        ordinal,
-        name: Some(key.to_owned()),
-        suppressed,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(LegacyDefinition::Operation(operation)),
-        native_ref: Some(format!("{STREAM}:design-parameter-scope#{ordinal}")),
-    }
+fn scope(stream: &str, kind: DesignFeatureKind, record: u32) -> DesignParameterScope {
+    DesignParameterScope::empty(
+        &format!("{stream}:design-parameter-scope#{record}"),
+        kind,
+        record,
+    )
+}
+
+/// The documents that `scopes` and `timelines` state, with the losses charged.
+fn documents(
+    scopes: &[DesignParameterScope],
+    timelines: &[DesignFeatureTimeline],
+    types: &[SegmentType],
+) -> (
+    BTreeMap<String, super::timeline::Projected>,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let mut losses = Vec::new();
+    let stored = crate::design::features::read(
+        scopes,
+        &crate::design::features::ordinals(scopes, timelines),
+        &[],
+        &mut Vec::new(),
+    );
+    let documents = crate::test_support::with_decode_context(|ctx| {
+        super::timeline::project(ctx, &stored, scopes, timelines, types, &mut losses)
+    })
+    .unwrap();
+    (documents, losses)
 }
 
 fn members(container: &Container) -> &[Member] {
@@ -113,33 +123,21 @@ fn tail_flags(suppression: [bool; 2], no_result: bool, rolled_back: bool) -> Des
 /// `items`, whose scope tails carry the rolled-back flags in `flags`.
 fn rollback_of(
     items: &[u64],
-    flags: &[(u64, bool)],
+    flags: &[(u32, bool)],
 ) -> (
     Rollback,
     Vec<Member>,
     Vec<cadmpeg_ir::report::loss::LossKind>,
 ) {
-    let flags: super::timeline::TailFlags<'_> = flags
+    let scopes = flags
         .iter()
         .map(|&(record, rolled_back)| {
-            ((STREAM, record), tail_flags([false; 2], false, rolled_back))
+            let mut scope = scope(STREAM, DesignFeatureKind::Extrude, record);
+            scope.tail_flags = Some(tail_flags([false; 2], false, rolled_back));
+            scope
         })
-        .collect();
-    let mut losses = Vec::new();
-    let mut documents = crate::test_support::with_decode_context(|ctx| {
-        super::timeline::project(
-            ctx,
-            &[],
-            &[timeline(STREAM, 0, items)],
-            &[],
-            &super::timeline::ScopeInputs {
-                records: &[],
-                tail_flags: &flags,
-            },
-            &mut losses,
-        )
-    })
-    .unwrap();
+        .collect::<Vec<_>>();
+    let (mut documents, losses) = documents(&scopes, &[timeline(STREAM, 0, items)], &[]);
     let Container::Ordered {
         members, rollback, ..
     } = documents.remove("").unwrap().containers.remove(0)

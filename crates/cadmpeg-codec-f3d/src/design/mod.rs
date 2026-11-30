@@ -18,6 +18,7 @@ pub(crate) mod extrude_travel;
 pub(crate) mod extrusions;
 pub(crate) mod face_resolve;
 pub(crate) mod feature_project;
+pub(crate) mod features;
 pub(crate) mod geometry;
 pub(crate) mod owners;
 pub(crate) mod parameters;

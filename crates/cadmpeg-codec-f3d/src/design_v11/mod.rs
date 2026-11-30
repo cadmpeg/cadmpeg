@@ -89,6 +89,7 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use self::records::Records;
 use crate::container::ContainerScan;
+use crate::design::features;
 use crate::loss::F3dLossCode;
 
 /// What the decode of a single Fusion document keeps for its design.
@@ -141,41 +142,30 @@ pub(crate) fn project(
         (None, None) => return Ok(Projected::default()),
     };
     let timelines = &records.design_feature_timelines;
+    let scope_records = records.design_parameter_scopes.as_slice();
+    let ordinals = features::ordinals(scope_records, timelines);
+    // The decode of each document raises the losses of this read.
+    let stored = features::read(
+        scope_records,
+        &ordinals,
+        &records.design_sketch_placements,
+        &mut Vec::new(),
+    );
     if ir.model.sketches.is_empty()
         && ir.model.spatial_sketches.is_empty()
         && timelines
             .iter()
             .all(|timeline| timeline.frame().items().is_empty())
-        && !ir
-            .model
-            .features
-            .iter()
-            .any(|feature| sketch::construction(feature.evaluation.definition().operation()))
+        && !stored.iter().any(sketch::construction)
     {
         return Ok(Projected::default());
     }
-    let scope_records = records.design_parameter_scopes.as_slice();
-    let tail_flags: timeline::TailFlags<'_> = scope_records
-        .iter()
-        .filter_map(|scope| {
-            Some((
-                (
-                    crate::ids::native_stream(&scope.id)?,
-                    u64::from(scope.record_index),
-                ),
-                scope.tail_flags?,
-            ))
-        })
-        .collect();
     let documents = timeline::project(
         ctx,
-        &ir.model.features,
+        &stored,
+        scope_records,
         timelines,
         &records.design_types,
-        &timeline::ScopeInputs {
-            records: scope_records,
-            tail_flags: &tail_flags,
-        },
         losses,
     )?;
     let tails: states::Tails<'_> = scope_records
@@ -190,7 +180,7 @@ pub(crate) fn project(
                 states::Tail {
                     state: scope.history_state_id(),
                     previous: scope.previous_history_state_id(),
-                    flags: tail_flags.get(&key).copied(),
+                    flags: scope.tail_flags,
                     history: sources
                         .and_then(|sources| sources.scope_histories.get(&scope.id))
                         .map(String::as_str),
@@ -233,7 +223,7 @@ pub(crate) fn project(
         .flat_map(|(_, projected)| &projected.features)
         .map(|feature| feature.id.clone())
         .collect::<BTreeSet<_>>();
-    for (prefix, owners) in sketch::outside(&ir.model, &restated, &listing)? {
+    for (prefix, owners) in sketch::outside(&ir.model, &stored, &restated, &listing) {
         let enclosing = if scopes.contains_key(&prefix) {
             prefix.clone()
         } else if let Some(definition) = scope_definition(&ir.model.product_definitions, &prefix) {
@@ -271,7 +261,7 @@ pub(crate) fn project(
                 parameters: &records.design_parameters,
                 owners: &records.design_parameter_owners,
                 scopes: scope_records,
-                timelines,
+                ordinals,
                 annotation_frames: &records.design_dimension_annotation_frames,
                 presentation_frames: &records.design_dimension_presentation_frames,
             },
@@ -312,6 +302,10 @@ pub(crate) fn project(
         sketch::Incidence::from_records(&records.sketch_curve_identities, &records.sketch_points);
     let mut spans = span(&ir.model.product_definitions, &placers, &scopes);
     let mut sketches = sketch::Sketches::default();
+    let placed = stored
+        .iter()
+        .filter_map(|feature| Some((&feature.id, feature.sketch.as_ref()?)))
+        .collect::<sketch::Placed<'_>>();
     let owners = ir
         .model
         .features
@@ -412,6 +406,7 @@ pub(crate) fn project(
         sketch::project(
             &sketch::Scope {
                 ctx,
+                placed: &placed,
                 model: &ir.model,
                 incidence: &incidence,
                 linear: ir.tolerances.linear.get(),
@@ -530,12 +525,7 @@ pub(crate) fn project(
         .extend(scoped_configurations.records);
     ir.design.sheet_metal_rules = sheet_metal::rules(ctx, records, &definitions, losses)?;
     thread::unowned(&ir.design.features, scope_records, losses);
-    native_values::project(
-        &mut ir.design.features,
-        &ir.design.parameters,
-        &ir.model,
-        losses,
-    );
+    native_values::project(&mut ir.design.features, &ir.design.parameters, losses);
     for (definition, prefix, bodiless, range) in unwalked {
         unread_scope(
             ir,

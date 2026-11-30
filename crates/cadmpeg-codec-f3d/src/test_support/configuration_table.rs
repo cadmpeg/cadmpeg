@@ -450,6 +450,7 @@ impl Natives {
         })
         .unwrap();
         self.neutral_features = ir.model.features;
+        self.scopes = native.design_parameter_scopes;
         ir.model.configurations
     }
 

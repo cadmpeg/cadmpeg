@@ -104,6 +104,7 @@ impl Serialize for DesignParameterScope {
         emit_some!("form_cages", self.form_cages);
         emit_some!("input_states", self.input_states);
         emit_some!("output_bodies", self.output_bodies);
+        emit_opt!("configured_suppression", self.configured_suppression);
         emit_some!("profile_regions", self.profile_regions);
         emit!("id", &self.id);
         emit!("byte_offset", self.byte_offset);

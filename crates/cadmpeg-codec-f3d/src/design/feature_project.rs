@@ -76,7 +76,7 @@ use axis_bindings::{AxisBinding, AxisBindings};
 mod mesh_face_groups;
 mod mirror;
 mod move_owners;
-mod paste_copy;
+pub(crate) mod paste_copy;
 mod path_pattern;
 mod pattern_seeds;
 pub(crate) mod reverse_normal;
@@ -321,13 +321,12 @@ pub(crate) fn project_parameter_design_with_edge_identities(
             )
         })
         .collect::<HashMap<_, _>>();
-    let mut features = scopes
+    let rows =
+        crate::design::features::read(scopes, &source_ordinals, placements, &mut projection_losses);
+    let mut features = rows
         .iter()
-        .filter(|scope| {
-            let stream = native_stream(&scope.id).unwrap_or(ids::DEFAULT_STREAM);
-            source_ordinals.contains_key(&(stream, scope.record_index))
-        })
-        .map(|scope| -> Result<Feature, CodecError> {
+        .map(|row| -> Result<Feature, CodecError> {
+            let scope = row.scope;
             let native_scope = native_stream(&scope.id).unwrap_or(ids::DEFAULT_STREAM);
             let mut parameters = Vec::new();
             for &owner in scope_owners
@@ -1206,47 +1205,12 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                 matches!(operation.support, crate::records::feature::surface_ops::DesignSurfaceOffsetSupport::BodyCarrier { .. })
             });
             let outputs = inserted_bodies;
-            let name = match scope
-                .display_name
-                .as_deref()
-                .or_else(|| scope.label.as_ref().map(|l| l.value.as_str()))
-            {
-                Some(name) => name.to_owned(),
-                None => paste_copy::timeline_name(scope).unwrap_or_else(|| {
-                    let name = format!("{}{}", scope.source_kind_name(), scope.feature_ordinal);
-                    if matches!(
-                        scope.kind(),
-                        crate::records::feature::scope::DesignFeatureKind::WorkPlane
-                            | crate::records::feature::scope::DesignFeatureKind::WorkAxis
-                            | crate::records::feature::scope::DesignFeatureKind::WorkPoint
-                    ) {
-                        projection_losses.push(crate::loss::F3dLossCode::FeatureConstructionNameComposed.note(format!(
-                            "{} scope {} takes the name {name:?} composed from its stored kind spelling and feature ordinal; Fusion shows a construction family name in the language of the reading session.",
-                            scope.kind_name(),
-                            scope.id
-                        )));
-                    }
-                    name
-                }),
-            };
             Ok(Feature {
                 product_definition: None,
-                id: scope_ids[&(native_scope, scope.record_index)].clone(),
-                ordinal: source_ordinals[&(native_scope, scope.record_index)],
-                name: Some(name),
-                suppressed: Some(match (scope.tail_flags, scope.companion_suppressed) {
-                    (Some(flags), _) => {
-                        projection_losses
-                            .extend(flags.assumption_notes(&format!("scope {}", scope.id)));
-                        flags.suppressed()
-                    }
-                    (None, Some(flag)) => flag.value,
-                    (None, None) => {
-                        family.is_some_and(stateless_scope_is_suppressed)
-                            && scope.history_state_id().is_none()
-                            && scope.previous_history_state_id().is_none()
-                    }
-                }),
+                id: row.id.clone(),
+                ordinal: row.ordinal,
+                name: Some(row.name.clone()),
+                suppressed: Some(row.suppressed),
                 dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
                 source_properties: if promoted_fillet_source.is_some() || promoted_fillet_sets.is_some() || matches!(
                     &definition,
@@ -1569,7 +1533,7 @@ pub(crate) fn project_parameter_design_with_edge_identities(
             parameters: native,
             owners,
             scopes,
-            timelines,
+            ordinals: source_ordinals,
             annotation_frames,
             presentation_frames,
         },
@@ -2343,22 +2307,6 @@ pub(crate) fn untyped_parameter_unit_count(parameters: &[DesignParameter]) -> us
                     .is_some_and(|unit| !design_length_unit(unit) && !design_angle_unit(unit))
         })
         .count()
-}
-
-/// Whether a scope of this family whose tail stores no timeline state and whose
-/// current and preceding history-state identities are null is suppressed. An
-/// active scope of these families changes ASM topology and carries both
-/// identities.
-fn stateless_scope_is_suppressed(family: DesignFeatureFamily) -> bool {
-    matches!(
-        family,
-        DesignFeatureFamily::Extrude
-            | DesignFeatureFamily::Fillet
-            | DesignFeatureFamily::Chamfer
-            | DesignFeatureFamily::Hole
-            | DesignFeatureFamily::Thread
-            | DesignFeatureFamily::Combine
-    )
 }
 
 fn resolved_loft_path(
