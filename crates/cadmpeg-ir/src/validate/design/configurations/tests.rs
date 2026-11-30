@@ -368,3 +368,72 @@ fn occurrence_keys_name_occurrences_of_spanned_definitions() {
         .insert(id("occurrence", "foreign"), unchanged());
     assert_finding(&ir, "test:design:occurrence#foreign is owned by");
 }
+
+#[test]
+fn parameter_override_values_follow_the_parameter_kind() {
+    use crate::design::parameter::ParameterValue;
+
+    let mut ir = document();
+    ir.design
+        .parameters
+        .push(parameter("length", ValueKind::Quantity(Quantity::LENGTH)));
+    ir.design.configurations[0].overrides.parameters.insert(
+        id("parameter", "length"),
+        ParameterOverride {
+            expression: None,
+            value: Some(ParameterValue::Integer(1)),
+        },
+    );
+    let has_mismatch = |ir: &CadIr| {
+        design_findings(ir)
+            .iter()
+            .any(|f| f.rule.as_str() == "design.override-value-does-not-follow-kind")
+    };
+    assert!(has_mismatch(&ir));
+    ir.design.configurations[0]
+        .overrides
+        .parameters
+        .get_mut(&id("parameter", "length"))
+        .unwrap()
+        .value = Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap()));
+    assert!(!has_mismatch(&ir));
+    place(&mut ir, "part", "instance", "part");
+    let mut occurrence = unchanged();
+    occurrence.parameters.insert(
+        id("parameter", "length"),
+        ParameterOverride {
+            expression: None,
+            value: Some(ParameterValue::Integer(1)),
+        },
+    );
+    ir.design.scopes[0]
+        .occurrences
+        .insert(id("occurrence", "instance"), occurrence);
+    assert!(has_mismatch(&ir));
+    ir.design.scopes[0]
+        .occurrences
+        .get_mut(&id("occurrence", "instance"))
+        .unwrap()
+        .parameters
+        .get_mut(&id("parameter", "length"))
+        .unwrap()
+        .value = Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap()));
+    assert!(!has_mismatch(&ir));
+    let mut shown = arrangement("shown", ArrangementKind::Positional);
+    shown.overrides.parameters.insert(
+        id("parameter", "length"),
+        ParameterOverride {
+            expression: None,
+            value: Some(ParameterValue::Integer(1)),
+        },
+    );
+    ir.design.arrangements.push(shown);
+    assert!(has_mismatch(&ir));
+    ir.design.arrangements[0]
+        .overrides
+        .parameters
+        .get_mut(&id("parameter", "length"))
+        .unwrap()
+        .value = Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap()));
+    assert!(!has_mismatch(&ir));
+}

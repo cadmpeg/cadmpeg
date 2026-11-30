@@ -869,16 +869,9 @@ pub(crate) fn write_semantic(
     parameter_edits.verify(ctx, &output, table_target, &mut table_losses)?;
     parameter_edits.stale_losses(target, &mut table_losses);
     if let Some(tables) = tables {
-        tables.destination.read_back(
-            ctx.policy(),
-            &output,
-            table_target,
-            &parameter_edits.own,
-            target_native
-                .as_ref()
-                .map_or(&[], |native| native.design_parameter_scopes.as_slice()),
-            &mut table_losses,
-        );
+        tables
+            .destination
+            .read_back(ctx.policy(), &output, table_target, &mut table_losses);
     }
     writer.write_all(&output)?;
     losses.extend(table_losses);

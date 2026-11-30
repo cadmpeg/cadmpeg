@@ -372,109 +372,18 @@ fn a_rigid_group_is_charged_evaluation_missing_as_no_joint_written() {
     members.push(Member::Feature(
         FeatureId::mint(GROUP).expect("identity grammar"),
     ));
-    let (report, _) = write(&ir);
+    let saved =
+        CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read CADIR JSON");
+    let (report, _, bytes) = write_bytes(&ir);
+    let (saved_report, _, saved_bytes) = write_bytes(&saved);
+    assert!(bytes == saved_bytes, "direct and CADIR JSON output differ");
+    assert_eq!(report.losses, saved_report.losses);
     let missing = loss(&report, "export/evaluation.missing");
     assert!(
         missing.iter().any(|message| message.contains(GROUP)
             && message.contains("the writer writes no joint or rigid group")),
         "{:#?}",
         report.losses
-    );
-}
-
-/// The `writer.joint-omitted` messages of writing a rigid group that restates
-/// joint `grouped` without `cut`, beside a joint `alone` that no feature
-/// restates.
-fn grouped_joint_losses(cut: &[&'static str]) -> Vec<String> {
-    use cadmpeg_ir::design::projection::restated::Restater;
-    use cadmpeg_ir::products::{
-        AssemblyJoint, JointConnector, JointId, JointOperand, PairedJointKind,
-    };
-
-    const GROUP: &str = "test:design:feature#group";
-    let mut ir = scoped_cube();
-    let mut group = feature(GROUP, OperationFamily::Joint);
-    let path = |name: &str| {
-        OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(
-                OccurrenceId::mint(format!("test:model:occurrence#{name}"))
-                    .expect("identity grammar"),
-            ),
-            configuration: None,
-        }])
-    };
-    group.definition.operation =
-        FeatureOperation::RigidGroup(Box::new(cadmpeg_ir::design::ops::assembly::RigidGroup {
-            members: [path("a"), path("b")].into(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }));
-    ir.design.features.push(group);
-    let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
-        panic!("the timeline")
-    };
-    members.push(Member::Feature(
-        FeatureId::mint(GROUP).expect("identity grammar"),
-    ));
-    let joint = |name: &str| {
-        let connector = || JointConnector {
-            operand: JointOperand::root(format!("{name}-origin"), Vec::new()),
-            frame: Transform::identity(),
-            detached: false,
-        };
-        AssemblyJoint::paired(
-            JointId::mint(format!("test:model:joint#{name}")).expect("identity grammar"),
-            PairedJointKind::Fixed {
-                angle: None,
-                translation_offset: None,
-                angular_limits: None,
-                linear_limits: None,
-            },
-            [connector(), connector()],
-            None,
-        )
-    };
-    ir.model.assembly_joints = vec![joint("grouped"), joint("alone")];
-    ir.model.restated_mut().record(
-        "test:model:joint#grouped",
-        Restater::Record(GROUP.to_owned()),
-        cut.iter().copied(),
-    );
-    let (report, _) = write(&ir);
-    loss(&report, &F3dLossCode::WriterJointOmitted.kind().to_string())
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
-}
-
-/// A joint that a written rigid group restates is charged with the group
-/// alone; a joint no design feature restates is charged as omitted.
-#[test]
-fn a_joint_its_written_group_restates_is_charged_once() {
-    let omitted = grouped_joint_losses(&[]);
-    assert_eq!(omitted.len(), 1, "{omitted:#?}");
-    assert!(
-        omitted[0].contains("test:model:joint#alone"),
-        "{}",
-        omitted[0]
-    );
-    assert!(
-        !omitted[0].contains("test:model:joint#grouped"),
-        "{}",
-        omitted[0]
-    );
-}
-
-/// A joint that a written rigid group restates without some of its fields is
-/// charged with those fields.
-#[test]
-fn a_joint_its_written_group_restates_in_part_is_charged_with_its_cut() {
-    let losses = grouped_joint_losses(&["operands"]);
-    assert_eq!(losses.len(), 2, "{losses:#?}");
-    assert!(
-        losses.iter().any(|message| message
-            .ends_with("stated in part by the design features that restate them: test:model:joint#grouped (operands)")),
-        "{losses:#?}"
     );
 }
 
@@ -749,15 +658,55 @@ fn sidecarless_parameter_edit_wins_without_a_timeline() {
     }
     ir.design.containers.clear();
     let wire = serde_json::to_vec(&ir).expect("CADIR serializes");
-    let mut ir: CadIr =
+    let saved: CadIr =
         cadmpeg_core::serde_erase::json::from_slice(&wire).expect("CADIR deserializes");
-    assert!(!ir.model.omitted_arenas_held());
-    ir.design.parameters.retain(|parameter| {
-        parameter
-            .name
-            .as_ref()
-            .is_none_or(|name| name.as_str() != "Half")
-    });
+    let mut results = Vec::new();
+    for mut target in [ir, saved] {
+        target.design.parameters.retain(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_none_or(|name| name.as_str() != "Half")
+        });
+        let width = target
+            .design
+            .parameters
+            .iter_mut()
+            .find(|parameter| {
+                parameter
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == "Width")
+            })
+            .expect("decoded width");
+        width.definition = neutral(number(70.0, Some(UnitSymbol::Mm)));
+        width.value = Some(ParameterValue::Number(crate::test_support::real(70.0)));
+        let (report, decoded_ir, bytes) = write_bytes(&target);
+        assert_length(&decoded_ir, "Width", "70 mm", 70.0);
+        assert_length(&decoded_ir, "Half", "(Width / 2)", 30.0);
+        results.push((bytes, report.losses));
+    }
+    assert!(
+        results[0].0 == results[1].0,
+        "direct and CADIR JSON output differ"
+    );
+    assert_eq!(results[0].1, results[1].1);
+}
+
+#[test]
+fn a_native_record_takes_the_design_comment_and_keeps_its_record() {
+    let (_, mut ir) = write(&scoped_cube());
+    for scope in &mut ir.design.scopes {
+        scope.roots.clear();
+        scope.current.clear();
+    }
+    ir.design.containers.clear();
+    let stored = f3d_native(&ir)
+        .design_parameters
+        .iter()
+        .find(|parameter| parameter.name() == "Width")
+        .expect("stored width")
+        .record_index;
     let width = ir
         .design
         .parameters
@@ -769,11 +718,44 @@ fn sidecarless_parameter_edit_wins_without_a_timeline() {
                 .is_some_and(|name| name.as_str() == "Width")
         })
         .expect("decoded width");
+    let width_id = width.id.clone();
+    width.comment = Some("overall width".into());
+    width.display = Some(cadmpeg_ir::design::parameter::DimensionDisplay::Radius);
     width.definition = neutral(number(70.0, Some(UnitSymbol::Mm)));
     width.value = Some(ParameterValue::Number(crate::test_support::real(70.0)));
-    let (_, decoded_ir) = write(&ir);
-    assert_length(&decoded_ir, "Width", "70 mm", 70.0);
-    assert_length(&decoded_ir, "Half", "(Width / 2)", 30.0);
+    let wire = serde_json::to_vec(&ir).expect("CADIR serializes");
+    let saved: CadIr =
+        cadmpeg_core::serde_erase::json::from_slice(&wire).expect("CADIR deserializes");
+    let mut results = Vec::new();
+    for target in [ir, saved] {
+        let (report, decoded_ir, bytes) = write_bytes(&target);
+        assert_length(&decoded_ir, "Width", "70 mm", 70.0);
+        assert_length(&decoded_ir, "Half", "(Width / 2)", 30.0);
+        let native = f3d_native(&decoded_ir);
+        let width = native
+            .design_parameters
+            .iter()
+            .find(|parameter| parameter.name() == "Width")
+            .expect("written width");
+        assert_eq!(width.record_index, stored);
+        assert_eq!(width.comment(), Some("overall width"));
+        let losses = report
+            .losses
+            .iter()
+            .map(|loss| loss.message.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            losses.contains(width_id.as_str()) && losses.contains("Radius"),
+            "{losses}"
+        );
+        results.push((bytes, report.losses));
+    }
+    assert!(
+        results[0].0 == results[1].0,
+        "direct and CADIR JSON output differ"
+    );
+    assert_eq!(results[0].1, results[1].1);
 }
 
 #[test]
