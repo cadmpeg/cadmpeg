@@ -84,20 +84,37 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// Mark each stated parameter's kind, definition, and stored value derived.
-/// The decoder builds them from the parameter record, and a kind the
-/// signature does not declare is the default real.
+/// Mark each stated parameter's definition and stored value derived. Its
+/// kind is derived where the record declares `value_type`, and inferred
+/// where it does not: that kind is the default real, and the file does not
+/// state it.
 ///
 /// # Errors
 ///
 /// A resource refusal while the overrides are stated.
 pub(crate) fn mark_parameter_exactness(
     ir: &CadIr,
+    parameters: &[Parameter],
     annotations: &mut AnnotationBuilder,
 ) -> Result<(), CodecError> {
     for parameter in &ir.design.parameters {
         let key = &parameter.id;
-        annotations.field_exactness(key, "kind", cadmpeg_ir::Exactness::Derived)?;
+        let declared = parameters.iter().any(|record| {
+            record.id == parameter.id
+                && record
+                    .properties
+                    .keys()
+                    .any(|name| name.as_str() == "value_type")
+        });
+        annotations.field_exactness(
+            key,
+            "kind",
+            if declared {
+                cadmpeg_ir::Exactness::Derived
+            } else {
+                cadmpeg_ir::Exactness::Inferred
+            },
+        )?;
         annotations.field_exactness(key, "definition", cadmpeg_ir::Exactness::Derived)?;
         if parameter.value.is_some() {
             annotations.field_exactness(key, "value", cadmpeg_ir::Exactness::Derived)?;
