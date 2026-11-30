@@ -417,18 +417,16 @@
             "support": "f3d:brep:procedural_surface#9:support",
             "distance": -12.5,
             "asm": {
+              "kind": "legacy",
               "u_sense": 3,
               "v_sense": -4,
-              "extension": {
-                "kind": "legacy",
-                "flags": {
-                  "kind": "enabled",
-                  "secondary": false,
-                  "tertiary": true
-                },
-                "cache": {
-                  "fit_tolerance": 0.05499999999999999
-                }
+              "flags": {
+                "kind": "enabled",
+                "secondary": false,
+                "tertiary": true
+              },
+              "cache": {
+                "fit_tolerance": 0.05499999999999999
               }
             }
           }

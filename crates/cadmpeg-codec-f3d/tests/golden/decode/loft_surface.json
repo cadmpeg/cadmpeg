@@ -835,8 +835,12 @@
                 ]
               ],
               "closures": [
-                1,
-                2
+                {
+                  "kind": "closed"
+                },
+                {
+                  "kind": "periodic"
+                }
               ],
               "singularities": [
                 3,

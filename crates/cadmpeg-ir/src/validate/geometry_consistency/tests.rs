@@ -317,7 +317,7 @@ fn mapped_surface_offset() -> CadIr {
             false,
             [[0.0, 1.0], [0.0, 1.0]],
             (base, [2.0, 3.0], [Some(2.0), Some(3.0)]),
-            crate::geometry::legacy_cache::CacheContract::from_form(None),
+            None,
             25.0,
             [0.0, 1.0],
         )
@@ -997,11 +997,7 @@ fn procedural_surface_carrier_requires_its_exact_owner() {
     };
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: construction.clone(),
-        definition: ProceduralSurfaceDefinition::Exact(crate::geometry::surface_payloads::ExactSurfacePayload::try_new(crate::geometry::procedural_surfaces::ExactSpline::Legacy {
-                ranges: [[0.0, 1.0], [0.0, 1.0]],
-                extension: None,
-    cache: None,
-}).unwrap()),
+        definition: ProceduralSurfaceDefinition::Exact(crate::geometry::surface_payloads::ExactSurfacePayload::try_new(Some([[0.0, 1.0], [0.0, 1.0]]), None).unwrap()),
         cache_fit_tolerance: None,
         record_bounds: None,
     });
@@ -1379,7 +1375,7 @@ fn pcurve_surface_mismatch_is_flagged() {
         .expect("coedge owner face");
     let construction = procedural_surface! {
     id: ProceduralSurfaceId::mint("synthetic:cube:procedural-surface#0").expect("valid identity"),
-    definition: ProceduralSurfaceDefinition::Revolution(crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(procedural.geometry.curves[0].id.clone(), (crate::features::geometry::FinitePoint3::ZERO, crate::units::UnitVector3::Z_AXIS), [0.0, std::f64::consts::TAU], None, Some([0.0, 1.0]), false, crate::geometry::legacy_cache::CacheContract::from_form(None)).unwrap()),
+    definition: ProceduralSurfaceDefinition::Revolution(crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(procedural.geometry.curves[0].id.clone(), (crate::features::geometry::FinitePoint3::ZERO, crate::units::UnitVector3::Z_AXIS), [0.0, std::f64::consts::TAU], None, Some([0.0, 1.0]), false, None).unwrap()),
         cache_fit_tolerance: Some(0.01),
         record_bounds: None,
     };
@@ -1400,11 +1396,8 @@ fn pcurve_surface_mismatch_is_flagged() {
     procedural.geometry.procedural_surfaces[0].edit_definition(|definition| {
         *definition = ProceduralSurfaceDefinition::Exact(
             crate::geometry::surface_payloads::ExactSurfacePayload::try_new(
-                crate::geometry::procedural_surfaces::ExactSpline::Legacy {
-                    ranges: [[0.0, 1.0], [0.0, 1.0]],
-                    extension: None,
-                    cache: None,
-                },
+                Some([[0.0, 1.0], [0.0, 1.0]]),
+                None,
             )
             .unwrap(),
         );

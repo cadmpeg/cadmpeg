@@ -2133,21 +2133,15 @@ pub(super) fn parameterization_equivalent_surfaces_with_index(
         };
         let first_support = first_payload.support();
         let first_distance = first_payload.distance();
-        let first_u_sense = first_payload.u_sense();
-        let first_v_sense = first_payload.v_sense();
         let first_support_extension = first_payload.linear_support_extension();
-        let first_extension = first_payload.extension();
+        let first_asm = first_payload.asm();
         let second_support = second_payload.support();
         let second_distance = second_payload.distance();
-        let second_u_sense = second_payload.u_sense();
-        let second_v_sense = second_payload.v_sense();
         let second_support_extension = second_payload.linear_support_extension();
-        let second_extension = second_payload.extension();
+        let second_asm = second_payload.asm();
         if first_distance.get().to_bits() == second_distance.get().to_bits()
-            && first_u_sense == second_u_sense
-            && first_v_sense == second_v_sense
             && first_support_extension == second_support_extension
-            && first_extension == second_extension
+            && first_asm == second_asm
         {
             Step::Follow(first_support, second_support)
         } else {

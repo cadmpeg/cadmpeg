@@ -462,6 +462,100 @@ fn generated_prefix_only_surface_curves_decode_and_write_source_less() {
 }
 
 #[test]
+fn a_surface_curve_with_one_support_slot_and_no_tail_reads_back() {
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
+
+    for name in [
+        "blend_int_cur",
+        "surf_int_cur",
+        "par_int_cur",
+        "skin_int_cur",
+    ] {
+        for empty in 0..2 {
+            let result = F3dCodec
+                .decode(
+                    &mut Cursor::new(f3d_with_smbh(&synthetic_geometry_with_surface_curve_smbh(
+                        name,
+                    ))),
+                    &DecodeOptions::default(),
+                )
+                .unwrap_or_else(|error| panic!("{name} decode failed: {error}"));
+            let (mut ir, _, _) = result.into_parts();
+            ir.source = None;
+            ir.set_native_unknowns(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                "f3d",
+                &[],
+            )
+            .unwrap();
+            let curve = &mut ir.geometry.procedural_curves[0];
+            curve.set_cache_fit_tolerance(Some(0.5)).unwrap();
+            let tolerance = curve.cache_fit_tolerance();
+            ir.geometry.procedural_curves[0].edit_definition(|definition| {
+                let ProceduralCurveDefinition::SurfaceCurve {
+                    family:
+                        SurfaceCurveFamily::Blend {
+                            context,
+                            tail: None,
+                        }
+                        | SurfaceCurveFamily::SurfaceConstrained {
+                            context,
+                            tail: None,
+                        }
+                        | SurfaceCurveFamily::Parametric {
+                            context,
+                            tail: None,
+                        }
+                        | SurfaceCurveFamily::Skin {
+                            context,
+                            tail: None,
+                        },
+                    ..
+                } = definition
+                else {
+                    panic!("expected a {name} with no tail")
+                };
+                edit::replace(context, |previous| {
+                    let mut sides = previous.sides().clone();
+                    sides[empty] = IntcurveSupportSide {
+                        surface: None,
+                        pcurve: None,
+                    };
+                    IntcurveSupportContext::try_new(
+                        sides,
+                        previous.parameter_range().endpoints(),
+                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(
+                            previous.discontinuities().expect("stated discontinuities"),
+                        ),
+                    )
+                })
+                .unwrap();
+            });
+            let mut encoded = Vec::new();
+            F3dCodec
+                .plan(EncodeInput::new(&ir, None))
+                .and_then(|plan| plan.write_to(&mut encoded))
+                .unwrap_or_else(|error| panic!("{name} encode failed: {error}"));
+            let written = F3dCodec
+                .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
+                .unwrap_or_else(|error| panic!("{name} read back failed: {error}"));
+            let [curve] = written.ir().geometry.procedural_curves.as_slice() else {
+                panic!("{name}: one construction reads back")
+            };
+            let ProceduralCurveDefinition::SurfaceCurve { family, .. } = curve.definition() else {
+                panic!("{name}: a surface curve reads back")
+            };
+            let sides = family.context().sides();
+            assert!(sides[empty].surface.is_none() && sides[empty].pcurve.is_none());
+            assert!(sides[1 - empty].surface.is_some() && sides[1 - empty].pcurve.is_some());
+            assert_eq!(curve.cache_fit_tolerance(), tolerance);
+        }
+    }
+}
+
+#[test]
 fn generated_silhouette_curves_decode_and_write_source_less() {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::surface_curves::SilhouetteKind;

@@ -84,9 +84,12 @@ fn generated_revision_exact_surface_carries_two_unextended_intervals() {
     let ProceduralSurfaceDefinition::Exact(definition_payload) = procedural.definition() else {
         panic!("expected exact definition");
     };
-    let spline = definition_payload.spline().to_raw();
+    let asm = definition_payload
+        .asm()
+        .expect("stated ASM record")
+        .to_raw();
 
-    let ExactSpline::Revision { intervals, .. } = &spline else {
+    let ExactSpline::Revision { intervals, .. } = &asm else {
         panic!("expected revision exact-spline layout")
     };
     assert_eq!(
@@ -102,9 +105,10 @@ fn generated_revision_exact_surface_carries_two_unextended_intervals() {
 #[test]
 fn generated_revision_loft_surface_carries_one_nonempty_wrap_interval() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    use cadmpeg_ir::geometry::surface_payloads::LoftLayout;
+    use cadmpeg_ir::geometry::surface_payloads::{LoftClosure, LoftLayout};
 
-    // First wrap interval non-empty [0,1]; second reversed [1,0] = empty.
+    // The record stores V, then U: V wraps over [0, 1], and the reversed pair
+    // [1, 0] is the empty interval of the open U direction.
     let smbh = synthetic_revision_surface_smbh("loft_spl_sur", |surface| {
         t_long(surface, 1);
         t_dbl(surface, 0.0);
@@ -146,10 +150,18 @@ fn generated_revision_loft_surface_carries_one_nonempty_wrap_interval() {
     let ProceduralSurfaceDefinition::Loft(definition_payload) = procedural.definition() else {
         panic!("expected loft definition");
     };
-    let LoftLayout::Revision { intervals, .. } = definition_payload.layout().to_raw() else {
+    let LoftLayout::Revision { closures, .. } = definition_payload.layout().to_raw() else {
         panic!("expected revision loft layout");
     };
-    assert_eq!(intervals, [[Some(0.0), Some(1.0)], [Some(1.0), Some(0.0)]]);
+    assert_eq!(
+        closures,
+        [
+            LoftClosure::Open {},
+            LoftClosure::Closed {
+                interval: Some([Some(0.0), Some(1.0)])
+            },
+        ]
+    );
     assert_revision_surface_round_trip(smbh, "loft");
 }
 

@@ -743,13 +743,11 @@ fn nx_offset_feature_requires_one_output_image_and_one_exact_distance() {
                         SurfaceId::mint(format!("nx:s4:nurbs-surf#{ordinal}"))
                             .expect("identity grammar"),
                         distance,
-                        cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
-                            u_sense: Some(1),
-                            v_sense: Some(1),
-                            extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                                flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                                cache: None,
-                            },
+                        cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                            u_sense: 1,
+                            v_sense: 1,
+                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                            cache: None,
                         },
                     )
                     .unwrap(),
@@ -877,13 +875,11 @@ fn nx_thicken_feature_uses_the_magnitude_of_one_owned_offset_distance() {
                         SurfaceId::mint(format!("nx:s4:nurbs-surf#{ordinal}"))
                             .expect("identity grammar"),
                         distance,
-                        cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
-                            u_sense: Some(1),
-                            v_sense: Some(1),
-                            extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                                flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                                cache: None,
-                            },
+                        cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                            u_sense: 1,
+                            v_sense: 1,
+                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                            cache: None,
                         },
                     )
                     .unwrap(),
@@ -1001,13 +997,11 @@ fn nx_thicken_symmetric_offsets_require_identical_support_sets() {
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                         support,
                         distance,
-                        cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
-                            u_sense: Some(1),
-                            v_sense: Some(1),
-                            extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                                flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                                cache: None,
-                            },
+                        cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                            u_sense: 1,
+                            v_sense: 1,
+                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                            cache: None,
                         },
                     )
                     .unwrap(),
@@ -1265,13 +1259,11 @@ fn feature_projection_index_matches_the_owned_procedural_scan() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     surface_id(ordinal),
                     1.0,
-                    cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
-                        u_sense: Some(1),
-                        v_sense: Some(1),
-                        extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                            cache: None,
-                        },
+                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense: 1,
+                        v_sense: 1,
+                        flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                        cache: None,
                     },
                 )
                 .unwrap(),

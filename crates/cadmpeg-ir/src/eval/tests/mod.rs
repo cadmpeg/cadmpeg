@@ -1695,7 +1695,7 @@ fn revolution_surface_maps_its_angular_parameter_interval() {
     ir.geometry
         .add_procedural_surface(&surface_id, procedural_surface! {
                 id: ProceduralSurfaceId::mint("test:model:entity#mapped-revolution-construction").expect("valid identity"),
-                definition: ProceduralSurfaceDefinition::Revolution(crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(directrix_id, (crate::features::geometry::FinitePoint3::ZERO, crate::units::UnitVector3::Z_AXIS), [0.0, std::f64::consts::PI], Some([10.0, 14.0]), None, false, crate::geometry::legacy_cache::CacheContract::from_form(None)).unwrap()),
+                definition: ProceduralSurfaceDefinition::Revolution(crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(directrix_id, (crate::features::geometry::FinitePoint3::ZERO, crate::units::UnitVector3::Z_AXIS), [0.0, std::f64::consts::PI], Some([10.0, 14.0]), None, false, None).unwrap()),
                 cache_fit_tolerance: None,
                 record_bounds: None,
             }).unwrap();
@@ -1750,7 +1750,7 @@ fn revolution_over_wide_angular_parameter_interval_maps_interior_angle() {
                     Some([-f64::MAX, f64::MAX]),
                     None,
                     false,
-                    crate::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 ).unwrap()
             ),
             cache_fit_tolerance: None,
@@ -1842,7 +1842,7 @@ fn revolution_surface_maps_a_normalized_line_domain_to_its_distance_carrier() {
     ir.geometry
         .add_procedural_surface(&surface_id, procedural_surface! {
                 id: ProceduralSurfaceId::mint("test:model:entity#normalized-revolution-construction").expect("valid identity"),
-                definition: ProceduralSurfaceDefinition::Revolution(crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(directrix_id, (crate::features::geometry::FinitePoint3::ZERO, crate::units::UnitVector3::Z_AXIS), [0.0, std::f64::consts::TAU], None, Some([0.0, 1.0]), false, crate::geometry::legacy_cache::CacheContract::from_form(None)).unwrap()),
+                definition: ProceduralSurfaceDefinition::Revolution(crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(directrix_id, (crate::features::geometry::FinitePoint3::ZERO, crate::units::UnitVector3::Z_AXIS), [0.0, std::f64::consts::TAU], None, Some([0.0, 1.0]), false, None).unwrap()),
                 cache_fit_tolerance: None,
                 record_bounds: Some(RecordBounds::try_new([
                     Some(0.0),

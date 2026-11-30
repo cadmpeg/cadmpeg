@@ -716,7 +716,7 @@ pub(super) fn emit_surfaces(
                         Some(revolution.angular_parameter_interval),
                         Some(revolution.parameter_interval),
                         false,
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                     .map(|admitted_payload| {
                         ProceduralSurface::new(

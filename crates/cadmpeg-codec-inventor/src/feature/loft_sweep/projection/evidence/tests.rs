@@ -192,7 +192,7 @@ fn loft_result_requires_two_positional_sections_without_support_or_guidance() {
     let mut revision = loft_payload();
     revision["layout"] = json!({
         "kind": "revision",
-        "intervals": [[1.0, 0.0], [1.0, 0.0]],
+        "closures": [{"kind": "open"}, {"kind": "open"}],
         "form": {
             "revision": 1,
             "flags": [false, false, false, false],
@@ -223,7 +223,7 @@ fn loft_result_requires_two_positional_sections_without_support_or_guidance() {
         assert!(!unconstrained_loft(&admitted(guided)));
     }
     let mut closed = loft_payload();
-    closed["layout"]["closures"] = json!([0, 1]);
+    closed["layout"]["closures"][1] = json!({"kind": "closed"});
     assert!(!unconstrained_loft(&admitted(closed)));
 }
 
@@ -236,7 +236,7 @@ fn loft_payload() -> serde_json::Value {
     let entry = json!({"parameter":0.0, "profile":[member], "path":{"auxiliaries":[], "flag":-1}});
     json!({
         "sections":[{"entries":[entry,entry]}, {"entries":[]}],
-        "layout":{"kind":"legacy","ranges":[[0.0,1.0],[0.0,1.0]],"closures":[0,0],"singularities":[0,0],"mode":0,"bridge":[]}
+        "layout":{"kind":"legacy","ranges":[[0.0,1.0],[0.0,1.0]],"closures":[{"kind":"open"},{"kind":"open"}],"singularities":[0,0],"mode":0,"bridge":[]}
     })
 }
 

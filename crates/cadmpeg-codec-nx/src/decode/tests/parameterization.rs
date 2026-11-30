@@ -142,13 +142,11 @@ fn offset_surface_parameter_solver_preserves_support_parameters() {
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                         surface,
                         -0.75,
-                        cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
-                            u_sense: None,
-                            v_sense: None,
-                            extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                                flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                                cache: None,
-                            },
+                        cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                            u_sense: 0,
+                            v_sense: 0,
+                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                            cache: None,
                         },
                     )
                     .unwrap(),
@@ -309,13 +307,11 @@ fn offset_surface_parameter_solver_retries_a_bad_continuation_seed() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     support,
                     0.75,
-                    cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
-                        u_sense: None,
-                        v_sense: None,
-                        extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                            cache: None,
-                        },
+                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense: 0,
+                        v_sense: 0,
+                        flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                        cache: None,
                     },
                 )
                 .unwrap(),
@@ -367,13 +363,11 @@ fn offset_surface_parameter_solver_retries_a_bad_continuation_seed() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     offset.clone(),
                     0.5,
-                    cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
-                        u_sense: None,
-                        v_sense: None,
-                        extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                            cache: None,
-                        },
+                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense: 0,
+                        v_sense: 0,
+                        flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                        cache: None,
                     },
                 )
                 .unwrap(),
@@ -1443,13 +1437,11 @@ fn coupled_uv_completion_fills_both_missing_procedural_lanes_from_the_chart() {
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                         base_surfaces[side].clone(),
                         0.0,
-                        cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
-                            u_sense: None,
-                            v_sense: None,
-                            extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                                flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                                cache: None,
-                            },
+                        cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                            u_sense: 0,
+                            v_sense: 0,
+                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                            cache: None,
                         },
                     )
                     .unwrap(),
@@ -1644,7 +1636,7 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
                         Some(spine_curve.clone()),
                         BlendRadiusLaw::constant(radius).unwrap(),
                         BlendCrossSection::Circular,
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                     .unwrap(),
                 ),

@@ -268,12 +268,16 @@ fn emit_carrier_surface(
                     ),
                 }
             }
-            DecodedProceduralSurfaceDefinition::Exact { spline } => {
-                ProceduralSurfaceDefinition::Exact(
-                    cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::try_new(spline)
-                        .map_err(cadmpeg_core::CodecError::malformed)?,
+            DecodedProceduralSurfaceDefinition::Exact {
+                parameter_ranges,
+                asm,
+            } => ProceduralSurfaceDefinition::Exact(
+                cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::try_new(
+                    parameter_ranges,
+                    Some(asm),
                 )
-            }
+                .map_err(cadmpeg_core::CodecError::malformed)?,
+            ),
             DecodedProceduralSurfaceDefinition::Compound { components } => {
                 let component_ids = components
                     .into_iter()
@@ -533,34 +537,24 @@ fn emit_carrier_surface(
                     source_object: None,
                     native_ref: None,
                 });
-                let (u_sense, v_sense, extension) = match layout {
+                let asm = match layout {
                     EmbeddedOffsetLayout::Legacy {
                         u_sense,
                         v_sense,
                         extension,
-                    } => (
-                        Some(u_sense),
-                        Some(v_sense),
-                        cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                            flags: extension,
-                            cache: None,
-                        },
-                    ),
-                    EmbeddedOffsetLayout::Revision(form) => (
-                        None,
-                        None,
-                        cadmpeg_ir::geometry::OffsetExtension::Revision { form },
-                    ),
+                    } => cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense,
+                        v_sense,
+                        flags: extension,
+                        cache: None,
+                    },
+                    EmbeddedOffsetLayout::Revision(form) => {
+                        cadmpeg_ir::geometry::OffsetAsm::Revision { form }
+                    }
                 };
                 ProceduralSurfaceDefinition::Offset(
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
-                        support_id,
-                        distance,
-                        cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
-                            u_sense,
-                            v_sense,
-                            extension,
-                        },
+                        support_id, distance, asm,
                     )
                     .map_err(cadmpeg_core::CodecError::malformed)?,
                 )
@@ -1100,10 +1094,10 @@ fn emit_loft_surface(
             )
             .map_err(cadmpeg_core::CodecError::malformed)?,
         ),
-        EmbeddedLoftLayout::Revision(form, intervals) => ProceduralSurfaceDefinition::Loft(
+        EmbeddedLoftLayout::Revision(form, closures) => ProceduralSurfaceDefinition::Loft(
             cadmpeg_ir::geometry::surface_payloads::LoftSurfacePayload::try_new(
                 sections,
-                cadmpeg_ir::geometry::surface_payloads::LoftLayout::Revision { intervals, form },
+                cadmpeg_ir::geometry::surface_payloads::LoftLayout::Revision { closures, form },
             )
             .map_err(cadmpeg_core::CodecError::malformed)?,
         ),

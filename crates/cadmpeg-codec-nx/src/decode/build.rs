@@ -964,7 +964,7 @@ pub(super) fn try_decode_geometry(
                                 ),
                             },
                             BlendCrossSection::Circular,
-                            cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                            None,
                         )
                         .map_err(cadmpeg_core::CodecError::malformed)?,
                     ),
@@ -1027,7 +1027,7 @@ pub(super) fn try_decode_geometry(
                                 signed_radius: cadmpeg_ir::scalar::Length::ZERO,
                             },
                             BlendCrossSection::Circular,
-                            cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                            None,
                         )
                         .map_err(cadmpeg_core::CodecError::malformed)?,
                     ),

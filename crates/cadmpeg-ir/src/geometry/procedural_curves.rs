@@ -10,7 +10,7 @@ use super::laws::FiniteLawFormula;
 #[cfg(feature = "schema")]
 use super::laws::LawFormula;
 use super::legacy_cache::{
-    clear_revision_form_tolerance, CacheContractError, FitTolerance, LegacyCache,
+    clear_revision_form_tolerance, CacheContractError, FitTolerance, LegacyCache, LegacyCacheHome,
     RevisionCacheWrite, ToleranceWrite, NO_LEGACY_SLOT, PARAMETERIZED_NO_SOLVED_CACHE,
 };
 use super::pcurve::PcurveGeometry;
@@ -152,8 +152,8 @@ impl ProceduralCurveDefinition {
     /// The write route to a legacy cache slot. A surface curve's fit tolerance
     /// is a scalar, so it has no slot; the setter, the clear and the raise
     /// write that scalar themselves. No other curve construction holds a cache
-    /// it cannot lose, so the slot is a plain `&mut Option<LegacyCache>`.
-    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<&mut Option<LegacyCache>> {
+    /// it cannot lose, so the slot is a plain [`LegacyCacheHome`].
+    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<&mut dyn LegacyCacheHome> {
         match self {
             Self::Compound(construction) => Some(construction.legacy_cache_slot_mut()),
             Self::Helix(construction) => Some(construction.legacy_cache_slot_mut()),
@@ -199,7 +199,7 @@ impl ProceduralCurveDefinition {
         }
         match self.legacy_cache_slot_mut() {
             Some(slot) => {
-                *slot = Some(cache);
+                slot.set(Some(cache));
                 Ok(())
             }
             None => Err(CacheContractError::Layout(NO_LEGACY_SLOT)),
@@ -217,7 +217,7 @@ impl ProceduralCurveDefinition {
             return;
         }
         if let Some(slot) = self.legacy_cache_slot_mut() {
-            *slot = None;
+            slot.set(None);
         }
     }
 
@@ -282,7 +282,10 @@ impl ProceduralCurveDefinition {
                     }
                     return Ok(());
                 }
-                if let Some(Some(cache)) = self.legacy_cache_slot_mut() {
+                if let Some(cache) = self
+                    .legacy_cache_slot_mut()
+                    .and_then(LegacyCacheHome::held_mut)
+                {
                     let value = cache.fit_tolerance;
                     cache.fit_tolerance =
                         value
@@ -327,19 +330,15 @@ impl ProceduralCurveDefinition {
                     }
                     return Ok(());
                 }
-                match self.legacy_cache_slot_mut() {
-                    Some(slot @ None) => {
-                        *slot = Some(LegacyCache::new(value));
-                        Ok(())
-                    }
-                    Some(Some(cache)) => {
-                        if value.get() > cache.fit_tolerance.get() {
-                            cache.fit_tolerance = value;
-                        }
-                        Ok(())
-                    }
-                    None => Err(CacheContractError::Layout(NO_LEGACY_SLOT)),
+                let Some(slot) = self.legacy_cache_slot_mut() else {
+                    return Err(CacheContractError::Layout(NO_LEGACY_SLOT));
+                };
+                match slot.held_mut() {
+                    Some(cache) if cache.fit_tolerance.get() >= value.get() => {}
+                    Some(cache) => cache.fit_tolerance = value,
+                    None => slot.set(Some(LegacyCache::new(value))),
                 }
+                Ok(())
             }
             RevisionCacheWrite::InvalidValue(value) => {
                 Err(CacheContractError::InvalidValue { value })

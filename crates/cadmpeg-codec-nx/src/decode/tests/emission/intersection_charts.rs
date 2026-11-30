@@ -753,7 +753,7 @@ fn blend_contact_transfer_fixture(
                 Some(spine),
                 BlendRadiusLaw::constant(2.0).unwrap(),
                 BlendCrossSection::Circular,
-                cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                None,
             )
             .unwrap(),
         ),
@@ -897,7 +897,7 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
                     Some(spine),
                     BlendRadiusLaw::constant(2.0).unwrap(),
                     BlendCrossSection::Circular,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .unwrap(),
             ),

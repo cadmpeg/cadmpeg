@@ -62,13 +62,11 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     support.clone(),
                     30.0,
-                    cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
-                        u_sense: Some(0),
-                        v_sense: Some(0),
-                        extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                            cache: None,
-                        },
+                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense: 0,
+                        v_sense: 0,
+                        flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                        cache: None,
                     },
                 )
                 .unwrap(),
@@ -196,13 +194,11 @@ fn cyclic_offset_supports_are_not_parameterization_equivalent() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     surfaces[1 - index].clone(),
                     30.0,
-                    cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
-                        u_sense: Some(0),
-                        v_sense: Some(0),
-                        extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                            cache: None,
-                        },
+                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense: 0,
+                        v_sense: 0,
+                        flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                        cache: None,
                     },
                 )
                 .expect("offset construction"),

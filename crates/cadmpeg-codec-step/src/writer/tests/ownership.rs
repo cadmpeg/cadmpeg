@@ -170,11 +170,9 @@ fn independent_exact_surface_preserves_its_active_uv_rectangle() {
             &id,
             ProceduralSurface::new(
                 "test:model:procedural_surface#active".try_into().unwrap(),
-                ProceduralSurfaceDefinition::Exact(ExactSurfacePayload::from_legacy_intervals(
+                ProceduralSurfaceDefinition::Exact(ExactSurfacePayload::from_intervals(
                     cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 3.0]).unwrap(),
                     cadmpeg_ir::topology::IncreasingParameterInterval::new([1.0, 4.0]).unwrap(),
-                    None,
-                    None,
                 )),
                 None,
             ),

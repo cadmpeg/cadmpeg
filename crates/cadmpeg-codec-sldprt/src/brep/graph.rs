@@ -5155,7 +5155,7 @@ fn decode_graph_inner(
                                 spine,
                                 radius,
                                 BlendCrossSection::Circular,
-                                cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                                None,
                             )
                         })
                         .map_err(cadmpeg_core::CodecError::malformed)?;
@@ -11184,7 +11184,7 @@ mod tests {
                         Some(spine.clone()),
                         BlendRadiusLaw::constant(0.5).unwrap(),
                         BlendCrossSection::Circular,
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                     .unwrap(),
                 ),

@@ -3088,7 +3088,7 @@ fn check_feature_references(
                             Severity::Error,
                             configuration.id.as_str(),
                             &[feature.as_str(), reference.as_str()],
-                            crate::rule!("topology.configuration-feature-state-omits-referenced-feature",
+                            crate::rule!("topology.configuration-feature-state-omits-referenced-feature", 
                                 "configuration feature state `{}` omits referenced feature `{}` from its dependencies",
                                 feature.as_str(),
                                 reference.as_str()
@@ -4427,7 +4427,7 @@ fn check_feature_references(
                                         Severity::Error,
                                         feature.id.as_str(),
                                         &[reference.as_str()],
-                                        crate::rule!("topology.datum-point-omits-plane-feature-dependencies",
+                                        crate::rule!("topology.datum-point-omits-plane-feature-dependencies", 
                                             "datum point omits plane feature `{}` from its dependencies",
                                             reference.as_str()
                                         ),
@@ -4487,7 +4487,7 @@ fn check_feature_references(
                                 Severity::Error,
                                 feature.id.as_str(),
                                 &[block.as_str()],
-                                crate::rule!("topology.sketch-block-instance-omits-block-feature",
+                                crate::rule!("topology.sketch-block-instance-omits-block-feature", 
                                     "sketch block instance omits block feature `{}` from its dependencies",
                                     block.as_str()
                                 ),
@@ -4578,7 +4578,7 @@ fn check_feature_references(
                                         Severity::Error,
                                         feature.id.as_str(),
                                         &[reference.as_str()],
-                                        crate::rule!("topology.reference-plane-does-not-precede-offset",
+                                        crate::rule!("topology.reference-plane-does-not-precede-offset", 
                                             "reference plane `{}` does not precede its offset plane",
                                             reference.as_str()
                                         ),
@@ -4595,7 +4595,7 @@ fn check_feature_references(
                                         Severity::Error,
                                         feature.id.as_str(),
                                         &[reference.as_str()],
-                                        crate::rule!("topology.offset-plane-omits-reference-feature-dependencies",
+                                        crate::rule!("topology.offset-plane-omits-reference-feature-dependencies", 
                                             "offset plane omits reference feature `{}` from its dependencies",
                                             reference.as_str()
                                         ),

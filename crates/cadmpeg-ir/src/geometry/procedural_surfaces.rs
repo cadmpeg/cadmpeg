@@ -12,7 +12,7 @@ use super::revision_forms::{
     RevisionSurfaceForm, RevisionSurfaceParameterization, VariableBlendCache,
 };
 use super::tsplines::TSplineSurfaceConstruction;
-use super::OffsetExtension;
+use super::OffsetAsm;
 use crate::ids::{CurveId, PcurveId, SurfaceId, UnknownId};
 use crate::math::Vector3;
 use crate::scalar::FiniteReal;
@@ -36,18 +36,11 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
 pub enum ExactSpline<R = f64> {
-    /// Legacy solved-cache layout with ordered U/V ranges.
+    /// Pre-revision record. Its U and V ranges are the construction's
+    /// `parameter_ranges`.
     Legacy {
-        /// Ordered U and V parameter ranges.
-        ranges: [[R; 2]; 2],
-        /// ASM extension integer read after the ranges, absent when the
-        /// source states none. A stated zero stays zero.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_exact_extension"
-        )]
-        extension: Option<i64>,
+        /// ASM integer after the parameter ranges.
+        extension: i64,
         /// Solved-cache fit contract this layout states itself.
         #[serde(
             default,
@@ -58,7 +51,8 @@ pub enum ExactSpline<R = f64> {
     },
     /// Revision-gated layout with optional interval bounds and shared form.
     Revision {
-        /// Two optional-bound parameter intervals in wire order.
+        /// Unextended U and V parameter intervals with optional bounds. A
+        /// reversed pair states no interval.
         intervals: [[Option<R>; 2]; 2],
         /// Native ASM extension enum following the intervals.
         extension: i64,
@@ -302,15 +296,19 @@ impl ProceduralSurfaceDefinition {
                 revision_form.as_ref().map(|form| &form.cache)
             }
             Self::Sum(payload) => payload.revision_form().map(|form| &form.cache),
-            Self::Offset(payload) => match payload.extension() {
-                Some(OffsetExtension::Revision { form }) => Some(&form.cache),
+            Self::Offset(payload) => match payload.asm() {
+                Some(OffsetAsm::Revision { form }) => Some(&form.cache),
                 _ => None,
             },
             Self::Loft(payload) => payload.revision_cache(),
             Self::RevisionCompoundLoft { construction } => Some(&construction.cache),
             Self::RevisionG2Blend { construction } => Some(&construction.cache),
             Self::Sweep(payload) => payload.revision_cache(),
-            Self::TSpline { construction } => construction.cache.form().map(|form| &form.cache),
+            Self::TSpline { construction } => construction
+                .cache
+                .as_ref()
+                .and_then(super::legacy_cache::CacheContract::form)
+                .map(|form| &form.cache),
             Self::Deformable(payload) => payload.revision_cache(),
             Self::Blend(payload) => payload.revision_cache(),
             Self::Compound(_)
@@ -359,7 +357,11 @@ impl ProceduralSurfaceDefinition {
             Self::RevisionG2Blend { construction } => construction.cache.write_fit_tolerance(write),
             Self::Sweep(payload) => payload.write_revision_fit_tolerance(write),
             Self::TSpline { construction } => write_revision_form_tolerance(
-                construction.cache.form_mut().map(|form| &mut form.cache),
+                construction
+                    .cache
+                    .as_mut()
+                    .and_then(super::legacy_cache::CacheContract::form_mut)
+                    .map(|form| &mut form.cache),
                 write,
             ),
             Self::Deformable(payload) => payload.write_revision_fit_tolerance(write),
@@ -634,5 +636,4 @@ pub enum TaperSurfaceKind<R = f64, V = Vector3> {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_cache, LegacyCache, "cache");
-cadmpeg_core::named_optional_field!(deserialize_exact_extension, i64, "extension");
 cadmpeg_core::named_optional_field!(deserialize_record, UnknownId, "record");

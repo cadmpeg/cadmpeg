@@ -430,13 +430,11 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     support,
                     0.75,
-                    cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
-                        u_sense: None,
-                        v_sense: None,
-                        extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                            cache: None,
-                        },
+                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense: 0,
+                        v_sense: 0,
+                        flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                        cache: None,
                     },
                 )
                 .unwrap(),

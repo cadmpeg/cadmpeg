@@ -233,7 +233,7 @@ pub(super) fn check_procedural_support_consistency(
                     Check::GeometricConsistency,
                     Severity::Warning,
                     Some(procedural.id.as_str()),
-                    crate::rule!("geometry_consistency.charted-tolerant-intersection-does-not-evaluate",
+                    crate::rule!("geometry_consistency.charted-tolerant-intersection-does-not-evaluate", 
                         "charted tolerant intersection does not evaluate at both endpoints"
                     ),
                 );
@@ -254,7 +254,7 @@ pub(super) fn check_procedural_support_consistency(
                     Check::GeometricConsistency,
                     Severity::Warning,
                     Some(procedural.id.as_str()),
-                    crate::rule!("geometry_consistency.charted-tolerant-intersection-misses-endpoint-witnesses",
+                    crate::rule!("geometry_consistency.charted-tolerant-intersection-misses-endpoint-witnesses", 
                         "charted tolerant intersection misses its endpoint witnesses by \
                          {mismatch:.6}"
                     ),
@@ -534,7 +534,7 @@ fn check_support_sides(
                 Check::GeometricConsistency,
                 Severity::Warning,
                 Some(entity),
-                crate::rule!("geometry_consistency.procedural-support-side-misses-endpoint-distance",
+                crate::rule!("geometry_consistency.procedural-support-side-misses-endpoint-distance", 
                 "procedural support side {side_index} misses its endpoint distance contract by \
                  {mismatch:.6}"
             ),

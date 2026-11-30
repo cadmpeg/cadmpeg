@@ -244,7 +244,11 @@ fn native_procedural_surface_definition(
                 .iter()
                 .find(|surface| surface.id == construction.support)
                 .ok_or_else(|| CodecError::Malformed("deformable support is missing".into()))?;
-            if let Some(form) = &construction.cache.form() {
+            if let Some(form) = construction
+                .cache
+                .as_ref()
+                .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
+            {
                 if form.revision.get() != 22_506 {
                     return Err(CodecError::Malformed(
                         "unsupported revision-gated deformable surface revision".into(),
@@ -558,17 +562,19 @@ fn native_procedural_surface_definition(
             bytes.push(0x10);
         }
         ProceduralSurfaceDefinition::Exact(definition_payload) => {
-            let spline = definition_payload.spline().to_raw();
+            let asm = definition_payload
+                .asm()
+                .map(cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::to_raw);
 
             native_surface_base(bytes, "spline")?;
             bytes.push(0x0f);
             native_ident(bytes, "exact_spl_sur")?;
-            match &spline {
-                cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Revision {
+            match &asm {
+                Some(cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Revision {
                     intervals,
                     extension,
                     form,
-                } => {
+                }) => {
                     native_i64(bytes, form.revision.get());
                     native_revision_surface_tail(
                         bytes,
@@ -583,11 +589,8 @@ fn native_procedural_surface_definition(
                     }
                     native_enum(bytes, *extension);
                 }
-                cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
-                    ranges,
-                    extension,
-                    ..
-                } => {
+                Some(cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy { .. })
+                | None => {
                     native_nurbs_surface(bytes, solved_cache)?;
                     native_solved_cache_fit_tolerance(
                         bytes,
@@ -596,14 +599,28 @@ fn native_procedural_surface_definition(
                             .cache_fit_tolerance()
                             .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
                     )?;
-                    for range in ranges {
-                        for value in range {
-                            native_f64(bytes, *value);
-                        }
+                    for bound in definition_payload
+                        .parameter_ranges()
+                        .iter()
+                        .flatten()
+                        .flatten()
+                    {
+                        native_f64(bytes, bound.get());
                     }
-                    // The Fusion record requires this integer. An unstated
-                    // extension is still that record, with zero in the slot.
-                    native_i64(bytes, extension.unwrap_or(0));
+                    // The Fusion record requires this integer. Zero is the
+                    // record of a source that states no ASM record.
+                    native_i64(
+                        bytes,
+                        match &asm {
+                            Some(
+                                cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
+                                    extension,
+                                    ..
+                                },
+                            ) => *extension,
+                            _ => 0,
+                        },
+                    );
                 }
             }
             bytes.push(0x10);
@@ -1190,23 +1207,9 @@ fn native_procedural_surface_definition(
         ProceduralSurfaceDefinition::Offset(definition_payload) => {
             let support = definition_payload.support();
             let distance = definition_payload.distance();
-            let raw_asm = definition_payload
+            let asm = definition_payload
                 .asm()
-                .map(cadmpeg_ir::geometry::surface_payloads::OffsetAsm::to_raw);
-            let unstated;
-            let extension = match &raw_asm {
-                Some(asm) => &asm.extension,
-                None => {
-                    // The Fusion record still carries senses and an extension.
-                    // Zero and an absent legacy extension are that record when
-                    // the source stated no ASM offset.
-                    unstated = cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                        flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                        cache: None,
-                    };
-                    &unstated
-                }
-            };
+                .map(cadmpeg_ir::geometry::OffsetAsm::to_raw);
             {
                 let support = target
                     .geometry
@@ -1219,8 +1222,8 @@ fn native_procedural_surface_definition(
                             procedural.id
                         ))
                     })?;
-                let extension_flags = match extension {
-                    cadmpeg_ir::geometry::OffsetExtension::Revision { form } => {
+                let (u_sense, v_sense, extension_flags) = match &asm {
+                    Some(cadmpeg_ir::geometry::OffsetAsm::Revision { form }) => {
                         native_surface_base(bytes, "spline")?;
                         bytes.push(0x0f);
                         native_ident(bytes, "off_spl_sur")?;
@@ -1244,24 +1247,35 @@ fn native_procedural_surface_definition(
                         bytes.push(0x10);
                         return Ok(true);
                     }
-                    cadmpeg_ir::geometry::OffsetExtension::Legacy { flags, .. } => {
-                        legacy_extension_flag_run(*flags)
+                    Some(cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense,
+                        v_sense,
+                        flags,
+                        ..
+                    }) => (*u_sense, *v_sense, legacy_extension_flag_run(*flags)),
+                    // The record displaces along the cross product of the
+                    // embedded support's partial derivatives, and the support
+                    // ends at its knot rectangle. Zero senses and no extension
+                    // are that record.
+                    None => {
+                        if matches!(
+                            support.geometry.solved(),
+                            Some(SolvedSurfaceGeometry::Nurbs(nurbs)) if nurbs.normal_reversed()
+                        ) {
+                            return Err(CodecError::NotImplemented(
+                                "F3D offset surface writing does not encode a support whose normal is reversed"
+                                    .into(),
+                            ));
+                        }
+                        if definition_payload.linear_support_extension() == Some(true) {
+                            return Err(CodecError::NotImplemented(
+                                "F3D offset surface writing does not encode a support that continues in its tangent planes"
+                                    .into(),
+                            ));
+                        }
+                        (0, 0, Vec::new())
                     }
                 };
-                let u_sense = raw_asm.as_ref().map_or(Ok(0), |asm| {
-                    asm.u_sense.ok_or_else(|| {
-                        CodecError::NotImplemented(
-                            "source-less F3D offset surface requires a U sense".into(),
-                        )
-                    })
-                })?;
-                let v_sense = raw_asm.as_ref().map_or(Ok(0), |asm| {
-                    asm.v_sense.ok_or_else(|| {
-                        CodecError::NotImplemented(
-                            "source-less F3D offset surface requires a V sense".into(),
-                        )
-                    })
-                })?;
                 native_surface_base(bytes, "spline")?;
                 bytes.push(0x0f);
                 native_ident(
@@ -2285,7 +2299,8 @@ fn native_cacheless_procedural_surface_definition(
         ) {
             if construction
                 .cache
-                .form()
+                .as_ref()
+                .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
                 .is_some_and(|form| form.cache.parameterization().is_some())
             {
                 encode_native_sweep_surface(
@@ -2836,7 +2851,11 @@ fn encode_native_sweep_surface(
         solved_cache,
     } = input;
     let cache_fit_tolerance = procedural.cache_fit_tolerance();
-    if let Some(form) = &construction.cache.form() {
+    if let Some(form) = construction
+        .cache
+        .as_ref()
+        .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
+    {
         if let cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceLayout::LawDriven {
             mode,
             profile_range,
@@ -3340,13 +3359,15 @@ fn encode_native_loft(
     procedural: &cadmpeg_ir::geometry::ProceduralSurface,
     input: LoftSurfaceRecord<'_>,
 ) -> Result<(), CodecError> {
+    use cadmpeg_ir::geometry::surface_payloads::LoftClosure;
+
     let LoftSurfaceRecord {
         sections,
         layout,
         solved_cache,
     } = input;
     let (ranges, closures, singularities, mode, bridge) = match layout {
-        cadmpeg_ir::geometry::surface_payloads::LoftLayout::Revision { intervals, form } => {
+        cadmpeg_ir::geometry::surface_payloads::LoftLayout::Revision { closures, form } => {
             native_surface_base(bytes, "spline")?;
             bytes.push(0x0f);
             native_ident(bytes, "loft_spl_sur")?;
@@ -3354,9 +3375,23 @@ fn encode_native_loft(
             for section in sections {
                 native_loft_section(bytes, target, section, None)?;
             }
-            for interval in intervals {
+            // The record stores V, then U. A reversed pair is the empty
+            // interval of an open direction.
+            let [u_closure, v_closure] = closures;
+            for closure in [v_closure, u_closure] {
+                let interval = match closure {
+                    LoftClosure::Open {} => [Some(1.0), Some(0.0)],
+                    LoftClosure::Closed {
+                        interval: Some(interval),
+                    } => *interval,
+                    LoftClosure::Closed { interval: None } | LoftClosure::Periodic {} => {
+                        return Err(CodecError::malformed(
+                            "a closed direction of a revision loft states no interval",
+                        ))
+                    }
+                };
                 for bound in interval {
-                    native_optional_f64(bytes, *bound);
+                    native_optional_f64(bytes, bound);
                 }
             }
             for flag in form.flags {
@@ -3391,7 +3426,14 @@ fn encode_native_loft(
         native_f64(bytes, range[1]);
     }
     for closure in closures {
-        native_enum(bytes, *closure);
+        native_enum(
+            bytes,
+            match closure {
+                LoftClosure::Open {} => 0,
+                LoftClosure::Closed { .. } => 1,
+                LoftClosure::Periodic {} => 2,
+            },
+        );
     }
     for singularity in singularities {
         native_enum(bytes, *singularity);
@@ -5429,12 +5471,9 @@ pub(crate) fn native_procedural_curve(
         native_intcurve_base(bytes, reversed)?;
         bytes.push(0x0f);
         native_ident(bytes, name)?;
-        if let Some((tail, flag, second_flag)) = tail {
-            native_cache_first_curve_context(
-                bytes,
-                target,
-                context,
-                &cadmpeg_ir::geometry::surface_curves::CacheFirstCurveForm {
+        let cache_first = match tail {
+            Some((tail, flag, second_flag)) => Some((
+                cadmpeg_ir::geometry::surface_curves::CacheFirstCurveForm {
                     revision: tail.revision(),
                     cache: tail.cache().to_raw(),
                     support_bounds: tail
@@ -5445,8 +5484,43 @@ pub(crate) fn native_procedural_curve(
                         .map(|value| value.map(cadmpeg_ir::scalar::FiniteReal::get)),
                     extension: tail.extension(),
                 },
-                Some(solved_cache),
-            )?;
+                flag,
+                second_flag,
+            )),
+            // The context-first layout has no null slot. A curve on one support
+            // takes the cache-first layout, whose other members are the
+            // writer's: revision 1, no bounds, extension 0 and a false flag.
+            None if context
+                .sides()
+                .iter()
+                .any(|side| side.surface.is_none() || side.pcurve.is_none()) =>
+            {
+                let fit_tolerance = procedural.cache_fit_tolerance().ok_or_else(|| {
+                    CodecError::NotImplemented(
+                        "F3D surface-curve writing requires a fit tolerance where a support slot is empty"
+                            .into(),
+                    )
+                })?;
+                Some((
+                    cadmpeg_ir::geometry::surface_curves::CacheFirstCurveForm {
+                        revision: cadmpeg_ir::scalar::PositiveI64::try_from(1)
+                            .map_err(CodecError::malformed)?,
+                        cache:
+                            cadmpeg_ir::geometry::revision_forms::RevisionCacheForm::SolvedCache {
+                                fit_tolerance,
+                            },
+                        support_bounds: [[None; 4]; 2],
+                        solved_range: [None; 2],
+                        extension: 0,
+                    },
+                    false,
+                    None,
+                ))
+            }
+            None => None,
+        };
+        if let Some((form, flag, second_flag)) = cache_first {
+            native_cache_first_curve_context(bytes, target, context, &form, Some(solved_cache))?;
             bytes.push(native_bool(flag));
             if let Some(second_flag) = second_flag {
                 bytes.push(native_bool(second_flag));

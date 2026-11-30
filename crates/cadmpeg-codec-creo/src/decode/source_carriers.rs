@@ -1119,7 +1119,7 @@ mod tests {
                     None,
                     Vector3::new(0.0, 0.0, 1.0),
                     None,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .expect("valid extrusion fixture"),
             ),
@@ -1157,7 +1157,7 @@ mod tests {
                         None,
                         Vector3::new(0.0, 0.0, 1.0),
                         None,
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                     .expect("valid extrusion fixture"),
                 ),

@@ -300,11 +300,7 @@ fn typed_support_definition_supplies_the_cache_fit() {
     let definition = procedural_surface! {
         id: ProceduralSurfaceId::mint("test:model:procedural-surface#fit").unwrap(),
         definition: ProceduralSurfaceDefinition::Exact(
-            crate::geometry::surface_payloads::ExactSurfacePayload::try_new(crate::geometry::procedural_surfaces::ExactSpline::Legacy {
-                ranges: [[0.0, 4.0], [0.0, 4.0]],
-                extension: None,
-                cache: None,
-            }).unwrap()
+            crate::geometry::surface_payloads::ExactSurfacePayload::try_new(Some([[0.0, 4.0], [0.0, 4.0]]), None).unwrap()
         ),
         cache_fit_tolerance: Some(0.1),
         record_bounds: None,
@@ -350,7 +346,7 @@ fn offset_with_reparameterized_base(height: f64) -> CadIr {
             false,
             [[0.0, 1.0], [0.0, 1.0]],
             (base, [0.0, 1.0], [Some(0.0), Some(1.0)]),
-            crate::geometry::legacy_cache::CacheContract::from_form(None),
+            None,
             25.0,
             [0.0, 1.0],
         )

@@ -102,7 +102,7 @@ fn definitions() -> Vec<ProceduralCurveDefinition> {
                     [0.0, 3.0],
                     [Some(0.25), Some(2.75)],
                 ),
-                CacheContract::Revision { form },
+                Some(CacheContract::Revision { form }),
                 0.25,
                 [0.5, 2.0],
             )

@@ -68,7 +68,7 @@ use super::variable_blends::{
 };
 use super::{
     CompositeCurveSegment, CompositeCurveSegments, CompositeCurveTransition, Curve, CurveGeometry,
-    InlineCurve, InlineSurface, LegacyExtensionFlags, OffsetExtension, PlacedCurve, PlacedSurface,
+    InlineCurve, InlineSurface, LegacyExtensionFlags, OffsetAsm, PlacedCurve, PlacedSurface,
     ProceduralCurve, ProceduralSurface, RecordBounds, SolvedCurveGeometry, SolvedSurfaceGeometry,
     Surface, SurfaceGeometry,
 };
@@ -145,7 +145,7 @@ rewrite_record!(DeformableVectorFrame<R, V>, [R, V]; {vectors, parameter, flags}
 rewrite_scalar!(DirectedParameterRange);
 rewrite_scalar!(EdgeOffsetDiscriminator);
 rewrite_enum!(ExactSpline<R>, [R]; {
-    Legacy {ranges, extension, cache},
+    Legacy {extension, cache},
     Revision {intervals, extension, form},
 });
 rewrite_record!(FiniteLawFormula, []; (field0));
@@ -239,8 +239,8 @@ rewrite_enum!(LoftSubdata<R>, [R]; {
 rewrite_record!(LoftSubdataRow<R>, [R]; {parameters, columns, extra});
 rewrite_record!(LoftSubdataTable<R>, [R]; {type_code, rows, row_count, column_count});
 rewrite_record!(NetSurfaceConstruction<R, V, P>, [R, V, P]; {sections, frame_parameters, flag, directions, formulas, discontinuities, discontinuity_flag});
-rewrite_enum!(OffsetExtension<R>, [R]; {
-    Legacy {flags, cache},
+rewrite_enum!(OffsetAsm<R>, [R]; {
+    Legacy {u_sense, v_sense, flags, cache},
     Revision {form},
 });
 rewrite_enum!(OffsetSide<V>, [V]; {

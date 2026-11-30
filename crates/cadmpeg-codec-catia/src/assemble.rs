@@ -1480,13 +1480,11 @@ mod route_tests {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     surface_id,
                     2.0,
-                    cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
-                        u_sense: Some(1),
-                        v_sense: Some(1),
-                        extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                            cache: None,
-                        },
+                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense: 1,
+                        v_sense: 1,
+                        flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                        cache: None,
                     },
                 )
                 .map(|admitted_payload| {
@@ -1509,11 +1507,8 @@ mod route_tests {
         ir.geometry.procedural_surfaces[0].edit_definition(|definition| {
             *definition = ProceduralSurfaceDefinition::Exact(
                 cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::try_new(
-                    cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
-                        ranges: [[0.0, 1.0], [0.0, 1.0]],
-                        extension: None,
-                        cache: None,
-                    },
+                    Some([[0.0, 1.0], [0.0, 1.0]]),
+                    None,
                 )
                 .expect("finite ordered exact-spline fixture ranges"),
             );
@@ -1550,13 +1545,11 @@ mod route_tests {
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                         surface_id(index + 1),
                         2.0,
-                        cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
-                            u_sense: Some(1),
-                            v_sense: Some(1),
-                            extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                                flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                                cache: None,
-                            },
+                        cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                            u_sense: 1,
+                            v_sense: 1,
+                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                            cache: None,
                         },
                     )
                     .expect("valid offset fixture");

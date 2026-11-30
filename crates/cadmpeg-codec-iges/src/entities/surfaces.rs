@@ -2453,7 +2453,7 @@ pub(super) fn project(
                     None,
                     Some(source_interval),
                     false,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .and_then(|admitted_payload| {
                     Ok(ProceduralSurface::new(
@@ -2661,7 +2661,7 @@ pub(super) fn project(
                     None,
                     Some(source_interval),
                     false,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .and_then(|admitted_payload| {
                     RecordBounds::try_new([
@@ -3157,17 +3157,21 @@ pub(super) fn project(
         let [v_lower, v_upper] = v_range.finite_endpoints();
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
-        let _attached = procedural_admission.add_surface(&mut ir.geometry, &surface_id, ProceduralSurface::new(
+        let _attached = procedural_admission.add_surface(
+            &mut ir.geometry,
+            &surface_id,
+            ProceduralSurface::new(
                 crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence)),
                 ProceduralSurfaceDefinition::Exact(
-                    cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::from_legacy_intervals(
-                        u_range, v_range, None, None,
+                    cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::from_intervals(
+                        u_range, v_range,
                     ),
                 ),
                 Some(RecordBounds::from_finite([
                     u_lower, u_upper, v_lower, v_upper,
                 ])),
-            ))?;
+            ),
+        )?;
         decoded.insert(entry.sequence);
     }
 

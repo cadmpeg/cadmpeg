@@ -6243,7 +6243,7 @@ fn append_text_surface(
                         None,
                         None,
                         true,
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                 })
                 .map_err(cadmpeg_core::CodecError::malformed)?;

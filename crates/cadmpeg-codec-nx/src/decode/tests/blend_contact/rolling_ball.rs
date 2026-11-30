@@ -142,7 +142,7 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     Some(spine.clone()),
                     BlendRadiusLaw::constant(2.0).unwrap(),
                     BlendCrossSection::Circular,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .unwrap(),
             ),
@@ -713,7 +713,7 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     Some(outer_spine),
                     BlendRadiusLaw::constant(1.5).unwrap(),
                     BlendCrossSection::Circular,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .unwrap(),
             ),

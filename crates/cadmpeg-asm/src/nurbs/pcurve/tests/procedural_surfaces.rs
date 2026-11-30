@@ -588,7 +588,13 @@ fn loft_surface_walks_bridge_to_direct_cache() {
             else {
                 panic!("expected legacy loft layout")
             };
-            assert_eq!(closures, [1, 2]);
+            assert_eq!(
+                closures,
+                [
+                    cadmpeg_ir::geometry::surface_payloads::LoftClosure::Closed { interval: None },
+                    cadmpeg_ir::geometry::surface_payloads::LoftClosure::Periodic {},
+                ]
+            );
             assert_eq!(singularities, [3, 4]);
             assert_eq!(mode, 7);
             assert_eq!(bridge.len(), 5);
@@ -684,12 +690,9 @@ fn exact_surface_uses_leading_cache_ranges_then_extension() {
             let fit_tolerance = decoded.legacy_cache_fit_tolerance().expect("fit tolerance");
             let (definition, _) = decoded.into_parts();
             let DecodedProceduralSurfaceDefinition::Exact {
-                spline:
-                    cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
-                        ranges,
-                        extension,
-                        ..
-                    },
+                parameter_ranges: Some(ranges),
+                asm:
+                    cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy { extension, .. },
             } = definition
             else {
                 panic!("expected legacy exact surface");
@@ -699,7 +702,7 @@ fn exact_surface_uses_leading_cache_ranges_then_extension() {
             assert!((ranges[0][1] - 2.0).abs() < f64::EPSILON);
             assert!((ranges[1][0] - -3.0).abs() < f64::EPSILON);
             assert!((ranges[1][1] - 4.0).abs() < f64::EPSILON);
-            assert_eq!(extension, Some(9));
+            assert_eq!(extension, 9);
             assert!((fit_tolerance - 0.01).abs() < f64::EPSILON * 10.0);
         }
     }
