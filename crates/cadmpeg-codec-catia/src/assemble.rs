@@ -1483,7 +1483,6 @@ mod route_tests {
                     cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
                         u_sense: Some(1),
                         v_sense: Some(1),
-                        linear_support_extension: Some(false),
                         extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
                             flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                             cache: None,
@@ -1554,7 +1553,6 @@ mod route_tests {
                         cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
                             u_sense: Some(1),
                             v_sense: Some(1),
-                            linear_support_extension: Some(false),
                             extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
                                 flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                                 cache: None,

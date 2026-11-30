@@ -746,7 +746,6 @@ fn nx_offset_feature_requires_one_output_image_and_one_exact_distance() {
                         cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
                             u_sense: Some(1),
                             v_sense: Some(1),
-                            linear_support_extension: Some(false),
                             extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
                                 flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                                 cache: None,
@@ -881,7 +880,6 @@ fn nx_thicken_feature_uses_the_magnitude_of_one_owned_offset_distance() {
                         cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
                             u_sense: Some(1),
                             v_sense: Some(1),
-                            linear_support_extension: Some(false),
                             extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
                                 flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                                 cache: None,
@@ -1006,7 +1004,6 @@ fn nx_thicken_symmetric_offsets_require_identical_support_sets() {
                         cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
                             u_sense: Some(1),
                             v_sense: Some(1),
-                            linear_support_extension: Some(false),
                             extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
                                 flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                                 cache: None,
@@ -1271,7 +1268,6 @@ fn feature_projection_index_matches_the_owned_procedural_scan() {
                     cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
                         u_sense: Some(1),
                         v_sense: Some(1),
-                        linear_support_extension: Some(false),
                         extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
                             flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                             cache: None,

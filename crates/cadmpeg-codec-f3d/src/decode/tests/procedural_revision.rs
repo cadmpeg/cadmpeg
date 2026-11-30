@@ -101,9 +101,8 @@ fn generated_revision_exact_surface_carries_two_unextended_intervals() {
 
 #[test]
 fn generated_revision_loft_surface_carries_one_nonempty_wrap_interval() {
-    use cadmpeg_ir::geometry::procedural_surfaces::{
-        ProceduralSurfaceDefinition, SplineSurfaceParameters,
-    };
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::LoftLayout;
 
     // First wrap interval non-empty [0,1]; second reversed [1,0] = empty.
     let smbh = synthetic_revision_surface_smbh("loft_spl_sur", |surface| {
@@ -147,14 +146,10 @@ fn generated_revision_loft_surface_carries_one_nonempty_wrap_interval() {
     let ProceduralSurfaceDefinition::Loft(definition_payload) = procedural.definition() else {
         panic!("expected loft definition");
     };
-    let parameters = definition_payload.parameters().to_raw();
-
-    assert_eq!(
-        &parameters,
-        &SplineSurfaceParameters::RevisionRanges {
-            intervals: [[Some(0.0), Some(1.0)], [Some(1.0), Some(0.0)]],
-        }
-    );
+    let LoftLayout::Revision { intervals, .. } = definition_payload.layout().to_raw() else {
+        panic!("expected revision loft layout");
+    };
+    assert_eq!(intervals, [[Some(0.0), Some(1.0)], [Some(1.0), Some(0.0)]]);
     assert_revision_surface_round_trip(smbh, "loft");
 }
 

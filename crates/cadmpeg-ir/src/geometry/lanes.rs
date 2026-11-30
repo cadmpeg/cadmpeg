@@ -32,7 +32,7 @@ use super::lofts::{
     ScaledCompoundLoftConstruction, ScaledCompoundLoftShape,
 };
 use super::procedural_curves::{CompoundComponent, DeformableCurveData};
-use super::procedural_surfaces::{ExactSpline, SplineSurfaceParameters, TaperSurfaceKind};
+use super::procedural_surfaces::{ExactSpline, TaperSurfaceKind};
 use super::revision_forms::{
     RevisionCacheForm, RevisionSurfaceForm, RevisionSurfaceParameterization, VariableBlendCache,
 };
@@ -43,6 +43,7 @@ use super::surface_curves::{
     CacheFirstCurveForm, CacheFirstCurveParameterization, ProjectionTail, SpringLayout,
     SpringPcurve, SpringSupport,
 };
+use super::surface_payloads::LoftLayout;
 use super::sweep_surfaces::{SweepRevisionForm, SweepSurfaceConstruction, SweepSurfaceLayout};
 use super::variable_blends::{
     VariableBlendConstruction, VariableBlendCrossSection, VariableBlendInterpolationPoint,
@@ -300,30 +301,59 @@ impl OffsetExtension<FiniteReal> {
     }
 }
 
-impl SplineSurfaceParameters {
-    /// The parameters with admitted intervals.
-    pub(super) fn admit(self) -> Option<SplineSurfaceParameters<FiniteReal>> {
+impl LoftLayout {
+    /// The record with admitted ranges, intervals, bridge and form.
+    pub(super) fn admit(self) -> Option<LoftLayout<FiniteReal>> {
         Some(match self {
-            Self::OrderedRanges { ranges } => SplineSurfaceParameters::OrderedRanges {
+            Self::Legacy {
+                ranges,
+                closures,
+                singularities,
+                mode,
+                bridge,
+                cache,
+            } => LoftLayout::Legacy {
                 ranges: FiniteReal::grid(ranges)?,
+                closures,
+                singularities,
+                mode,
+                bridge: bridge
+                    .into_iter()
+                    .map(LoftBridgeToken::admit)
+                    .collect::<Option<_>>()?,
+                cache,
             },
-            Self::RevisionRanges { intervals } => SplineSurfaceParameters::RevisionRanges {
+            Self::Revision { intervals, form } => LoftLayout::Revision {
                 intervals: FiniteReal::optional_grid(intervals)?,
+                form: Box::new((*form).admit()?),
             },
         })
     }
 }
 
-impl SplineSurfaceParameters<FiniteReal> {
-    /// The parameters with raw intervals.
+impl LoftLayout<FiniteReal> {
+    /// The record with raw ranges, intervals, bridge and form.
     #[must_use]
-    pub fn to_raw(&self) -> SplineSurfaceParameters {
+    pub fn to_raw(&self) -> LoftLayout {
         match self {
-            Self::OrderedRanges { ranges } => SplineSurfaceParameters::OrderedRanges {
+            Self::Legacy {
+                ranges,
+                closures,
+                singularities,
+                mode,
+                bridge,
+                cache,
+            } => LoftLayout::Legacy {
                 ranges: FiniteReal::raw_grid(*ranges),
+                closures: *closures,
+                singularities: *singularities,
+                mode: *mode,
+                bridge: bridge.iter().map(LoftBridgeToken::to_raw).collect(),
+                cache: *cache,
             },
-            Self::RevisionRanges { intervals } => SplineSurfaceParameters::RevisionRanges {
+            Self::Revision { intervals, form } => LoftLayout::Revision {
                 intervals: FiniteReal::raw_optional_grid(*intervals),
+                form: Box::new(form.to_raw()),
             },
         }
     }

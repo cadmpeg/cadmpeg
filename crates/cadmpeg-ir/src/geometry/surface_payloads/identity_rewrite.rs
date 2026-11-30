@@ -23,13 +23,13 @@ rewrite_record!(G2BlendSurfacePayload, []; {construction, cache});
 rewrite_record!(LawSurfacePayload, []; {construction});
 rewrite_record!(LinearSweepSurfaceConstruction, []; {directrix, direction});
 rewrite_enum!(LoftLayout<R>, [R]; {
-    Legacy {closures, singularities, mode, bridge, cache},
-    Revision {form},
+    Legacy {ranges, closures, singularities, mode, bridge, cache},
+    Revision {intervals, form},
 });
-rewrite_record!(LoftSurfacePayload, []; {sections, parameters, layout});
+rewrite_record!(LoftSurfacePayload, []; {sections, layout});
 rewrite_record!(NetSurfacePayload, []; {construction, cache});
-rewrite_record!(OffsetAsm<R>, [R]; {u_sense, v_sense, linear_support_extension, extension});
-rewrite_record!(OffsetSurfaceConstruction, []; {support, distance, cache, asm});
+rewrite_record!(OffsetAsm<R>, [R]; {u_sense, v_sense, extension});
+rewrite_record!(OffsetSurfaceConstruction, []; {support, distance, linear_support_extension, cache, asm});
 rewrite_scalar!(OrderedOptionalRange);
 rewrite_record!(ParallelOffsetSurfaceConstruction, []; {support, distance, self_intersect});
 rewrite_record!(RevolutionSurfaceConstruction, []; {directrix, axis_origin, axis_direction, angular_interval, angular_parameter_interval, parameter_interval, transposed, cache});

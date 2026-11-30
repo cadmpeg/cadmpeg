@@ -796,31 +796,13 @@ fn native_procedural_surface_definition(
                 .sections()
                 .each_ref()
                 .map(cadmpeg_ir::geometry::lofts::LoftSection::to_raw);
-            let revision_form = definition_payload
-                .revision_form()
-                .map(cadmpeg_ir::geometry::lofts::LoftRevisionForm::to_raw);
-            let parameters = definition_payload.parameters().to_raw();
-            let closures = definition_payload.closures();
-            let singularities = definition_payload.singularities();
-            let mode = definition_payload.mode();
-            let bridge = definition_payload.bridge().map(|bridge| {
-                bridge
-                    .iter()
-                    .map(cadmpeg_ir::geometry::lofts::LoftBridgeToken::to_raw)
-                    .collect::<Vec<_>>()
-            });
             encode_native_loft(
                 bytes,
                 target,
                 procedural,
                 crate::writer::generate::native_geometry::LoftSurfaceRecord {
                     sections: &sections,
-                    revision_form: revision_form.as_ref(),
-                    parameters: &parameters,
-                    closures,
-                    singularities,
-                    mode,
-                    bridge: bridge.as_deref(),
+                    layout: &definition_payload.layout().to_raw(),
                     solved_cache: Some(solved_cache),
                 },
             )?;
@@ -2341,26 +2323,18 @@ fn native_cacheless_procedural_surface_definition(
         }
     }
     if let ProceduralSurfaceDefinition::Loft(definition_payload) = procedural.definition() {
-        if let (sections, Some(form), parameters) = (
-            definition_payload.sections(),
-            definition_payload.revision_form(),
-            definition_payload.parameters(),
-        ) {
+        if let Some(form) = definition_payload.revision_form() {
             if form.cache.parameterization().is_some() {
                 encode_native_loft(
                     bytes,
                     target,
                     procedural,
                     crate::writer::generate::native_geometry::LoftSurfaceRecord {
-                        sections: &sections
+                        sections: &definition_payload
+                            .sections()
                             .each_ref()
                             .map(cadmpeg_ir::geometry::lofts::LoftSection::to_raw),
-                        revision_form: Some(&form.to_raw()),
-                        parameters: &parameters.to_raw(),
-                        closures: None,
-                        singularities: None,
-                        mode: None,
-                        bridge: None,
+                        layout: &definition_payload.layout().to_raw(),
                         solved_cache: None,
                     },
                 )?;
@@ -3356,18 +3330,7 @@ fn encode_native_sweep_surface(
 #[derive(Clone, Copy)]
 struct LoftSurfaceRecord<'a> {
     sections: &'a [cadmpeg_ir::geometry::lofts::LoftSection; 2],
-    revision_form: Option<&'a cadmpeg_ir::geometry::lofts::LoftRevisionForm>,
-    parameters: &'a cadmpeg_ir::geometry::procedural_surfaces::SplineSurfaceParameters,
-    /// Legacy closure codes. The revision form does not state them; the
-    /// legacy encode writes `[0, 0]` when this is absent.
-    closures: Option<&'a [i64; 2]>,
-    /// Legacy singularity codes. The legacy encode writes `[0, 0]` when this
-    /// is absent.
-    singularities: Option<&'a [i64; 2]>,
-    /// Legacy mode. The legacy encode writes `0` when this is absent.
-    mode: Option<i64>,
-    /// Legacy bridge tokens. The legacy encode writes none when this is absent.
-    bridge: Option<&'a [cadmpeg_ir::geometry::lofts::LoftBridgeToken]>,
+    layout: &'a cadmpeg_ir::geometry::surface_payloads::LoftLayout,
     solved_cache: Option<&'a NurbsSurface>,
 }
 
@@ -3379,60 +3342,45 @@ fn encode_native_loft(
 ) -> Result<(), CodecError> {
     let LoftSurfaceRecord {
         sections,
-        revision_form,
-        parameters,
-        closures,
-        singularities,
-        mode,
-        bridge,
+        layout,
         solved_cache,
     } = input;
-    if let Some(form) = revision_form {
-        let cadmpeg_ir::geometry::procedural_surfaces::SplineSurfaceParameters::RevisionRanges {
-            intervals,
-        } = parameters
-        else {
-            return Err(CodecError::Malformed(
-                "revision-gated loft requires revision-native parameter ranges".into(),
-            ));
-        };
-        native_surface_base(bytes, "spline")?;
-        bytes.push(0x0f);
-        native_ident(bytes, "loft_spl_sur")?;
-        native_i64(bytes, form.revision.get());
-        for section in sections {
-            native_loft_section(bytes, target, section, None)?;
-        }
-        for interval in intervals {
-            for bound in interval {
-                native_optional_f64(bytes, *bound);
+    let (ranges, closures, singularities, mode, bridge) = match layout {
+        cadmpeg_ir::geometry::surface_payloads::LoftLayout::Revision { intervals, form } => {
+            native_surface_base(bytes, "spline")?;
+            bytes.push(0x0f);
+            native_ident(bytes, "loft_spl_sur")?;
+            native_i64(bytes, form.revision.get());
+            for section in sections {
+                native_loft_section(bytes, target, section, None)?;
             }
+            for interval in intervals {
+                for bound in interval {
+                    native_optional_f64(bytes, *bound);
+                }
+            }
+            for flag in form.flags {
+                bytes.push(native_bool(flag));
+            }
+            for value in form.ints {
+                native_i64(bytes, value);
+            }
+            native_revision_tail_head(bytes, "loft surface", &form.cache, solved_cache)?;
+            native_revision_tail_discontinuities(bytes, &form.discontinuities)?;
+            bytes.push(native_bool(form.tail_flag));
+            bytes.push(0x10);
+            return Ok(());
         }
-        for flag in form.flags {
-            bytes.push(native_bool(flag));
-        }
-        for value in form.ints {
-            native_i64(bytes, value);
-        }
-        native_revision_tail_head(bytes, "loft surface", &form.cache, solved_cache)?;
-        native_revision_tail_discontinuities(bytes, &form.discontinuities)?;
-        bytes.push(native_bool(form.tail_flag));
-        bytes.push(0x10);
-        return Ok(());
-    }
-    native_surface_base(bytes, "spline")?;
-    let cadmpeg_ir::geometry::procedural_surfaces::SplineSurfaceParameters::OrderedRanges {
-        ranges,
-    } = parameters
-    else {
-        return Err(CodecError::Malformed(
-            "legacy loft requires ordered parameter ranges".into(),
-        ));
+        cadmpeg_ir::geometry::surface_payloads::LoftLayout::Legacy {
+            ranges,
+            closures,
+            singularities,
+            mode,
+            bridge,
+            cache: _,
+        } => (ranges, closures, singularities, mode, bridge),
     };
-    let closures = closures.unwrap_or(&[0, 0]);
-    let singularities = singularities.unwrap_or(&[0, 0]);
-    let mode = mode.unwrap_or(0);
-    let bridge = bridge.unwrap_or(&[]);
+    native_surface_base(bytes, "spline")?;
     bytes.push(0x0f);
     native_ident(bytes, "loft_spl_sur")?;
     for (section, range) in sections.iter().zip(ranges) {
@@ -3448,7 +3396,7 @@ fn encode_native_loft(
     for singularity in singularities {
         native_enum(bytes, *singularity);
     }
-    native_i64(bytes, mode);
+    native_i64(bytes, *mode);
     for token in bridge {
         match token {
             cadmpeg_ir::geometry::lofts::LoftBridgeToken::Boolean(value) => {

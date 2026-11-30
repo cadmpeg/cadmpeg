@@ -543,8 +543,8 @@ pub enum DeformableCurveSource {
 
 /// ASM intersection record: the boolean that follows the discontinuity arrays.
 ///
-/// `None` on [`ProceduralCurveDefinition::Intersection`] means the source did
-/// not state that record. A stated `false` stays `false`.
+/// An intersection states it only where the source did. A stated `false`
+/// stays `false`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
 )]
@@ -593,7 +593,7 @@ pub enum ProceduralCurveDefinition {
     Intersection {
         /// Shared surfaces, UV curves, interval, and discontinuity metadata.
         context: IntcurveSupportContext,
-        /// ASM intersection record. `None` means the source did not state one.
+        /// ASM intersection record, absent when the source states none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         asm: Option<IntersectionAsm>,
         /// Solved-cache fit contract this construction states itself.

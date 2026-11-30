@@ -118,6 +118,7 @@
             "definition": {
               "distance": 2.5,
               "kind": "offset",
+              "linear_support_extension": true,
               "support": "nx:s0:surf#0"
             },
             "id": "nx:s0:offset#0",

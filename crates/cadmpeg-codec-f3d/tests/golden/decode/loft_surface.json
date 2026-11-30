@@ -822,8 +822,8 @@
                 ]
               }
             ],
-            "parameters": {
-              "kind": "ordered_ranges",
+            "layout": {
+              "kind": "legacy",
               "ranges": [
                 [
                   -1.0,
@@ -833,10 +833,7 @@
                   -3.0,
                   4.0
                 ]
-              ]
-            },
-            "layout": {
-              "kind": "legacy",
+              ],
               "closures": [
                 1,
                 2

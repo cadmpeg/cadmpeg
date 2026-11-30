@@ -31,8 +31,8 @@ use crate::geometry::revision_forms::{
 };
 use crate::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
 use crate::geometry::{
-    CurveGeometry, LegacyExtensionFlags, OffsetExtension, ProceduralSurface, RecordBounds,
-    SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    CurveGeometry, ProceduralSurface, RecordBounds, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    SurfaceGeometry,
 };
 use crate::ids::{CurveId, EdgeId, PointId, ProceduralSurfaceId, SurfaceId, VertexId};
 use crate::math::{Point2, Point3, Vector3};
@@ -1201,7 +1201,7 @@ fn linear_offset_support_extension_uses_the_boundary_tangent_plane() {
     ];
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: construction,
-        definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(support_id, 0.0, crate::geometry::surface_payloads::OffsetAsm { u_sense: None, v_sense: None, linear_support_extension: Some(true), extension: OffsetExtension::Legacy { flags: LegacyExtensionFlags::Absent {}, cache: None } }).unwrap()),
+        definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(support_id, crate::scalar::FiniteReal::new(0.0).unwrap()).with_linear_support_extension(true)),
         cache_fit_tolerance: None,
         record_bounds: None,
     });

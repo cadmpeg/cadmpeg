@@ -885,7 +885,8 @@ pub(super) fn try_decode_geometry(
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                     support,
                     offset.state.distance(),
-                );
+                )
+                .with_linear_support_extension(true);
             let mut definition = ProceduralSurfaceDefinition::Offset(admitted_payload);
             if let Some(tolerance) = cache_fit_tolerance {
                 let cache = cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(tolerance)

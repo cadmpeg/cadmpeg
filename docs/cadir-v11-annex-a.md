@@ -1793,7 +1793,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "maxItems": 2
         },
         "extension": {
-          "description": "ASM extension integer read after the ranges.\n\n`None` means the source did not state one. A stated zero stays\nzero: absence and zero are different facts.",
+          "description": "ASM extension integer read after the ranges, absent when the\nsource states none. A stated zero stays zero.",
           "type": "integer",
           "format": "int64"
         },
@@ -2435,7 +2435,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 
 ```json
 {
-  "description": "ASM intersection record: the boolean that follows the discontinuity arrays.\n\n`None` on [`ProceduralCurveDefinition::Intersection`] means the source did\nnot state that record. A stated `false` stays `false`.",
+  "description": "ASM intersection record: the boolean that follows the discontinuity arrays.\n\nAn intersection states it only where the source did. A stated `false`\nstays `false`.",
   "type": "object",
   "properties": {
     "discontinuity_flag": {
@@ -3263,15 +3263,30 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 
 ```json
 {
-  "description": "ASM loft record.\n\nThe legacy arm states closure codes, singularity codes, a mode, bridge\ntokens, and an optional solved-cache tolerance. The revision arm states\nthe revision form and states no closure codes. A reader of an ASM loft\nrecord is what fills either arm.",
+  "description": "ASM loft record, filled only by a reader of one. Each arm states the\nparameter intervals of its own layout.",
   "oneOf": [
     {
-      "description": "Pre-revision ASM loft fields.",
+      "description": "Pre-revision loft record.",
       "type": "object",
       "properties": {
         "kind": {
           "type": "string",
           "const": "legacy"
+        },
+        "ranges": {
+          "description": "Ordered U and V parameter intervals.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 2,
+          "maxItems": 2
         },
         "closures": {
           "description": "Native closure codes of the two parameter directions.",
@@ -3306,13 +3321,14 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           }
         },
         "cache": {
-          "description": "Solved-cache fit contract this legacy record states, absent when\nthe record stated none.",
+          "description": "Solved-cache fit contract, absent when the record states none.",
           "$ref": "#/$defs/LegacyCache"
         }
       },
       "additionalProperties": false,
       "required": [
         "kind",
+        "ranges",
         "closures",
         "singularities",
         "mode",
@@ -3320,21 +3336,40 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       ]
     },
     {
-      "description": "Revision-gated ASM loft form. This arm states no closure codes.",
+      "description": "Revision-gated loft record. It holds no closure codes, singularity\ncodes, mode or bridge.",
       "type": "object",
       "properties": {
         "kind": {
           "type": "string",
           "const": "revision"
         },
+        "intervals": {
+          "description": "Wrap intervals in record order, V then U, each an ordered\n`[lo, hi]` pair of optional bounds. A reversed pair (`lo > hi`) is\nthe empty interval: the surface is not closed in that direction. A\nnull bound is a false bound-presence flag.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
         "form": {
-          "description": "Revision-gated loft form.",
+          "description": "Revision-gated form.",
           "$ref": "#/$defs/LoftRevisionForm"
         }
       },
       "additionalProperties": false,
       "required": [
         "kind",
+        "intervals",
         "form"
       ]
     }
@@ -4138,10 +4173,11 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `OffsetAsmWire`
+### `OffsetAsm`
 
 ```json
 {
+  "description": "ASM offset record: senses and the extension, filled only by a reader of\none. An absent sense is one the record does not state.",
   "type": "object",
   "properties": {
     "u_sense": {
@@ -4153,10 +4189,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "description": "Native V parameter-direction sense enum, when the record carries it.",
       "type": "integer",
       "format": "int64"
-    },
-    "linear_support_extension": {
-      "description": "Whether the support continues as ruled linear strips outside its\nactive NURBS rectangle, when the record states that fact.",
-      "type": "boolean"
     },
     "extension": {
       "description": "Legacy conditional extension flags or the revision-gated form.",
@@ -5333,7 +5365,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/IntcurveSupportContext"
         },
         "asm": {
-          "description": "ASM intersection record. `None` means the source did not state one.",
+          "description": "ASM intersection record, absent when the source states none.",
           "$ref": "#/$defs/IntersectionAsm"
         },
         "cache": {
@@ -6059,7 +6091,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       ]
     },
     {
-      "description": "Native loft defined by two section graphs and an ASM loft record.\n\nThe record is either the legacy closure fields or the revision form.\nThe revision form states no closure codes.",
+      "description": "Native loft defined by two section graphs and an ASM loft record.",
       "type": "object",
       "properties": {
         "kind": {
@@ -6075,12 +6107,8 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "minItems": 2,
           "maxItems": 2
         },
-        "parameters": {
-          "description": "Spline surface parameters.",
-          "$ref": "#/$defs/SplineSurfaceParameters"
-        },
         "layout": {
-          "description": "ASM loft record. The legacy arm pairs with ordered parameter ranges.\nThe revision arm pairs with revision ranges and stores no closures.",
+          "description": "ASM loft record.",
           "$ref": "#/$defs/LoftLayout"
         }
       },
@@ -6088,7 +6116,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "required": [
         "kind",
         "sections",
-        "parameters",
         "layout"
       ]
     },
@@ -6605,13 +6632,17 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "type": "number",
           "format": "double"
         },
+        "linear_support_extension": {
+          "description": "Whether the support continues as ruled linear strips outside its\nactive NURBS rectangle, absent when the source states no continuation.",
+          "type": "boolean"
+        },
         "cache": {
           "description": "Solved-cache fit contract stated apart from an ASM offset record.",
           "$ref": "#/$defs/LegacyCache"
         },
         "asm": {
           "description": "ASM offset record, when a reader took one.",
-          "$ref": "#/$defs/OffsetAsmWire"
+          "$ref": "#/$defs/OffsetAsm"
         }
       },
       "additionalProperties": false,
@@ -9438,79 +9469,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "additionalProperties": false,
       "required": [
         "kind"
-      ]
-    }
-  ]
-}
-```
-
-### `SplineSurfaceParameters`
-
-```json
-{
-  "description": "Parameter fields carried by exact and loft spline-surface constructions.",
-  "oneOf": [
-    {
-      "description": "Ordered semantic U and V intervals in the legacy layout.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "ordered_ranges"
-        },
-        "ranges": {
-          "description": "Ordered U and V intervals.",
-          "type": "array",
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "number",
-              "format": "double"
-            },
-            "minItems": 2,
-            "maxItems": 2
-          },
-          "minItems": 2,
-          "maxItems": 2
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "ranges"
-      ]
-    },
-    {
-      "description": "Two parameter intervals in a revision-gated layout, each stored as an\nordered `[lo, hi]` pair of optional bounds. For exact and t-spline\nsurfaces these are the surface's unextended (pre-extension) parameter\nranges; for loft surfaces they are wrap ranges, where a reversed pair\n(`lo > hi`) encodes an empty interval (no wrap). `None` is a false\nbound-presence flag.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "revision_ranges"
-        },
-        "intervals": {
-          "description": "Two parameter intervals in serialized field order.",
-          "type": "array",
-          "items": {
-            "type": "array",
-            "items": {
-              "type": [
-                "number",
-                "null"
-              ],
-              "format": "double"
-            },
-            "minItems": 2,
-            "maxItems": 2
-          },
-          "minItems": 2,
-          "maxItems": 2
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "intervals"
       ]
     }
   ]

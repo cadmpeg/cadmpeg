@@ -559,7 +559,6 @@ fn emit_carrier_surface(
                         cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
                             u_sense,
                             v_sense,
-                            linear_support_extension: None,
                             extension,
                         },
                     )
@@ -1090,8 +1089,8 @@ fn emit_loft_surface(
         } => ProceduralSurfaceDefinition::Loft(
             cadmpeg_ir::geometry::surface_payloads::LoftSurfacePayload::try_new(
                 sections,
-                cadmpeg_ir::geometry::procedural_surfaces::SplineSurfaceParameters::OrderedRanges { ranges },
                 cadmpeg_ir::geometry::surface_payloads::LoftLayout::Legacy {
+                    ranges,
                     closures,
                     singularities,
                     mode,
@@ -1104,8 +1103,7 @@ fn emit_loft_surface(
         EmbeddedLoftLayout::Revision(form, intervals) => ProceduralSurfaceDefinition::Loft(
             cadmpeg_ir::geometry::surface_payloads::LoftSurfacePayload::try_new(
                 sections,
-                cadmpeg_ir::geometry::procedural_surfaces::SplineSurfaceParameters::RevisionRanges { intervals },
-                cadmpeg_ir::geometry::surface_payloads::LoftLayout::Revision { form: *form },
+                cadmpeg_ir::geometry::surface_payloads::LoftLayout::Revision { intervals, form },
             )
             .map_err(cadmpeg_core::CodecError::malformed)?,
         ),

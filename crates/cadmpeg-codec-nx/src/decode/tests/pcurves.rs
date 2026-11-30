@@ -1589,7 +1589,6 @@ fn saved_offset_cache_retains_its_procedural_lineage() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
                     u_sense: Some(0),
                     v_sense: Some(0),
-                    linear_support_extension: Some(false),
                     extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
                         flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                         cache: Some(
@@ -1740,7 +1739,6 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
                     cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
                         u_sense: Some(0),
                         v_sense: Some(0),
-                        linear_support_extension: Some(false),
                         extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
                             flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                             cache: None,

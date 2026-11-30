@@ -65,7 +65,6 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
                     cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
                         u_sense: Some(0),
                         v_sense: Some(0),
-                        linear_support_extension: Some(false),
                         extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
                             flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                             cache: None,
@@ -136,19 +135,9 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
 
     ir.geometry.procedural_surfaces[1].edit_definition(|definition| {
         if let ProceduralSurfaceDefinition::Offset(definition_payload) = definition {
-            {
-                let replacement = true;
-                edit::replace(definition_payload, |previous| {
-                    let mut asm = previous.asm().expect("stated ASM form").to_raw();
-                    asm.linear_support_extension = Some(replacement);
-                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
-                        previous.support().clone(),
-                        previous.distance().get(),
-                        asm,
-                    )
-                })
-                .unwrap();
-            };
+            *definition_payload = definition_payload
+                .clone()
+                .with_linear_support_extension(true);
         }
     });
     assert!(!parameterization_equivalent_surfaces(
@@ -158,19 +147,6 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
     ));
     ir.geometry.procedural_surfaces[1].edit_definition(|definition| {
         if let ProceduralSurfaceDefinition::Offset(definition_payload) = definition {
-            {
-                let replacement = false;
-                edit::replace(definition_payload, |previous| {
-                    let mut asm = previous.asm().expect("stated ASM form").to_raw();
-                    asm.linear_support_extension = Some(replacement);
-                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
-                        previous.support().clone(),
-                        previous.distance().get(),
-                        asm,
-                    )
-                })
-                .unwrap();
-            };
             {
                 let replacement = 31.0;
                 edit::replace(definition_payload, |previous| {
@@ -223,7 +199,6 @@ fn cyclic_offset_supports_are_not_parameterization_equivalent() {
                     cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
                         u_sense: Some(0),
                         v_sense: Some(0),
-                        linear_support_extension: Some(false),
                         extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
                             flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                             cache: None,

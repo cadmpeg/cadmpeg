@@ -41,9 +41,7 @@ use super::procedural_curves::{
     DirectedParameterRange, IntersectionAsm, ProceduralCurveDefinition, SupportPcurve,
     VectorOffsetRoles,
 };
-use super::procedural_surfaces::{
-    ExactSpline, ProceduralSurfaceDefinition, SplineSurfaceParameters, TaperSurfaceKind,
-};
+use super::procedural_surfaces::{ExactSpline, ProceduralSurfaceDefinition, TaperSurfaceKind};
 use super::revision_forms::{
     RevisionCacheForm, RevisionCompoundLoftConstruction, RevisionCompoundLoftTail,
     RevisionG2BlendConstruction, RevisionSurfaceForm, RevisionSurfaceParameterization,
@@ -391,10 +389,6 @@ rewrite_enum!(SolvedSurfaceGeometry, []; {
     Polygonal(field0),
     Transformed(field0),
     Unknown {record},
-});
-rewrite_enum!(SplineSurfaceParameters<R>, [R]; {
-    OrderedRanges {ranges},
-    RevisionRanges {intervals},
 });
 rewrite_enum!(SpringLayout<R, I>, [R, I]; {
     ContextFirst {supports, first_pcurve, second_pcurve, parameter_range, discontinuities, discontinuity_flag, cache},

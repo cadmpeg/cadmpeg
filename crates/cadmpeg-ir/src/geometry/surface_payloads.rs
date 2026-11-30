@@ -15,8 +15,8 @@ use super::lofts::{
 };
 use super::procedural_curves::CompoundComponent;
 use super::procedural_curves::DirectedParameterRange;
+use super::procedural_surfaces::ExactSpline;
 use super::procedural_surfaces::TaperSurfaceKind;
-use super::procedural_surfaces::{ExactSpline, SplineSurfaceParameters};
 use super::revision_forms::RevisionSurfaceForm;
 use super::skin_surfaces::{NetSurfaceConstruction, SkinSurfaceConstruction};
 use super::sweep_surfaces::SweepSurfaceConstruction;
@@ -635,57 +635,32 @@ impl TryFrom<RevolutionSurfaceConstructionWire> for RevolutionSurfaceConstructio
     }
 }
 
-/// ASM offset record: senses, the linear-strip flag, and the extension.
-///
-/// A reader of an ASM offset record is what fills this. `None` on a flag
-/// means that record did not state it. A stated false stays false.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
+/// ASM offset record: senses and the extension, filled only by a reader of
+/// one. An absent sense is one the record does not state.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[serde(
+    deny_unknown_fields,
+    bound(deserialize = "R: serde::de::DeserializeOwned")
+)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
 pub struct OffsetAsm<R = f64> {
-    /// Native U parameter-direction sense enum, when the record carries it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub u_sense: Option<i64>,
-    /// Native V parameter-direction sense enum, when the record carries it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub v_sense: Option<i64>,
-    /// Whether the support continues as ruled linear strips outside its
-    /// active NURBS rectangle, when the record states that fact.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub linear_support_extension: Option<bool>,
-    /// Legacy conditional extension flags or the revision-gated form.
-    pub extension: OffsetExtension<R>,
-}
-
-#[derive(Debug, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-struct OffsetAsmWire {
     /// Native U parameter-direction sense enum, when the record carries it.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_u_sense"
     )]
-    u_sense: Option<i64>,
+    pub u_sense: Option<i64>,
     /// Native V parameter-direction sense enum, when the record carries it.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_v_sense"
     )]
-    v_sense: Option<i64>,
-    /// Whether the support continues as ruled linear strips outside its
-    /// active NURBS rectangle, when the record states that fact.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_linear_support_extension"
-    )]
-    linear_support_extension: Option<bool>,
+    pub v_sense: Option<i64>,
     /// Legacy conditional extension flags or the revision-gated form.
-    extension: OffsetExtension,
+    pub extension: OffsetExtension<R>,
 }
 
 /// Admitted offset surface parameters.
@@ -701,6 +676,14 @@ pub struct OffsetSurfaceConstruction {
     support: SurfaceId,
     /// Signed offset distance, in document length units.
     distance: FiniteReal,
+    /// Whether the support continues as ruled linear strips outside its
+    /// active NURBS rectangle, absent when the source states no continuation.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_linear_support_extension"
+    )]
+    linear_support_extension: Option<bool>,
     /// Solved-cache fit contract stated apart from an ASM offset record.
     #[serde(
         default,
@@ -725,6 +708,14 @@ struct OffsetSurfaceConstructionWire {
     support: SurfaceId,
     /// Signed offset distance, in document length units.
     distance: f64,
+    /// Whether the support continues as ruled linear strips outside its
+    /// active NURBS rectangle, absent when the source states no continuation.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_linear_support_extension"
+    )]
+    linear_support_extension: Option<bool>,
     /// Solved-cache fit contract stated apart from an ASM offset record.
     #[serde(
         default,
@@ -738,7 +729,7 @@ struct OffsetSurfaceConstructionWire {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_offset_asm"
     )]
-    asm: Option<OffsetAsmWire>,
+    asm: Option<OffsetAsm>,
 }
 
 impl OffsetSurfaceConstruction {
@@ -776,6 +767,7 @@ impl OffsetSurfaceConstruction {
             distance: FiniteReal::new(distance).ok_or(ProceduralGeometryError::Payload(
                 "Offset.distance is not finite",
             ))?,
+            linear_support_extension: None,
             cache: None,
             asm: Some(asm),
         })
@@ -787,36 +779,18 @@ impl OffsetSurfaceConstruction {
         Self {
             support,
             distance,
+            linear_support_extension: None,
             cache: None,
             asm: None,
         }
     }
 
-    /// Build an offset that states a legacy ASM extension. The distance type
-    /// states finiteness, and a legacy extension has no condition of its own,
-    /// so nothing is checked. The fit tolerance on that extension is the
-    /// record's own cache, not the construction cache.
+    /// State whether the support continues as ruled linear strips outside its
+    /// active NURBS rectangle.
     #[must_use]
-    pub const fn legacy(
-        support: SurfaceId,
-        distance: FiniteReal,
-        u_sense: Option<i64>,
-        v_sense: Option<i64>,
-        linear_support_extension: Option<bool>,
-        flags: super::LegacyExtensionFlags,
-        cache: Option<LegacyCache>,
-    ) -> Self {
-        Self {
-            support,
-            distance,
-            cache: None,
-            asm: Some(OffsetAsm {
-                u_sense,
-                v_sense,
-                linear_support_extension,
-                extension: OffsetExtension::Legacy { flags, cache },
-            }),
-        }
+    pub const fn with_linear_support_extension(mut self, linear: bool) -> Self {
+        self.linear_support_extension = Some(linear);
+        self
     }
     /// Return the support.
     pub fn support(&self) -> &SurfaceId {
@@ -838,11 +812,10 @@ impl OffsetSurfaceConstruction {
     pub fn v_sense(&self) -> Option<i64> {
         self.asm.as_ref().and_then(|asm| asm.v_sense)
     }
-    /// Return the linear-strip flag the ASM record stated.
+    /// Return whether the support continues as ruled linear strips, when the
+    /// source states it.
     pub fn linear_support_extension(&self) -> Option<bool> {
-        self.asm
-            .as_ref()
-            .and_then(|asm| asm.linear_support_extension)
+        self.linear_support_extension
     }
     /// Return the extension the ASM record stated.
     pub fn extension(&self) -> Option<&OffsetExtension<FiniteReal>> {
@@ -856,7 +829,6 @@ impl OffsetAsm {
         Some(OffsetAsm {
             u_sense: self.u_sense,
             v_sense: self.v_sense,
-            linear_support_extension: self.linear_support_extension,
             extension: self.extension.admit()?,
         })
     }
@@ -869,7 +841,6 @@ impl OffsetAsm<FiniteReal> {
         OffsetAsm {
             u_sense: self.u_sense,
             v_sense: self.v_sense,
-            linear_support_extension: self.linear_support_extension,
             extension: self.extension.to_raw(),
         }
     }
@@ -886,14 +857,8 @@ impl TryFrom<OffsetSurfaceConstructionWire> for OffsetSurfaceConstruction {
         let asm = wire
             .asm
             .map(|asm| {
-                OffsetAsm {
-                    u_sense: asm.u_sense,
-                    v_sense: asm.v_sense,
-                    linear_support_extension: asm.linear_support_extension,
-                    extension: asm.extension,
-                }
-                .admit()
-                .ok_or(ProceduralGeometryError::Payload("Offset.asm is invalid"))
+                asm.admit()
+                    .ok_or(ProceduralGeometryError::Payload("Offset.asm is invalid"))
             })
             .transpose()?;
         Ok(Self {
@@ -901,6 +866,7 @@ impl TryFrom<OffsetSurfaceConstructionWire> for OffsetSurfaceConstruction {
             distance: FiniteReal::new(wire.distance).ok_or(ProceduralGeometryError::Payload(
                 "Offset.distance is not finite",
             ))?,
+            linear_support_extension: wire.linear_support_extension,
             cache: wire.cache,
             asm,
         })
@@ -1463,23 +1429,26 @@ impl TryFrom<CompoundSurfacePayloadWire> for CompoundSurfacePayload {
     }
 }
 
-/// ASM loft record.
-///
-/// The legacy arm states closure codes, singularity codes, a mode, bridge
-/// tokens, and an optional solved-cache tolerance. The revision arm states
-/// the revision form and states no closure codes. A reader of an ASM loft
-/// record is what fills either arm.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+/// ASM loft record, filled only by a reader of one. Each arm states the
+/// parameter intervals of its own layout.
+// A source states raw scalars; a `LoftSurfacePayload` holds the admitted
+// record, whose scalars are `FiniteReal` values.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[serde(bound(
-    serialize = "R: Serialize",
-    deserialize = "R: serde::de::DeserializeOwned"
-))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
 pub enum LoftLayout<R = f64> {
-    /// Pre-revision ASM loft fields.
+    /// Pre-revision loft record.
     Legacy {
+        /// Ordered U and V parameter intervals.
+        ranges: [[R; 2]; 2],
         /// Native closure codes of the two parameter directions.
         closures: [i64; 2],
         /// Native singularity codes of the two parameter directions.
@@ -1488,8 +1457,7 @@ pub enum LoftLayout<R = f64> {
         mode: i64,
         /// Native bridge tokens in source order.
         bridge: Vec<LoftBridgeToken<R>>,
-        /// Solved-cache fit contract this legacy record states, absent when
-        /// the record stated none.
+        /// Solved-cache fit contract, absent when the record states none.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -1497,10 +1465,16 @@ pub enum LoftLayout<R = f64> {
         )]
         cache: Option<LegacyCache>,
     },
-    /// Revision-gated ASM loft form. This arm states no closure codes.
+    /// Revision-gated loft record. It holds no closure codes, singularity
+    /// codes, mode or bridge.
     Revision {
-        /// Revision-gated loft form.
-        form: LoftRevisionForm<R>,
+        /// Wrap intervals in record order, V then U, each an ordered
+        /// `[lo, hi]` pair of optional bounds. A reversed pair (`lo > hi`) is
+        /// the empty interval: the surface is not closed in that direction. A
+        /// null bound is a false bound-presence flag.
+        intervals: [[Option<R>; 2]; 2],
+        /// Revision-gated form.
+        form: Box<LoftRevisionForm<R>>,
     },
 }
 
@@ -1512,10 +1486,6 @@ pub enum LoftLayout<R = f64> {
 pub struct LoftSurfacePayload {
     sections: [LoftSection<FiniteReal, FiniteVector3>; 2],
 
-    parameters: SplineSurfaceParameters<FiniteReal>,
-
-    /// ASM loft record. The legacy arm pairs with ordered parameter ranges.
-    /// The revision arm pairs with revision ranges and stores no closures.
     layout: LoftLayout<FiniteReal>,
 }
 #[derive(Deserialize)]
@@ -1525,82 +1495,30 @@ struct LoftSurfacePayloadWire {
     /// The two loft sections.
     sections: [LoftSection; 2],
 
-    /// Spline surface parameters.
-    parameters: SplineSurfaceParameters,
-
-    /// ASM loft record. The legacy arm pairs with ordered parameter ranges.
-    /// The revision arm pairs with revision ranges and stores no closures.
+    /// ASM loft record.
     layout: LoftLayout,
 }
 impl LoftSurfacePayload {
     /// Admit the construction parameters.
-    ///
-    /// A legacy layout is admitted only with ordered ranges. A revision
-    /// layout is admitted only with revision ranges.
     pub fn try_new(
         sections: [LoftSection; 2],
-        parameters: SplineSurfaceParameters,
         layout: LoftLayout,
     ) -> Result<Self, ProceduralGeometryError> {
         let [first, second] = sections;
-        let Some(parameters) = parameters.admit().filter(|parameters| match parameters {
-            SplineSurfaceParameters::OrderedRanges { ranges } => ranges.iter().all(ordered),
-            SplineSurfaceParameters::RevisionRanges { .. } => true,
-        }) else {
+        let (Some(first), Some(second), Some(layout)) = (
+            first.admit(),
+            second.admit(),
+            layout.admit().filter(|layout| match layout {
+                LoftLayout::Legacy { ranges, .. } => ranges.iter().all(ordered),
+                LoftLayout::Revision { .. } => true,
+            }),
+        ) else {
             return Err(ProceduralGeometryError::Payload(
                 "loft construction payload is invalid",
             ));
-        };
-        let (Some(first), Some(second)) = (first.admit(), second.admit()) else {
-            return Err(ProceduralGeometryError::Payload(
-                "loft construction payload is invalid",
-            ));
-        };
-        let layout = match (&parameters, layout) {
-            (
-                SplineSurfaceParameters::OrderedRanges { .. },
-                LoftLayout::Legacy {
-                    closures,
-                    singularities,
-                    mode,
-                    bridge,
-                    cache,
-                },
-            ) => {
-                let Some(bridge) = bridge
-                    .into_iter()
-                    .map(LoftBridgeToken::admit)
-                    .collect::<Option<Vec<_>>>()
-                else {
-                    return Err(ProceduralGeometryError::Payload(
-                        "loft construction payload is invalid",
-                    ));
-                };
-                LoftLayout::Legacy {
-                    closures,
-                    singularities,
-                    mode,
-                    bridge,
-                    cache,
-                }
-            }
-            (SplineSurfaceParameters::RevisionRanges { .. }, LoftLayout::Revision { form }) => {
-                let Some(form) = form.admit() else {
-                    return Err(ProceduralGeometryError::Payload(
-                        "loft construction payload is invalid",
-                    ));
-                };
-                LoftLayout::Revision { form }
-            }
-            _ => {
-                return Err(ProceduralGeometryError::Payload(
-                    "loft layout does not match its parameter ranges",
-                ));
-            }
         };
         Ok(Self {
             sections: [first, second],
-            parameters,
             layout,
         })
     }
@@ -1608,46 +1526,14 @@ impl LoftSurfacePayload {
     pub fn sections(&self) -> &[LoftSection<FiniteReal, FiniteVector3>; 2] {
         &self.sections
     }
-    /// Return the parameters.
-    pub fn parameters(&self) -> &SplineSurfaceParameters<FiniteReal> {
-        &self.parameters
-    }
     /// Return the ASM loft record.
     pub fn layout(&self) -> &LoftLayout<FiniteReal> {
         &self.layout
     }
-    /// Return the closure codes. A revision form does not state them.
-    pub fn closures(&self) -> Option<&[i64; 2]> {
-        match &self.layout {
-            LoftLayout::Legacy { closures, .. } => Some(closures),
-            LoftLayout::Revision { .. } => None,
-        }
-    }
-    /// Return the singularity codes. A revision form does not state them.
-    pub fn singularities(&self) -> Option<&[i64; 2]> {
-        match &self.layout {
-            LoftLayout::Legacy { singularities, .. } => Some(singularities),
-            LoftLayout::Revision { .. } => None,
-        }
-    }
-    /// Return the mode. A revision form does not state it.
-    pub fn mode(&self) -> Option<i64> {
-        match &self.layout {
-            LoftLayout::Legacy { mode, .. } => Some(*mode),
-            LoftLayout::Revision { .. } => None,
-        }
-    }
-    /// Return the bridge tokens. A revision form does not state them.
-    pub fn bridge(&self) -> Option<&[LoftBridgeToken<FiniteReal>]> {
-        match &self.layout {
-            LoftLayout::Legacy { bridge, .. } => Some(bridge),
-            LoftLayout::Revision { .. } => None,
-        }
-    }
     /// Return the revision form.
     pub const fn revision_form(&self) -> Option<&LoftRevisionForm<FiniteReal>> {
         match &self.layout {
-            LoftLayout::Revision { form } => Some(form),
+            LoftLayout::Revision { form, .. } => Some(form),
             LoftLayout::Legacy { .. } => None,
         }
     }
@@ -1655,7 +1541,7 @@ impl LoftSurfacePayload {
 impl TryFrom<LoftSurfacePayloadWire> for LoftSurfacePayload {
     type Error = ProceduralGeometryError;
     fn try_from(wire: LoftSurfacePayloadWire) -> Result<Self, Self::Error> {
-        Self::try_new(wire.sections, wire.parameters, wire.layout)
+        Self::try_new(wire.sections, wire.layout)
     }
 }
 
@@ -2385,7 +2271,7 @@ impl LoftSurfacePayload {
         >,
     > {
         match &self.layout {
-            LoftLayout::Revision { form } => Some(&form.cache),
+            LoftLayout::Revision { form, .. } => Some(&form.cache),
             LoftLayout::Legacy { .. } => None,
         }
     }
@@ -2395,7 +2281,7 @@ impl LoftSurfacePayload {
     ) -> super::legacy_cache::RevisionCacheWrite {
         super::legacy_cache::write_revision_form_tolerance(
             match &mut self.layout {
-                LoftLayout::Revision { form } => Some(&mut form.cache),
+                LoftLayout::Revision { form, .. } => Some(&mut form.cache),
                 LoftLayout::Legacy { .. } => None,
             },
             write,
@@ -2865,7 +2751,7 @@ cadmpeg_core::named_optional_field!(
     bool,
     "linear_support_extension"
 );
-cadmpeg_core::named_optional_field!(deserialize_offset_asm, OffsetAsmWire, "asm");
+cadmpeg_core::named_optional_field!(deserialize_offset_asm, OffsetAsm, "asm");
 cadmpeg_core::named_optional_field!(
     deserialize_subset_surface_construction_u_sense,
     bool,

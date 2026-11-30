@@ -21,38 +21,6 @@ use crate::transform::Transform;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// Parameter fields carried by exact and loft spline-surface constructions.
-// A source states raw scalars; a `LoftSurfacePayload` holds the admitted
-// fields, whose scalars are `FiniteReal` values.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    cadmpeg_derive::DeserializeTagged,
-    cadmpeg_derive::StructuralOrd,
-)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[serde(deny_unknown_fields)]
-pub enum SplineSurfaceParameters<R = f64> {
-    /// Ordered semantic U and V intervals in the legacy layout.
-    OrderedRanges {
-        /// Ordered U and V intervals.
-        ranges: [[R; 2]; 2],
-    },
-    /// Two parameter intervals in a revision-gated layout, each stored as an
-    /// ordered `[lo, hi]` pair of optional bounds. For exact and t-spline
-    /// surfaces these are the surface's unextended (pre-extension) parameter
-    /// ranges; for loft surfaces they are wrap ranges, where a reversed pair
-    /// (`lo > hi`) encodes an empty interval (no wrap). `None` is a false
-    /// bound-presence flag.
-    RevisionRanges {
-        /// Two parameter intervals in serialized field order.
-        intervals: [[Option<R>; 2]; 2],
-    },
-}
-
 /// Mutually exclusive legacy and revision-gated exact-spline layouts.
 // A source states raw scalars; an `ExactSurfacePayload` holds the admitted
 // spline, whose scalars are `FiniteReal` values.
@@ -72,10 +40,8 @@ pub enum ExactSpline<R = f64> {
     Legacy {
         /// Ordered U and V parameter ranges.
         ranges: [[R; 2]; 2],
-        /// ASM extension integer read after the ranges.
-        ///
-        /// `None` means the source did not state one. A stated zero stays
-        /// zero: absence and zero are different facts.
+        /// ASM extension integer read after the ranges, absent when the
+        /// source states none. A stated zero stays zero.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -115,9 +81,6 @@ pub enum ProceduralSurfaceDefinition {
     /// Taper of a support surface around a reference curve.
     Taper(super::surface_payloads::TaperSurfaceConstruction),
     /// Native loft defined by two section graphs and an ASM loft record.
-    ///
-    /// The record is either the legacy closure fields or the revision form.
-    /// The revision form states no closure codes.
     Loft(super::surface_payloads::LoftSurfacePayload),
     /// Native compound-loft construction.
     CompoundLoft(super::surface_payloads::CompoundLoftSurfacePayload),

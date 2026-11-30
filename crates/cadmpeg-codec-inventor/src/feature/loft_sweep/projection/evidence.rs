@@ -978,15 +978,20 @@ fn side_tag(values: &[i64]) -> Option<SideTag> {
 fn unconstrained_loft(
     payload: &cadmpeg_ir::geometry::surface_payloads::LoftSurfacePayload,
 ) -> bool {
-    // A revision form stores no closures. That absence is not the legacy
-    // unconstrained shape, which states closure codes `[0, 0]`.
-    let (Some(closures), Some(mode), Some(bridge)) =
-        (payload.closures(), payload.mode(), payload.bridge())
-    else {
-        return false;
-    };
-    if closures != &[0, 0] || mode != 0 || !bridge.is_empty() {
-        return false;
+    use cadmpeg_ir::geometry::surface_payloads::LoftLayout;
+
+    // The section members state the constraints of both layouts. Only the
+    // legacy record also holds closure codes, a mode and a bridge.
+    if let LoftLayout::Legacy {
+        closures,
+        mode,
+        bridge,
+        ..
+    } = payload.layout()
+    {
+        if closures != &[0, 0] || *mode != 0 || !bridge.is_empty() {
+            return false;
+        }
     }
     let [primary, secondary] = payload.sections();
     if primary.entries.len() != 2 || !secondary.entries.is_empty() {
