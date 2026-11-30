@@ -410,6 +410,7 @@ fn check_ownership(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
             (
                 s.id.as_str(),
                 s.owner.as_str(),
+                s.name.is_some(),
                 matches!(s.plane, SketchPlane::Block),
             )
         })
@@ -417,9 +418,9 @@ fn check_ownership(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
             design
                 .spatial_sketches
                 .iter()
-                .map(|s| (s.id.as_str(), s.owner.as_str(), false)),
+                .map(|s| (s.id.as_str(), s.owner.as_str(), s.name.is_some(), false)),
         );
-    for (sketch, owner, block) in owners {
+    for (sketch, owner, named, block) in owners {
         let Some(feature) = index.features.get(owner) else {
             error(
                 findings,
@@ -436,6 +437,16 @@ fn check_ownership(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
             FeatureOperation::SpatialSketch(own) => Some(own.as_str()),
             _ => None,
         };
+        if own.is_some() && named {
+            error(
+                findings,
+                sketch,
+                crate::rule!(
+                    "design.sketch-named-beside-its-owner",
+                    "the sketch has a name, and its owner {owner} is a sketch feature, which has the name"
+                ),
+            );
+        }
         let sketch_feature = matches!(feature.definition.operation, FeatureOperation::Sketch(_));
         if block && !sketch_feature {
             error(

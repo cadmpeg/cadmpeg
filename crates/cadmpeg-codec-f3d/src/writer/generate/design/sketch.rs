@@ -16,7 +16,7 @@ use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, FrameValue, InputReference, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::sketch::{
     Contact, DefiningRole, EntityDefinition, Operand, Planar, PlanarCurve, Sketch,
@@ -579,7 +579,7 @@ pub(super) fn plan<'a>(
             }
         };
         let mut notes = Notes::default();
-        let mut planned = PlannedSketch::new(target, id, sketch, support, frame, &mut notes);
+        let mut planned = PlannedSketch::new(target, feature, sketch, support, frame, &mut notes);
         planned.losses = notes.into_losses(sketch_id.as_str());
         out.items.push(planned);
     }
@@ -795,7 +795,7 @@ impl Notes {
 impl<'a> PlannedSketch<'a> {
     fn new(
         target: &'a CadIr,
-        feature: &'a FeatureId,
+        feature: &'a Feature,
         sketch: &'a Sketch,
         support: Support,
         frame: Frame,
@@ -808,7 +808,7 @@ impl<'a> PlannedSketch<'a> {
             .filter(|entity| entity.sketch == sketch.id)
             .collect::<Vec<_>>();
         let mut planned = Self {
-            feature,
+            feature: &feature.id,
             sketch: &sketch.id,
             support,
             mirrored: frame.sense < 0.0,
@@ -820,7 +820,7 @@ impl<'a> PlannedSketch<'a> {
             dimensions: Vec::new(),
             losses: Vec::new(),
         };
-        if let Some(name) = sketch
+        if let Some(name) = feature
             .name
             .as_deref()
             .filter(|name| !name.trim().is_empty())

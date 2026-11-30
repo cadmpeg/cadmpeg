@@ -301,28 +301,17 @@ fn a_suppression_of_a_nist_part_is_written_and_marks_the_solid_stale() {
         .any(|current| current.status == EvaluationStatus::Stale));
 }
 
-/// The sketch that a feature holds takes the feature's name.
 #[test]
-fn a_rename_of_a_sketch_feature_names_its_sketch() {
+fn a_rename_of_a_sketch_feature_is_written() {
     let source = ftc_08();
     let mut ir = source.ir().clone();
-    let Some((feature, sketch)) =
-        ir.design
-            .features
-            .iter()
-            .enumerate()
-            .find_map(|(at, feature)| {
-                let sketches = ir.design.sketches.iter();
-                let mut held = sketches
-                    .enumerate()
-                    .filter(|(_, sketch)| sketch.owner == feature.id);
-                Some((at, held.find(|(_, sketch)| sketch.name.is_some())?.0))
-            })
-    else {
-        panic!("a named sketch")
-    };
-    ir.design.features[feature].name = Some("Profile".to_owned());
-    ir.design.sketches[sketch].name = Some("Profile".to_owned());
+    let feature = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|feature| matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
+        .expect("a sketch feature");
+    feature.name = Some("Profile".to_owned());
     carried(&ir, source);
 }
 

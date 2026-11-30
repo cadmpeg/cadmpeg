@@ -208,8 +208,7 @@ fn typed_with_lanes(
     .unwrap();
     let typed = super::super::typed::project(
         &ir.model,
-        &native.feature_histories,
-        &native.feature_input_lanes,
+        &super::super::read::Read::new(&native.feature_histories, &native.feature_input_lanes),
         &mut timeline,
         &entries,
         &super::super::typed::Scope {
@@ -322,6 +321,7 @@ fn a_decoded_reference_plane_and_axis_are_typed_datums() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = typed.sketches.records;
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
     ir.design.sketch_entities = typed.sketches.entities;
     ir.design.sketch_constraints = typed.sketches.constraints;
     assert_no_design_findings(&ir);

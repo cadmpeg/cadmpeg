@@ -36,7 +36,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::parameters::OwnerPlace;
 use super::read::{self, Read};
-use super::{pattern, selections};
+use super::{pattern, selections, swept};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -196,6 +196,7 @@ pub(super) fn project(
             .and_modify(|entry| *entry = None)
             .or_insert(Some(scope));
     }
+    let first = swept::first_features(read.model);
     for feature in features {
         if !matches!(
             feature.definition.operation,
@@ -219,9 +220,14 @@ pub(super) fn project(
             unread: Vec::new(),
             unstated: Vec::new(),
         };
-        let Some(operation) = operation(ctx, &mut source)? else {
+        let Some(mut operation) = operation(ctx, &mut source)? else {
             continue;
         };
+        if let FeatureOperation::Sweep(sweep) = &mut operation {
+            if first.contains(&feature.id) {
+                swept::first_solid(&mut sweep.output, &mut sweep.source_settings);
+            }
+        }
         let Source {
             unread, unstated, ..
         } = source;

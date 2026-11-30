@@ -281,6 +281,7 @@ pub(crate) fn validate_operations(
             continue;
         };
         target.definition.operation = FeatureOperation::Sketch(sketch.clone());
+        target.name = target.name.take().or_else(|| source.name.clone());
     }
     let charge = |count: usize, operation: &'static str| -> Result<(), CodecError> {
         ctx.charge_entities(

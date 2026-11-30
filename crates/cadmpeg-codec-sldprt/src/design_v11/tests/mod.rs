@@ -930,8 +930,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     .unwrap();
     let typed = super::typed::project(
         &ir.model,
-        &native.feature_histories,
-        &[],
+        &super::read::Read::new(&native.feature_histories, &[]),
         &mut timeline,
         &entries,
         &super::typed::Scope {
@@ -1072,6 +1071,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = sketches.records;
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
     ir.design.sketch_entities = sketches.entities;
     ir.design.sketch_constraints = sketches.constraints;
     assert_no_design_findings(&ir);
@@ -1100,8 +1100,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
     .unwrap();
     let typed = super::typed::project(
         &ir.model,
-        &native.feature_histories,
-        &[],
+        &super::read::Read::new(&native.feature_histories, &[]),
         &mut timeline,
         &entries,
         &super::typed::Scope {
@@ -1149,8 +1148,7 @@ fn typed_timeline<'a>(
     .unwrap();
     let typed = super::typed::project(
         &ir.model,
-        &native.feature_histories,
-        &[],
+        &super::read::Read::new(&native.feature_histories, &[]),
         &mut timeline,
         &entries,
         &super::typed::Scope {
@@ -1336,6 +1334,7 @@ fn a_reference_dimension_makes_the_tree_parameter_it_binds_driven() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = sketches.records;
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
     ir.design.sketch_entities = sketches.entities;
     ir.design.sketch_constraints = sketches.constraints;
     assert_no_design_findings(&ir);
@@ -1526,6 +1525,7 @@ fn assert_sketch_stated(
     ir.design.features = timeline.features.clone();
     ir.design.parameters = parameters;
     ir.design.sketches = typed.sketches.records.clone();
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
     ir.design.sketch_entities = typed.sketches.entities.clone();
     ir.design.sketch_constraints = typed.sketches.constraints.clone();
     assert_no_design_findings(&ir);
@@ -1640,8 +1640,7 @@ fn members_follow_the_features_they_depend_on() {
     .unwrap();
     let typed = super::typed::project(
         &ir.model,
-        &native.feature_histories,
-        &[],
+        &super::read::Read::new(&native.feature_histories, &[]),
         &mut timeline,
         &entries,
         &super::typed::Scope {

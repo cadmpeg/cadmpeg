@@ -285,7 +285,10 @@ fn a_merged_name_has_a_kind_only_where_its_members_share_one() {
 
 #[test]
 fn booleans_fit_their_outputs() {
-    let apply = |op| Boolean::Apply { op, targets: None };
+    let apply = |op| Boolean::Apply {
+        op,
+        targets: Some(Targets::All),
+    };
     assert_finding(
         &extruding(|e| e.output.boolean = Some(apply(BooleanOp::Assemble))),
         "occurs only as a Combine's op",
@@ -583,7 +586,7 @@ fn hole(head: Option<HoleHead>, series: bool) -> FeatureOperation {
             length: None,
             modeled: None,
         }),
-        targets: None,
+        targets: Some(Targets::All),
         series: if series {
             vec![crate::design::ops::dressup::SeriesStage {
                 parts: named(Vec::new()),
@@ -1634,8 +1637,10 @@ mod generators;
 mod partly_read;
 mod pattern_coordinates;
 mod run_ranges;
+mod sketch_names;
 mod spine_limits;
 mod split_tools;
+mod targets;
 mod transitions;
 
 #[test]
