@@ -787,8 +787,7 @@ fn native_record_id(key: &str) -> String {
 /// Fills the native `history_records` arena. Design features are stated by
 /// [`v11::project`].
 ///
-/// Returns the count of antecedents whose producer is a later record or is
-/// ambiguous.
+/// Returns the count of antecedents that several records produce.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     records: &[HistoryRecord],
@@ -801,18 +800,8 @@ pub(crate) fn project(
     let producers = v11::producers(records);
     let dropped_dependencies = records
         .iter()
-        .enumerate()
-        .flat_map(|(index, record)| {
-            record
-                .antecedents
-                .iter()
-                .map(move |antecedent| (index, antecedent))
-        })
-        .filter(|(index, antecedent)| match producers.get(antecedent) {
-            Some(Some(producer)) => producer >= index,
-            Some(None) => true,
-            None => false,
-        })
+        .flat_map(|record| &record.antecedents)
+        .filter(|antecedent| matches!(producers.get(antecedent), Some(None)))
         .count();
     let native = records
         .iter()

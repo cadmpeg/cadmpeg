@@ -555,6 +555,153 @@ mod tests {
         );
     }
 
+    fn surface_payload(x: f64) -> Vec<u8> {
+        let mut bytes = vec![0x10];
+        for value in [3_i32, 1, 2, 2, 2, 2, 0, 0] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend([0; 48]);
+        for knots in [[5.0_f64, 6.0], [7.0, 9.0]] {
+            bytes.extend(2_i32.to_le_bytes());
+            bytes.extend(knots.into_iter().flat_map(f64::to_le_bytes));
+        }
+        bytes.extend(4_i32.to_le_bytes());
+        for pole in [
+            [0.0, 0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 1.0],
+            [x, 0.0, 0.0, 1.0],
+            [2.0 * x, 2.0, 0.0, 2.0],
+        ] {
+            bytes.extend(pole.into_iter().flat_map(f64::to_le_bytes));
+        }
+        bytes
+    }
+
+    /// A morph of the variant `code` between two children, with one localizer
+    /// that stores a curve and a surface.
+    fn variant_morph(code: i32, start: &[u8], end: &[u8]) -> Vec<u8> {
+        let optional = |payload: &[u8]| anonymous(1, 0, &[&[1], payload].concat());
+        let mut localizer = 6_i32.to_le_bytes().to_vec();
+        for value in [1.0_f64, 2.0, 3.0, 0.0, 0.0, 1.0, 4.0, 5.0] {
+            localizer.extend(value.to_le_bytes());
+        }
+        localizer.extend(optional(&curve(3.0)));
+        localizer.extend(optional(&surface_payload(4.0)));
+        let mut localizers = 1_i32.to_le_bytes().to_vec();
+        localizers.extend(anonymous(1, 0, &localizer));
+        let mut content = code.to_le_bytes().to_vec();
+        content.extend(anonymous(1, 0, start));
+        content.extend(anonymous(1, 0, end));
+        content.extend(anonymous(1, 0, &0_i32.to_le_bytes()));
+        content.extend(anonymous(1, 0, &localizers));
+        anonymous(2, 0, &content)
+    }
+
+    #[test]
+    fn a_morph_states_the_carriers_of_its_variant_and_of_its_localizers() {
+        use crate::test_support::real_option;
+        use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
+        use cadmpeg_ir::math::{Point3, Vector3};
+        let list = |values: Vec<NativeOption>| NativeOption::List(values);
+        let reals = |values: [f64; 2]| list(values.map(real_option).to_vec());
+        let point = |x: f64, y: f64, z: f64| {
+            NativeOption::Point(FinitePoint3::new(Point3::new(x, y, z)).expect("finite"))
+        };
+        let boolean = |value| NativeOption::Bool(Dimension::Literal(value));
+        let curve_keys = |prefix: &str, end: f64| {
+            [
+                ("form", text_option("nurbs")),
+                ("degree", integer_option(1)),
+                ("knots", reals([0.0, 1.0])),
+                ("periodic", boolean(false)),
+                (
+                    "control_points",
+                    list(vec![point(0.0, 0.0, 0.0), point(end, 0.0, 0.0)]),
+                ),
+            ]
+            .map(|(key, value)| (format!("{prefix}.{key}"), value))
+            .to_vec()
+        };
+        let surface_keys = |prefix: &str, x: f64| {
+            let pole = |point, weight| list(vec![point, real_option(weight)]);
+            [
+                ("form", text_option("nurbs")),
+                ("u_degree", integer_option(1)),
+                ("u_knots", reals([5.0, 6.0])),
+                ("u_periodic", boolean(false)),
+                ("v_degree", integer_option(1)),
+                ("v_knots", reals([7.0, 9.0])),
+                ("v_periodic", boolean(false)),
+                (
+                    "weighted_control_points",
+                    list(vec![
+                        list(vec![
+                            pole(point(0.0, 0.0, 0.0), 1.0),
+                            pole(point(0.0, 10.0, 0.0), 1.0),
+                        ]),
+                        list(vec![
+                            pole(point(x, 0.0, 0.0), 1.0),
+                            pole(point(x, 10.0, 0.0), 2.0),
+                        ]),
+                    ]),
+                ),
+            ]
+            .map(|(key, value)| (format!("{prefix}.{key}"), value))
+            .to_vec()
+        };
+        for (variant, payload, carriers) in [
+            (
+                "curve",
+                variant_morph(1, &curve(1.0), &curve(2.0)),
+                [curve_keys("start", 10.0), curve_keys("end", 20.0)].concat(),
+            ),
+            (
+                "surface",
+                variant_morph(2, &surface_payload(1.0), &surface_payload(2.0)),
+                [surface_keys("start", 10.0), surface_keys("end", 20.0)].concat(),
+            ),
+        ] {
+            let result = decode_object(&payload);
+            let feature = native_feature(result.ir(), "morph_control");
+            let localizer = [
+                ("variant", text_option(variant)),
+                ("localizer.count", integer_option(1)),
+                ("localizer.0.type", integer_option(6)),
+                ("localizer.0.point", point(10.0, 20.0, 30.0)),
+                (
+                    "localizer.0.vector",
+                    NativeOption::Vector(
+                        FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("finite"),
+                    ),
+                ),
+                ("localizer.0.interval.start", length_option(40.0)),
+                ("localizer.0.interval.end", length_option(50.0)),
+            ]
+            .map(|(key, value)| (key.to_owned(), value))
+            .to_vec();
+            let expected = [
+                localizer,
+                carriers,
+                curve_keys("localizer.0.curve", 30.0),
+                surface_keys("localizer.0.surface", 40.0),
+            ]
+            .concat()
+            .into_iter()
+            .map(|(key, value)| (format!("rhino:{key}"), value))
+            .collect::<std::collections::BTreeMap<_, _>>();
+            let cadmpeg_ir::design::feature::FeatureOperation::Native { native_options, .. } =
+                &feature.definition.operation
+            else {
+                panic!("a native operation");
+            };
+            let stated = native_options
+                .iter()
+                .map(|(key, value)| (key.as_str().to_owned(), value.clone()))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            assert_eq!(stated, expected, "{variant}");
+        }
+    }
+
     #[test]
     fn a_morph_of_minor_zero_states_no_setting() {
         let result = decode_object(&cage_morph(0, &[[0; 16]]));

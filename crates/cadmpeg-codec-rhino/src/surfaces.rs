@@ -118,7 +118,7 @@ pub(crate) struct PlaneParameterization {
 }
 
 impl PlaneParameterization {
-    /// Each axis, its parameter domain, and its extents in millimetres.
+    /// Each axis, its parameter domain, and its extents in file units.
     pub(crate) fn axes(&self) -> [(&'static str, [f64; 2], [f64; 2]); 2] {
         [
             ("u", self.u_domain, self.u_extents),

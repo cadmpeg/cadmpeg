@@ -32,6 +32,7 @@ use crate::curves::{DecodedGeometry, GeometryError};
 use crate::loss::RhinoLossCode;
 use crate::mesh::MeshExpand;
 use crate::settings::MillimeterScale;
+use crate::surfaces::DecodedSurface;
 use crate::wire::Uuid;
 
 mod objects;
@@ -99,6 +100,7 @@ pub(crate) fn project(
     let mut roots = Vec::new();
     let mut current = Vec::new();
     let mut unread = Unread::default();
+    let mut unplaced = 0_usize;
     if !records.is_empty() {
         let group =
             ContainerId::mint("rhino:history:group#records").map_err(CodecError::malformed)?;
@@ -107,7 +109,7 @@ pub(crate) fn project(
             ctx.charge_entities(1, "project Rhino v11 history feature")?;
             let id = ids[index].clone();
             let mut produced = distinct(&record.descendants)
-                .flat_map(|descendant| history.bodies(descendant, Some(index)))
+                .flat_map(|descendant| history.produced(descendant, index))
                 .collect::<Vec<_>>();
             produced.sort();
             produced.dedup();
@@ -161,6 +163,9 @@ pub(crate) fn project(
         for pending in natives {
             ctx.charge_entities(1, "project Rhino v11 native object feature")?;
             members.insert(Member::Feature(pending.id.clone()));
+            if pending.unstated.is_some() {
+                unplaced += 1;
+            }
             let mut native_options = pending.native_options.clone();
             for (key, picks) in &pending.picks {
                 // A pick of a member of another unordered container is
@@ -191,6 +196,14 @@ pub(crate) fn project(
     features.sort_by(|a, b| a.id.cmp(&b.id));
     containers.sort_by(|a, b| a.id().cmp(b.id()));
     let unproduced = unproduced(ir, &root, &current);
+    let mut losses = unread.losses();
+    if unplaced != 0 {
+        losses.push(
+            RhinoLossCode::ReferenceNativeValuesNotStated.note(format_args!(
+                "{unplaced} insert(s) of a native object state only some of its values"
+            )),
+        );
+    }
     Ok(Design {
         features,
         containers,
@@ -204,14 +217,15 @@ pub(crate) fn project(
             unproduced,
             unstated: None,
         },
-        losses: unread.losses(),
+        losses,
     })
 }
 
 /// The stored values a feature does not state, by cause.
 #[derive(Default)]
 struct Unread {
-    /// Embedded geometry of a class with no native form.
+    /// Embedded geometry with no native form, or whose form holds only some
+    /// of its stored values.
     unformed: usize,
     /// Embedded geometry with no coordinate unit.
     unbound: usize,
@@ -244,7 +258,7 @@ impl Unread {
             (
                 RhinoLossCode::HistoryGeometryNotTransferred,
                 self.unformed,
-                "embedded history geometry value(s) have no native form",
+                "embedded history geometry value(s) have no native form or are stated in part",
             ),
             (
                 RhinoLossCode::HistoryGeometryNotTransferred,
@@ -340,11 +354,11 @@ struct History<'a> {
 }
 
 impl History<'_> {
-    /// The bodies of `object` where `producer` is the one record that lists
-    /// it among its descendants, or, with `None`, where any one record does.
-    fn bodies(&self, object: &Uuid, producer: Option<usize>) -> Vec<BodyId> {
+    /// The bodies of `object` where `record` is the one record that lists it
+    /// among its descendants.
+    fn produced(&self, object: &Uuid, record: usize) -> Vec<BodyId> {
         match self.producers.get(object) {
-            Some(Some(index)) if producer.is_none_or(|producer| producer == *index) => {
+            Some(Some(producer)) if *producer == record => {
                 self.objects.get(object).cloned().unwrap_or_default()
             }
             _ => Vec::new(),
@@ -370,13 +384,16 @@ impl History<'_> {
         }
     }
 
-    /// A pick of an object by its UUID. It resolves to the object's bodies
-    /// where one record produces them.
+    /// A pick of an object by its UUID. It resolves to the object's bodies,
+    /// unless several records produce the object.
     fn pick(&self, object: &Uuid) -> Result<Picked, CodecError> {
-        let bodies = self.bodies(object, None);
+        let bodies = match self.producers.get(object) {
+            Some(None) => None,
+            Some(Some(_)) | None => self.objects.get(object),
+        };
         pick(
             object.to_string(),
-            (!bodies.is_empty()).then(|| bodies.into_iter().map(EntityRef::Body).collect()),
+            bodies.map(|bodies| bodies.iter().cloned().map(EntityRef::Body).collect()),
         )
     }
 
@@ -631,8 +648,8 @@ impl Values<'_, '_, '_, '_> {
             return Ok(());
         };
         match self.embedded(prefix, value, scale) {
-            Ok(true) => Ok(()),
-            Ok(false) => {
+            Ok(Stated::Whole) => Ok(()),
+            Ok(Stated::Part) => {
                 self.unread.unformed += 1;
                 Ok(())
             }
@@ -649,7 +666,7 @@ impl Values<'_, '_, '_, '_> {
         prefix: &str,
         value: &EmbeddedGeometry,
         scale: MillimeterScale,
-    ) -> Result<bool, GeometryError> {
+    ) -> Result<Stated, GeometryError> {
         let ctx = self.source.expand.ctx();
         let data = self.source.expand.data();
         let range = value.class_data_range.clone();
@@ -660,7 +677,7 @@ impl Values<'_, '_, '_, '_> {
             options
                 .text(&format!("{prefix}.form"), "curve_on_surface")
                 .map_err(GeometryError::Codec)?;
-            let mut stated = options
+            options
                 .curve(
                     &format!("{prefix}.parameter_curve"),
                     &value.parameter_curve,
@@ -668,14 +685,14 @@ impl Values<'_, '_, '_, '_> {
                 )
                 .map_err(GeometryError::Codec)?;
             if let Some(curve) = &value.model_curve {
-                stated &= options
+                options
                     .curve(&format!("{prefix}.model_curve"), curve, Space::Model)
                     .map_err(GeometryError::Codec)?;
             }
             options
-                .surface(&format!("{prefix}.support_surface"), &value.surface)
+                .surface(&format!("{prefix}.support_surface"), &value.surface, scale)
                 .map_err(GeometryError::Codec)?;
-            return Ok(stated);
+            return Ok(surface_stated(value.support_class, &value.surface));
         }
         let decoded = crate::curves::decode(ctx, data, value.class_id, range, scale, archive)?;
         let options = &mut self.options;
@@ -685,23 +702,48 @@ impl Values<'_, '_, '_, '_> {
                 .and_then(|()| {
                     options.set(&format!("{prefix}.point"), NativeOption::Point(position))
                 })
-                .map(|()| true),
+                .map(|()| Stated::Whole),
             DecodedGeometry::PointCloud(cloud) => {
                 self.unread.repairs += cloud.warnings.len();
+                let stated = if cloud.has_channels {
+                    Stated::Part
+                } else {
+                    Stated::Whole
+                };
                 options
                     .text(&format!("{prefix}.form"), "point_cloud")
                     .and_then(|()| {
                         let points = cloud.points.into_iter().map(NativeOption::Point).collect();
                         options.set(&format!("{prefix}.points"), NativeOption::List(points))
                     })
-                    .map(|()| true)
+                    .map(|()| stated)
             }
-            DecodedGeometry::Curve { curve } => options.curve(prefix, &curve, Space::Model),
-            DecodedGeometry::Surface { surface } => {
-                options.surface(prefix, &surface).map(|()| true)
-            }
+            DecodedGeometry::Curve { curve } => options
+                .curve(prefix, &curve, Space::Model)
+                .map(|()| Stated::Whole),
+            DecodedGeometry::Surface { surface } => options
+                .surface(prefix, &surface, scale)
+                .map(|()| surface_stated(value.class_id, &surface)),
         }
         .map_err(GeometryError::Codec)
+    }
+}
+
+/// How much of an embedded geometry its keys hold.
+enum Stated {
+    Whole,
+    Part,
+}
+
+/// The keys of a surface hold its carrier: not the clipping of a clipping
+/// plane, and not the construction of a surface of revolution or a sum
+/// surface.
+fn surface_stated(class: Uuid, surface: &DecodedSurface) -> Stated {
+    match surface {
+        DecodedSurface::Typed { .. } if class != crate::surfaces::CLIPPING_PLANE_SURFACE => {
+            Stated::Whole
+        }
+        DecodedSurface::Typed { .. } | DecodedSurface::Procedural { .. } => Stated::Part,
     }
 }
 

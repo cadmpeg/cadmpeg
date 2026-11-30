@@ -171,7 +171,7 @@ pub(crate) enum RhinoLossCode {
     HistoryEmbeddedGeometryDropped,
     /// A dimension-style override object was not applied.
     DimensionOverrideDropped,
-    /// A history dependency points to a later producer and cannot enter ordered IR.
+    /// A history dependency names an object several records produce.
     HistoryDependencyDropped,
     /// Instance-definition records were malformed, ambiguous, or checksum-degraded.
     ContainerInstanceDefinitionDegraded,
@@ -197,6 +197,8 @@ pub(crate) enum RhinoLossCode {
     DetailViewNotTransferred,
     /// Space-morph deformation is retained as native parameters, not applied.
     MorphDeformationNotApplied,
+    /// An insert of a native object states only some of the object's values.
+    ReferenceNativeValuesNotStated,
     /// Curve-on-surface trim binding is retained as native parameters.
     CurveOnSurfaceBindingNotTransferred,
     /// A dimension style reference does not resolve to a decoded style record.
@@ -320,6 +322,7 @@ impl RhinoLossCode {
             Self::CurveOnSurfaceBindingNotTransferred => "curve-on-surface.binding-not-transferred",
             Self::DimensionStyleUnresolved => "dimension.style-unresolved",
             Self::DimensionDetailReferenceUnresolved => "dimension.detail-reference-unresolved",
+            Self::ReferenceNativeValuesNotStated => "reference.native-values-not-stated",
             Self::ReferenceMemberUnresolved => "reference.member-unresolved",
             Self::ReferenceMemberAmbiguous => "reference.member-ambiguous",
             Self::HistoryGeometryNotTransferred => "history.geometry-not-transferred",
@@ -392,6 +395,7 @@ impl RhinoLossCode {
             | Self::PolyedgeReferencesNotResolved
             | Self::DetailViewNotTransferred
             | Self::MorphDeformationNotApplied
+            | Self::ReferenceNativeValuesNotStated
             | Self::CurveOnSurfaceBindingNotTransferred
             | Self::HistoryValueNotTransferred
             | Self::HistoryGeometryNotTransferred => LossTaxonomy::RecordNotTyped,
@@ -523,6 +527,7 @@ mod tests {
                 "polyedge.references-not-resolved",
                 "detail.view-not-transferred",
                 "morph.deformation-not-applied",
+                "reference.native-values-not-stated",
                 "curve-on-surface.binding-not-transferred",
                 "dimension.style-unresolved",
                 "dimension.detail-reference-unresolved",

@@ -1222,7 +1222,7 @@ impl<'a> DecodeContext<'a> {
             .collect::<Vec<_>>();
         let native = self
             .native_object(source_order, identity, key.clone())
-            .hatch(&hatch, transform, &loops);
+            .hatch(&hatch, scale, &loops);
         let Some(native) = self.built_native(source_order, "hatch", native)? else {
             return Ok(());
         };
@@ -3016,6 +3016,7 @@ impl<'a> DecodeContext<'a> {
                     points,
                     scaled,
                     warnings,
+                    ..
                 } = cloud;
                 self.report
                     .phase_warnings
@@ -6266,8 +6267,8 @@ pub(crate) fn decode(
                     .report
                     .typed_losses
                     .push(RhinoLossCode::HistoryDependencyDropped.note(format_args!(
-                        "{dropped} history dependency edge(s) point to later or ambiguous producers"
-                    )));
+                    "{dropped} history dependency edge(s) name an object several records produce"
+                )));
             }
         }
         Err(CandidateError::Codec(error)) => return Err(error),

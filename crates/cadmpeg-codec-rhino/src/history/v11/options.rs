@@ -226,19 +226,17 @@ impl<'c, 'd> Options<'c, 'd> {
         )
     }
 
-    /// A curve, under `<prefix>.form` and the keys of its form. `false` where
-    /// the carrier has no native form.
+    /// A curve, under `<prefix>.form` and the keys of its form.
     pub(super) fn curve(
         &mut self,
         prefix: &str,
         curve: &DecodedCurve,
         space: Space,
-    ) -> Result<bool, CodecError> {
+    ) -> Result<(), CodecError> {
         match curve {
             DecodedCurve::Leaf { geometry, .. } => match geometry {
                 CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                    self.nurbs_curve(prefix, nurbs, space)?;
-                    Ok(true)
+                    self.nurbs_curve(prefix, nurbs, space)
                 }
                 CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) => {
                     self.text(&format!("{prefix}.form"), "circle")?;
@@ -258,10 +256,11 @@ impl<'c, 'd> Options<'c, 'd> {
                             Space::Model => length(radius),
                             Space::Parameter => real(radius),
                         },
-                    )?;
-                    Ok(true)
+                    )
                 }
-                _ => Ok(false),
+                _ => Err(CodecError::malformed(
+                    "a Rhino curve leaf is neither a NURBS curve nor a circle",
+                )),
             },
             DecodedCurve::Compound {
                 children,
@@ -275,11 +274,9 @@ impl<'c, 'd> Options<'c, 'd> {
                 for (index, (start, child)) in children.iter().enumerate() {
                     let piece = format!("{prefix}.piece.{index}");
                     self.scalar(&format!("{piece}.start_parameter"), start.get())?;
-                    if !self.curve(&piece, child, space)? {
-                        return Ok(false);
-                    }
+                    self.curve(&piece, child, space)?;
                 }
-                Ok(true)
+                Ok(())
             }
         }
     }
@@ -293,7 +290,7 @@ impl<'c, 'd> Options<'c, 'd> {
         let (degree, knots, poles, periodic) = curve.clone().into_parts();
         self.text(&format!("{prefix}.form"), "nurbs")?;
         self.set(&format!("{prefix}.degree"), integer(i64::from(degree)))?;
-        self.set(&format!("{prefix}.knots"), real_list(knots.as_slice()))?;
+        self.set(&format!("{prefix}.knots"), stored_knots(knots.as_slice()))?;
         self.bool(&format!("{prefix}.periodic"), periodic)?;
         match poles {
             NurbsPoles3::Polynomial { points } => self.set(
@@ -317,11 +314,13 @@ impl<'c, 'd> Options<'c, 'd> {
         }
     }
 
-    /// A surface, under `<prefix>.form` and the keys of its form.
+    /// A surface, under `<prefix>.form` and the keys of its form, of a document
+    /// whose unit is `scale`.
     pub(super) fn surface(
         &mut self,
         prefix: &str,
         surface: &DecodedSurface,
+        scale: MillimeterScale,
     ) -> Result<(), CodecError> {
         match surface {
             DecodedSurface::Typed {
@@ -344,7 +343,13 @@ impl<'c, 'd> Options<'c, 'd> {
                 )?;
                 for (axis, domain, extents) in parameterization.axes() {
                     self.interval(&format!("{prefix}.{axis}_domain"), domain)?;
-                    self.extent(&format!("{prefix}.{axis}_extent"), extents)?;
+                    for (bound, stored) in ["start", "end"].into_iter().zip(extents) {
+                        let key = format!("{prefix}.{axis}_extent.{bound}");
+                        match FiniteReal::new(stored * scale.value()) {
+                            Some(value) => self.length(&key, value)?,
+                            None => self.scalar(&format!("{key}.file_units"), stored)?,
+                        }
+                    }
                 }
                 Ok(())
             }
@@ -382,7 +387,7 @@ impl<'c, 'd> Options<'c, 'd> {
             )?;
             self.set(
                 &format!("{prefix}.{axis}_knots"),
-                real_list(knots.as_slice()),
+                stored_knots(knots.as_slice()),
             )?;
             self.bool(&format!("{prefix}.{axis}_periodic"), periodic)?;
         }
@@ -501,6 +506,15 @@ pub(super) fn real_list(values: &[f64]) -> NativeOption {
             .map(|value| scalar(*value).unwrap_or_else(unset))
             .collect(),
     )
+}
+
+/// The knots the file stores of a NURBS carrier: every one but the first and
+/// the last, which the reader adds.
+fn stored_knots(knots: &[f64]) -> NativeOption {
+    match knots {
+        [_, stored @ .., _] => real_list(stored),
+        _ => real_list(knots),
+    }
 }
 
 pub(super) fn transform_option(value: &Xform) -> NativeOption {

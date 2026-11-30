@@ -10,8 +10,12 @@ use crate::test_support::test_dump::{
     POINT_CLASS,
 };
 use crate::test_support::{
-    cage_payload, native_feature, native_features, native_option, option_points, text_option,
+    cage_payload, length_option, native_feature, native_features, native_option, option_points,
+    text_option,
 };
+use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::BodyKind;
 
@@ -132,7 +136,7 @@ fn each_insert_of_a_cage_states_its_own_feature() {
 
 #[test]
 fn an_insert_of_a_morph_control_is_marked_unstated() {
-    let captives = 0_i32.to_le_bytes();
+    let captives = [1_i32.to_le_bytes().as_slice(), SOLID.as_slice()].concat();
     let chunk = |major: i32, minor: i32, body: &[u8]| {
         let mut payload = major.to_le_bytes().to_vec();
         payload.extend(minor.to_le_bytes());
@@ -164,7 +168,25 @@ fn an_insert_of_a_morph_control_is_marked_unstated() {
     assert!(morph.unstated.is_some());
     assert_eq!(native_option(morph, "variant"), Some(&text_option("cage")));
     assert_eq!(native_option(morph, "end.control_points"), None);
+    assert_eq!(unplaced_losses(&result), 1);
     assert_eq!(result.ir().geometry.points.len(), 1);
+    // The captive is a member of the block: its pick resolves to the copy the
+    // insert places.
+    let Some(NativeOption::Selection(captives)) = native_option(morph, "captives") else {
+        panic!("the captives");
+    };
+    let Picks::Named(picks) = &captives.picks else {
+        panic!("named picks");
+    };
+    assert_eq!(
+        picks.as_slice()[0].resolved,
+        Some(vec![EntityRef::Body(
+            result.ir().geometry.bodies[0].id.clone()
+        )])
+    );
+    let validation =
+        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).expect("rules");
+    assert!(validation.is_ok(), "{validation:#?}");
 }
 
 #[test]
@@ -217,6 +239,94 @@ fn a_rejected_insert_states_no_feature() {
     );
     let result = crate::decode::decode_for_test(&scan);
     assert!(native_features(result.ir(), "nurbs_cage").is_empty());
+    let validation =
+        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).expect("rules");
+    assert!(validation.is_ok(), "{validation:#?}");
+}
+
+/// The charges for inserts that state only some values of their object.
+fn unplaced_losses(result: &cadmpeg_ir::codec::DecodeResult) -> usize {
+    let code = crate::loss::RhinoLossCode::ReferenceNativeValuesNotStated.kind();
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .count()
+}
+
+#[test]
+fn an_insert_of_a_cage_of_another_dimension_is_marked_and_charged() {
+    // A cage of degree one whose control point `n` is `(n, 0)`.
+    let mut body = Vec::new();
+    for value in [1_i32, 0, 2, 0, 2, 2, 2, 2, 2, 2] {
+        body.extend(value.to_le_bytes());
+    }
+    body.extend(
+        [0.0_f64, 1.0]
+            .repeat(3)
+            .into_iter()
+            .flat_map(f64::to_le_bytes),
+    );
+    for index in 0..8 {
+        for coordinate in [f64::from(index), 0.0] {
+            body.extend(coordinate.to_le_bytes());
+        }
+    }
+    let cage = object_record_with_payload(
+        ARCHIVE,
+        0x2000_0000,
+        crate::cage::CLASS.to_wire(),
+        &crate::test_support::test_dump::crc_chunk(ARCHIVE, 0x4000_8000, &body),
+    );
+
+    let free = crate::decode::decode_for_test(&scan_with_objects(std::slice::from_ref(&cage)));
+    let feature = native_feature(free.ir(), "nurbs_cage");
+    assert_eq!(feature.unstated, None);
+    let Some(NativeOption::List(points)) = native_option(feature, "control_points") else {
+        panic!("the control points of a free cage");
+    };
+    assert_eq!(
+        points[7],
+        NativeOption::List(vec![length_option(7.0), length_option(0.0)])
+    );
+    assert_eq!(unplaced_losses(&free), 0);
+
+    let records = [
+        object_record_with_payload(ARCHIVE, 1, POINT_CLASS, &point_payload([1.0, 2.0, 3.0])),
+        cage,
+        insert([10.0, 0.0, 0.0]),
+    ];
+    let placed = crate::decode::decode_for_test(&block(&records));
+    let feature = native_feature(placed.ir(), "nurbs_cage");
+    assert!(feature.unstated.is_some());
+    assert_eq!(native_option(feature, "control_points"), None);
+    assert_eq!(unplaced_losses(&placed), 1);
+}
+
+#[test]
+fn an_insert_of_a_hatch_places_its_plane_in_millimetres() {
+    let records = [
+        object_record_with_payload(ARCHIVE, 1, POINT_CLASS, &point_payload([1.0, 2.0, 3.0])),
+        crate::hatch::tests::hatch_record(ARCHIVE),
+        insert([10.0, 0.0, 0.0]),
+    ];
+    let mut scan = block(&records);
+    set_test_units(&mut scan, 25.4);
+    let result = crate::decode::decode_for_test(&scan);
+    let hatch = native_feature(result.ir(), "hatch");
+    crate::hatch::tests::assert_stored_frame(
+        native_option(hatch, "plane"),
+        [20.0 * 25.4, 20.0 * 25.4, 30.0 * 25.4],
+    );
+    assert_eq!(
+        native_option(hatch, "basepoint.x"),
+        Some(&length_option(3.0 * 25.4))
+    );
+    assert_eq!(
+        native_option(hatch, "basepoint.y"),
+        Some(&length_option(4.0 * 25.4))
+    );
     let validation =
         cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).expect("rules");
     assert!(validation.is_ok(), "{validation:#?}");

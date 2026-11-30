@@ -195,6 +195,7 @@ fn point_cloud_commit_skips_the_instance_member_at_the_local_entity_limit() {
                 crate::curves::DecodedGeometry::PointCloud(crate::curves::PointCloud {
                     points: vec![point, point],
                     scaled: false,
+                    has_channels: false,
                     warnings: crate::loss::Diagnostics::new(),
                 }),
             )

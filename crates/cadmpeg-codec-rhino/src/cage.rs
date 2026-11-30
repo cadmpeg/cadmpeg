@@ -356,6 +356,46 @@ mod tests {
     }
 
     #[test]
+    fn a_rational_cage_states_weighted_control_points() {
+        use crate::test_support::{native_feature, native_option, real_option};
+        use cadmpeg_ir::design::options::NativeOption;
+        use cadmpeg_ir::features::geometry::FinitePoint3;
+        let payload = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &rational_cage_body());
+        let mut scan = crate::test_support::test_dump::scan_with_objects(&[
+            crate::test_support::test_dump::object_record_with_payload(
+                ArchiveVersion::V5,
+                0x2000_0000,
+                super::CLASS.to_wire(),
+                &payload,
+            ),
+        ]);
+        crate::test_support::test_dump::set_test_units(&mut scan, 10.0);
+        let result = crate::decode::decode_for_test(&scan);
+        let cage = native_feature(result.ir(), "nurbs_cage");
+        let poles = (0..8)
+            .map(|index| {
+                let point = cadmpeg_ir::math::Point3::new(10.0 * f64::from(index), 0.0, 0.0);
+                NativeOption::List(vec![
+                    NativeOption::Point(FinitePoint3::new(point).expect("finite")),
+                    real_option(if index == 7 { 2.0 } else { 1.0 }),
+                ])
+            })
+            .collect();
+        assert_eq!(
+            native_option(cage, "weighted_control_points"),
+            Some(&NativeOption::List(poles))
+        );
+        assert_eq!(native_option(cage, "control_points"), None);
+        assert_eq!(
+            native_option(cage, "w_knots"),
+            Some(&NativeOption::List(vec![
+                real_option(0.0),
+                real_option(3.0)
+            ]))
+        );
+    }
+
+    #[test]
     fn nonfinite_cage_knot_is_refused_at_source() {
         let mut body = rational_cage_body();
         body[40..48].copy_from_slice(&f64::INFINITY.to_le_bytes());

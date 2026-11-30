@@ -71,16 +71,6 @@ impl GradientKind {
         }
     }
 
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Linear => "linear",
-            Self::Radial => "radial",
-            Self::LinearDisabled => "linear_disabled",
-            Self::RadialDisabled => "radial_disabled",
-        }
-    }
-
     fn from_value(value: i32) -> Option<Self> {
         match value {
             0 => Some(Self::None),
@@ -581,6 +571,57 @@ pub(crate) mod tests {
         payload.extend(3.0_f64.to_le_bytes());
         payload.extend(4.0_f64.to_le_bytes());
         payload
+    }
+
+    /// An object record of [`version_two_hatch_payload`].
+    pub(crate) fn hatch_record(archive: ArchiveVersion) -> Vec<u8> {
+        crate::test_support::test_dump::object_record_with_payload(
+            archive,
+            0x0001_0000,
+            super::CLASS.to_wire(),
+            &version_two_hatch_payload(),
+        )
+    }
+
+    /// `plane` is a frame with the axes of [`plane_bytes`] at `origin`.
+    pub(crate) fn assert_stored_frame(
+        plane: Option<&cadmpeg_ir::design::options::NativeOption>,
+        origin: [f64; 3],
+    ) {
+        use cadmpeg_ir::math::{Point3, Vector3};
+        let Some(cadmpeg_ir::design::options::NativeOption::Frame(frame)) = plane else {
+            panic!("a frame: {plane:?}");
+        };
+        assert_eq!(
+            frame.origin.get(),
+            Point3::new(origin[0], origin[1], origin[2])
+        );
+        assert_eq!(*frame.x_axis.as_raw(), Vector3::new(0.0, 1.0, 0.0));
+        assert_eq!(*frame.y_axis.as_raw(), Vector3::new(-1.0, 0.0, 0.0));
+        assert_eq!(*frame.z_axis.as_raw(), Vector3::new(0.0, 0.0, 1.0));
+    }
+
+    #[test]
+    fn a_hatch_states_its_plane_as_a_frame_in_millimetres() {
+        use crate::test_support::{length_option, native_feature, native_option};
+        for unit in [1.0, 25.4, 1000.0] {
+            let mut scan = crate::test_support::test_dump::scan_with_objects(&[hatch_record(
+                ArchiveVersion::V5,
+            )]);
+            crate::test_support::test_dump::set_test_units(&mut scan, unit);
+            let result = crate::decode::decode_for_test(&scan);
+            let hatch = native_feature(result.ir(), "hatch");
+            assert_stored_frame(
+                native_option(hatch, "plane"),
+                [10.0 * unit, 20.0 * unit, 30.0 * unit],
+            );
+            for (key, stored) in [("basepoint.x", 3.0), ("basepoint.y", 4.0)] {
+                assert_eq!(
+                    native_option(hatch, key),
+                    Some(&length_option(stored * unit))
+                );
+            }
+        }
     }
 
     fn gradient_userdata_payload(gradient_type: i32, outer_suffix: &[u8]) -> Vec<u8> {

@@ -767,8 +767,18 @@ the name of its object. Each insert of such an object states a feature of its
 own, and its positions are placed by the insert.
 
 Every option key has the prefix `rhino:`. The tables below omit it. One key
-holds one stored value, or one list of stored values in stored order. These
-rules hold for every key:
+holds one stored value, or one list of stored values in stored order. A key is
+in the map that its case of Rule N selects:
+
+- `native_options`, case (a): the key has a role in the construction, and the
+  command or the object class defines what it does there. Every key of a
+  history record is in this map, except the three settings below. Every key of
+  a feature of `rhino:objects:group#native` is in this map.
+- `source_settings`, case (b): the key has no design meaning. The three
+  settings of a history record are in this map. A feature of
+  `rhino:objects:group#native` has none.
+
+These rules hold for every key:
 
 - A position is a `Point`. A length is a `Length`. Both are in millimetres. A
   domain, knot, curve parameter, weight, or ratio is a `Real` and has no unit.
@@ -786,12 +796,15 @@ rules hold for every key:
   by `s` and the entries 12, 13, and 14 are divided by `s`.
 - Where the document binds no length unit, or the converted value is out of
   range, `<key>.file_units` holds the stored reals in place of `<key>`. This
-  applies to the positions and transforms of a history record.
+  applies to the positions, lengths, and transforms of a history record.
 - A pick of an object is a `Selection` whose member names the object by its
-  UUID. It resolves to the bodies of the object where exactly one history
-  record lists the object among its descendants. A nil UUID has no key. In a
-  history record, a pick of an object that one other record produces is
-  anchored after that record. Every other pick is anchored `Current`.
+  UUID. A record produces each object it lists among its descendants. The pick
+  resolves to the bodies of the object where one record or no record produces
+  it. Where several records produce it, the pick has no `resolved`; where it is
+  an antecedent, it also charges `history.dependency-dropped`. A nil UUID has
+  no key. In a history record, a pick of an object that one other record
+  produces is anchored after that record. Every other pick is anchored
+  `Current`.
 - A pick of a carrier is a `Selection` anchored `Current` whose member names
   one curve or surface of this document by its identity key: the curve
   `rhino:object:curve#<name>` or the surface `rhino:object:surface#<name>`.
@@ -801,7 +814,7 @@ rules hold for every key:
 A feature is marked `unstated` where a stored value has no key. Each such value
 has a loss.
 
-A history record states these settings in `source_settings`:
+A history record states these settings in `source_settings`, case (b):
 
 | Key               | Option                                                             |
 | ----------------- | ------------------------------------------------------------------ |
@@ -811,7 +824,7 @@ A history record states these settings in `source_settings`:
 
 A record key is the record's UUID, or `offset-<n>` with the record's byte
 offset where the UUID is nil or an earlier record holds it. The
-`native_options` of a history record are:
+`native_options` of a history record, case (a), are:
 
 | Key                        | Option                                                                             |
 | -------------------------- | ---------------------------------------------------------------------------------- |
@@ -853,7 +866,7 @@ The keys of an object reference `<r>` are:
 | `<r>.component_index`            | `Integer`, the component index                                  |
 | `<r>.geometry_type`              | `Integer`, the object-type filter bits                          |
 | `<r>.point`                      | `Point`, the selection point                                    |
-| `<r>.evaluation.<field>`         | the evaluation of the selection                                 |
+| `<r>.evaluation.<e>`             | the evaluation of the selection                                 |
 | `<r>.osnap_mode`                 | `Integer`, the object snap mode; minor 3 or later               |
 | `<r>.path.count`                 | the number of steps of the instance path, outermost first       |
 | `<r>.path.<j>.reference_id`      | `Text`, the UUID of the instance reference                      |
@@ -862,12 +875,16 @@ The keys of an object reference `<r>` are:
 | `<r>.path.<j>.geometry_index`    | `Integer`, the index of the geometry in the definition          |
 | `<r>.path.<j>.component_type`    | `Integer`; where the step stores an evaluation                  |
 | `<r>.path.<j>.component_index`   | `Integer`; where the step stores an evaluation                  |
-| `<r>.path.<j>.evaluation.<field>`| the evaluation of the step; where the step stores one           |
+| `<r>.path.<j>.evaluation.<e>`    | the evaluation of the step; where the step stores one           |
 
-The fields of an evaluation are `type`, `component_type`, and
-`component_index`, each an `Integer`; `parameter.0` to `parameter.3`, each a
-`Real`; and `interval.0` to `interval.2`, each with the `Real`s `start` and
-`end`.
+The keys `<e>` of an evaluation are:
+
+| Key                                         | Option                                    |
+| ------------------------------------------- | ----------------------------------------- |
+| `type`                                      | `Integer`, the stored evaluation type     |
+| `component_type`, `component_index`         | `Integer`                                 |
+| `parameter.<n>`                             | `Real`; `<n>` is 0 to 3                   |
+| `interval.<n>.start`, `interval.<n>.end`    | `Real`; `<n>` is 0 to 2                   |
 
 The keys of a polyedge `<p>` are:
 
@@ -876,48 +893,76 @@ The keys of a polyedge `<p>` are:
 | `<p>.parameters`                 | `List` of `Real`, the segment parameters                            |
 | `<p>.evaluation_mode`            | `Integer`                                                           |
 | `<p>.segment.count`              | the number of segments                                              |
-| `<p>.segment.<k>.curve.<field>`  | object reference of the segment's curve                             |
+| `<p>.segment.<k>.curve.<r>`      | the keys `<r>` of the object reference of the segment's curve       |
 | `<p>.segment.<k>.reversed`       | `Bool`, the proxy reversal                                          |
-| `<p>.segment.<k>.domain`         | interval, the segment's domain in the polyedge                      |
-| `<p>.segment.<k>.sub_domain`     | interval, the used part of the real curve's domain                  |
-| `<p>.segment.<k>.proxy_domain`   | interval, the proxy curve's domain                                  |
-| `<p>.segment.<k>.edge_domain`    | interval, the Brep edge subdomain; minor 1 or later                 |
-| `<p>.segment.<k>.trim_domain`    | interval, the Brep trim subdomain; minor 1 or later                 |
+| `<p>.segment.<k>.domain.start`, `.end`       | `Real`, the segment's domain in the polyedge            |
+| `<p>.segment.<k>.sub_domain.start`, `.end`   | `Real`, the used part of the real curve's domain        |
+| `<p>.segment.<k>.proxy_domain.start`, `.end` | `Real`, the proxy curve's domain                        |
+| `<p>.segment.<k>.edge_domain.start`, `.end`  | `Real`, the Brep edge subdomain; minor 1 or later       |
+| `<p>.segment.<k>.trim_domain.start`, `.end`  | `Real`, the Brep trim subdomain; minor 1 or later       |
 
-An interval `<n>` has the keys `<n>.start` and `<n>.end`.
+The keys of a SubD edge chain `<c>` are:
 
-The keys of a SubD edge chain `<c>` are `<c>.subd`, the pick of the SubD;
-`<c>.edge.count`; `<c>.edge.<k>.id`, the `Integer` persistent edge id; and
-`<c>.edge.<k>.reversed`, a `Bool`. Where the stored counts of the chain
-disagree, the chain has no edge key and the feature is `unstated`.
+| Key                     | Option                               |
+| ----------------------- | ------------------------------------ |
+| `<c>.subd`              | pick of the SubD                     |
+| `<c>.edge.count`        | the number of edges                  |
+| `<c>.edge.<k>.id`       | `Integer`, the persistent edge id    |
+| `<c>.edge.<k>.reversed` | `Bool`                               |
+
+Where the stored counts of the chain disagree, the chain has no edge key and
+the feature is `unstated`.
 
 An embedded geometry `<g>` states `<g>.class`, the `Text` of its class UUID. A
-null object has no key. A point, point cloud, curve, or surface states the keys of its form, under the
-`Text` `<g>.form`:
+null object has no key. A point, point cloud, curve, or surface states `<g>.form`
+and the keys of that form. The first column is the value of `form`:
 
-| Form               | Keys                                                                                                   |
-| ------------------ | ------------------------------------------------------------------------------------------------------ |
-| `point`            | `point`                                                                                                |
-| `point_cloud`      | `points`, a `List` of `Point`                                                                          |
-| `nurbs` curve      | `degree`, `knots`, `periodic`, and `control_points` or `weighted_control_points`                       |
-| `circle`           | `center`, `axis`, `reference`, `radius`                                                                |
-| `compound`         | `piece.count`, `end_parameter`, and for each piece `piece.<k>.start_parameter` and the keys of a curve |
-| `nurbs` surface    | `u_degree`, `u_knots`, `u_periodic`, the same for `v`, and `control_points` or `weighted_control_points` |
-| `plane`            | `origin`, `normal`, `reference`, the `Real` interval and `Length` interval `u_domain` and `u_extent`, the same for `v` |
-| `curve_on_surface` | `parameter_curve` and `model_curve`, each a curve, and `support_surface`, a surface                    |
+| Form               | Key                                        | Option                                           |
+| ------------------ | ------------------------------------------ | ------------------------------------------------ |
+| each form          | `form`                                     | `Text`                                           |
+| `point`            | `point`                                    | `Point`                                          |
+| `point_cloud`      | `points`                                   | `List` of `Point`                                |
+| `nurbs` curve      | `degree`                                   | `Integer`                                        |
+|                    | `knots`                                    | `List` of `Real`                                 |
+|                    | `periodic`                                 | `Bool`                                           |
+|                    | `control_points`                           | `List` of positions; a nonrational curve         |
+|                    | `weighted_control_points`                  | `List` of weighted positions; a rational curve   |
+| `circle`           | `center`                                   | position                                         |
+|                    | `axis`, `reference`                        | `Vector`                                         |
+|                    | `radius`                                   | `Length`                                         |
+| `compound`         | `piece.count`                              | the number of pieces                             |
+|                    | `piece.<k>.start_parameter`                | `Real`                                           |
+|                    | `piece.<k>.<key>`                          | the keys of the curve of the piece               |
+|                    | `end_parameter`                            | `Real`                                           |
+| `nurbs` surface    | `u_degree`, `v_degree`                     | `Integer`                                        |
+|                    | `u_knots`, `v_knots`                       | `List` of `Real`                                 |
+|                    | `u_periodic`, `v_periodic`                 | `Bool`                                           |
+|                    | `control_points`                           | `List` of rows; a nonrational surface            |
+|                    | `weighted_control_points`                  | `List` of rows; a rational surface               |
+| `plane`            | `origin`                                   | `Point`                                          |
+|                    | `normal`, `reference`                      | `Vector`                                         |
+|                    | `u_domain.start`, `u_domain.end`           | `Real`                                           |
+|                    | `u_extent.start`, `u_extent.end`           | `Length`                                         |
+|                    | `v_domain.start`, `v_domain.end`           | `Real`                                           |
+|                    | `v_extent.start`, `v_extent.end`           | `Length`                                         |
+| `curve_on_surface` | `parameter_curve.<key>`                    | the keys of a curve                              |
+|                    | `model_curve.<key>`                        | the keys of a curve; where the object stores one |
+|                    | `support_surface.<key>`                    | the keys of a surface                            |
 
-A rational curve or surface states `weighted_control_points`: each control
-point is a `List` of its Euclidean position and its `Real` weight. Another one
-states `control_points`. The control points of a surface are a `List` of rows
-along `u`, each a `List` along `v`. A knot list has one knot more at each end
-than the source stores, so that it holds `control points + degree + 1` knots.
-Positions in the parameter space of a surface are a `List` of the `Real`s `u`
-and `v`, and a radius there is a `Real`.
+A weighted position is a `List` of the Euclidean position and its `Real`
+weight. The rows of a surface are along `u`, and each is a `List` along `v`. A
+knot list has the knots the file stores: `control points + degree - 1` of them.
+A line has the two ends of its domain, and a polyline has its stored
+parameters. A position in the parameter space of a surface is a `List` of the
+`Real`s `u` and `v`, and a radius there is a `Real`.
 
 A geometry of another class, and a geometry in a document that binds no length
-unit, has `<g>.class` only and charges `history.geometry-not-transferred`. A
-geometry whose payload does not decode charges
-`history.embedded-geometry-dropped`. Each marks its feature `unstated`.
+unit, has `<g>.class` only and charges `history.geometry-not-transferred`. So
+does a geometry that its keys state in part: a point cloud that stores normals,
+colors, or values has its points only, a clipping plane its plane only, and a
+surface of revolution or a sum surface its solved NURBS surface only. A geometry
+whose payload does not decode charges `history.embedded-geometry-dropped`. Each
+marks its feature `unstated`.
 
 A NURBS cage states:
 
@@ -931,8 +976,8 @@ A NURBS cage states:
 | `weighted_control_points`                     | `List` of `List`s of the Euclidean position and the `Real` weight; a rational cage |
 
 A position is a `Point` in a cage of dimension 3, and a `List` of `Length` in
-another one. A cage of another dimension has no control-point key in an insert,
-and the feature is `unstated`.
+another one. A cage of another dimension has no control-point key in an insert.
+The feature is `unstated` and charges `reference.native-values-not-stated`.
 
 A morph control states:
 
@@ -942,17 +987,20 @@ A morph control states:
 | `quick_preview`, `preserve_structure`               | `Bool`; version 2 minor 1 or later                                                |
 | `tolerance`                                         | `Length`; version 2 minor 1 or later                                              |
 | `captives`                                          | pick of the captive objects, without an order                                     |
-| `start.<field>`, `end.<field>`                      | the keys of a NURBS curve or surface; variants `curve` and `surface`              |
-| `start_transform`, `end.<field>`                    | transform, and the keys of a cage; variant `cage`                                 |
+| `start.<key>`, `end.<key>`                          | the keys of the `nurbs` curve form; variant `curve`                               |
+| `start.<key>`, `end.<key>`                          | the keys of the `nurbs` surface form; variant `surface`                           |
+| `start_transform`                                   | transform; variant `cage`                                                         |
+| `end.<key>`                                         | the keys of a cage; variant `cage`                                                |
 | `localizer.count`                                   | the number of localizers                                                          |
 | `localizer.<i>.type`                                | `Integer`, the localizer type of section 18.5, as stored                          |
 | `localizer.<i>.point`                               | `Point`                                                                           |
 | `localizer.<i>.vector`                              | `Vector`                                                                          |
 | `localizer.<i>.interval.start`, `.end`              | `Length`                                                                          |
-| `localizer.<i>.curve.<field>`, `.surface.<field>`   | the keys of a NURBS curve or surface; where the localizer stores one              |
+| `localizer.<i>.curve.<key>`                         | the keys of the `nurbs` curve form; where the localizer stores a curve            |
+| `localizer.<i>.surface.<key>`                       | the keys of the `nurbs` surface form; where the localizer stores a surface        |
 
-An insert of a morph control states `variant`, the two flags, and `captives`,
-and is `unstated`.
+An insert of a morph control states `variant`, the two flags, and `captives`.
+It is `unstated` and charges `reference.native-values-not-stated`.
 
 A hatch states:
 
@@ -964,7 +1012,6 @@ A hatch states:
 | `plane`                              | transform from the hatch plane's coordinates to the model                          |
 | `basepoint.x`, `basepoint.y`         | `Length`, in the hatch plane's coordinates; where the file stores a base point     |
 | `gradient.type`                      | `Integer`, the stored gradient type                                                |
-| `gradient.type_name`                 | `Text`, the name of the gradient type                                              |
 | `gradient.start`, `gradient.end`     | `Point`                                                                            |
 | `gradient.repeat`                    | `Real`                                                                             |
 | `gradient.stop.count`                | the number of color stops                                                          |
@@ -983,14 +1030,25 @@ A persistent polyedge states:
 | `segment.<k>.object`                                             | pick of the object the segment refers to       |
 | `segment.<k>.component_type`, `segment.<k>.component_index`      | `Integer`                                      |
 | `segment.<k>.reversed`                                           | `Bool`                                         |
-| `segment.<k>.domain`                                             | interval, the segment's domain in the polyedge |
-| `segment.<k>.proxy_domain`                                       | interval, the referenced curve's domain        |
-| `segment.<k>.edge_domain`, `segment.<k>.trim_domain`             | interval, the Brep edge and trim subdomains    |
+| `segment.<k>.domain.start`, `.end`                               | `Real`, the segment's domain in the polyedge   |
+| `segment.<k>.proxy_domain.start`, `.end`                         | `Real`, the referenced curve's domain          |
+| `segment.<k>.edge_domain.start`, `.end`                          | `Real`, the Brep edge subdomain                |
+| `segment.<k>.trim_domain.start`, `.end`                          | `Real`, the Brep trim subdomain                |
 
-A detail view states `boundary`, the pick of its boundary curve, and
-`page_per_model_ratio`, a `Real` of outer minor 1 or later. A curve on surface
-states the carrier picks `parameter_curve`, `support_surface`, and, where the
-object stores a model curve, `model_curve`.
+A detail view states:
+
+| Key                    | Option                                             |
+| ---------------------- | -------------------------------------------------- |
+| `boundary`             | carrier pick of the boundary curve                 |
+| `page_per_model_ratio` | `Real`; outer minor 1 or later                     |
+
+A curve on surface states:
+
+| Key               | Option                                                           |
+| ----------------- | ---------------------------------------------------------------- |
+| `parameter_curve` | carrier pick of the parameter curve                              |
+| `support_surface` | carrier pick of the support surface                              |
+| `model_curve`     | carrier pick of the model curve; where the object stores one     |
 
 ### 7.2 Class userdata
 

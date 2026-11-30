@@ -98,6 +98,7 @@ fn history_record(
     record: Uuid,
     command: Uuid,
     descendants: &[Uuid],
+    antecedents: &[Uuid],
     values: &[Vec<u8>],
 ) -> Vec<u8> {
     let mut values_body = i32::try_from(values.len())
@@ -111,7 +112,7 @@ fn history_record(
     body.extend(1_i32.to_le_bytes());
     body.extend(command.to_wire());
     body.extend(uuid_list(descendants));
-    body.extend(uuid_list(&[]));
+    body.extend(uuid_list(antecedents));
     body.extend(anonymous_chunk(ARCHIVE, 0, &values_body));
     body.extend(1_i32.to_le_bytes());
     body.push(0);
@@ -193,6 +194,7 @@ fn history_records_are_native_members_of_one_group_holding_their_descendants() {
             id(1),
             id(2),
             &[produced],
+            &[plain],
             &[integers_value(9, &[2]), integers_value(100, &[1, 0])],
         )],
     );
@@ -270,6 +272,22 @@ fn history_records_are_native_members_of_one_group_holding_their_descendants() {
             cadmpeg_ir::design::dimension::Dimension::Literal(value),
         ))
     };
+    // The antecedent no record produces is the plain object.
+    assert_eq!(
+        selection(native_options, "rhino:antecedents"),
+        (
+            Anchor::Current,
+            vec![(
+                plain.to_string(),
+                Some(
+                    bodies_of(ir, plain)
+                        .into_iter()
+                        .map(EntityRef::Body)
+                        .collect()
+                )
+            )]
+        )
+    );
     assert_eq!(option("rhino:value_9.type"), integer(2));
     assert_eq!(
         option("rhino:value_9"),
@@ -513,8 +531,26 @@ fn antecedents_are_picks_anchored_after_their_producer_or_current() {
                 id(0x41).to_string(),
                 Some(vec![EntityRef::Body(body(0x41))])
             ),
-            (id(0x50).to_string(), None),
+            (
+                id(0x50).to_string(),
+                Some(vec![EntityRef::Body(body(0x50))])
+            ),
         ]
+    );
+}
+
+#[test]
+fn a_pick_of_an_object_two_records_produce_resolves_to_nothing() {
+    let objects: ObjectBodies = HashMap::from([(id(0x40), vec![body(0x40)])]);
+    let records = [
+        record(1, &[0x40]),
+        record(2, &[0x40]),
+        record_with_antecedents(3, &[], &[0x40]),
+    ];
+    let design = design(&records, &objects, None);
+    assert_eq!(
+        selection(options(&design, 2), "rhino:antecedents"),
+        (Anchor::Current, vec![(id(0x40).to_string(), None)])
     );
 }
 
@@ -1014,6 +1050,396 @@ fn a_polyedge_states_each_segment_field_the_minor_stores() {
         assert_eq!(
             option(options, "value_7.0.segment.0.curve.osnap_mode"),
             None
+        );
+    }
+}
+
+fn list<const N: usize>(values: [NativeOption; N]) -> NativeOption {
+    NativeOption::List(Vec::from(values))
+}
+
+fn reals<const N: usize>(values: [f64; N]) -> NativeOption {
+    list(values.map(real))
+}
+
+fn position(x: f64, y: f64, z: f64) -> NativeOption {
+    let [x, y, z] = [x, y, z].map(|value| FiniteReal::new(value).expect("finite"));
+    NativeOption::Point(cadmpeg_ir::features::geometry::FinitePoint3::from_coordinates(x, y, z))
+}
+
+fn direction(x: f64, y: f64, z: f64) -> NativeOption {
+    NativeOption::Vector(
+        cadmpeg_ir::features::geometry::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+            .expect("finite"),
+    )
+}
+
+fn weighted(point: NativeOption, weight: f64) -> NativeOption {
+    list([point, real(weight)])
+}
+
+fn text(value: &str) -> NativeOption {
+    crate::test_support::text_option(value)
+}
+
+fn boolean(value: bool) -> NativeOption {
+    NativeOption::Bool(Dimension::Literal(value))
+}
+
+/// The keys of a NURBS curve of degree one under `prefix`.
+fn line_keys(
+    prefix: &str,
+    knots: NativeOption,
+    control_points: NativeOption,
+) -> Vec<(String, NativeOption)> {
+    vec![
+        (format!("{prefix}form"), text("nurbs")),
+        (format!("{prefix}degree"), integer(1)),
+        (format!("{prefix}knots"), knots),
+        (format!("{prefix}periodic"), boolean(false)),
+        (format!("{prefix}control_points"), control_points),
+    ]
+}
+
+/// The payload of a rational NURBS curve of degree one, whose poles the file
+/// stores multiplied by their weights.
+fn rational_curve_payload() -> Vec<u8> {
+    let mut payload = vec![0x10];
+    for value in [3_i32, 1, 2, 2, 0, 0] {
+        payload.extend(value.to_le_bytes());
+    }
+    payload.extend([0; 48]);
+    payload.extend(2_i32.to_le_bytes());
+    for value in [3.0_f64, 5.0] {
+        payload.extend(value.to_le_bytes());
+    }
+    payload.extend(2_i32.to_le_bytes());
+    for value in [1.0_f64, 2.0, 3.0, 1.0, 4.0, 2.0, 6.0, 2.0] {
+        payload.extend(value.to_le_bytes());
+    }
+    payload
+}
+
+/// A curve on a surface of `support`, with a parameter curve from (0, 0) to
+/// (1, 1) and a model curve.
+fn curve_on_surface_payload(support: [u8; 16], payload: &[u8]) -> Vec<u8> {
+    use crate::test_support::test_archive as archive;
+    let mut parameter_curve =
+        archive::polyline_payload(&[[0.0, 0.0, 0.0], [1.0, 1.0, 0.0]], &[0.0, 1.0]);
+    let end = parameter_curve.len();
+    parameter_curve[end - 4..].copy_from_slice(&2_i32.to_le_bytes());
+    let mut bytes = archive::class_wrapper(archive::POLYLINE_CLASS, &parameter_curve);
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(archive::class_wrapper(
+        archive::LINE_CLASS,
+        &archive::line_payload([0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 1.0]),
+    ));
+    bytes.extend(archive::class_wrapper(support, payload));
+    bytes
+}
+
+/// The keys of `surfaces::tests::plane_payload` in a file whose unit is ten
+/// millimetres.
+fn plane_keys(prefix: &str) -> Vec<(String, NativeOption)> {
+    let length = crate::test_support::length_option;
+    [
+        ("form", text("plane")),
+        ("origin", position(10.0, 20.0, 30.0)),
+        ("normal", direction(0.0, 0.0, 1.0)),
+        ("reference", direction(1.0, 0.0, 0.0)),
+        ("u_domain.start", real(0.0)),
+        ("u_domain.end", real(1.0)),
+        ("u_extent.start", length(40.0)),
+        ("u_extent.end", length(50.0)),
+        ("v_domain.start", real(2.0)),
+        ("v_domain.end", real(3.0)),
+        ("v_extent.start", length(60.0)),
+        ("v_extent.end", length(70.0)),
+    ]
+    .map(|(key, value)| (format!("{prefix}{key}"), value))
+    .to_vec()
+}
+
+fn surface_keys(control_points: (&str, NativeOption)) -> Vec<(String, NativeOption)> {
+    [
+        ("form", text("nurbs")),
+        ("u_degree", integer(1)),
+        ("u_knots", reals([10.0, 11.0])),
+        ("u_periodic", boolean(false)),
+        ("v_degree", integer(1)),
+        ("v_knots", reals([20.0, 21.0])),
+        ("v_periodic", boolean(false)),
+        control_points,
+    ]
+    .map(|(key, value)| (key.to_owned(), value))
+    .to_vec()
+}
+
+#[test]
+fn each_embedded_form_states_its_keys() {
+    use crate::surfaces::tests as surfaces;
+    use crate::test_support::test_archive as archive;
+    use crate::test_support::test_dump as dump;
+
+    let plane = surfaces::plane_payload(0x11, false, false);
+    let plane_class = crate::surfaces::PLANE_SURFACE.to_wire();
+    let surface_class = crate::surfaces::NURBS_SURFACE.to_wire();
+    let owned = |keys: Vec<(&str, NativeOption)>| {
+        keys.into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect::<Vec<_>>()
+    };
+    let on_x = |from: f64, to: f64| list([position(from, 0.0, 0.0), position(to, 0.0, 0.0)]);
+    for (form, class, payload, keys) in [
+        (
+            "point",
+            POINT_CLASS,
+            point_payload([1.0, 2.0, 3.0]),
+            owned(vec![
+                ("form", text("point")),
+                ("point", position(10.0, 20.0, 30.0)),
+            ]),
+        ),
+        (
+            "point cloud",
+            archive::POINT_CLOUD_CLASS,
+            archive::point_cloud_payload(&[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]),
+            owned(vec![
+                ("form", text("point_cloud")),
+                (
+                    "points",
+                    list([position(10.0, 20.0, 30.0), position(40.0, 50.0, 60.0)]),
+                ),
+            ]),
+        ),
+        (
+            "curve",
+            dump::NURBS_CURVE_CLASS,
+            dump::nurbs_curve_payload([[0.0; 3], [1.0, 0.0, 0.0]]),
+            line_keys("", reals([0.0, 1.0]), on_x(0.0, 10.0)),
+        ),
+        (
+            "rational curve",
+            dump::NURBS_CURVE_CLASS,
+            rational_curve_payload(),
+            owned(vec![
+                ("form", text("nurbs")),
+                ("degree", integer(1)),
+                ("knots", reals([3.0, 5.0])),
+                ("periodic", boolean(false)),
+                (
+                    "weighted_control_points",
+                    list([
+                        weighted(position(10.0, 20.0, 30.0), 1.0),
+                        weighted(position(20.0, 10.0, 30.0), 2.0),
+                    ]),
+                ),
+            ]),
+        ),
+        (
+            "circle",
+            dump::ARC_CURVE_CLASS,
+            dump::circle_payload(),
+            owned(vec![
+                ("form", text("circle")),
+                ("center", position(0.0, 0.0, 0.0)),
+                ("axis", direction(0.0, 0.0, 1.0)),
+                ("reference", direction(1.0, 0.0, 0.0)),
+                ("radius", crate::test_support::length_option(10.0)),
+            ]),
+        ),
+        (
+            "compound",
+            archive::POLYCURVE_CLASS,
+            archive::polycurve_payload(
+                &[3.0, 4.0, 6.0],
+                &[
+                    (
+                        archive::LINE_CLASS,
+                        archive::line_payload([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0]),
+                    ),
+                    (
+                        archive::LINE_CLASS,
+                        archive::line_payload([1.0, 0.0, 0.0], [3.0, 0.0, 0.0], [7.0, 9.0]),
+                    ),
+                ],
+            ),
+            [
+                owned(vec![
+                    ("form", text("compound")),
+                    ("piece.count", integer(2)),
+                    ("piece.0.start_parameter", real(3.0)),
+                    ("piece.1.start_parameter", real(4.0)),
+                    ("end_parameter", real(6.0)),
+                ]),
+                line_keys("piece.0.", reals([0.0, 1.0]), on_x(0.0, 10.0)),
+                line_keys("piece.1.", reals([7.0, 9.0]), on_x(10.0, 30.0)),
+            ]
+            .concat(),
+        ),
+        ("plane", plane_class, plane.clone(), plane_keys("")),
+        (
+            "surface",
+            surface_class,
+            surfaces::surface_payload(2, 2, 2, 2, false, &[10.0, 11.0], &[20.0, 21.0]),
+            surface_keys((
+                "control_points",
+                list([
+                    list([position(0.0, 0.0, 0.0), position(0.0, 10.0, 0.0)]),
+                    list([position(10.0, 0.0, 0.0), position(10.0, 10.0, 0.0)]),
+                ]),
+            )),
+        ),
+        (
+            "rational surface",
+            surface_class,
+            surfaces::surface_payload(2, 2, 2, 2, true, &[10.0, 11.0], &[20.0, 21.0]),
+            surface_keys((
+                "weighted_control_points",
+                list([
+                    list([
+                        weighted(position(0.0, 0.0, 0.0), 1.0),
+                        weighted(position(0.0, 5.0, 0.0), 2.0),
+                    ]),
+                    list([
+                        weighted(position(5.0, 0.0, 0.0), 2.0),
+                        weighted(position(10.0 / 3.0, 10.0 / 3.0, 0.0), 3.0),
+                    ]),
+                ]),
+            )),
+        ),
+        (
+            "curve on surface",
+            crate::curve_on_surface::CLASS.to_wire(),
+            curve_on_surface_payload(plane_class, &plane),
+            [
+                owned(vec![("form", text("curve_on_surface"))]),
+                line_keys(
+                    "parameter_curve.",
+                    reals([0.0, 1.0]),
+                    list([reals([0.0, 0.0]), reals([1.0, 1.0])]),
+                ),
+                line_keys("model_curve.", reals([0.0, 1.0]), on_x(0.0, 20.0)),
+                plane_keys("support_surface."),
+            ]
+            .concat(),
+        ),
+    ] {
+        let design = embedded(class, &payload, Some(scale(10.0)));
+        assert!(design.features[0].unstated.is_none(), "{form}");
+        assert!(design.losses.is_empty(), "{form}");
+        let mut stated = options(&design, 0)
+            .iter()
+            .filter_map(|(key, value)| {
+                Some((
+                    key.as_str().strip_prefix("rhino:value_7.0.")?.to_owned(),
+                    value.clone(),
+                ))
+            })
+            .collect::<HashMap<_, _>>();
+        assert_eq!(
+            stated.remove("class"),
+            Some(text(&Uuid::from_wire(class).to_string())),
+            "{form}"
+        );
+        assert_eq!(stated, HashMap::from_iter(keys), "{form}");
+    }
+}
+
+#[test]
+fn an_embedded_geometry_stated_in_part_marks_its_feature_and_charges_a_loss() {
+    use crate::surfaces::tests as surfaces;
+    use crate::test_support::test_archive as archive;
+
+    let cloud = |minor: u8, normals: i32, colors: i32, values: i32| {
+        let mut payload = archive::point_cloud_payload(&[[1.0, 2.0, 3.0]]);
+        payload[0] = 0x10 | minor;
+        payload.extend(normals.to_le_bytes());
+        if normals == 1 {
+            payload.extend([0.0_f64, 0.0, 1.0].into_iter().flat_map(f64::to_le_bytes));
+        }
+        payload.extend(colors.to_le_bytes());
+        if colors == 1 {
+            payload.extend([1, 2, 3, 0]);
+        }
+        payload.extend(values.to_le_bytes());
+        if values == 1 {
+            payload.extend(2.5_f64.to_le_bytes());
+        }
+        payload
+    };
+    let clipping_class = crate::surfaces::CLIPPING_PLANE_SURFACE.to_wire();
+    let clipping = surfaces::clipping_plane_payload(true);
+    for (name, class, payload, key, whole) in [
+        (
+            "no channel",
+            archive::POINT_CLOUD_CLASS,
+            cloud(2, 0, 0, 0),
+            "points",
+            true,
+        ),
+        (
+            "normals",
+            archive::POINT_CLOUD_CLASS,
+            cloud(1, 1, 0, 0),
+            "points",
+            false,
+        ),
+        (
+            "colors",
+            archive::POINT_CLOUD_CLASS,
+            cloud(1, 0, 1, 0),
+            "points",
+            false,
+        ),
+        (
+            "values",
+            archive::POINT_CLOUD_CLASS,
+            cloud(2, 0, 0, 1),
+            "points",
+            false,
+        ),
+        (
+            "clipping plane",
+            clipping_class,
+            clipping.clone(),
+            "u_extent.end",
+            false,
+        ),
+        (
+            "curve on a clipping plane",
+            crate::curve_on_surface::CLASS.to_wire(),
+            curve_on_surface_payload(clipping_class, &clipping),
+            "support_surface.u_extent.end",
+            false,
+        ),
+        (
+            "surface of revolution",
+            crate::test_support::test_dump::REV_SURFACE_CLASS,
+            surfaces::valid_revolution_payload(0x20),
+            "u_knots",
+            false,
+        ),
+        (
+            "sum surface",
+            crate::surfaces::SUM_SURFACE.to_wire(),
+            surfaces::valid_sum_payload(),
+            "u_knots",
+            false,
+        ),
+    ] {
+        let design = embedded(class, &payload, Some(scale(10.0)));
+        assert!(
+            option(options(&design, 0), &format!("value_7.0.{key}")).is_some(),
+            "{name}"
+        );
+        assert_eq!(design.features[0].unstated.is_none(), whole, "{name}");
+        let losses = design.losses.iter().map(|loss| &loss.code);
+        let charged = crate::loss::RhinoLossCode::HistoryGeometryNotTransferred.kind();
+        assert_eq!(
+            losses.collect::<Vec<_>>(),
+            (!whole).then_some(&charged).into_iter().collect::<Vec<_>>(),
+            "{name}"
         );
     }
 }

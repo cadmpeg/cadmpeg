@@ -14,6 +14,7 @@ use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FiniteVector;
 
 use super::options::{
     codec_name, index, length, real, transform_option, value_count, weighted, Options, Space,
@@ -22,7 +23,7 @@ use crate::cage::Cage;
 use crate::hatch::{Hatch, LoopKind};
 use crate::morph::{Control, Morph};
 use crate::polyedge::PersistentPolyEdge;
-use crate::settings::Xform;
+use crate::settings::{MillimeterScale, Plane, Xform};
 use crate::wire::Uuid;
 
 /// The native feature of one object of the object table, or of one insert of
@@ -153,11 +154,11 @@ impl<'c, 'd> NativeObject<'c, 'd> {
         self.state(id, "morph_control", options, picks, unstated)
     }
 
-    /// A hatch. `plane` is the hatch plane of the record in millimetres.
+    /// A hatch of a document whose unit is `scale`.
     pub(crate) fn hatch(
         self,
         hatch: &Hatch,
-        plane: Transform,
+        scale: MillimeterScale,
         loops: &[(LoopKind, String)],
     ) -> Result<PendingNative, CodecError> {
         let id = FeatureId::compose(
@@ -168,14 +169,13 @@ impl<'c, 'd> NativeObject<'c, 'd> {
         options.integer("pattern_index", hatch.pattern_index)?;
         options.scalar("pattern_scale", hatch.pattern_scale.get())?;
         options.angle("pattern_rotation", hatch.pattern_rotation)?;
-        options.set("plane", self.plane(plane)?)?;
+        options.set("plane", self.plane(&hatch.plane, scale)?)?;
         if let Some([x, y]) = hatch.basepoint {
             options.length("basepoint.x", x)?;
             options.length("basepoint.y", y)?;
         }
         if let Some(gradient) = &hatch.gradient {
             options.integer("gradient.type", gradient.kind.value())?;
-            options.text("gradient.type_name", gradient.kind.name())?;
             for (key, point) in [
                 ("gradient.start", gradient.start),
                 ("gradient.end", gradient.end),
@@ -212,21 +212,40 @@ impl<'c, 'd> NativeObject<'c, 'd> {
         self.state(id, "hatch", options, BTreeMap::new(), None)
     }
 
-    fn plane(&self, plane: Transform) -> Result<NativeOption, CodecError> {
-        let placed = match self.placement {
-            Some(placement) => placement.compose(plane).map_err(|_| {
-                CodecError::NotImplemented(
-                    "a placed Rhino hatch plane exceeds the representable range".to_owned(),
-                )
-            })?,
-            None => plane,
+    /// The transform from the coordinates of a stored plane to the model, in
+    /// millimetres on both sides.
+    fn plane(&self, plane: &Plane, scale: MillimeterScale) -> Result<NativeOption, CodecError> {
+        let out_of_range = || {
+            CodecError::NotImplemented(
+                "a Rhino hatch plane exceeds the representable range".to_owned(),
+            )
         };
-        let rows = placed.rows().concat();
-        let rows = <[f64; 16]>::try_from(rows)
-            .ok()
-            .and_then(cadmpeg_ir::units::FiniteVector::new)
-            .ok_or_else(|| CodecError::malformed("Rhino hatch plane is not finite"))?;
-        Ok(transform_option(&Xform(rows)))
+        let ([ox, oy, oz], [xx, xy, xz], [yx, yy, yz], [zx, zy, zz]) = (
+            plane.origin.get(),
+            plane.xaxis.get(),
+            plane.yaxis.get(),
+            plane.zaxis.get(),
+        );
+        let mut stated = FiniteVector::new([
+            xx, yx, zx, ox, xy, yy, zy, oy, xz, yz, zz, oz, 0.0, 0.0, 0.0, 1.0,
+        ])
+        .and_then(|stored| Xform(stored).to_millimetres(scale))
+        .ok_or_else(out_of_range)?;
+        if let Some(placement) = self.placement {
+            let m = stated.0.get();
+            let rows = [
+                [m[0], m[1], m[2], m[3]],
+                [m[4], m[5], m[6], m[7]],
+                [m[8], m[9], m[10], m[11]],
+            ];
+            stated = Transform::affine(rows)
+                .and_then(|plane| placement.compose(plane).ok())
+                .and_then(|placed| <[f64; 16]>::try_from(placed.rows().concat()).ok())
+                .and_then(FiniteVector::new)
+                .map(Xform)
+                .ok_or_else(out_of_range)?;
+        }
+        Ok(transform_option(&stated))
     }
 
     /// A polyedge of persistent references to curves and edges.

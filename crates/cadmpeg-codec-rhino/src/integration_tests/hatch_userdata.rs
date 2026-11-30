@@ -224,7 +224,6 @@ fn current_gradient_userdata_retains_the_hatch_loop() {
         ("pattern_scale", real_option(2.5)),
         ("pattern_rotation", angle_option(0.25)),
         ("gradient.type", integer_option(1)),
-        ("gradient.type_name", text_option("linear")),
         ("gradient.start", point_option([1.0, 2.0, 3.0])),
         ("gradient.end", point_option([4.0, 5.0, 6.0])),
         ("gradient.repeat", real_option(1.5)),

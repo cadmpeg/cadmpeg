@@ -159,7 +159,7 @@ fn projection_links_unique_prior_producers_and_preserves_native_parameters() {
 }
 
 #[test]
-fn projection_counts_dependency_on_later_producer() {
+fn projection_keeps_a_dependency_on_a_later_producer() {
     let records = [record(1, 11, &[40], &[41]), record(2, 12, &[], &[40])];
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     assert_eq!(
@@ -169,7 +169,7 @@ fn projection_counts_dependency_on_later_producer() {
             &mut ir,
         )
         .expect("history projection"),
-        1
+        0
     );
     assert!(ir.model.features.is_empty());
 }

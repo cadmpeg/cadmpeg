@@ -22,6 +22,8 @@ pub(crate) struct CurveOnSurface {
     pub(crate) parameter_curve: DecodedCurve,
     pub(crate) model_curve: Option<DecodedCurve>,
     pub(crate) surface: DecodedSurface,
+    /// The class of the support surface.
+    pub(crate) support_class: Uuid,
     pub(crate) warnings: Diagnostics,
 }
 
@@ -125,6 +127,7 @@ pub(crate) fn decode(
         parameter_curve,
         model_curve,
         surface,
+        support_class: support.class_uuid,
         warnings,
     })
 }
