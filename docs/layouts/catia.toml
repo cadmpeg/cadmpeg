@@ -4793,3 +4793,40 @@ type = "u32"
 endianness = "little"
 source = "spec"
 anchor = "value := 7C 07 <value_len:u32le>"
+
+[[record]]
+name = "b2_unbounded_bitmask_plane_header"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+kind = "byte"
+section = "6.5"
+anchor = "unbounded three-byte header `08 <mask:u8> <frame:u8>` with `frame` in `0x18..=0x1f`"
+size = 3
+note = "Three-byte header of an unbounded `b2 03 27` bitmask plane payload."
+
+[[record.field]]
+name = "layout"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "unbounded three-byte header `08 <mask:u8> <frame:u8>`"
+value = 8
+
+[[record.field]]
+name = "mask"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "unbounded three-byte header `08 <mask:u8> <frame:u8>`"
+
+[[record.field]]
+name = "frame"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "unbounded three-byte header `08 <mask:u8> <frame:u8>`"
+
+[[not_applicable]]
+area = "`u32le`-headed class-`0x20`/`0x21` pcurves, bitmask planes, and `b2 03 30` wrappers (§6.3, §6.5)"
+reason = "Each record begins with variable-width `allocation_reference` tokens or omitted-coordinate bitmasks that shift every subsequent offset."
+section = "6.3"
+anchor = "Class-`0x21` (`A_21` and `B_21`) `u32le`-headed 2D B-spline pcurves store"

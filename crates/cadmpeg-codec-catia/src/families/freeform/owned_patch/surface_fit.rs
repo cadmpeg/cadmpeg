@@ -9,7 +9,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::UnitVector3;
 
 const DEGREE: usize = 3;
-const FIT_ERROR_MM: f64 = 0.0002;
+pub(in crate::families::freeform) const FIT_ERROR_MM: f64 = 0.0002;
 // resource-cap: MAX_CELLS = 4
 const MAX_CELLS: usize = 48 * 48;
 // resource-cap: MAX_REFINEMENTS = 4

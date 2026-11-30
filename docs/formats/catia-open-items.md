@@ -597,6 +597,22 @@ sides. Change the lower trim, save again, and compare the side operands,
 endpoint selectors, support limits and ring records to identify the
 stored endpoint relation.
 
+### SN-42. `b2 03 2c` extrusion tail flags and `b2 03 27` extended bitmasks
+
+**Question.** What roles do the 2-byte and 8-byte tails on `b2 03 2c` extrusions carry, and which additional `layout`/`frame` bits can occur on `b2 03 27` bitmask planes?
+
+**Known.** `catia.md` §6.5 defines `b2 03 27` bitmask planes for `(layout & 0x8f) == 0x84` and `08 <mask> <frame>` with `frame` in `0x18..=0x1f`. Extrusion `b2 03 2c` carriers admit 2-byte (`byte % 4 == 1`) or 8-byte tails after `[v_lim0, v_lim1]`.
+
+**Need.** Author extrusions with varied draft/extension limits and bitmask planes across tilted axes and compare the tail bytes and layout masks.
+
+### SN-43. Zero-thickness standard plane normal sign and antipodal semicircle fallback
+
+**Question.** Which stored record field resolves the normal sign of an axis-aligned zero-thickness standard plane lacking a trim frame or `b2 03 27` carrier, and which witness resolves antipodal semicircle pairs lacking differing opposite face centers?
+
+**Known.** The decoder assigns the zero-thickness plane normal sign relative to the part AABB center with `geometry.plane-normal-inferred` and assigns ambiguous antipodal semicircles from loop ordering with `geometry.antipodal-semicircle-inferred`.
+
+**Need.** Compare standard plane pocket floors and antipodal cylindrical bosses across opposing body orientations to establish any remaining unparsed orientation field.
+
 ### CN-03. `BagRep` and `3DRep` header reserved bytes and ancestor visibility precedence
 
 **Question.** Which roles do the 21-byte (`+7..+28`) and 3-byte (`+35..+38`) regions in `mds_bagrep_header` and `mds_rep_allocation_header` carry, and how do conflicting ancestor `Show` and `NoShow` overrides combine?

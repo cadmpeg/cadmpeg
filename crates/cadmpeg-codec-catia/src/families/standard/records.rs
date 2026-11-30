@@ -123,7 +123,7 @@ impl AnalyticSurfaceKind {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SurfacePrefix {
     /// Offset of the `00 33 <kind>` signature within the BREP stream.
-    pub(super) pos: usize,
+    pub(in crate::families) pos: usize,
     /// The little-endian u24 tag that identifies this carrier.
     pub(in crate::families) target: u32,
     /// The kind byte (`0x32`..=`0x38`).

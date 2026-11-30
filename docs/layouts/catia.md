@@ -1714,6 +1714,21 @@ Parsed by:
 | 0 | 2 | `marker` | `bytes[2]` | little | spec | value := 7C 07 <value_len:u32le> · value `[124, 7]` |
 | 2 | 4 | `value_len` | `u32` | little | spec | value := 7C 07 <value_len:u32le> |
 
+## `b2_unbounded_bitmask_plane_header`
+
+Spec §6.5 · layout: byte offsets · size: 3 B
+
+Three-byte header of an unbounded `b2 03 27` bitmask plane payload.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `layout` | `u8` | little | spec | unbounded three-byte header `08 <mask:u8> <frame:u8>` · value `8` |
+| 1 | 1 | `mask` | `u8` | little | spec | unbounded three-byte header `08 <mask:u8> <frame:u8>` |
+| 2 | 1 | `frame` | `u8` | little | spec | unbounded three-byte header `08 <mask:u8> <frame:u8>` |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
@@ -1723,3 +1738,4 @@ Parsed by:
 | Analytic payload slots of `b2 03 19/28/29/2a/2b` (§5.9-§5.14) | §5.9 | These records state a total payload length and an ordered f64 slot list, but no per-slot byte offsets, and the leading compact record id has variable width in the circle case. They are slot layouts rather than byte layouts. |
 | `7C09` inline object records and `7C0A` atom payloads (§7.3) | §7.3 | Reference tokens are one or two bytes depending on value, and the head forms vary in arity, so every later field position depends on preceding values. |
 | Freeform surface and curve cores `a5 03 34` / `a5 03 32` (§6.1, §6.2) | §6.1 | Knot counts and pole grids drive every later position. The tail starts at a count-dependent offset. The fixed 141-byte surface tail and the A-family rolling-ball tail prefix and absent-jet suffix have separate relative layouts; the 59-byte `a8 03 32` jet tail starts after the variable jet grid. |
+| `u32le`-headed class-`0x20`/`0x21` pcurves, bitmask planes, and `b2 03 30` wrappers (§6.3, §6.5) | §6.3 | Each record begins with variable-width `allocation_reference` tokens or omitted-coordinate bitmasks that shift every subsequent offset. |

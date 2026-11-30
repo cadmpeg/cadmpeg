@@ -2199,12 +2199,14 @@ fn try_decode_standard_population(
     }
     let refined_analytic_surfaces = refine_consolidated_analytic_surfaces(&scan.data, &consolidated_records, &mut curved_surfaces);
     let mut plane_normals = standard_plane_normals_from_face_frames(&records, &face_frame_vectors);
+    let mut inferred_plane_normals = HashSet::new();
     crate::families::freeform::standard_carriers::recover_missing_plane_normals(
         &scan.data,
         &consolidated_records,
         brep,
         &records,
         &mut plane_normals,
+        &mut inferred_plane_normals,
     );
     let plane_rows = crate::families::standard::records::plane_params(brep, &records, &plane_normals);
     let mut planes = HashMap::new();
@@ -2362,12 +2364,20 @@ fn try_decode_standard_population(
                         ("MainDataStream+SurfacicReps", prefix.pos,
                             format!("surfacic_reps_{:02x}", prefix.kind.marker()))
                     };
+                let exactness = if prefix.kind == AnalyticSurfaceKind::Plane
+                    && inferred_plane_normals.contains(&prefix.target)
+                {
+                    refusal.push_plane_normal_inferred(prefix.target, prefix.pos);
+                    Exactness::Derived
+                } else {
+                    Exactness::ByteExact
+                };
                 surface_annotations.push((
                     id.clone(),
                     annotation_stream,
                     annotation_offset,
                     annotation_tag,
-                    Exactness::ByteExact,
+                    exactness,
                 ));
                 admitted!(admission.charge());
                 surfaces.push(Surface {
@@ -6378,7 +6388,8 @@ fn align_standard_sphere_polar_axes(
     surface_indices: &HashMap<SurfaceId, usize>,
     curve_indices: &HashMap<CurveId, usize>,
     topology: &crate::families::standard::topology::admitted::StandardTopology,
-) {
+) -> Vec<SurfaceId> {
+    let mut recharted = Vec::new();
     let mut sphere_faces: HashMap<usize, Vec<usize>> = HashMap::new();
     for (face_index, (surface_id, _, _)) in bindings.iter().enumerate() {
         let Some(&surface_index) = surface_indices.get(surface_id) else {
@@ -6468,14 +6479,15 @@ fn align_standard_sphere_polar_axes(
         let Some(frame) = OrthonormalFrame3::from_units(candidate_axis, ref_dir) else {
             continue;
         };
-        ir.geometry.surfaces[surface_index].geometry = SurfaceGeometry::Solved(
-            SolvedSurfaceGeometry::Sphere(cadmpeg_ir::geometry::analytic::SphereSurface::new(
-                sphere.center(),
-                frame,
-                sphere.radius(),
-            )),
-        );
+        let sphere_center = sphere.center();
+        let sphere_radius = sphere.radius();
+        let surface = &mut ir.geometry.surfaces[surface_index];
+        surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+            cadmpeg_ir::geometry::analytic::SphereSurface::new(sphere_center, frame, sphere_radius),
+        ));
+        recharted.push(surface.id.clone());
     }
+    recharted
 }
 
 /// Emits the edge, loop, coedge, and pcurve IR layers for the solved topology.
@@ -6676,10 +6688,17 @@ fn emit_standard_topology(
         },
         edge_endpoints,
     )?;
-    for (&row, &range) in &cylindrical_arc_ranges {
-        let Some([start, end]) = range else {
+    for (&row, &arc) in &cylindrical_arc_ranges {
+        let Some(arc) = arc else {
             continue;
         };
+        let [start, end] = arc.range;
+        if let Some(gap) = arc.bounds_excess {
+            refusal.push_circle_branch_bounds_inferred(supports[row].pos, gap);
+        }
+        if arc.antipodal_inferred {
+            refusal.push_antipodal_semicircle_inferred(supports[row].pos);
+        }
         let edge = &mut ir.geometry.edges[row];
         edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(
             edge.curve().cloned(),
@@ -6718,7 +6737,11 @@ fn emit_standard_topology(
             edge_reversed[row] = true;
         }
     }
-    align_standard_sphere_polar_axes(ir, bindings, surface_indices, &curve_indices, topology);
+    for surface_id in
+        align_standard_sphere_polar_axes(ir, bindings, surface_indices, &curve_indices, topology)
+    {
+        annotations.derived(&surface_id, "geometry")?;
+    }
     let mut edge_coedges = ctx.alloc_filled(
         ir.geometry.edges.len(),
         Vec::new(),

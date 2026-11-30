@@ -46,7 +46,13 @@ struct Plan {
     edge: usize,
     curve: usize,
     procedure: usize,
-    face_pcurves: Vec<(usize, PcurveGeometry, ParameterInterval, usize)>,
+    face_pcurves: Vec<(
+        usize,
+        PcurveGeometry,
+        ParameterInterval,
+        usize,
+        Option<bool>,
+    )>,
     curve_cache: NurbsCurve,
     curve_range: ParameterInterval,
     plane_pcurve: Option<(usize, PcurveGeometry, ParameterInterval, usize)>,
@@ -423,8 +429,9 @@ fn lift_pcurve_with_chart(
         }
     }
     let limit = std::cell::Cell::new(None);
-    let fitted = super::rolling_ball_patch::fit_edge_with_error(
+    let fitted = super::rolling_ball_patch::fit_edge_with_error_seeded(
         range,
+        super::rolling_ball_patch::pcurve_seed_knots(pcurve),
         |t| {
             let uv = match cadmpeg_ir::eval::decode::outer_refusal(
                 cadmpeg_ir::eval::decode::pcurve_uv(ctx, pcurve, t),
@@ -652,7 +659,7 @@ fn build_general_lifted_plan(
             }
             let face_pcurves = if let Some(ci) = coedge_index {
                 if attach_nurbs_pcurve && ir.geometry.coedges[ci].pcurves.is_empty() {
-                    vec![(ci, pcurve_out, curve_range, rep.byte_offset())]
+                    vec![(ci, pcurve_out, curve_range, rep.byte_offset(), None)]
                 } else {
                     Vec::new()
                 }
@@ -1226,13 +1233,14 @@ pub(in crate::families) fn attach(
                         && !existing
                             .face_pcurves
                             .iter()
-                            .any(|(index, _, _, _)| *index == face_coedges[0])
+                            .any(|(index, _, _, _, _)| *index == face_coedges[0])
                     {
                         existing.face_pcurves.push((
                             face_coedges[0],
                             line_geometry,
                             interval,
                             line.byte_offset(),
+                            Some(true),
                         ));
                     }
                     continue;
@@ -1515,7 +1523,13 @@ pub(in crate::families) fn attach(
                     curve: curve_index,
                     procedure: procedure_index,
                     face_pcurves: if add_face_pcurve {
-                        vec![(face_coedges[0], line_geometry, interval, line.byte_offset())]
+                        vec![(
+                            face_coedges[0],
+                            line_geometry,
+                            interval,
+                            line.byte_offset(),
+                            Some(true),
+                        )]
                     } else {
                         Vec::new()
                     },
@@ -1606,16 +1620,18 @@ pub(in crate::families) fn attach(
             cache: *cache,
         });
         annotations.derived(&procedure.id, "definition")?;
-        let face_pcurves = plan.face_pcurves.into_iter().map(|pcurve| {
-            (
-                pcurve,
-                "consolidated_b18",
-                "weighted_surface_curve",
-                Some(true),
-                None,
-                None,
-            )
-        });
+        let face_pcurves = plan.face_pcurves.into_iter().map(
+            |(coedge_index, geometry, range, source_pos, isoparametric)| {
+                (
+                    (coedge_index, geometry, range, source_pos),
+                    "consolidated_b18",
+                    "weighted_surface_curve",
+                    isoparametric,
+                    None,
+                    None,
+                )
+            },
+        );
         let plane_pcurves = plan.plane_pcurve.into_iter().map(|pcurve| {
             (
                 pcurve,

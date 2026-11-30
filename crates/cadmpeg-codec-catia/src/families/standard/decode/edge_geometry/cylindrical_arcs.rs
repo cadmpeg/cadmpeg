@@ -38,11 +38,18 @@ pub(in crate::families::standard::decode) struct CylindricalArcInputs<'a> {
     pub(in crate::families::standard::decode) topology: &'a StandardTopology,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::families::standard::decode) struct RecoveredArc {
+    pub(in crate::families::standard::decode) range: [f64; 2],
+    pub(in crate::families::standard::decode) bounds_excess: Option<f64>,
+    pub(in crate::families::standard::decode) antipodal_inferred: bool,
+}
+
 pub(in crate::families::standard::decode) fn ranges(
     ctx: &DecodeContext<'_>,
     inputs: &CylindricalArcInputs<'_>,
     endpoints: impl Fn(usize) -> [Point3; 2],
-) -> Result<BTreeMap<usize, Option<[f64; 2]>>, cadmpeg_core::CodecError> {
+) -> Result<BTreeMap<usize, Option<RecoveredArc>>, cadmpeg_core::CodecError> {
     let CylindricalArcInputs {
         ir,
         bindings,
@@ -52,7 +59,7 @@ pub(in crate::families::standard::decode) fn ranges(
         face_bounds,
         topology,
     } = *inputs;
-    let mut recovered = BTreeMap::<usize, Option<[f64; 2]>>::new();
+    let mut recovered = BTreeMap::<usize, Option<RecoveredArc>>::new();
     let mut active_ranges = BTreeMap::<usize, [f64; 2]>::new();
     let mut conflicted = BTreeSet::<usize>::new();
     for (row, edge) in ir.geometry.edges.iter().enumerate() {
@@ -95,25 +102,26 @@ pub(in crate::families::standard::decode) fn ranges(
         }
     };
 
-    let commit_proposals = |proposals: BTreeMap<usize, Option<[f64; 2]>>,
-                            recovered: &mut BTreeMap<usize, Option<[f64; 2]>>,
+    let commit_proposals = |proposals: BTreeMap<usize, Option<RecoveredArc>>,
+                            recovered: &mut BTreeMap<usize, Option<RecoveredArc>>,
                             active_ranges: &mut BTreeMap<usize, [f64; 2]>,
                             conflicted: &mut BTreeSet<usize>|
      -> bool {
         let mut changed = false;
-        for (row, range) in proposals {
+        for (row, arc) in proposals {
             if active_ranges.contains_key(&row) || conflicted.contains(&row) {
                 continue;
             }
-            match range {
-                Some(directed) => {
+            match arc {
+                Some(arc) => {
+                    let directed = arc.range;
                     let ordered = if directed[0] <= directed[1] {
                         directed
                     } else {
                         [directed[1], directed[0]]
                     };
                     active_ranges.insert(row, ordered);
-                    recovered.insert(row, Some(directed));
+                    recovered.insert(row, Some(arc));
                     changed = true;
                 }
                 None => {
@@ -129,7 +137,7 @@ pub(in crate::families::standard::decode) fn ranges(
         // Pass 1: Coaxial cylinder/cone/torus/sphere boundary loop witnesses
         // (covers both 4-edge generator-checked cylinder strips and multi-edge
         // curved faces, for circles and oblique cylinder-plane ellipses).
-        let mut proposals = BTreeMap::<usize, Option<[f64; 2]>>::new();
+        let mut proposals = BTreeMap::<usize, Option<RecoveredArc>>::new();
         for (face, face_topology) in topology.faces().iter().enumerate() {
             let Some(surface) = bindings
                 .get(face)
@@ -265,7 +273,7 @@ pub(in crate::families::standard::decode) fn ranges(
 
         // Pass 2: Complementary 2-edge circular loops where one edge is ranged
         // and the other shares the same circle and endpoints.
-        let mut proposals = BTreeMap::<usize, Option<[f64; 2]>>::new();
+        let mut proposals = BTreeMap::<usize, Option<RecoveredArc>>::new();
         for face_topology in topology.faces() {
             for boundary in face_topology.boundaries() {
                 let [u0, u1] = boundary.coedges() else {
@@ -316,7 +324,7 @@ pub(in crate::families::standard::decode) fn ranges(
 
         // Pass 3: Unambiguous face-box disambiguation for unranged circular
         // edges where tessellation box shortfall prevented exact-zero fitting.
-        let mut proposals = BTreeMap::<usize, Option<[f64; 2]>>::new();
+        let mut proposals = BTreeMap::<usize, Option<RecoveredArc>>::new();
         for (row, incident_faces) in edge_incident_faces.iter().enumerate() {
             if active_ranges.contains_key(&row) || conflicted.contains(&row) {
                 continue;
@@ -332,8 +340,10 @@ pub(in crate::families::standard::decode) fn ranges(
                 .iter()
                 .filter_map(|&f| face_bounds.get(f).and_then(|b| *b))
                 .collect();
-            if let Some(range) = unambiguous_box_circle_range(circle, ends, &bounds) {
-                merge_proposal(&mut proposals, row, range);
+            if let Some((range, bounds_excess)) =
+                unambiguous_box_circle_range(circle, ends, &bounds)
+            {
+                merge_proposal_with_excess(&mut proposals, row, range, bounds_excess);
             }
         }
         if commit_proposals(
@@ -381,18 +391,36 @@ pub(in crate::families::standard::decode) fn ranges(
                 {
                     continue;
                 }
-                let Some((r0, r1)) = assign_antipodal_semicircle_pair(
+                let Some(AntipodalAssignment {
+                    ranges: [r0, r1],
+                    inferred,
+                }) = assign_antipodal_semicircle_pair(
                     face_idx,
                     (e0, c0, ends0),
                     (e1, c1, ends1),
                     supports,
                     face_bounds,
-                ) else {
+                )
+                else {
                     continue;
                 };
                 let mut proposals = BTreeMap::new();
-                proposals.insert(e0, Some(r0));
-                proposals.insert(e1, Some(r1));
+                proposals.insert(
+                    e0,
+                    Some(RecoveredArc {
+                        range: r0,
+                        bounds_excess: None,
+                        antipodal_inferred: inferred,
+                    }),
+                );
+                proposals.insert(
+                    e1,
+                    Some(RecoveredArc {
+                        range: r1,
+                        bounds_excess: None,
+                        antipodal_inferred: inferred,
+                    }),
+                );
                 if commit_proposals(
                     proposals,
                     &mut recovered,
@@ -412,20 +440,41 @@ pub(in crate::families::standard::decode) fn ranges(
     Ok(recovered)
 }
 
-fn merge_proposal(proposals: &mut BTreeMap<usize, Option<[f64; 2]>>, row: usize, range: [f64; 2]) {
+fn merge_proposal(
+    proposals: &mut BTreeMap<usize, Option<RecoveredArc>>,
+    row: usize,
+    range: [f64; 2],
+) {
+    merge_proposal_with_excess(proposals, row, range, None);
+}
+
+fn merge_proposal_with_excess(
+    proposals: &mut BTreeMap<usize, Option<RecoveredArc>>,
+    row: usize,
+    range: [f64; 2],
+    bounds_excess: Option<f64>,
+) {
     proposals
         .entry(row)
         .and_modify(|prior| {
-            if prior.is_some_and(|prior| {
-                prior
+            if let Some(prev) = prior {
+                if prev
+                    .range
                     .into_iter()
                     .zip(range)
                     .any(|(a, b)| (a - b).abs() > EPS_STANDARD_DECODE_GEOMETRY)
-            }) {
-                *prior = None;
+                {
+                    *prior = None;
+                } else if let Some(gap) = bounds_excess {
+                    prev.bounds_excess = Some(prev.bounds_excess.map_or(gap, |g| g.max(gap)));
+                }
             }
         })
-        .or_insert(Some(range));
+        .or_insert(Some(RecoveredArc {
+            range,
+            bounds_excess,
+            antipodal_inferred: false,
+        }));
 }
 
 fn surface_revolution_axis(
@@ -672,7 +721,7 @@ fn unambiguous_box_circle_range(
     circle: &CircleCurve,
     ends: [Point3; 2],
     bounds: &[StandardFaceBounds],
-) -> Option<[f64; 2]> {
+) -> Option<([f64; 2], Option<f64>)> {
     if bounds.is_empty() {
         return None;
     }
@@ -684,14 +733,14 @@ fn unambiguous_box_circle_range(
     let cosine = reference.scale(radius);
     let sine = tangent.scale(radius);
 
-    let max_raw_gap = |ordered: [f64; 2]| -> f64 {
-        bounds
-            .iter()
-            .map(|b| arc_bounds::branch_bounds_gap(center, cosine, sine, ordered, b).0)
-            .fold(0.0_f64, f64::max)
+    let max_gap = |ordered: [f64; 2]| -> (f64, f64) {
+        bounds.iter().fold((0.0_f64, 0.0_f64), |(raw, adm), b| {
+            let (r, a) = arc_bounds::branch_bounds_gap(center, cosine, sine, ordered, b);
+            (raw.max(r), adm.max(a))
+        })
     };
-    let pos_gap = max_raw_gap(pos);
-    let neg_gap = max_raw_gap([neg[1], neg[0]]);
+    let (pos_gap, pos_admitted) = max_gap(pos);
+    let (neg_gap, neg_admitted) = max_gap([neg[1], neg[0]]);
     if !pos_gap.is_finite() || !neg_gap.is_finite() {
         return None;
     }
@@ -701,15 +750,20 @@ fn unambiguous_box_circle_range(
         && neg_gap >= min_other
         && neg_gap >= BOX_DISAMBIGUATION_RATIO * pos_gap.max(ANALYTIC_CURVE_ENDPOINT_TOLERANCE)
     {
-        return Some(pos);
+        return Some((pos, (pos_admitted > 0.0).then_some(pos_gap)));
     }
     if neg_gap <= max_allowed
         && pos_gap >= min_other
         && pos_gap >= BOX_DISAMBIGUATION_RATIO * neg_gap.max(ANALYTIC_CURVE_ENDPOINT_TOLERANCE)
     {
-        return Some(neg);
+        return Some((neg, (neg_admitted > 0.0).then_some(neg_gap)));
     }
     None
+}
+
+struct AntipodalAssignment {
+    ranges: [[f64; 2]; 2],
+    inferred: bool,
 }
 
 fn assign_antipodal_semicircle_pair(
@@ -718,7 +772,7 @@ fn assign_antipodal_semicircle_pair(
     (e1, c1, ends1): (usize, &CircleCurve, [Point3; 2]),
     supports: &[StandardCurveSupport],
     face_bounds: &[Option<StandardFaceBounds>],
-) -> Option<([f64; 2], [f64; 2])> {
+) -> Option<AntipodalAssignment> {
     let (pos0, neg0) = circle_directed_arcs(c0, ends0)?;
     let other_face = |row: usize| -> Option<usize> {
         let faces = supports.get(row)?.faces;
@@ -755,7 +809,7 @@ fn assign_antipodal_semicircle_pair(
         }
     };
 
-    let chosen0 = if let (Some(f0), Some(f1)) = (other_face(e0), other_face(e1)) {
+    if let (Some(f0), Some(f1)) = (other_face(e0), other_face(e1)) {
         if f0 != f1 {
             let (pos1, neg1) = circle_directed_arcs(c1, ends1)?;
             if let (Some(r0), Some(r1)) = (
@@ -771,21 +825,20 @@ fn assign_antipodal_semicircle_pair(
                 if (comp1[0] - r1[0]).abs() <= EPS_STANDARD_DECODE_GEOMETRY
                     && (comp1[1] - r1[1]).abs() <= EPS_STANDARD_DECODE_GEOMETRY
                 {
-                    return Some((r0, r1));
+                    return Some(AntipodalAssignment {
+                        ranges: [r0, r1],
+                        inferred: false,
+                    });
                 }
             }
         }
-        pos0
-    } else {
-        pos0
-    };
-    let chosen1 = complementary_circle_range(
-        c0,
-        [chosen0[0].min(chosen0[1]), chosen0[0].max(chosen0[1])],
-        c1,
-        ends1,
-    )?;
-    Some((chosen0, chosen1))
+    }
+    let chosen1 =
+        complementary_circle_range(c0, [pos0[0].min(pos0[1]), pos0[0].max(pos0[1])], c1, ends1)?;
+    Some(AntipodalAssignment {
+        ranges: [pos0, chosen1],
+        inferred: true,
+    })
 }
 
 fn translated_range(
@@ -912,5 +965,78 @@ mod tests {
             .expect("lower semicircle selected by opposite-rim vertex");
         assert!((range[0] - TAU).abs() < 1.0e-12);
         assert!((range[1] - PI).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn box_circle_branch_reports_raw_excess_above_standard_allowance() {
+        let center = Point3::new(0.0, 0.0, 0.0);
+        let axis = Vector3::new(0.0, 0.0, 1.0);
+        let reference = Vector3::new(1.0, 0.0, 0.0);
+        let circle = CircleCurve::try_new(center, axis, reference, 10.0).expect("circle");
+        let ends = [Point3::new(10.0, 0.0, 0.0), Point3::new(-10.0, 0.0, 0.0)];
+        // Pos semicircle [0, PI] has +Y extreme at y=10.0. Set box Y to [-0.5, 9.9]
+        // so pos_gap = 0.10 mm (> STANDARD_FACE_BOUNDS_TOLERANCE, <= 0.5 mm) and neg_gap = 9.5 mm.
+        let bounds = StandardFaceBounds {
+            aabb_center: [
+                cadmpeg_ir::scalar::FiniteReal::new(0.0).unwrap(),
+                cadmpeg_ir::scalar::FiniteReal::new(4.7).unwrap(),
+                cadmpeg_ir::scalar::FiniteReal::new(0.0).unwrap(),
+            ],
+            aabb_half_extents: [
+                cadmpeg_ir::scalar::NonNegativeLength::new(10.0).unwrap(),
+                cadmpeg_ir::scalar::NonNegativeLength::new(5.2).unwrap(),
+                cadmpeg_ir::scalar::NonNegativeLength::new(1.0).unwrap(),
+            ],
+            sphere_center: [
+                cadmpeg_ir::scalar::FiniteReal::new(0.0).unwrap(),
+                cadmpeg_ir::scalar::FiniteReal::new(4.7).unwrap(),
+                cadmpeg_ir::scalar::FiniteReal::new(0.0).unwrap(),
+            ],
+            sphere_radius: cadmpeg_ir::scalar::NonNegativeLength::new(12.0).unwrap(),
+        };
+        let (range, excess) =
+            unambiguous_box_circle_range(&circle, ends, &[bounds]).expect("circle branch");
+        assert!((range[0] - 0.0).abs() < 1.0e-12);
+        assert!((range[1] - PI).abs() < 1.0e-12);
+        let gap = excess.expect("excess above standard allowance must be reported");
+        assert!((gap - 0.1).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn antipodal_semicircle_fallback_flags_inferred_when_face_centers_absent() {
+        let center = Point3::new(0.0, 0.0, 0.0);
+        let axis = Vector3::new(0.0, 0.0, 1.0);
+        let reference = Vector3::new(1.0, 0.0, 0.0);
+        let circle = CircleCurve::try_new(center, axis, reference, 5.0).expect("circle");
+        let ends = [Point3::new(5.0, 0.0, 0.0), Point3::new(-5.0, 0.0, 0.0)];
+        let supports = vec![
+            StandardCurveSupport {
+                pos: 100,
+                tag: 1,
+                faces: [0, 1],
+                geometry: StandardCurveGeometry::Circle {
+                    center: cadmpeg_ir::features::geometry::FinitePoint3::new(center).unwrap(),
+                    radius: cadmpeg_ir::scalar::PositiveLength::new(5.0).unwrap(),
+                },
+            },
+            StandardCurveSupport {
+                pos: 200,
+                tag: 2,
+                faces: [0, 2],
+                geometry: StandardCurveGeometry::Circle {
+                    center: cadmpeg_ir::features::geometry::FinitePoint3::new(center).unwrap(),
+                    radius: cadmpeg_ir::scalar::PositiveLength::new(5.0).unwrap(),
+                },
+            },
+        ];
+        let assigned = assign_antipodal_semicircle_pair(
+            0,
+            (0, &circle, ends),
+            (1, &circle, ends),
+            &supports,
+            &[None, None, None],
+        )
+        .expect("antipodal fallback");
+        assert!(assigned.inferred);
     }
 }

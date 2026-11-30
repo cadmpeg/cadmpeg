@@ -1021,3 +1021,15 @@ pub(crate) mod mds_rep_allocation_header {
     /// Offset of `cgm_allocation_end` (`u32`, little-endian). Spec §3.6.
     pub(crate) const CGM_ALLOCATION_END: usize = 28;
 }
+
+/// Byte offsets for the `b2_unbounded_bitmask_plane_header` record.
+///
+/// Spec §6.5. Record length 3 B.
+///
+/// ```text
+/// Three-byte header of an unbounded `b2 03 27` bitmask plane payload.
+/// ```
+pub(crate) mod b2_unbounded_bitmask_plane_header {
+    /// Stated value of `layout` (`u8`). Spec §6.5.
+    pub(crate) const LAYOUT_VALUE: u8 = 8;
+}
