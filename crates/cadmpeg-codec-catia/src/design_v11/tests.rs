@@ -15,6 +15,7 @@ use cadmpeg_ir::design::options::BooleanOp;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::report::check::Check;
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::{CadIr, ReadOptions};
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -30,6 +31,39 @@ use crate::test_support::test_object_graph::{
 };
 use crate::test_support::test_sketch_bindings::placed_sketch_catpart;
 use crate::CatiaCodec;
+
+/// The operation records a reproject passes for the features the arena still
+/// holds. Design reads these, not the arena copy.
+fn recorded_operations(
+    features: &[cadmpeg_ir::features::Feature],
+) -> Vec<crate::operation::Record> {
+    features
+        .iter()
+        .filter_map(|feature| {
+            let operation = match feature.evaluation.definition().operation() {
+                cadmpeg_ir::features::FeatureOperation::Sketch { sketch } => {
+                    crate::operation::Operation::Sketch {
+                        sketch: sketch.id()?.clone(),
+                    }
+                }
+                cadmpeg_ir::features::FeatureOperation::DatumPrincipalPlane { plane } => {
+                    crate::operation::Operation::Principal { plane: *plane }
+                }
+                cadmpeg_ir::features::FeatureOperation::Unresolved { family, .. }
+                    if *family == cadmpeg_ir::features::UnresolvedFamily::DatumPlane =>
+                {
+                    crate::operation::Operation::ReferencePlane
+                }
+                _ => return None,
+            };
+            Some(crate::operation::Record {
+                id: feature.id.clone(),
+                native_ref: feature.native_ref.clone(),
+                operation,
+            })
+        })
+        .collect()
+}
 
 fn decode(bytes: Vec<u8>, options: &DecodeOptions) -> EditableDecodeResult {
     EditableDecodeResult::from(CatiaCodec.decode(&mut Cursor::new(bytes), options).unwrap())
@@ -610,6 +644,7 @@ fn a_member_whose_class_is_blank_keeps_its_place() {
         operation(&placeholder.definition.operation),
         "catia:feature"
     );
+    assert_eq!(placeholder.unstated, Some(Unstated::Members));
     assert!(has_loss(
         &result,
         CatiaLossCode::DesignMembersUnread,
@@ -706,6 +741,7 @@ fn a_root_record_of_a_class_with_no_family_is_a_native_feature() {
             operation(&feature.definition.operation),
             format!("catia:{class}")
         );
+        assert!(feature.unstated.is_none());
         assert_eq!(design_findings(&result), Vec::<String>::new());
         assert_design_survives_cadir(ir);
     }
@@ -781,6 +817,7 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
     let FeatureOperation::Combine(combine) = &feature.definition.operation else {
         panic!("the Boolean is a combine");
     };
+    assert!(feature.unstated.is_none());
     assert_eq!(combine.op, Some(BooleanOp::Join));
     assert_eq!(combine.tools_after, Some(ToolDisposition::Absorbed));
     assert_eq!(
@@ -843,6 +880,17 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
             ..
         }
     ));
+    assert_eq!(
+        conflict
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| entity(feature.id.as_str()) == 8)
+            .unwrap()
+            .unstated,
+        Some(Unstated::Members)
+    );
     assert!(has_loss(
         &conflict,
         CatiaLossCode::DesignBooleanToolUnread,
@@ -1120,6 +1168,7 @@ fn a_feature_no_read_set_lists_is_a_member_of_the_part_group() {
         origin_plane(&feature.definition.operation),
         (PrincipalEntity::XyPlane, Anchor::Current)
     );
+    assert!(feature.unstated.is_none());
     assert!(result.report().losses.iter().any(|loss| loss.code
         == CatiaLossCode::DesignFeaturesUngrouped.note("").code
         && loss.message.contains(legacy.id.as_str())));
@@ -1145,6 +1194,7 @@ fn the_part_planes_are_origin_datums_on_the_principal_planes() {
             origin_plane(&feature.definition.operation),
             (entity, Anchor::Current)
         );
+        assert!(feature.unstated.is_none());
         assert_eq!(design_findings(&result), Vec::<String>::new());
         assert_design_survives_cadir(ir);
     }
@@ -1190,6 +1240,12 @@ fn a_tree_sketch_with_no_decoded_sketch_is_an_unresolved_sketch() {
             (6, "unresolved Extrude".to_owned()),
         ]
     );
+    assert!(ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| matches!(entity(feature.id.as_str()), 4..=6))
+        .all(|feature| feature.unstated == Some(Unstated::Members)));
     assert!(ir.design.sketches.is_empty());
     assert_eq!(design_findings(&result), Vec::<String>::new());
     assert_design_survives_cadir(ir);
@@ -1212,6 +1268,7 @@ fn a_decoded_sketch_keeps_its_resolved_frame() {
         feature.definition.operation,
         FeatureOperation::Sketch(legacy.id.clone())
     );
+    assert_eq!(feature.unstated, Some(Unstated::Members));
     let [sketch] = ir.design.sketches.as_slice() else {
         panic!("one design sketch");
     };
@@ -1320,6 +1377,7 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
     }];
     ir.model.sketch_constraints.push(record.arena());
     ir.design = cadmpeg_ir::document::Design::default();
+    let operations = recorded_operations(&ir.model.features);
     let mut losses = Vec::new();
     crate::test_support::with_service_context(|ctx| {
         crate::design_v11::project(
@@ -1331,6 +1389,7 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
                 parameters: &[],
                 sketches: &sketches,
                 constraints: std::slice::from_ref(&record),
+                operations: &operations,
             },
             &mut losses,
         )
@@ -1504,6 +1563,7 @@ fn an_arena_constraint_without_a_record_is_not_restated() {
         native_ref: None,
     });
     ir.design = cadmpeg_ir::document::Design::default();
+    let operations = recorded_operations(&ir.model.features);
     let mut losses = Vec::new();
     crate::test_support::with_service_context(|ctx| {
         crate::design_v11::project(
@@ -1515,6 +1575,7 @@ fn an_arena_constraint_without_a_record_is_not_restated() {
                 parameters: &[],
                 sketches: &[],
                 constraints: &[],
+                operations: &operations,
             },
             &mut losses,
         )

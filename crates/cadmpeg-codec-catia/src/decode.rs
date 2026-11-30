@@ -3726,6 +3726,7 @@ fn finish_decode(
                     parameters: &formula_transfer.parameters,
                     sketches: &design_feature_transfer.sketches,
                     constraints: &design_feature_transfer.constraints,
+                    operations: &design_feature_transfer.operations,
                 },
                 &mut report.losses,
             )

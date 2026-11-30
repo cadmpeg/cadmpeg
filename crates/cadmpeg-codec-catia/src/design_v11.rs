@@ -18,11 +18,13 @@ use crate::decode::ModelingGraphScope;
 use crate::formula::record::Parameter;
 use crate::loss::CatiaLossCode;
 use crate::native::CatiaNative;
+use crate::operation::Record as OperationRecord;
 use crate::sketch::record::{ConstraintRecord, SketchRecord};
 
 pub(crate) mod classes;
 mod datums;
 mod history;
+mod operations;
 mod parameters;
 mod sketches;
 mod tree;
@@ -32,6 +34,7 @@ pub(crate) struct Records<'a> {
     pub(crate) parameters: &'a [Parameter],
     pub(crate) sketches: &'a [SketchRecord],
     pub(crate) constraints: &'a [ConstraintRecord],
+    pub(crate) operations: &'a [OperationRecord],
 }
 
 /// Project the decoded design records of `ir` into its v11 design layer, and
@@ -65,6 +68,7 @@ pub(crate) fn project(
         tree.as_ref(),
         records.sketches,
         records.constraints,
+        records.operations,
         losses,
     )?;
     if roots.is_empty() && ir.design.parameters.is_empty() {

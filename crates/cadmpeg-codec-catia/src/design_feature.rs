@@ -4,10 +4,11 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::{
-    Feature, FeatureDefinition, FeatureId, FeatureOperation, PrincipalPlane, UnresolvedFamily,
+    Feature, FeatureDefinition, FeatureId, FeatureOperation, PrincipalPlane,
 };
 use cadmpeg_ir::sketches::SketchId;
 
+use crate::operation::{Operation, Record as OperationRecord};
 use crate::sketch::record::{ConstraintRecord, SketchRecord};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -31,6 +32,9 @@ pub(crate) struct DesignFeatureTransfer {
     pub(crate) sketches: Vec<SketchRecord>,
     /// Constraint ranges admitted for those sketches.
     pub(crate) constraints: Vec<ConstraintRecord>,
+    /// Operations admitted with those features. The feature arena holds
+    /// [`Operation::arena`]; design reads this record.
+    pub(crate) operations: Vec<OperationRecord>,
 }
 
 impl DesignFeatureTransfer {
@@ -313,6 +317,14 @@ pub(crate) fn transfer_design_features(
     Ok(transfer)
 }
 
+/// The arena copy of an operation this transfer admits. Tree-only operations
+/// are not admitted here.
+fn arena_operation(operation: &Operation) -> Result<FeatureOperation, CodecError> {
+    operation
+        .arena()
+        .ok_or_else(|| CodecError::malformed("a transferred CATIA operation has no arena copy"))
+}
+
 fn transfer_principal_plane(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
@@ -328,6 +340,9 @@ fn transfer_principal_plane(
     let map_feature_id = feature_id.clone();
     let source_tag = candidate.declaration_class.to_owned();
     let native_ref = object.id.clone();
+    let operation = Operation::Principal {
+        plane: candidate.plane,
+    };
     ir.model.features.push(Feature {
         product_definition: None,
         id: feature_id,
@@ -341,11 +356,14 @@ fn transfer_principal_plane(
         source_content: cadmpeg_ir::features::FeatureContent::default(),
 
         evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane {
-                plane: candidate.plane,
-            }),
+            FeatureDefinition::Operation(arena_operation(&operation)?),
         ),
+        native_ref: Some(native_ref.clone()),
+    });
+    transfer.operations.push(OperationRecord {
+        id: map_feature_id.clone(),
         native_ref: Some(native_ref),
+        operation,
     });
     let map_key = object.id.clone();
     transfer.feature_ids.insert(map_key, map_feature_id);
@@ -371,6 +389,7 @@ fn transfer_reference_plane(
     let map_feature_id = feature_id.clone();
     let source_tag = candidate.kind.to_owned();
     let native_ref = object.id.clone();
+    let operation = Operation::ReferencePlane;
     ir.model.features.push(Feature {
         product_definition: None,
         id: feature_id,
@@ -384,11 +403,14 @@ fn transfer_reference_plane(
         source_content: cadmpeg_ir::features::FeatureContent::default(),
 
         evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Unresolved {
-                family: UnresolvedFamily::DatumPlane,
-            }),
+            FeatureDefinition::Operation(arena_operation(&operation)?),
         ),
+        native_ref: Some(native_ref.clone()),
+    });
+    transfer.operations.push(OperationRecord {
+        id: map_feature_id.clone(),
         native_ref: Some(native_ref),
+        operation,
     });
     let map_key = object.id.clone();
     transfer.feature_ids.insert(map_key, map_feature_id);
@@ -429,6 +451,9 @@ fn transfer_sketch(
     let map_feature_id = feature_id.clone();
     let feature_ref = object.id.clone();
     let source_tag = "Sketch".to_owned();
+    let operation = Operation::Sketch {
+        sketch: binding_sketch_id,
+    };
     ir.model.features.push(Feature {
         product_definition: None,
         id: feature_id,
@@ -442,11 +467,14 @@ fn transfer_sketch(
         source_content: cadmpeg_ir::features::FeatureContent::default(),
 
         evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(binding_sketch_id)),
-            }),
+            FeatureDefinition::Operation(arena_operation(&operation)?),
         ),
+        native_ref: Some(feature_ref.clone()),
+    });
+    transfer.operations.push(OperationRecord {
+        id: map_feature_id.clone(),
         native_ref: Some(feature_ref),
+        operation,
     });
     let map_key = object.id.clone();
     transfer.feature_ids.insert(map_key, map_feature_id);
