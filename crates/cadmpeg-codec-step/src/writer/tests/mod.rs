@@ -9,6 +9,7 @@ mod cones;
 mod helix;
 mod layers;
 mod orientation;
+mod pmi;
 mod products;
 mod reports;
 pub(crate) mod round_trips;

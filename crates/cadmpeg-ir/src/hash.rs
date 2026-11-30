@@ -945,7 +945,6 @@ mod tests {
             stage: None,
             name: None,
             body: ProgramBody::Neutral(Vec::new()),
-            native_ref: None,
         });
         assert_ne!(local(&programs), base_local);
         assert_ne!(content(&programs), base_content);

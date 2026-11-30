@@ -883,7 +883,9 @@ fn a_driven_joint_value_binds_a_parameter_of_the_joint() {
     let twice = cell("twice");
     assert_eq!(
         parameter(&twice).kind,
-        cadmpeg_ir::design::units::ValueKind::Quantity(cadmpeg_ir::design::units::Quantity::LENGTH)
+        Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+            cadmpeg_ir::design::units::Quantity::LENGTH
+        ))
     );
     assert_eq!(
         neutral(&twice),

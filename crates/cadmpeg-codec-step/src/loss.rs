@@ -273,6 +273,8 @@ pub(crate) enum StepLossCode {
     InstancePrototypeBodiesOmitted,
     /// PMI annotations were not written.
     PmiAnnotationNotWritten,
+    /// A PMI annotation was written without a part of it.
+    PmiAnnotationReduced,
     /// A PMI dimension was written under an assumed or restated characteristic.
     PmiDimensionKindAssumed,
     /// An all-around scope has fewer than two writable geometric components.
@@ -590,6 +592,7 @@ impl StepLossCode {
             Self::InstancePathUnresolved => "product.instance-path-unresolved",
             Self::InstancePrototypeBodiesOmitted => "product.instance-prototype-bodies-omitted",
             Self::PmiAnnotationNotWritten => "pmi.annotation-not-written",
+            Self::PmiAnnotationReduced => "pmi.annotation-reduced",
             Self::PmiDimensionKindAssumed => "pmi.dimension-kind-assumed",
             Self::PmiAllAroundComponentsUnresolved => "pmi.all-around-components-unresolved",
             Self::SourceAssociationOmitted => "source.association-omitted",
@@ -901,6 +904,7 @@ impl StepLossCode {
             Self::SubdOmitted => LossTaxonomy::SubdOmitted,
             Self::ParametricDesignRecordsOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::PmiAnnotationNotWritten
+            | Self::PmiAnnotationReduced
             | Self::PmiDimensionKindAssumed
             | Self::PmiAllAroundComponentsUnresolved
             | Self::PmiZoneUnresolved
@@ -1104,6 +1108,7 @@ mod tests {
                 "product.instance-path-unresolved",
                 "product.instance-prototype-bodies-omitted",
                 "pmi.annotation-not-written",
+                "pmi.annotation-reduced",
                 "pmi.dimension-kind-assumed",
                 "pmi.all-around-components-unresolved",
                 "source.association-omitted",

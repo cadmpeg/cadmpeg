@@ -36,7 +36,7 @@ use super::StageOutcome;
 mod annotations;
 mod aspects;
 mod datum_targets;
-mod dimensions;
+pub(crate) mod dimensions;
 mod frames;
 mod presentations;
 mod zones;
@@ -297,6 +297,7 @@ pub(super) fn decode(
                 break;
             }
         }
+        let mut name_is_kind = false;
         if matches!(kind, PmiDimensionKind::Size) {
             let category = if dimension_name.starts_with("DIMENSIONAL_SIZE_WITH_DATUM_FEATURE") {
                 let mut category = None;
@@ -323,8 +324,11 @@ pub(super) fn decode(
             } else {
                 None
             };
-            let category = category.as_deref().or(name.as_deref());
-            kind = category.and_then(dimensions::named_size).unwrap_or(kind);
+            let named = category.as_deref().or(name.as_deref());
+            if let Some(named) = named.and_then(dimensions::named_size) {
+                kind = named;
+                name_is_kind = category.is_none();
+            }
         }
         let values = characteristic_values.get(&id);
         let limits = values.and_then(|values| values.limits);
@@ -405,6 +409,9 @@ pub(super) fn decode(
                 first_error.unwrap_or_default()
             )));
         };
+        if name_is_kind && definition.dimension == kind {
+            name = None;
+        }
         let dimension_targets = dimension_targets(id, record, &mut aspects, ctx)?;
         definition.first_side = dimension_targets.first_side;
         if matches!(definition.dimension, PmiDimensionKind::CurveLength { .. }) {
@@ -558,8 +565,7 @@ pub(super) fn decode(
                 .transpose()?
                 .flatten();
             if let (Some(lower), Some(upper)) = (lower, upper) {
-                let upper_first = lower.value.get() > upper.value.get();
-                let (lower, upper) = if upper_first {
+                let (lower, upper) = if lower.value.get() > upper.value.get() {
                     (upper, lower)
                 } else {
                     (lower, upper)
@@ -571,14 +577,6 @@ pub(super) fn decode(
                 .map_err(|error| {
                     CodecError::malformed(format_args!("PLUS_MINUS_TOLERANCE #{id}: {error}"))
                 })? {
-                    if upper_first {
-                        ir.model.pmi[index.get()].source_settings.insert(
-                            cadmpeg_ir::codec_name!("step:tol_order"),
-                            NativeOption::Text(Dimension::Literal(
-                                cadmpeg_core::nonblank_literal!("upper_lower"),
-                            )),
-                        );
-                    }
                     typed.insert(id);
                     typed.extend(refs);
                     toleranced.extend(dimension_id);
@@ -613,8 +611,12 @@ pub(super) fn decode(
             .map_err(|error| {
                 CodecError::malformed(format_args!("PLUS_MINUS_TOLERANCE #{id}: {error}"))
             })? {
+                let annotation = &mut ir.model.pmi[index.get()];
+                annotation
+                    .source_settings
+                    .remove(&cadmpeg_ir::codec_name!("step:tolerance_display"));
                 if let Some(zone_variance) = NonBlankString::new(zone_variance) {
-                    ir.model.pmi[index.get()].native_options.insert(
+                    annotation.native_options.insert(
                         cadmpeg_ir::codec_name!("step:zone_variance"),
                         NativeOption::Text(Dimension::Literal(zone_variance)),
                     );
@@ -674,30 +676,7 @@ pub(super) fn decode(
             .map_or(record.parameters(), |partial| partial.parameters.as_slice());
         let refs = collect_pmi_references(reference_values, ctx)?;
         let mut measurements = measure_context(geometry, id, &mut losses);
-        let magnitude = first_measure(
-            record
-                .partials
-                .iter()
-                .find(|partial| partial.name == "GEOMETRIC_TOLERANCE")
-                .into_iter()
-                .flat_map(|partial| partial.parameters.iter()),
-            exchange,
-            &mut measurements,
-            ctx,
-        )?;
-        let magnitude = match magnitude {
-            Some(magnitude) => Some(magnitude),
-            None => first_measure(
-                record
-                    .partials
-                    .iter()
-                    .filter(|partial| partial.name != "GEOMETRIC_TOLERANCE")
-                    .flat_map(|partial| partial.parameters.iter()),
-                exchange,
-                &mut measurements,
-                ctx,
-            )?,
-        };
+        let magnitude = first_measure(reference_values, exchange, &mut measurements, ctx)?;
         let Some(magnitude) = magnitude.and_then(cadmpeg_ir::pmi::PmiMagnitude::new) else {
             let display_name = record
                 .partials
@@ -942,7 +921,7 @@ fn unchecked_deviations(deviations: Deviations) -> Option<FitDeviations> {
 }
 
 /// The zone a `LIMITS_AND_FITS` zone variance names, where it names one.
-fn named_zone(zone_variance: &str) -> Option<FitZone> {
+pub(crate) fn named_zone(zone_variance: &str) -> Option<FitZone> {
     let zone = zone_variance.trim();
     if zone.eq_ignore_ascii_case("hole") {
         Some(FitZone::Hole)
@@ -1013,6 +992,16 @@ struct AdmittedDimension {
     source_settings: cadmpeg_ir::design::options::NativeOptions,
 }
 
+/// The deviation of `limit` from `nominal`: the shortest decimal that gives
+/// `limit`, or their difference.
+fn deviation(nominal: f64, limit: f64) -> Option<cadmpeg_ir::scalar::FiniteReal> {
+    let difference = limit - nominal;
+    let shortest = (0..17)
+        .filter_map(|digits| format!("{difference:.digits$e}").parse::<f64>().ok())
+        .find(|deviation| (nominal + deviation).to_bits() == limit.to_bits());
+    cadmpeg_ir::scalar::FiniteReal::new(shortest.unwrap_or(difference))
+}
+
 /// Admit a dimension of `kind` with its nominal, its limits, and its
 /// dimensional notes, refusing quantities that disagree with the kind.
 ///
@@ -1044,7 +1033,10 @@ fn admit_dimension(
             return Err("dimension lower limit exceeds its upper limit".into());
         }
         if let Some(deviations) = nominal.and_then(|nominal| {
-            Deviations::from_limits(nominal.value.get(), lower.value.get(), upper.value.get())
+            Some(Deviations {
+                lower: deviation(nominal.value.get(), lower.value.get())?,
+                upper: deviation(nominal.value.get(), upper.value.get())?,
+            })
         }) {
             tolerance = Some(Tolerance::Deviations(deviations));
             source_settings.insert(

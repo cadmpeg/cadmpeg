@@ -628,13 +628,6 @@ pub struct Machine {
     pub rotary_axes: Option<RotaryAxes>,
     /// The machine's tool table.
     pub pockets: Vec<ToolPocket>,
-    /// The source's own reference to its record.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// Whether a machine controls rotary axes. It states neither their

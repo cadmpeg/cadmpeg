@@ -62,7 +62,7 @@ pub(in crate::design_v11) fn project(
                     expression,
                     Expression::Neutral(Neutral(Node::Boolean(_) | Node::Text(_)))
                 ) {
-                    stored_literal(&parameter.kind, &value, length_unit)
+                    stored_literal(parameter.kind.as_ref()?, &value, length_unit)
                 } else {
                     None
                 }
@@ -147,7 +147,7 @@ pub(in crate::design_v11) fn project(
             };
             let expression = inherited.and_then(|_| {
                 literal_like(expression, &value)
-                    .or_else(|| stored_literal(&parameter.kind, &value, length_unit))
+                    .or_else(|| stored_literal(parameter.kind.as_ref()?, &value, length_unit))
                     .map(|node| Expression::Neutral(Neutral(node)))
             });
             if expression.is_none() {
@@ -165,7 +165,11 @@ pub(in crate::design_v11) fn project(
         if state.parameter_values.iter().any(|(id, value)| {
             if let Some(&position) = graph.by_id.get(id) {
                 let effective = effective[position].as_ref();
-                let matched = match typed_cache(&parameters[position].kind, value.clone()) {
+                let matched = match parameters[position]
+                    .kind
+                    .as_ref()
+                    .and_then(|kind| typed_cache(kind, value.clone()))
+                {
                     Some(value) => effective.is_some_and(|effective| same_value(&value, effective)),
                     None => repeats_base(position, effective),
                 };
@@ -216,7 +220,7 @@ fn sample(
         return None;
     }
     typed_cache(
-        &parameter.kind,
+        parameter.kind.as_ref()?,
         state.parameter_values.get(&parameter.id)?.clone(),
     )
 }
@@ -247,7 +251,8 @@ impl<'a> Graph<'a> {
                     tokens,
                     ..
                 }) => {
-                    equations::source_tree(tokens, parameters, &parameter.kind, length_unit, &by_id)
+                    let kind = parameter.kind.as_ref();
+                    equations::source_tree(tokens, parameters, kind, length_unit, &by_id)
                         .map(Cow::Owned)
                 }
                 _ => None,
@@ -310,12 +315,12 @@ impl<'a> Graph<'a> {
         let result = evaluate(self.trees[position].as_deref()?, &mut |reference| {
             let &position = self.by_id.get(local(reference)?)?;
             cache_value(
-                &self.parameters[position].kind,
+                self.parameters[position].kind.as_ref()?,
                 effective[position].as_ref()?,
             )
         })
         .ok()?;
-        kind_value(&parameter.kind, result).ok()
+        kind_value(parameter.kind.as_ref()?, result).ok()
     }
 }
 

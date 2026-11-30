@@ -125,7 +125,6 @@ fn representation(text: &str, content: Option<RepresentationContent>) -> Represe
     Representation {
         name: name(text),
         content,
-        native_ref: None,
     }
 }
 

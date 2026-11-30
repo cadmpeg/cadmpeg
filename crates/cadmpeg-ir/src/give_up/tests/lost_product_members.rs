@@ -56,7 +56,6 @@ fn a_definition_keeps_the_representation_and_the_row_that_name_a_lost_record() {
             features: Vec::new(),
             occurrences: Vec::new(),
         })),
-        native_ref: None,
     }]);
     let shown = Some(RepresentationRef::Named(text("MODEL")));
     part.default_representation.clone_from(&shown);
@@ -127,7 +126,6 @@ fn a_representation_whose_rule_names_a_lost_occurrence_keeps_its_name() {
                 action: MemberAction::Exclude,
             }],
         })),
-        native_ref: None,
     }]);
     let mut ir = CadIr::empty();
     ir.model
@@ -196,7 +194,6 @@ fn a_list_that_names_a_body_only_a_lost_state_held_is_lost() {
             features: Vec::new(),
             occurrences: Vec::new(),
         })),
-        native_ref: None,
     };
     let part = ir
         .model
