@@ -28,6 +28,7 @@ mod fusion_copy_paste;
 mod fusion_extrude_start_offset;
 mod fusion_join_participants;
 mod fusion_joint_tail;
+mod fusion_mesh_import;
 mod fusion_mirror_remove;
 mod fusion_patterns;
 mod fusion_profile_regions;

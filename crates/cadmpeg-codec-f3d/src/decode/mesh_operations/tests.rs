@@ -299,6 +299,7 @@ fn bind(
             parameters: &[],
             placements: &[],
             sketches: &[],
+            mesh_bodies: None,
             foot_origin: &std::collections::BTreeSet::new(),
         },
     )
@@ -891,6 +892,7 @@ fn section_retains_the_unique_native_plane_without_resolved_sketch_geometry() {
                     parameters: &[],
                     placements: &placements,
                     sketches: &[],
+                    mesh_bodies: None,
                     foot_origin: &std::collections::BTreeSet::new(),
                 },
             );
@@ -942,6 +944,7 @@ fn section_rejects_ambiguous_native_planes_and_sketch_feature_links() {
         parameters: &[],
         placements: &placements,
         sketches: &[],
+        mesh_bodies: None,
         foot_origin: &std::collections::BTreeSet::new(),
     };
     assert_eq!(
@@ -1009,6 +1012,7 @@ fn section_prefers_the_linked_model_sketch_plane() {
         parameters: &[],
         placements: &placements,
         sketches: &sketches,
+        mesh_bodies: None,
         foot_origin: &std::collections::BTreeSet::new(),
     };
     let (plane, sketch) = section_binding(
@@ -1094,6 +1098,7 @@ fn shell_keeps_ordered_local_bodies_and_unknown_controls() {
                 parameters: &parameters,
                 placements: &[],
                 sketches: &[],
+                mesh_bodies: None,
                 foot_origin: &std::collections::BTreeSet::new(),
             },
         );
@@ -1168,6 +1173,7 @@ fn smoothness_requires_a_dimensionless_parameter_owned_by_its_scope() {
                 parameters: &parameters,
                 placements: &[],
                 sketches: &[],
+                mesh_bodies: None,
                 foot_origin: &std::collections::BTreeSet::new(),
             },
         );
@@ -1217,6 +1223,7 @@ fn null_section_sketch_reference_ignores_zero_identity_records() {
         parameters: &[],
         placements: &placements,
         sketches: &[],
+        mesh_bodies: None,
         foot_origin: &std::collections::BTreeSet::new(),
     };
     assert_eq!(

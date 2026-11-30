@@ -1128,6 +1128,14 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut model.feature_result_topologies,
         (tool_results, replaced_tools),
     ));
+    super::mesh_body_selections::bind(
+        scan,
+        &mut model.features,
+        &design.design_construction_operand_groups,
+        &design.design_parameter_scopes,
+        geometry.mesh_projection,
+        &mut losses,
+    )?;
     // After the body selections: a Split names its input-state bodies there.
     let (history_bodies, remaining_work) = crate::history::history_bodies::fill(
         ctx,
@@ -1418,6 +1426,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             parameters: &prereqs.design_parameters,
             placements: &design.design_sketch_placements,
             sketches: &model.sketches,
+            mesh_bodies: Some(geometry.mesh_projection),
             foot_origin: &foot_origin_placements,
         },
         &mut losses,
@@ -1427,6 +1436,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         scan,
         &mut model.features,
         &design.design_parameter_scopes,
+        geometry.mesh_projection,
         &mut losses,
     )?;
     super::mesh_operations::combine::bind_features(
