@@ -496,6 +496,7 @@ pub(super) fn project(
             entities: &stated_entities,
             preceding: &preceding,
             owned: &owned,
+            curves: &ir.design.sketch_entities,
             arrangements: &arrangements,
             topology: inputs,
         };

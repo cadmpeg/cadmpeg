@@ -665,7 +665,9 @@ pub(in crate::design::profile_select) fn added_candidate(
     state_ids: (i64, i64),
     travel: &ExtrudeTravel,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
-    if matches!(travel.sides, TravelSides::Two(..)) {
+    if matches!(travel.sides, TravelSides::Two(..))
+        || matches!(travel.start, TravelStart::Offset(_))
+    {
         return two_sided::added_candidate(sketch, resolution, state_ids, travel);
     }
     if !matches!(

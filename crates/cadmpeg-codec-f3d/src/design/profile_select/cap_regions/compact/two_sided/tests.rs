@@ -47,6 +47,21 @@ fn select_with_ambiguity(
     direction: bool,
     ambiguous: bool,
 ) -> Option<PlanarProfileRef> {
+    let travel = ExtrudeTravel {
+        operation: DesignExtrudeOperation::Join,
+        reversed: Some(direction),
+        start: TravelStart::ProfilePlane,
+        sides: extent.clone(),
+    };
+    select_along(before, after, &travel, ambiguous)
+}
+
+fn select_along(
+    before: AsmHistoricalTopology,
+    after: AsmHistoricalTopology,
+    travel: &ExtrudeTravel,
+    ambiguous: bool,
+) -> Option<PlanarProfileRef> {
     let sketch = Sketch {
         id: SketchId::mint("synthetic:test:sketch#two-sided").unwrap(),
         name: None,
@@ -154,12 +169,7 @@ fn select_with_ambiguity(
                 ctx,
             },
             (2, 1),
-            &ExtrudeTravel {
-                operation: DesignExtrudeOperation::Join,
-                reversed: Some(direction),
-                start: TravelStart::ProfilePlane,
-                sides: extent.clone(),
-            },
+            travel,
         );
         assert!(work.assumed_flags().into_iter().all(|flag| !flag));
         result
@@ -341,4 +351,34 @@ fn updated_face_membership_requires_unchanged_analytic_boundaries() {
     let mut revised_edge = transition;
     revised_edge.records.updated.push(308);
     assert!(!unchanged_face(&before, &before, &revised_edge, 2));
+}
+
+#[test]
+fn extrude_offset_start_resolves_regions_between_both_end_caps() {
+    for sign in [1.0, -1.0] {
+        let travel = ExtrudeTravel {
+            operation: DesignExtrudeOperation::Join,
+            reversed: Some(sign < 0.0),
+            start: TravelStart::Offset(sign * 2.0),
+            sides: TravelSides::One(distance(1.0)),
+        };
+        let selected = select_along(
+            AsmHistoricalTopology::default(),
+            prism((sign * 2.0).min(sign * 3.0), (sign * 2.0).max(sign * 3.0)),
+            &travel,
+            false,
+        )
+        .unwrap();
+        let PlanarProfileRef::SketchRegions { regions, .. } = selected else {
+            panic!("sketch regions")
+        };
+        assert_eq!(regions.len(), 2);
+        assert!(select_along(
+            AsmHistoricalTopology::default(),
+            prism(0.0, 3.0),
+            &travel,
+            false
+        )
+        .is_none());
+    }
 }

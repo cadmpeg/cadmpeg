@@ -20,8 +20,20 @@ fn travel(sweep: &ExtrudeTravel, planes: &[PlaneSides], tolerance: f64) -> Optio
     if !matches!(
         sweep.operation,
         DesignExtrudeOperation::Join | DesignExtrudeOperation::NewBody
-    ) || sweep.start != TravelStart::ProfilePlane
-    {
+    ) {
+        return None;
+    }
+    if matches!(sweep.start, TravelStart::Offset(_)) {
+        let (low, high) = super::extent_interval(sweep)?;
+        return (high - low > tolerance
+            && [low, high].into_iter().all(|height| {
+                planes
+                    .iter()
+                    .any(|plane| (plane.offset - height).abs() <= tolerance)
+            }))
+        .then_some((low, high));
+    }
+    if sweep.start != TravelStart::ProfilePlane {
         return None;
     }
     let TravelSides::Two(first, second) = &sweep.sides else {
