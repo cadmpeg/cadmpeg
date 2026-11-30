@@ -235,7 +235,7 @@ pub(super) fn extent(
         cadmpeg_ir::features::extents::ExtrudeExtent::Symmetric { side } => {
             match linear(&side.termination)? {
                 Limit::Amount(amount) => Span::Symmetric {
-                    amount,
+                    amount: Some(amount),
                     measure: Some(SymmetricMeasure::Total),
                 },
                 Limit::ThroughAll => Span::Between {
@@ -261,7 +261,7 @@ fn revolve_span(value: &cadmpeg_ir::features::revolve::RevolveExtent) -> Project
         cadmpeg_ir::features::revolve::RevolveExtent::Symmetric { termination } => {
             match angular(termination)? {
                 Limit::Amount(amount) => Span::Symmetric {
-                    amount,
+                    amount: Some(amount),
                     measure: Some(SymmetricMeasure::Total),
                 },
                 _ => return Err("the symmetric revolve termination has no symmetric v11 limit"),

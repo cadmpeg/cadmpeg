@@ -524,7 +524,9 @@ fn a_mid_plane_angle_is_a_symmetric_total() {
     assert_eq!(
         revolve.span,
         Some(Span::Symmetric {
-            amount: Dimension::Parameter(entries.owned(&feature.id, "Angle").unwrap().clone()),
+            amount: Some(Dimension::Parameter(
+                entries.owned(&feature.id, "Angle").unwrap().clone()
+            )),
             measure: Some(SymmetricMeasure::Total),
         })
     );

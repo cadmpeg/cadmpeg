@@ -300,23 +300,25 @@ fn spacings<Q: Clone>(value: Q) -> Vec<Spacing<Q>> {
             span: Some(parameter(2)),
         },
         Spacing::PitchSpan {
-            pitch: literal(value.clone()),
-            span: literal(value.clone()),
+            pitch: Some(literal(value.clone())),
+            span: Some(literal(value.clone())),
         },
-        Spacing::Fit { count: literal(6) },
+        Spacing::Fit {
+            count: Some(literal(6)),
+        },
         Spacing::UpTo {
             reference: Box::new(selection(3)),
-            fill: UpToFill::Count(literal(5)),
+            fill: Some(UpToFill::Count(literal(5))),
             offset: Some(literal(value.clone())),
             from: Some(Locus::Centroid),
         },
         Spacing::UpTo {
             reference: Box::new(unread()),
-            fill: UpToFill::Pitch(literal(value.clone())),
+            fill: Some(UpToFill::Pitch(literal(value.clone()))),
             offset: None,
             from: None,
         },
-        Spacing::List(vec![literal(value.clone()), literal(value)]),
+        Spacing::List(vec![Some(literal(value.clone())), Some(literal(value))]),
         Spacing::Native(text("nx:spacing_kind_9")),
     ]
 }
@@ -344,11 +346,11 @@ fn increments() -> Vec<Increment> {
     vec![
         Increment {
             parameter: id("parameter", 7),
-            step: ScalarDimension::Length(literal(length(2.5))),
+            step: Some(ScalarDimension::Length(literal(length(2.5)))),
         },
         Increment {
             parameter: id("parameter", 8),
-            step: ScalarDimension::Angle(parameter(9)),
+            step: Some(ScalarDimension::Angle(parameter(9))),
         },
     ]
 }
@@ -368,7 +370,9 @@ fn pattern_runs<Q: Clone>(value: Q) -> Vec<PatternRun<Q>> {
             increments: increments(),
         },
         PatternRun {
-            spacing: Spacing::Fit { count: literal(8) },
+            spacing: Spacing::Fit {
+                count: Some(literal(8)),
+            },
             sides: None,
             seed: None,
             increments: Vec::new(),
@@ -415,11 +419,11 @@ fn instance_orientations() -> Vec<InstanceOrientation> {
 fn dimension_runs() -> Vec<DimensionRun> {
     vec![
         DimensionRun {
-            count: literal(3),
+            count: Some(literal(3)),
             increments: increments(),
         },
         DimensionRun {
-            count: parameter(4),
+            count: Some(parameter(4)),
             increments: Vec::new(),
         },
     ]
@@ -529,14 +533,14 @@ fn pattern_layouts() -> Vec<PatternLayout> {
                 stitch_tolerance: None,
             }),
             CompositeStage::Scale(ScaleLayout {
-                factor: literal(positive_real(2.0)),
-                count: literal(3),
+                factor: Some(literal(positive_real(2.0))),
+                count: Some(literal(3)),
                 center: Locus::Centroid,
             }),
         ]),
         PatternLayout::Scale(ScaleLayout {
-            factor: parameter(3),
-            count: literal(2),
+            factor: Some(parameter(3)),
+            count: Some(literal(2)),
             center: Locus::Point(Box::new(point_construction())),
         }),
         PatternLayout::Follow(selection(8)),
@@ -695,11 +699,11 @@ fn width_modes() -> Vec<WidthMode> {
         WidthMode::Centered,
         WidthMode::Free,
         WidthMode::Gap {
-            distance: literal(non_negative(2.0)),
+            distance: Some(literal(non_negative(2.0))),
             from: Some(PairElement::Second),
         },
         WidthMode::Gap {
-            distance: parameter(6),
+            distance: Some(parameter(6)),
             from: None,
         },
         WidthMode::Native(text("sldprt:percent")),
@@ -718,15 +722,15 @@ fn path_positions() -> Vec<PathPosition> {
     vec![
         PathPosition::Free,
         PathPosition::Distance {
-            distance: literal(non_negative(12.0)),
+            distance: Some(literal(non_negative(12.0))),
             from_end: Some(literal(true)),
         },
         PathPosition::Distance {
-            distance: parameter(7),
+            distance: Some(parameter(7)),
             from_end: None,
         },
         PathPosition::Percent {
-            fraction: literal(fraction(0.25)),
+            fraction: Some(literal(fraction(0.25))),
             from_end: Some(parameter(8)),
         },
     ]
@@ -937,7 +941,8 @@ fn places() -> Vec<Place> {
             occurrence: occurrence(5),
             placement: Some(frame_construction()),
             scale: Some(ScaleFactors::PerAxis {
-                factors: [2.0, -1.0, 0.5].map(|factor| literal(NonZeroReal::new(factor).unwrap())),
+                factors: [2.0, -1.0, 0.5]
+                    .map(|factor| Some(literal(NonZeroReal::new(factor).unwrap()))),
                 frame: None,
             }),
             base: Some(PlacementBase::Parent),

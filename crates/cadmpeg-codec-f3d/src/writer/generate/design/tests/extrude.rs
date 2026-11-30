@@ -961,7 +961,7 @@ fn the_records_follow_fusions_sketch_and_extrude_design() {
 #[test]
 fn a_symmetric_extrude_is_written_in_the_base_feature() {
     let span = Span::Symmetric {
-        amount: Dimension::Parameter(parameter_id("d1")),
+        amount: Some(Dimension::Parameter(parameter_id("d1"))),
         measure: Some(SymmetricMeasure::Total),
     };
     let (report, decoded) = write(&sketch_and_extrude(span, false));

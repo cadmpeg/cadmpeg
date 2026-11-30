@@ -51,7 +51,7 @@ fn refused_dimension_part(opening: &[u8]) -> Vec<u8> {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -241,7 +241,7 @@ fn token_dimension_part(reach: f64, stream: LaneStream, linear_resolution: f64) 
     let mut source = sldprt_with_body(&triangle_body_with_resolution(linear_resolution));
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     match stream {

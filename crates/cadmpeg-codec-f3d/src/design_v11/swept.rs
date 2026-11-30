@@ -350,7 +350,7 @@ fn span(
                         _ => amount,
                     };
                     Some(Span::Symmetric {
-                        amount,
+                        amount: Some(amount),
                         measure: None,
                     })
                 }
@@ -369,7 +369,7 @@ fn span_binds(span: &Span<Length>, id: &cadmpeg_ir::features::ParameterId) -> bo
     let limit = |limit: &Limit<Length>| matches!(limit, Limit::Amount(value) if dimension(value));
     match span {
         Span::Between { start, end } => limit(start) || limit(end),
-        Span::Symmetric { amount, .. } => dimension(amount),
+        Span::Symmetric { amount, .. } => amount.as_ref().is_some_and(dimension),
     }
 }
 
@@ -399,7 +399,7 @@ fn fixed_symmetric_span(
         return None;
     }
     Some(Span::Symmetric {
-        amount: Dimension::Literal(Length::new(source)?),
+        amount: Some(Dimension::Literal(Length::new(source)?)),
         measure: None,
     })
 }
@@ -1162,7 +1162,7 @@ mod tests {
         assert_eq!(
             span(&extent, &feature, &[&parameter], &mut test_faces),
             Some(Span::Symmetric {
-                amount: Dimension::Parameter(parameter.id),
+                amount: Some(Dimension::Parameter(parameter.id)),
                 measure: None,
             })
         );

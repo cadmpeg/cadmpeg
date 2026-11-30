@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Operations the decoder read in part.
+
+use super::*;
+use crate::design::ops::dressup::{Chamfer, ChamferSet, ChamferSize};
+
+#[test]
+fn a_native_option_frame_is_checked_in_a_nested_list() {
+    let frame = crate::design::construction::FrameValue {
+        origin: crate::features::geometry::FinitePoint3::ZERO,
+        x_axis: UnitVector3::X_AXIS,
+        y_axis: UnitVector3::X_AXIS,
+        z_axis: UnitVector3::Z_AXIS,
+    };
+    let ir = extruding(|extrude| {
+        extrude.native_options.insert(
+            crate::codec_name!("fcstd:frame"),
+            NativeOption::List(vec![NativeOption::List(vec![NativeOption::Frame(
+                frame.clone(),
+            )])]),
+        );
+    });
+    assert_finding(
+        &ir,
+        "native option frame is not right-handed and orthonormal",
+    );
+}
+
+#[test]
+fn an_operand_an_operation_needs_is_absent_only_on_a_marked_feature() {
+    let sized = |size: [Option<Dimension<PositiveLength>>; 3]| {
+        FeatureOperation::Primitive(Box::new(Primitive {
+            shape: PrimitiveShape::Box { size },
+            placement: None,
+            output: solid(),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        }))
+    };
+    let size = || Some(Dimension::Literal(positive(1.0)));
+    let absent = "PrimitiveShape::Box.size is absent";
+    assert_no_finding_containing(&with(sized([size(), size(), size()])), absent);
+    let mut partial = with(sized([size(), None, size()]));
+    assert_finding(&partial, absent);
+    partial.design.features[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_no_finding_containing(&partial, absent);
+
+    let configured = partial.design.features[0].definition.clone();
+    partial.design.features[0].unstated = None;
+    partial.design.features[0].definition.operation = sized([size(), size(), size()]);
+    let feature = partial.design.features[0].id.clone();
+    partial.design.configurations[0].overrides.features.insert(
+        feature,
+        FeatureStateOverride {
+            suppressed: None,
+            definition: Some(configured),
+        },
+    );
+    assert_finding(&partial, absent);
+    partial.design.features[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_no_finding_containing(&partial, absent);
+}
+
+#[test]
+fn a_run_states_the_member_of_its_spacing_that_was_read() {
+    let spaced = |count, pitch| {
+        let mut layout = linear_layout(None, 1);
+        layout.first.run.spacing = Spacing::Pitch { count, pitch };
+        with(pattern(PatternLayout::Linear(layout), Vec::new()))
+    };
+    let mut counted = spaced(Some(Dimension::Literal(3)), None);
+    assert_finding(&counted, "Spacing::Pitch.pitch is absent");
+    assert_no_finding_containing(&counted, "Spacing::Pitch.count is absent");
+    counted.design.features[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_no_finding_containing(&counted, "is absent");
+    let mut none = spaced(Some(Dimension::Literal(0)), None);
+    none.design.features[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_finding(&none, "a count is at least 1");
+}
+
+#[test]
+fn a_datum_can_state_its_kind_with_an_unread_construction() {
+    use crate::design::construction::{ConstructionInput, InputReference};
+    let mut plane = empty_construction();
+    plane.inputs.push(ConstructionInput {
+        role: None,
+        reference: Some(InputReference::Picks(unread())),
+        value: None,
+        reversed: None,
+    });
+    let datum = FeatureOperation::Datum(Box::new(Datum {
+        element: DatumElement::Plane(plane),
+        link: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }));
+    assert_no_finding_containing(&with(datum), "construction has");
+}
+
+#[test]
+fn each_member_of_a_size_is_read_alone() {
+    let chamfered = |size| {
+        FeatureOperation::Chamfer(Box::new(Chamfer {
+            sets: vec![ChamferSet {
+                edges: unread(),
+                size: Some(size),
+                reference: None,
+                flip: None,
+                measure: None,
+            }],
+            controls: BlendControls {
+                corner_style: None,
+                corners: Vec::new(),
+                limits: Vec::new(),
+                keep: None,
+                transitions: Vec::new(),
+                overflow: None,
+                keep_features: None,
+                round_corners: None,
+            },
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        }))
+    };
+    let listed = {
+        let mut layout = linear_layout(None, 1);
+        layout.first.run.spacing = Spacing::List(vec![None, Some(Dimension::Literal(length(1.0)))]);
+        pattern(PatternLayout::Linear(layout), Vec::new())
+    };
+    for (operation, absent) in [
+        (
+            chamfered(ChamferSize::DistanceAngle {
+                distance: Some(Dimension::Literal(positive(1.0))),
+                angle: None,
+            }),
+            "ChamferSize::DistanceAngle.angle is absent",
+        ),
+        (
+            chamfered(ChamferSize::Distances {
+                first: None,
+                second: Some(Dimension::Literal(positive(1.0))),
+            }),
+            "ChamferSize::Distances.first is absent",
+        ),
+        (listed, "Spacing::List is absent"),
+    ] {
+        let mut ir = with(operation);
+        assert_finding(&ir, absent);
+        ir.design.features[0].unstated = Some(crate::topology::Unstated::Members);
+        assert_no_finding_containing(&ir, "is absent");
+        let json = ir.to_canonical_json().expect("JSON");
+        assert_eq!(CadIr::from_json(&json).expect("CADIR").design, ir.design);
+    }
+}

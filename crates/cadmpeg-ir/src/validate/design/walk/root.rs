@@ -517,11 +517,13 @@ impl Walk for LimitOffset {
 impl Walk for Thickness {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
-            Self::OneSide { value, side: _ } => value.walk(into),
+            Self::OneSide { value, side: _ } => {
+                into.operand(value.as_ref(), "Thickness::OneSide.value")
+            }
             Self::Symmetric(f0) => f0.walk(into),
             Self::Offsets { outside, inside } => {
-                outside.walk(into)?;
-                inside.walk(into)?;
+                into.operand(outside.as_ref(), "Thickness::Offsets.outside")?;
+                into.operand(inside.as_ref(), "Thickness::Offsets.inside")?;
                 Ok(())
             }
             Self::Native(_) => Ok(()),

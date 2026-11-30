@@ -233,7 +233,7 @@ fn patterns_preserve_nonuniform_and_composite_runs() {
         panic!("intervals")
     };
     assert!(
-        matches!(intervals.as_slice(), [Dimension::Literal(a), Dimension::Literal(b)] if a.get() == 2.0 && b.get() == 7.0)
+        matches!(intervals.as_slice(), [Some(Dimension::Literal(a)), Some(Dimension::Literal(b))] if a.get() == 2.0 && b.get() == 7.0)
     );
     let FeatureOperation::Pattern(pattern) = operation("#TwoAxis") else {
         panic!("two-axis")
@@ -386,7 +386,7 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
         unreachable!()
     };
     assert!(
-        matches!(&pattern.layout, PatternLayout::Scale(layout) if matches!(layout.factor, Dimension::Parameter(_)))
+        matches!(&pattern.layout, PatternLayout::Scale(layout) if matches!(layout.factor, Some(Dimension::Parameter(_))))
     );
     let (written, _) = cadir_round_trip(&ir);
     assert_eq!(written.design.features, ir.design.features);
@@ -874,7 +874,7 @@ fn primitive_shapes_preserve_their_released_forms() {
         panic!("torus bounds")
     };
     for (dimension, name) in latitudes.iter().zip(["Angle2", "Angle1"]) {
-        let cadmpeg_ir::design::dimension::Dimension::Negated(id) = dimension else {
+        let Some(cadmpeg_ir::design::dimension::Dimension::Negated(id)) = dimension else {
             panic!("negated binding")
         };
         assert!(ir
@@ -1261,7 +1261,7 @@ fn part_revolution_float_angle_binds_as_an_angle() {
         panic!("{:?}", feature.definition.operation);
     };
     let Some(Span::Symmetric {
-        amount: Dimension::Parameter(id),
+        amount: Some(Dimension::Parameter(id)),
         ..
     }) = &value.span
     else {
