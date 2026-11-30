@@ -90,7 +90,6 @@ pub(super) struct ReadBinderResult {
     pub(super) refine: bool,
 }
 
-/// What a sub-shape binder states beside its sources.
 /// What the `Placement` of a sub-shape binder does. From `_Version` 1 it moves
 /// the copy, and before it follows the support.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +98,7 @@ pub(super) enum ReadBinderPlacement {
     Moves,
 }
 
+/// What a sub-shape binder states beside its sources.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadSubShape {
     pub(super) mode: ReadBindMode,

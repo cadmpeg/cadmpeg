@@ -1782,3 +1782,40 @@ fn a_cycle_of_parameters_leaves_the_resolved_faces() {
     let removed = &operation(&ir, "Thickness")["value"]["removed"];
     assert!(removed["picks"]["value"][0]["resolved"].is_array());
 }
+
+#[test]
+fn a_tool_that_is_the_target_is_left_out() {
+    let boxed = box_sizes();
+    let same = [link("Base", "Box"), link("Tool", "Box")].concat();
+    let group = linked_list("Group", &["Box", "Box"]);
+    let more = linked_list("Group", &["Other", "Box", "Box"]);
+    let cut = |group: &str| [integer("Type", "Enumeration", 1), group.to_owned()].concat();
+    let ir = document(&[
+        ("Box", "Part::Box", &boxed),
+        ("Other", "Part::Box", &boxed),
+        ("Cut", "Part::Cut", &same),
+        ("Fuse", "Part::Fuse", &same),
+        ("Common", "Part::Common", &same),
+        ("Group", "PartDesign::Boolean", &group),
+        ("Join", "PartDesign::Boolean", &more),
+        ("Less", "PartDesign::Boolean", &cut(&more)),
+    ]);
+    for (name, marked) in [
+        ("Cut", true),
+        ("Fuse", false),
+        ("Common", false),
+        ("Group", false),
+        ("Join", false),
+        ("Less", true),
+    ] {
+        let combine = operation(&ir, name)["value"].clone();
+        assert_eq!(combine["target"]["picks"]["kind"], json!("named"), "{name}");
+        let tools = &combine["tools"]["picks"];
+        if ["Join", "Less"].contains(&name) {
+            assert_eq!(tools["value"].as_array().unwrap().len(), 1, "{name}");
+        } else {
+            assert_eq!(tools["kind"], json!("unread"), "{name}");
+        }
+        assert_eq!(feature(&ir, name).unstated.is_some(), marked, "{name}");
+    }
+}

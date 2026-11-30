@@ -5,19 +5,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
-use cadmpeg_ir::design::selection::OrderedSelection;
+use cadmpeg_ir::design::selection::{OrderedSelection, SetSelection};
 
 use crate::design::combine::{ReadCombine, ReadCombineOp, ReadOperands};
 use crate::design::operand::ReadSelection;
 
 use super::{
     name_pick, pick, unread, Anchor, BooleanOp, FeatureOperation, FreecadLossCode, LossNote,
-    MemberOrder, Members, Picks, ReadTarget, Selection, Stating,
+    MemberOrder, Members, Picked, Picks, ReadTarget, Selection, Stating,
 };
 
 /// The design Boolean of `read`, and whether a stored operand is not in it. The
 /// target of a `PartDesign` Boolean is its base feature, and its tools are in
-/// the current state.
+/// the current state. A tool that is also the target is left out. It changes
+/// nothing in a join or an intersection, and a cut by it leaves nothing.
 pub(super) fn combine(
     read: &ReadCombine,
     stating: &Stating<'_>,
@@ -26,7 +27,10 @@ pub(super) fn combine(
     let mut reading = Reading::new(stating, false);
     let (target, tools) = match &read.operands {
         ReadOperands::TargetTools { target, tools } => {
-            let target = reading.operands(target, &stating.anchor);
+            let target: SetSelection = reading.operands(target, &stating.anchor);
+            if let Picks::Named(picks) = &target.picks {
+                reading.targets = picks.as_slice().to_vec();
+            }
             (Some(target), reading.operands(tools, &Anchor::Current))
         }
         ReadOperands::Peers(shapes) => (None, reading.operands(shapes, &stating.anchor)),
@@ -54,7 +58,8 @@ pub(super) fn combine(
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }));
-    (operation, reading.skipped)
+    let unstated = reading.skipped || (reading.repeated > 0 && read.op == ReadCombineOp::Cut);
+    (operation, unstated)
 }
 
 /// The design compound of the objects `read` links, and whether a stored
@@ -88,6 +93,10 @@ struct Reading<'a> {
     stating: &'a Stating<'a>,
     /// The operation reads an object once, however often it is linked.
     once: bool,
+    /// The picks of the target, which no tool repeats.
+    targets: Vec<Picked>,
+    /// The tools left out because they repeat the target.
+    repeated: usize,
     /// A link is not stated as it is stored.
     dropped: bool,
     /// A link is not in the selection.
@@ -99,6 +108,8 @@ impl<'a> Reading<'a> {
         Self {
             stating,
             once,
+            targets: Vec::new(),
+            repeated: 0,
             dropped: false,
             skipped: false,
         }
@@ -128,13 +139,17 @@ impl<'a> Reading<'a> {
                 .map(ReadTarget::feature)
                 .filter(|target| !self.stating.is_unheld(&at, target))
                 .and_then(|target| self.stating.result(target));
-            if let Some(target) = held {
-                picks.push(pick(target, None));
-            } else if let Some(named) = name_pick(&link.object, None) {
+            let picked = held.map(|target| pick(target, None)).or_else(|| {
                 self.dropped = true;
-                picks.push(named);
-            } else {
-                skipped = true;
+                name_pick(&link.object, None)
+            });
+            match picked {
+                Some(picked) if self.targets.contains(&picked) => {
+                    self.repeated += 1;
+                    self.dropped = true;
+                }
+                Some(picked) => picks.push(picked),
+                None => skipped = true,
             }
         }
         self.dropped |= skipped;
