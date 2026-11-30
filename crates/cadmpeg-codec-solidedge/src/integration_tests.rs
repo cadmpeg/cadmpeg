@@ -530,6 +530,37 @@ fn construction_role_string_on_a_body_charges_a_construction_loss() {
 }
 
 #[test]
+fn display_state_of_a_body_comes_from_the_entry_of_its_identifier() {
+    let entries = [
+        test_support::body_entry(0x0020_0803, 2, 7, "Body_A"),
+        test_support::body_entry(0x0020_0003, 2, 8, "Body_B"),
+        test_support::body_entry(0x0020_0003, 1, 1, "Block_1"),
+    ]
+    .concat();
+    let visible = |identifier: Option<f64>, entries: &[u8]| {
+        let partition = test_support::role_partition_with_identifier(
+            "MONIKER/BODY_ID_ATTRIB",
+            "SE 7.0.0.1 Type96",
+            identifier,
+        );
+        let mut streams = vec![("PARASOLID/STREAM0.P_B", partition)];
+        if !entries.is_empty() {
+            streams.push(("PartsLiteData", entries.to_vec()));
+        }
+        let result = decode(test_support::document(&streams));
+        assert_eq!(result.ir().geometry.bodies.len(), 1);
+        result.ir().geometry.bodies[0].visible
+    };
+    assert_eq!(visible(Some(7.0), &entries), Some(true));
+    assert_eq!(visible(Some(8.0), &entries), Some(false));
+    assert_eq!(visible(Some(1.0), &entries), Some(false));
+    assert_eq!(visible(Some(103.0), &entries), None);
+    assert_eq!(visible(Some(7.5), &entries), None);
+    assert_eq!(visible(None, &entries), None);
+    assert_eq!(visible(Some(7.0), &[]), None);
+}
+
+#[test]
 fn unreadable_partition_preserves_another_partition() {
     let bytes =
         test_support::with_partitions(&[b"broken".to_vec(), test_support::sphere_partition()]);

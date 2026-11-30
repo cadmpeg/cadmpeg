@@ -18,6 +18,7 @@ mod isocurve;
 mod layout;
 mod loss;
 mod partition;
+mod parts_lite;
 mod psm;
 mod settings;
 mod sketches;
