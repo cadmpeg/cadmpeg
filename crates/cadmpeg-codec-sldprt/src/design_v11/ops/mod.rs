@@ -201,9 +201,8 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Emboss => Some(dressup::wrap(reader)),
         OperationFamily::Fillet => dressup::fillet(reader),
         OperationFamily::Shell => Some(dressup::shell(reader)),
-        OperationFamily::Hole | OperationFamily::Thread => {
-            hole::read(reader.record, reader.context.read)
-        }
+        OperationFamily::Hole => Some(hole::hole(reader)),
+        OperationFamily::Thread => Some(hole::thread(reader)),
         OperationFamily::Pattern => pattern::read(reader.record, reader.context.read),
         OperationFamily::Extend => Some(surface::extend(reader)),
         OperationFamily::ImplicitSweep => Some(surface::ruled(reader)),

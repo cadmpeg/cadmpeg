@@ -7,6 +7,7 @@ pub(super) mod selections;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::feature::Feature;
 
+use crate::classification::{classify, FeatureClass};
 use crate::records::{self, FeatureHistory, FeatureInputLane, HistoryFeatures};
 use crate::resolved_features::datums::Datums;
 
@@ -23,7 +24,7 @@ pub(super) struct Read<'a> {
     /// lane.
     pub(super) configured: Vec<&'a Datums>,
     hops: Hops,
-    pub(super) objects: Objects,
+    pub(super) objects: Objects<'a>,
     /// The document's angular tolerance.
     pub(super) angular: f64,
     records: HistoryFeatures<'a>,
@@ -54,6 +55,49 @@ impl<'a> Read<'a> {
     /// The history record of `feature`.
     pub(super) fn record(&self, feature: &Feature) -> Option<&'a records::Feature> {
         self.records.get(feature.native_ref.as_deref()?)
+    }
+
+    /// The history record whose id is `id`.
+    pub(super) fn record_of_id(&self, id: &str) -> Option<&'a records::Feature> {
+        self.records.get(id)
+    }
+
+    /// The sketches that the record `owner` lists as its children, in order.
+    pub(super) fn children(&self, owner: &records::Feature) -> Vec<&'a records::Feature> {
+        let Some(children) = owner.properties.get("DissectableChildren") else {
+            return Vec::new();
+        };
+        children
+            .split(',')
+            .filter_map(|source| self.record_of_source(source.trim().parse().ok()?))
+            .filter(|child| classify(child) == Some(FeatureClass::Sketch))
+            .collect()
+    }
+
+    /// The other sketch, where the two records after `hole` are `profile` and
+    /// one more sketch.
+    pub(super) fn beside(
+        &self,
+        hole: &records::Feature,
+        profile: &records::Feature,
+    ) -> Option<&'a records::Feature> {
+        let mut after = self
+            .histories
+            .iter()
+            .filter(|history| history.id == hole.parent)
+            .flat_map(|history| &history.features)
+            .filter(|record| {
+                record
+                    .ordinal
+                    .checked_sub(hole.ordinal)
+                    .is_some_and(|after| (1..=2).contains(&after))
+            })
+            .filter(|record| classify(record) == Some(FeatureClass::Sketch));
+        match (after.next(), after.next(), after.next()) {
+            (Some(first), Some(second), None) if first.id == profile.id => Some(second),
+            (Some(first), Some(second), None) if second.id == profile.id => Some(first),
+            _ => None,
+        }
     }
 
     /// The one history record whose source id is `source`.

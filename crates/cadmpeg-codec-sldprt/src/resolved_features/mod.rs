@@ -93,6 +93,7 @@ mod endpoints;
 
 mod helix;
 
+pub(crate) mod hole_profile;
 pub(crate) mod holes;
 
 pub(crate) mod hops;

@@ -15,9 +15,7 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::PositiveLength;
 
 use super::Reader;
-use crate::classification::{classify, FeatureClass};
 use crate::history::literals::parse_positive_dimension_length_mm;
-use crate::records;
 
 impl Reader<'_> {
     /// The sketch or the curve of the history record `record`.
@@ -29,22 +27,6 @@ impl Reader<'_> {
                 .precedes(feature, &self.feature.id)
                 .then(|| Self::picked(PickTarget::FeatureResult(feature.clone())))
         })
-    }
-
-    /// The sketches that the record owns, in the order it lists them.
-    fn owned_sketches(&self) -> Vec<&records::Feature> {
-        let Some(children) = self.record.properties.get("DissectableChildren") else {
-            return Vec::new();
-        };
-        children
-            .split(',')
-            .filter_map(|source| {
-                self.context
-                    .read
-                    .record_of_source(source.trim().parse().ok()?)
-            })
-            .filter(|child| classify(child) == Some(FeatureClass::Sketch))
-            .collect()
     }
 
     /// The result of a class that cuts, makes a sheet or adds material, the
@@ -88,7 +70,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             turn: None,
         },
         None => {
-            let owned = reader.owned_sketches();
+            let owned = context.read.children(reader.record);
             let mut profiles = owned
                 .iter()
                 .filter(|child| Some(child.id.as_str()) != path)
@@ -163,7 +145,7 @@ pub(super) fn loft(mut reader: Reader<'_>) -> FeatureOperation {
 }
 
 pub(super) fn rib(mut reader: Reader<'_>) -> FeatureOperation {
-    let owned = reader.owned_sketches();
+    let owned = reader.context.read.children(reader.record);
     let profile = match &owned[..] {
         [profile] => reader.sketch(&profile.id),
         _ => None,
