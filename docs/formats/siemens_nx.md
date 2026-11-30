@@ -74,10 +74,10 @@ no component suppression or controlling-expression relation.
 An absent declaration, duplicate declaration, multiple defaults, type mismatch,
 or unequal name does not form the relation.
 
-No record of a feature operation states its suppression. That a feature
-produces a current body, or that a feature which produces one depends on it,
-does not state that the feature is not suppressed: a feature has no suppression
-state.
+No field with an assigned role states the suppression of a feature operation.
+That a feature produces a current body, or that a feature which produces one
+depends on it, does not state that the feature is not suppressed. A feature has
+no suppression state in the decoded history.
 
 NX expressions and their evaluated parameters belong to the part's current
 parameter graph. Arrangements do not select parameter-value maps or parameter
