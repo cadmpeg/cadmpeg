@@ -91,7 +91,7 @@ fn run(policy: &DecodePolicy) -> Result<(), CodecError> {
         &ctx,
         &mut ir,
         crate::history::configuration::ConfigurationSketchSources {
-            read: &crate::design_read::DesignRead::default(),
+            read: &mut crate::design_read::DesignRead::default(),
             histories: &[],
             exact: &crate::resolved_features::profiles::ExactProfiles::default(),
         },
@@ -349,7 +349,7 @@ fn run_unscoped_datum(policy: &DecodePolicy) -> Result<(), CodecError> {
         &ctx,
         &mut ir,
         crate::history::configuration::ConfigurationSketchSources {
-            read: &crate::design_read::DesignRead::default(),
+            read: &mut crate::design_read::DesignRead::default(),
             histories: &[],
             exact: &crate::resolved_features::profiles::ExactProfiles::default(),
         },
@@ -364,10 +364,11 @@ fn run_unscoped_datum(policy: &DecodePolicy) -> Result<(), CodecError> {
 }
 
 fn run_spatial_ownership(policy: &DecodePolicy) -> Result<(), CodecError> {
+    use crate::design_read::spatial_sketches::SpatialSketch;
     use cadmpeg_ir::features::evaluation::FeatureEvaluation;
     use cadmpeg_ir::features::parameters::{ConfigurationEvaluation, ConfigurationFeatureState};
     use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-    use cadmpeg_ir::sketches::{SpatialSketch, SpatialSketchId};
+    use cadmpeg_ir::sketches::SpatialSketchId;
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy)?;
     let sketch = SpatialSketchId::mint("sldprt:model:spatial-sketch#scoped").unwrap();
@@ -418,14 +419,16 @@ fn run_spatial_ownership(policy: &DecodePolicy) -> Result<(), CodecError> {
         );
     }
     ir.model.configurations.push(configuration);
-    ir.model.spatial_sketches.push(SpatialSketch {
-        id: sketch.clone(),
-        name: None,
-        configuration: Some("0".into()),
-        visible: None,
-        profiles: Vec::new(),
-        native_ref: Some("lane".into()),
-    });
+    let mut read = crate::design_read::DesignRead {
+        spatial_sketches: vec![SpatialSketch {
+            id: sketch.clone(),
+            name: None,
+            configuration: Some("0".into()),
+            native_ref: Some("lane".into()),
+        }],
+        ..Default::default()
+    };
+    let expected_read = read.clone();
     let mut expected = ir.clone();
     for state in expected.model.configurations[0].feature_states.values_mut() {
         state.definition = FeatureDefinition::Operation(FeatureOperation::SpatialSketch {
@@ -436,7 +439,7 @@ fn run_spatial_ownership(policy: &DecodePolicy) -> Result<(), CodecError> {
         &ctx,
         &mut ir,
         crate::history::configuration::ConfigurationSketchSources {
-            read: &crate::design_read::DesignRead::default(),
+            read: &mut read,
             histories: &[],
             exact: &crate::resolved_features::profiles::ExactProfiles::default(),
         },
@@ -447,6 +450,7 @@ fn run_spatial_ownership(policy: &DecodePolicy) -> Result<(), CodecError> {
     assert!(losses.is_empty());
     assert_eq!(relation_points.into_notes().count(), 0);
     assert_eq!(ir, expected);
+    assert_eq!(read, expected_read);
     Ok(())
 }
 
@@ -551,7 +555,7 @@ fn run_hole_construction(policy: &DecodePolicy) -> Result<(), CodecError> {
         &ctx,
         &mut ir,
         crate::history::configuration::ConfigurationSketchSources {
-            read: &crate::design_read::DesignRead::default(),
+            read: &mut crate::design_read::DesignRead::default(),
             histories: &[],
             exact: &crate::resolved_features::profiles::ExactProfiles::default(),
         },
@@ -647,7 +651,7 @@ fn run_hole_operands(policy: &DecodePolicy) -> Result<(), CodecError> {
         &ctx,
         &mut ir,
         crate::history::configuration::ConfigurationSketchSources {
-            read: &crate::design_read::DesignRead::default(),
+            read: &mut crate::design_read::DesignRead::default(),
             histories: &[],
             exact: &crate::resolved_features::profiles::ExactProfiles::default(),
         },
@@ -862,7 +866,7 @@ fn run_hole_profile_termination(policy: &DecodePolicy) -> Result<(), CodecError>
         &ctx,
         &mut ir,
         crate::history::configuration::ConfigurationSketchSources {
-            read: &crate::design_read::DesignRead::default(),
+            read: &mut crate::design_read::DesignRead::default(),
             histories: &[],
             exact: &crate::resolved_features::profiles::ExactProfiles::default(),
         },
@@ -954,7 +958,7 @@ fn run_parameter_overlay(policy: &DecodePolicy) -> Result<(), CodecError> {
         &ctx,
         &mut ir,
         crate::history::configuration::ConfigurationSketchSources {
-            read: &read,
+            read: &mut read,
             histories: &[],
             exact: &crate::resolved_features::profiles::ExactProfiles::default(),
         },

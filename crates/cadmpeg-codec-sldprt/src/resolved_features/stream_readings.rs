@@ -4,6 +4,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometryDefinition, SketchPlacement,
+};
+use crate::design_read::DesignRead;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::geometry::FinitePoint3;
@@ -12,9 +16,7 @@ use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperati
 use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchGeometryDefinition, SketchId, SketchPlacement,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::{Edge, Point, Vertex};
 
 use super::sketch_projection::is_profile_stream_sketch;
@@ -370,6 +372,7 @@ pub(super) fn is_revolve_profile(
 /// gives.
 pub(crate) fn note_stream_readings(
     model: &Model,
+    stated: &DesignRead,
     unbound: &[UnboundMarkerReading],
     losses: &mut Vec<LossNote>,
 ) {
@@ -405,7 +408,7 @@ pub(crate) fn note_stream_readings(
             }
         }
     }
-    let read = model
+    let read = stated
         .sketches
         .iter()
         .filter(|sketch| feature_sketches.contains(&sketch.id))
@@ -413,8 +416,8 @@ pub(crate) fn note_stream_readings(
     if read.is_empty() {
         return;
     }
-    let entities = EntityIndex::new(&model.sketch_entities);
-    for stream in &model.sketches {
+    let entities = EntityIndex::new(&stated.sketch_entities);
+    for stream in &stated.sketches {
         if !is_profile_stream_sketch(&stream.id) || referenced.contains(&stream.id) {
             continue;
         }

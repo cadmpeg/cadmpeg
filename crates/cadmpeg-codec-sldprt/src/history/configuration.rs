@@ -727,9 +727,8 @@ pub(super) fn restore_configuration_tree_node_definitions(
 }
 
 /// What the configuration sketch pass reads beside the lanes.
-#[derive(Clone, Copy)]
 pub(crate) struct ConfigurationSketchSources<'a> {
-    pub(crate) read: &'a DesignRead,
+    pub(crate) read: &'a mut DesignRead,
     pub(crate) histories: &'a [FeatureHistory],
     pub(crate) exact: &'a crate::resolved_features::profiles::ExactProfiles,
 }
@@ -799,7 +798,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
         configuration_lane_assignments(&ir.model.configurations, lanes)
     {
         let held_handles = crate::resolved_features::profiles::HeldMarkerGeometry::after_finalized(
-            &ir.model.sketch_entities,
+            &read.sketch_entities,
         );
         let surfaces = configuration_surface_carriers(ir, configuration_index);
         let configuration_solid = configuration_solid(ir, configuration_index);
@@ -807,9 +806,9 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
         let states = &ir.model.configurations[configuration_index].feature_states;
         let mut features = copy_configuration_state_features(&ir.model.features, states);
         inherit_configuration_reference_plane_semantics(ctx, &mut features, &ir.model.features)?;
-        if !ir.model.spatial_sketches.is_empty() {
+        if !read.spatial_sketches.is_empty() {
             let mut reusable_spatial_sketches = HashSet::new();
-            for sketch in &ir.model.spatial_sketches {
+            for sketch in &read.spatial_sketches {
                 if sketch.configuration.is_none()
                     || sketch.native_ref.as_deref() == Some(scoped_lanes[0].id.as_str())
                     || scoped_lanes[0]
@@ -886,9 +885,9 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
         crate::resolved_features::profiles::bind_sketch_profiles(
             &mut features,
             crate::resolved_features::profiles::SketchArenas {
-                sketches: &mut ir.model.sketches,
-                sketch_entities: &mut ir.model.sketch_entities,
-                sketch_constraints: &mut ir.model.sketch_constraints,
+                sketches: &mut read.sketches,
+                sketch_entities: &mut read.sketch_entities,
+                sketch_constraints: &mut read.sketch_constraints,
                 annotations,
             },
             &parameters,
@@ -916,8 +915,8 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             crate::resolved_features::profiles::project_compact_sketch_profiles_with_cache(
                 ctx,
                 &mut features,
-                &mut ir.model.sketches,
-                &mut ir.model.sketch_entities,
+                &mut read.sketches,
+                &mut read.sketch_entities,
                 histories,
                 scoped_cached_lanes,
                 &mut losses,
@@ -929,9 +928,9 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
                 cached_context,
                 ctx,
                 &mut features,
-                &mut ir.model.sketches,
+                &mut read.sketches,
                 crate::resolved_features::profiles::MarkerSketchEntities {
-                    projected: &mut ir.model.sketch_entities,
+                    projected: &mut read.sketch_entities,
                     held: &mut held_handles,
                 },
                 crate::resolved_features::profiles::MarkerSources {
@@ -944,22 +943,22 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
         );
         crate::resolved_features::profiles::project_sketch_block_profiles(
             &mut features,
-            &mut ir.model.sketches,
-            &mut ir.model.sketch_entities,
+            &mut read.sketches,
+            &mut read.sketch_entities,
             histories,
             scoped_lanes,
         );
-        bind_unique_sketch_feature(&mut features, &ir.model.sketches, histories);
+        bind_unique_sketch_feature(&mut features, &read.sketches, histories);
         crate::resolved_features::component_paths::project_dissected_sketches(
             &mut features,
-            &ir.model.sketches,
+            &read.sketches,
             histories,
         );
         crate::resolved_features::axes::bind_profile_revolution_axes(
             &mut features,
             histories,
             scoped_lanes,
-            &ir.model.sketches,
+            &read.sketches,
             &surfaces,
         );
         crate::resolved_features::bindings::bind_pattern_inputs(
@@ -974,73 +973,73 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
         );
         crate::resolved_features::bindings::bind_sweep_profile_inputs(&mut features);
         crate::resolved_features::dimensions::project_dimensioned_sketch_geometry(
-            &mut ir.model.sketch_entities,
-            &ir.model.sketches,
+            &mut read.sketch_entities,
+            &read.sketches,
             &surfaces,
             &features,
             &parameters,
             scoped_lanes,
         )?;
         crate::resolved_features::dimensions::project_marker_dimensioned_circles(
-            &mut ir.model.sketch_entities,
-            &mut ir.model.sketches,
+            &mut read.sketch_entities,
+            &mut read.sketches,
             &features,
             &parameters,
             scoped_lanes,
         )?;
         relation_points.extend(
             crate::resolved_features::relation_geometry::project_relation_point_geometry(
-                &mut ir.model.sketch_entities,
-                &ir.model.sketches,
+                &mut read.sketch_entities,
+                &read.sketches,
                 &features,
                 scoped_lanes,
                 &configuration_solid,
             ),
         );
         crate::resolved_features::dimensions::project_relation_point_dimensioned_circles(
-            &mut ir.model.sketch_entities,
+            &mut read.sketch_entities,
             &features,
             &parameters,
             scoped_lanes,
         )?;
         crate::resolved_features::relation_geometry::project_relation_solved_line_geometry(
-            &mut ir.model.sketch_entities,
-            &ir.model.sketches,
+            &mut read.sketch_entities,
+            &read.sketches,
             &features,
             &parameters,
             scoped_lanes,
         )?;
         crate::resolved_features::relation_geometry::project_relation_solved_point_geometry(
             ctx,
-            &mut ir.model.sketch_entities,
-            &ir.model.sketches,
+            &mut read.sketch_entities,
+            &read.sketches,
             &features,
             &parameters,
             scoped_lanes,
         )?;
         crate::resolved_features::profiles::finalize_unread_marker_entities(
-            &mut ir.model.sketch_entities,
+            &mut read.sketch_entities,
             held_handles,
             &mut losses,
         );
         crate::resolved_features::holes::project_profiled_hole_constructions(
             ctx,
             &mut features,
-            &ir.model.sketch_entities,
+            &read.sketch_entities,
             histories,
             scoped_lanes,
         )?;
         crate::resolved_features::holes::project_hole_position_sketches(
             &mut features,
-            &ir.model.sketches,
-            &ir.model.sketch_entities,
+            &read.sketches,
+            &read.sketch_entities,
             histories,
             scoped_lanes,
         );
         crate::resolved_features::holes::project_spatial_hole_position_sketches(
             &mut features,
-            &ir.model.spatial_sketches,
-            &ir.model.spatial_sketch_entities,
+            &read.spatial_sketches,
+            &read.spatial_sketch_entities,
             &surfaces,
             histories,
             scoped_lanes,
@@ -1060,7 +1059,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
         crate::resolved_features::holes::project_hole_axes_with_cache(
             ctx,
             &mut features,
-            &ir.model.sketch_entities,
+            &read.sketch_entities,
             &crate::resolved_features::holes::HoleTopology {
                 surfaces: &surfaces,
                 faces: &ir.geometry.faces,
@@ -1075,10 +1074,10 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
         )?;
         crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
             ctx,
-            &mut ir.model.sketch_constraints,
-            &ir.model.sketches,
+            &mut read.sketch_constraints,
+            &read.sketches,
             &features,
-            &ir.model.sketch_entities,
+            &read.sketch_entities,
             &parameters,
             scoped_cached_lanes,
         )?;
@@ -1087,13 +1086,13 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             histories,
             scoped_lanes,
             crate::resolved_features::sweeps::Geometry {
-                sketches: &ir.model.sketches,
-                entities: &mut ir.model.sketch_entities,
-                spatial_entities: &mut ir.model.spatial_sketch_entities,
+                sketches: &read.sketches,
+                entities: &mut read.sketch_entities,
+                spatial_entities: &mut read.spatial_sketch_entities,
             },
             &mut losses,
         );
-        crate::history::bind::bind_bound_sketch_profiles(&mut features, &ir.model.sketches);
+        crate::history::bind::bind_bound_sketch_profiles(&mut features, &read.sketches);
         for feature in features {
             let Some(state) = ir.model.configurations[configuration_index]
                 .feature_states

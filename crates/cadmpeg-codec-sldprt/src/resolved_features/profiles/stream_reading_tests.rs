@@ -2,6 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
+    SketchPlacement, SketchProfiles,
+};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
@@ -13,10 +17,7 @@ use cadmpeg_ir::features::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchPlacement, SketchProfiles,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::{
     finalize_unread_marker_entities, project_marker_backed_sketches, HeldMarkerGeometry,
@@ -156,7 +157,6 @@ fn stream_sketch(
         id: id.clone(),
         name: name.map(str::to_owned),
         configuration: None,
-        visible: None,
         placement: SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
@@ -346,12 +346,20 @@ fn decode_on(
     crate::history::bind::bind_bound_sketch_profiles(&mut features, &sketches);
     let mut model = cadmpeg_ir::document::Model::default();
     model.features = features;
-    model.sketches = sketches;
-    model.sketch_entities = entities;
-    crate::resolved_features::stream_readings::note_stream_readings(&model, &unbound, &mut losses);
+    let read = crate::design_read::DesignRead {
+        sketches,
+        sketch_entities: entities,
+        ..Default::default()
+    };
+    crate::resolved_features::stream_readings::note_stream_readings(
+        &model,
+        &read,
+        &unbound,
+        &mut losses,
+    );
     Decoded {
         features: model.features,
-        sketches: model.sketches,
+        sketches: read.sketches,
         losses,
         rebound,
     }

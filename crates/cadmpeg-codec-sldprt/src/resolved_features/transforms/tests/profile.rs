@@ -2,6 +2,11 @@
 
 use super::marker;
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::relations::SketchLocus;
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
+    SketchPlacement,
+};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -32,10 +37,7 @@ use cadmpeg_ir::features::selections::EdgeSelection;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchLocus, SketchPlacement,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, HashMap};
 
 #[test]
@@ -665,7 +667,7 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
     let compact_id = SketchId::mint("sldprt:model:sketch#compact:lane:7").unwrap();
     let mut compact_sketch = sketches[0].clone();
     compact_sketch.id = compact_id.clone();
-    compact_sketch.profiles = cadmpeg_ir::sketches::SketchProfiles::default();
+    compact_sketch.profiles = crate::design_read::sketches::SketchProfiles::default();
     let source_entity = &entities[0];
     let compact_entity = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#compact-entity").unwrap(),
@@ -948,14 +950,13 @@ fn unowned_radial_records_do_not_override_complete_diameter_circles() {
         id: sketch_id.clone(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: Some("lane".into()),
     }];
     let parameter = |ordinal: u32, diameter: f64| Parameter {
@@ -1234,14 +1235,13 @@ fn dissected_child_classification_does_not_imply_profile_alias() {
         id,
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(
+        profiles: crate::design_read::sketches::SketchProfiles::try_from(
             (0..profile_count)
                 .map(|index| {
                     vec![SketchEntityUse {
@@ -1295,35 +1295,4 @@ fn dissected_child_classification_does_not_imply_profile_alias() {
         features[5].dependencies.as_slice(),
         [FeatureId::mint("synthetic:test:id#multi-child").expect("identity grammar")]
     );
-}
-
-#[test]
-fn numerical_followup_parabola_endpoints_avoid_intermediate_overflow() {
-    use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId, SketchGeometryDefinition, SketchId};
-    let entity = SketchEntity::new(
-        SketchEntityId::mint("sldprt:test:entity#numeric").unwrap(),
-        SketchId::mint("sldprt:test:sketch#numeric").unwrap(),
-        SketchGeometryDefinition::Parabola {
-            vertex: Point2::new(0., 0.),
-            axis_angle: cadmpeg_ir::scalar::Angle::new(0.).unwrap(),
-            focal_length: cadmpeg_ir::scalar::Length::new(1e200).unwrap(),
-            bounds: Some([1e200, 2e200]),
-        }
-        .try_into()
-        .unwrap(),
-    );
-    let points = super::super::sketch_entity_locus_points(&entity)
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
-    assert_eq!(points.len(), 2);
-    for ((point, _), expected) in points
-        .into_iter()
-        .zip([Point2::new(2.5e199, 1e200), Point2::new(1e200, 2e200)])
-    {
-        assert!(point.is_finite());
-        assert!((point.u / expected.u - 1.).abs() < 16. * f64::EPSILON);
-        assert_eq!(point.v, expected.v);
-    }
 }

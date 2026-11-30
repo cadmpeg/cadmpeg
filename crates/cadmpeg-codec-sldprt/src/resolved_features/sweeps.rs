@@ -5,6 +5,8 @@ mod read;
 
 use super::component_paths::component_feature_precedes;
 use super::scalars::FeatureObjectNames;
+use crate::design_read::sketches::{Sketch, SketchEntity};
+use crate::design_read::spatial_sketches::SpatialSketchEntity;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use cadmpeg_ir::features::profiles::PathRef;
@@ -14,9 +16,7 @@ use cadmpeg_ir::features::sweeps::{
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation, SketchFeatureBinding};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SpatialSketchEntity, SpatialSketchEntityId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SpatialSketchEntityId};
 
 pub(crate) struct Geometry<'a> {
     pub(crate) sketches: &'a [Sketch],

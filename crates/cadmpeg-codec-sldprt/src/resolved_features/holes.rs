@@ -15,6 +15,12 @@ use super::transforms::{
 };
 use super::{is_class_token, CLASS_MARKER};
 use crate::classification::{classify, FeatureClass};
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
+};
+use crate::design_read::spatial_sketches::{
+    SpatialSketch, SpatialSketchEntity, SpatialSketchGeometryDefinition,
+};
 use crate::history::project::solid::{hole_bottom, hole_extent, hole_kind, hole_taper};
 use crate::parasolid::control_vertices::control_vertices;
 use crate::records::operand_tag::NativeOperandTag;
@@ -32,10 +38,7 @@ use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Length, SlopeAngle};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-    SpatialSketch, SpatialSketchEntity, SpatialSketchGeometryDefinition,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::{Coedge, Edge, Face, Loop, Point, Sense, Vertex};
 use cadmpeg_ir::units::FinitePoint2;
 use std::collections::{HashMap, HashSet};
@@ -1817,7 +1820,7 @@ pub(crate) fn project_spatial_hole_position_sketches(
                     .then_some(&entity.geometry)
                     .and_then(|geometry| match geometry.definition() {
                         SpatialSketchGeometryDefinition::Point { position } => Some(position.get()),
-                        _ => None,
+                        SpatialSketchGeometryDefinition::Line { .. } => None,
                     })
             });
             let Some(point) = points.next() else {
@@ -3732,7 +3735,7 @@ pub(crate) fn project_bore_backed_position_sketches(
             continue;
         }
         let Ok(placement) =
-            cadmpeg_ir::sketches::SketchPlacement::try_resolved(origin, normal, u_axis)
+            crate::design_read::sketches::SketchPlacement::try_resolved(origin, normal, u_axis)
         else {
             continue;
         };
@@ -3745,9 +3748,8 @@ pub(crate) fn project_bore_backed_position_sketches(
                 id: sketch_id,
                 name,
                 configuration,
-                visible: None,
                 placement,
-                profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+                profiles: crate::design_read::sketches::SketchProfiles::default(),
                 native_ref,
             },
             entities: projected_entities,

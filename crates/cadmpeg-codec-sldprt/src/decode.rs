@@ -4028,24 +4028,23 @@ fn build_ir(
     crate::history::configuration::align_configuration_parameter_kinds(&mut read);
     complete_resolved_configuration_parameter_snapshots(&mut read);
     let mut sketch_streams_given_up = Vec::new();
-    let crate::resolved_features::sketch_projection::ProjectedSketches {
-        mut sketches,
-        entities: mut sketch_entities,
-        constraints: mut sketch_constraints,
-    } = crate::resolved_features::sketch_projection::sketches(
+    let projected = crate::resolved_features::sketch_projection::sketches(
         ctx,
         scan,
         &mut annotations,
         &mut pmi_losses,
         &mut sketch_streams_given_up,
     )?;
+    read.sketches = projected.sketches;
+    read.sketch_entities = projected.entities;
+    read.sketch_constraints = projected.constraints;
     retention.give_up(sketch_streams_given_up);
     crate::resolved_features::profiles::bind_sketch_profiles(
         &mut ir.model.features,
         crate::resolved_features::profiles::SketchArenas {
-            sketches: &mut sketches,
-            sketch_entities: &mut sketch_entities,
-            sketch_constraints: &mut sketch_constraints,
+            sketches: &mut read.sketches,
+            sketch_entities: &mut read.sketch_entities,
+            sketch_constraints: &mut read.sketch_constraints,
             annotations: &mut annotations,
         },
         &read.parameters,
@@ -4077,8 +4076,8 @@ fn build_ir(
         crate::resolved_features::profiles::project_compact_sketch_profiles(
             ctx,
             &mut ir.model.features,
-            &mut sketches,
-            &mut sketch_entities,
+            &mut read.sketches,
+            &mut read.sketch_entities,
             &histories,
             &lanes,
             &mut pmi_losses,
@@ -4098,14 +4097,12 @@ fn build_ir(
         &histories,
         &mut pmi_losses,
     );
-    let (spatial_sketches, spatial_sketch_entities) =
+    (read.spatial_sketches, read.spatial_sketch_entities) =
         crate::resolved_features::markers::spatial_sketches(
             &mut ir.model.features,
             &histories,
             sketch_lanes,
         );
-    ir.model.spatial_sketches = spatial_sketches;
-    ir.model.spatial_sketch_entities = spatial_sketch_entities;
     let mut held_handles = crate::resolved_features::profiles::HeldMarkerGeometry::default();
     let solid_edges = crate::resolved_features::stream_readings::SolidEdges::new(
         &brep.edges,
@@ -4121,9 +4118,9 @@ fn build_ir(
             },
             ctx,
             &mut ir.model.features,
-            &mut sketches,
+            &mut read.sketches,
             crate::resolved_features::profiles::MarkerSketchEntities {
-                projected: &mut sketch_entities,
+                projected: &mut read.sketch_entities,
                 held: &mut held_handles,
             },
             crate::resolved_features::profiles::MarkerSources {
@@ -4136,22 +4133,26 @@ fn build_ir(
     );
     crate::resolved_features::profiles::project_sketch_block_profiles(
         &mut ir.model.features,
-        &mut sketches,
-        &mut sketch_entities,
+        &mut read.sketches,
+        &mut read.sketch_entities,
         &histories,
         sketch_lanes,
     );
-    crate::history::bind::bind_unique_sketch_feature(&mut ir.model.features, &sketches, &histories);
+    crate::history::bind::bind_unique_sketch_feature(
+        &mut ir.model.features,
+        &read.sketches,
+        &histories,
+    );
     crate::resolved_features::component_paths::project_dissected_sketches(
         &mut ir.model.features,
-        &sketches,
+        &read.sketches,
         &histories,
     );
     crate::resolved_features::axes::bind_profile_revolution_axes(
         &mut ir.model.features,
         &histories,
         lanes,
-        &sketches,
+        &read.sketches,
         &brep.surfaces,
     );
     crate::resolved_features::bindings::bind_pattern_inputs(
@@ -4161,45 +4162,45 @@ fn build_ir(
     )?;
     crate::resolved_features::bindings::bind_sweep_profile_inputs(&mut ir.model.features);
     crate::resolved_features::dimensions::project_dimensioned_sketch_geometry(
-        &mut sketch_entities,
-        &sketches,
+        &mut read.sketch_entities,
+        &read.sketches,
         &brep.surfaces,
         &ir.model.features,
         &read.parameters,
         sketch_lanes,
     )?;
     crate::resolved_features::dimensions::project_marker_dimensioned_circles(
-        &mut sketch_entities,
-        &mut sketches,
+        &mut read.sketch_entities,
+        &mut read.sketches,
         &ir.model.features,
         &read.parameters,
         sketch_lanes,
     )?;
     let mut relation_points =
         crate::resolved_features::relation_geometry::project_relation_point_geometry(
-            &mut sketch_entities,
-            &sketches,
+            &mut read.sketch_entities,
+            &read.sketches,
             &ir.model.features,
             sketch_lanes,
             &solid_edges,
         );
     crate::resolved_features::dimensions::project_relation_point_dimensioned_circles(
-        &mut sketch_entities,
+        &mut read.sketch_entities,
         &ir.model.features,
         &read.parameters,
         sketch_lanes,
     )?;
     crate::resolved_features::relation_geometry::project_relation_solved_line_geometry(
-        &mut sketch_entities,
-        &sketches,
+        &mut read.sketch_entities,
+        &read.sketches,
         &ir.model.features,
         &read.parameters,
         sketch_lanes,
     )?;
     crate::resolved_features::relation_geometry::project_relation_solved_point_geometry(
         ctx,
-        &mut sketch_entities,
-        &sketches,
+        &mut read.sketch_entities,
+        &read.sketches,
         &ir.model.features,
         &read.parameters,
         sketch_lanes,
@@ -4208,16 +4209,16 @@ fn build_ir(
         unbound_readings,
         outside_profile,
     } = crate::resolved_features::profiles::finalize_unread_marker_entities(
-        &mut sketch_entities,
+        &mut read.sketch_entities,
         held_handles,
         &mut pmi_losses,
     );
     crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
         ctx,
-        &mut sketch_constraints,
-        &sketches,
+        &mut read.sketch_constraints,
+        &read.sketches,
         &ir.model.features,
-        &sketch_entities,
+        &read.sketch_entities,
         &read.parameters,
         crate::resolved_features::lane_cache::CachedLanes {
             lanes: sketch_lanes,
@@ -4228,9 +4229,9 @@ fn build_ir(
         },
     )?;
     crate::resolved_features::relation_geometry::project_spatial_relation_bindings(
-        &mut ir.model.spatial_sketch_constraints,
-        &mut ir.model.spatial_sketch_entities,
-        &ir.model.spatial_sketches,
+        &mut read.spatial_sketch_constraints,
+        &mut read.spatial_sketch_entities,
+        &read.spatial_sketches,
         &ir.model.features,
         &read.parameters,
         sketch_lanes,
@@ -4248,9 +4249,6 @@ fn build_ir(
     let custom_properties = crate::history::project::custom_property_attributes(&histories)?;
     attributes.extend(custom_properties);
     ir.model.attributes = attributes;
-    ir.model.sketches = sketches;
-    ir.model.sketch_entities = sketch_entities;
-    ir.model.sketch_constraints = sketch_constraints;
 
     let brep_entities = brep.neutral_entity_count()?;
     let topology = solid.then(|| Topology::new(&mut brep));
@@ -4306,21 +4304,21 @@ fn build_ir(
     crate::resolved_features::holes::project_profiled_hole_constructions(
         ctx,
         &mut ir.model.features,
-        &ir.model.sketch_entities,
+        &read.sketch_entities,
         &histories,
         &all_lanes,
     )?;
     crate::resolved_features::holes::project_hole_position_sketches(
         &mut ir.model.features,
-        &ir.model.sketches,
-        &ir.model.sketch_entities,
+        &read.sketches,
+        &read.sketch_entities,
         &histories,
         &all_lanes,
     );
     crate::resolved_features::holes::project_spatial_hole_position_sketches(
         &mut ir.model.features,
-        &ir.model.spatial_sketches,
-        &ir.model.spatial_sketch_entities,
+        &read.spatial_sketches,
+        &read.spatial_sketch_entities,
         &ir.geometry.surfaces,
         &histories,
         &all_lanes,
@@ -4350,7 +4348,7 @@ fn build_ir(
     crate::resolved_features::holes::project_hole_axes_with_cache(
         ctx,
         &mut ir.model.features,
-        &ir.model.sketch_entities,
+        &read.sketch_entities,
         &crate::resolved_features::holes::HoleTopology {
             surfaces: &ir.geometry.surfaces,
             faces: &ir.geometry.faces,
@@ -4384,18 +4382,18 @@ fn build_ir(
     )?;
     crate::resolved_features::holes::project_bore_backed_position_sketches(
         &mut ir.model.features,
-        &mut ir.model.sketches,
-        &mut ir.model.sketch_entities,
+        &mut read.sketches,
+        &mut read.sketch_entities,
         &ir.geometry.surfaces,
         &histories,
         &all_lanes,
     );
     crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
         ctx,
-        &mut ir.model.sketch_constraints,
-        &ir.model.sketches,
+        &mut read.sketch_constraints,
+        &read.sketches,
         &ir.model.features,
-        &ir.model.sketch_entities,
+        &read.sketch_entities,
         &read.parameters,
         crate::resolved_features::lane_cache::CachedLanes {
             lanes: &all_lanes,
@@ -4410,13 +4408,13 @@ fn build_ir(
         &histories,
         &all_lanes,
         crate::resolved_features::sweeps::Geometry {
-            sketches: &ir.model.sketches,
-            entities: &mut ir.model.sketch_entities,
-            spatial_entities: &mut ir.model.spatial_sketch_entities,
+            sketches: &read.sketches,
+            entities: &mut read.sketch_entities,
+            spatial_entities: &mut read.spatial_sketch_entities,
         },
         &mut pmi_losses,
     );
-    crate::history::bind::bind_bound_sketch_profiles(&mut ir.model.features, &ir.model.sketches);
+    crate::history::bind::bind_bound_sketch_profiles(&mut ir.model.features, &read.sketches);
     crate::history::bind::order_features_for_regeneration(ctx, &mut ir.model.features)?;
     let given_up_configurations = configurations_given_up(&ir, scan, &given_up_partitions);
     let active_given_up = container::active_configuration_index(scan)
@@ -4433,7 +4431,7 @@ fn build_ir(
             ctx,
             &mut ir,
             crate::history::configuration::ConfigurationSketchSources {
-                read: &read,
+                read: &mut read,
                 histories: &histories,
                 exact: &exact_profiles,
             },
@@ -4452,6 +4450,7 @@ fn build_ir(
     pmi_losses.extend(relation_points.into_notes());
     crate::resolved_features::stream_readings::note_stream_readings(
         &ir.model,
+        &read,
         &unbound_readings,
         &mut pmi_losses,
     );
@@ -4524,6 +4523,7 @@ fn build_ir(
         assign_native_configuration_indices(&ir, &mut native);
     }
     crate::arenas::parameters::fill(&mut ir.model, &read);
+    crate::arenas::sketches::fill(&mut ir.model, &read);
     ctx.admit_entities(
         u64_from_index(ir.entity_count()),
         admitted_entities,
@@ -4857,7 +4857,8 @@ fn build_ir(
         &native.feature_input_lanes,
         &native.feature_histories,
         &crate::resolved_features::side_generators::SideGenerators::derive(
-            &ir.model,
+            &ir.model.features,
+            &read.sketch_entities,
             &native.feature_histories,
             &native.feature_input_lanes,
         ),
@@ -4902,6 +4903,7 @@ fn build_ir(
             retired: crate::design_v11::state_current_model(
                 ctx,
                 &mut ir,
+                &read,
                 &native.feature_histories,
                 length_unit,
                 current_bodies,
@@ -5021,7 +5023,7 @@ fn build_ir(
         &mut pmi_losses,
     )?;
     snapshot_active_configuration(&mut ir);
-    pmi_losses.extend(plane_bindings.note(&ir.model.sketches));
+    pmi_losses.extend(plane_bindings.note(&read.sketches));
     pmi_losses.extend(
         crate::resolved_features::axes::revolution_axis_off_profile_plane_note(
             &ir.model.features,
@@ -5031,7 +5033,7 @@ fn build_ir(
                     .iter()
                     .map(|(id, state)| (id, &state.definition))
             }),
-            &ir.model.sketches,
+            &read.sketches,
         ),
     );
     // Sort arenas for the order-sensitive loss scans that follow.
@@ -5738,6 +5740,7 @@ fn project_design_history(
         read: DesignRead {
             parameters,
             values: projection.values,
+            ..DesignRead::default()
         },
         parameter_histories: parameter_projection,
         configuration_samples: projection.observed,

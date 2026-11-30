@@ -94,6 +94,7 @@ pub(crate) fn values_read(model: &Model) -> DesignRead {
                 (configuration.id.clone(), values)
             })
             .collect(),
+        ..DesignRead::default()
     }
 }
 

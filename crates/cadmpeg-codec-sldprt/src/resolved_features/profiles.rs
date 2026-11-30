@@ -64,6 +64,11 @@ use super::typed_relations::{
 };
 use super::SKETCH_POINT_TOLERANCE;
 use crate::classification::{native_object_class, NativeClassKind};
+use crate::design_read::relations::SketchConstraint;
+use crate::design_read::sketches::{
+    EllipseRadii, Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
+    SketchPlacement,
+};
 use crate::records::{
     FeatureInputLane, FeatureInputRelationFamily, SketchInputEntity, SketchInputKind,
 };
@@ -71,10 +76,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchConstraint, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchPlacement,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::AnnotationBuilder;
@@ -802,14 +804,13 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 id: sketch_id.clone(),
                 name: Some(native_feature.name.clone()),
                 configuration: lane.configuration.clone(),
-                visible: None,
-                placement: match cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+                placement: match crate::design_read::sketches::SketchPlacement::try_resolved(
                     origin, normal, u_axis,
                 ) {
                     Ok(placement) => placement,
                     Err(_) => continue,
                 },
-                profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+                profiles: crate::design_read::sketches::SketchProfiles::default(),
                 native_ref: Some(lane.id.clone()),
             };
             let Some(transform) = feature_input_sketch_marker_transform(
@@ -1860,19 +1861,18 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             id: sketch_id.clone(),
                             name: Some(native_feature.name.clone()),
                             configuration: lane.configuration.clone(),
-                            visible: None,
                             placement: match frame {
                                 Some((origin, normal, u_axis)) => {
-                                    match cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+                                    match crate::design_read::sketches::SketchPlacement::try_resolved(
                                         origin, normal, u_axis,
                                     ) {
                                         Ok(placement) => placement,
                                         Err(_) => continue,
                                     }
                                 }
-                                None => cadmpeg_ir::sketches::SketchPlacement::Unresolved {},
+                                None => crate::design_read::sketches::SketchPlacement::Unresolved {},
                             },
-                            profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+                            profiles: crate::design_read::sketches::SketchProfiles::default(),
                             native_ref: Some(lane.id.clone()),
                         };
                         sketches.push(sketch);
@@ -1952,19 +1952,18 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 id: sketch_id.clone(),
                 name: Some(native_feature.name.clone()),
                 configuration: lane.configuration.clone(),
-                visible: None,
                 placement: match frame {
                     Some((origin, normal, u_axis)) => {
-                        match cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+                        match crate::design_read::sketches::SketchPlacement::try_resolved(
                             origin, normal, u_axis,
                         ) {
                             Ok(placement) => placement,
                             Err(_) => continue,
                         }
                     }
-                    None => cadmpeg_ir::sketches::SketchPlacement::Unresolved {},
+                    None => crate::design_read::sketches::SketchPlacement::Unresolved {},
                 },
-                profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+                profiles: crate::design_read::sketches::SketchProfiles::default(),
                 native_ref: Some(lane.id.clone()),
             };
             let Some(transform) = feature_input_sketch_marker_transform(
@@ -2374,7 +2373,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                         ),
                                     )
                                     .ok_or(MarkerGeometryFailure::Absent)?,
-                                    radii: cadmpeg_ir::sketches::EllipseRadii {
+                                    radii: crate::design_read::sketches::EllipseRadii {
                                         major_radius: Length::new(major * NATIVE_TO_IR)
                                             .ok_or(MarkerGeometryFailure::Absent)?,
                                         minor_radius: Length::new(minor * NATIVE_TO_IR)
@@ -3124,7 +3123,8 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 |id| listed_entities.contains_key(id),
                 &outside_profile,
             );
-            let Ok(profiles) = cadmpeg_ir::sketches::SketchProfiles::try_from(closed) else {
+            let Ok(profiles) = crate::design_read::sketches::SketchProfiles::try_from(closed)
+            else {
                 continue;
             };
             sketch.profiles = profiles;
@@ -3613,7 +3613,8 @@ fn assemble_sketch_block_profile(
     }
     let placement =
         SketchPlacement::try_resolved(placement.origin, placement.normal, placement.u_axis).ok()?;
-    let Ok(profiles) = cadmpeg_ir::sketches::SketchProfiles::try_from(assembled_profiles) else {
+    let Ok(profiles) = crate::design_read::sketches::SketchProfiles::try_from(assembled_profiles)
+    else {
         return None;
     };
     Some(AssembledSketchBlockProfile {
@@ -3621,7 +3622,6 @@ fn assemble_sketch_block_profile(
             id: input.sketch_id.clone(),
             name: Some(input.native_profile.name.clone()),
             configuration: input.configuration.map(str::to_owned),
-            visible: None,
             placement,
             profiles,
             native_ref: Some(input.native_ref.to_owned()),
@@ -3709,152 +3709,59 @@ fn transform_sketch_block_geometry(
     frame: SketchBlockAssemblyFrame,
     rotation: f64,
 ) -> Option<SketchGeometry> {
-    let point = |point| transform_sketch_block_point(point, transform, frame);
-    let finite_point =
+    let point =
         |value| transform_sketch_block_point(value, transform, frame).and_then(FinitePoint2::new);
-    let direction = |direction| {
-        transform_sketch_block_direction(direction, transform, frame).and_then(FinitePoint2::new)
-    };
     let angle = |value: Angle| Angle::new(value.get() + rotation);
-    match geometry.definition() {
+    SketchGeometry::from_parts(match geometry.definition() {
+        SketchGeometryDefinition::Point { position } => SketchGeometryDefinition::Point {
+            position: point(position.get())?,
+        },
+        SketchGeometryDefinition::Line { start, end } => SketchGeometryDefinition::Line {
+            start: point(start.get())?,
+            end: point(end.get())?,
+        },
+        SketchGeometryDefinition::Circle { center, radius } => SketchGeometryDefinition::Circle {
+            center: point(center.get())?,
+            radius: *radius,
+        },
+        SketchGeometryDefinition::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } => SketchGeometryDefinition::Arc {
+            center: point(center.get())?,
+            radius: *radius,
+            start_angle: angle(*start_angle)?,
+            end_angle: angle(*end_angle)?,
+        },
+        SketchGeometryDefinition::Ellipse {
+            center,
+            major_angle,
+            radii,
+            bounds,
+        } => SketchGeometryDefinition::Ellipse {
+            center: point(center.get())?,
+            major_angle: angle(*major_angle)?,
+            radii: EllipseRadii {
+                major_radius: radii.major(),
+                minor_radius: radii.minor(),
+            },
+            bounds: match bounds {
+                Some([start, end]) => Some([angle(*start)?, angle(*end)?]),
+                None => None,
+            },
+        },
         SketchGeometryDefinition::Nurbs { curve } => {
             let mut copied = curve.clone();
-            if copied
-                .try_map_control_points_in_place(|pole| {
-                    point(pole.get()).and_then(FinitePoint2::new).ok_or(())
-                })
-                .is_err()
-            {
-                return None;
-            }
-            return Some(SketchGeometry::nurbs(copied));
+            copied
+                .try_map_control_points_in_place(|pole| point(pole.get()).ok_or(()))
+                .ok()?;
+            SketchGeometryDefinition::Nurbs { curve: copied }
         }
-        SketchGeometryDefinition::Text {
-            text,
-            font_family,
-            font_weight,
-            height,
-            width_factor,
-            placement,
-            horizontal_alignment,
-            vertical_alignment,
-        } => {
-            let prepared = (|| {
-                Some((match placement {
-                    Some(placement) => Some(cadmpeg_ir::sketches::TextPlacement {
-                        anchor: finite_point(placement.anchor.get())?,
-                        rotation: angle(placement.rotation)?,
-                    }),
-                    None => None,
-                },))
-            })();
-            let (placement,) = prepared?;
-            return SketchGeometry::from_parts(SketchGeometryDefinition::Text {
-                text: text.clone(),
-                font_family: font_family.clone(),
-                font_weight: *font_weight,
-                height: *height,
-                width_factor: *width_factor,
-                placement,
-                horizontal_alignment: *horizontal_alignment,
-                vertical_alignment: *vertical_alignment,
-            })
-            .ok();
-        }
-        _ => {}
-    }
-    (|| {
-        Some(match geometry.definition() {
-            SketchGeometryDefinition::Point { position } => {
-                SketchGeometry::from_parts(SketchGeometryDefinition::Point {
-                    position: finite_point(position.get())?,
-                })
-                .ok()?
-            }
-            SketchGeometryDefinition::Line { start, end } => {
-                SketchGeometry::from_parts(SketchGeometryDefinition::Line {
-                    start: finite_point(start.get())?,
-                    end: finite_point(end.get())?,
-                })
-                .ok()?
-            }
-            SketchGeometryDefinition::ReferenceLine {
-                origin,
-                direction: axis,
-            } => SketchGeometry::from_parts(SketchGeometryDefinition::ReferenceLine {
-                origin: finite_point(origin.get())?,
-                direction: direction(axis.get())?,
-            })
-            .ok()?,
-            SketchGeometryDefinition::Circle { center, radius } => {
-                SketchGeometry::from_parts(SketchGeometryDefinition::Circle {
-                    center: finite_point(center.get())?,
-                    radius: *radius,
-                })
-                .ok()?
-            }
-            SketchGeometryDefinition::Arc {
-                center,
-                radius,
-                start_angle,
-                end_angle,
-            } => SketchGeometry::from_parts(SketchGeometryDefinition::Arc {
-                center: finite_point(center.get())?,
-                radius: *radius,
-                start_angle: angle(*start_angle)?,
-                end_angle: angle(*end_angle)?,
-            })
-            .ok()?,
-            SketchGeometryDefinition::Ellipse {
-                center,
-                major_angle,
-                radii,
-                bounds,
-            } => SketchGeometry::from_parts(SketchGeometryDefinition::Ellipse {
-                center: finite_point(center.get())?,
-                major_angle: angle(*major_angle)?,
-                radii: cadmpeg_ir::sketches::EllipseRadii {
-                    major_radius: radii.major(),
-                    minor_radius: radii.minor(),
-                },
-                bounds: match bounds {
-                    Some([start, end]) => Some([angle(*start)?, angle(*end)?]),
-                    None => None,
-                },
-            })
-            .ok()?,
-            SketchGeometryDefinition::Hyperbola {
-                center,
-                major_angle,
-                major_radius,
-                minor_radius,
-                bounds,
-            } => SketchGeometry::from_parts(SketchGeometryDefinition::Hyperbola {
-                center: finite_point(center.get())?,
-                major_angle: angle(*major_angle)?,
-                major_radius: *major_radius,
-                minor_radius: *minor_radius,
-                bounds: *bounds,
-            })
-            .ok()?,
-            SketchGeometryDefinition::Parabola {
-                vertex,
-                axis_angle,
-                focal_length,
-                bounds,
-            } => SketchGeometry::from_parts(SketchGeometryDefinition::Parabola {
-                vertex: finite_point(vertex.get())?,
-                axis_angle: angle(*axis_angle)?,
-                focal_length: *focal_length,
-                bounds: *bounds,
-            })
-            .ok()?,
-            SketchGeometryDefinition::Nurbs { .. }
-            | SketchGeometryDefinition::Text { .. }
-            | SketchGeometryDefinition::ExternalReference { .. }
-            | SketchGeometryDefinition::Native { .. } => return None,
-        })
-    })()
+        SketchGeometryDefinition::Native { .. } => return None,
+    })
+    .ok()
 }
 
 fn transform_sketch_block_point(
@@ -3873,17 +3780,6 @@ fn transform_sketch_block_point(
             delta.dot(frame.normal.cross(frame.u_axis)),
         )
     })
-}
-
-fn transform_sketch_block_direction(
-    direction: Point2,
-    transform: Transform,
-    frame: SketchBlockAssemblyFrame,
-) -> Option<Point2> {
-    let transformed = transform.apply_vector(Vector3::new(direction.u, direction.v, 0.0))?;
-    let v_axis = frame.normal.cross(frame.u_axis);
-    let result = Point2::new(transformed.dot(frame.u_axis), transformed.dot(v_axis));
-    result.is_finite().then_some(result)
 }
 
 #[cfg(test)]
@@ -3998,14 +3894,13 @@ fn project_detached_legacy_config_sketches_with_cache(
                     id: sketch_id,
                     name: Some(native_feature.name.clone()),
                     configuration: lane.configuration.clone(),
-                    visible: None,
-                    placement: match cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+                    placement: match crate::design_read::sketches::SketchPlacement::try_resolved(
                         origin, normal, u_axis,
                     ) {
                         Ok(placement) => placement,
                         Err(_) => break 'feature_edit,
                     },
-                    profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+                    profiles: crate::design_read::sketches::SketchProfiles::default(),
                     native_ref: Some(lane.id.clone()),
                 };
                 // The principal record that named the frame also names the
@@ -4448,6 +4343,12 @@ mod detached_legacy_sketch_tests {
         MarkerSketchEntities, SketchBlockInstancePlacement, SketchBlockProfileInput, SortedOffsets,
         TerminalRelationCarriers,
     };
+    use crate::design_read::sketches::Sketch;
+    use crate::design_read::sketches::SketchEntity;
+    use crate::design_read::sketches::SketchEntityUse;
+    use crate::design_read::sketches::SketchGeometry;
+    use crate::design_read::sketches::SketchGeometryDefinition;
+    use crate::design_read::sketches::SketchPlacement;
     use crate::layout::current_terminal_relation_carrier as terminal;
     use crate::records::FeatureInputLane;
     use crate::records::FeatureSource;
@@ -4464,14 +4365,8 @@ mod detached_legacy_sketch_tests {
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::math::Vector3;
     use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::sketches::Sketch;
-    use cadmpeg_ir::sketches::SketchEntity;
     use cadmpeg_ir::sketches::SketchEntityId;
-    use cadmpeg_ir::sketches::SketchEntityUse;
-    use cadmpeg_ir::sketches::SketchGeometry;
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
     use cadmpeg_ir::sketches::SketchId;
-    use cadmpeg_ir::sketches::SketchPlacement;
     use cadmpeg_ir::transform::Transform;
     use std::collections::BTreeMap;
     use std::collections::HashMap;
@@ -4502,14 +4397,13 @@ mod detached_legacy_sketch_tests {
             id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
             name: Some("profile".into()),
             configuration: None,
-            visible: None,
-            placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+            placement: crate::design_read::sketches::SketchPlacement::try_resolved(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
-            profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+            profiles: crate::design_read::sketches::SketchProfiles::default(),
             native_ref: Some("lane".into()),
         }
     }
@@ -5812,9 +5706,11 @@ mod detached_legacy_sketch_tests {
             .entities
             .iter()
             .all(|entity| entity.native_ref.is_none()));
-        ir.model.sketches[0].profiles = assembled.sketch.profiles;
-        ir.model.sketch_entities = assembled.entities;
-        ir.model.sketch_constraints.clear();
+        let mut read = crate::test_support::design_read::read_of(&ir);
+        read.sketches[0].profiles = assembled.sketch.profiles;
+        read.sketch_entities = assembled.entities;
+        read.sketch_constraints.clear();
+        crate::arenas::sketches::fill(&mut ir.model, &read);
         project_profile(&mut ir, &std::collections::HashSet::new());
         assert_eq!(ir.design.sketch_entities.len(), 12);
         for (instance, u) in ir.model.sketch_entities.chunks_exact(3).zip([5.0, 15.0]) {
@@ -5847,10 +5743,9 @@ mod detached_legacy_sketch_tests {
     }
 
     #[test]
-    fn sketch_block_profile_assembly_preserves_nurbs_weights_and_text() {
+    fn sketch_block_profile_assembly_preserves_nurbs_weights() {
         let source_id = SketchId::mint("synthetic:test:id#source-sketch").unwrap();
         let curve_id = SketchEntityId::mint("synthetic:test:id#source-curve").unwrap();
-        let text_id = SketchEntityId::mint("synthetic:test:id#source-text").unwrap();
         let mut source = sketch();
         source.id = source_id.clone();
         source.profiles = vec![vec![SketchEntityUse {
@@ -5867,27 +5762,11 @@ mod detached_legacy_sketch_tests {
             false,
         )
         .unwrap();
-        let entities = [
-            SketchEntity::new(curve_id, source_id.clone(), SketchGeometry::nurbs(curve)),
-            SketchEntity::new(
-                text_id,
-                source_id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Text {
-                    text: cadmpeg_core::text::NonBlankString::new("label").unwrap(),
-                    font_family: cadmpeg_core::text::NonBlankString::new("font").unwrap(),
-                    font_weight: cadmpeg_ir::sketches::SketchFontWeight::Regular,
-                    height: Length::new(2.0).unwrap(),
-                    width_factor: Some(1.5),
-                    placement: Some(cadmpeg_ir::sketches::TextPlacement {
-                        anchor: Point2::new(1.0, 2.0),
-                        rotation: cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
-                    }),
-                    horizontal_alignment: None,
-                    vertical_alignment: None,
-                })
-                .unwrap(),
-            ),
-        ];
+        let entities = [SketchEntity::new(
+            curve_id,
+            source_id.clone(),
+            SketchGeometry::nurbs(curve),
+        )];
         let instances = [
             SketchBlockInstancePlacement {
                 feature_id: "synthetic:test:id#first".into(),
@@ -5920,8 +5799,8 @@ mod detached_legacy_sketch_tests {
             sketch_entities: &entities,
         })
         .unwrap();
-        assert_eq!(assembled.entities.len(), 4);
-        let SketchGeometryDefinition::Nurbs { curve } = assembled.entities[2].geometry.definition()
+        assert_eq!(assembled.entities.len(), 2);
+        let SketchGeometryDefinition::Nurbs { curve } = assembled.entities[1].geometry.definition()
         else {
             panic!("transformed curve");
         };
@@ -5933,24 +5812,6 @@ mod detached_legacy_sketch_tests {
         );
         assert_eq!(curve.pole_rows().weights(), Some(vec![1.0, 2.0]));
         assert!(!curve.periodic());
-        let SketchGeometryDefinition::Text {
-            text,
-            font_family,
-            placement,
-            height,
-            width_factor,
-            ..
-        } = assembled.entities[3].geometry.definition()
-        else {
-            panic!("transformed text");
-        };
-        assert_eq!(text.as_str(), "label");
-        assert_eq!(font_family.as_str(), "font");
-        assert_eq!(height.get(), 2.0);
-        assert_eq!(width_factor.unwrap().get(), 1.5);
-        let placement = placement.unwrap();
-        assert_eq!(placement.anchor.get(), Point2::new(3.0, 1.0));
-        assert!((placement.rotation.get() - std::f64::consts::FRAC_PI_2).abs() <= f64::EPSILON);
     }
 
     #[test]
@@ -5962,17 +5823,18 @@ mod detached_legacy_sketch_tests {
             id: block_sketch_id.clone(),
             name: Some("block".into()),
             configuration: None,
-            visible: None,
             placement: SketchPlacement::try_resolved(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
-            profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![vec![SketchEntityUse {
-                entity: block_entity_id.clone(),
-                reversed: false,
-            }]])
+            profiles: crate::design_read::sketches::SketchProfiles::try_from(vec![vec![
+                SketchEntityUse {
+                    entity: block_entity_id.clone(),
+                    reversed: false,
+                },
+            ]])
             .unwrap(),
             native_ref: Some("lane".into()),
         };

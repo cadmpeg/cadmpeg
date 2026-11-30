@@ -9,7 +9,6 @@ use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::parameter::DimensionDisplay;
-use cadmpeg_ir::design::projection::spatial_sketch;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::document::{Model, Topology};
@@ -100,8 +99,13 @@ pub(super) fn project<'a>(
         .collect::<HashSet<_>>();
     let names = Names::new(persistent, read.histories, &timeline.features_by_record)
         .with_generators(
-            SideGenerators::derive(model, read.histories, read.lanes)
-                .into_stated(|id| designed.contains(id)),
+            SideGenerators::derive(
+                &model.features,
+                &stated.sketch_entities,
+                read.histories,
+                read.lanes,
+            )
+            .into_stated(|id| designed.contains(id)),
         );
     let order = timeline
         .features
@@ -176,31 +180,38 @@ pub(super) fn project<'a>(
 /// no parameter of the design, unplaced and ambiguous points of curves, and
 /// coincidences of one point.
 fn sketch_notes(sketches: &Sketches) -> Vec<LossNote> {
-    let spatial = |field: fn(&spatial_sketch::Restated) -> &Vec<String>| {
-        sketches
-            .spatial
-            .iter()
-            .flat_map(field)
-            .cloned()
-            .collect::<Vec<_>>()
-    };
     let native_entities = sketches
         .native_entities
         .iter()
         .map(|entity| entity.as_str().to_owned())
-        .chain(spatial(|restated| &restated.native_entities))
+        .chain(sketches.spatial.iter().flat_map(|restated| {
+            restated
+                .native_entities
+                .iter()
+                .map(|entity| entity.as_str().to_owned())
+        }))
         .collect::<Vec<_>>();
     let unbound = sketches
         .unbound
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
-        .chain(spatial(|restated| &restated.unbound))
+        .chain(sketches.spatial.iter().flat_map(|restated| {
+            restated
+                .unbound
+                .iter()
+                .map(|constraint| constraint.as_str().to_owned())
+        }))
         .collect::<Vec<_>>();
     let native_relations = sketches
         .native_relations
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
-        .chain(spatial(|restated| &restated.native_relations))
+        .chain(sketches.spatial.iter().flat_map(|restated| {
+            restated
+                .native_relations
+                .iter()
+                .map(|constraint| constraint.as_str().to_owned())
+        }))
         .collect::<Vec<_>>();
     let single_point = sketches
         .single_point

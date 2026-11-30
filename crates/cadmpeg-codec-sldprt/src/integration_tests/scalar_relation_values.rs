@@ -9,12 +9,13 @@ use cadmpeg_ir::features::{
 };
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchPlacement, SketchProfiles,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use crate::design_read::parameters::{Parameter, ParameterValue};
+use crate::design_read::relations::SketchConstraintDefinitionInput;
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement, SketchProfiles,
+};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::relation_scalars::RelationScalars;
 use crate::records::{
@@ -147,7 +148,6 @@ impl Fixture {
             id: sketch_id.clone(),
             name: None,
             configuration: None,
-            visible: None,
             placement: SketchPlacement::Unresolved {},
             profiles: SketchProfiles::default(),
             native_ref: Some("lane".into()),
@@ -205,7 +205,6 @@ impl Fixture {
         )
         .unwrap();
         assert_eq!(constraints.len(), 1);
-        assert_eq!(constraints[0].active, None);
         constraints.remove(0).definition.kind().clone()
     }
 }

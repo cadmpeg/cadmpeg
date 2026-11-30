@@ -2,6 +2,12 @@
 
 use super::marker;
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::relations::{
+    SketchConstraint, SketchConstraintDefinitionInput, SketchLocus,
+};
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
+};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -32,11 +38,7 @@ use crate::resolved_features::transforms::Sign;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchConstraint, SketchConstraintDefinitionInput, SketchConstraintId, SketchEntity,
-    SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId, SketchLocus,
-    SketchPlacement,
-};
+use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, HashMap};
 
@@ -694,14 +696,13 @@ fn axis_aligned_sketch_frame_projects_native_plane_coordinates() {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(28.65, -35.0, 0.35),
             Vector3::new(0.0, -1.0, 0.0),
             Vector3::new(0.0, 0.0, -1.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
     let transform = sketch_frame_marker_transform(&sketch, 1.0e-8).expect("axis frame");
@@ -749,14 +750,13 @@ fn sketch_frame_translation_requires_representable_grid_cells() {
         id: SketchId::mint("synthetic:test:id#sketch").expect("valid sketch identity"),
         name: None,
         configuration: None,
-        visible: None,
         placement: SketchPlacement::try_resolved(
             Point3::new(origin_x, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             u_axis,
         )
         .expect("finite orthonormal frame"),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
     let aligned = Vector3::new(1.0, 0.0, 0.0);
@@ -832,14 +832,13 @@ fn rotated_sketch_frame_projects_native_plane_coordinates() {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(10.0, 3.0, 20.0),
             Vector3::new(0.0, -1.0, 0.0),
             Vector3::new(diagonal, 0.0, -diagonal),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
     let transform = sketch_frame_marker_transform(&sketch, 1.0e-8).expect("rotated frame");
@@ -1240,14 +1239,13 @@ fn nested_profile_must_contain_its_declared_entity_handle_circular_carrier() {
         id: sketch_id.clone(),
         name: None,
         configuration: None,
-        visible: None,
         placement: SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: Some("lane".into()),
     };
     let circle = SketchEntity::new(
@@ -1422,14 +1420,13 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
         id: sketch_id.clone(),
         name: None,
         configuration: None,
-        visible: None,
         placement: SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: Some("lane".into()),
     }];
     let mut entities = vec![SketchEntity::new(
@@ -1444,10 +1441,9 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
     let mut constraints = vec![SketchConstraint {
         id: constraint_id.clone(),
         sketch: sketch_id.clone(),
-        definition: cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(
+        definition: crate::design_read::relations::SketchConstraintDefinition::try_from(
             SketchConstraintDefinitionInput::Native {
                 native_kind: cadmpeg_core::text::NonBlankString::new("endpoint").unwrap(),
-                native_state: None,
                 native_flags: None,
                 native_properties: BTreeMap::new(),
                 entities: vec![entity_id.clone()],
@@ -1456,15 +1452,7 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
             },
         )
         .unwrap(),
-        name: None,
         driving: None,
-        active: None,
-        virtual_space: None,
-        visible: None,
-        orientation: None,
-        label_distance: None,
-        label_position: None,
-        metadata: None,
         native_ref: None,
     }];
     let mut builder = AnnotationBuilder::new();
@@ -1542,14 +1530,13 @@ fn numerical_ranges_sketch_matrix_refuses_unrepresentable_axes() {
             id: SketchId::mint("synthetic:test:sketch#scaled-frame").unwrap(),
             name: None,
             configuration: None,
-            visible: None,
             placement: SketchPlacement::try_resolved(
                 Point3::new(0., 0., 0.),
                 Vector3::new(0., 0., 1.),
                 Vector3::new(scale, 0., 0.),
             )
             .unwrap(),
-            profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+            profiles: crate::design_read::sketches::SketchProfiles::default(),
             native_ref: None,
         };
         assert_eq!(
@@ -1667,9 +1654,8 @@ fn front_rectangle_coordinates_and_blind_travel_match_model_axes() {
             id: SketchId::mint("synthetic:test:id#principal-rectangle").unwrap(),
             name: None,
             configuration: None,
-            visible: None,
             placement: SketchPlacement::try_resolved(origin, decoded_normal, u_axis).unwrap(),
-            profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+            profiles: crate::design_read::sketches::SketchProfiles::default(),
             native_ref: None,
         };
         let transform = sketch_frame_marker_transform(&sketch, QUANTUM).unwrap();

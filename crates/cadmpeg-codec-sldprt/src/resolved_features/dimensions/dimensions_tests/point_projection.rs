@@ -1,5 +1,6 @@
 use super::super::project_relation_point_dimensioned_circles;
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputClass, FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind,
@@ -9,7 +10,7 @@ use crate::records::{
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId, SketchGeometryDefinition, SketchId};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::BTreeMap;
 
 fn explicit_point_circle_input() -> (Feature, Parameter, FeatureInputLane, Vec<SketchEntity>) {
@@ -113,7 +114,7 @@ fn explicit_point_circle_input() -> (Feature, Parameter, FeatureInputLane, Vec<S
     let entities = vec![SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#center").unwrap(),
         sketch_id,
-        cadmpeg_ir::sketches::SketchGeometry::try_from(SketchGeometryDefinition::Point {
+        crate::design_read::sketches::SketchGeometry::try_from(SketchGeometryDefinition::Point {
             position: Point2::new(1.0, 2.0),
         })
         .unwrap(),

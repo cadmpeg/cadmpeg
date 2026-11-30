@@ -22,6 +22,7 @@ use super::selections::{
 };
 use super::terminations::compact_surface_selection_value;
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::sketches::{Sketch, SketchEntity, SketchGeometryDefinition};
 use crate::records::{
     FeatureInputEdgeSelection, FeatureInputLane, FeatureInputRelationFamily,
     FeatureInputRelationInstance, FeatureInputScalar, FeatureInputScalarRole,
@@ -37,7 +38,6 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchGeometryDefinition};
 use cadmpeg_ir::topology::Face;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
@@ -145,7 +145,7 @@ pub(super) fn bind_circular_profile_by_dimension(
             }
         }
         let Some(SketchGeometryDefinition::Circle { radius, .. }) =
-            geometry.map(cadmpeg_ir::SketchGeometry::definition)
+            geometry.map(crate::design_read::sketches::SketchGeometry::definition)
         else {
             continue;
         };

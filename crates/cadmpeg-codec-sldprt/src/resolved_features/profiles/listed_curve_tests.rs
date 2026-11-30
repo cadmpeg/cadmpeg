@@ -6,9 +6,10 @@
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchId};
+use cadmpeg_ir::sketches::SketchId;
 
 use super::{
     marker_is_construction, project_marker_backed_sketches, HeldMarkerGeometry,

@@ -2,6 +2,10 @@
 
 use super::marker;
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::relations::SketchLocus;
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
+};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
@@ -25,10 +29,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-    SketchLocus,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[test]
@@ -694,14 +695,13 @@ fn relation_point_uses_resolved_sketch_frame_when_marker_transform_is_ambiguous(
         id: sketch.clone(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
     let mut first_marker = marker("first-point", Some([-0.005, 0.002]));
@@ -809,14 +809,13 @@ fn relation_points_stay_drawn_from_a_listed_curve_with_a_relation_code() {
         id: sketch.clone(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
     let project = |stored: SketchInputKind| {
@@ -979,14 +978,13 @@ fn cylinder_centers_resolve_dimensioned_circle_frame() {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(20.0, 20.0, 0.0),
             Vector3::new(-1.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
     let circles =
@@ -1086,15 +1084,14 @@ fn circular_profile_binds_by_unique_diameter_signature() {
         id: sketch_id.clone(),
         name: Some("Sketch2".into()),
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![vec![
-            cadmpeg_ir::sketches::SketchEntityUse {
+        profiles: crate::design_read::sketches::SketchProfiles::try_from(vec![vec![
+            crate::design_read::sketches::SketchEntityUse {
                 entity: entity_id.clone(),
                 reversed: false,
             },
@@ -1139,19 +1136,18 @@ fn circular_profile_binds_by_unique_diameter_signature() {
 fn dimensioned_circle_matching_keeps_large_radius_identity() {
     use crate::resolved_features::grid::GridCoordinate;
 
-    let sketch = cadmpeg_ir::sketches::Sketch {
+    let sketch = crate::design_read::sketches::Sketch {
         id: cadmpeg_ir::sketches::SketchId::mint("test:model:sketch#large-radius").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
         native_ref: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
     };
     let surface = Surface {
         id: SurfaceId::mint("test:model:surface#large-cylinder").unwrap(),

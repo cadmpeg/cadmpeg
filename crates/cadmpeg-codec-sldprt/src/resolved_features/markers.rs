@@ -23,6 +23,9 @@ use super::{
     is_class_token, LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER,
     SPATIAL_VERTEX_PREFIX,
 };
+use crate::design_read::spatial_sketches::{
+    SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry, SpatialSketchGeometryDefinition,
+};
 use crate::loss::SldprtLossCode;
 use crate::records::{
     FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputOperandKind,
@@ -35,10 +38,7 @@ use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{
-    SpatialSketch, SpatialSketchEntity, SpatialSketchEntityId, SpatialSketchGeometry,
-    SpatialSketchGeometryDefinition, SpatialSketchId,
-};
+use cadmpeg_ir::sketches::{SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::units::FiniteVector;
 use std::collections::{BTreeMap, HashMap};
 
@@ -200,8 +200,6 @@ pub(crate) fn spatial_sketches(
                 id: sketch_record_id,
                 name,
                 configuration,
-                visible: None,
-                profiles: Vec::new(),
                 native_ref: Some(native_lane_ref),
             });
             for (index, (_, native_ref, geometry)) in projected.into_iter().enumerate() {
@@ -282,8 +280,6 @@ pub(crate) fn spatial_sketches(
             id: sketch_record_id,
             name,
             configuration,
-            visible: None,
-            profiles: Vec::new(),
             native_ref: Some(native_lane_ref),
         });
         entities.extend(projected);

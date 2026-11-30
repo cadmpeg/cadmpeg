@@ -16,6 +16,8 @@ use super::super::unique_repaired_profile_line_angle_pair;
 use super::super::unique_repaired_profile_line_distance_pair;
 use super::super::unique_repaired_profile_point_line_pair;
 use crate::design_read::parameters::{Parameter, ParameterValue};
+use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::{SketchInputKind, SketchInputLink, SketchRelationKind};
 use crate::resolved_features::transforms::tests::marker;
 use crate::resolved_features::transforms::ProfileAxis;
@@ -27,10 +29,7 @@ use crate::resolved_features::typed_relations::unique_axis_aligned_linked_loci;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchLocus,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[test]

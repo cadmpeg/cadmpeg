@@ -1,4 +1,5 @@
 use super::*;
+use crate::design_read::sketches::{SketchPlacement, SketchProfiles};
 use crate::records::{
     FeatureInputClass, FeatureInputName, FeatureSource, ObjectId, SketchInputEntity,
     SketchInputKind,
@@ -8,7 +9,7 @@ use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{FeatureContent, FeatureId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{SketchId, SketchPlacement, SketchProfiles, SpatialSketchId};
+use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 use std::collections::BTreeMap;
 
 pub(super) fn lane(payload: Vec<u8>) -> FeatureInputLane {
@@ -304,7 +305,6 @@ fn input(spatial: bool, circular: bool) -> Input {
             id: id.clone(),
             name: None,
             configuration: None,
-            visible: None,
             placement: SketchPlacement::try_resolved(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),

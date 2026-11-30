@@ -2,6 +2,10 @@
 
 use super::marker;
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::relations::{
+    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchLocus, SketchNativeOperand,
+};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::{
     FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
     FeatureInputRelationInstance, SketchInputKind, SketchInputLink, SketchRelationKind,
@@ -14,10 +18,7 @@ use crate::resolved_features::typed_relations::typed_marker_relation_definition;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchEntity, SketchEntityId,
-    SketchGeometry, SketchGeometryDefinition, SketchId, SketchLocus, SketchNativeOperand,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, HashMap};
 
 #[test]
@@ -220,7 +221,6 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         Some(SketchConstraintDefinitionInput::Native {
             native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-relation:28")
                 .unwrap(),
-            native_state: None,
             native_flags: None,
             native_properties: std::collections::BTreeMap::new(),
             entities: vec![first.clone(), second.clone()],
@@ -229,14 +229,12 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
                 SketchNativeOperand {
                     native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-local-id")
                         .expect("source operand kind is nonempty"),
-                    field: None,
                     object_index: Some(1),
                     native_ref: Some("wrapper".into()),
                 },
                 SketchNativeOperand {
                     native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-local-id")
                         .expect("source operand kind is nonempty"),
-                    field: None,
                     object_index: Some(2),
                     native_ref: Some("marker-b".into()),
                 },
@@ -248,7 +246,9 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
     let mut coordinate_loci = joins.clone();
     coordinate_loci.insert(
         coordinate_horizontal.id().to_string(),
-        vec![cadmpeg_ir::sketches::SketchLocus::Start(first.clone())],
+        vec![crate::design_read::relations::SketchLocus::Start(
+            first.clone(),
+        )],
     );
     markers.insert(coordinate_horizontal.id(), &coordinate_horizontal);
     assert_eq!(
@@ -336,7 +336,6 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         Some(SketchConstraintDefinitionInput::Native {
             native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-relation:7")
                 .unwrap(),
-            native_state: None,
             native_flags: None,
             native_properties: BTreeMap::new(),
             entities: vec![first.clone(), second.clone()],
@@ -345,14 +344,12 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
                 SketchNativeOperand {
                     native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-local-id")
                         .unwrap(),
-                    field: None,
                     object_index: Some(1),
                     native_ref: Some("marker-a".into()),
                 },
                 SketchNativeOperand {
                     native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-local-id")
                         .unwrap(),
-                    field: None,
                     object_index: Some(3),
                     native_ref: Some("marker-c".into()),
                 },
@@ -374,7 +371,6 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         Some(SketchConstraintDefinitionInput::Native {
             native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-relation:11")
                 .unwrap(),
-            native_state: None,
             native_flags: None,
             native_properties: std::collections::BTreeMap::new(),
             entities: vec![
@@ -383,17 +379,15 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
             ],
             parameter: None,
             operands: vec![
-                cadmpeg_ir::sketches::SketchNativeOperand {
+                crate::design_read::relations::SketchNativeOperand {
                     native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-local-id")
                         .expect("source operand kind is nonempty"),
-                    field: None,
                     object_index: Some(1),
                     native_ref: Some("marker-a".into()),
                 },
-                cadmpeg_ir::sketches::SketchNativeOperand {
+                crate::design_read::relations::SketchNativeOperand {
                     native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-local-id")
                         .expect("source operand kind is nonempty"),
-                    field: None,
                     object_index: Some(3),
                     native_ref: Some("marker-c".into()),
                 },
@@ -414,8 +408,8 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         .unwrap(),
         Some(SketchConstraintDefinitionInput::CoincidentLoci {
             loci: vec![
-                cadmpeg_ir::sketches::SketchLocus::Start(first.clone()),
-                cadmpeg_ir::sketches::SketchLocus::End(
+                crate::design_read::relations::SketchLocus::Start(first.clone()),
+                crate::design_read::relations::SketchLocus::End(
                     SketchEntityId::mint("synthetic:test:id#second").unwrap()
                 ),
             ],
@@ -436,9 +430,9 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         )
         .unwrap(),
         Some(SketchConstraintDefinitionInput::SameCoordinate {
-            relation: cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
-                cadmpeg_ir::sketches::SketchLocus::Start(first.clone()),
-                cadmpeg_ir::sketches::SketchLocus::End(
+            relation: crate::design_read::relations::SketchSameCoordinate::try_new(
+                crate::design_read::relations::SketchLocus::Start(first.clone()),
+                crate::design_read::relations::SketchLocus::End(
                     SketchEntityId::mint("synthetic:test:id#second").unwrap()
                 ),
                 SketchCoordinateAxis::V
@@ -459,9 +453,9 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         )
         .unwrap(),
         Some(SketchConstraintDefinitionInput::SameCoordinate {
-            relation: cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
-                cadmpeg_ir::sketches::SketchLocus::Start(first.clone()),
-                cadmpeg_ir::sketches::SketchLocus::End(
+            relation: crate::design_read::relations::SketchSameCoordinate::try_new(
+                crate::design_read::relations::SketchLocus::Start(first.clone()),
+                crate::design_read::relations::SketchLocus::End(
                     SketchEntityId::mint("synthetic:test:id#second").unwrap()
                 ),
                 SketchCoordinateAxis::V
@@ -489,7 +483,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
     let mut midpoint_loci = joins.clone();
     midpoint_loci.insert(
         entity_marker.id().to_string(),
-        vec![cadmpeg_ir::sketches::SketchLocus::End(
+        vec![crate::design_read::relations::SketchLocus::End(
             SketchEntityId::mint("synthetic:test:id#second").unwrap(),
         )],
     );
@@ -504,7 +498,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         )
         .unwrap(),
         Some(SketchConstraintDefinitionInput::Midpoint {
-            point: cadmpeg_ir::sketches::SketchLocus::Start(first.clone()),
+            point: crate::design_read::relations::SketchLocus::Start(first.clone()),
             entity: SketchEntityId::mint("synthetic:test:id#second").unwrap(),
         })
     );
@@ -513,7 +507,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
     let mut arc_loci = midpoint_loci.clone();
     arc_loci.insert(
         arc_marker.id().to_string(),
-        vec![cadmpeg_ir::sketches::SketchLocus::Entity(
+        vec![crate::design_read::relations::SketchLocus::Entity(
             SketchEntityId::mint("synthetic:test:id#second").unwrap(),
         )],
     );
@@ -615,7 +609,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
             &markers,
             &joins,
         ).unwrap(),
-        Some(cadmpeg_ir::sketches::SketchConstraintDefinitionInput::DistanceLoci {
+        Some(crate::design_read::relations::SketchConstraintDefinitionInput::DistanceLoci {
             parameter,
             ..
         }) if parameter.as_str() == "synthetic:test:id#distance"
@@ -867,7 +861,9 @@ fn line_handle_interior_points_identify_profile_entities() {
     ] {
         assert_eq!(
             joins[marker],
-            vec![cadmpeg_ir::sketches::SketchLocus::Entity(entity.clone())]
+            vec![crate::design_read::relations::SketchLocus::Entity(
+                entity.clone()
+            )]
         );
     }
 }
@@ -1078,6 +1074,6 @@ fn symmetry_invariant_marker_identifies_profile_entity() {
         .expect("find the profile loci for each marker");
     assert_eq!(
         joins["circle-marker"],
-        vec![cadmpeg_ir::sketches::SketchLocus::Entity(circle)]
+        vec![crate::design_read::relations::SketchLocus::Entity(circle)]
     );
 }

@@ -17,6 +17,8 @@ use super::typed_relations::{
     relation_owner_markers, sketch_entity_contains_point,
 };
 use super::SKETCH_POINT_TOLERANCE;
+use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputLane, FeatureInputOperandKind, FeatureInputRelationFamily,
@@ -24,10 +26,7 @@ use crate::records::{
 };
 use cadmpeg_core::decode::{index_from_u64, DecodeContext};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchLocus,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{HashMap, HashSet};
 
 // Relation geometry is projected after feature coordinates are rounded to the
@@ -3897,7 +3896,7 @@ fn sort_profile_loci(loci: &mut Vec<SketchLocus>) {
 pub(super) fn profile_loci_by_marker(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     features: &[cadmpeg_ir::features::Feature],
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    sketches: &[crate::design_read::sketches::Sketch],
     sketch_entities: &[SketchEntity],
     lanes: &[FeatureInputLane],
 ) -> Result<HashMap<String, Vec<SketchLocus>>, cadmpeg_core::CodecError> {
@@ -4466,7 +4465,7 @@ fn point_on_quantized_segment(point: (i64, i64), start: GridPoint, end: GridPoin
 
 pub(super) fn marker_transform_candidates_by_feature<'a>(
     features: &'a [cadmpeg_ir::features::Feature],
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    sketches: &[crate::design_read::sketches::Sketch],
     sketch_entities: &[SketchEntity],
     lanes: &[FeatureInputLane],
 ) -> HashMap<&'a str, Vec<MarkerTransform>> {

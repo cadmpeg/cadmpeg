@@ -4,15 +4,17 @@ use super::{cylinder, lane, lane_with_position_reference, model_hole, native_his
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::BTreeMap;
 
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
+};
+use crate::design_read::spatial_sketches::{
+    SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry, SpatialSketchGeometryDefinition,
+};
 use cadmpeg_ir::features::{holes::HolePlacement, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-    SpatialSketch, SpatialSketchEntity, SpatialSketchEntityId, SpatialSketchGeometry,
-    SpatialSketchGeometryDefinition, SpatialSketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -851,14 +853,13 @@ fn typed_position_sketch_reference_lifts_authored_object_loci() {
         id: SketchId::mint("synthetic:test:id#position-geometry").unwrap(),
         name: Some("Position".into()),
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(10.0, 20.0, 30.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: Some("lane".into()),
     };
     let entities = [SketchEntity::new(
@@ -1061,14 +1062,13 @@ fn unique_unindexed_point_locus_is_projected() {
         id: SketchId::mint("synthetic:test:id#position-geometry").unwrap(),
         name: Some("Position".into()),
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(10.0, 20.0, 30.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: Some("lane".into()),
     };
     let mut features = vec![hole, sketch_feature];
@@ -1201,8 +1201,6 @@ fn spatial_position_point_uses_unique_radius_matched_bore_axis() {
         id: sketch_id.clone(),
         name: Some("Position".into()),
         configuration: None,
-        visible: None,
-        profiles: Vec::new(),
         native_ref: Some("lane".into()),
     };
     let point = Point3::new(12.0, 23.0, 30.0);
@@ -1324,8 +1322,6 @@ fn shared_spatial_sketch_falls_back_to_geometry_without_scoped_markers() {
         id: sketch_id.clone(),
         name: Some("Position".into()),
         configuration: None,
-        visible: None,
-        profiles: Vec::new(),
         native_ref: Some("shared-lane".into()),
     };
     let positions = [
@@ -1464,8 +1460,6 @@ fn spatial_position_relation_handle_uses_its_model_space_bore_locus() {
         id: sketch_id.clone(),
         name: Some("Position".into()),
         configuration: None,
-        visible: None,
-        profiles: Vec::new(),
         native_ref: Some("lane".into()),
     };
     let locus = Point3::new(12.0, 23.0, 30.0);

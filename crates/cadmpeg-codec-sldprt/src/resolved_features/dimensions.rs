@@ -24,6 +24,9 @@ use super::transforms::{
 };
 use super::typed_relations::marker_curve_endpoint_markers;
 use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_ANGLE_TOLERANCE};
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
+};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
@@ -32,9 +35,7 @@ use crate::records::{
 use cadmpeg_core::decode::id_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
-};
+use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::{
     features::{FeatureDefinition, FeatureOperation},
     scalar::{Angle, Length},
@@ -717,7 +718,7 @@ fn transformed_dimensioned_arc(
 /// Materialize dimensioned circular sketch geometry omitted by a selected-profile stream.
 pub(crate) fn project_dimensioned_sketch_geometry(
     entities: &mut Vec<SketchEntity>,
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    sketches: &[crate::design_read::sketches::Sketch],
     surfaces: &[cadmpeg_ir::geometry::Surface],
     features: &[cadmpeg_ir::features::Feature],
     parameters: &[crate::design_read::parameters::Parameter],
@@ -1459,7 +1460,7 @@ fn reconcile_direct_circle_dimension_carriers(
                 profiles.push(updated);
             }
         }
-        let Ok(profiles) = cadmpeg_ir::sketches::SketchProfiles::try_from(profiles) else {
+        let Ok(profiles) = crate::design_read::sketches::SketchProfiles::try_from(profiles) else {
             return;
         };
         sketch.profiles = profiles;

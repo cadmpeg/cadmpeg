@@ -191,7 +191,7 @@ pub(crate) fn project(
     } = part;
     let active = equations::active_slot(histories, ir.source.as_ref());
     let mut timeline = tree::timeline(histories)?;
-    timeline.grouped = sketch::owners_outside(&ir.model, &timeline.features);
+    timeline.grouped = sketch::owners_outside(&ir.model, read, &timeline.features);
     timeline
         .skipped
         .retain(|(_, feature)| !timeline.grouped.contains(feature));
@@ -225,8 +225,8 @@ pub(crate) fn project(
     if listed {
         let orders = joins.iter().flat_map(states::between::Joins::orders);
         losses.extend(order::regeneration_order(&mut timeline, &ir.model, orders));
-    } else if ir.model.sketches.is_empty()
-        && ir.model.spatial_sketches.is_empty()
+    } else if read.sketches.is_empty()
+        && read.spatial_sketches.is_empty()
         && configurations.records.is_empty()
     {
         losses.extend(equations::without_design(&managers, active));
@@ -565,6 +565,7 @@ fn group(features: Vec<Feature>) -> Option<(Container, Vec<Feature>)> {
 pub(crate) fn state_current_model(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
+    read: &DesignRead,
     histories: &[FeatureHistory],
     length: Option<UnitSymbol>,
     bodies: Vec<BodyId>,
@@ -575,8 +576,8 @@ pub(crate) fn state_current_model(
             return Ok(BTreeMap::new());
         };
         retired
-    } else if ir.model.sketches.is_empty()
-        && ir.model.spatial_sketches.is_empty()
+    } else if read.sketches.is_empty()
+        && read.spatial_sketches.is_empty()
         && configurations::native_with_active(histories, ir.source.as_ref()).is_none()
     {
         return Ok(BTreeMap::new());

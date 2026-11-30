@@ -32,6 +32,14 @@ use super::typed_relations::{
     typed_marker_relation_definition_in_sketch,
 };
 use crate::brep::graph::LINEAR_RESOLUTION_MM;
+use crate::design_read::relations::{
+    Named, SketchConstraint, SketchConstraintDefinitionInput, SketchLocus, SketchNativeOperand,
+};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+use crate::design_read::spatial_sketches::{
+    SpatialSketch, SpatialSketchConstraint, SpatialSketchConstraintDefinitionInput,
+    SpatialSketchEntity, SpatialSketchGeometry, SpatialSketchGeometryDefinition,
+};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
@@ -40,14 +48,9 @@ use crate::records::{
 };
 use cadmpeg_core::convert::f64_from_i64;
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, DecodeContext, View};
+use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{
-    SketchConstraint, SketchConstraintDefinitionInput, SketchConstraintId, SketchEntity,
-    SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchLocus, SketchNativeOperand,
-    SpatialSketch, SpatialSketchConstraint, SpatialSketchConstraintDefinitionInput,
-    SpatialSketchEntity, SpatialSketchEntityId, SpatialSketchGeometry,
-    SpatialSketchGeometryDefinition,
-};
+use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SpatialSketchEntityId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(super) const RELATION_PARAMETER_ID_PROPERTY: &str = "sldprt_relation_id";
@@ -342,20 +345,20 @@ pub(crate) fn project_spatial_relation_bindings(
                     let native_ref = operand.entity_ref.as_deref().map(str::to_owned);
                     operands.push(SketchNativeOperand {
                         native_kind: operand_kind_name(operand.kind),
-                        field: None,
                         object_index: Some(u32::from(operand.entity_index)),
                         native_ref,
                     });
                 }
                 SpatialSketchConstraintDefinitionInput::Native {
                     native_kind,
-                    native_state: None,
                     parameter: parameter_id.cloned(),
                     operands,
                 }
             };
             let Ok(definition) =
-                cadmpeg_ir::sketches::SpatialSketchConstraintDefinition::try_from(definition)
+                crate::design_read::spatial_sketches::SpatialSketchConstraintDefinition::try_from(
+                    definition,
+                )
             else {
                 continue;
             };
@@ -364,7 +367,7 @@ pub(crate) fn project_spatial_relation_bindings(
                 relation.offset
             );
             let projected = SpatialSketchConstraint {
-                id: match SketchConstraintId::mint(id_text) {
+                id: match SpatialSketchConstraintId::mint(id_text) {
                     Ok(id) => id,
                     Err(_) => continue,
                 },
@@ -507,7 +510,7 @@ fn main_relation_reach(lanes: &[FeatureInputLane]) -> HashSet<&str> {
 /// is not drawn gets a note.
 pub(crate) fn project_relation_point_geometry(
     entities: &mut Vec<SketchEntity>,
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    sketches: &[crate::design_read::sketches::Sketch],
     features: &[cadmpeg_ir::features::Feature],
     lanes: &[FeatureInputLane],
     solid: &super::stream_readings::SolidEdges,
@@ -755,7 +758,7 @@ pub(crate) fn project_relation_point_geometry(
                                         <= LINEAR_RESOLUTION_MM
                             })
                             || record
-                                .and_then(cadmpeg_ir::sketches::Sketch::resolved_placement)
+                                .and_then(crate::design_read::sketches::Sketch::resolved_placement)
                                 .and_then(|(origin, normal, u_axis)| {
                                     let (normal, u_axis) = (normal.get(), u_axis.get());
                                     Some(
@@ -1084,7 +1087,7 @@ pub(super) fn relation_uses_solver_line_operand(
 
 pub(crate) fn project_relation_solved_line_geometry(
     entities: &mut Vec<SketchEntity>,
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    sketches: &[crate::design_read::sketches::Sketch],
     features: &[cadmpeg_ir::features::Feature],
     parameters: &[crate::design_read::parameters::Parameter],
     lanes: &[FeatureInputLane],
@@ -1710,7 +1713,7 @@ fn dynamic_line_geometry_key(entity: &SketchEntity, quantum: f64) -> Option<[Gri
 pub(crate) fn project_relation_solved_point_geometry(
     ctx: &DecodeContext<'_>,
     entities: &mut Vec<SketchEntity>,
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    sketches: &[crate::design_read::sketches::Sketch],
     features: &[cadmpeg_ir::features::Feature],
     parameters: &[crate::design_read::parameters::Parameter],
     lanes: &[FeatureInputLane],
@@ -2730,40 +2733,28 @@ fn declared_entity_handle_linked_pairs<'a>(
 }
 
 /// Whether every sketch entity that `definition` names belongs to `sketch`,
-/// by `owners`, the sketch of each entity. A string of the definition's wire
-/// form that is no entity id names no entity.
+/// by `owners`, the sketch of each entity.
 fn names_only_own_entities(
     definition: &SketchConstraintDefinitionInput,
     sketch: &cadmpeg_ir::sketches::SketchId,
     owners: &HashMap<&str, &cadmpeg_ir::sketches::SketchId>,
 ) -> bool {
-    let Ok(value) = cadmpeg_core::serde_erase::to_json_value(definition) else {
-        return false;
-    };
-    let mut pending = vec![&value];
-    while let Some(value) = pending.pop() {
-        match value {
-            serde_json::Value::String(text) => {
-                if owners
-                    .get(text.as_str())
-                    .is_some_and(|owner| *owner != sketch)
-                {
-                    return false;
-                }
-            }
-            serde_json::Value::Array(values) => pending.extend(values),
-            serde_json::Value::Object(fields) => pending.extend(fields.values()),
-            _ => {}
-        }
-    }
-    true
+    definition.named().into_iter().all(|named| {
+        let entity = match named {
+            Named::Entity(entity) => entity,
+            Named::Locus(locus) => locus.entity(),
+        };
+        owners
+            .get(entity.as_str())
+            .is_none_or(|owner| *owner == sketch)
+    })
 }
 
 #[cfg(test)]
 pub(crate) fn project_relation_bindings(
     ctx: &DecodeContext<'_>,
     constraints: &mut Vec<SketchConstraint>,
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    sketches: &[crate::design_read::sketches::Sketch],
     features: &[cadmpeg_ir::features::Feature],
     sketch_entities: &[SketchEntity],
     parameters: &[crate::design_read::parameters::Parameter],
@@ -2786,7 +2777,7 @@ pub(crate) fn project_relation_bindings(
 pub(crate) fn project_relation_bindings_with_cache(
     ctx: &DecodeContext<'_>,
     constraints: &mut Vec<SketchConstraint>,
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    sketches: &[crate::design_read::sketches::Sketch],
     features: &[cadmpeg_ir::features::Feature],
     sketch_entities: &[SketchEntity],
     parameters: &[crate::design_read::parameters::Parameter],
@@ -2954,14 +2945,12 @@ pub(crate) fn project_relation_bindings_with_cache(
                     let native_ref = operand.entity_ref.as_deref().map(str::to_owned);
                     operands.push(SketchNativeOperand {
                         native_kind: operand_kind_name(operand.kind),
-                        field: None,
                         object_index: Some(u32::from(operand.entity_index)),
                         native_ref,
                     });
                 }
                 SketchConstraintDefinitionInput::Native {
                     native_kind,
-                    native_state: None,
                     native_flags: None,
                     native_properties: std::collections::BTreeMap::new(),
                     entities,
@@ -2971,7 +2960,7 @@ pub(crate) fn project_relation_bindings_with_cache(
             };
             let has_display_scalar = relation_display_scalar_for_parameter(relation, ids).is_some();
             let Ok(definition) =
-                cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(definition)
+                crate::design_read::relations::SketchConstraintDefinition::try_from(definition)
             else {
                 continue;
             };
@@ -2986,18 +2975,10 @@ pub(crate) fn project_relation_bindings_with_cache(
                 },
                 sketch: (*sketch).clone(),
                 definition,
-                name: None,
                 driving: relation
                     .parameter_scalar_ref()
                     .map(|_| true)
                     .or_else(|| has_display_scalar.then_some(false)),
-                active: None,
-                virtual_space: None,
-                visible: None,
-                orientation: None,
-                label_distance: None,
-                label_position: None,
-                metadata: None,
                 native_ref: Some(relation.id.clone()),
             };
             if let Some(index) = existing {
@@ -3055,7 +3036,7 @@ pub(crate) fn project_relation_bindings_with_cache(
                 )?;
             }
             let Ok(definition) =
-                cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(definition)
+                crate::design_read::relations::SketchConstraintDefinition::try_from(definition)
             else {
                 continue;
             };
@@ -3070,15 +3051,7 @@ pub(crate) fn project_relation_bindings_with_cache(
                 },
                 sketch: (*sketch).clone(),
                 definition,
-                name: None,
                 driving: None,
-                active: None,
-                virtual_space: None,
-                visible: None,
-                orientation: None,
-                label_distance: None,
-                label_position: None,
-                metadata: None,
                 native_ref: Some(marker.id().to_string()),
             };
             if let Some(index) = existing {
@@ -3503,6 +3476,10 @@ mod relation_geometry_tests {
         project_relation_solved_line_geometry, project_relation_solved_point_geometry,
         project_spatial_relation_bindings, spatial_point_line_distance, unique_dynamic_line_pair,
     };
+    use crate::design_read::relations::SketchConstraintDefinitionInput;
+    use crate::design_read::sketches::SketchEntity;
+    use crate::design_read::sketches::SketchGeometry;
+    use crate::design_read::sketches::SketchGeometryDefinition;
     use crate::records::operand_tag::NativeOperandTag;
     use crate::records::FeatureInputLane;
     use crate::records::FeatureInputOperand;
@@ -3515,11 +3492,7 @@ mod relation_geometry_tests {
     use crate::records::SketchInputKind;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::sketches::SketchConstraintDefinitionInput;
-    use cadmpeg_ir::sketches::SketchEntity;
     use cadmpeg_ir::sketches::SketchEntityId;
-    use cadmpeg_ir::sketches::SketchGeometry;
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
     use std::collections::HashMap;
 
     const TEST_LINE_GEOMETRY_QUANTUM: f64 = 1.0 / 100_000_000.0;
@@ -3551,11 +3524,12 @@ mod relation_geometry_tests {
     #[test]
     fn solver_point_relation_projects_graph_resolved_operands() {
         use crate::design_read::parameters::ParameterValue;
+        use crate::design_read::relations::SketchLocus;
+        use crate::design_read::sketches::{Sketch, SketchPlacement};
         use cadmpeg_ir::features::{
             Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
         };
         use cadmpeg_ir::scalar::Length;
-        use cadmpeg_ir::sketches::{Sketch, SketchLocus, SketchPlacement};
         use std::collections::BTreeMap;
 
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -3684,9 +3658,8 @@ mod relation_geometry_tests {
             id: sketch.clone(),
             name: None,
             configuration: None,
-            visible: None,
             placement: SketchPlacement::Unresolved {},
-            profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+            profiles: crate::design_read::sketches::SketchProfiles::default(),
             native_ref: Some("lane#test".into()),
         }];
         let mut entities = Vec::new();
@@ -3750,12 +3723,13 @@ mod relation_geometry_tests {
     #[test]
     fn solver_line_relation_prefers_marker_endpoint_join() {
         use crate::design_read::parameters::ParameterValue;
+        use crate::design_read::sketches::{Sketch, SketchPlacement};
         use cadmpeg_ir::features::{
             Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
         };
         use cadmpeg_ir::math::{Point3, Vector3};
         use cadmpeg_ir::scalar::Length;
-        use cadmpeg_ir::sketches::{Sketch, SketchId, SketchPlacement};
+        use cadmpeg_ir::sketches::SketchId;
         use std::collections::BTreeMap;
         const FEATURE: &str = "feature-native";
         const LANE: &str = "lane#test";
@@ -3977,14 +3951,13 @@ mod relation_geometry_tests {
             id: sketch_id,
             name: None,
             configuration: None,
-            visible: None,
             placement: SketchPlacement::try_resolved(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
-            profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+            profiles: crate::design_read::sketches::SketchProfiles::default(),
             native_ref: Some(LANE.into()),
         }];
         let mut entities = Vec::new();
@@ -4091,14 +4064,14 @@ mod relation_geometry_tests {
     #[test]
     fn spatial_point_line_relation_uses_unique_tagged_marker_roster() {
         use crate::design_read::parameters::ParameterValue;
+        use crate::design_read::spatial_sketches::{
+            SpatialSketch, SpatialSketchConstraintDefinitionInput, SpatialSketchGeometryDefinition,
+        };
         use cadmpeg_ir::features::{
             Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
         };
         use cadmpeg_ir::scalar::Length;
-        use cadmpeg_ir::sketches::{
-            SpatialSketch, SpatialSketchConstraintDefinitionInput, SpatialSketchGeometryDefinition,
-            SpatialSketchId,
-        };
+        use cadmpeg_ir::sketches::SpatialSketchId;
         use std::collections::BTreeMap;
         fn marker(
             payload: &mut [u8],
@@ -4220,8 +4193,6 @@ mod relation_geometry_tests {
             id: SpatialSketchId::mint("synthetic:test:id#spatial-sketch").unwrap(),
             name: None,
             configuration: None,
-            visible: None,
-            profiles: Vec::new(),
             native_ref: Some(LANE.into()),
         };
         let feature = Feature {
@@ -4310,8 +4281,9 @@ mod relation_geometry_tests {
 mod constraint_ownership_tests {
     use std::collections::HashMap;
 
+    use crate::design_read::relations::SketchConstraintDefinitionInput;
     use cadmpeg_ir::features::ParameterId;
-    use cadmpeg_ir::sketches::{SketchConstraintDefinitionInput, SketchEntityId, SketchId};
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     use super::names_only_own_entities;
 

@@ -3,3 +3,4 @@
 //! decode read.
 
 pub(crate) mod parameters;
+pub(crate) mod sketches;

@@ -5,6 +5,7 @@ use super::super::super::{
     CLASS_MARKER, LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER,
 };
 use super::{raw2, raw_link};
+use crate::design_read::spatial_sketches::SpatialSketchGeometryDefinition;
 use crate::layout::{
     compact_current_spatial_marker_point as compact_spatial,
     wide_spatial_marker_coordinate_prefix as wide_spatial,
@@ -29,7 +30,6 @@ use crate::resolved_features::markers::sketch_input_entities;
 use crate::resolved_features::markers::spatial_sketches;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::sketches::SpatialSketchGeometryDefinition;
 use std::collections::BTreeMap;
 
 fn current_compact_spatial_point_marker(

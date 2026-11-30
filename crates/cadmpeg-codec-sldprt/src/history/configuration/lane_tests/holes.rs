@@ -291,7 +291,7 @@ fn configuration_lane_does_not_inherit_shared_hole_semantics() {
         &ctx,
         &mut ir,
         crate::history::configuration::ConfigurationSketchSources {
-            read: &crate::design_read::DesignRead::default(),
+            read: &mut crate::design_read::DesignRead::default(),
             histories: &[],
             exact: &crate::resolved_features::profiles::ExactProfiles::default(),
         },

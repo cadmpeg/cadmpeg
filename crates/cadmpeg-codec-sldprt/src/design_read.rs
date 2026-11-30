@@ -7,8 +7,14 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_ir::features::{ConfigurationId, ParameterId};
 
 pub(crate) mod parameters;
+pub(crate) mod relations;
+pub(crate) mod sketches;
+pub(crate) mod spatial_sketches;
 
 use parameters::{Parameter, ParameterValue};
+use relations::SketchConstraint;
+use sketches::{Sketch, SketchEntity};
+use spatial_sketches::{SpatialSketch, SpatialSketchConstraint, SpatialSketchEntity};
 
 /// The parameter values that each configuration's own lane states.
 pub(crate) type ConfigurationValues =
@@ -18,4 +24,10 @@ pub(crate) type ConfigurationValues =
 pub(crate) struct DesignRead {
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) values: ConfigurationValues,
+    pub(crate) sketches: Vec<Sketch>,
+    pub(crate) sketch_entities: Vec<SketchEntity>,
+    pub(crate) sketch_constraints: Vec<SketchConstraint>,
+    pub(crate) spatial_sketches: Vec<SpatialSketch>,
+    pub(crate) spatial_sketch_entities: Vec<SpatialSketchEntity>,
+    pub(crate) spatial_sketch_constraints: Vec<SpatialSketchConstraint>,
 }

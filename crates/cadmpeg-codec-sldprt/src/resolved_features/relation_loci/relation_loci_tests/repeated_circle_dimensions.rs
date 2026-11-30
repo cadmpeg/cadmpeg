@@ -1,5 +1,7 @@
 use super::super::{relation_contradicts_geometry, typed_relation_definition};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::relations::SketchConstraintDefinitionInput;
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
@@ -8,10 +10,7 @@ use crate::records::{
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-    SketchGeometryDefinition, SketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, HashMap};
 
 #[test]
@@ -78,7 +77,7 @@ fn repeated_circle_dimension_binds_generated_circles_by_parameter_identity() {
             &HashMap::new(),
             &HashMap::new(),
         ).unwrap(),
-        Some(cadmpeg_ir::sketches::SketchConstraintDefinitionInput::RepeatedDiameter {
+        Some(crate::design_read::relations::SketchConstraintDefinitionInput::RepeatedDiameter {
             entities: repeated,
             parameter: parameter_id,
         }) if repeated == vec![SketchEntityId::mint("synthetic:test:id#first").unwrap(), SketchEntityId::mint("synthetic:test:id#second").unwrap()]
@@ -199,10 +198,11 @@ fn repeated_circle_dimension_is_contradicted_when_any_radius_differs() {
         pmi: None,
         native_ref: Some("driver".into()),
     };
-    let definition = cadmpeg_ir::sketches::SketchConstraintDefinitionInput::RepeatedDiameter {
-        entities: entities.iter().map(|entity| entity.id().clone()).collect(),
-        parameter: parameter.id.clone(),
-    };
+    let definition =
+        crate::design_read::relations::SketchConstraintDefinitionInput::RepeatedDiameter {
+            entities: entities.iter().map(|entity| entity.id().clone()).collect(),
+            parameter: parameter.id.clone(),
+        };
     assert!(!relation_contradicts_geometry(Some(&parameter), &definition, &entities,).unwrap());
 
     let mut mismatched = entities;

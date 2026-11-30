@@ -1,13 +1,12 @@
 use super::{planar_fixture, project_relation_bindings};
 use crate::design_read::parameters::{Parameter, ParameterValue};
+use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::{FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::ParameterId;
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-    SketchGeometryDefinition, SketchLocus,
-};
+use cadmpeg_ir::sketches::SketchEntityId;
 use std::collections::BTreeMap;
 
 fn project_roster_points_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {

@@ -1,3 +1,4 @@
+use crate::design_read::sketches::{Sketch, SketchPlacement};
 use crate::resolved_features::compact_reference_planes::principal_sketch_frame;
 use crate::resolved_features::transforms::{
     component_sketch_marker_transform, feature_sketch_marker_transform,
@@ -8,7 +9,7 @@ use cadmpeg_ir::features::{
     Feature, FeatureDefinition, FeatureId, FeatureOperation, PrincipalPlane, SketchFeatureBinding,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{Sketch, SketchId, SketchPlacement};
+use cadmpeg_ir::sketches::SketchId;
 
 fn sketch() -> Sketch {
     let (origin, normal, u_axis) = principal_sketch_frame(PrincipalPlane::Top);
@@ -16,9 +17,8 @@ fn sketch() -> Sketch {
         id: SketchId::mint("synthetic:test:id#top-component").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
         placement: SketchPlacement::try_resolved(origin, normal, u_axis).unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     }
 }

@@ -481,7 +481,7 @@ pub(crate) fn is_dissected_profile_feature(feature: &crate::records::Feature) ->
 
 pub(crate) fn project_dissected_sketches(
     features: &mut [cadmpeg_ir::features::Feature],
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    sketches: &[crate::design_read::sketches::Sketch],
     histories: &[crate::records::FeatureHistory],
 ) {
     let native_features = crate::records::HistoryFeatures::new(histories);

@@ -2,10 +2,12 @@
 
 use super::grid::{quantize, GridCoordinate, GridPoint};
 
+use crate::design_read::relations::SketchLocus;
+use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind};
 use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId, SketchGeometryDefinition, SketchLocus};
+use cadmpeg_ir::sketches::SketchEntityId;
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
@@ -163,7 +165,7 @@ pub(super) fn record_component_marker_coordinates(
 }
 
 pub(super) fn component_sketch_marker_transform(
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    sketch: &crate::design_read::sketches::Sketch,
     quantum: f64,
     local: bool,
 ) -> Option<MarkerTransform> {
@@ -194,7 +196,7 @@ pub(super) fn frame_marker_transform(
 }
 
 pub(super) fn feature_sketch_marker_transform(
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    sketch: &crate::design_read::sketches::Sketch,
     quantum: f64,
     features: &[cadmpeg_ir::features::Feature],
 ) -> Option<MarkerTransform> {
@@ -218,7 +220,7 @@ pub(super) fn local_markers(
 /// the pair is the local sketch coordinate (`sldprt.md` §2); on any other frame
 /// it is the model-component reading.
 pub(super) fn sketch_frame_marker_transform(
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    sketch: &crate::design_read::sketches::Sketch,
     quantum: f64,
 ) -> Option<MarkerTransform> {
     component_sketch_marker_transform(sketch, quantum, false)
@@ -427,7 +429,7 @@ fn affine_sketch_frame_marker_transform(
 
 pub(super) fn marker_transforms_with_frame_fallback(
     candidates: Vec<MarkerTransform>,
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    sketch: &crate::design_read::sketches::Sketch,
     quantum: f64,
     features: &[cadmpeg_ir::features::Feature],
 ) -> Vec<MarkerTransform> {
@@ -441,7 +443,7 @@ pub(super) fn marker_transforms_with_frame_fallback(
 }
 
 pub(super) fn dimensioned_circle_surface_transforms(
-    sketch: &cadmpeg_ir::sketches::Sketch,
+    sketch: &crate::design_read::sketches::Sketch,
     surfaces: &[cadmpeg_ir::geometry::Surface],
     circles: &[(impl Copy + Into<GridPoint>, GridCoordinate)],
     quantum: f64,
@@ -855,7 +857,6 @@ pub(super) fn sketch_entity_locus_points(
             locus(end.get(), SketchLocusRole::End),
             None,
         ],
-        SketchGeometryDefinition::ReferenceLine { .. } => [None, None, None],
         SketchGeometryDefinition::Circle { center, .. } => {
             [locus(center.get(), SketchLocusRole::Center), None, None]
         }
@@ -905,68 +906,6 @@ pub(super) fn sketch_entity_locus_points(
                 SketchLocusRole::End,
             ),
         ],
-        SketchGeometryDefinition::Hyperbola {
-            center,
-            major_angle,
-            major_radius,
-            minor_radius,
-            bounds,
-        } => {
-            let mut loci = [locus(center.get(), SketchLocusRole::Center), None, None];
-            let point = |parameter: cadmpeg_ir::scalar::FiniteReal| {
-                let (_, x) =
-                    cadmpeg_ir::math::scaled_sinh_cosh(major_radius.magnitude(), parameter).ok()?;
-                let y =
-                    match cadmpeg_ir::math::scaled_sinh_cosh(minor_radius.magnitude(), parameter) {
-                        Ok((sinh, _)) => Some(sinh),
-                        Err((sinh, _)) => cadmpeg_ir::scalar::FiniteReal::new(sinh),
-                    }?;
-                let (x, y) = (x.get(), y.get());
-                let (sine, cosine) = major_angle.get().sin_cos();
-                let point = Point2::new(
-                    center.u + x * cosine - y * sine,
-                    center.v + x * sine + y * cosine,
-                );
-                point.is_finite().then_some(point)
-            };
-            if let Some([start, end]) = bounds {
-                if let (Some(start), Some(end)) = (point(*start), point(*end)) {
-                    loci[1] = locus(start, SketchLocusRole::Start);
-                    loci[2] = locus(end, SketchLocusRole::End);
-                }
-            }
-            loci
-        }
-        SketchGeometryDefinition::Parabola {
-            vertex,
-            axis_angle,
-            focal_length,
-            bounds,
-        } => {
-            let point = |parameter: f64| {
-                let x = cadmpeg_ir::math::product_quotient(
-                    [parameter, parameter],
-                    [4.0, focal_length.get()],
-                )?
-                .get();
-                let point = Point2::new(
-                    vertex.u + x * axis_angle.get().cos() - parameter * axis_angle.get().sin(),
-                    vertex.v + x * axis_angle.get().sin() + parameter * axis_angle.get().cos(),
-                );
-                point.is_finite().then_some(point)
-            };
-            match bounds {
-                Some([start, end]) => match (point(start.get()), point(end.get())) {
-                    (Some(start), Some(end)) => [
-                        locus(start, SketchLocusRole::Start),
-                        locus(end, SketchLocusRole::End),
-                        None,
-                    ],
-                    _ => [None, None, None],
-                },
-                None => [None, None, None],
-            }
-        }
         SketchGeometryDefinition::Nurbs { curve } => {
             let control_points = curve.control_points();
             [
@@ -978,9 +917,7 @@ pub(super) fn sketch_entity_locus_points(
                 None,
             ]
         }
-        SketchGeometryDefinition::Text { .. }
-        | SketchGeometryDefinition::ExternalReference { .. }
-        | SketchGeometryDefinition::Native { .. } => [None, None, None],
+        SketchGeometryDefinition::Native { .. } => [None, None, None],
     }
 }
 
@@ -1113,6 +1050,3 @@ pub(super) fn sort_marker_entity_ids(entities: &mut Vec<SketchEntityId>) {
 
 #[cfg(test)]
 pub(in crate::resolved_features) mod tests;
-
-#[cfg(test)]
-mod numerical_range_tests;

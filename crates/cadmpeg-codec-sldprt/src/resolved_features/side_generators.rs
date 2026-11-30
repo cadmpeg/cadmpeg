@@ -11,10 +11,10 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use cadmpeg_ir::document::Model;
+use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId, SketchGeometryDefinition, SketchId};
+use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use crate::records::{
     FeatureHistory, FeatureInputEdgeSelection, FeatureInputGeneratedSurfaceIdentity,
@@ -233,9 +233,10 @@ pub(crate) struct SideGenerators {
 }
 
 impl SideGenerators {
-    /// The generators of the extrusions of `model`.
+    /// The generators of the extrusions of `features`.
     pub(crate) fn derive(
-        model: &Model,
+        features: &[Feature],
+        sketch_entities: &[SketchEntity],
         histories: &[FeatureHistory],
         lanes: &[FeatureInputLane],
     ) -> Self {
@@ -247,11 +248,11 @@ impl SideGenerators {
             }
         }
         let mut entities = HashMap::<&SketchId, Vec<&SketchEntity>>::new();
-        for entity in &model.sketch_entities {
+        for entity in sketch_entities {
             entities.entry(&entity.sketch).or_default().push(entity);
         }
         let mut out = Self::default();
-        for feature in &model.features {
+        for feature in features {
             let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) =
                 feature.evaluation.definition()
             else {

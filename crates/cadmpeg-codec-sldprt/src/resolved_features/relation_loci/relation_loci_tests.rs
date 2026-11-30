@@ -5,6 +5,8 @@ use super::{
     typed_relation_definition_with_profile_axis, unique_locus,
 };
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
@@ -15,10 +17,7 @@ use crate::resolved_features::transforms::ProfileAxis;
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchLocus,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, HashMap};
 mod direct_points;
 mod relation_geometry;
@@ -261,7 +260,7 @@ fn circle_dimension_ignores_marker_resolved_to_line() {
         )
         .unwrap(),
         Some(
-            cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Diameter {
+            crate::design_read::relations::SketchConstraintDefinitionInput::Diameter {
                 entity: circle.id().clone(),
                 parameter: parameter.id,
             }

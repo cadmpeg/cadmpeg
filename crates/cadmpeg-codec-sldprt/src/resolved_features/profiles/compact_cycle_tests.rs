@@ -67,8 +67,9 @@ fn compact_cycle_projection_orders_closed_cycle() {
 /// it.
 #[test]
 fn the_configuration_pass_reads_no_compact_sketch_beside_its_marker_sketch() {
+    use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, SketchFeatureBinding};
-    use cadmpeg_ir::sketches::{Sketch, SketchId, SketchPlacement, SketchProfiles};
+    use cadmpeg_ir::sketches::SketchId;
 
     let (history, lane, feature) =
         super::detached_legacy_sketch_tests::compact_profile_projection_fixture();
@@ -112,7 +113,6 @@ fn the_configuration_pass_reads_no_compact_sketch_beside_its_marker_sketch() {
         id: markers.clone(),
         name: None,
         configuration: None,
-        visible: None,
         placement: SketchPlacement::Unresolved {},
         profiles: SketchProfiles::default(),
         native_ref: None,

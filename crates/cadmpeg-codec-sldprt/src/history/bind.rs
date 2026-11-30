@@ -21,7 +21,7 @@ struct SketchBinding {
 
 pub(crate) fn bind_unique_sketch_feature(
     features: &mut [cadmpeg_ir::features::Feature],
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    sketches: &[crate::design_read::sketches::Sketch],
     histories: &[FeatureHistory],
 ) {
     let native_features = crate::records::HistoryFeatures::new(histories);
@@ -186,7 +186,7 @@ pub(crate) fn bind_unique_sketch_feature(
 /// no consumer.
 pub(crate) fn bind_bound_sketch_profiles(
     features: &mut [cadmpeg_ir::features::Feature],
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    sketches: &[crate::design_read::sketches::Sketch],
 ) {
     let profiled = sketches
         .iter()

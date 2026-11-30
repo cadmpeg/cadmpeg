@@ -20,11 +20,11 @@ use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::read::selections::Hops;
-use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::compact_reference_planes::PlaneBindings;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
+use crate::test_support::design_read::read_of;
 use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
@@ -58,11 +58,6 @@ fn with_history(mut source: Vec<u8>, keywords: &[u8], classes: &[(&str, &str, u3
         &resolved_feature_classes_with_ids(classes),
     ));
     source
-}
-
-/// What the decode read of the design that `ir` states.
-fn read_of(ir: &CadIr) -> DesignRead {
-    crate::arenas::parameters::values_read(&ir.model)
 }
 
 /// No seed list, and no sketch that a principal-plane component places.

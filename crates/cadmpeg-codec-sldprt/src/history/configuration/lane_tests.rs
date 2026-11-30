@@ -103,12 +103,14 @@ fn resolved_empty_configuration_body_membership_has_no_surface_carriers() {
 
 #[test]
 fn configuration_sketch_state_reuses_projected_neutral_sketch() {
+    use crate::design_read::relations::SketchConstraintDefinitionInput;
+    use crate::design_read::sketches::{
+        Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
+    };
+    use crate::design_read::spatial_sketches::SpatialSketch;
     use cadmpeg_ir::features::parameters::{ConfigurationFeatureState, DesignConfiguration};
     use cadmpeg_ir::features::{Feature as NeutralFeature, FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::sketches::{
-        Sketch, SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-        SketchGeometryDefinition, SketchId, SpatialSketch, SpatialSketchId,
-    };
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchId};
 
     let native_feature = feature("sketch-native", Some("7"), 0);
     let history = FeatureHistory {
@@ -165,21 +167,21 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
         native_ref: Some("spatial-native".into()),
     });
     let sketch_id = SketchId::mint("synthetic:test:id#projected-sketch").unwrap();
-    ir.model.sketches.push(Sketch {
+    let mut read = crate::design_read::DesignRead::default();
+    read.sketches.push(Sketch {
         id: sketch_id.clone(),
         name: Some("sketch-native".into()),
         configuration: Some("0".into()),
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
             cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
             cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: Some("lane".into()),
     });
-    ir.model.sketch_entities.push(
+    read.sketch_entities.push(
         SketchEntity::new(
             SketchEntityId::mint("synthetic:test:id#configuration-line").unwrap(),
             sketch_id.clone(),
@@ -191,12 +193,10 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
         )
         .with_native_ref(Some("line-marker".into())),
     );
-    ir.model.spatial_sketches.push(SpatialSketch {
+    read.spatial_sketches.push(SpatialSketch {
         id: spatial_sketch_id.clone(),
         name: Some("spatial-native".into()),
         configuration: Some("0".into()),
-        visible: None,
-        profiles: Vec::new(),
         native_ref: Some("lane".into()),
     });
     ir.model.configurations.push(DesignConfiguration {
@@ -290,7 +290,7 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
         &ctx,
         &mut ir,
         crate::history::configuration::ConfigurationSketchSources {
-            read: &crate::design_read::DesignRead::default(),
+            read: &mut read,
             histories: &[history],
             exact: &crate::resolved_features::profiles::ExactProfiles::default(),
         },
@@ -300,7 +300,7 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
     )
     .unwrap();
 
-    assert_eq!(ir.model.sketches.len(), 1);
+    assert_eq!(read.sketches.len(), 1);
     assert!(matches!(
         &ir.model.configurations[0].feature_states[&feature_id].definition,
         FeatureDefinition::Operation(FeatureOperation::Sketch {
@@ -313,7 +313,7 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
             sketch: Some(sketch),
         }) if sketch == &spatial_sketch_id
     ));
-    assert!(ir.model.sketch_constraints.iter().any(|constraint| {
+    assert!(read.sketch_constraints.iter().any(|constraint| {
         constraint.native_ref.as_deref() == Some("relation-marker")
             && matches!(
                 constraint.definition.kind(),
@@ -407,11 +407,12 @@ fn dissected_sketch_alias_inherits_an_omitted_class_without_solved_geometry() {
 
 #[test]
 fn configuration_sketch_states_reuse_shared_geometry_across_lanes() {
+    use crate::design_read::spatial_sketches::SpatialSketch;
     use cadmpeg_ir::features::parameters::{ConfigurationFeatureState, DesignConfiguration};
     use cadmpeg_ir::features::{
         Feature as NeutralFeature, FeatureDefinition, FeatureId, FeatureOperation,
     };
-    use cadmpeg_ir::sketches::{SpatialSketch, SpatialSketchId};
+    use cadmpeg_ir::sketches::SpatialSketchId;
 
     let feature_id = FeatureId::mint("sldprt:model:feature#spatial").expect("identity grammar");
     let sketch_id = SpatialSketchId::mint("sldprt:model:spatial-sketch#spatial").unwrap();
@@ -458,20 +459,17 @@ fn configuration_sketch_states_reuse_shared_geometry_across_lanes() {
         ),
         native_ref: Some("planar-state-native".into()),
     });
-    ir.model.spatial_sketches.push(SpatialSketch {
+    let mut read = crate::design_read::DesignRead::default();
+    read.spatial_sketches.push(SpatialSketch {
         id: sketch_id.clone(),
         name: Some("spatial".into()),
         configuration: None,
-        visible: None,
-        profiles: Vec::new(),
         native_ref: Some("first-lane".into()),
     });
-    ir.model.spatial_sketches.push(SpatialSketch {
+    read.spatial_sketches.push(SpatialSketch {
         id: planar_sketch_id.clone(),
         name: Some("planar-state".into()),
         configuration: None,
-        visible: None,
-        profiles: Vec::new(),
         native_ref: Some("first-lane".into()),
     });
     for ordinal in 0..2 {
@@ -534,7 +532,7 @@ fn configuration_sketch_states_reuse_shared_geometry_across_lanes() {
         &ctx,
         &mut ir,
         crate::history::configuration::ConfigurationSketchSources {
-            read: &crate::design_read::DesignRead::default(),
+            read: &mut read,
             histories: &[],
             exact: &crate::resolved_features::profiles::ExactProfiles::default(),
         },
@@ -560,11 +558,12 @@ fn configuration_sketch_states_reuse_shared_geometry_across_lanes() {
 
 #[test]
 fn configuration_sketch_state_reuses_scoped_spatial_sketch() {
+    use crate::design_read::spatial_sketches::SpatialSketch;
     use cadmpeg_ir::features::parameters::ConfigurationFeatureState;
     use cadmpeg_ir::features::{
         Feature as NeutralFeature, FeatureDefinition, FeatureId, FeatureOperation,
     };
-    use cadmpeg_ir::sketches::{SpatialSketch, SpatialSketchId};
+    use cadmpeg_ir::sketches::SpatialSketchId;
 
     let feature_id =
         FeatureId::mint("sldprt:model:feature#scoped-spatial").expect("identity grammar");
@@ -589,12 +588,11 @@ fn configuration_sketch_state_reuses_scoped_spatial_sketch() {
         ),
         native_ref: Some("scoped-spatial-native".into()),
     });
-    ir.model.spatial_sketches.push(SpatialSketch {
+    let mut read = crate::design_read::DesignRead::default();
+    read.spatial_sketches.push(SpatialSketch {
         id: sketch_id.clone(),
         name: Some("scoped-spatial".into()),
         configuration: Some("1".into()),
-        visible: None,
-        profiles: Vec::new(),
         native_ref: Some("supplemental-lane".into()),
     });
     let mut configuration =
@@ -621,7 +619,7 @@ fn configuration_sketch_state_reuses_scoped_spatial_sketch() {
         &ctx,
         &mut ir,
         crate::history::configuration::ConfigurationSketchSources {
-            read: &crate::design_read::DesignRead::default(),
+            read: &mut read,
             histories: &[],
             exact: &crate::resolved_features::profiles::ExactProfiles::default(),
         },
