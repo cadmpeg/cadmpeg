@@ -8,6 +8,7 @@ use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::design::spreadsheet::Spreadsheet as DesignSpreadsheet;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::binders::{
     BinderConstruction, BinderCopyOnChange, BinderLifecycle, BinderOffset, BinderOffsetJoin,
@@ -71,7 +72,11 @@ mod first_feature;
 mod offset_parameters;
 pub(crate) mod primitive_placement;
 mod sketch_cache;
+mod stored;
 pub(crate) mod v11;
+
+pub(crate) use stored::FileParameters;
+use stored::{StoredParameter, StoredSheet, StoredValue};
 
 // resource-cap: MAX_SKETCH_RECORDS = 2
 const MAX_SKETCH_RECORDS: usize = 1_000_000;
@@ -116,12 +121,44 @@ struct DesignReferenceGraph<'a> {
     properties_by_owner: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
 }
 
-/// Parameters and spreadsheet sheets read from the document, before
-/// `bind_parameter_dependencies` orders the parameter arena for the writers
-/// that still read it.
-pub(crate) struct FileParameters {
-    pub(crate) parameters: Vec<DesignParameter>,
-    pub(crate) spreadsheets: Vec<Spreadsheet>,
+/// The parameter arena record of `stored`. The arena is what the writers that
+/// still read it see; the design builder reads `stored`.
+fn arena_parameter(stored: &StoredParameter) -> DesignParameter {
+    DesignParameter {
+        product_definition: None,
+        id: stored.id.clone(),
+        owner: stored.owner.clone(),
+        ordinal: stored.position,
+        name: stored.name.clone(),
+        expression: stored.expression.clone(),
+        display: None,
+        value: stored.value.as_ref().map(arena_value),
+        dependencies: DistinctMembers::default(),
+        properties: stored.properties.clone(),
+        pmi: None,
+        native_ref: stored.native_ref.clone(),
+    }
+}
+
+fn arena_value(value: &StoredValue) -> ParameterValue {
+    match value {
+        StoredValue::Length(value) => ParameterValue::Length(*value),
+        StoredValue::Angle(value) => ParameterValue::Angle(*value),
+        StoredValue::Real(value) => ParameterValue::Real(*value),
+        StoredValue::Integer(value) => ParameterValue::Integer(*value),
+        StoredValue::String(value) => ParameterValue::String(value.clone()),
+    }
+}
+
+/// Pushes `stored` onto the parameter arena and keeps it for the design
+/// builder. The arena copy is the one `bind_parameter_dependencies` rewrites.
+fn admit_parameter(
+    parameters: &mut Vec<DesignParameter>,
+    reads: &mut Vec<StoredParameter>,
+    stored: StoredParameter,
+) {
+    parameters.push(arena_parameter(&stored));
+    reads.push(stored);
 }
 
 pub(crate) fn transfer(
@@ -142,6 +179,8 @@ pub(crate) fn transfer(
     CodecError,
 > {
     let mut stored_sketches = StoredSketches::default();
+    let mut reads = Vec::new();
+    let mut sheets = Vec::new();
     let DesignObjects {
         objects,
         extensions,
@@ -261,6 +300,8 @@ pub(crate) fn transfer(
             ir.model.spreadsheets.push(append_spreadsheet(
                 ctx,
                 &mut ir.model.parameters,
+                &mut reads,
+                &mut sheets,
                 object,
                 &owned,
             )?);
@@ -284,7 +325,9 @@ pub(crate) fn transfer(
             ir.model.sketches.push(sketch);
             ir.model.sketch_entities.extend(decoded.entities);
             ir.model.sketch_constraints.extend(decoded.constraints);
-            ir.model.parameters.extend(decoded.parameters);
+            for parameter in decoded.parameters {
+                admit_parameter(&mut ir.model.parameters, &mut reads, parameter);
+            }
             stored_sketches
                 .constraints
                 .extend(decoded.stored.constraints);
@@ -512,7 +555,7 @@ pub(crate) fn transfer(
             }
         }
         let definition = post_processed_definition(ctx, definition, &object.type_name, &owned)?;
-        append_operation_parameters(ctx, &mut ir.model.parameters, object, &owned)?;
+        append_operation_parameters(ctx, &mut ir.model.parameters, &mut reads, object, &owned)?;
         let mut shape_payloads = owned
             .iter()
             .filter(|property| property.name == "Shape")
@@ -609,13 +652,19 @@ pub(crate) fn transfer(
     }
     append_placement_expression_parameters(
         &mut ir.model.parameters,
+        &mut reads,
         objects,
         &properties_by_owner,
     )?;
-    offset_parameters::append(&mut ir.model.parameters, objects, &properties_by_owner)?;
+    offset_parameters::append(
+        &mut ir.model.parameters,
+        &mut reads,
+        objects,
+        &properties_by_owner,
+    )?;
     let read = FileParameters {
-        parameters: ir.model.parameters.clone(),
-        spreadsheets: ir.model.spreadsheets.clone(),
+        parameters: reads,
+        sheets,
     };
     let parameter_cycle_features = bind_parameter_dependencies(
         &mut ir.model.parameters,
@@ -1143,22 +1192,22 @@ fn direct_spreadsheet_value<'a, 'input: 'a>(
 const MILLIMETRES_PER_NANOMETRE: f64 = 1.0e-6;
 const MILLIMETRES_PER_MICROMETRE: f64 = 1.0e-3;
 
-fn spreadsheet_cell_value(content: &str) -> Option<ParameterValue> {
+fn spreadsheet_cell_value(content: &str) -> Option<StoredValue> {
     use cadmpeg_ir::design::units::Quantity;
     use cell_content::{CellContent, CellKind};
     let text = match cell_content::read(content) {
         CellContent::Formula(formula) => formula,
-        CellContent::Text(text) => return Some(ParameterValue::String(text.to_owned())),
+        CellContent::Text(text) => return Some(StoredValue::String(text.to_owned())),
         CellContent::Value(value) => {
             return match value.kind {
                 CellKind::Quantity(Quantity::LENGTH) => {
-                    Length::new(value.number).map(ParameterValue::Length)
+                    Length::new(value.number).map(StoredValue::Length)
                 }
                 CellKind::Quantity(Quantity::ANGLE) => {
-                    cadmpeg_ir::scalar::Angle::new(value.number).map(ParameterValue::Angle)
+                    cadmpeg_ir::scalar::Angle::new(value.number).map(StoredValue::Angle)
                 }
                 CellKind::Quantity(Quantity::REAL) => {
-                    cadmpeg_ir::scalar::FiniteReal::new(value.number).map(ParameterValue::Real)
+                    cadmpeg_ir::scalar::FiniteReal::new(value.number).map(StoredValue::Real)
                 }
                 CellKind::Quantity(_) | CellKind::Native(_) => None,
             }
@@ -1194,11 +1243,11 @@ fn spreadsheet_cell_value(content: &str) -> Option<ParameterValue> {
         _ => None,
     };
     if unit.is_empty() {
-        cadmpeg_ir::scalar::FiniteReal::new(number).map(ParameterValue::Real)
+        cadmpeg_ir::scalar::FiniteReal::new(number).map(StoredValue::Real)
     } else if let Some(scale) = length {
-        Length::new(number * scale).map(ParameterValue::Length)
+        Length::new(number * scale).map(StoredValue::Length)
     } else if let Some(scale) = angle {
-        cadmpeg_ir::scalar::Angle::new(number * scale).map(ParameterValue::Angle)
+        cadmpeg_ir::scalar::Angle::new(number * scale).map(StoredValue::Angle)
     } else {
         None
     }
@@ -1207,6 +1256,8 @@ fn spreadsheet_cell_value(content: &str) -> Option<ParameterValue> {
 fn append_spreadsheet(
     ctx: &DecodeContext<'_>,
     parameters: &mut Vec<DesignParameter>,
+    reads: &mut Vec<StoredParameter>,
+    sheets: &mut Vec<StoredSheet>,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
 ) -> Result<Spreadsheet, CodecError> {
@@ -1304,22 +1355,22 @@ fn append_spreadsheet(
                 merged_ranges.push(range);
             }
         }
-        parameters.push(DesignParameter {
-            product_definition: None,
-            id,
-            owner: Some(feature_id(object)?),
-            ordinal: u32::try_from(index).map_err(|_| {
-                CodecError::malformed(format_args!("FreeCAD ordinal {index} exceeds u32"))
-            })?,
-            name: name.to_owned(),
-            expression: content.to_owned(),
-            display: None,
-            value: spreadsheet_cell_value(content),
-            dependencies: DistinctMembers::default(),
-            properties: retained,
-            pmi: None,
-            native_ref: Some(property.id.clone()),
-        });
+        admit_parameter(
+            parameters,
+            reads,
+            StoredParameter {
+                id,
+                owner: Some(feature_id(object)?),
+                position: u32::try_from(index).map_err(|_| {
+                    CodecError::malformed(format_args!("FreeCAD ordinal {index} exceeds u32"))
+                })?,
+                name: name.to_owned(),
+                expression: content.to_owned(),
+                value: spreadsheet_cell_value(content),
+                properties: retained,
+                native_ref: Some(property.id.clone()),
+            },
+        );
     }
     let column_widths = spreadsheet_dimensions(
         ctx,
@@ -1339,19 +1390,34 @@ fn append_spreadsheet(
         "Row",
         "height",
     )?;
-    Spreadsheet::new(
-        SpreadsheetId::mint(design_identity_text(
-            "spreadsheet",
-            object,
-            format_args!(""),
-        ))
+    let id = SpreadsheetId::mint(design_identity_text(
+        "spreadsheet",
+        object,
+        format_args!(""),
+    ))
+    .map_err(CodecError::malformed)?;
+    let feature = feature_id(object)?;
+    let native_ref = Some(object.id().to_owned());
+    sheets.push(StoredSheet {
+        feature: feature.clone(),
+        sheet: DesignSpreadsheet::new(
+            id.clone(),
+            cell_ids.clone(),
+            column_widths.clone(),
+            row_heights.clone(),
+            merged_ranges.clone(),
+            native_ref.clone(),
+        )
         .map_err(CodecError::malformed)?,
-        feature_id(object)?,
+    });
+    Spreadsheet::new(
+        id,
+        feature,
         cell_ids,
         column_widths,
         row_heights,
         merged_ranges,
-        Some(object.id().to_owned()),
+        native_ref,
     )
     .map_err(CodecError::malformed)
 }
@@ -1522,6 +1588,7 @@ fn range_contains_address(range: &SpreadsheetRange, address: &str) -> bool {
 fn append_operation_parameters(
     ctx: &DecodeContext<'_>,
     parameters: &mut Vec<DesignParameter>,
+    reads: &mut Vec<StoredParameter>,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
 ) -> Result<(), CodecError> {
@@ -1639,7 +1706,7 @@ fn append_operation_parameters(
         {
             continue;
         }
-        if parameters.iter().any(|parameter| {
+        if reads.iter().any(|parameter| {
             parameter.owner.as_ref() == Some(&owner) && parameter.name == property.name
         }) {
             continue;
@@ -1663,11 +1730,11 @@ fn append_operation_parameters(
         ) {
             parameter.value = scalar_text(ctx, property, str::parse::<i64>)?
                 .and_then(Result::ok)
-                .map(ParameterValue::Integer);
+                .map(StoredValue::Integer);
         } else if property.name == "Factor" && is_pattern(&object.type_name) {
-            parameter.value = Some(ParameterValue::Real(value));
+            parameter.value = Some(StoredValue::Real(value));
         }
-        parameters.push(parameter);
+        admit_parameter(parameters, reads, parameter);
     }
     Ok(())
 }
@@ -1683,7 +1750,7 @@ fn property_parameter(
     value: FiniteReal,
     expression: String,
     engine: Option<String>,
-) -> Result<DesignParameter, CodecError> {
+) -> Result<StoredParameter, CodecError> {
     let is_angle = property.type_name.contains("Angle")
         || (object.type_name == "Part::Revolution" && property.name == "Angle");
     let mut retained = BTreeMap::new();
@@ -1693,8 +1760,7 @@ fn property_parameter(
             native_ref,
         );
     }
-    Ok(DesignParameter {
-        product_definition: None,
+    Ok(StoredParameter {
         id: ParameterId::mint(design_identity_text(
             "parameter",
             object,
@@ -1705,7 +1771,7 @@ fn property_parameter(
         ))
         .map_err(CodecError::malformed)?,
         owner: Some(owner),
-        ordinal: u32::try_from(property.order).map_err(|_| {
+        position: u32::try_from(property.order).map_err(|_| {
             CodecError::malformed(format_args!(
                 "FreeCAD ordinal {} exceeds u32",
                 property.order
@@ -1713,15 +1779,12 @@ fn property_parameter(
         })?,
         name: property.name.clone(),
         expression,
-        display: None,
         value: if is_angle {
-            cadmpeg_ir::scalar::Angle::new(value.get().to_radians()).map(ParameterValue::Angle)
+            cadmpeg_ir::scalar::Angle::new(value.get().to_radians()).map(StoredValue::Angle)
         } else {
-            Some(ParameterValue::Length(Length::from_assigned_real(value)))
+            Some(StoredValue::Length(Length::from_assigned_real(value)))
         },
-        dependencies: DistinctMembers::default(),
         properties: retained,
-        pmi: None,
         native_ref: Some(property.id.clone()),
     })
 }
@@ -1730,7 +1793,7 @@ struct SketchTransfer {
     sketch: Sketch,
     entities: Vec<SketchEntity>,
     constraints: Vec<SketchConstraint>,
-    parameters: Vec<DesignParameter>,
+    parameters: Vec<StoredParameter>,
     stored: StoredSketches,
 }
 
@@ -2728,7 +2791,7 @@ fn parse_constraints(
     entities: &[SketchEntity],
     stored: &mut BTreeMap<SketchConstraintId, StoredConstraint>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(Vec<SketchConstraint>, Vec<DesignParameter>), CodecError> {
+) -> Result<(Vec<SketchConstraint>, Vec<StoredParameter>), CodecError> {
     let Some(property) = property(properties, "Constraints") else {
         return Ok((Vec::new(), Vec::new()));
     };
@@ -2812,17 +2875,17 @@ fn parse_constraints(
                     ))
                     .map_err(CodecError::malformed)?;
                     let value = match type_code {
-                        Some(9) => ParameterValue::Angle(
-                            cadmpeg_ir::scalar::Angle::new(value).ok_or_else(|| {
-                                CodecError::malformed("constraint angle must be finite")
-                            })?,
-                        ),
-                        Some(16 | 19) => ParameterValue::Real(
+                        Some(9) => {
+                            StoredValue::Angle(cadmpeg_ir::scalar::Angle::new(value).ok_or_else(
+                                || CodecError::malformed("constraint angle must be finite"),
+                            )?)
+                        }
+                        Some(16 | 19) => StoredValue::Real(
                             cadmpeg_ir::scalar::FiniteReal::new(value).ok_or_else(|| {
                                 CodecError::malformed("constraint real must be finite")
                             })?,
                         ),
-                        _ => ParameterValue::Length(Length::new(value).ok_or_else(|| {
+                        _ => StoredValue::Length(Length::new(value).ok_or_else(|| {
                             CodecError::malformed("constraint length must be finite")
                         })?),
                     };
@@ -2879,23 +2942,19 @@ fn parse_constraints(
                         Some((_, expression)) => expression,
                         None => node.attribute("Value").unwrap_or_default().to_owned(),
                     };
-                    parameters.push(DesignParameter {
+                    parameters.push(StoredParameter {
                         id: id.clone(),
                         owner: Some(feature_id(object)?),
-                        ordinal: u32::try_from(index).map_err(|_| {
+                        position: u32::try_from(index).map_err(|_| {
                             CodecError::malformed(format_args!(
                                 "FreeCAD ordinal {index} exceeds u32"
                             ))
                         })?,
                         name: format!("Constraint{}", index + 1),
                         expression,
-                        display: None,
                         value: Some(value),
-                        dependencies: DistinctMembers::default(),
                         properties: parameter_properties,
-                        pmi: None,
                         native_ref: Some(property.id.clone()),
-                        product_definition: None,
                     });
                     Ok::<_, CodecError>(id)
                 })
@@ -3260,6 +3319,7 @@ struct PlacementExpressionParameter<'a> {
 
 fn append_placement_expression_parameters(
     parameters: &mut Vec<DesignParameter>,
+    reads: &mut Vec<StoredParameter>,
     objects: &[ObjectRecord],
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
 ) -> Result<(), CodecError> {
@@ -3326,14 +3386,14 @@ fn append_placement_expression_parameters(
 
     let mut last_ordinals = HashMap::<FeatureId, u32>::new();
     let mut existing_parameters = HashSet::<(FeatureId, String)>::new();
-    for parameter in parameters.iter() {
+    for parameter in reads.iter() {
         let Some(owner) = parameter.owner.as_ref() else {
             continue;
         };
         last_ordinals
             .entry(owner.clone())
-            .and_modify(|ordinal| *ordinal = (*ordinal).max(parameter.ordinal))
-            .or_insert(parameter.ordinal);
+            .and_modify(|ordinal| *ordinal = (*ordinal).max(parameter.position))
+            .or_insert(parameter.position);
         if parameter.name.starts_with("Placement.Base.") {
             existing_parameters.insert((owner.clone(), parameter.name.clone()));
         }
@@ -3383,27 +3443,27 @@ fn append_placement_expression_parameters(
                 native_ref.clone(),
             );
         }
-        parameters.push(DesignParameter {
-            product_definition: None,
-            id: ParameterId::mint(design_identity_text(
-                "parameter",
-                object,
-                format_args!(":{}", cadmpeg_ir::ids::IdentityKey::encode_segment(&name)),
-            ))
-            .map_err(CodecError::malformed)?,
-            owner: Some(owner),
-            ordinal,
-            name,
-            expression: need
-                .expression
-                .map_or_else(|| raw_value.clone(), |(_, expression)| expression),
-            display: None,
-            value: Some(ParameterValue::Length(value)),
-            dependencies: DistinctMembers::default(),
-            properties: retained,
-            pmi: None,
-            native_ref: Some(placement.id.clone()),
-        });
+        admit_parameter(
+            parameters,
+            reads,
+            StoredParameter {
+                id: ParameterId::mint(design_identity_text(
+                    "parameter",
+                    object,
+                    format_args!(":{}", cadmpeg_ir::ids::IdentityKey::encode_segment(&name)),
+                ))
+                .map_err(CodecError::malformed)?,
+                owner: Some(owner),
+                position: ordinal,
+                name,
+                expression: need
+                    .expression
+                    .map_or_else(|| raw_value.clone(), |(_, expression)| expression),
+                value: Some(StoredValue::Length(value)),
+                properties: retained,
+                native_ref: Some(placement.id.clone()),
+            },
+        );
     }
     Ok(())
 }
