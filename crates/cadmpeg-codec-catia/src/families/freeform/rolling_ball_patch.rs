@@ -355,21 +355,27 @@ fn seeded_initial_spans([lo, hi]: [f64; 2], seed_knots: &[f64]) -> Option<Vec<[f
     if !lo.is_finite() || !hi.is_finite() || lo >= hi {
         return None;
     }
-    let mut spans = Vec::new();
+    let mut interior = Vec::new();
     let mut cursor = lo;
     for &knot in seed_knots {
         if knot.is_finite() && knot > cursor && knot < hi {
-            if spans.len() >= MAX_EDGE_SPANS {
-                return None;
-            }
-            spans.push([cursor, knot]);
+            interior.push(knot);
             cursor = knot;
         }
     }
-    if spans.len() >= MAX_EDGE_SPANS {
-        return None;
+    let step = if interior.len() >= MAX_EDGE_SPANS {
+        let max_interior = (MAX_EDGE_SPANS / 2).max(1);
+        interior.len().div_ceil(max_interior)
+    } else {
+        1
+    };
+    let mut spans = Vec::new();
+    let mut span_start = lo;
+    for &knot in interior.iter().step_by(step) {
+        spans.push([span_start, knot]);
+        span_start = knot;
     }
-    spans.push([cursor, hi]);
+    spans.push([span_start, hi]);
     Some(spans)
 }
 
