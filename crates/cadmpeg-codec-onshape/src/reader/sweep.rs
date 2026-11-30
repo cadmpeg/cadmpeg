@@ -232,7 +232,7 @@ fn endpoints(entity: &SolvedEntity) -> Mapping<[[f64; 2]; 2]> {
         let last = points.last().ok_or("the sweep path spline has no poles")?;
         return Ok([[first.u, first.v], [last.u, last.v]]);
     }
-    regions::curve_endpoints(&json!({"geometry": entity.geometry.json()}))
+    regions::curve_endpoints(entity)
 }
 
 fn order_path(

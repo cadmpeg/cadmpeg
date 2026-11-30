@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::features::extents::{
-    ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
-};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
+use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::test_support::extrusion::distance;
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::NonZeroLength;
 use cadmpeg_ir::sketches::{
     Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
     SketchPlacement, SketchProfiles,
 };
 
-use super::super::cap_regions::compact::{tests::prism_over, Sweep};
+use super::super::cap_regions::compact::tests::prism_over;
 use super::super::ScopedExtrudeProfileResolution;
 use super::certified_regions_bounded_by;
 use crate::design::geometry::ProfileGeometryWork;
@@ -133,18 +131,11 @@ fn select_candidates(
             &stored,
             resolution,
             (2, 1),
-            Sweep {
-                operation: &BooleanOp::Join,
-                start: &ExtrudeStart::ProfilePlane {},
-                direction: &ExtrudeDirection::ProfileNormal {},
-                extent: &ExtrudeExtent::OneSided {
-                    side: ExtrudeSide {
-                        termination: LinearTermination::Blind {
-                            length: NonZeroLength::new(2.0).unwrap(),
-                        },
-                        draft: None,
-                    },
-                },
+            &ExtrudeTravel {
+                operation: DesignExtrudeOperation::Join,
+                reversed: Some(false),
+                start: TravelStart::ProfilePlane,
+                sides: TravelSides::One(distance(2.0)),
             },
         )
     })

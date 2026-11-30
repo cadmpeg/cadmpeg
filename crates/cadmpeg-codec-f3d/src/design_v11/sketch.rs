@@ -82,7 +82,6 @@ pub(super) fn outside(
     model: &Model,
     features: &BTreeSet<FeatureId>,
     listing: &BTreeSet<String>,
-    losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<String, Vec<Feature>>, CodecError> {
     let owned = model
         .features
@@ -150,13 +149,11 @@ pub(super) fn outside(
         if listing.contains(&document) {
             continue;
         }
-        let operation = super::datum::project(feature, losses)
-            .unwrap_or(FeatureOperation::unresolved(OperationFamily::Datum));
         out.entry(document).or_default().push(owner(
             feature.id.clone(),
             Some(feature),
             None,
-            operation,
+            FeatureOperation::unresolved(OperationFamily::Datum),
         ));
     }
     Ok(out)

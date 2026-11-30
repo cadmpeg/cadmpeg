@@ -3363,7 +3363,7 @@ fn store_bodyless_design(
 pub(crate) fn attach_design(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
-    native: &F3dNative,
+    native: &mut F3dNative,
     ir: &mut CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
@@ -4266,7 +4266,7 @@ impl<'a> F3dDecodeSession<'a> {
                     attach_design(
                         ctx,
                         scan,
-                        &self.native,
+                        &mut self.native,
                         &mut self.ir,
                         &mut self.report.losses,
                     )?;
@@ -4560,7 +4560,7 @@ pub(crate) fn decode_scanned(
             decoded.body.losses.extend(root_identity);
             crate::design::decode::units::state_document_units(scan, &mut decoded.ir);
             let depth = decoded.body.transfer.depth();
-            let mut carried = Vec::new();
+            let mut projected = crate::design_v11::Projected::default();
             let sources = crate::design_v11::Sources {
                 records: &decoded.records,
                 scan,
@@ -4574,7 +4574,7 @@ pub(crate) fn decode_scanned(
                 &mut decoded.ir,
                 &mut decoded.body.losses,
                 |ir, losses| {
-                    carried = crate::design_v11::project(
+                    projected = crate::design_v11::project(
                         ctx,
                         ir,
                         depth,
@@ -4589,8 +4589,12 @@ pub(crate) fn decode_scanned(
             decoded.source_fidelity.attach_native_unknown_records(
                 &mut decoded.ir,
                 "f3d",
-                carried,
+                projected.carried,
                 ctx,
+            )?;
+            crate::design_v11::exactness::annotate(
+                &mut decoded.source_fidelity.annotations,
+                projected.marks,
             )?;
             decoded.ir.finalize();
             Ok(decoded.into_decoded())
