@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Whole circular sections and complete selected path wires.
 
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{Sketch, SketchEntityId, SketchGeometryDefinition};
+
+use crate::sketch::read::ReadSketch;
 
 use super::{
     LoopCurve, Piece, ProfileEdge, ProfileIndex, ProfileWire, SketchFrame,
@@ -77,12 +79,11 @@ impl ProfileIndex<'_> {
         &self,
         token: &str,
         ordinal: u32,
-        sketch: &Sketch,
+        sketch: &ReadSketch,
     ) -> Option<crate::feature::maps::ProfileRead> {
         if self.incomplete_sketches.contains_key(&(token, ordinal)) {
             return None;
         }
-        SketchFrame::new(sketch)?;
         let [profile] = sketch.profiles.as_slice() else {
             return None;
         };
@@ -97,12 +98,7 @@ impl ProfileIndex<'_> {
             .by_id
             .values()
             .filter(|entity| {
-                entity.sketch == sketch.id
-                    && !entity.construction
-                    && !matches!(
-                        entity.geometry.definition(),
-                        SketchGeometryDefinition::Point { .. }
-                    )
+                entity.sketch == sketch.id && !entity.construction && !entity.is_point()
             })
             .count();
         if count != curves.len() {
@@ -117,7 +113,7 @@ impl ProfileIndex<'_> {
         Some(crate::feature::maps::ProfileRead::Regions {
             sketch: sketch.id.clone(),
             regions: vec![crate::feature::maps::RegionRead::Loops {
-                outer: curves.iter().map(|curve| curve.id().clone()).collect(),
+                outer: curves.iter().map(|curve| curve.id.clone()).collect(),
                 holes: Vec::new(),
                 table_outer: 0,
                 table_holes: Vec::new(),
@@ -173,7 +169,7 @@ impl ProfileIndex<'_> {
         &self,
         token: &str,
         sketch_ordinal: u32,
-        sketch: &Sketch,
+        sketch: &ReadSketch,
         ordinal: u32,
     ) -> Option<(crate::feature::maps::ProfileRead, f64, i64)> {
         let (link, wire) = self.wire(token, ordinal)?;
@@ -188,7 +184,7 @@ impl ProfileIndex<'_> {
             .get(&(token, sketch_ordinal, first.associative_id))?
             .as_deref()?;
         let entity = self.by_id.get(id)?;
-        let SketchGeometryDefinition::Circle { radius, .. } = entity.geometry.definition() else {
+        let Some(PlanarCurve::Circle { radius, .. }) = &entity.curve.planar else {
             return None;
         };
         Some((
@@ -203,19 +199,14 @@ impl ProfileIndex<'_> {
     fn whole_piece<'p>(
         &'p self,
         frame: &SketchFrame,
-        sketch: &Sketch,
+        sketch: &ReadSketch,
         edge: &ProfileEdge,
     ) -> Option<Piece<'p>> {
         let mut matches = self.by_id.values().filter_map(|entity| {
-            (entity.sketch == sketch.id
-                && !entity.construction
-                && !matches!(
-                    entity.geometry.definition(),
-                    SketchGeometryDefinition::Point { .. }
-                ))
-            .then(|| Piece::new(frame, entity, edge))
-            .flatten()
-            .filter(|piece| piece.whole)
+            (entity.sketch == sketch.id && !entity.construction && !entity.is_point())
+                .then(|| Piece::new(frame, entity, edge))
+                .flatten()
+                .filter(|piece| piece.whole)
         });
         let piece = matches.next()?;
         matches.next().is_none().then_some(piece)
@@ -230,7 +221,7 @@ impl ProfileIndex<'_> {
         token: &str,
         ordinal: u32,
         sketch_ordinal: u32,
-        sketch: &Sketch,
+        sketch: &ReadSketch,
     ) -> Option<Vec<cadmpeg_ir::sketches::SketchEntityId>> {
         if self
             .incomplete_sketches
@@ -264,12 +255,12 @@ impl ProfileIndex<'_> {
             .collect::<Option<Vec<_>>>()?;
         let distinct = curves
             .iter()
-            .map(|entity| entity.id())
+            .map(|entity| &entity.id)
             .collect::<std::collections::HashSet<_>>();
         if distinct.len() != curves.len() || !super::open_chain(&curves) {
             return None;
         }
-        Some(curves.iter().map(|entity| entity.id().clone()).collect())
+        Some(curves.iter().map(|entity| entity.id.clone()).collect())
     }
 
     pub(in crate::feature) fn selected_path(
@@ -277,7 +268,7 @@ impl ProfileIndex<'_> {
         token: &str,
         ordinal: u32,
         native: String,
-        sketches: &[(u32, &Sketch)],
+        sketches: &[(u32, &ReadSketch)],
     ) -> Option<SelectedPath> {
         let (link, wire) = self.wire(token, ordinal)?;
         let names = wire
@@ -294,7 +285,7 @@ impl ProfileIndex<'_> {
         let mut spans = Vec::new();
         let mut oriented_frames = Vec::new();
         for (sketch_ordinal, sketch) in sketches {
-            let frame = SketchFrame::new(sketch)?;
+            let frame = SketchFrame::new(sketch);
             let named = names
                 .iter()
                 .any(|name| self.curves.contains_key(&(token, *sketch_ordinal, *name)));
@@ -306,7 +297,7 @@ impl ProfileIndex<'_> {
                     if !named {
                         let piece = self.whole_piece(&frame, sketch, edge)?;
                         return Some((
-                            piece.entity.id().clone(),
+                            piece.entity.id.clone(),
                             path_curve(&frame, &piece, edge),
                             sweep_curve(&frame, &piece, edge),
                         ));
@@ -319,7 +310,7 @@ impl ProfileIndex<'_> {
                     let piece = Piece::new(&frame, entity, edge)?;
                     (entity.sketch == sketch.id && !entity.construction && piece.whole).then(|| {
                         (
-                            entity.id().clone(),
+                            entity.id.clone(),
                             path_curve(&frame, &piece, edge),
                             sweep_curve(&frame, &piece, edge),
                         )
@@ -389,7 +380,7 @@ impl ProfileIndex<'_> {
         token: &str,
         ordinal: u32,
         sketch_ordinal: u32,
-        sketch: &Sketch,
+        sketch: &ReadSketch,
     ) -> Option<SectionWire> {
         if self
             .incomplete_sketches
@@ -398,7 +389,7 @@ impl ProfileIndex<'_> {
             return None;
         }
         let (link, wire) = self.wire(token, ordinal)?;
-        let frame = SketchFrame::new(sketch)?;
+        let frame = SketchFrame::new(sketch);
         if !closed_chain(&wire.edges) {
             return None;
         }
@@ -411,7 +402,7 @@ impl ProfileIndex<'_> {
             })
             .collect::<Option<Vec<_>>>()?;
         let mut curves: Vec<(i64, SweepCurve)> = Vec::new();
-        let mut owners: Vec<(i64, &SketchEntityId)> = Vec::new();
+        let mut owners: Vec<(i64, &cadmpeg_ir::sketches::SketchEntityId)> = Vec::new();
         for (edge, name) in wire.edges.iter().zip(&names) {
             let id = self
                 .curves
@@ -427,15 +418,15 @@ impl ProfileIndex<'_> {
             // sketch curve, and the curve generates the same surface.
             match owners.iter().find(|(seen, _)| seen == name) {
                 Some((_, owner)) => {
-                    if *owner != entity.id() {
+                    if *owner != &entity.id {
                         return None;
                     }
                 }
                 None => {
-                    if owners.iter().any(|(_, owner)| *owner == entity.id()) {
+                    if owners.iter().any(|(_, owner)| *owner == &entity.id) {
                         return None;
                     }
-                    owners.push((*name, entity.id()));
+                    owners.push((*name, &entity.id));
                 }
             }
             curves.push((*name, sweep_curve(&frame, &piece, edge)));

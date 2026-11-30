@@ -716,9 +716,9 @@ impl Fixture {
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         source: PmDcPatternFeature,
-    ) -> Result<crate::feature::FeatureProjection, cadmpeg_core::CodecError> {
+    ) -> Result<crate::feature::tests::copies::Projected, cadmpeg_core::CodecError> {
         let (inventory, design, sketch) = self.history_inputs(source);
-        crate::feature::project(
+        crate::feature::tests::copies::project(
             ctx,
             &inventory,
             &design,

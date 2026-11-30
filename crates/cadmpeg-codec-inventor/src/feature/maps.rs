@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_ir::design::regions::TrimmedUse;
 use cadmpeg_ir::features::profiles::{
     PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
 };
@@ -177,6 +178,16 @@ pub(crate) struct BoundaryPiece {
     pub(crate) entity: SketchEntityId,
     pub(crate) parameter_range: DirectedParameterRange,
     pub(crate) reversed: bool,
+}
+
+impl<'a> From<&'a BoundaryPiece> for TrimmedUse<'a> {
+    fn from(piece: &'a BoundaryPiece) -> Self {
+        Self {
+            entity: &piece.entity,
+            interval: piece.parameter_range.endpoints(),
+            reversed: piece.reversed,
+        }
+    }
 }
 
 /// One region of a profile read. Loop members are entity ids in profile-table order.

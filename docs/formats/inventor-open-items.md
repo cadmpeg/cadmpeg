@@ -390,7 +390,7 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Need.** At least three distinct designs with stored states before and after the Cut. The profile, active depth parameter or termination rule, sheet-normal relation, and direction require exact joins that reproduce each stored result. Controlled changes must separate a zero depth, an inactive parameter, and a sheet-thickness termination.
 
-**Note.** The decoder reports `feature.extrusion-operands-native` for this form. Projection and validation use the same extrusion-operand predicate.
+**Note.** The decoder reports `feature.extrusion-operands-native` for this form.
 
 ### DE-28. DeleteFace healing controls
 
