@@ -395,6 +395,8 @@ fn document() -> CadIr {
             DimensionModifier::Other(cadmpeg_core::nonblank_literal!("Auxiliary")),
             DimensionModifier::Reference,
             DimensionModifier::Other(cadmpeg_core::nonblank_literal!("CONTROLLED RADIUS")),
+            DimensionModifier::Other(cadmpeg_core::nonblank_literal!("Envelope Requirement")),
+            DimensionModifier::Other(cadmpeg_core::nonblank_literal!("independency")),
             DimensionModifier::Other(cadmpeg_core::nonblank_literal!("flat")),
         ]
         .into(),
@@ -581,6 +583,8 @@ fn other_texts_take_their_arms() {
         [
             DimensionModifier::Reference,
             DimensionModifier::ControlledRadius,
+            DimensionModifier::Envelope,
+            DimensionModifier::Independency,
             DimensionModifier::Other(cadmpeg_core::nonblank_literal!("flat")),
         ]
         .into()

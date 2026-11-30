@@ -2250,6 +2250,7 @@ fn keep_topology(ir: &mut CadIr, holder: &Holder) -> bool {
 const PMI_CLEARABLE: &[&str] = &[
     "targets",
     "definition.basis",
+    "definition.datum",
     "definition.zones",
     "definition.composite_of",
     "definition.datum_system",
@@ -2309,20 +2310,17 @@ fn scrub_lost_pmi(annotation: &mut crate::pmi::PmiAnnotation, lost: &BTreeSet<&s
             changed |= clear_lost_id(composite_of, lost);
             changed |= clear_lost_id(datum_system, lost);
             for zone in zones.iter_mut() {
-                let projections = zone.projections.len();
-                zone.projections
-                    .retain(|projection| !instance_lost(&projection.end, lost));
-                changed |= zone.projections.len() != projections;
                 for projection in &mut zone.projections {
-                    let boundaries = projection.boundaries.len();
-                    projection
-                        .boundaries
-                        .retain(|target| !instance_lost(target, lost));
-                    changed |= projection.boundaries.len() != boundaries;
+                    for list in [&mut projection.boundaries, &mut projection.end] {
+                        let count = list.len();
+                        list.retain(|target| !instance_lost(target, lost));
+                        changed |= list.len() != count;
+                    }
                 }
             }
         }
-        crate::pmi::PmiDefinition::DatumTarget { basis, .. } => {
+        crate::pmi::PmiDefinition::DatumTarget { basis, datum, .. } => {
+            changed |= clear_lost_id(datum, lost);
             let count = basis.len();
             basis.retain(|target| !instance_lost(target, lost));
             changed |= basis.len() != count;
@@ -2406,6 +2404,10 @@ fn pmi_target_lost(target: &crate::pmi::PmiTarget, lost: &BTreeSet<&str>) -> boo
         crate::pmi::PmiTarget::Occurrence { occurrence } => lost.contains(occurrence.as_str()),
         crate::pmi::PmiTarget::Surface { surface } => lost.contains(surface.as_str()),
         crate::pmi::PmiTarget::Subd { subd } => lost.contains(subd.as_str()),
+        crate::pmi::PmiTarget::Tessellation { tessellation } => {
+            lost.contains(tessellation.as_str())
+        }
+        crate::pmi::PmiTarget::Annotation { annotation } => lost.contains(annotation.as_str()),
         crate::pmi::PmiTarget::Feature { feature } => lost.contains(feature.as_str()),
         crate::pmi::PmiTarget::ViewElement { view, .. } => lost.contains(view.as_str()),
         crate::pmi::PmiTarget::External { .. } | crate::pmi::PmiTarget::Unresolved { .. } => false,
