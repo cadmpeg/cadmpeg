@@ -122,4 +122,35 @@ impl<'a> Objects<'a> {
             joined_sweeps,
         })
     }
+
+    /// State of the extrusions and the revolutions what `base` states where
+    /// these objects do not.
+    pub(in crate::design_v11) fn inherit(&mut self, base: &Self) {
+        for (record, base) in &base.end_specs {
+            let own = self.end_specs.entry(record.clone());
+            own.and_modify(|own| own.inherit(base))
+                .or_insert_with(|| base.clone());
+        }
+        for (record, base) in &base.operations {
+            let own = self.operations.entry(record.clone());
+            own.or_insert_with(|| base.clone());
+        }
+        for (record, base) in &base.profiles {
+            self.profiles.entry(record).or_insert(base);
+        }
+        for (record, base) in &base.revolutions.inputs {
+            let own = self.revolutions.inputs.entry(record.clone());
+            own.and_modify(|own| own.inherit(base))
+                .or_insert_with(|| base.clone());
+        }
+    }
+
+    /// State the extrusions and the revolutions as `other` does.
+    pub(in crate::design_v11) fn restate(&mut self, other: &Self) {
+        self.end_specs.clone_from(&other.end_specs);
+        self.operations.clone_from(&other.operations);
+        self.profiles.clone_from(&other.profiles);
+        let inputs = &mut self.revolutions.inputs;
+        inputs.clone_from(&other.revolutions.inputs);
+    }
 }

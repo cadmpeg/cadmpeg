@@ -281,6 +281,15 @@ pub(crate) fn project(
             ),
         ));
     }
+    let mut objects = read::objects::Objects::read(ctx, histories, lanes, form_padding, witnessed)?;
+    let current = configurations.active.as_ref();
+    if let Some((_, read)) = configured.iter_mut().find(|(id, _)| current == Some(id)) {
+        read.objects.inherit(&objects);
+        objects.restate(&read.objects);
+    }
+    for (_, read) in &mut configured {
+        read.objects.inherit(&objects);
+    }
     if let [(id, _)] = &configured[..] {
         if configurations
             .active
@@ -303,7 +312,7 @@ pub(crate) fn project(
         datums,
         datums,
         read::selections::Hops::read(lanes, scan, persistent, active),
-        read::objects::Objects::read(ctx, histories, lanes, form_padding, witnessed)?,
+        objects,
         ir.tolerances.angular.get(),
     );
     let scope = typed::Scope {

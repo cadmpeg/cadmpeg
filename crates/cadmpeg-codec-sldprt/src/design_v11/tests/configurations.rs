@@ -6,15 +6,20 @@ use super::*;
 use crate::design_read::parameters::ParameterValue as Stored;
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
-use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
 use cadmpeg_ir::features::parameters::DesignConfiguration as ModelConfiguration;
+use cadmpeg_ir::scalar::Length;
 
 use crate::test_support::cadir::round_trip;
-use crate::test_support::history::resolved_features_payload_with_names_relation_and_scalar;
+use crate::test_support::history::{
+    resolved_feature_classes_with_ids, resolved_features_payload_with_names_relation_and_scalar,
+};
 
 /// A `Contents/SolidWorks` block whose active configuration is `active`.
 fn active_configuration(active: &str) -> Vec<u8> {
@@ -477,6 +482,76 @@ fn disjoint_lane_names_share_the_combined_parameter_identities() {
     assert_eq!(alternate[d1], length(25.0));
     assert_eq!(alternate[d2], length(70.0));
     assert!(!named(&ir, "Large").overrides.parameters.contains_key(d1));
+}
+
+/// A part whose configurations `Default` and `Long`, of which `active` is the
+/// active one, each end the extrude `Boss` in their own lane: the first 10 mm
+/// from its profile, the second through all.
+fn with_configured_end(active: &str) -> CadIr {
+    let mut source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Bracket">
+            <Configuration Name="Default" SourceIndex="0"/>
+            <Configuration Name="Long" SourceIndex="1"/>
+            <Extrusion Name="Boss" Type="BossExtrude" id="7"/>
+        </Keywords>"#,
+        &[],
+    );
+    for (lane, code) in [0, 1].into_iter().enumerate() {
+        let mut payload = resolved_feature_classes_with_ids(&[("moExtrusion_c", "Boss", 7)]);
+        payload.extend_from_slice(&end_spec(code));
+        payload.extend_from_slice(b"\x04\x80\xff\xfe\xff\x02D\x001\x00");
+        payload.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0x40, 0xff, 0xff, 0xff, 0xff, 0, 0]);
+        payload.extend_from_slice(&0.010_f64.to_le_bytes());
+        payload.extend_from_slice(&[0, 0, 0, 9]);
+        payload.resize(payload.len() + 200, 0);
+        source.extend(make_block(
+            0x45,
+            &format!("Contents/Config-{lane}-ResolvedFeatures"),
+            &payload,
+        ));
+    }
+    source.extend(active_configuration(active));
+    decode(&source)
+}
+
+/// The end spec of an extrude in one direction, which ends as `code` states.
+fn end_spec(code: u8) -> Vec<u8> {
+    let mut spec = vec![0; 26];
+    spec[..2].copy_from_slice(&[0x0c, 0x8e]);
+    spec[4] = 1;
+    spec[18] = code;
+    spec.extend_from_slice(b"\xff\xff\x01\x00\x16\x00moDisplayDistanceDim_c");
+    let block = spec.len();
+    spec.resize(block + 16, 0);
+    spec[block + 9] = 0x20;
+    spec.extend_from_slice(&[0xff, 0xff, 0, 0, 3]);
+    spec.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
+    spec.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
+    spec
+}
+
+/// The limit at the end of the extrude that `definition` states.
+fn end(definition: &FeatureDefinition) -> &Limit<Length> {
+    let FeatureOperation::Extrude(extrude) = &definition.operation else {
+        panic!("an extrude: {definition:#?}");
+    };
+    let Some(Span::Between { end, .. }) = &extrude.span else {
+        panic!("a span between two limits: {:?}", extrude.span);
+    };
+    end
+}
+
+/// Where the lanes of the configurations end an extrude otherwise, its base
+/// definition ends as the lane of the active configuration states.
+#[test]
+fn an_extrude_ends_as_the_lane_of_the_active_configuration_states() {
+    let depth = Limit::Amount(Dimension::Literal(Length::new(10.0).unwrap()));
+    for (active, limit) in [("Default", depth), ("Long", Limit::ThroughAll)] {
+        let ir = with_configured_end(active);
+        assert_eq!(end(&feature_named(&ir, "Boss").definition), &limit);
+        assert_no_design_findings(&ir);
+    }
 }
 
 /// Each configuration that is not active is named for its unread

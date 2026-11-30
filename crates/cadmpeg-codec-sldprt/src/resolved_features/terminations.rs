@@ -232,11 +232,23 @@ pub(crate) fn reversed_end_specs(
 }
 
 /// What the end specs of an extrusion state in every lane that holds it.
+#[derive(Clone)]
 pub(crate) struct EndSpec {
     pub(crate) start: Option<super::extrusion_start::StartCondition>,
     pub(crate) termination: Option<Termination>,
     /// Whether the reversal word is `1`, where the termination has a side.
     pub(crate) reversed: bool,
+}
+
+impl EndSpec {
+    /// State what `base` states where this end spec does not.
+    pub(crate) fn inherit(&mut self, base: &Self) {
+        self.start = self.start.or(base.start);
+        if self.termination.is_none() {
+            self.termination.clone_from(&base.termination);
+            self.reversed = base.reversed;
+        }
+    }
 }
 
 /// The end spec of each extrusion that a lane holds, by record id.
