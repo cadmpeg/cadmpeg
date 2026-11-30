@@ -177,19 +177,26 @@ fn check_anchor<'a>(
 }
 
 /// Whether a position names existing members, and `Start` and
-/// `After(Container(c))` an ordered container.
+/// `After(Container(c))` a container that is ordered or does not state
+/// whether it is.
 fn position_resolves(index: &DesignIndex<'_>, position: &Position) -> bool {
     match position {
         Position::Start(container) => matches!(
             index.records.containers.get(container.as_str()),
-            Some(crate::design::container::Container::Ordered { .. })
+            Some(
+                crate::design::container::Container::Ordered { .. }
+                    | crate::design::container::Container::Unstated { .. }
+            )
         ),
         Position::After(Member::Feature(feature)) => {
             index.place(MemberKey::Feature(feature.as_str())).is_some()
         }
         Position::After(Member::Container(container)) => matches!(
             index.records.containers.get(container.as_str()),
-            Some(crate::design::container::Container::Ordered { .. })
+            Some(
+                crate::design::container::Container::Ordered { .. }
+                    | crate::design::container::Container::Unstated { .. }
+            )
         ),
     }
 }
@@ -767,8 +774,9 @@ fn stateless_everywhere(index: &DesignIndex<'_>, feature: &str) -> bool {
     {
         Some(configurations) => configurations.iter().all(|configuration| {
             super::evaluations::is_stateless(records, record, Some(configuration.id.as_str()))
+                == Some(true)
         }),
-        None => super::evaluations::is_stateless(records, record, None),
+        None => super::evaluations::is_stateless(records, record, None) == Some(true),
     }
 }
 
@@ -824,12 +832,15 @@ fn check_container_target<'a>(
     let Some(record) = index.records.containers.get(container.as_str()) else {
         return;
     };
-    let ordered = matches!(record, crate::design::container::Container::Ordered { .. });
+    let ordered = !matches!(
+        record,
+        crate::design::container::Container::Unordered { .. }
+    );
     let definition = resolving_definition(index, site.owner, pick);
     let scope = index.scope_of(MemberKey::Container(container.as_str()));
     let elsewhere = matches!((definition, scope), (Some(definition), Some(scope))
         if definition != scope.as_str()
-            && !index.records.spanned_definitions(scope.as_str()).contains(definition));
+            && !index.records.may_span(scope.as_str(), definition));
     if !ordered || elsewhere {
         super::error(findings, site.holder.record(), crate::rule!("design.principal-pick-names-container-not-ordered", "a pick names container {}, which is not an ordered container of the scope that spans its definition", container.as_str()),
         );

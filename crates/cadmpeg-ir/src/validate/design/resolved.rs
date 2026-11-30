@@ -558,10 +558,12 @@ fn check_stored_bodies(
         .configuration
         .as_ref()
         .map(ConfigurationId::as_str);
-    let FeatureOperation::Stored {
+    let Some(FeatureOperation::Stored {
         bodies: Some(bodies),
         ..
-    } = &index.definition_in(feature, configuration, None).operation
+    }) = index
+        .definition_in(feature, configuration, None)
+        .map(|definition| &definition.operation)
     else {
         return;
     };

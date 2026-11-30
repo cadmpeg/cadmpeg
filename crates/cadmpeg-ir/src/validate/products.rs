@@ -367,6 +367,11 @@ fn check_body_owners(ir: &CadIr, findings: &mut Vec<Finding>) {
     {
         return;
     }
+    let marked = ir
+        .model
+        .product_definitions
+        .iter()
+        .any(|definition| definition.unstated.is_some());
     let mut listing: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let mut instanced: BTreeSet<&str> = BTreeSet::new();
     for definition in &ir.model.product_definitions {
@@ -412,7 +417,7 @@ fn check_body_owners(ir: &CadIr, findings: &mut Vec<Finding>) {
                     "body is listed by definition {owner}'s `bodies` and by an `instance_bodies` entry; a body an entry shows is listed by no definition's `bodies`"
                 ),
             );
-        } else if owners.is_empty() && !instanced.contains(id) {
+        } else if !marked && owners.is_empty() && !instanced.contains(id) {
             record_finding(
                 findings,
                 Check::ReferentialIntegrity,

@@ -324,6 +324,7 @@ fn the_configuration_takes_the_active_configuration_name() {
     assert_eq!(Plan::of(&ir).configuration, "Default");
     for name in ["Large", "Small"] {
         ir.design.configurations.push(DesignConfiguration {
+            unstated: None,
             id: ConfigurationId::mint(format!("synthetic:test:configuration#{name}")).expect("id"),
             scope: ir.design.scopes[0].definition.clone(),
             name: cadmpeg_core::text::NonBlankString::new(name.to_owned()),
