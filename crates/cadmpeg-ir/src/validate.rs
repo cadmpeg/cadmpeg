@@ -21,6 +21,7 @@ use cadmpeg_core::CodecError;
 
 /// Narrow admissibility predicates as documented `Check` subsets.
 pub mod admit;
+pub use pmi::PmiContexts;
 mod annotations_native;
 mod appearance_attributes;
 pub(crate) mod carriers_parameterization;
@@ -32,13 +33,14 @@ pub mod geometry_consistency;
 mod geometry_payloads;
 mod history_bodies;
 mod identity_order;
+mod native_links;
 mod physics;
 mod pmi;
 mod point_clouds;
 mod presentation;
+pub(crate) mod process;
 mod products;
 mod referential_integrity;
-mod semantic_annotations;
 mod sketches;
 mod spreadsheets;
 mod topology;
@@ -48,7 +50,7 @@ use carriers_parameterization::{check_carrier_reachability, check_parameter_doma
 use evaluation_cycles::check_evaluation_cycles;
 use geometry_consistency::{
     check_edge_endpoint_consistency, check_pcurve_surface_consistency,
-    check_procedural_support_consistency,
+    check_procedural_support_consistency, check_surface_curve_fit_home,
 };
 use identity_order::check_identity_and_order;
 use pmi::check_pmi;
@@ -174,8 +176,8 @@ fn validate_model_with_index<'ir>(
     point_clouds::check_point_clouds(ir, &mut findings);
     check_presentation(ids, &mut findings);
     appearance_attributes::check_appearance_attributes_with(ir, ids, &doc_records, &mut findings);
-    drawings::check_drawings_with(ir, ids, &doc_records, &mut findings);
-    semantic_annotations::check_semantic_annotations_with(ir, ids, &doc_records, &mut findings);
+    native_links::check_native_links(ir, ids, &mut findings);
+    drawings::check_drawings(ir, ids, &mut findings);
     referential_integrity::check_typed_references_with(
         ctx,
         ir,
@@ -185,7 +187,7 @@ fn validate_model_with_index<'ir>(
     )?;
     history_bodies::check_history_bodies(ctx, ir, ids, nests, &mut findings)?;
     let matchers = design::matching::Matchers::shared(state_records);
-    design::check_design(ctx, design_records, ids, &matchers, &mut findings)?;
+    process::check_design_and_process_with(ctx, design_records, ids, &matchers, &mut findings)?;
 
     Ok(ValidationReport {
         entity_counts: crate::document::census::count(ids.native_view()),
@@ -225,6 +227,7 @@ fn check_topology_rules(
         check_carrier_reachability(ctx, reach, &ir.geometry, findings)?;
     }
     check_parameter_domains(ctx, ir, findings)?;
+    check_surface_curve_fit_home(ir, findings);
     check_edge_endpoint_consistency(ctx, index, findings)?;
     let evaluations = crate::eval::admission::ModelEvaluationPass::new();
     check_pcurve_surface_consistency(ctx, index, &evaluations, findings)?;

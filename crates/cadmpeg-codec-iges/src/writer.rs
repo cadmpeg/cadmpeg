@@ -232,7 +232,6 @@ const SYNTHESIS_COVERAGE: ArenaDispositions = {
         occurrences: Omitted,
         assembly_joints: Omitted,
         drawings: Omitted,
-        semantic_annotations: Omitted,
         tessellations: Omitted,
         point_clouds: Omitted,
         history_bodies: Ignored,
@@ -250,6 +249,7 @@ const SYNTHESIS_COVERAGE: ArenaDispositions = {
         solver_settings: Omitted,
         declared_measures: Omitted,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted),
+        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }
 };
 
@@ -5651,13 +5651,6 @@ fn minimum_resolution_for_output(
 /// source states.
 fn minimum_resolution_loss(ir: &CadIr, emitted: f64) -> Option<LossNote> {
     ir.source.as_ref()?;
-    if ir.tolerances.linear == cadmpeg_ir::units::Tolerances::default().linear {
-        if let Some(stated) = source_global::unresolved_minimum_resolution(ir) {
-            return Some(IgesLossCode::WriterMinimumResolutionAdjusted.note(format!(
-                "IGES Global minimum resolution changed from {stated} to {emitted:.17e} mm"
-            )));
-        }
-    }
     let declared = ir.tolerances.linear.get();
     if emitted <= declared {
         return None;
@@ -5998,13 +5991,7 @@ fn surface_entities_for_ir(
                     .find(|row| row.id == *id)
             });
             let ranges = construction.and_then(|row| match row.definition() {
-                ProceduralSurfaceDefinition::Exact(payload) => match payload.spline() {
-                    cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
-                        ranges,
-                        ..
-                    } => Some(*ranges),
-                    cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Revision { .. } => None,
-                },
+                ProceduralSurfaceDefinition::Exact(payload) => payload.parameter_ranges(),
                 _ => None,
             });
             return Ok(vec![encode_nurbs_surface(ctx, nurbs, ranges)?]);

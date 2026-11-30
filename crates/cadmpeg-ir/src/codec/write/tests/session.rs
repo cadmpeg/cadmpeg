@@ -14,7 +14,7 @@ struct DroppedRefusal {
 impl EncoderBackend for DroppedRefusal {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -109,6 +109,7 @@ fn geometry_output_reports_stale_current_state() {
             status: EvaluationStatus::Stale,
             native_ref: None,
         }],
+        unstated: None,
     });
     let plan = GeometryWriter.plan(EncodeInput::new(&ir, None)).unwrap();
     assert!(plan

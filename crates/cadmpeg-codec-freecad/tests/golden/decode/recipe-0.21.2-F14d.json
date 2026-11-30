@@ -55,32 +55,46 @@
                   }
                 },
                 "placement": {
-                  "after": [
+                  "after": [],
+                  "inputs": [
                     {
-                      "kind": "fixed",
-                      "value": [
-                        [
-                          1.0,
-                          0.0,
-                          0.0,
-                          5.0
-                        ],
-                        [
-                          0.0,
-                          1.0,
-                          0.0,
-                          -7.0
-                        ],
-                        [
-                          0.0,
-                          0.0,
-                          1.0,
-                          3.0
-                        ]
-                      ]
+                      "reference": {
+                        "kind": "picks",
+                        "value": {
+                          "at": {
+                            "kind": "input"
+                          },
+                          "picks": {
+                            "kind": "named",
+                            "value": [
+                              {
+                                "native": {
+                                  "codec": "fcstd",
+                                  "value": {
+                                    "kind": "text",
+                                    "value": "SketchDatumPoint.Vertex1"
+                                  }
+                                },
+                                "target": {
+                                  "kind": "native",
+                                  "value": {}
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
                     }
                   ],
-                  "inputs": [],
+                  "mode": {
+                    "codec": "fcstd",
+                    "method": {
+                      "kind": "text",
+                      "value": "Translate"
+                    },
+                    "native_options": {},
+                    "source_settings": {}
+                  },
                   "resolved": {
                     "origin": {
                       "x": 5.0,
@@ -137,9 +151,104 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "datum",
               "value": {
-                "family": "datum"
+                "element": {
+                  "kind": "plane",
+                  "value": {
+                    "after": [],
+                    "inputs": [
+                      {
+                        "reference": {
+                          "kind": "picks",
+                          "value": {
+                            "at": {
+                              "kind": "input"
+                            },
+                            "picks": {
+                              "kind": "named",
+                              "value": [
+                                {
+                                  "target": {
+                                    "kind": "principal",
+                                    "value": {
+                                      "container": "fcstd:design:container#Body",
+                                      "entity": "xy_plane"
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        "role": {
+                          "relation": {
+                            "kind": "offset"
+                          },
+                          "subject": "whole"
+                        },
+                        "value": {
+                          "kind": "length",
+                          "value": {
+                            "kind": "literal",
+                            "value": 3.0
+                          }
+                        }
+                      }
+                    ],
+                    "mode": {
+                      "codec": "fcstd",
+                      "method": {
+                        "kind": "text",
+                        "value": "FlatFace"
+                      },
+                      "native_options": {},
+                      "source_settings": {}
+                    },
+                    "resolved": {
+                      "normal": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 3.0
+                      },
+                      "x_axis": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {
+                  "fcstd:Length": {
+                    "kind": "length",
+                    "value": {
+                      "kind": "parameter",
+                      "value": "fcstd:design:parameter#DatumPlane:Length"
+                    }
+                  },
+                  "fcstd:ResizeMode": {
+                    "kind": "integer",
+                    "value": {
+                      "kind": "literal",
+                      "value": 0
+                    }
+                  },
+                  "fcstd:Width": {
+                    "kind": "length",
+                    "value": {
+                      "kind": "literal",
+                      "value": 20.0
+                    }
+                  }
+                }
               }
             }
           },
@@ -161,9 +270,25 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "datum",
               "value": {
-                "family": "datum"
+                "element": {
+                  "kind": "points",
+                  "value": [
+                    {
+                      "after": [],
+                      "inputs": [],
+                      "resolved": {
+                        "x": 5.0,
+                        "y": -7.0,
+                        "z": 3.0
+                      },
+                      "resolved_in": {}
+                    }
+                  ]
+                },
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -646,6 +771,8 @@
           }
         }
       ],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -807,7 +934,6 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#Sketch",
-          "name": "Sketch",
           "native_options": {},
           "native_ref": "fcstd:native:object#Sketch",
           "owner": "fcstd:design:feature#Sketch",
@@ -1636,7 +1762,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -1648,7 +1773,6 @@
           "attachments": 11,
           "byte_coverage": 1,
           "carrier_census": 5,
-          "design_census": 5,
           "document": 1,
           "drawings": 0,
           "element_maps": 0,
@@ -1673,7 +1797,6 @@
           "applications": "b1785ceab0c4413eec448409df7695ecee6f19f9b17fd6ff15bae3c6967cc4e9",
           "byte_coverage": "6946a75ba149502c3a844fd43adc5221ca4f7711b7a435c5c48c73ced717a24e",
           "carrier_census": "52660a91e17247447dc7ff167e390045be5d3094abed40796b8275bd04411d04",
-          "design_census": "e5a9b1074936cd586b63e45224fe620ef194ddb7a3a8db694413fa8fab5ae09d",
           "document": "c70dab4b3c40c1371b022a8873177f877ea47a272f21ebf80efa7b7ea0a4bc26",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -2458,9 +2581,23 @@
       },
       "__elided": "attachment and product-node records are pinned directly; remaining native arena values are omitted and pinned by a digest over their canonical JSON"
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -2529,6 +2666,18 @@
         },
         "message": "payload fcstd:native:shape-payload#DatumPlane:Shape:PartShape1.brp face shape 1 states no boundary wire on a plane, which no face covers whole: face fcstd:model:face#DatumPlane:Shape:PartShape1.brp:1%40location1 is stated partial",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.operand-not-transferred",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "feature fcstd:design:feature#AdditiveCylinder is attached to an object that no design pick restates in a state the feature reads; its support is the native pick of each reference",
+        "severity": "warning"
       }
     ],
     "notes": [
@@ -2542,7 +2691,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

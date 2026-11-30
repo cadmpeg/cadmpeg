@@ -36,7 +36,6 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
     }
     let offsets = [
@@ -54,7 +53,6 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             construction,
@@ -62,10 +60,9 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     support.clone(),
                     30.0,
-                    Some(0),
-                    Some(0),
-                    false,
-                    cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense: 0,
+                        v_sense: 0,
                         flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                         cache: None,
                     },
@@ -81,7 +78,6 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
         id: carrier.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
         source_object: None,
-        native_ref: None,
     });
     let _attached = ir.geometry.add_procedural_curve(
         &carrier,
@@ -113,7 +109,7 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
                         [Vec::new(), Vec::new(), Vec::new()],
                     )
                     .unwrap(),
-                discontinuity_flag: false,
+                asm: None,
                 cache: None,
             },
         ),
@@ -134,20 +130,9 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
 
     ir.geometry.procedural_surfaces[1].edit_definition(|definition| {
         if let ProceduralSurfaceDefinition::Offset(definition_payload) = definition {
-            {
-                let replacement = true;
-                edit::replace(definition_payload, |previous| {
-                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
-                        previous.support().clone(),
-                        previous.distance().get(),
-                        *previous.u_sense(),
-                        *previous.v_sense(),
-                        replacement,
-                        previous.extension().to_raw(),
-                    )
-                })
-                .unwrap();
-            };
+            *definition_payload = definition_payload
+                .clone()
+                .with_linear_support_extension(true);
         }
     });
     assert!(!parameterization_equivalent_surfaces(
@@ -158,29 +143,12 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
     ir.geometry.procedural_surfaces[1].edit_definition(|definition| {
         if let ProceduralSurfaceDefinition::Offset(definition_payload) = definition {
             {
-                let replacement = false;
-                edit::replace(definition_payload, |previous| {
-                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
-                        previous.support().clone(),
-                        previous.distance().get(),
-                        *previous.u_sense(),
-                        *previous.v_sense(),
-                        replacement,
-                        previous.extension().to_raw(),
-                    )
-                })
-                .unwrap();
-            };
-            {
                 let replacement = 31.0;
                 edit::replace(definition_payload, |previous| {
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                         previous.support().clone(),
                         replacement,
-                        *previous.u_sense(),
-                        *previous.v_sense(),
-                        previous.linear_support_extension(),
-                        previous.extension().to_raw(),
+                        previous.asm().expect("stated ASM form").to_raw(),
                     )
                 })
             }
@@ -215,7 +183,6 @@ fn cyclic_offset_supports_are_not_parameterization_equivalent() {
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             construction,
@@ -223,10 +190,9 @@ fn cyclic_offset_supports_are_not_parameterization_equivalent() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     surfaces[1 - index].clone(),
                     30.0,
-                    Some(0),
-                    Some(0),
-                    false,
-                    cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense: 0,
+                        v_sense: 0,
                         flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                         cache: None,
                     },

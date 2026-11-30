@@ -16,7 +16,7 @@ use cadmpeg_asm::history::walk_entity_versions;
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::{Feature, FeatureId};
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -42,9 +42,21 @@ pub(crate) const MAX_HISTORY_BODY_WORK: usize = 1 << 21;
 /// Scope of every identity in a nest.
 const NEST_SCOPE: &str = "history-body";
 
+/// One body that a history state holds for a feature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HeldBody {
+    pub(crate) id: HistoryBodyId,
+    pub(crate) feature: FeatureId,
+    pub(crate) role: Role,
+    /// Oldest-first ordinal of the state.
+    pub(crate) ordinal: u32,
+    /// Identifier that the source assigns to the state.
+    pub(crate) identifier: i64,
+}
+
 /// Which side of a feature holds the body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Role {
+pub(crate) enum Role {
     /// The body is the result of a Base feature, in the state after it.
     Base,
     /// The body is consumed by a Split feature, in the state before it.
@@ -97,7 +109,9 @@ pub(crate) struct StateRecords {
 /// Nests of a part and their links.
 #[derive(Debug, Default)]
 pub(crate) struct Built {
-    /// Nests, sorted by identity.
+    /// The bodies of the admitted nests, sorted by identity.
+    pub(crate) held: Vec<HeldBody>,
+    /// The arena nests of the same bodies, sorted by identity.
     pub(crate) bodies: Vec<HistoryBody>,
     /// The states of admitted nests, by oldest-first ordinal.
     pub(crate) states: BTreeMap<u32, StateRecords>,
@@ -237,7 +251,7 @@ pub(crate) fn build(
     carrier: &ActiveCarrier<'_>,
     closed: &Closed<'_>,
     records: &[FeatureHistoryState],
-    model_features: &[Feature],
+    nodes: &[super::node::Node],
 ) -> Result<Built, CodecError> {
     let mut built = Built::default();
     let requested = wants(records, &mut built.outcome);
@@ -271,9 +285,9 @@ pub(crate) fn build(
     for (index, want) in wants.iter().enumerate() {
         by_ordinal.entry(want.ordinal).or_default().push(index);
     }
-    let features = model_features
+    let features = nodes
         .iter()
-        .filter_map(|feature| Some((feature.native_ref.as_deref()?, &feature.id)))
+        .map(|node| (node.record.as_str(), &node.id))
         .collect::<HashMap<_, _>>();
     let mut visited = 0_usize;
     let mut failure = None;
@@ -353,12 +367,19 @@ pub(crate) fn build(
                 let want = &wants[index];
                 handled[index] = true;
                 let why = match candidate {
-                    Ok(Some((body, slot))) => {
+                    Ok(Some((body, feature, slot))) => {
                         if let Err(limit) = admit_nest(ctx, &body) {
                             Unbuilt::ResourceBounded(limit)
                         } else {
                             body_slots.insert(body.id.clone(), slot);
                             built.links.insert(want.record, body.id.clone());
+                            built.held.push(HeldBody {
+                                id: body.id.clone(),
+                                feature,
+                                role: want.role,
+                                ordinal: want.ordinal,
+                                identifier: want.state_id,
+                            });
                             built.bodies.push(body);
                             built.outcome.built += 1;
                             continue;
@@ -398,11 +419,12 @@ pub(crate) fn build(
         }
     }
     built.unbuilt.sort_by(|left, right| left.0.cmp(&right.0));
+    built.held.sort_by(|left, right| left.id.cmp(&right.id));
     built.bodies.sort_by(|left, right| left.id.cmp(&right.id));
     Ok(built)
 }
 
-type Candidate = Result<Option<(HistoryBody, BodyId)>, Unbuilt>;
+type Candidate = Result<Option<(HistoryBody, FeatureId, BodyId)>, Unbuilt>;
 
 fn candidate(
     ctx: &DecodeContext<'_>,
@@ -432,7 +454,8 @@ fn candidate(
                 return Ok(Err(Unbuilt::Unlinked));
             };
             let slot = topology.body.id.clone();
-            Ok(Some((nest(ctx, want, feature.clone(), *topology)?, slot)))
+            let nest = nest(ctx, want, feature.clone(), *topology)?;
+            Ok(Some((nest, feature.clone(), slot)))
         }
     })
 }
@@ -452,23 +475,6 @@ fn admit_nest(
 fn nest_id(ordinal: usize) -> Result<HistoryBodyId, CodecError> {
     HistoryBodyId::mint(format!("inventor:{NEST_SCOPE}:nest#h{ordinal:04}"))
         .map_err(|error| CodecError::malformed(format_args!("{error}")))
-}
-
-/// The slot in the ASM state from which this nest's body ID was composed.
-pub(crate) fn original_body_slot(body: &HistoryBody) -> Option<BodyId> {
-    let request = body
-        .id
-        .as_str()
-        .strip_prefix("inventor:history-body:nest#")?;
-    let key = body
-        .topology
-        .body
-        .id
-        .as_str()
-        .strip_prefix("inventor:history-body:entity#")?
-        .strip_prefix(request)?
-        .strip_prefix('-')?;
-    BodyId::mint(format!("inventor:brep:entity#{key}")).ok()
 }
 
 /// The nest in the history-body scope, with the feature link of its role.

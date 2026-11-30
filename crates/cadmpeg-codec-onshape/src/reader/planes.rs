@@ -1,54 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_core::serde_erase::json;
-use std::collections::BTreeSet;
-
 use cadmpeg_core::json;
-use cadmpeg_ir::document::Model;
+use cadmpeg_ir::scalar::Length;
 use serde_json::Value;
 
-use super::{definition, features, id, sketch, topology, Mapping};
+use super::history::{History, OffsetPlane, Staged};
+use super::refusal::{Cause, Reading, Refusal};
+use super::{definition, features, sketch, topology, Mapping};
 
 const MATRIX_PERPENDICULAR_TOLERANCE: f64 = 64.0 * f64::EPSILON;
 const MATRIX_ROTATION_TOLERANCE: f64 = 64.0 * f64::EPSILON;
-
-pub(super) fn created(model: &Model, native: &str) -> Mapping<Value> {
-    let feature_id = id("feature", native);
-    let feature = model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == feature_id)
-        .ok_or("the selected datum plane is unresolved")?;
-    let wire = json::to_value(feature.evaluation.definition())
-        .map_err(|_| "the selected datum plane is unreadable")?;
-    match wire.pointer("/value/kind").and_then(Value::as_str) {
-        Some("datum_plane") => wire
-            .pointer("/value/value/frame")
-            .cloned()
-            .ok_or_else(|| "the selected datum plane frame is missing".into()),
-        Some("datum_offset_plane") => {
-            let frame = wire
-                .pointer("/value/value/reference/frame")
-                .cloned()
-                .ok_or("the offset support frame is missing")?;
-            let distance = wire
-                .pointer("/value/value/distance")
-                .and_then(Value::as_f64)
-                .ok_or("the plane offset is missing")?;
-            offset(frame, distance)
-        }
-        _ => Err("the selected feature has no resolved datum plane frame".into()),
-    }
-}
 
 pub(super) fn map(
     feature: &Value,
     ordinal: usize,
     inputs: &topology::Inputs<'_>,
-    model: &Model,
-    unresolved: &BTreeSet<String>,
-) -> Mapping<Value> {
+    history: &History,
+    staged: &mut Staged,
+) -> Reading<Value> {
     if let Some(reason) = unsupported(feature)? {
-        return Err(reason.into());
+        return Err(Refusal::form(reason));
     }
     let source = json!({"parameters":[{
         "parameterId":"sketchPlane", "queries":features::queries(feature,"entities")?
@@ -57,16 +27,15 @@ pub(super) fn map(
         &source,
         &|face| {
             inputs.load(ordinal, feature)?.face_frame(face)?;
-            Err(FACE_ORIENTATION_UNPROVEN.into())
+            Err(Refusal::form(FACE_ORIENTATION_UNPROVEN))
         },
-        &|native| created(model, native),
+        &|native| Ok(history.plane(native)?.json()),
     )?;
-    let distance = features::quantity(
-        features::parameter(feature, "offset")?,
-        false,
-        model,
-        unresolved,
-    )?;
+    let distance = features::quantity(features::parameter(feature, "offset")?, false, history)?;
+    staged.plane = Some(OffsetPlane {
+        support: sketch::SketchFrame::from_json(&frame)?,
+        distance: Length::new(distance).ok_or("the plane offset is not finite")?,
+    });
     Ok(definition(
         "datum_offset_plane",
         json!({
@@ -76,13 +45,9 @@ pub(super) fn map(
     ))
 }
 
-/// Marks a refusal of a support form the decoder does not map. Unresolved or malformed
-/// records do not carry it.
-const UNSUPPORTED_FORM: &str = "not supported yet";
-
 const FACE_ORIENTATION_UNPROVEN: &str = "the offset support face orientation and in-plane axis need a stored attachment proof (ONSHAPE-009)";
 
-fn unsupported(feature: &Value) -> Mapping<Option<&'static str>> {
+fn unsupported(feature: &Value) -> Reading<Option<&'static str>> {
     if features::value(feature, "cplaneType") != Some("OFFSET") {
         return Ok(Some("this cplaneType is not supported yet"));
     }
@@ -107,24 +72,12 @@ fn unsupported(feature: &Value) -> Mapping<Option<&'static str>> {
     Ok(None)
 }
 
-pub(super) fn loss_code(feature: &Value, reason: &str) -> crate::loss::OnshapeLossCode {
-    if unsupported(feature).ok().flatten().is_some()
-        || reason == FACE_ORIENTATION_UNPROVEN
-        || reason.contains(UNSUPPORTED_FORM)
-    {
+pub(super) fn loss_code(feature: &Value, cause: &Cause) -> crate::loss::OnshapeLossCode {
+    if unsupported(feature).ok().flatten().is_some() || *cause == Cause::Form {
         crate::loss::OnshapeLossCode::PlaneNotSupported
     } else {
         crate::loss::OnshapeLossCode::HistoryNotSupported
     }
-}
-
-fn offset(mut frame: Value, distance: f64) -> Mapping<Value> {
-    let origin = topology::vector(frame.get("origin").ok_or("plane origin is missing")?, 1.0)?;
-    let normal = topology::vector(frame.get("normal").ok_or("plane normal is missing")?, 1.0)?;
-    let [ox, oy, oz] = origin;
-    let [nx, ny, nz] = normal;
-    frame["origin"] = topology::point([ox + distance * nx, oy + distance * ny, oz + distance * nz]);
-    Ok(frame)
 }
 
 pub(super) fn built_in(feature: &Value) -> bool {

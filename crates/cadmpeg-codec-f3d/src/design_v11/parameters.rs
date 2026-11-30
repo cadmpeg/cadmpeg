@@ -23,9 +23,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     Expression, ExpressionDialect, ExpressionToken, Neutral, Node, UnaryOp,
@@ -41,7 +39,6 @@ use cadmpeg_ir::features::parameters::{
 };
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::native::NativeNamespace;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
@@ -83,12 +80,11 @@ pub(crate) struct OwnerPlace {
 /// parameter's id. A parameter whose owner record index names no owner
 /// record, or more than one, has none.
 pub(crate) fn owner_places(
-    ctx: &DecodeContext<'_>,
-    namespace: &NativeNamespace,
-) -> Result<HashMap<String, OwnerPlace>, CodecError> {
-    let owners = namespace.arena_as_for_decode::<NativeOwner>(ctx, "design_parameter_owners")?;
+    owners: &[NativeOwner],
+    parameters: &[NativeParameter],
+) -> HashMap<String, OwnerPlace> {
     let mut by_index = HashMap::<(&str, u32), Option<&NativeOwner>>::new();
-    for owner in &owners {
+    for owner in owners {
         let Some(stream) = native_stream(owner.id()) else {
             continue;
         };
@@ -97,28 +93,22 @@ pub(crate) fn owner_places(
             .and_modify(|found| *found = None)
             .or_insert(Some(owner));
     }
-    let mut places = HashMap::new();
-    for parameter in namespace.arena_iter_as_for_decode::<NativeParameter>(ctx, "design_parameters")
-    {
-        let parameter = parameter?;
-        let Some(stream) = native_stream(&parameter.id) else {
-            continue;
-        };
-        let Some(Some(owner)) = parameter
-            .owner_record_index()
-            .and_then(|index| by_index.get(&(stream, index)))
-        else {
-            continue;
-        };
-        let place = OwnerPlace {
-            list: (stream.to_owned(), owner.scope_record_index()),
-            ordinal: owner.local_ordinal(),
-            owner_index: owner.record_index(),
-            evaluated: parameter.evaluated_value(),
-        };
-        places.insert(parameter.id, place);
-    }
-    Ok(places)
+    parameters
+        .iter()
+        .filter_map(|parameter| {
+            let stream = native_stream(&parameter.id)?;
+            let owner = (*by_index.get(&(stream, parameter.owner_record_index()?))?)?;
+            Some((
+                parameter.id.clone(),
+                OwnerPlace {
+                    list: (stream.to_owned(), owner.scope_record_index()),
+                    ordinal: owner.local_ordinal(),
+                    owner_index: owner.record_index(),
+                    evaluated: parameter.evaluated_value(),
+                },
+            ))
+        })
+        .collect()
 }
 
 /// The parameters of the scopes keyed by document prefix in `scopes`.
@@ -322,7 +312,7 @@ fn record(
             .iter()
             .filter_map(|id| Some((*names.get(id)?, id)))
             .collect::<HashMap<_, _>>();
-        let expression = expression(&parameter.expression, &kind, &vocabulary);
+        let expression = expression(&parameter.expression, Some(&kind), &vocabulary);
         (ParameterDefinition::Expression(expression), value)
     };
     if let Some(role) = property(ROLE).and_then(|role| NonBlankString::new(role.to_owned())) {
@@ -337,7 +327,7 @@ fn record(
         owner: owner.cloned().map(ParameterOwner::Feature),
         position: None,
         name: Some(name),
-        kind,
+        kind: Some(kind),
         unit,
         definition,
         value,
@@ -346,6 +336,7 @@ fn record(
             LegacyDisplay::Radius => DimensionDisplay::Radius,
         }),
         tolerance: None,
+        decimals: None,
         comment: property(COMMENT).map(str::to_owned),
         native_options: NativeOptions::new(),
         source_settings,
@@ -397,33 +388,42 @@ pub(crate) fn cache(value: &LegacyValue) -> (ValueKind, Option<ParameterValue>) 
 }
 
 /// The expression `text` states for a parameter of `kind`, whose names in
-/// `vocabulary` are references to those parameters.
+/// `vocabulary` are references to those parameters. One of no stated kind has
+/// no neutral expression.
 pub(crate) fn expression(
     text: &str,
-    kind: &ValueKind,
+    kind: Option<&ValueKind>,
     vocabulary: &HashMap<&str, &ParameterId>,
 ) -> Expression {
     if let Some(node) = literal(text, kind) {
         return Expression::Neutral(Neutral(node));
     }
     match <[_; 1]>::try_from(tokens(text, vocabulary)) {
-        Ok([ExpressionToken::Reference(reference)]) => {
+        Ok([ExpressionToken::Reference(reference)]) if kind.is_some() => {
             Expression::Neutral(Neutral(Node::Reference(reference)))
         }
+        Ok([ExpressionToken::Reference(_)]) => Expression::Source {
+            dialect: ExpressionDialect::Fusion,
+            tokens: vec![ExpressionToken::Text(text.to_owned())],
+            unplaced: Vec::new(),
+        },
         Ok(token) => Expression::Source {
             dialect: ExpressionDialect::Fusion,
             tokens: token.into(),
+            unplaced: Vec::new(),
         },
         Err(tokens) => Expression::Source {
             dialect: ExpressionDialect::Fusion,
             tokens,
+            unplaced: Vec::new(),
         },
     }
 }
 
 /// The literal `text` states, where it is one number with a unit of the
 /// parameter's quantity, or a bare number of a dimensionless parameter.
-pub(crate) fn literal(text: &str, kind: &ValueKind) -> Option<Node<ParameterRef>> {
+pub(crate) fn literal(text: &str, kind: Option<&ValueKind>) -> Option<Node<ParameterRef>> {
+    let kind = kind?;
     let text = text.trim();
     let split = text
         .find(|character: char| character.is_ascii_alphabetic())

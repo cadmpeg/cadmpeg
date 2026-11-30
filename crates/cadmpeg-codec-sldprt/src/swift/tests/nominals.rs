@@ -1445,6 +1445,68 @@ fn bestfit_distance_root() -> Entity {
     root
 }
 
+/// The first side that `class` states between `first` and `second`, where the
+/// pattern `P` holds the planes `A`, `B` and `C`, and `D` is another plane.
+fn first_side_between(class: &str, first: &str, second: &str) -> Option<u32> {
+    let mut root = semantic_root();
+    let mut subfeatures = entity("GdtAppliedFeatureCollection");
+    for id in ["A", "B", "C", "D"] {
+        root.features.references.push(reference(id, "GdtPlane"));
+        root.features.entities.push(entity("GdtPlane"));
+    }
+    for id in ["A", "B", "C"] {
+        let mut applied = entity("GdtAppliedFeature");
+        applied.features.references.push(reference(id, "GdtPlane"));
+        subfeatures.related.push(RelatedObject {
+            name: format!("SubFeature{id}"),
+            class: "PrizMetrik.GdtAnalysis.GdtAppliedFeature".into(),
+            entity: applied,
+        });
+    }
+    let mut pattern = entity("GdtPattern");
+    pattern.related.push(RelatedObject {
+        name: "SubFeatures".into(),
+        class: "PrizMetrik.GdtAnalysis.GdtAppliedFeatureCollection".into(),
+        entity: subfeatures,
+    });
+    root.features.references.push(reference("P", "GdtPattern"));
+    root.features.entities.push(pattern);
+    let mut annotation = entity(class);
+    annotation.doubles.insert("Nominal".into(), 5.0);
+    annotation.features.references = [first, second]
+        .into_iter()
+        .filter(|id| !id.is_empty())
+        .map(|id| reference(id, if id == "P" { "GdtPattern" } else { "GdtPlane" }))
+        .collect();
+    root.annotations.references.push(reference("AS", class));
+    root.annotations.entities.push(annotation);
+    let annotations = project(&root);
+    let annotation = annotations
+        .iter()
+        .find(|annotation| annotation.id == pmi_id("AS").unwrap())
+        .expect("dimension");
+    let PmiDefinition::Dimension(dimension) = &annotation.definition else {
+        panic!("dimension definition");
+    };
+    dimension.first_side.map(std::num::NonZeroU32::get)
+}
+
+#[test]
+fn two_ordered_references_state_the_first_side() {
+    for class in ["GdtDistanceBetween", "GdtAngleBetween"] {
+        assert_eq!(first_side_between(class, "P", "D"), Some(3));
+        assert_eq!(first_side_between(class, "D", "P"), Some(1));
+        assert_eq!(first_side_between(class, "A", "D"), Some(1));
+        // One reference, and references that share a feature, state no sides.
+        assert_eq!(first_side_between(class, "P", ""), None);
+        assert_eq!(first_side_between(class, "P", "A"), None);
+        assert_eq!(first_side_between(class, "A", "P"), None);
+        assert_eq!(first_side_between(class, "P", "P"), None);
+    }
+    assert_eq!(first_side_between("GdtAngle", "P", "D"), None);
+    assert_eq!(first_side_between("GdtWidth", "P", "D"), None);
+}
+
 #[test]
 fn directional_bestfit_distance_uses_solved_plane_not_feature_origin() {
     let root = bestfit_distance_root();

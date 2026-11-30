@@ -163,7 +163,7 @@ fn property_xml_respects_retained_byte_limits() {
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();
     policy.limits.max_retained_bytes = 1;
-    let ctx = DecodeContext::new(&arena, &policy, cadmpeg_core::decode::DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, cadmpeg_core::decode::DecodeDepth::Design);
     assert!(matches!(
         xml::table(&ctx, source.as_bytes()),
         Err(CodecError::ResourceLimit(_))
@@ -423,7 +423,7 @@ fn saved_utf16_text_is_admitted_before_allocating_the_decoded_string() {
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();
     policy.limits.max_retained_bytes = 1;
-    let ctx = DecodeContext::new(&arena, &policy, cadmpeg_core::decode::DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, cadmpeg_core::decode::DecodeDepth::Design);
     assert!(matches!(
         xml::table(&ctx, &encoded),
         Err(CodecError::ResourceLimit(_))

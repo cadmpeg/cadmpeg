@@ -193,13 +193,6 @@ pub struct Body {
         deserialize_with = "deserialize_unstated"
     )]
     pub unstated: Option<Unstated>,
-    /// The source record this body projects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// A connected region of a body.
@@ -226,13 +219,6 @@ pub struct Region {
         deserialize_with = "deserialize_region_unstated"
     )]
     pub unstated: Option<RegionUnstated>,
-    /// The source record this region projects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 impl Region {
@@ -244,15 +230,7 @@ impl Region {
             body,
             shells,
             unstated: None,
-            native_ref: None,
         }
-    }
-
-    /// This region with `native_ref` as its source record.
-    #[must_use]
-    pub fn with_native_ref(mut self, native_ref: Option<String>) -> Self {
-        self.native_ref = native_ref;
-        self
     }
 
     /// Every shell the region names, its `shells` and then its mark's list,
@@ -353,13 +331,12 @@ impl crate::schema::EntitySchema for Region {
             body: _,
             shells: _,
             unstated: _,
-            native_ref: _,
         } = self;
         id.as_str()
     }
 }
 
-/// The child kind a record does not state in full (§5.6, Unstated children).
+/// What a record does not state in full.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName, cadmpeg_derive::StructuralOrd,
 )]
@@ -367,7 +344,7 @@ impl crate::schema::EntitySchema for Region {
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 pub enum Unstated {
-    /// A shell's face, wire edge, free vertex, or cage, or a body's region.
+    /// A record or value the source states and this record does not.
     Members,
 }
 
@@ -469,13 +446,6 @@ pub struct Shell {
         deserialize_with = "deserialize_unstated"
     )]
     pub unstated: Option<Unstated>,
-    /// The source record this shell projects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 impl Shell {
@@ -487,7 +457,6 @@ impl Shell {
             region,
             members: Vec::new(),
             unstated: None,
-            native_ref: None,
         }
     }
 
@@ -511,19 +480,6 @@ impl Shell {
                 .map(|id| ShellMember::FreeVertex { id }),
         );
         shell
-    }
-
-    /// States the shell without its member `member`, which the document no
-    /// longer holds, and marks it (§5.6, Unstated children). Returns whether
-    /// it listed `member`.
-    pub(crate) fn lose_member(&mut self, member: &str) -> bool {
-        let before = self.members.len();
-        self.members.retain(|listed| listed.as_str() != member);
-        let lost = self.members.len() != before;
-        if lost {
-            self.unstated = Some(Unstated::Members);
-        }
-        lost
     }
 
     /// Constructs a shell with one wire edge.
@@ -758,13 +714,6 @@ pub struct Face {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "deserialize_tolerance")]
     pub tolerance: Option<crate::scalar::PositiveLength>,
-    /// The source record this face projects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 impl Face {
@@ -1058,13 +1007,6 @@ pub struct Loop {
     pub face: FaceId,
     /// Vertex-only or coedge-ring boundary.
     pub boundary: LoopBoundary,
-    /// The source record this loop projects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// One ordered parameter-space representation of a coedge.
@@ -1417,13 +1359,21 @@ pub struct Coedge {
         deserialize_with = "deserialize_use_curve"
     )]
     pub use_curve: Option<CoedgeUseCurve>,
-    /// The source record this coedge projects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
+}
+
+/// Closes radial rings past the removed coedges whose successors were read.
+pub(crate) fn close_radial_rings(
+    coedges: &mut [Coedge],
+    removed: &std::collections::BTreeMap<String, CoedgeId>,
+) {
+    for coedge in coedges {
+        for _ in 0..removed.len() {
+            let Some(next) = removed.get(coedge.radial_next.as_str()) else {
+                break;
+            };
+            coedge.radial_next = next.clone();
+        }
+    }
 }
 
 /// Next and previous coedge ids from the owning loop ring.
@@ -1776,13 +1726,6 @@ pub struct Edge {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "deserialize_tolerance")]
     pub tolerance: Option<crate::scalar::PositiveLength>,
-    /// The source record this edge projects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// The start and end vertices of an edge.
@@ -1868,13 +1811,6 @@ pub struct Vertex {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "deserialize_tolerance")]
     pub tolerance: Option<crate::scalar::PositiveLength>,
-    /// The source record this vertex projects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// A position carrier for a vertex.
@@ -1893,13 +1829,6 @@ pub struct Point {
         deserialize_with = "deserialize_source_object"
     )]
     pub source_object: Option<crate::provenance::SourceObjectAssociation>,
-    /// The source record this point projects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1913,9 +1842,6 @@ struct PointWire {
     /// Source object carrying this free point, when known.
     #[serde(default, deserialize_with = "deserialize_source_object")]
     source_object: Option<crate::provenance::SourceObjectAssociation>,
-    /// The source record this point projects.
-    #[serde(default, deserialize_with = "deserialize_native_ref")]
-    native_ref: Option<String>,
 }
 
 impl Point {
@@ -1933,7 +1859,6 @@ impl Point {
             id,
             position,
             source_object,
-            native_ref: None,
         }
     }
 
@@ -1953,10 +1878,7 @@ impl TryFrom<PointWire> for Point {
     type Error = &'static str;
     fn try_from(wire: PointWire) -> Result<Self, Self::Error> {
         let position = FinitePoint3::new(wire.position).ok_or(Self::NON_FINITE_POSITION)?;
-        Ok(Self {
-            native_ref: wire.native_ref,
-            ..Self::new(wire.id, position, wire.source_object)
-        })
+        Ok(Self::new(wire.id, position, wire.source_object))
     }
 }
 
@@ -1965,7 +1887,6 @@ cadmpeg_core::named_optional_field!(
     crate::scalar::PositiveLength,
     "tolerance"
 );
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_unstated, Unstated, "unstated");
 cadmpeg_core::named_optional_field!(deserialize_region_unstated, RegionUnstated, "unstated");
 cadmpeg_core::named_optional_field!(deserialize_partial_outer, LoopId, "outer");
@@ -2451,7 +2372,6 @@ mod tests {
             id: "test:model:loop#0".try_into().unwrap(),
             face: "test:model:face#0".try_into().unwrap(),
             boundary: LoopBoundary::Ring(LoopRing::new(vec![coedge.clone()], Vec::new()).unwrap()),
-            native_ref: None,
         };
         let before = loop_.clone();
         assert!(loop_.replace_ring(Vec::new(), Vec::new()).is_err());
@@ -2499,7 +2419,6 @@ mod tests {
             boundary: LoopBoundary::Ring(
                 super::LoopRing::new(vec![coedge.id.clone()], Vec::new()).unwrap(),
             ),
-            native_ref: None,
         };
         assert_eq!(
             coedge_ring_neighbors(std::slice::from_ref(&loop_), &coedge),
@@ -2902,7 +2821,6 @@ mod tests {
                     id: id.clone(),
                     position: coordinates,
                     source_object: None,
-                    native_ref: None,
                 }),
                 Err(Point::NON_FINITE_POSITION)
             );
@@ -2934,7 +2852,6 @@ mod tests {
                 id: PointId::mint("t:model:point#0").expect("identity grammar"),
                 position: Point3::new(f64::INFINITY, 0.0, 0.0),
                 source_object: None,
-                native_ref: None,
             }),
             Err("point position coordinates must be finite")
         );

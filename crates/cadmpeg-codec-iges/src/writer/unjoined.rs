@@ -109,13 +109,11 @@ pub(super) fn unjoined_open_shells(
             .regions
             .iter_mut()
             .find(|region| region.id == kept_region)?;
-        let native_ref = region.native_ref.take();
         *region = Region::new(
             kept_region.clone(),
             body.id.clone(),
             vec![kept_shell.clone()],
-        )
-        .with_native_ref(native_ref);
+        );
         let mut bodies = Vec::new();
         for (ordinal, face) in faces.iter().enumerate().skip(1) {
             let body_id = BodyId::try_from(format!("{}{RESTATED}{ordinal}", body.id)).ok()?;

@@ -411,7 +411,7 @@ pub(crate) fn derive(
             };
             let Some(class) = entity.compact_class.as_ref().filter(|class| {
                 SEGMENTED_CLASSES.contains(&class.name.as_str())
-                    || crate::design_v11::classes::boolean_op(&class.name).is_some()
+                    || crate::design_v11::classes::boolean(&class.name).is_some()
             }) else {
                 continue;
             };

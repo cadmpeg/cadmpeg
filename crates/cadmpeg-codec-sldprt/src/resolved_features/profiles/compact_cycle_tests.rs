@@ -32,15 +32,17 @@ fn compact_cycle_projection_orders_closed_cycle() {
     let mut sketches = Vec::new();
     let mut entities = Vec::new();
     let mut losses = Vec::new();
-    super::project_compact_sketch_profiles(
-        &ctx,
-        &mut features,
-        &mut sketches,
-        &mut entities,
-        std::slice::from_ref(&history),
-        std::slice::from_ref(&lane),
-        &mut losses,
-    )
+    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
+        super::project_compact_sketch_profiles(
+            &ctx,
+            read_nodes,
+            &mut sketches,
+            &mut entities,
+            std::slice::from_ref(&history),
+            std::slice::from_ref(&lane),
+            &mut losses,
+        )
+    })
     .unwrap();
     let expected = (features, sketches, entities, losses);
     assert_eq!(expected.1.len(), 1);
@@ -67,8 +69,9 @@ fn compact_cycle_projection_orders_closed_cycle() {
 /// it.
 #[test]
 fn the_configuration_pass_reads_no_compact_sketch_beside_its_marker_sketch() {
+    use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, SketchFeatureBinding};
-    use cadmpeg_ir::sketches::{Sketch, SketchId, SketchPlacement, SketchProfiles};
+    use cadmpeg_ir::sketches::SketchId;
 
     let (history, lane, feature) =
         super::detached_legacy_sketch_tests::compact_profile_projection_fixture();
@@ -83,15 +86,17 @@ fn the_configuration_pass_reads_no_compact_sketch_beside_its_marker_sketch() {
         let mut features = [feature.clone()];
         let mut entities = Vec::new();
         let mut losses = Vec::new();
-        super::project_compact_sketch_profiles(
-            &ctx,
-            &mut features,
-            sketches,
-            &mut entities,
-            std::slice::from_ref(&history),
-            std::slice::from_ref(&lane),
-            &mut losses,
-        )
+        crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
+            super::project_compact_sketch_profiles(
+                &ctx,
+                read_nodes,
+                sketches,
+                &mut entities,
+                std::slice::from_ref(&history),
+                std::slice::from_ref(&lane),
+                &mut losses,
+            )
+        })
         .unwrap();
         let [feature] = features;
         (feature, entities, losses)
@@ -112,7 +117,6 @@ fn the_configuration_pass_reads_no_compact_sketch_beside_its_marker_sketch() {
         id: markers.clone(),
         name: None,
         configuration: None,
-        visible: None,
         placement: SketchPlacement::Unresolved {},
         profiles: SketchProfiles::default(),
         native_ref: None,

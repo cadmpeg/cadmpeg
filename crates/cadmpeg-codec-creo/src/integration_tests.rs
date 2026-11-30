@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end Creo decode contracts.
 
+mod general_tolerance;
 mod pmi;
 
 use cadmpeg_test_support::EditableDecodeResult;
@@ -62,6 +63,40 @@ fn nist_ctc_01_brep_agrees_with_its_step_twin() {
     nist_ctc_01_disjoint_planar_regions_keep_their_bores(&result);
     nist_ctc_01_closed_solid_volume_accounts_for_native_blind_cut(&result);
     pmi::nist_ctc_01_transfers_geometric_tolerance_types_and_magnitudes(result.ir());
+    nist_ctc_01_definition_states_its_general_tolerance(result.ir());
+}
+
+/// The binary record: 0.1 for one decimal place to 1e-6 for six, and half a
+/// degree from one decimal place on.
+fn nist_ctc_01_definition_states_its_general_tolerance(ir: &cadmpeg_ir::CadIr) {
+    use cadmpeg_ir::products::{AngularGeneral, LinearGeneral};
+
+    let stated: Vec<_> = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter_map(|definition| definition.general_tolerance.as_ref())
+        .collect();
+    let [general] = stated.as_slice() else {
+        panic!("one definition states a general tolerance: {stated:?}");
+    };
+    let Some(LinearGeneral::ByDecimals(linear)) = &general.linear else {
+        panic!("lengths follow the decimals: {general:?}");
+    };
+    let Some(AngularGeneral::ByDecimals(angular)) = &general.angular else {
+        panic!("angles follow the decimals: {general:?}");
+    };
+    let linear_at = |decimals| 0.1_f64.powi(decimals);
+    let angular_at = |_| 0.5_f64.to_radians();
+    let rules: [(_, &dyn Fn(i32) -> f64); 2] = [(linear, &linear_at), (angular, &angular_at)];
+    for (rule, deviation) in rules {
+        assert_eq!(rule.keys().copied().collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
+        for (decimals, stated) in rule {
+            let expected = deviation(i32::from(*decimals));
+            assert!((stated.upper.get() - expected).abs() <= 1e-12);
+            assert!((stated.lower.get() + expected).abs() <= 1e-12);
+        }
+    }
 }
 
 fn closed_plane_brep() -> Vec<u8> {

@@ -3,7 +3,6 @@
 
 use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::parameters::ParameterValue;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 use crate::design::PmDcParameter;
 use crate::feature::history_views::StateLimit;
@@ -373,58 +372,6 @@ pub(crate) fn wrapper_used_earlier(
                 .any(|reference| reference.record_ordinal() == Some(wrapper))
         })
         .any(|other| position(other).is_none_or(|at| at < own))
-}
-
-/// Whether `definition` is a surface loft that keeps a native section
-/// selection.
-pub(crate) fn has_native_section(definition: &FeatureDefinition) -> bool {
-    use cadmpeg_ir::features::profiles::{LoftSection, PlanarProfileRef, ProfileRef};
-    matches!(definition,
-        FeatureDefinition::Operation(FeatureOperation::Loft { sections, solid: false, .. })
-            if sections.iter().any(|section| matches!(section,
-                LoftSection::Profile(ProfileRef::Planar(PlanarProfileRef::Native(_))))))
-}
-
-/// Whether `definition` is the neutral form of a positional surface loft.
-pub(crate) fn matches_surface_definition(definition: &FeatureDefinition) -> bool {
-    matches!(definition,
-        FeatureDefinition::Operation(FeatureOperation::Loft {
-            sections,
-            guidance: cadmpeg_ir::features::LoftGuidance::Guides(guides),
-            op: cadmpeg_ir::features::operation_settings::BooleanOp::NewBody,
-            closed: false,
-            solid: false,
-            ruled: false,
-            linearize: false,
-            max_degree: None,
-            allow_multi_profile_faces: None,
-        }) if sections.len() == 2 && guides.is_empty()
-    )
-}
-
-pub(crate) fn matches_definition(definition: &FeatureDefinition, expected: BooleanOp) -> bool {
-    matches!(definition,
-        FeatureDefinition::Operation(FeatureOperation::Loft {
-            sections,
-            guidance: cadmpeg_ir::features::LoftGuidance::Guides(guides),
-            op,
-            closed: false,
-            solid: true,
-            ruled: false,
-            linearize: false,
-            max_degree: None,
-            allow_multi_profile_faces: None,
-        }) if sections.len() == 2 && guides.is_empty() && *op == expected
-    )
-}
-
-pub(crate) fn validates<'a>(
-    source: &PmDcFeature,
-    definition: &FeatureDefinition,
-    property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-    parameter: impl Fn(PmDcReference) -> Option<(&'a PmDcParameter, &'a ParameterValue)>,
-) -> bool {
-    sections(source, property, parameter).is_ok_and(|(_, op)| matches_definition(definition, op))
 }
 
 #[cfg(test)]

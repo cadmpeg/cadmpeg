@@ -78,7 +78,7 @@ fn procedural_carriers_do_not_share_solved_carrier_keys() {
 #[test]
 fn chart_key_records_shared_support_state_independently_of_allocation() {
     let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let surface = SurfaceGeometry::Solved(plane());
     let spine = line();
     let blend = || {
@@ -112,7 +112,7 @@ fn a_reused_fit_replays_admission_and_reruns_at_the_original_refusal() {
             ..ResourceLimits::default()
         },
     };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let replay = ReplaySolves::default();
     let memo = RefCell::new(Memo::default());
     let calls = Cell::new(0);

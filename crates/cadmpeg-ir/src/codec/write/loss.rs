@@ -80,6 +80,9 @@ pub(crate) enum ExportLossCode {
     FitRestated,
     /// A fit is written without a tolerance (§5.12).
     FitDropped,
+    /// A dimension that states a general tolerance is written without that
+    /// tolerance (§8.1).
+    GeneralToleranceDropped,
     /// A feature is written as an equivalent construction of the target's own
     /// features (§3.4, Lowering a typed operation).
     FeatureLowered,
@@ -120,6 +123,7 @@ impl ExportLossCode {
             Self::DefinitionPlaced => "definition.placed",
             Self::FitRestated => "fit.restated",
             Self::FitDropped => "fit.dropped",
+            Self::GeneralToleranceDropped => "general_tolerance.dropped",
             Self::FeatureLowered => "feature.lowered",
             Self::DependencyCycleBroken => "dependency.cycle-broken",
             Self::OutputUnwritten => "output.unwritten",
@@ -144,6 +148,7 @@ impl ExportLossCode {
             | Self::SourceDropped
             | Self::DefinitionPlaced
             | Self::FitDropped
+            | Self::GeneralToleranceDropped
             | Self::DependencyCycleBroken
             | Self::RecordUnheld => Severity::Warning,
             Self::ParameterRenamed
@@ -186,6 +191,7 @@ impl ExportLossCode {
             | Self::ValueQuantized
             | Self::FitRestated
             | Self::FitDropped
+            | Self::GeneralToleranceDropped
             | Self::FeatureLowered
             | Self::DependencyCycleBroken => return LossTaxonomy::ParametricRecordOmitted,
         };
@@ -225,7 +231,7 @@ impl ExportLossCode {
             EntityKind::Drawing | EntityKind::DeclaredMeasure => {
                 LossTaxonomy::MetadataNotTransferred
             }
-            EntityKind::SemanticAnnotation | EntityKind::PmiAnnotation => LossTaxonomy::PmiOmitted,
+            EntityKind::PmiAnnotation => LossTaxonomy::PmiOmitted,
             EntityKind::Tessellation => LossTaxonomy::TessellationOmitted,
             EntityKind::PointCloud => LossTaxonomy::PointCloudOmitted,
             EntityKind::HistoryBody
@@ -241,8 +247,10 @@ impl ExportLossCode {
             | EntityKind::DesignParameter
             | EntityKind::DesignSpreadsheet
             | EntityKind::DesignSheetMetalRule
+            | EntityKind::DesignProgram
             | EntityKind::DesignConfiguration
             | EntityKind::DesignArrangement
+            | EntityKind::DesignPublication
             | EntityKind::DesignEvaluation => LossTaxonomy::ParametricRecordOmitted,
             EntityKind::Appearance | EntityKind::AppearanceBinding => {
                 LossTaxonomy::MaterialNotTransferred
@@ -257,6 +265,17 @@ impl ExportLossCode {
             | EntityKind::Articulation
             | EntityKind::PhysicsScene
             | EntityKind::SolverSettings => LossTaxonomy::PhysicsNotTransferred,
+            EntityKind::ProcessSetup
+            | EntityKind::ProcessOperation
+            | EntityKind::ProcessFeature
+            | EntityKind::ProcessGroup
+            | EntityKind::ProcessTool
+            | EntityKind::ProcessPreset
+            | EntityKind::ProcessMachine
+            | EntityKind::ProcessProgram
+            | EntityKind::ProcessParameter
+            | EntityKind::ProcessToolpath
+            | EntityKind::ProcessState => LossTaxonomy::ProcessRecordOmitted,
         }
     }
 
@@ -466,6 +485,24 @@ where
     listed(ExportLossCode::FitDropped, format, reason, ids)
 }
 
+/// `export:general_tolerance.dropped`: the annotation is written without the
+/// general tolerance of its context definition (§8.1).
+///
+/// `definition` is that definition's id where the targets name one.
+#[must_use]
+pub fn general_tolerance_dropped(
+    format: &str,
+    annotation: &str,
+    definition: Option<&str>,
+) -> LossNote {
+    ExportLossCode::GeneralToleranceDropped.note(match definition {
+        Some(definition) => {
+            format!("{format} writes {annotation} without the general tolerance of {definition}")
+        }
+        None => format!("{format} writes {annotation} without its general tolerance"),
+    })
+}
+
 /// `export:feature.lowered`: the writer writes these features as equivalent
 /// constructions of the target's own features (§3.4, Lowering a typed operation).
 #[must_use]
@@ -632,7 +669,10 @@ fn untyped_records(fidelity: Option<&SourceFidelity>) -> Vec<String> {
     fidelity
         .into_iter()
         .flat_map(SourceFidelity::retained_records)
-        .filter(|(_, record)| !record.untyped().is_empty())
+        .filter(|(id, record)| {
+            !record.untyped().is_empty()
+                && !fidelity.is_some_and(|source| source.cadir_stubs.contains(id.as_str()))
+        })
         .map(|(id, record)| format!("{id} ({})", class_list(record.untyped())))
         .collect()
 }

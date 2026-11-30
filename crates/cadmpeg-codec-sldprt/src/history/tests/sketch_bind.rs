@@ -92,7 +92,7 @@ fn decode_binds_profile_stream_by_feature_object_interval() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
 
@@ -129,7 +129,7 @@ fn decode_binds_uniquely_enclosed_profile_stream_to_sweep() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sweep Name="Sketch1" Type="Sweep"/></Keywords>"#,
     ));
 
@@ -189,7 +189,7 @@ fn sweep_with_enclosed_general_curve_profiles(count: usize, alternate: bool) -> 
     }
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         if alternate {
             br#"<Keywords><Configuration Name="Default"/><Configuration Name="Alternate"/><Sweep Name="Sweep" Type="Sweep" id="137"/></Keywords>"#
         } else {
@@ -276,7 +276,7 @@ fn decode_does_not_bind_ambiguous_enclosed_profile_streams_to_sweep() {
     let mut source = sldprt_with_nested_sketch_profiles(&triangle_body(), 2);
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sweep Name="Sketch1" Type="Sweep"/></Keywords>"#,
     ));
 
@@ -305,7 +305,7 @@ fn decode_binds_uniquely_enclosed_profile_stream_to_extrusion() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Sketch1" Type="Boss-Extrude"><Dimension Name="D1">25</Dimension></Extrusion></Keywords>"#,
     ));
 
@@ -338,7 +338,7 @@ fn decode_binds_configuration_sketch_state_after_geometry_projection() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default" id="0"/><Sketch Name="Sketch1" Type="Sketch" id="0"/></Keywords>"#,
     ));
 
@@ -369,7 +369,7 @@ fn decode_does_not_bind_ambiguous_enclosed_profile_streams_to_extrusion() {
     let mut source = sldprt_with_nested_sketch_profiles(&triangle_body(), 2);
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Sketch1" Type="Boss-Extrude"><Dimension Name="D1">25</Dimension></Extrusion></Keywords>"#,
     ));
 
@@ -399,7 +399,7 @@ fn decode_binds_unique_sketch_history_to_profile_consumers() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Profile" Type="Sketch" id="21"/><Rib Name="Web" Type="Rib" id="22" Profile="21" Direction="0,1,0" BothSides="false" Operation="Join"><Dimension Name="Thickness">2mm</Dimension></Rib></Keywords>"#,
     ));
     let decoded = EditableDecodeResult::from(
@@ -452,27 +452,27 @@ fn decode_binds_unique_sketch_history_to_profile_consumers() {
 fn matching_numbered_sketch_alias_binds_the_base_geometry() {
     use std::collections::BTreeMap;
 
+    use crate::design_read::sketches::Sketch;
     use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
     use cadmpeg_ir::features::operation_settings::BooleanOp;
     use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::sketches::{Sketch, SketchId};
+    use cadmpeg_ir::sketches::SketchId;
 
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let sketch = Sketch {
         id: sketch_id.clone(),
         name: Some("Profile".into()),
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![vec![
-            cadmpeg_ir::sketches::SketchEntityUse {
+        profiles: crate::design_read::sketches::SketchProfiles::try_from(vec![vec![
+            crate::design_read::sketches::SketchEntityUse {
                 entity: cadmpeg_ir::sketches::SketchEntityId::mint(
                     "synthetic:test:id#sketch:entity",
                 )
@@ -578,7 +578,17 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
         ],
     };
 
-    crate::history::bind::bind_unique_sketch_feature(&mut features, &[sketch], &[history]);
+    let bindings = crate::test_support::design_read::on_nodes(&mut features, |nodes| {
+        let bindings =
+            crate::history::bind::bind_unique_sketch_feature(nodes, &[sketch], &[history]);
+        let repeats = nodes.iter().map(|node| node.repeats.as_ref());
+        assert_eq!(
+            repeats.collect::<Vec<_>>(),
+            [None, Some(&nodes[0].id), None, None]
+        );
+        bindings
+    });
+    crate::history::bind::bind_sketch_consumers(&mut features, &bindings);
 
     assert!(matches!(
         features[1].evaluation.definition(),
@@ -618,7 +628,7 @@ fn decode_binds_multiple_sketch_history_nodes_by_exact_name() {
     let mut source = sldprt_with_nested_nurbs_sketches(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="feature input spline sketch" Type="Sketch" id="21"/><Sketch Name="feature input rational spline sketch" Type="Sketch" id="22"/><Sweep Name="Pipe" Type="Sweep" id="23" Profile="21" Path="22" Operation="NewBody"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -681,7 +691,7 @@ fn decode_does_not_bind_duplicate_sketch_names_by_order() {
     ));
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Duplicate" Type="Sketch" id="21"/><Sketch Name="Duplicate" Type="Sketch" id="22"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -839,31 +849,31 @@ fn bound_sketch_and_consumer(
 
 fn sketch_with_profiles(
     id: &cadmpeg_ir::sketches::SketchId,
-    profiles: Vec<Vec<cadmpeg_ir::sketches::SketchEntityUse>>,
-) -> cadmpeg_ir::sketches::Sketch {
+    profiles: Vec<Vec<crate::design_read::sketches::SketchEntityUse>>,
+) -> crate::design_read::sketches::Sketch {
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    cadmpeg_ir::sketches::Sketch {
+    crate::design_read::sketches::Sketch {
         id: id.clone(),
         name: Some("Profile".into()),
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(profiles).unwrap(),
+        profiles: crate::design_read::sketches::SketchProfiles::try_from(profiles).unwrap(),
         native_ref: None,
     }
 }
 
 #[test]
 fn feature_profile_takes_the_profiled_sketch_of_its_bound_sketch_feature() {
+    use crate::design_read::sketches::SketchEntityUse;
     use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchEntityUse, SketchId};
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let sketch = sketch_with_profiles(

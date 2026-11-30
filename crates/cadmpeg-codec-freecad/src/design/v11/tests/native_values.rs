@@ -2,8 +2,7 @@
 
 use std::io::Cursor;
 
-use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
 use cadmpeg_ir::{Codec, DecodeOptions};
@@ -88,12 +87,17 @@ fn binder_anchors_follow_body_and_group_order() {
             .iter()
             .find(|f| f.id.as_str().ends_with("#Bind"))
             .unwrap();
-        let FeatureOperation::Native { native_options, .. } = &feature.definition.operation else {
+        let FeatureOperation::Stored {
+            origin: StoredOrigin::Linked(link),
+            ..
+        } = &feature.definition.operation
+        else {
             panic!("{case}")
         };
         match expected {
             None => {
-                assert!(!native_options.contains_key("fcstd:Support"), "{case}");
+                assert_eq!(link.source, None, "{case}");
+                assert!(feature.unstated.is_some(), "{case}");
                 assert!(
                     result
                         .report()
@@ -107,10 +111,7 @@ fn binder_anchors_follow_body_and_group_order() {
                 );
             }
             Some(expected) => {
-                let NativeOption::OrderedSelection(selection) = &native_options["fcstd:Support"]
-                else {
-                    panic!("{case}")
-                };
+                let selection = link.source.as_ref().unwrap();
                 match expected {
                     "input" => assert_eq!(selection.at, Anchor::Input, "{case}"),
                     "current" => assert_eq!(selection.at, Anchor::Current, "{case}"),
@@ -126,7 +127,7 @@ fn binder_anchors_follow_body_and_group_order() {
 }
 
 #[test]
-fn binder_keeps_unresolved_support_in_order_and_charges_it() {
+fn binder_keeps_unresolved_support_and_charges_it() {
     let xml = document(
         r#"<XLink name="First" sub="Face1"/><XLink file="external.FCStd" name="Remote" sub="Edge2"/>"#,
         "<Link value=\"First\"/><Link value=\"Sketch\"/><Link value=\"Bind\"/>",
@@ -143,18 +144,28 @@ fn binder_keeps_unresolved_support_in_order_and_charges_it() {
         .iter()
         .find(|f| f.id.as_str().ends_with("#Bind"))
         .unwrap();
-    let FeatureOperation::Native { native_options, .. } = &feature.definition.operation else {
+    let FeatureOperation::Stored {
+        origin: StoredOrigin::Linked(link),
+        ..
+    } = &feature.definition.operation
+    else {
         panic!()
     };
-    let NativeOption::OrderedSelection(selection) = &native_options["fcstd:Support"] else {
+    let Some(Picks::Named(picks)) = link.source.as_ref().map(|source| &source.picks) else {
         panic!()
     };
-    let Picks::Named(picks) = &selection.picks else {
+    let [remote, local] = picks.as_slice() else {
         panic!()
     };
-    assert!(
-        matches!(picks.as_slice(), [first, second] if matches!(first.target, PickTarget::Native { within: Some(_) }) && matches!(second.target, PickTarget::Native { within: None }) && second.native.as_ref().is_some_and(|name| matches!(&name.value, cadmpeg_ir::design::names::NativeNameValue::Text(value) if value.as_str() == "Remote.Edge2")))
-    );
+    assert!(matches!(
+        local.target,
+        PickTarget::Native { within: Some(_) }
+    ));
+    assert!(matches!(remote.target, PickTarget::Native { within: None }));
+    assert!(remote.native.as_ref().is_some_and(|name| matches!(
+        &name.value,
+        cadmpeg_ir::design::names::NativeNameValue::Text(value) if value.as_str() == "Remote.Edge2"
+    )));
     assert!(result
         .report()
         .losses

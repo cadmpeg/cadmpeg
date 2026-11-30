@@ -526,13 +526,6 @@ fn schema_configuration_productions_retain_exact_same_graph_incidence() {
         ),
         0
     );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::TRANSFERRED_CONFIGURATION_COUNT.as_str()
-        ),
-        0
-    );
     assert!(decoded.ir().model.configurations.is_empty());
 }
 

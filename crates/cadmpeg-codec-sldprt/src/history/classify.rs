@@ -3,11 +3,11 @@
 
 use crate::classification::{
     classify, classify_type_token, classify_xml_element, native_object_class,
-    principal_plane_with_siblings, FeatureClass, NativeClassKind,
+    principal_plane_with_siblings, FeatureClass, NativeClassKind, TreeNodeRole,
 };
 use crate::records::{Feature, FeatureContent};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
+use cadmpeg_ir::design::options::BooleanOp;
+use cadmpeg_ir::features::operation_settings::BooleanOp as DecodedOp;
 use std::collections::HashMap;
 
 use crate::history::literals::{parse_boolean_op, parse_dimension_length_mm};
@@ -17,7 +17,7 @@ pub(super) fn is_custom_property(feature: &Feature) -> bool {
     feature.xml_tag.eq_ignore_ascii_case("CustomProperty")
 }
 
-pub(super) fn is_semantic_note(feature: &Feature) -> bool {
+pub(super) fn is_note(feature: &Feature) -> bool {
     feature.xml_tag.eq_ignore_ascii_case("Note")
         && feature.kind.eq_ignore_ascii_case("Note")
         && feature.text.as_ref().is_some_and(|text| !text.is_empty())
@@ -52,7 +52,7 @@ impl<'a> HistoryMetadata<'a> {
 
     pub(crate) fn contains(&self, feature: &Feature) -> bool {
         if is_custom_property(feature)
-            || is_semantic_note(feature)
+            || is_note(feature)
             || is_attribute_definition(feature)
             || matches!(
                 feature.input_class.as_deref(),
@@ -78,7 +78,7 @@ impl<'a> HistoryMetadata<'a> {
 pub(crate) fn feature_tree_node_role(
     feature: &Feature,
     history_features: &[Feature],
-) -> Option<FeatureTreeNodeRole> {
+) -> Option<TreeNodeRole> {
     reserved_feature_tree_node_role(feature, history_features)
         .or_else(|| native_object_class(feature.input_class.as_deref()?).tree_node())
         .or_else(|| equation_container_role(feature))
@@ -91,17 +91,17 @@ pub(super) const EQUATION_DRIVEN_TOKEN: &str = "EquationDriven";
 ///
 /// The token is a role code: it identifies the container without a native class
 /// or a reserved source identifier.
-fn equation_container_role(feature: &Feature) -> Option<FeatureTreeNodeRole> {
+fn equation_container_role(feature: &Feature) -> Option<TreeNodeRole> {
     (feature.input_class.is_none()
         && feature.xml_tag.eq_ignore_ascii_case("Feature")
         && feature.kind.eq_ignore_ascii_case(EQUATION_DRIVEN_TOKEN))
-    .then_some(FeatureTreeNodeRole::Equations)
+    .then_some(TreeNodeRole::Equations)
 }
 
 fn reserved_feature_tree_node_role(
     feature: &Feature,
     history_features: &[Feature],
-) -> Option<FeatureTreeNodeRole> {
+) -> Option<TreeNodeRole> {
     let layout = feature_manager_layout(history_features)?;
     if !classless_builtin_node(feature) {
         return None;
@@ -109,70 +109,70 @@ fn reserved_feature_tree_node_role(
     let source = feature.source_id?.value();
     match (layout, feature.xml_tag.as_str(), source) {
         (FeatureManagerLayout::Current, tag, Some(1)) if tag.eq_ignore_ascii_case("Feature") => {
-            Some(FeatureTreeNodeRole::Annotations)
+            Some(TreeNodeRole::Annotations)
         }
         (FeatureManagerLayout::Current, tag, Some(5)) if tag.eq_ignore_ascii_case("Sketch") => {
-            Some(FeatureTreeNodeRole::ModelOrigin)
+            Some(TreeNodeRole::ModelOrigin)
         }
         (FeatureManagerLayout::Current, tag, Some(6)) if tag.eq_ignore_ascii_case("Feature") => {
-            Some(FeatureTreeNodeRole::LightsAndCameras)
+            Some(TreeNodeRole::LightsAndCameras)
         }
         (FeatureManagerLayout::Current, tag, Some(12)) if tag.eq_ignore_ascii_case("Feature") => {
-            Some(FeatureTreeNodeRole::AmbientLight)
+            Some(TreeNodeRole::AmbientLight)
         }
         (FeatureManagerLayout::Current, tag, Some(13..=15))
             if tag.eq_ignore_ascii_case("Feature") =>
         {
-            Some(FeatureTreeNodeRole::DirectionalLight)
+            Some(TreeNodeRole::DirectionalLight)
         }
         (FeatureManagerLayout::Legacy, tag, Some(2)) if tag.eq_ignore_ascii_case("Feature") => {
-            Some(FeatureTreeNodeRole::LightsAndCameras)
+            Some(TreeNodeRole::LightsAndCameras)
         }
         (FeatureManagerLayout::Legacy, tag, Some(7)) if tag.eq_ignore_ascii_case("Feature") => {
-            Some(FeatureTreeNodeRole::AmbientLight)
+            Some(TreeNodeRole::AmbientLight)
         }
         (FeatureManagerLayout::Legacy, tag, Some(8)) if tag.eq_ignore_ascii_case("Feature") => {
-            Some(FeatureTreeNodeRole::DirectionalLight)
+            Some(TreeNodeRole::DirectionalLight)
         }
         (
             FeatureManagerLayout::LightsAtSix | FeatureManagerLayout::FoldersAtSeven,
             tag,
             Some(6),
-        ) if tag.eq_ignore_ascii_case("Feature") => Some(FeatureTreeNodeRole::LightsAndCameras),
+        ) if tag.eq_ignore_ascii_case("Feature") => Some(TreeNodeRole::LightsAndCameras),
         (FeatureManagerLayout::LightsAtSix, tag, Some(7))
             if tag.eq_ignore_ascii_case("Feature") =>
         {
-            Some(FeatureTreeNodeRole::AmbientLight)
+            Some(TreeNodeRole::AmbientLight)
         }
         (FeatureManagerLayout::LightsAtSix, tag, Some(8))
             if tag.eq_ignore_ascii_case("Feature") =>
         {
-            Some(FeatureTreeNodeRole::DirectionalLight)
+            Some(TreeNodeRole::DirectionalLight)
         }
         (FeatureManagerLayout::FoldersAtSeven, tag, Some(10))
             if tag.eq_ignore_ascii_case("Feature") =>
         {
-            Some(FeatureTreeNodeRole::AmbientLight)
+            Some(TreeNodeRole::AmbientLight)
         }
         (FeatureManagerLayout::FoldersAtSeven, tag, Some(11 | 12))
             if tag.eq_ignore_ascii_case("Feature") =>
         {
-            Some(FeatureTreeNodeRole::DirectionalLight)
+            Some(TreeNodeRole::DirectionalLight)
         }
         (FeatureManagerLayout::OriginAtSix, tag, Some(2))
             if tag.eq_ignore_ascii_case("Feature") =>
         {
-            Some(FeatureTreeNodeRole::LightsAndCameras)
+            Some(TreeNodeRole::LightsAndCameras)
         }
         (FeatureManagerLayout::OriginAtSix, tag, Some(7))
             if tag.eq_ignore_ascii_case("Feature") =>
         {
-            Some(FeatureTreeNodeRole::AmbientLight)
+            Some(TreeNodeRole::AmbientLight)
         }
         (FeatureManagerLayout::OriginAtSix, tag, Some(8))
             if tag.eq_ignore_ascii_case("Feature") =>
         {
-            Some(FeatureTreeNodeRole::DirectionalLight)
+            Some(TreeNodeRole::DirectionalLight)
         }
         (_, tag, _)
             if tag.eq_ignore_ascii_case("Feature")
@@ -180,10 +180,10 @@ fn reserved_feature_tree_node_role(
                     feature,
                     history_features,
                     layout,
-                    FeatureTreeNodeRole::AmbientLight,
+                    TreeNodeRole::AmbientLight,
                 ) =>
         {
-            Some(FeatureTreeNodeRole::AmbientLight)
+            Some(TreeNodeRole::AmbientLight)
         }
         (_, tag, _)
             if tag.eq_ignore_ascii_case("Feature")
@@ -191,15 +191,13 @@ fn reserved_feature_tree_node_role(
                     feature,
                     history_features,
                     layout,
-                    FeatureTreeNodeRole::DirectionalLight,
+                    TreeNodeRole::DirectionalLight,
                 ) =>
         {
-            Some(FeatureTreeNodeRole::DirectionalLight)
+            Some(TreeNodeRole::DirectionalLight)
         }
-        (_, tag, None) if tag.eq_ignore_ascii_case("Feature") => {
-            Some(FeatureTreeNodeRole::SheetMetal)
-        }
-        (_, _, _) if empty_feature_tree_node(feature) => Some(FeatureTreeNodeRole::ExplodedViews),
+        (_, tag, None) if tag.eq_ignore_ascii_case("Feature") => Some(TreeNodeRole::SheetMetal),
+        (_, _, _) if empty_feature_tree_node(feature) => Some(TreeNodeRole::ExplodedViews),
         _ => None,
     }
 }
@@ -222,10 +220,10 @@ fn classless_or_scene_builtin_node(feature: &Feature) -> bool {
             matches!(
                 native_object_class(class).tree_node(),
                 Some(
-                    FeatureTreeNodeRole::AmbientLight
-                        | FeatureTreeNodeRole::DirectionalLight
-                        | FeatureTreeNodeRole::PointLight
-                        | FeatureTreeNodeRole::SpotLight
+                    TreeNodeRole::AmbientLight
+                        | TreeNodeRole::DirectionalLight
+                        | TreeNodeRole::PointLight
+                        | TreeNodeRole::SpotLight
                 )
             )
         })
@@ -307,23 +305,23 @@ fn repeated_builtin_node_kind(
     feature: &Feature,
     features: &[Feature],
     layout: FeatureManagerLayout,
-    role: FeatureTreeNodeRole,
+    role: TreeNodeRole,
 ) -> bool {
     let reserved_source = match (layout, role) {
         (
             FeatureManagerLayout::OriginAtSix | FeatureManagerLayout::LightsAtSix,
-            FeatureTreeNodeRole::AmbientLight,
+            TreeNodeRole::AmbientLight,
         ) => 7,
         (
             FeatureManagerLayout::OriginAtSix | FeatureManagerLayout::LightsAtSix,
-            FeatureTreeNodeRole::DirectionalLight,
+            TreeNodeRole::DirectionalLight,
         ) => 8,
-        (FeatureManagerLayout::FoldersAtSeven, FeatureTreeNodeRole::AmbientLight) => 10,
-        (FeatureManagerLayout::FoldersAtSeven, FeatureTreeNodeRole::DirectionalLight) => 11,
-        (FeatureManagerLayout::Legacy, FeatureTreeNodeRole::AmbientLight) => 7,
-        (FeatureManagerLayout::Legacy, FeatureTreeNodeRole::DirectionalLight) => 8,
-        (FeatureManagerLayout::Current, FeatureTreeNodeRole::AmbientLight) => 12,
-        (FeatureManagerLayout::Current, FeatureTreeNodeRole::DirectionalLight) => 13,
+        (FeatureManagerLayout::FoldersAtSeven, TreeNodeRole::AmbientLight) => 10,
+        (FeatureManagerLayout::FoldersAtSeven, TreeNodeRole::DirectionalLight) => 11,
+        (FeatureManagerLayout::Legacy, TreeNodeRole::AmbientLight) => 7,
+        (FeatureManagerLayout::Legacy, TreeNodeRole::DirectionalLight) => 8,
+        (FeatureManagerLayout::Current, TreeNodeRole::AmbientLight) => 12,
+        (FeatureManagerLayout::Current, TreeNodeRole::DirectionalLight) => 13,
         _ => return false,
     };
     let mut anchors = features.iter().filter(|candidate| {
@@ -368,7 +366,7 @@ pub(super) fn is_extrude(feature: &Feature) -> bool {
 }
 
 /// The sole distinct Keywords dimension of a feature.
-pub(super) fn source_depth(feature: &Feature) -> Option<&str> {
+pub(crate) fn source_depth(feature: &Feature) -> Option<&str> {
     let mut source_dimensions = feature.content.iter().filter_map(|content| match content {
         FeatureContent::Dimension(name) => Some(name.as_str()),
         FeatureContent::Feature(_) | FeatureContent::Text(_) => None,
@@ -379,7 +377,7 @@ pub(super) fn source_depth(feature: &Feature) -> Option<&str> {
 }
 
 /// The classless Keywords `Extrusion` element.
-pub(super) fn is_legacy_history_extrusion(feature: &Feature) -> bool {
+pub(crate) fn is_legacy_history_extrusion(feature: &Feature) -> bool {
     feature.input_class.is_none()
         && feature.xml_tag.eq_ignore_ascii_case("Extrusion")
         && source_depth(feature).is_some()
@@ -398,7 +396,26 @@ pub(crate) fn has_default_extrusion_operation(feature: &Feature) -> bool {
         && extrude_feature_op(feature).is_none()
 }
 
-pub(super) fn extrude_feature_op(feature: &Feature) -> Option<BooleanOp> {
+/// Whether the classless Keywords `Extrusion` element `feature` joins because
+/// one of `candidates` is an earlier sketch.
+pub(crate) fn joins_by_default<'a>(
+    feature: &Feature,
+    candidates: impl IntoIterator<Item = &'a Feature>,
+) -> bool {
+    let id = |source: FeatureSource| source.value().map_or(-1_i64, i64::from);
+    is_legacy_history_extrusion(feature)
+        && feature.source_id.is_some_and(|source| {
+            candidates.into_iter().any(|candidate| {
+                candidate
+                    .source_id
+                    .is_some_and(|earlier| id(earlier) < id(source))
+                    && classify(candidate) == Some(FeatureClass::Sketch)
+                    && candidate.input_class.as_deref() != Some("moOriginProfileFeature_c")
+            })
+        })
+}
+
+pub(crate) fn extrude_feature_op(feature: &Feature) -> Option<BooleanOp> {
     // The native cut class is authoritative over the localized
     // Keywords type token. A localized BossExtrude token can remain on a
     // feature whose feature-input object is the cut class.
@@ -518,17 +535,17 @@ pub(crate) fn matches_alnum_ascii(value: &str, expected: &[u8]) -> bool {
         .eq(expected.iter().copied())
 }
 
-pub(super) fn loft_op(kind: &str) -> Option<BooleanOp> {
+pub(super) fn loft_op(kind: &str) -> Option<DecodedOp> {
     if ["bossloft", "boundaryboss"]
         .iter()
         .any(|name| kind.eq_ignore_ascii_case(name))
     {
-        Some(BooleanOp::Join)
+        Some(DecodedOp::Join)
     } else if ["cutloft", "boundarycut"]
         .iter()
         .any(|name| kind.eq_ignore_ascii_case(name))
     {
-        Some(BooleanOp::Cut)
+        Some(DecodedOp::Cut)
     } else {
         None
     }
