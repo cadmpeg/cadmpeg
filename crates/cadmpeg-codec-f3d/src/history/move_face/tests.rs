@@ -711,3 +711,61 @@ fn a_surface_with_an_axis_but_no_radius_row_has_no_carrier() {
     output.surface_radii.clear();
     assert_eq!(select_blend(&[1], &translate(0.0, 0.0, 2.0), &output), None);
 }
+
+#[test]
+fn a_cylinder_that_a_translation_along_its_axis_leaves_unchanged_completes_the_selection() {
+    let motion = translate(0.0, 0.0, 2.0);
+    let output = top_moves_up();
+    assert_eq!(
+        select(&[1, 2], &motion, &[10, 30], &output),
+        Some(vec![10, 30])
+    );
+    assert_eq!(select(&[1], &motion, &[10, 30], &output), Some(vec![10]));
+    assert_eq!(select(&[1, 2, 3], &motion, &[10, 30], &output), None);
+}
+
+#[test]
+fn an_unchanged_cylinder_does_not_complete_a_selection_for_other_motions() {
+    let output = with_plane_10(Point3::new(2.0, 2.0, 0.0), NORMAL_Z);
+    assert_eq!(
+        select(&[1, 2], &translate(1.0, 0.0, 0.0), &[10, 30], &output),
+        None
+    );
+    let mut wider = top_moves_up();
+    wider.surface_cylinders[0] = cylinder_at(310, CYLINDER_ORIGIN, NORMAL_Z, 3.0);
+    assert_eq!(
+        select(&[1, 2], &translate(0.0, 0.0, 2.0), &[10, 30], &wider),
+        None
+    );
+}
+
+#[test]
+fn a_cylinder_alone_does_not_form_a_selection_by_staying() {
+    let output = top_moves_up();
+    assert_eq!(
+        select(&[1, 2], &translate(0.0, 0.0, 2.0), &[20, 30], &output),
+        None
+    );
+}
+
+#[test]
+fn a_blend_and_an_unchanged_cylinder_leave_the_plane_and_the_cylinder_selected() {
+    let mut before = blend_input();
+    before.faces.push(30);
+    before.face_surfaces.push(binding(30, 300));
+    before.surface_cylinders = vec![cylinder_at(300, CYLINDER_ORIGIN, NORMAL_Z, 2.0)];
+    let mut after = blend_output(2.0, 0.5);
+    after.faces.push(30);
+    after.face_surfaces.push(binding(30, 310));
+    after.surface_cylinders = vec![cylinder_at(310, CYLINDER_ORIGIN, NORMAL_Z, 2.0)];
+    let updated: BTreeSet<i64> = [10, 30, 40].into_iter().collect();
+    let motion = translate(0.0, 0.0, 2.0);
+    assert_eq!(
+        moved_face_selection(&[1, 2], &motion, &updated, &before, &after),
+        Some(vec![10, 30])
+    );
+    assert_eq!(
+        moved_face_selection(&[1, 2, 3], &motion, &updated, &before, &after),
+        None
+    );
+}
