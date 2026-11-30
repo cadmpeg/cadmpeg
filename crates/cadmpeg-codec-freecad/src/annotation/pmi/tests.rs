@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 use std::io::Cursor;
+use std::num::NonZeroU32;
 
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json::{self as wire};
@@ -545,6 +546,29 @@ fn an_inverted_angle_is_the_large_one_and_other_dimensions_are_negated() {
 }
 
 #[test]
+fn each_of_two_references_is_a_side_of_a_distance() {
+    let sides = |kind, references: &[(&str, &str)]| {
+        let properties = vec![
+            selections("References2D", references),
+            selection("Type", kind),
+        ];
+        let result = decode(vec![(PLAIN, "Dim", properties)]);
+        dimension(result.ir(), "Dim").1.first_side
+    };
+    let two: &[_] = &[("View", "Vertex0"), ("View", "Vertex1")];
+    assert_eq!(sides(0, two), NonZeroU32::new(1));
+    assert_eq!(sides(6, two), NonZeroU32::new(1));
+    assert_eq!(sides(4, two), None);
+    assert_eq!(sides(0, &[("View", "Edge1")]), None);
+    let three: &[_] = &[
+        ("View", "Vertex0"),
+        ("View", "Vertex1"),
+        ("View", "Vertex2"),
+    ];
+    assert_eq!(sides(7, three), None);
+}
+
+#[test]
 fn a_dimension_states_the_tolerance_it_shows() {
     let deviation = |name, value| float(name, "QuantityConstraint", value);
     let equal = measure(
@@ -562,6 +586,17 @@ fn a_dimension_states_the_tolerance_it_shows() {
         json!({"kind": "deviations", "value": {"lower": -0.25, "upper": 0.25}})
     );
     assert!(annotation.native_options.is_empty());
+
+    // FreeCAD 0.18 stores a deviation as a plain number.
+    let old = measure(
+        PLAIN,
+        vec![
+            selection("Type", 0),
+            float("OverTolerance", "Float", 0.25),
+            float("UnderTolerance", "Float", -0.25),
+        ],
+    );
+    assert_eq!(dimension(old.ir(), "Dim").1.tolerance, stated.tolerance);
 
     let angle = measure(
         PLAIN,

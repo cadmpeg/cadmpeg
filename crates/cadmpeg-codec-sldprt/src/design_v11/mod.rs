@@ -17,19 +17,15 @@
 //! and no configuration has a stated state.
 
 mod configurations;
-mod dressup;
 mod equations;
-mod extrude;
 mod names;
 mod native_values;
 mod operation;
 mod ops;
 mod order;
 pub(crate) mod parameters;
-mod pattern;
 pub(crate) mod profile_check;
 mod read;
-mod revolve;
 mod sketch;
 pub(crate) mod states;
 mod swept;
@@ -60,18 +56,31 @@ use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
 use crate::loss::{NamedCount, SldprtLossCode};
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::assembly::ConfigurationMaps;
+use crate::resolved_features::compact_reference_planes::PlaneBindings;
 use crate::resolved_features::datums::Datums;
+use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::rollback::{Reading, StoredMarks, Unread};
 
 pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
 pub(crate) use names::Persistent;
 pub(crate) use parameters::{displayed_length, DisplayedLength};
 pub(crate) use units::{length_places, length_unit};
+
+/// What the decoder reads of a part's operations from more than their
+/// history records and lanes.
+#[derive(Clone, Copy)]
+pub(crate) struct Witnessed<'a> {
+    /// The seed lists of the patterns of each lane.
+    pub(crate) patterns: &'a WalkedPatterns,
+    /// The route that gave each planar sketch its plane.
+    pub(crate) planes: &'a PlaneBindings,
+}
 
 /// What a part's design is projected from.
 pub(crate) struct Part<'a> {
@@ -83,6 +92,9 @@ pub(crate) struct Part<'a> {
     pub(crate) configuration_samples: &'a crate::history::configuration::ConfigurationSamples,
     /// The `ResolvedFeatures` lanes whose scalars type the v10 parameters.
     pub(crate) lanes: &'a [FeatureInputLane],
+    /// The padding of the class records that the part's streams hold.
+    pub(crate) form_padding: Option<usize>,
+    pub(crate) witnessed: Witnessed<'a>,
     pub(crate) datums: &'a Datums,
     /// The datums of each configuration that its own lane holds.
     pub(crate) configuration_datums: &'a [(ConfigurationId, Datums)],
@@ -157,6 +169,8 @@ pub(crate) fn project(
         parameter_histories,
         configuration_samples,
         lanes,
+        form_padding,
+        witnessed,
         datums,
         configuration_datums,
         configuration_maps,
@@ -214,8 +228,17 @@ pub(crate) fn project(
         losses.extend(equations::without_design(&managers, active));
         return Ok(Projection::default());
     }
-    let entries = parameters::Entries::new(histories, parameter_histories, &timeline)?;
+    let mut entries = parameters::Entries::new(histories, parameter_histories, &timeline)?;
     losses.extend(entries.outside(&ir.model.parameters));
+    let mut readings = parameters::Readings::new(
+        parameters::Decoded::new(&ir.model.parameters, lanes, configuration_maps),
+        length,
+        length_places,
+        equations::stored_values(&managers, active, &timeline.features, |feature, name| {
+            entries.owned(feature, name).cloned()
+        }),
+    );
+    entries.hold(&readings);
     let configured = configuration_datums
         .iter()
         .filter(|(configuration, _)| configurations.active.as_ref() != Some(configuration))
@@ -228,7 +251,8 @@ pub(crate) fn project(
             lanes,
             datums,
             configured,
-            read::selections::EdgeHops::read(lanes, scan, persistent, active),
+            read::selections::Hops::read(lanes, scan, persistent, active),
+            read::objects::Objects::read(ctx, histories, lanes, form_padding, witnessed)?,
             ir.tolerances.angular.get(),
         ),
         &mut timeline,
@@ -237,53 +261,27 @@ pub(crate) fn project(
             ctx,
             definition: &definition,
             outside_profile,
-            surfaces: &ir.geometry.surfaces,
+            geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
         },
         persistent,
     )?;
     losses.extend(typed.loss);
-    losses.extend(typed.assumed);
-    losses.extend(typed.draft_sense_unread);
-    losses.extend(typed.offset_sense_unread);
-    losses.extend(typed.through_next_unmapped);
-    losses.extend(typed.direction_reference_unread);
-    losses.extend(typed.chamfer_reference_unread);
     losses.extend(typed.state_construction);
     losses.extend(typed.dimension_circles);
-    losses.extend(typed.profile_differs);
-    losses.extend(typed.sketch_empty);
-    losses.extend(typed.profile_unchecked);
-    losses.extend(typed.revolve_axis_lines);
-    losses.extend(typed.revolve_axis_derived);
-    losses.extend(typed.revolve_boolean_unstated);
-    losses.extend(typed.revolve_profile_differs);
-    losses.extend(typed.revolve_profile_unchecked);
-    losses.extend(typed.revolve_sense_assumed);
     losses.extend(typed.sketch_notes);
-    losses.extend(typed.datums);
+    losses.extend(typed.operations);
     let mut sketches = typed.sketches;
     let names = typed.names;
+    let inferred = typed.inferred;
     let group = group(std::mem::take(&mut sketches.outside));
     if !listed && group.is_none() && configurations.records.is_empty() {
         losses.extend(equations::without_design(&managers, active));
         return Ok(Projection::default());
     }
-    let mut readings = parameters::Readings {
-        decoded: parameters::Decoded::new(&ir.model.parameters, lanes, configuration_maps),
-        length_unit: length,
-        length_places,
-        bound: typed.bound,
-        measured: typed.measured,
-        driven: typed.references,
-        manager: equations::stored_values(
-            &managers,
-            active,
-            &timeline.features,
-            |feature, name| entries.owned(feature, name).cloned(),
-        ),
-        confirmed: HashSet::new(),
-    };
+    readings.bound = typed.bound;
+    readings.measured = typed.measured;
+    readings.driven = typed.references;
     let linking = equations::Linking {
         managers: &managers,
         scope: &definition,
@@ -388,7 +386,7 @@ pub(crate) fn project(
             given_up: given_up_configurations,
         };
         let mut states = states::configuration_states(ctx, ir, &scope, &names, losses)?;
-        let between = match (&sources, joins) {
+        let mut between = match (&sources, joins) {
             (Some(sources), Some(joins)) => states::between::states(
                 ctx,
                 ir,
@@ -405,6 +403,15 @@ pub(crate) fn project(
             )?,
             _ => states::between::Between::default(),
         };
+        for resolved in between.resolved.drain(..) {
+            let feature = timeline
+                .features
+                .iter_mut()
+                .find(|feature| feature.id == resolved.feature);
+            if let Some(feature) = feature {
+                feature.definition.operation = resolved.operation;
+            }
+        }
         // The timeline restates each folder node as a `Folder` (§5.2).
         let folders = timeline.folder_nodes(&Restater::Record(id.as_str().to_owned()));
         let container = Container::Ordered {
@@ -518,10 +525,14 @@ pub(crate) fn project(
     ir.design.evaluations.extend(states.evaluations);
     ir.design.evaluations.extend(between.evaluations);
     ir.design.names = NameTable::from(table);
+    let mut annotations = AnnotationBuilder::resume(between.annotations);
+    for (feature, path) in &inferred {
+        annotations.field_exactness(feature, *path, Exactness::Inferred)?;
+    }
     Ok(Projection {
         added,
         retired: states.retired,
-        annotations: between.annotations,
+        annotations: annotations.build(),
     })
 }
 

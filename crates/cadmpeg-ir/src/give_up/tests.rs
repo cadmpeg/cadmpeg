@@ -469,6 +469,42 @@ fn a_feature_whose_operation_names_a_lost_record_states_its_operation_unresolved
     assert_closed(&ir, base.id.as_str(), &outcome);
 }
 
+/// A stored feature one of whose options names a lost record states its
+/// operation unread, as a native operation does: it has no family.
+#[test]
+fn a_stored_feature_whose_option_names_a_lost_record_states_its_operation_unread() {
+    for map in ["native_options", "source_settings"] {
+        let mut ir = CadIr::empty();
+        let base = feature(
+            "base",
+            json!({"kind": "unresolved", "value": {"family": "extrude", "native_options": {}, "source_settings": {}}}),
+        );
+        let mut operation = json!({"kind": "stored", "value": {
+            "bodies": [], "tessellations": [], "origin": {"kind": "base"},
+            "native_options": {}, "source_settings": {}
+        }});
+        let kept = feature("kept", operation.clone());
+        operation["value"][map] = json!({"test:seed": {"kind": "ordered_selection", "value": {
+            "at": {"kind": "pinned", "value": {"kind": "after", "value": {"kind": "container", "value": "test:design:container#timeline"}}},
+            "picks": {"kind": "named", "value": [{"target": {"kind": "datum", "value": {"feature": base.id.as_str()}}}]}
+        }}});
+        let mut lost = feature("lost", operation);
+        ir.design.features = vec![base.clone(), kept.clone(), lost.clone()];
+        let (outcome, _) = run(&mut ir, seed("design", "features", base.id.as_str()));
+        assert!(outcome.dropped.is_empty());
+        assert_eq!(
+            outcome.marked,
+            BTreeSet::from([lost.id.as_str().to_owned()])
+        );
+        lost.definition.operation = FeatureOperation::Native {
+            kind: crate::codec_name!("cadir:unread"),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        };
+        assert_eq!(ir.design.features, [kept, lost]);
+    }
+}
+
 #[test]
 fn a_feature_whose_component_is_lost_keeps_its_operation() {
     let mut ir = CadIr::empty();

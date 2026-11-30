@@ -25,8 +25,10 @@ use cadmpeg_ir::design::ops::dressup::{
     FilletSet, Offset, OffsetResult, OffsetSet, ShellFeature, Thicken, Thread, ThreadSpec,
 };
 use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};
+use cadmpeg_ir::design::ops::sketch::TextContent;
 use cadmpeg_ir::design::ops::surface::{
-    BridgeEnd, CombineOperand, CurveDefinition, CurveFeature, Extend, Patch, PatchBounds, PatchEdge,
+    BridgeEnd, CombineOperand, CurveDefinition, CurveFeature, Extend, Patch, PatchBounds,
+    PatchEdge, TextCurve,
 };
 use cadmpeg_ir::design::ops::swept::{Extrude, Primitive, PrimitiveShape, Rib};
 use cadmpeg_ir::design::options::{
@@ -246,6 +248,25 @@ pub(super) fn state(
                 first: unread(),
                 second: unread(),
             }))
+        }
+        Definition::TextCurve { content, font } => {
+            Stated::partly_read(curve(CurveDefinition::Text(TextCurve {
+                text: TextContent {
+                    content: content.clone(),
+                    font: font.clone(),
+                    height: None,
+                    width_factor: None,
+                    angle: None,
+                    horizontal: None,
+                    vertical: None,
+                    horizontal_box: None,
+                    vertical_box: None,
+                    tracking: None,
+                    oblique: None,
+                    filled: None,
+                },
+                placement: None,
+            })))
         }
         Definition::Loft | Definition::CurveMesh | Definition::FreeformSurface => {
             unresolved(OperationFamily::Loft)
@@ -683,6 +704,8 @@ fn stored(operation: &Operation, origin: StoredOrigin) -> Stated {
             bodies,
             tessellations: Vec::new(),
             origin,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
         },
         operands,
     )

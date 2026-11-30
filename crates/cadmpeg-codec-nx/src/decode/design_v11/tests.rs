@@ -799,6 +799,49 @@ fn an_operation_of_unread_dimensions_is_typed_and_marked() {
     }
 }
 
+/// Text states its characters and font and no placement, and the part charges
+/// its unread operands.
+#[test]
+fn a_text_operation_is_a_text_curve_of_unread_placement() {
+    use cadmpeg_ir::design::ops::surface::CurveDefinition;
+
+    let text = || {
+        operation(
+            "text",
+            "TEXT",
+            Definition::TextCurve {
+                content: cadmpeg_core::nonblank_literal!("plate label"),
+                font: Some(cadmpeg_core::nonblank_literal!("Arial")),
+            },
+        )
+    };
+    let (FeatureOperation::Curve(curve), true) = operation_of(text()) else {
+        panic!("a marked curve");
+    };
+    let CurveDefinition::Text(curve) = curve.definition else {
+        panic!("a text curve");
+    };
+    assert_eq!(curve.text.content.as_str(), "plate label");
+    assert_eq!(
+        curve.text.font,
+        Some(cadmpeg_core::nonblank_literal!("Arial"))
+    );
+    assert!(curve.text.height.is_none());
+    assert_eq!(curve.placement, None);
+
+    let mut ir = CadIr::empty();
+    let losses = project_history(&mut ir, &history(vec![text()]));
+    assert!(ir.model.pmi.is_empty());
+    let [incomplete] = losses
+        .iter()
+        .filter(|loss| loss.code == NxLossCode::FeatureConstructionIncomplete.kind())
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one operation of unread operands: {losses:?}");
+    };
+    assert!(incomplete.message.contains("TEXT"), "{incomplete:?}");
+}
+
 #[test]
 fn a_construction_with_no_unread_form_is_unresolved_with_its_family() {
     for (definition, family) in [
@@ -821,6 +864,8 @@ fn stored_geometry_whose_bodies_are_unread_is_marked() {
         bodies,
         tessellations: Vec::new(),
         origin: StoredOrigin::Base {},
+        native_options: cadmpeg_ir::design::options::NativeOptions::new(),
+        source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
     };
     let mut brep = operation("brep", "BREP", Definition::StoredBrep);
     brep.outputs = vec![body("1").id];
@@ -845,6 +890,7 @@ fn a_wave_face_link_is_a_linked_stored_copy() {
         bodies: Some(bodies),
         tessellations,
         origin: StoredOrigin::Linked(link),
+        ..
     } = operation
     else {
         panic!("a linked stored copy");

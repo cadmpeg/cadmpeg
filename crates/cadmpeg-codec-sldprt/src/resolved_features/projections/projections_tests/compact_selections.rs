@@ -419,7 +419,7 @@ fn compact_body_projection_fixture() -> (cadmpeg_ir::features::Feature, FeatureI
             feature_ref: "fillet".into(),
             local_body_ids: vec![3, 4],
             body_state_ids: Vec::new(),
-            mode: Some(BodyRetentionMode::KeepSelected),
+            mode: Some(crate::records::BodyRetention::KeepSelected),
         }],
         edge_selections: Vec::new(),
         surface_selections: Vec::new(),

@@ -8,8 +8,10 @@ use super::{cadir_round_trip, decode, CORE_OPERATIONS, DESIGN_HISTORY};
 use crate::test_support::test_archive::{archive, archive_entries};
 
 #[test]
-fn native_features_keep_scalar_values_binder_controls_and_import_source() {
+fn native_features_keep_scalar_values_and_charge_an_unheld_support() {
     use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::StoredOrigin;
+    use cadmpeg_ir::design::names::CodecName;
     use cadmpeg_ir::design::options::{BlankText, NativeOption};
     use cadmpeg_ir::{Codec, DecodeOptions};
     use std::io::Cursor;
@@ -89,29 +91,39 @@ fn native_features_keep_scalar_values_binder_controls_and_import_source() {
             cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_2).unwrap()
         ))
     );
-    let binder = options("#Bind");
-    assert_eq!(
-        binder["fcstd:Fuse"],
-        NativeOption::Bool(Dimension::Literal(true))
-    );
-    assert_eq!(
-        binder["fcstd:MakeFace"],
-        NativeOption::Bool(Dimension::Literal(false))
-    );
-    assert!(binder.contains_key("fcstd:Offset"));
-    assert!(
-        matches!(&binder["fcstd:Support"], NativeOption::OrderedSelection(selection)
+    let link = |name: &str| match &feature(name).definition.operation {
+        FeatureOperation::Stored {
+            origin: StoredOrigin::Linked(link),
+            ..
+        } => link,
+        _ => panic!("link {name}"),
+    };
+    assert!(matches!(&link("#Bind").source, Some(selection)
         if matches!(&selection.picks, cadmpeg_ir::design::selection::Picks::Named(picks)
             if matches!(picks.as_slice(), [pick] if matches!(&pick.target,
-                cadmpeg_ir::design::selection::PickTarget::Native { within: Some(cadmpeg_ir::design::selection::NativeOwner::Feature(id)) } if id == &feature("#Base").id))))
-    );
-    let imported = options("#Import");
-    assert!(
-        matches!(&imported["fcstd:FileName"], NativeOption::Text(Dimension::Literal(value)) if value.as_str() == "source.step")
-    );
-    assert!(
-        matches!(&imported["fcstd:format"], NativeOption::Text(Dimension::Literal(value)) if value.as_str() == "step")
-    );
+                cadmpeg_ir::design::selection::PickTarget::Native { within: Some(cadmpeg_ir::design::selection::NativeOwner::Feature(id)) } if id == &feature("#Base").id)))));
+    assert!(matches!(
+        feature("#Import").definition.operation,
+        FeatureOperation::Stored {
+            origin: StoredOrigin::Imported {},
+            ..
+        }
+    ));
+    for (name, keys) in [
+        (
+            "#Bind",
+            &["fcstd:Fuse", "fcstd:MakeFace", "fcstd:Offset"][..],
+        ),
+        ("#External", &[]),
+        ("#Import", &["fcstd:FileName", "fcstd:format"]),
+    ] {
+        let FeatureOperation::Stored { native_options, .. } = &feature(name).definition.operation
+        else {
+            panic!("stored {name}")
+        };
+        let stated = native_options.keys().map(CodecName::as_str);
+        assert_eq!(stated.collect::<Vec<_>>(), keys, "{name}");
+    }
     let omitted_code = crate::loss::FreecadLossCode::FeatureNativeValueOmitted
         .note("")
         .code;
@@ -198,7 +210,7 @@ fn pad_and_pocket_state_their_profiles_and_bound_extents() {
 #[test]
 fn patterns_preserve_nonuniform_and_composite_runs() {
     use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::ops::shared::{CompositeStage, PatternLayout, Spacing};
+    use cadmpeg_ir::design::ops::shared::{PatternLayout, Spacing};
     let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="3"><Object type="PartDesign::Feature" name="Seed"/><Object type="PartDesign::LinearPattern" name="Custom"/><Object type="PartDesign::LinearPattern" name="TwoAxis"/></Objects><ObjectData Count="3"><Object name="Seed"><Properties Count="0"/></Object>
 <Object name="Custom"><Properties Count="6"><Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property><Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property><Property name="Mode" type="App::PropertyEnumeration"><Integer value="1"/></Property><Property name="Offset" type="App::PropertyLength"><Float value="5"/></Property><Property name="Occurrences" type="App::PropertyInteger"><Integer value="3"/></Property><Property name="Spacings" type="App::PropertyFloatList"><FloatList file="Spacings"/></Property></Properties></Object>
 <Object name="TwoAxis"><Properties Count="7"><Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property><Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property><Property name="Length" type="App::PropertyLength"><Float value="4"/></Property><Property name="Occurrences" type="App::PropertyInteger"><Integer value="3"/></Property><Property name="Direction2" type="App::PropertyVector"><PropertyVector valueX="0" valueY="1" valueZ="0"/></Property><Property name="Length2" type="App::PropertyLength"><Float value="6"/></Property><Property name="Occurrences2" type="App::PropertyIntegerConstraint"><Integer value="3"/></Property></Properties></Object></ObjectData></Document>"#;
@@ -238,9 +250,7 @@ fn patterns_preserve_nonuniform_and_composite_runs() {
     let FeatureOperation::Pattern(pattern) = operation("#TwoAxis") else {
         panic!("two-axis")
     };
-    assert!(
-        matches!(&pattern.layout, PatternLayout::Composite(stages) if matches!(stages.as_slice(), [CompositeStage::Linear(_), CompositeStage::Linear(_)]))
-    );
+    assert!(matches!(&pattern.layout, PatternLayout::Linear(layout) if layout.second.is_some()));
     let (written, _) = cadir_round_trip(&ir);
     assert_eq!(written.design.features, ir.design.features);
 
@@ -269,7 +279,7 @@ fn patterns_preserve_nonuniform_and_composite_runs() {
         panic!("linear")
     };
     assert!(
-        matches!(layout.first.run.spacing, Spacing::Pitch { pitch: Some(Dimension::Literal(value)), .. } if value.get() == 5.0)
+        matches!(&layout.first.run.spacing, Spacing::List(gaps) if gaps.len() == 2 && gaps.iter().all(|gap| matches!(gap, Some(Dimension::Literal(value)) if value.get() == 5.0)))
     );
 }
 

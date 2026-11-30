@@ -6,6 +6,7 @@
 //! presentation.
 
 use std::collections::{BTreeMap, HashMap};
+use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
@@ -88,6 +89,9 @@ const DISPLAY_OPTIONS: &[&str] = &[
     "X",
     "Y",
 ];
+
+/// The types of a stored deviation. `FreeCAD` 0.18 stores a plain number.
+const TOLERANCE_TYPES: &[&str] = &["App::PropertyQuantityConstraint", "App::PropertyFloat"];
 
 pub(crate) struct Sources<'a> {
     pub(crate) records: &'a [SemanticAnnotationRecord],
@@ -360,6 +364,10 @@ impl Reader<'_, '_> {
             });
         }
         let targets = self.targets(&dimension.dimension);
+        // Each of two references is a side.
+        if targets.len() == 2 && !self.members_left_out && dimension.dimension.admits_first_side() {
+            dimension.first_side = Some(NonZeroU32::MIN);
+        }
 
         let arbitrary = bool_property(ctx, owned, "Arbitrary")?;
         let format = self.facts.peek("FormatSpec", "String")?;
@@ -917,8 +925,7 @@ impl Reader<'_, '_> {
         let equal = bool_property(ctx, owned, "EqualTolerance")? == Some(true);
         let quantity = dimension.dimension.quantity();
         let deviation = |name| -> Result<Option<f64>, CodecError> {
-            let value =
-                optional_scalar_property(ctx, owned, name, &["App::PropertyQuantityConstraint"])?;
+            let value = optional_scalar_property(ctx, owned, name, TOLERANCE_TYPES)?;
             let value = value.map(|value| {
                 if quantity == Some(PmiQuantity::Angle) {
                     value.to_radians()
