@@ -757,7 +757,7 @@ fn scope_is_a_required_wire_field() {
     let mut value = json::to_value(&ir).unwrap();
     assert_eq!(
         value["scope"],
-        cadmpeg_core::json!({"model": true, "design": true})
+        cadmpeg_core::json!({"model": true, "design": true, "process": true})
     );
 
     value.as_object_mut().unwrap().remove("scope");
@@ -770,7 +770,7 @@ fn scope_is_a_required_wire_field() {
 fn a_geometry_document_without_design_records_round_trips() {
     let json = with_scope(
         &unit_cube().expect("valid unit cube fixture"),
-        cadmpeg_core::json!({"model": true, "design": false}),
+        cadmpeg_core::json!({"model": true, "design": false, "process": false}),
     );
     let parsed = CadIr::from_json(&json).unwrap();
     assert_eq!(parsed.scope(), ContentScope::geometry());
@@ -813,6 +813,7 @@ fn a_document_with_records_of_an_excluded_class_reads_and_names_each_arena() {
         occurrences: std::collections::BTreeMap::new(),
         current: Vec::new(),
         unproduced: std::collections::BTreeSet::new(),
+        unstated: None,
     });
     assert_eq!(
         ir.populated_arena(ArenaClass::Design)
@@ -923,8 +924,10 @@ fn every_design_arena_is_classified_design() {
             "design.parameters",
             "design.spreadsheets",
             "design.sheet_metal_rules",
+            "design.programs",
             "design.configurations",
             "design.arrangements",
+            "design.publications",
             "design.evaluations",
         ]
     );

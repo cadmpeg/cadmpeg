@@ -784,39 +784,6 @@ fn semantic_writer_round_trips_legacy_principal_plane_triplet() {
 }
 
 #[test]
-fn decode_reads_typed_reference_plane() {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::math::{Point3, Vector3};
-
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><ReferencePlane Name="Datum A" Type="ReferencePlane" id="25" Origin="1mm,2mm,3mm" Normal="0,0,1" UAxis="1,0,0"/></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumPlane { frame }) if matches!(frame.origin().get(),  Point3 {
-                x: 1.0,
-                y: 2.0,
-                z: 3.0
-            }) && matches!(frame.normal().get(),  Vector3 {
-                x: 0.0,
-                y: 0.0,
-                z: 1.0
-            }) && matches!(frame.u_axis().get(),  Vector3 {
-                x: 1.0,
-                y: 0.0,
-                z: 0.0
-            })
-    ));
-}
-
-#[test]
 fn semantic_writer_round_trips_sparse_localized_offset_plane() {
     use cadmpeg_ir::features::parameters::ParameterValue;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
@@ -873,44 +840,4 @@ fn semantic_writer_round_trips_sparse_localized_offset_plane() {
             distance: actual_distance,
         }) if actual_distance.get() == -4.5
     ));
-}
-
-#[test]
-fn decode_reads_reference_axis_and_point() {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::math::{Point3, Vector3};
-
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><ReferenceAxis Name="Axis A" Type="ReferenceAxis" id="26" Origin="1mm,2mm,3mm" Direction="0,0,1"/><ReferencePoint Name="Point A" Type="ReferencePoint" id="27" Position="4mm,5mm,6mm"/></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-       decoded.ir().model.features[0].evaluation.definition(),
-       FeatureDefinition::Operation(FeatureOperation::DatumAxis { axis })
-    if matches!(axis.origin().unwrap().get(), Point3 {
-               x: 1.0,
-               y: 2.0,
-               z: 3.0
-           }) && matches!(axis.direction().unwrap().get(), Vector3 {
-               x: 0.0,
-               y: 0.0,
-               z: 1.0
-           })));
-    assert!(matches!(
-       decoded.ir().model.features[1].evaluation.definition(),
-       FeatureDefinition::Operation(FeatureOperation::DatumPoint {
-           position: geometry_1,
-           ..
-       })
-    if matches!(geometry_1.get(), Point3 {
-               x: 4.0,
-               y: 5.0,
-               z: 6.0
-           })));
 }

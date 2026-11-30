@@ -309,7 +309,7 @@ fn the_sampling_evaluation_nests_apart_from_the_session_recursion_limit() {
             ..ResourceLimits::desktop()
         },
     };
-    let context = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let context = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let mut approximator = Approximator::new(&ir, &context);
     assert!(approximator.surface(surface_id.as_str()).is_some());
     assert_eq!(approximator.resource_limit(), None);

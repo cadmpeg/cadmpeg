@@ -63,7 +63,7 @@ rewrite_enum!(TangentContact, []; {
     Outside,
     Inside,
 });
-rewrite_record!(ProductDefinition, []; {id, kind, source_name, label, description, part_number, bom_properties, storage, bodies, occurrences, instance_bodies, sketches, units, native_ref});
+rewrite_record!(ProductDefinition, []; {id, kind, source_name, label, description, part_number, title, bom_properties, storage, bodies, occurrences, instance_bodies, sketches, units, unstated, native_ref});
 rewrite_scalar!(ProductDefinitionKind);
 rewrite_enum!(Storage, []; {
     Embedded,

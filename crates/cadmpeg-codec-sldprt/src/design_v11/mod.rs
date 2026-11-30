@@ -17,17 +17,18 @@
 //! and no configuration has a stated state.
 
 mod configurations;
-mod datum;
 mod dressup;
 mod equations;
 mod extrude;
 mod names;
 mod native_values;
 mod operation;
+mod ops;
 mod order;
 pub(crate) mod parameters;
 mod pattern;
 pub(crate) mod profile_check;
+mod read;
 mod revolve;
 mod sketch;
 pub(crate) mod states;
@@ -64,6 +65,7 @@ use crate::container::ContainerScan;
 use crate::loss::{NamedCount, SldprtLossCode};
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::assembly::ConfigurationMaps;
+use crate::resolved_features::datums::Datums;
 use crate::rollback::{Reading, StoredMarks, Unread};
 
 pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
@@ -81,6 +83,9 @@ pub(crate) struct Part<'a> {
     pub(crate) configuration_samples: &'a crate::history::configuration::ConfigurationSamples,
     /// The `ResolvedFeatures` lanes whose scalars type the v10 parameters.
     pub(crate) lanes: &'a [FeatureInputLane],
+    pub(crate) datums: &'a Datums,
+    /// The datums of each configuration that its own lane holds.
+    pub(crate) configuration_datums: &'a [(ConfigurationId, Datums)],
     /// The `Config-N` class map each lane continues, by lane id.
     pub(crate) configuration_maps: &'a ConfigurationMaps,
     /// The bodies of the current geometry: those of the active
@@ -152,6 +157,8 @@ pub(crate) fn project(
         parameter_histories,
         configuration_samples,
         lanes,
+        datums,
+        configuration_datums,
         configuration_maps,
         mut bodies,
         persistent,
@@ -209,10 +216,20 @@ pub(crate) fn project(
     }
     let entries = parameters::Entries::new(histories, parameter_histories, &timeline)?;
     losses.extend(entries.outside(&ir.model.parameters));
+    let configured = configuration_datums
+        .iter()
+        .filter(|(configuration, _)| configurations.active.as_ref() != Some(configuration))
+        .map(|(_, datums)| datums)
+        .collect();
     let typed = typed::project(
         &ir.model,
-        histories,
-        lanes,
+        &read::Read::new(
+            histories,
+            lanes,
+            datums,
+            configured,
+            ir.tolerances.angular.get(),
+        ),
         &mut timeline,
         &entries,
         &typed::Scope {
@@ -221,7 +238,6 @@ pub(crate) fn project(
             outside_profile,
             surfaces: &ir.geometry.surfaces,
             linear: ir.tolerances.linear.get(),
-            angular: ir.tolerances.angular.get(),
         },
     )?;
     losses.extend(typed.loss);
@@ -490,6 +506,7 @@ pub(crate) fn project(
         occurrences: BTreeMap::new(),
         current,
         unproduced,
+        unstated: None,
     });
     ir.design.containers.extend(containers);
     ir.design.features.extend(features);

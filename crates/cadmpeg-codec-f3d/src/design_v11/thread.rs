@@ -2,29 +2,25 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_core::{decode::DecodeContext, text::NonBlankString, CodecError};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::dressup::{StandardSize, Thread, ThreadLength, ThreadSpec};
-use cadmpeg_ir::design::options::{Hand, NativeOption};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ops::dressup::{HoleShape, StandardSize, Thread, ThreadLength, ThreadSpec};
+use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, Picks, SetSelection};
 use cadmpeg_ir::features::selections::{FaceSelection, NativeSelections};
 use cadmpeg_ir::features::{CosmeticThreadExtent, FeatureOperation as LegacyOperation};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::CadIr;
 
+use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::thread::DesignThreadConstruction;
 
 const MILLIMETRES_PER_CENTIMETRE: f64 = 10.0;
 
-mod hole;
-
-pub(super) fn project(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(), CodecError> {
+pub(super) fn project(ir: &mut CadIr, scopes: &[DesignParameterScope], losses: &mut Vec<LossNote>) {
     let legacy = ir
         .model
         .features
@@ -38,13 +34,8 @@ pub(super) fn project(
         .map(|feature| (&feature.id, feature))
         .collect::<HashMap<_, _>>();
     if legacy.is_empty() {
-        return Ok(());
+        return;
     }
-    let Some(namespace) = ir.native.namespace("f3d") else {
-        return Ok(());
-    };
-    let scopes =
-        namespace.arena_as_for_decode::<DesignParameterScope>(ctx, "design_parameter_scopes")?;
     let scopes = scopes
         .iter()
         .map(|scope| (scope.id.as_str(), scope))
@@ -86,29 +77,22 @@ pub(super) fn project(
                     && crate::ids::native_stream(&candidate.id)
                         == crate::ids::native_stream(&scope.id)
             });
-            let owner = owner.and_then(|owner| {
-                ir.model
-                    .features
-                    .iter()
-                    .find(|feature| feature.native_ref.as_deref() == Some(owner.id.as_str()))
-            });
-            let resolved = owner.and_then(|owner| {
-                let target = ir
-                    .design
+            let hole = owner.and_then(|owner| {
+                ir.design
                     .features
                     .iter_mut()
-                    .find(|feature| feature.id == owner.id)?;
-                let operation = hole::operation(
-                    owner,
+                    .find(|feature| feature.native_ref.as_deref() == Some(owner.id.as_str()))
+            });
+            let resolved = hole.and_then(|hole| {
+                tap(
+                    hole,
                     spec(construction, extent.as_ref()),
                     options(construction),
                     losses,
-                )?;
-                target.definition.operation = operation;
-                Some(())
+                )
             });
             if resolved.is_none() {
-                losses.push(crate::loss::F3dLossCode::ThreadHoleNative.note(format!(
+                losses.push(F3dLossCode::ThreadHoleNative.note(format!(
                     "Thread {} retains its specification natively because its owning Hole has no admitted v11 construction.", scope.id
                 )));
             }
@@ -133,7 +117,32 @@ pub(super) fn project(
             source_settings: BTreeMap::new(),
         }));
     }
-    Ok(())
+}
+
+/// State `thread` on `hole`. The bore of a hole without a stored diameter is
+/// assumed to be the minor diameter of its thread.
+fn tap(
+    hole: &mut Feature,
+    thread: ThreadSpec,
+    native_options: NativeOptions,
+    losses: &mut Vec<LossNote>,
+) -> Option<()> {
+    let FeatureOperation::Hole(operation) = &mut hole.definition.operation else {
+        return None;
+    };
+    if let HoleShape::Bore(bore) = &mut operation.shape {
+        if bore.diameter.is_none() && thread.minor_diameter.is_some() {
+            bore.diameter.clone_from(&thread.minor_diameter);
+            losses.push(F3dLossCode::HoleThreadMinorDiameterAssumed.note(format!(
+                "Hole {} uses its Thread minor diameter as the bore because its stored HoleDiameter is absent.",
+                hole.id
+            )));
+        }
+    }
+    operation.standard = None;
+    operation.thread = Some(thread);
+    operation.native_options.extend(native_options);
+    Some(())
 }
 
 fn selection(face: &FaceSelection) -> Option<SetSelection> {
@@ -150,7 +159,7 @@ fn selection(face: &FaceSelection) -> Option<SetSelection> {
     })
 }
 
-fn options(construction: &DesignThreadConstruction) -> cadmpeg_ir::design::options::NativeOptions {
+fn options(construction: &DesignThreadConstruction) -> NativeOptions {
     construction
         .external()
         .into_iter()

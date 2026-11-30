@@ -45,9 +45,10 @@ pub(super) fn check<'a>(index: &DesignIndex<'a>, states: &States<'a>, findings: 
         let mut messages = BTreeSet::new();
         for state in anchored_states(index, states, site) {
             let configuration = state.configuration(records);
-            let operation = &records
-                .definition_in(feature, configuration, None)
-                .operation;
+            let Some(definition) = records.definition_in(feature, configuration, None) else {
+                continue;
+            };
+            let operation = &definition.operation;
             let joins = matches!(
                 boolean_field(operation),
                 BooleanField::Stated(Boolean::Apply {

@@ -24,6 +24,8 @@ use crate::records::Feature;
 use crate::records::FeatureContent;
 use crate::records::FeatureHistory;
 use crate::records::ObjectId;
+use crate::resolved_features::datums::{Datums, Plane};
+use crate::test_support::datums::{frame, history, placed};
 use cadmpeg_ir::features::extents::ExtrudeExtent;
 use cadmpeg_ir::features::extents::ExtrudeSide;
 use cadmpeg_ir::features::extents::LinearTermination;
@@ -82,7 +84,11 @@ fn configuration_dependencies_participate_in_the_shared_regeneration_order() {
         ],
     };
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.features = project_features(&[history]).unwrap();
+    ir.model.features = project_features(
+        &[history],
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     let predecessor = ir.model.features[1].id.clone();
     let consumer = ir.model.features[0].id.clone();
     ir.model
@@ -216,7 +222,11 @@ fn legacy_history_extrusion_keeps_depth_without_guessing_a_profile() {
         features: vec![extrusion, profile],
     };
 
-    let projected = project_features(&[history]).unwrap();
+    let projected = project_features(
+        &[history],
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     let extrusion = projected
         .iter()
         .find(|feature| feature.native_ref.as_deref() == Some("sldprt:history:feature#1:1"))
@@ -283,7 +293,11 @@ fn root_history_extrusion_keeps_cut_without_guessing_a_profile() {
         features: vec![extrusion, early_profile, origin_profile, preceding_profile],
     };
 
-    let projected = project_features(&[history]).unwrap();
+    let projected = project_features(
+        &[history],
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     let extrusion = projected
         .iter()
         .find(|feature| feature.native_ref.as_deref() == Some("sldprt:history:feature#1:3"))
@@ -341,6 +355,7 @@ fn spatial_profile_class_projects_a_spatial_sketch() {
     assert_eq!(
         project_definition(
             &spatial,
+            &Datums::default(),
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
@@ -360,6 +375,7 @@ fn base_body_class_projects_stored_geometry_independently_of_display_name() {
     assert_eq!(
         project_definition(
             &base_body,
+            &Datums::default(),
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
@@ -1062,21 +1078,22 @@ fn angular_plane_parameter_does_not_claim_offset_semantics() {
     plane
         .parameters
         .insert(cadmpeg_core::nonblank_literal!("D1"), "0rad".into());
-    plane.properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "0mm,70mm,0mm".into(),
+    let datums = placed(
+        &[history(vec![plane.clone()])],
+        [(
+            "plane",
+            Plane {
+                frame: Some(frame([0.0, 70.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0])),
+                ..Plane::default()
+            },
+        )],
     );
-    plane
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "0,1,0".into());
-    plane
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "-1,0,0".into());
 
     assert!(!is_offset_plane(&plane));
     assert_eq!(
         project_definition(
             &plane,
+            &datums,
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
@@ -1106,6 +1123,7 @@ fn length_plane_parameter_claims_offset_semantics() {
     assert_eq!(
         project_definition(
             &plane,
+            &placed(&[history(vec![plane.clone()])], []),
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
@@ -1127,6 +1145,7 @@ fn frameless_reference_plane_remains_typed_unresolved() {
     assert_eq!(
         project_definition(
             &plane,
+            &Datums::default(),
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
@@ -1231,7 +1250,11 @@ fn native_attribute_records_are_metadata_not_model_features() {
         features: vec![definition, attribute, comments, alignment, model],
     };
 
-    let projected = project_features(std::slice::from_ref(&history)).unwrap();
+    let projected = project_features(
+        std::slice::from_ref(&history),
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     assert_eq!(projected.len(), 1);
     assert_eq!(projected[0].native_ref.as_deref(), Some("model"));
     assert!(project_parameters(
@@ -1260,9 +1283,12 @@ fn native_attribute_definition_type_is_metadata_without_an_instance_name_match()
         features: vec![definition],
     };
 
-    assert!(project_features(std::slice::from_ref(&history))
-        .unwrap()
-        .is_empty());
+    assert!(project_features(
+        std::slice::from_ref(&history),
+        &crate::resolved_features::datums::Datums::default()
+    )
+    .unwrap()
+    .is_empty());
     assert!(project_parameters(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &[history]
@@ -1282,7 +1308,11 @@ fn configuration_snapshots_preserve_base_tree_node_roles() {
         configurations: Vec::new(),
         features: vec![light],
     };
-    let mut configured = project_features(std::slice::from_ref(&history)).unwrap();
+    let mut configured = project_features(
+        std::slice::from_ref(&history),
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     assert!(matches!(
         configured[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::Native { .. })
@@ -1390,8 +1420,15 @@ fn extrusion_profile_does_not_follow_source_identifier_order() {
                 "true".into(),
             );
         }
-        let projected =
-            project_definition(&extrusion, &HashMap::new(), &names, &sources, &candidates).unwrap();
+        let projected = project_definition(
+            &extrusion,
+            &Datums::default(),
+            &HashMap::new(),
+            &names,
+            &sources,
+            &candidates,
+        )
+        .unwrap();
         assert!(matches!(
             projected,
             FeatureDefinition::Operation(FeatureOperation::Extrude {
@@ -1404,8 +1441,15 @@ fn extrusion_profile_does_not_follow_source_identifier_order() {
         extrusion
             .properties
             .insert(cadmpeg_core::nonblank_literal!("Profile"), "11".into());
-        let projected =
-            project_definition(&extrusion, &HashMap::new(), &names, &sources, &candidates).unwrap();
+        let projected = project_definition(
+            &extrusion,
+            &Datums::default(),
+            &HashMap::new(),
+            &names,
+            &sources,
+            &candidates,
+        )
+        .unwrap();
         assert!(
             matches!(projected, FeatureDefinition::Operation(FeatureOperation::Extrude { profile: ProfileRef::Planar(cadmpeg_ir::features::profiles::PlanarProfileRef::Native(ref native)), .. }) if native == "sketch-one")
         );

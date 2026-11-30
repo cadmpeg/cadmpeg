@@ -73,8 +73,11 @@ pub(crate) struct Assembly<'a> {
 pub(crate) struct Document<'a> {
     pub(crate) graph: &'a crate::persistence::Graph,
     pub(crate) entries: &'a [crate::native::EntryRecord],
-    /// Parameters and sheets read from `graph` before dependency ordering.
+    /// Parameters and sheets read from the document's properties, before
+    /// dependency ordering of the parameter arena.
     pub(crate) read: &'a crate::design::FileParameters,
+    /// Pads, pockets, and part extrusions read from their properties.
+    pub(crate) extrudes: &'a BTreeMap<FeatureId, crate::design::extrude::ReadExtrude>,
 }
 
 /// Project the decoded design of `ir` into its v11 design layer, a scope of
@@ -101,7 +104,7 @@ pub(crate) fn project(
     let properties = &document.graph.properties;
     let source = Source::of(objects, properties);
     let history = History::of(&ir.model.features, &source);
-    let sheets = sheets(&document.read.spreadsheets, &history);
+    let sheets = sheets(&document.read.sheets, &history);
     let mut features = history
         .features
         .values()
@@ -232,7 +235,7 @@ pub(crate) fn project(
     let sketches = sketches::project(
         &sketches::Scope {
             ctx,
-            ir,
+            parameters: &document.read.parameters,
             stored: stored_sketches,
             source: &source,
             objects,
@@ -270,22 +273,27 @@ pub(crate) fn project(
         parameters: &parameters,
         sketches: &sketches.sketches,
         source: &source,
-        objects,
         model_features: &ir.model.features,
         stated_features: &stated_features,
         part_edges: &part_edges,
+        extrudes: document.extrudes,
     };
     for feature in &mut features {
         let Some(legacy) = history.features.get(&feature.id) else {
             continue;
         };
+        let mut unstated = false;
         if let Some(operation) = operations::project(
             legacy,
             history.contained.contains(&feature.id),
             &operation_context,
             losses,
+            &mut unstated,
         ) {
             feature.definition.operation = operation;
+            if unstated {
+                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            }
         }
     }
     native_values::project(
@@ -336,6 +344,7 @@ pub(crate) fn project(
         occurrences: joints.grounded,
         current,
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     restate_tree_nodes(ir, nodes);
     restate_features(ctx, ir)
@@ -850,23 +859,14 @@ impl<'a> History<'a> {
 /// The sheet record of each spreadsheet feature of `history`, by its
 /// feature (§5.12). `spreadsheets` is the sheets read from the document.
 fn sheets<'a>(
-    spreadsheets: &[cadmpeg_ir::spreadsheets::Spreadsheet],
+    spreadsheets: &'a [crate::design::stored::StoredSheet],
     history: &History<'a>,
 ) -> BTreeMap<&'a FeatureId, Spreadsheet> {
     spreadsheets
         .iter()
-        .filter_map(|sheet| {
-            let (feature, _) = history.features.get_key_value(&sheet.feature)?;
-            let record = Spreadsheet::new(
-                sheet.id.clone(),
-                sheet.cells().to_vec(),
-                sheet.column_widths().to_vec(),
-                sheet.row_heights().to_vec(),
-                sheet.merged_ranges().to_vec(),
-                sheet.native_ref.clone(),
-            )
-            .ok()?;
-            Some((*feature, record))
+        .filter_map(|stored| {
+            let (feature, _) = history.features.get_key_value(&stored.feature)?;
+            Some((*feature, stored.sheet.clone()))
         })
         .collect()
 }

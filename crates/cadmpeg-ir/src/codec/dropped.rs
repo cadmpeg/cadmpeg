@@ -126,7 +126,7 @@ impl DecodeResult {
         for charge in &charges {
             for id in std::iter::once(&charge.named).chain(&charge.dropped) {
                 if listed.insert(id.clone()) {
-                    ids.push(id.clone());
+                    ids.push((id.clone(), BTreeSet::new()));
                 }
             }
         }

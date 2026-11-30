@@ -305,6 +305,7 @@ pub(super) fn decode(
                 label: name.as_deref().map(std::borrow::ToOwned::to_owned),
                 description,
                 part_number: product_id.clone(),
+                title: None,
                 bom_properties: BTreeMap::new(),
                 bodies,
                 native_ref: Some(
@@ -314,6 +315,7 @@ pub(super) fn decode(
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
                 units: None,
+                unstated: None,
             });
 
             let grouped = product_definition_ids_by_source.entry(step_id).or_default();

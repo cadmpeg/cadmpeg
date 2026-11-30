@@ -31,6 +31,7 @@ fn scope(definition: ProductDefinitionId) -> DesignScope {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     }
 }
 
@@ -89,6 +90,74 @@ fn a_projection_that_succeeds_keeps_its_records() {
     .expect("projection");
     assert_eq!(ir.design.scopes.len(), 1);
     assert!(losses.is_empty());
+}
+
+/// The name belongs to the feature, the one tree node (§6.1). A sketch name
+/// that differs from it stays beside it, and a sketch inside a feature of
+/// another operation keeps its own.
+#[test]
+fn a_sketch_feature_takes_the_name_of_its_sketch() {
+    use crate::design::feature::{FeatureOperation, OperationFamily};
+    use crate::design::ops::sketch::{SketchSolve, SpatialSketch};
+    use crate::design::options::NativeOption;
+    use crate::validate::design::fixture;
+
+    let mut design = crate::document::Design::default();
+    for (key, owner_name, sketch_feature) in [
+        ("unnamed", None, true),
+        ("same", Some("Sketch1"), true),
+        ("other", Some("Sketch2"), true),
+        ("hole", None, false),
+    ] {
+        let sketch: crate::sketches::SpatialSketchId = fixture::id("spatial-sketch", key);
+        let mut feature = fixture::unresolved(key, OperationFamily::Hole);
+        feature.name = owner_name.map(str::to_owned);
+        if sketch_feature {
+            feature.definition.operation = FeatureOperation::SpatialSketch(sketch.clone());
+        }
+        design.spatial_sketches.push(SpatialSketch {
+            id: sketch,
+            owner: feature.id.clone(),
+            name: Some("Sketch1".to_owned()),
+            solve: SketchSolve {
+                state: None,
+                status: crate::design::evaluation::EvaluationStatus::Current,
+            },
+            native_options: std::collections::BTreeMap::new(),
+            source_settings: std::collections::BTreeMap::new(),
+            native_ref: None,
+        });
+        design.features.push(feature);
+    }
+    super::name_sketch_owners(&mut design, "test");
+    let names = design
+        .features
+        .iter()
+        .zip(&design.spatial_sketches)
+        .map(|(feature, sketch)| (feature.name.as_deref(), sketch.name.as_deref()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            (Some("Sketch1"), None),
+            (Some("Sketch1"), None),
+            (Some("Sketch2"), None),
+            (None, Some("Sketch1")),
+        ]
+    );
+    let settings = design
+        .spatial_sketches
+        .iter()
+        .map(|sketch| {
+            sketch
+                .source_settings
+                .get(&crate::codec_name!("test:sketch_name"))
+        })
+        .collect::<Vec<_>>();
+    let other = NativeOption::Text(crate::design::dimension::Dimension::Literal(
+        cadmpeg_core::nonblank_literal!("Sketch1"),
+    ));
+    assert_eq!(settings, [None, None, Some(&other), None]);
 }
 
 #[test]
@@ -160,6 +229,7 @@ fn restated_document() -> CadIr {
             moves: Vec::new(),
             nested: Vec::new(),
             native_ref: None,
+            unstated: None,
         });
     ir.model
         .configurations
@@ -504,6 +574,7 @@ fn arrangement_inputs(field: ArrangementField) -> &'static [ModelConfigurationFi
         ArrangementField::Name => &[ModelConfigurationField::Name],
         ArrangementField::NativeRef => &[ModelConfigurationField::NativeRef],
         ArrangementField::Scope
+        | ArrangementField::Unstated
         | ArrangementField::Kind
         | ArrangementField::Configuration
         | ArrangementField::Overrides

@@ -84,6 +84,14 @@ pub struct ProductDefinition {
         deserialize_with = "deserialize_part_number"
     )]
     pub part_number: Option<String>,
+    /// The source's summary title, where it states one apart from the source
+    /// name and the label.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_title"
+    )]
+    pub title: Option<String>,
     /// The other BOM identity fields the source itself defines, by exact
     /// property name.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
@@ -110,6 +118,14 @@ pub struct ProductDefinition {
         deserialize_with = "deserialize_units"
     )]
     pub units: Option<UnitSystem>,
+    /// Marks a definition a record or value of which the document does not
+    /// state (§8.1).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// Format-native object supplying this definition.
     #[serde(
         default,
@@ -130,6 +146,7 @@ impl ProductDefinition {
             label: None,
             description: None,
             part_number: None,
+            title: None,
             bom_properties: BTreeMap::new(),
             storage,
             bodies: Vec::new(),
@@ -137,6 +154,7 @@ impl ProductDefinition {
             instance_bodies: Vec::new(),
             sketches: Vec::new(),
             units: None,
+            unstated: None,
             native_ref: None,
         }
     }
@@ -171,6 +189,7 @@ impl ProductDefinition {
             && self.label.is_none()
             && self.description.is_none()
             && self.part_number.is_none()
+            && self.title.is_none()
             && self.bom_properties.is_empty()
             && self.occurrences.is_empty()
             && self.instance_bodies.is_empty()
@@ -1542,11 +1561,13 @@ mod nonblank_literal_tests {
 }
 
 // Each optional key below names itself in whatever it refuses.
+cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");
 cadmpeg_core::named_optional_field!(deserialize_kind, ProductDefinitionKind, "kind");
 cadmpeg_core::named_optional_field!(deserialize_source_name, String, "source_name");
 cadmpeg_core::named_optional_field!(deserialize_label, String, "label");
 cadmpeg_core::named_optional_field!(deserialize_description, String, "description");
 cadmpeg_core::named_optional_field!(deserialize_part_number, String, "part_number");
+cadmpeg_core::named_optional_field!(deserialize_title, String, "title");
 cadmpeg_core::named_optional_field!(deserialize_units, UnitSystem, "units");
 cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_file_source, SourceMeta, "source");

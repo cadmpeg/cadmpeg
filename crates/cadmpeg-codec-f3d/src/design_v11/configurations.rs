@@ -115,6 +115,7 @@ pub(crate) fn project(
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
             native_ref: row.native_ref.clone(),
+            unstated: None,
         });
     }
     for (code, count, what, named) in [
@@ -686,6 +687,9 @@ fn resolved(chain: &[&DesignConfiguration]) -> Overrides {
             if definition.part_number.is_some() {
                 held.part_number.clone_from(&definition.part_number);
             }
+            if definition.title.is_some() {
+                held.title.clone_from(&definition.title);
+            }
             held.bom_properties
                 .extend(definition.bom_properties.clone());
         }
@@ -1111,7 +1115,11 @@ fn identities(
         None => DefinitionOverride::default(),
     };
     let field = path(&format!("overrides.definitions[{scope}]"));
-    if stated.source_name.is_some() || stated.label.is_some() || !stated.bom_properties.is_empty() {
+    if stated.source_name.is_some()
+        || stated.label.is_some()
+        || stated.title.is_some()
+        || !stated.bom_properties.is_empty()
+    {
         unstated.push(format!(
             "{field}: a row's property cells set only the part number and the description"
         ));
@@ -1191,15 +1199,9 @@ fn written_part_number(
                 .definitions
                 .iter()
                 .find(|definition| &definition.id == input.scope);
-            let title = |properties: &BTreeMap<NonBlankString, String>| {
-                properties
-                    .iter()
-                    .find(|(key, _)| key.as_str() == "Title")
-                    .map(|(_, title)| title.clone())
-            };
             let name = own
-                .and_then(|own| title(&own.bom_properties))
-                .or_else(|| definition.and_then(|definition| title(&definition.bom_properties)))
+                .and_then(|own| own.title.clone())
+                .or_else(|| definition.and_then(|definition| definition.title.clone()))
                 .or_else(|| own.and_then(|own| own.source_name.clone()))
                 .or_else(|| definition.and_then(|definition| definition.source_name.clone()))
                 .ok_or("the definition states no title and no source name")?;

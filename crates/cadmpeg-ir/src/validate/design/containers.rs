@@ -47,6 +47,7 @@ pub(super) fn check_containers(index: &DesignRecords<'_>, findings: &mut Vec<Fin
             }
         }
     }
+    let unstated = index.members_unstated();
     let records = design
         .features
         .iter()
@@ -59,7 +60,7 @@ pub(super) fn check_containers(index: &DesignRecords<'_>, findings: &mut Vec<Fin
         );
     for key in records {
         let count = listings.get(&key).copied().unwrap_or_default();
-        if count != 1 {
+        if count > 1 || (count == 0 && !unstated) {
             super::error(
                 findings,
                 key.id(),
@@ -92,6 +93,7 @@ fn check_scope_contents(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) 
     let design = &ir.design;
     let mut named: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     named.extend(design.parameters.iter().map(|record| record.scope.as_str()));
+    named.extend(design.programs.iter().map(|record| record.scope.as_str()));
     named.extend(
         design
             .sheet_metal_rules
@@ -110,6 +112,13 @@ fn check_scope_contents(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) 
             .iter()
             .map(|record| record.scope.as_str()),
     );
+    named.extend(
+        design
+            .publications
+            .iter()
+            .map(|record| record.scope.as_str()),
+    );
+    named.extend(ir.process.setups.iter().map(|setup| setup.scope.as_str()));
     for scope in &design.scopes {
         let definition = scope.definition.as_str();
         let filled_root = scope.roots.iter().any(|root| {
@@ -118,7 +127,11 @@ fn check_scope_contents(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) 
                 .get(root.as_str())
                 .is_some_and(|container| !members(container).is_empty())
         });
-        if !filled_root && scope.occurrences.is_empty() && !named.contains(definition) {
+        if scope.unstated.is_none()
+            && !filled_root
+            && scope.occurrences.is_empty()
+            && !named.contains(definition)
+        {
             super::error(
                 findings,
                 definition,

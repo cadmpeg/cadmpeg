@@ -83,7 +83,7 @@ struct PerFileEncoder;
 impl EncoderBackend for PerFileEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
@@ -359,7 +359,7 @@ struct HeldRecordsEncoder {
 impl EncoderBackend for HeldRecordsEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
@@ -523,7 +523,7 @@ struct PlannedDocuments(std::sync::Mutex<Vec<CadIr>>);
 impl EncoderBackend for PlannedDocuments {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
@@ -994,7 +994,7 @@ fn a_stored_state_an_output_changes_and_drops_states_no_changed_delta() {
     let ir = document_with_state();
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let (_, released) = crate::codec::write::encode_set::output_document(
         &ctx,
         &ir,
@@ -1080,7 +1080,7 @@ fn an_output_holds_no_carrier_that_only_a_dropped_record_reached() {
     let documents = planned.0.into_inner().unwrap();
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     for document in &documents {
         assert!(ids_of(document, "unknowns").is_empty());
         let unreached =
@@ -1096,7 +1096,7 @@ struct PerFileCatalogEncoder;
 impl EncoderBackend for PerFileCatalogEncoder {
     const FORMAT: FormatId = FormatId::new("test");
     const NAME: &'static str = "test";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     const DEFINITION_PER_FILE: bool = true;
     type Target = Catalog;

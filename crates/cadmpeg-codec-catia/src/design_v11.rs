@@ -64,6 +64,7 @@ pub(crate) fn project(
         occurrences: BTreeMap::default(),
         current: Vec::new(),
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     Ok(())
 }

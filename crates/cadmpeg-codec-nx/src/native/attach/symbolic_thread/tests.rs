@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{definitions, nominal_diameter};
+use super::{nominal, threads};
 use crate::native::features::holes::FeatureSymbolicThread;
+use crate::native::operation::{FaceOperand, SymbolicThread};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId, VertexId,
@@ -19,7 +19,7 @@ use cadmpeg_ir::topology::{
 fn thread() -> FeatureSymbolicThread {
     json::from_value(cadmpeg_core::json!({
         "id":"thread","operation_label":"operation","operation_record":"record","source_offset":0,
-        "text_frames":[{"id":"profile","symbolic_thread":"thread","ordinal":0,"marker":3,"value":"M Profile","source_offset":10},{"id":"designation","symbolic_thread":"thread","ordinal":1,"marker":3,"value":"M3_x_0.5","source_offset":22}],
+        "text_frames":[{"id":"profile","symbolic_thread":"thread","ordinal":0,"marker":3,"value":"M Profile","source_offset":10},{"id":"designation","symbolic_thread":"thread","ordinal":1,"marker":3,"value":"M3_x_0.5","source_offset":22},{"id":"mode","symbolic_thread":"thread","ordinal":2,"marker":3,"value":"Cut","source_offset":34}],
         "construction":{"parameter_class_index":3,"coordinates":[{"value":0.0,"raw":"00"},{"value":0.0,"raw":"00"},{"value":0.1,"raw":"2fb999999999999a"}],"tail_references":[{"object_index":0,"raw_object_index":"f000"},{"object_index":255,"raw_object_index":"f0ff"},{"object_index":256,"raw_object_index":"f10100"}],"tail_sentinel":true,"source_offset":100,"byte_len":30}
     })).unwrap()
 }
@@ -123,35 +123,35 @@ fn fixture(cylinders: &[(&str, &str, f64)]) -> CadIr {
     ir
 }
 
-fn selected(ir: &CadIr) -> FaceSelection {
+fn selected(ir: &CadIr) -> FaceOperand {
     crate::test_support::with_decode_context(|ctx| {
-        let FeatureDefinition::Operation(FeatureOperation::CosmeticThread {
-            face,
-            diameter,
-            extent,
-            ..
-        }) = definitions(ctx, ir, &[thread()])
+        let record = threads(ctx, ir, &[thread()])
             .unwrap()
             .remove("operation")
-            .unwrap()
-        else {
-            panic!("cosmetic thread")
-        };
+            .unwrap();
+        assert_eq!(
+            record.mode.as_ref().map(NonBlankString::as_str),
+            Some("Cut")
+        );
+        let SymbolicThread { face, diameter, .. } = record;
         assert_eq!(diameter.unwrap().get(), 3.);
-        assert!(extent.is_none());
         face
     })
 }
 
 #[test]
 fn symbolic_thread_nominal_designation_is_independent_of_brep_diameter() {
-    for (text, value) in [
-        ("M12_x_1.75", 12.),
-        ("M3_X_0.5", 3.),
-        ("1/2-13_UNC", 1.0 / 2.0 * 25.4),
-        ("3/8-16_UNC", 3.0 / 8.0 * 25.4),
+    for (text, diameter, pitch) in [
+        ("M12_x_1.75", 12., 1.75),
+        ("M3_X_0.5", 3., 0.5),
+        ("1/2-13_UNC", 1.0 / 2.0 * 25.4, 25.4 / 13.0),
+        ("3/8-16_UNC", 3.0 / 8.0 * 25.4, 25.4 / 16.0),
     ] {
-        assert_eq!(nominal_diameter(text).unwrap().get(), value);
+        let size = nominal(text).unwrap();
+        assert_eq!(
+            [size.diameter, size.pitch].map(cadmpeg_ir::scalar::PositiveLength::get),
+            [diameter, pitch]
+        );
     }
     for text in [
         "M0_x_1",
@@ -163,25 +163,25 @@ fn symbolic_thread_nominal_designation_is_independent_of_brep_diameter() {
         "1/2-13_UNX",
         "0.75",
     ] {
-        assert!(nominal_diameter(text).is_none(), "{text}");
+        assert!(nominal(text).is_none(), "{text}");
     }
 }
 
 #[test]
 fn symbolic_thread_selection_abstains_for_zero_multiple_or_incomplete_ownership() {
-    assert_eq!(selected(&CadIr::empty()), FaceSelection::Unresolved);
+    assert_eq!(selected(&CadIr::empty()), FaceOperand::Unread);
     let ir = fixture(&[("small", "a", 1.), ("large", "a", 4.)]);
-    let FaceSelection::Resolved { faces, native } = selected(&ir) else {
+    let FaceOperand::Resolved { faces, native } = selected(&ir) else {
         panic!("unique radius-bounded candidate")
     };
     assert_eq!(faces, vec![ir.geometry.faces[0].id.clone()]);
     assert_eq!(native, "thread");
     assert_eq!(
         selected(&fixture(&[("first", "a", 1.), ("second", "b", 1.)])),
-        FaceSelection::Unresolved
+        FaceOperand::Unread
     );
     let seam = fixture(&[("first", "a", 1.), ("second", "a", 1.)]);
-    let FaceSelection::Resolved { faces, .. } = selected(&seam) else {
+    let FaceOperand::Resolved { faces, .. } = selected(&seam) else {
         panic!("one physical cylinder")
     };
     assert_eq!(
@@ -194,8 +194,8 @@ fn symbolic_thread_selection_abstains_for_zero_multiple_or_incomplete_ownership(
     );
     let mut placed = fixture(&[("first", "a", 1.)]);
     placed.geometry.bodies[0].transform = Some(cadmpeg_ir::transform::Transform::identity());
-    assert_eq!(selected(&placed), FaceSelection::Unresolved);
+    assert_eq!(selected(&placed), FaceOperand::Unread);
     let mut missing = fixture(&[("first", "a", 1.)]);
     missing.geometry.points.pop();
-    assert_eq!(selected(&missing), FaceSelection::Unresolved);
+    assert_eq!(selected(&missing), FaceOperand::Unread);
 }

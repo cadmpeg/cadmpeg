@@ -33,6 +33,7 @@ fn definition(ir: &mut CadIr, bodies: Vec<BodyId>) -> ProductDefinitionId {
         label: None,
         description: None,
         part_number: None,
+        title: None,
         bom_properties: std::collections::BTreeMap::new(),
         bodies,
         sketches: Vec::new(),
@@ -41,6 +42,7 @@ fn definition(ir: &mut CadIr, bodies: Vec<BodyId>) -> ProductDefinitionId {
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
         units: None,
+        unstated: None,
     });
     id
 }

@@ -20,7 +20,7 @@ use crate::semantic_annotations::SemanticAnnotationId;
 ///
 /// A whole placed instance is its last occurrence as `entity` with the steps
 /// above it as `path`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{E}InstanceTarget"))]
 #[serde(deny_unknown_fields)]

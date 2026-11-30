@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{edit_dropped, record_residual_unavailable, value_unwritable};
 use cadmpeg_ir::design::configuration::PartNumber;
+use cadmpeg_ir::document::Design;
 use cadmpeg_ir::features::parameters::{DesignConfiguration as Configuration, ParameterValue};
 use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
@@ -41,6 +42,7 @@ use crate::records::configuration::table::{
     ConfigurationTable, ConfiguredValue, RowGuids, TableNames, TestRowTarget,
 };
 use crate::records::configuration::{DesignConfiguration, DesignConfigurationKind};
+use crate::writer::patch::parameters::Written as WrittenParameter;
 use crate::writer::primitives::{differences, projects, same_row, Bases, Difference};
 
 /// The configuration documents the write holds, and what they read back as.
@@ -567,28 +569,6 @@ fn pin_losses(pinned: &[Pinned]) -> Option<LossNote> {
     )
 }
 
-/// Edits of the retained active row which need a change to the Design base.
-pub(in crate::writer) fn active_parameter_edits(
-    target: &CadIr,
-    native: &F3dNative,
-) -> Result<BTreeMap<ParameterId, (String, Option<ParameterValue>)>, CodecError> {
-    let columns = Columns::new(native, &target.design);
-    let decoded = columns.decoded(&native.design_configurations)?;
-    let stated = stated_rows(
-        target,
-        &decoded.configurations,
-        &columns,
-        &BTreeSet::new(),
-        ActiveRows::Stored,
-        &mut Vec::new(),
-    );
-    Ok(stated
-        .pinned
-        .into_iter()
-        .map(|pin| (pin.parameter, pin.stated))
-        .collect())
-}
-
 /// The configuration documents a patch of the retained archive carries, and
 /// the losses of what the configurations state otherwise than the rows of
 /// the documents.
@@ -597,16 +577,17 @@ pub(in crate::writer) struct Patched<'a> {
     pub(in crate::writer) losses: Vec<LossNote>,
 }
 
-/// Rewrite the configuration documents against the patched Design parameters.
-/// The retained root names the active row.
+/// Rewrite the configuration documents of `native`, which stores the
+/// parameters and features of `stored`, against the Design parameters that
+/// the patch has `written`. The retained root names the active row.
 pub(in crate::writer) fn patched<'a>(
     target: &CadIr,
     native: &'a F3dNative,
-    own: &[cadmpeg_ir::features::parameters::DesignParameter],
-    written_parameters: &BTreeSet<ParameterId>,
+    stored: &Design,
+    written: &BTreeMap<ParameterId, WrittenParameter>,
 ) -> Result<Patched<'a>, CodecError> {
-    let mut columns = Columns::new(native, &target.design);
-    columns.restate(own);
+    let mut columns = Columns::new(native, stored);
+    columns.restate(written);
     let documents = &native.design_configurations;
     let decoded = columns.decoded(documents)?;
     let mut losses = Vec::new();
@@ -614,7 +595,7 @@ pub(in crate::writer) fn patched<'a>(
         target,
         &decoded.configurations,
         &columns,
-        written_parameters,
+        &written.keys().cloned().collect(),
         ActiveRows::Stored,
         &mut losses,
     );
