@@ -437,7 +437,9 @@ pub(super) fn operation(
                     extent: extent.as_ref().map(swept::linear).transpose()?,
                     standard: None,
                     thread: None,
-                    targets: None,
+                    targets: Some(cadmpeg_ir::design::options::Targets::unread(
+                        cadmpeg_ir::design::selection::Anchor::Input,
+                    )),
                     series: Vec::new(),
                     native_options: BTreeMap::default(),
                     source_settings: settings,
