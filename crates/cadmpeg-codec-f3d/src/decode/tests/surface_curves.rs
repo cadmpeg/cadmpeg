@@ -464,7 +464,9 @@ fn generated_prefix_only_surface_curves_decode_and_write_source_less() {
 #[test]
 fn a_surface_curve_with_one_support_slot_and_no_tail_reads_back() {
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::procedural_curves::{
+        DirectedParameterRange, ProceduralCurveDefinition,
+    };
     use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 
     for name in [
@@ -473,7 +475,13 @@ fn a_surface_curve_with_one_support_slot_and_no_tail_reads_back() {
         "par_int_cur",
         "skin_int_cur",
     ] {
-        for empty in 0..2 {
+        for (empty, interval) in [
+            (0, None),
+            (1, None),
+            (0, DirectedParameterRange::new([0.25, 0.75]).ok()),
+            (1, DirectedParameterRange::new([0.25, 0.75]).ok()),
+        ] {
+            let range = [-1.0, 2.0];
             let result = F3dCodec
                 .decode(
                     &mut Cursor::new(f3d_with_smbh(&synthetic_geometry_with_surface_curve_smbh(
@@ -523,9 +531,11 @@ fn a_surface_curve_with_one_support_slot_and_no_tail_reads_back() {
                         surface: None,
                         pcurve: None,
                     };
+                    let occupied = sides[1 - empty].pcurve.as_mut().expect("occupied slot");
+                    occupied.parameter_range = interval;
                     IntcurveSupportContext::try_new(
                         sides,
-                        previous.parameter_range().endpoints(),
+                        range,
                         cadmpeg_ir::scalar::FiniteReal::raw_lanes(
                             previous.discontinuities().expect("stated discontinuities"),
                         ),
@@ -534,10 +544,21 @@ fn a_surface_curve_with_one_support_slot_and_no_tail_reads_back() {
                 .unwrap();
             });
             let mut encoded = Vec::new();
-            F3dCodec
+            let report = F3dCodec
                 .plan(EncodeInput::new(&ir, None))
                 .and_then(|plan| plan.write_to(&mut encoded))
                 .unwrap_or_else(|error| panic!("{name} encode failed: {error}"));
+            assert_eq!(
+                report
+                    .losses
+                    .iter()
+                    .any(|loss| loss.message.contains("support-pcurve parameter intervals")),
+                interval.is_some(),
+                "{name}"
+            );
+            if interval.is_some() {
+                continue;
+            }
             let written = F3dCodec
                 .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
                 .unwrap_or_else(|error| panic!("{name} read back failed: {error}"));
@@ -547,6 +568,23 @@ fn a_surface_curve_with_one_support_slot_and_no_tail_reads_back() {
             let ProceduralCurveDefinition::SurfaceCurve { family, .. } = curve.definition() else {
                 panic!("{name}: a surface curve reads back")
             };
+            assert_eq!(family.context().parameter_range().endpoints(), range);
+            let flags = match family {
+                SurfaceCurveFamily::Parametric { tail, .. } => tail
+                    .as_ref()
+                    .map(|tail| (tail.flags.flag, tail.flags.second_flag)),
+                SurfaceCurveFamily::Blend { tail, .. }
+                | SurfaceCurveFamily::SurfaceConstrained { tail, .. }
+                | SurfaceCurveFamily::Skin { tail, .. } => {
+                    tail.as_ref().map(|tail| (tail.flags, None))
+                }
+            };
+            let expected = if name == "par_int_cur" {
+                (empty == 1, Some(false))
+            } else {
+                (false, None)
+            };
+            assert_eq!(flags, Some(expected), "{name}");
             let sides = family.context().sides();
             assert!(sides[empty].surface.is_none() && sides[empty].pcurve.is_none());
             assert!(sides[1 - empty].surface.is_some() && sides[1 - empty].pcurve.is_some());

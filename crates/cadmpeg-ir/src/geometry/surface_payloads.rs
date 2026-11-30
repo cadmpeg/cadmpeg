@@ -1568,7 +1568,7 @@ pub enum LoftLayout<R = f64> {
     /// bridge.
     Revision {
         /// Closure of the U and V directions. A closed direction states its
-        /// interval, and none is periodic.
+        /// interval. The record does not state whether it is periodic.
         closures: [LoftClosure<R>; 2],
         /// Revision-gated form.
         form: Box<LoftRevisionForm<R>>,

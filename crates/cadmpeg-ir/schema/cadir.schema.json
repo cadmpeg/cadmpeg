@@ -28647,7 +28647,7 @@
               "const": "revision"
             },
             "closures": {
-              "description": "Closure of the U and V directions. A closed direction states its\ninterval, and none is periodic.",
+              "description": "Closure of the U and V directions. A closed direction states its\ninterval. The record does not state whether it is periodic.",
               "type": "array",
               "items": {
                 "$ref": "#/$defs/LoftClosure"

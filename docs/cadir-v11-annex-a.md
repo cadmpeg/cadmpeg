@@ -3396,7 +3396,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "const": "revision"
         },
         "closures": {
-          "description": "Closure of the U and V directions. A closed direction states its\ninterval, and none is periodic.",
+          "description": "Closure of the U and V directions. A closed direction states its\ninterval. The record does not state whether it is periodic.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/LoftClosure"

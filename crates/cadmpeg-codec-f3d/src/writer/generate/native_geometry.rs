@@ -5487,14 +5487,22 @@ pub(crate) fn native_procedural_curve(
                 flag,
                 second_flag,
             )),
-            // The context-first layout has no null slot. A curve on one support
-            // takes the cache-first layout, whose other members are the
-            // writer's: revision 1, no bounds, extension 0 and a false flag.
+            // The context-first record can hold a null slot, but this codec's
+            // reader refuses one there. A curve on one support takes the
+            // cache-first layout, whose other members are the writer's:
+            // revision 1, no bounds, extension 0 and a false flag. A parametric
+            // curve has two flags: the first is true where slot 1 holds the
+            // pcurve, and the second, false, does not promote the cache.
             None if context
                 .sides()
                 .iter()
                 .any(|side| side.surface.is_none() || side.pcurve.is_none()) =>
             {
+                refuse_support_pcurve_intervals(context)?;
+                let parametric = matches!(
+                    family,
+                    cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily::Parametric { .. }
+                );
                 let fit_tolerance = procedural.cache_fit_tolerance().ok_or_else(|| {
                     CodecError::NotImplemented(
                         "F3D surface-curve writing requires a fit tolerance where a support slot is empty"
@@ -5510,11 +5518,11 @@ pub(crate) fn native_procedural_curve(
                                 fit_tolerance,
                             },
                         support_bounds: [[None; 4]; 2],
-                        solved_range: [None; 2],
+                        solved_range: context.parameter_range().endpoints().map(Some),
                         extension: 0,
                     },
-                    false,
-                    None,
+                    parametric && context.sides()[0].pcurve.is_some(),
+                    parametric.then_some(false),
                 ))
             }
             None => None,
@@ -6371,9 +6379,7 @@ mod pcurve_chart_tests {
     }
 }
 
-fn native_intcurve_support_context(
-    bytes: &mut Vec<u8>,
-    target: &CadIr,
+fn refuse_support_pcurve_intervals(
     context: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
 ) -> Result<(), CodecError> {
     if context
@@ -6386,6 +6392,15 @@ fn native_intcurve_support_context(
                 .into(),
         ));
     }
+    Ok(())
+}
+
+fn native_intcurve_support_context(
+    bytes: &mut Vec<u8>,
+    target: &CadIr,
+    context: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
+) -> Result<(), CodecError> {
+    refuse_support_pcurve_intervals(context)?;
     for side in context.sides() {
         if let Some(surface_id) = &side.surface {
             let surface = target
@@ -6441,16 +6456,7 @@ fn native_law_version_context(
     context: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
     parameter_range: [Option<cadmpeg_ir::scalar::FiniteReal>; 2],
 ) -> Result<(), CodecError> {
-    if context
-        .sides()
-        .iter()
-        .any(|side| side.pcurve_parameter_range().is_some())
-    {
-        return Err(CodecError::NotImplemented(
-            "F3D intcurve writing does not encode independent support-pcurve parameter intervals"
-                .into(),
-        ));
-    }
+    refuse_support_pcurve_intervals(context)?;
     for side in context.sides() {
         if let Some(surface_id) = &side.surface {
             let surface = target
