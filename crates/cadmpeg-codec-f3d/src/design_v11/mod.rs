@@ -47,6 +47,7 @@ pub(crate) mod parameters;
 mod patch;
 pub(crate) mod pattern;
 mod pattern_layouts;
+mod place;
 mod primitive;
 mod read;
 pub(crate) mod records;
@@ -302,6 +303,11 @@ pub(crate) fn project(
         .collect::<HashMap<_, _>>();
     let joints = (!ir.model.assembly_joints.is_empty())
         .then(|| joint_inputs(records, &ir.model).with_roots(joint_roots));
+    let component_places = joint::Places::new(
+        &ir.model.product_definitions,
+        &ir.model.occurrences,
+        crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+    );
     let mut restated = Vec::new();
     let mut root = None;
     let mut unwalked = Vec::new();
@@ -405,7 +411,18 @@ pub(crate) fn project(
             .iter()
             .map(|feature| feature.id.clone())
             .collect::<BTreeSet<_>>();
-        let read = read::Read::new(records, ir, &sketches, &features, &definitions);
+        let read = read::Read::new(
+            records,
+            ir,
+            &sketches,
+            &features,
+            &read::Scope {
+                definition: &definition,
+                spanned: &spanned,
+                definitions: &definitions,
+                places: &component_places,
+            },
+        );
         swept::project(
             &mut projected.features,
             &ir.model,

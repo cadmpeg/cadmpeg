@@ -1130,24 +1130,6 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                                 parameters: BTreeMap::new(),
                             })
                         }
-                    } else if scope.kind()
-                        == crate::records::feature::scope::DesignFeatureKind::CopyPaste
-                    {
-                        scope.copy_paste_component_operation().map_or_else(
-                            || {
-                                FeatureDefinition::Operation(FeatureOperation::Native {
-                                    kind: scope.kind_name().into(),
-                                    parameters: BTreeMap::new(),
-                                })
-                            },
-                            |operation| {
-                                FeatureDefinition::Operation(FeatureOperation::InsertComponent {
-                                    occurrence: crate::ids::neutral_component_occurrence_id(
-                                        &operation.copied_occurrence_guid,
-                                    ),
-                                })
-                            },
-                        )
                     } else if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Form {
                         form_cages::unresolved(scope, &parameters)?
                     } else if scope.kind()

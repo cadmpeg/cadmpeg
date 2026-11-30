@@ -506,3 +506,78 @@ fn face_and_body_seed_groups_name_their_operand_records() {
         }
     }
 }
+
+#[test]
+fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
+    use super::super::body::tests::{occurrence, picks};
+    use cadmpeg_ir::design::selection::{PickContext, PickTarget, StepRef};
+    let x = |offset: f64| {
+        cadmpeg_core::json!([
+            [1.0, 0.0, 0.0, offset],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0]
+        ])
+    };
+    let instances: DesignRectangularPatternInstances = json::from_value(cadmpeg_core::json!({
+        "record_indices": [41, 42, 43],
+        "transforms": [x(0.0), x(0.5), x(1.0)],
+        "transform_offsets": [0, 128, 256],
+        "component_occurrences": {
+            "component_guid": "11111111-2222-4333-8444-555555555555",
+            "seed_occurrence_guid": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee0",
+            "generated_occurrence_guids": [
+                "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1",
+                "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee2"
+            ]
+        }
+    }))
+    .unwrap();
+    for symmetric in [false, true] {
+        let mut scope = scope([3, 1], [1.0, 0.0], 8, symmetric);
+        stored(&mut scope)
+            .try_set_instances(Some(instances.clone()))
+            .unwrap();
+        scope.placed_occurrences = Some(
+            crate::records::feature::assembly_features::DesignPlacedOccurrences {
+                occurrences: ["seed", "a", "b"].map(occurrence).to_vec(),
+                unjoined: Vec::new(),
+            },
+        );
+        let stated = document(scope.clone())
+            .occurrences(&["seed", "a", "b"])
+            .stated();
+        // The second direction has count one and stores no record.
+        assert!(!stated.marked && stated.lost("not state a direction."));
+        let FeatureOperation::ComponentPattern(pattern) = stated.operation else {
+            panic!("component pattern");
+        };
+        let [seed] = picks(&pattern.seeds) else {
+            panic!("one seed");
+        };
+        assert_eq!(seed.target, PickTarget::Component);
+        let Some(PickContext::Occurrence(path)) = &seed.context else {
+            panic!("an occurrence path");
+        };
+        assert_eq!(
+            path.0[0].occurrence,
+            StepRef::Occurrence(occurrence("seed"))
+        );
+        // The second position of a symmetric run lies against the direction.
+        let second = if symmetric { -1 } else { 2 };
+        assert_eq!(
+            pattern
+                .instances
+                .iter()
+                .map(|instance| (instance.index.0.clone(), instance.occurrences.clone()))
+                .collect::<Vec<_>>(),
+            [
+                (vec![1, 0], vec![occurrence("a")]),
+                (vec![second, 0], vec![occurrence("b")])
+            ]
+        );
+        scope.placed_occurrences = None;
+        let stated = document(scope).stated();
+        assert!(stated.marked && stated.lost("the seed component, an instance of the pattern"));
+    }
+}

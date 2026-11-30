@@ -12,20 +12,21 @@ use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::selection::{
-    MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picked, PrincipalEntity, Selection,
-    Witness,
+    MemberOrder, NativeOwner, OrderedSelection, PickContext, PickTarget, Picked, PrincipalEntity,
+    Selection, Witness,
 };
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::evaluation::FeatureInputTopology;
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::ids::{FeatureInputTopologyId, ProductDefinitionId};
+use cadmpeg_ir::ids::{FeatureInputTopologyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
 
+use super::joint::Places;
 use super::records::Records;
 use super::{selections, sketch};
 use crate::design::decode::meta::{sole_origin, OriginEntity};
@@ -76,13 +77,24 @@ pub(super) struct Read<'a> {
     trim_cells: HashMap<(&'a str, u32), Option<&'a DesignSurfaceTrimOperation>>,
     settings: HashMap<(&'a str, u64), Option<&'a DesignSheetMetalSettings>>,
     threads: HashMap<(&'a str, u32), Vec<(&'a DesignParameterScope, &'a DesignThreadConstruction)>>,
-    definitions: &'a BTreeMap<String, ProductDefinitionId>,
+    scope: Scope<'a>,
     face_sources: HashMap<(&'a str, u32), Option<&'a DesignFaceSourceGroup>>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
     sketches: BTreeSet<&'a SketchId>,
     spatial_sketches: BTreeSet<&'a SpatialSketchId>,
     states: HashMap<&'a FeatureInputTopologyId, &'a FeatureInputTopology>,
     bodies: &'a [Body],
+}
+
+/// The definitions that a design scope belongs to.
+#[derive(Clone, Copy)]
+pub(super) struct Scope<'a> {
+    pub(super) definition: &'a ProductDefinitionId,
+    /// The definitions that the scope spans.
+    pub(super) spanned: &'a BTreeSet<ProductDefinitionId>,
+    /// The definition of the scope that holds each document.
+    pub(super) definitions: &'a BTreeMap<String, ProductDefinitionId>,
+    pub(super) places: &'a Places<'a>,
 }
 
 /// The one value of each key of `items`.
@@ -104,7 +116,7 @@ impl<'a> Read<'a> {
         ir: &'a CadIr,
         sketches: &'a sketch::Sketches,
         features: &'a BTreeSet<FeatureId>,
-        definitions: &'a BTreeMap<String, ProductDefinitionId>,
+        scope: &Scope<'a>,
     ) -> Self {
         let model = &ir.model;
         let mut groups = HashMap::<_, Vec<_>>::new();
@@ -293,7 +305,7 @@ impl<'a> Read<'a> {
                         ))
                     }),
             ),
-            definitions,
+            scope: *scope,
             face_sources: unique(
                 records
                     .design_face_source_groups
@@ -408,6 +420,7 @@ impl<'a> Read<'a> {
     ) -> Option<SheetMetalRuleId> {
         let stream = native_stream(&scope.id)?;
         let definition = self
+            .scope
             .definitions
             .get(super::timeline::document_prefix(stream))?;
         Some(crate::ids::neutral_sheet_metal_rule_id(
@@ -512,6 +525,36 @@ impl<'a> Read<'a> {
             .iter()
             .map(|member| self.pick(scope, member.value))
             .collect()
+    }
+
+    /// Whether a definition that the scope spans lists `occurrence`.
+    pub(super) fn places_occurrence(&self, occurrence: &OccurrenceId) -> bool {
+        self.scope
+            .places
+            .owners
+            .get(occurrence)
+            .is_some_and(|owner| self.scope.spanned.contains(*owner))
+    }
+
+    /// The pick of `occurrence` in a feature of `component`, or of the
+    /// definition of the scope.
+    pub(super) fn component(
+        &self,
+        occurrence: &OccurrenceId,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<Picked> {
+        let path = self
+            .scope
+            .places
+            .path(occurrence, component.unwrap_or(self.scope.definition))?;
+        Some(Picked {
+            target: PickTarget::Component,
+            context: Some(PickContext::Occurrence(path)),
+            native: None,
+            domain: None,
+            witness: None,
+            resolved: None,
+        })
     }
 
     /// The pick of the construction plane whose scope is `plane`.

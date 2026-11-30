@@ -4912,7 +4912,6 @@ mod tests {
                 "feature.box-support-flags-assumed",
                 "feature.sheet-thickness-unruled",
                 "feature.sheet-metal-rule-controls-native",
-                "feature.sheet-metal-profile-native",
                 "feature.base-flange-profile-unresolved",
                 "feature.base-flange-thickness-unresolved",
                 "feature.base-flange-side-unresolved",

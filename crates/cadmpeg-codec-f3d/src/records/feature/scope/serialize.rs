@@ -92,6 +92,7 @@ impl Serialize for DesignParameterScope {
             "occurrence_transfer_intent",
             self.occurrence_transfer_intent.as_ref()
         );
+        emit_opt!("placed_occurrences", self.placed_occurrences.as_ref());
         emit!("id", &self.id);
         emit!("byte_offset", self.byte_offset);
         emit!("class_tag", self.class_tag.as_str());

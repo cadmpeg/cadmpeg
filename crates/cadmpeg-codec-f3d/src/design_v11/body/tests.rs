@@ -2,8 +2,11 @@
 
 use std::collections::BTreeSet;
 
+use super::super::joint::Places;
+use super::super::read::Scope;
 use super::super::records::Records;
 use super::*;
+use crate::design::assembly::operand_keys::OperandKeys;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::identity::{Located, ReferenceRun};
 use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
@@ -26,7 +29,9 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalEdgeGeometry};
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::selections::DistinctMembers;
+use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::scalar::Fraction;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -179,6 +184,8 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) parameters: Vec<DesignParameter>,
     pub(in crate::design_v11) places: HashMap<String, OwnerPlace>,
     states: Vec<FeatureInputTopology>,
+    definitions: Vec<ProductDefinition>,
+    occurrences: Vec<Occurrence>,
 }
 
 pub(in crate::design_v11) struct Stated {
@@ -245,6 +252,22 @@ impl Document {
         self
     }
 
+    /// Occurrences that the definition of the scope lists, by their keys.
+    pub(in crate::design_v11) fn occurrences(mut self, keys: &[&str]) -> Self {
+        let mut root = ProductDefinition::new(
+            crate::tree::file_root_id(),
+            cadmpeg_ir::products::Storage::Embedded,
+        );
+        root.occurrences = keys.iter().map(|key| occurrence(key)).collect();
+        self.occurrences = root
+            .occurrences
+            .iter()
+            .map(|id| Occurrence::new(id.clone(), root.id.clone(), None))
+            .collect();
+        self.definitions = vec![root];
+        self
+    }
+
     pub(in crate::design_v11) fn id(&self) -> FeatureId {
         crate::ids::neutral_feature_id(&self.records.design_parameter_scopes[0])
     }
@@ -295,8 +318,21 @@ impl Document {
             .map(crate::ids::neutral_feature_id)
             .collect::<BTreeSet<_>>();
         let sketches = super::super::sketch::Sketches::default();
-        let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
-        let read = Read::new(&self.records, &ir, &sketches, &ids, &definitions);
+        let root = crate::tree::file_root_id();
+        let definitions = BTreeMap::from([(String::new(), root.clone())]);
+        let spanned = BTreeSet::from([root.clone()]);
+        let places = Places::new(
+            &self.definitions,
+            &self.occurrences,
+            OperandKeys::new(&[], &[], &[]),
+        );
+        let scope = Scope {
+            definition: &root,
+            spanned: &spanned,
+            definitions: &definitions,
+            places: &places,
+        };
+        let read = Read::new(&self.records, &ir, &sketches, &ids, &scope);
         let mut features = [Feature {
             unstated: None,
             id: self.id(),
@@ -352,6 +388,10 @@ pub(in crate::design_v11) fn picks<O: MemberOrder>(selection: &Selection<O>) -> 
         panic!("expected named picks")
     };
     members.as_slice()
+}
+
+pub(in crate::design_v11) fn occurrence(key: &str) -> OccurrenceId {
+    OccurrenceId::mint(format!("f3d:model:occurrence#{key}")).unwrap()
 }
 
 /// The operand record that names each pick.

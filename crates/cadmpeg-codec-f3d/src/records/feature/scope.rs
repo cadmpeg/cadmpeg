@@ -82,6 +82,12 @@ cadmpeg_core::named_optional_field!(
 );
 
 cadmpeg_core::named_optional_field!(
+    deserialize_placed_occurrences,
+    super::assembly_features::DesignPlacedOccurrences,
+    "placed_occurrences"
+);
+
+cadmpeg_core::named_optional_field!(
     deserialize_captured_positions,
     super::position::DesignCapturedPositions,
     "captured_positions"
@@ -1151,6 +1157,9 @@ pub(crate) struct DesignParameterScope {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) occurrence_transfer_intent:
         Option<super::occurrence_transfer::DesignOccurrenceTransferIntent>,
+    /// The occurrences that an insert, a paste or a derived instance places.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) placed_occurrences: Option<super::assembly_features::DesignPlacedOccurrences>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) captured_positions: Option<super::position::DesignCapturedPositions>,
     /// Family-specific construction records.
@@ -1241,6 +1250,12 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_occurrence_transfer_intent"
     )]
     occurrence_transfer_intent: Option<super::occurrence_transfer::DesignOccurrenceTransferIntent>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_placed_occurrences"
+    )]
+    placed_occurrences: Option<super::assembly_features::DesignPlacedOccurrences>,
     /// Globally unique deterministic identifier for this native record.
     id: String,
     /// Byte offset of the primary indexed record header.
@@ -2813,6 +2828,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let captured_positions = wire.captured_positions.take();
         let occurrence_transfer = wire.occurrence_transfer.take();
         let occurrence_transfer_intent = wire.occurrence_transfer_intent.take();
+        let placed_occurrences = wire.placed_occurrences.take();
         let mut admitted = Self::try_new(DesignParameterScopeDraft {
             id: wire.id,
             byte_offset: wire.byte_offset,
@@ -2936,6 +2952,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.captured_positions = captured_positions;
         admitted.occurrence_transfer = occurrence_transfer;
         admitted.occurrence_transfer_intent = occurrence_transfer_intent;
+        admitted.placed_occurrences = placed_occurrences;
         if wire.derived_base_owner.is_some_and(|owner| {
             !super::derived_base::is_derived_base(&admitted)
                 || !owner.frame_holds(admitted.byte_offset(), admitted.paired_byte_offset())
@@ -2968,6 +2985,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             captured_positions: scope.captured_positions,
             occurrence_transfer: scope.occurrence_transfer,
             occurrence_transfer_intent: scope.occurrence_transfer_intent,
+            placed_occurrences: scope.placed_occurrences,
             id: scope.id,
             byte_offset: scope.byte_offset,
             class_tag: scope.class_tag.into(),
@@ -3582,6 +3600,7 @@ impl DesignParameterScope {
             captured_positions: None,
             occurrence_transfer: None,
             occurrence_transfer_intent: None,
+            placed_occurrences: None,
             payload: draft.payload,
             unclosed_construction_operand_groups: draft.unclosed_construction_operand_groups,
             deleted_members: draft.deleted_members,

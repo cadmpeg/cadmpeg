@@ -151,10 +151,6 @@ pub(super) fn rectangular(
     stored: &DesignRectangularPatternConstruction,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
-    if let Some(DesignRectangularPatternInstances::Components { .. }) = stored.instances() {
-        source.unstated("the component pattern");
-        return None;
-    }
     let active = [0, 1].map(|axis| {
         let (count, extent) = [
             (stored.u_count(), stored.u_extent()),
@@ -197,8 +193,26 @@ pub(super) fn rectangular(
         seed_only: Some(Dimension::Literal(false)),
         second: Some(second?),
     });
-    let mut seeds = seeds(source);
     let mut native_options = NativeOptions::new();
+    if let Some(DesignRectangularPatternInstances::Components { .. }) = stored.instances() {
+        if let Some(distribution) = stored.distribution() {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("f3d:compute_option"),
+                NativeOption::Integer(Dimension::Literal(i64::from(
+                    distribution.compute_option.value,
+                ))),
+            );
+        } else {
+            source.unstated("the sides of the runs");
+        }
+        let index = |position| match active {
+            [true, false] => instance(stored, [position, 0]),
+            [false, true] => instance(stored, [0, position]),
+            [_, _] => None,
+        };
+        return Some(super::place::pattern(layout, index, native_options, source));
+    }
+    let mut seeds = seeds(source);
     let mut instances = Vec::new();
     match stored.distribution() {
         Some(distribution) => {
@@ -238,9 +252,16 @@ fn suppressed_instance(
     stored: &DesignRectangularPatternConstruction,
     key: u32,
 ) -> Option<InstanceIndex> {
-    let position = suppressed_instance_position(key)?;
+    instance(stored, suppressed_instance_position(key)?)
+}
+
+/// The instance at `position` of the grid of the pattern.
+fn instance(
+    stored: &DesignRectangularPatternConstruction,
+    position: [u32; 2],
+) -> Option<InstanceIndex> {
     let counts = [stored.u_count(), stored.v_count()];
-    let symmetric = symmetric(stored)?;
+    let symmetric = symmetric(stored).unwrap_or_default();
     let index = [0, 1].map(|axis| {
         let position = i32::try_from(position[axis])
             .ok()

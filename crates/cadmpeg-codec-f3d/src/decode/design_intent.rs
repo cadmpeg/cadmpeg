@@ -1597,14 +1597,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         geometry.faces,
         &mut losses,
     )?;
-    if let Some(table) = prereqs.xref_table() {
-        losses.extend(crate::xref::bind_component_insert_features(
-            &mut model.features,
-            &design.design_parameter_scopes,
-            table,
-            products.occurrences,
-        ));
-    }
     let occurrence_paths = crate::design::components::paths::LocalOccurrencePaths::new(
         &prereqs.design_component_occurrences,
         prereqs
@@ -1623,14 +1615,19 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut model.features,
         &occurrence_paths,
     ));
-    losses.extend(
-        crate::design::components::project_derived_instance_features(
-            &mut model.features,
-            &design.design_parameter_scopes,
-            &occurrence_paths,
-            products.occurrences,
-        )?,
-    );
+    losses.extend(crate::design::components::placed::read(
+        &mut design.design_parameter_scopes,
+        &model.features,
+        &crate::design::components::placed::Sources {
+            references: prereqs
+                .xref_table()
+                .map_or(&[], |table| table.references.as_slice()),
+            paths: &occurrence_paths,
+            carriers: &prereqs.design_component_occurrences,
+            occurrences: products.occurrences,
+        },
+    ));
+    crate::design::components::placed::arena(&mut model.features, &design.design_parameter_scopes)?;
     losses.extend(
         crate::design::components::project_copy_paste_transfer_features(
             &mut model.features,
@@ -1640,18 +1637,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             products.definitions,
             products.component_definitions_by_record,
         ),
-    );
-    crate::design::components::bind_unresolved_component_insert_features(
-        &mut model.features,
-        &design.design_parameter_scopes,
-        products.occurrences,
-    );
-    losses.extend(
-        crate::design::components::incomplete_inserts::project_features(
-            &mut model.features,
-            &design.design_parameter_scopes,
-            products.occurrences,
-        )?,
     );
     let mut types_by_stream = std::collections::HashMap::new();
     let bound_at_merge = design

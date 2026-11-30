@@ -31,6 +31,7 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::operation_settings::BooleanKind;
 use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::topology::Unstated;
@@ -58,6 +59,8 @@ pub(super) struct Source<'a> {
     pub(super) read: &'a Read<'a>,
     parameters: &'a [&'a DesignParameter],
     places: &'a HashMap<String, OwnerPlace>,
+    /// The component that the feature belongs to, where the feature names one.
+    pub(super) component: Option<&'a ProductDefinitionId>,
     pub(super) unread: Vec<&'static str>,
     unstated: Vec<&'static str>,
 }
@@ -297,6 +300,7 @@ pub(super) fn project(
             read,
             parameters,
             places,
+            component: feature.component.as_ref(),
             unread: Vec::new(),
             unstated: Vec::new(),
         };
@@ -344,6 +348,9 @@ fn operation(
 ) -> Result<Option<FeatureOperation>, CodecError> {
     let scope = source.scope;
     Ok(match scope.payload() {
+        DesignScopePayload::ComponentInsert(_)
+        | DesignScopePayload::CopyPaste(_)
+        | DesignScopePayload::DerivedInstance(_) => super::place::place(source),
         DesignScopePayload::Combine(_) => combine(source),
         DesignScopePayload::Split(stored) => {
             let extend = stored.extend_tool.map(|extend| extend.value);
