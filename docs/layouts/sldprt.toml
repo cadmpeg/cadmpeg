@@ -11043,6 +11043,31 @@ anchor = "six zero bytes and a `moCutListSortOptions_c`"
 value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
 
 [[record]]
+name = "body_folder_zero_block_before_10000"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "2.3"
+anchor = "the first u16 of the ten zero bytes of a body folder can be u16 `1`"
+size = 10
+endianness = "little"
+note = "The ten bytes a body folder writes after its feature-object block in a file whose `swVersion` is below 10000."
+
+[[record.field]]
+name = "flag"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "can be u16 `1`"
+
+[[record.field]]
+name = "zeros"
+offset = 2
+type = "bytes[8]"
+source = "spec"
+anchor = "the eight bytes after it are zero"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record]]
 name = "detail_cabinet_link_tail"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
 kind = "byte"

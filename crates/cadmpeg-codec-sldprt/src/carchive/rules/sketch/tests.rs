@@ -3,7 +3,10 @@ use std::sync::Arc;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use super::{core, cseh_tail, line, listed_point_follows, planetrailer, sketchextref, Rel};
+use super::{
+    core, cseh_tail, line, listed_point_follows, planetrailer, settings_zeros_behind, sketchextref,
+    Rel,
+};
 use crate::carchive::reader::{Reader, Stop, V};
 use crate::carchive::rules::feature::M12345;
 
@@ -463,4 +466,62 @@ fn an_external_edge_from_10000_with_the_handle_block_82_bytes_after_the_componen
     let (name, end) = read_external_edge(&bytes, 10000).expect("an entry");
     assert_eq!(name, None);
     assert!(end < bytes.len());
+}
+
+/// Four zero bytes, `lead` zero bytes, the 76 bytes of a settings block (its head `01 00 01 00`)
+/// and an empty `CString`.
+fn zero_word_then_settings_block(lead: usize) -> Vec<u8> {
+    let mut bytes = vec![0; 4 + lead];
+    bytes.extend([1, 0, 1, 0]);
+    bytes.resize(4 + lead + 76, 9);
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes
+}
+
+/// Whether the zero word of the settings block lies behind position `at` of `bytes`.
+fn zeros_behind_at(bytes: &[u8], at: usize) -> bool {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(11000));
+    reader.p = at;
+    settings_zeros_behind(&reader)
+}
+
+#[test]
+fn the_zero_word_of_a_settings_block_can_lie_behind_the_reader() {
+    for lead in [0, 2] {
+        let bytes = zero_word_then_settings_block(lead);
+        assert!(zeros_behind_at(&bytes, 4), "{lead}");
+    }
+}
+
+#[test]
+fn a_zero_word_ahead_of_the_reader_is_not_one_behind_it() {
+    let bytes = zero_word_then_settings_block(0);
+    assert!(!zeros_behind_at(&bytes, 0));
+}
+
+#[test]
+fn a_settings_block_whose_string_stands_elsewhere_has_no_zero_word_behind() {
+    for lead in [0, 2] {
+        let mut bytes = zero_word_then_settings_block(lead);
+        let at = bytes.len() - 4;
+        bytes[at] = 0;
+        assert!(!zeros_behind_at(&bytes, 4), "{lead}");
+    }
+    let mut padded = zero_word_then_settings_block(0);
+    padded.insert(4, 0);
+    padded.insert(4, 0);
+    padded.insert(4, 0);
+    assert!(!zeros_behind_at(&padded, 4));
+}
+
+#[test]
+fn a_zero_word_behind_the_reader_needs_four_zero_bytes_there() {
+    let mut bytes = zero_word_then_settings_block(0);
+    bytes[3] = 7;
+    assert!(!zeros_behind_at(&bytes, 4));
+    let short = [0, 0, 0xff, 0xfe, 0xff, 0];
+    assert!(!zeros_behind_at(&short, 2));
 }

@@ -224,6 +224,26 @@ pub(crate) fn backlink(r: &Reader<'_>, q: usize) -> bool {
     q + 10 <= r.len() && r.pu16(q).is_ok_and(|w| 0 < w && w < 0x8000) && r.zeros(q + 2, 8)
 }
 
+/// The lengths of a zero run in front of a block's fixed bytes that the listed lengths do not cover.
+const LONG_HEAD_ZEROS: std::ops::RangeInclusive<usize> = 17..=32;
+
+/// The length of the zero run at the reader's position when it is one of [`LONG_HEAD_ZEROS`], the
+/// block's fixed bytes follow it and the tail's string and marks follow them, and no other length in
+/// the range does.
+fn long_head_zeros(reader: &Reader<'_>, class: &str) -> Res<Option<usize>> {
+    let mut found = None;
+    let mut count = 0_usize;
+    for zeros_ in LONG_HEAD_ZEROS {
+        if reader.zeros(reader.p, zeros_)
+            && tailat(reader, reader.p + zeros_ + fixed(class))?.is_some()
+        {
+            found = Some(zeros_);
+            count += 1;
+        }
+    }
+    Ok(if count == 1 { found } else { None })
+}
+
 /// `block`: the feature-object block; returns the children.
 pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V> {
     reader.expect_zeros(4, &format!("{class} head zeros"))?;
@@ -350,6 +370,8 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
                 } else {
                     12
                 }
+            } else if let Some(long) = long_head_zeros(reader, class)? {
+                long
             } else {
                 return Err(bad(format!("{class} head zeros 2")));
             }
@@ -989,12 +1011,30 @@ fn folder_zeros(r: &Reader<'_>) -> usize {
     }
 }
 
+/// The folder's zero block: zero bytes, or, in a file whose `swVersion` is below
+/// [`NAMED_STRING_VERSION`], a u16 flag `1` and zero bytes.
+fn folder_zero_block(r: &mut Reader<'_>) -> Res<()> {
+    let zeros = folder_zeros(r);
+    if !r.zeros(r.p, zeros)
+        && before_named_string(r)
+        && r.pu16(r.p)? == FOLDER_FLAG
+        && r.zeros(r.p + 2, zeros - 2)
+    {
+        r.skip(zeros);
+        return Ok(());
+    }
+    r.expect_zeros(zeros, "folder zero bytes")
+}
+
+/// The flag a body folder writes in the first u16 of its zero block, in a file whose `swVersion` is
+/// below [`NAMED_STRING_VERSION`].
+const FOLDER_FLAG: u16 = 1;
+
 /// `moSurfaceBodyFolder_c`, `moFeatSurfaceBodyFolder_c`,
 /// `moFeatSolidBodyFolder_c`.
 pub(crate) fn zero12(r: &mut Reader<'_>, _c: Option<&str>) -> Res<V> {
     let n = feature(r, "moSurfaceBodyFolder_c")?;
-    let zeros = folder_zeros(r);
-    r.expect_zeros(zeros, "folder zero bytes")?;
+    folder_zero_block(r)?;
     Ok(n)
 }
 
@@ -1027,8 +1067,7 @@ pub(crate) fn solidfolder(r: &mut Reader<'_>) -> Res<V> {
         n.set("sort_word", V::from(word));
         return Ok(n);
     }
-    let zeros = folder_zeros(r);
-    r.expect_zeros(zeros, "folder zero bytes")?;
+    folder_zero_block(r)?;
     let w = r.pu16(r.p)?;
     if w != 0 && w & 0x8000 == 0 {
         r.u16()?;

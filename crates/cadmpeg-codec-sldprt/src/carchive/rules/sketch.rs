@@ -925,7 +925,9 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
             }
             reader.ptr(None)?;
         }
-        reader.expect_zeros(4, "settings u32 0 b")?;
+        if !settings_zeros_behind(reader) {
+            reader.expect_zeros(4, "settings u32 0 b")?;
+        }
         let word = reader.pu16(reader.p + 4)?;
         if reader.eq(reader.p, &[0, 0, 2, 0]) && tagword(word) {
             reader.skip(4);
@@ -934,10 +936,15 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
     }
     let ver = ver_or(reader, 0);
     let mut length = if ver >= 19000 { 78 } else { 76 };
-    if !reader.eq(reader.p + length, &[0xff, 0xfe, 0xff])
-        && reader.eq(reader.p + 76, &[0xff, 0xfe, 0xff])
-    {
-        length = 76;
+    if !reader.eq(reader.p + length, &CSTRING_MARK) {
+        if reader.eq(reader.p + SETTINGS_BLOCK, &CSTRING_MARK) {
+            length = SETTINGS_BLOCK;
+        } else if reader.zeros(reader.p, 2)
+            && reader.eq(reader.p + SETTINGS_BLOCK_PADDED, &CSTRING_MARK)
+        {
+            // The block leads with two zero bytes in front of its 76 bytes.
+            length = SETTINGS_BLOCK_PADDED;
+        }
     }
     reader.skip(length);
     reader.cstring()?;
@@ -971,6 +978,27 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
         ),
         ("plane", kind.get("plane").clone()),
     ]))
+}
+
+/// The marker that starts an MFC `CString`.
+const CSTRING_MARK: [u8; 3] = [0xff, 0xfe, 0xff];
+
+/// The bytes of a sketch's settings block, which a `CString` follows.
+const SETTINGS_BLOCK: usize = 76;
+
+/// The bytes of a sketch's settings block with the two zero bytes that can lead it.
+const SETTINGS_BLOCK_PADDED: usize = 78;
+
+/// Whether the four zero bytes in front of a sketch's settings block lie behind the
+/// reader's position: the four bytes before it are zero, the bytes at it are not, and
+/// the block, with or without its two leading zero bytes, ends at a `CString`.
+fn settings_zeros_behind(reader: &Reader<'_>) -> bool {
+    let at = reader.p;
+    if reader.zeros(at, 4) || !at.checked_sub(4).is_some_and(|back| reader.zeros(back, 4)) {
+        return false;
+    }
+    reader.eq(at + SETTINGS_BLOCK, &CSTRING_MARK)
+        || (reader.zeros(at, 2) && reader.eq(at + SETTINGS_BLOCK_PADDED, &CSTRING_MARK))
 }
 
 /// A sketch tail's references: a u16 count and the references, then, when

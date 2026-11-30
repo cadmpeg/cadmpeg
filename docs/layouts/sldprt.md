@@ -2869,6 +2869,20 @@ Parsed by:
 | 0 | 4 | `word` | `u32` | little | spec | u32 `0` or `1`, six zero bytes |
 | 4 | 6 | `zeros` | `bytes[6]` | little | spec | six zero bytes and a `moCutListSortOptions_c` · value `[0, 0, 0, 0, 0, 0]` |
 
+## `body_folder_zero_block_before_10000`
+
+Spec §2.3 · layout: byte offsets · size: 10 B
+
+The ten bytes a body folder writes after its feature-object block in a file whose `swVersion` is below 10000.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `flag` | `u16` | little | spec | can be u16 `1` |
+| 2 | 8 | `zeros` | `bytes[8]` | little | spec | the eight bytes after it are zero · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+
 ## `detail_cabinet_link_tail`
 
 Spec §2.3 · layout: byte offsets · size: 4 B

@@ -2,7 +2,7 @@ use super::{
     at_cut_list_tail, axistail, bend_displays_at, bend_later_tail, bend_trailer_end, cut_item_lead,
     cut_item_properties, cut_list_sort_head, cutlist, cutlistsort, declared_class_start,
     detailcabinet, dimtol, display_object_at, displaydim, favhandle, featdimhandle, feature,
-    fromendspec, histitem, is_turn_block, named_object_has_id, named_object_start,
+    fromendspec, histitem, is_turn_block, long_head_zeros, named_object_has_id, named_object_start,
     next_display_object, next_named_object, scaled_bodies, sheet_metal_flags, solidfolder,
     turn_block_after_zeros, weldment, zero12, BASE_FLANGE_TAILS, M12345,
 };
@@ -647,6 +647,133 @@ fn a_body_folder_from_10000_with_ten_zero_bytes_stops() {
     bytes.extend([0x01, 0x00, 0xff, 0xff]);
     let (result, _) = read_object(&bytes, Some(10000), |reader| zero12(reader, None));
     assert!(matches!(result, Err(Stop::Bad(_))));
+}
+
+#[test]
+fn a_body_folder_before_10000_holds_a_flag_one_in_its_first_word() {
+    let mut bytes = feature_bytes(9000);
+    let folder_end = bytes.len();
+    bytes.extend([1, 0]);
+    bytes.extend([0; 8]);
+    bytes.extend(next_object());
+    let (result, end) = read_object(&bytes, Some(9000), |reader| zero12(reader, None));
+    assert!(result.is_ok());
+    assert_eq!(end, folder_end + 10);
+}
+
+#[test]
+fn a_body_folder_before_10000_with_another_first_word_stops() {
+    for word in [2_u8, 7] {
+        let mut bytes = feature_bytes(9000);
+        bytes.extend([word, 0]);
+        bytes.extend([0; 8]);
+        bytes.extend(next_object());
+        let (result, _) = read_object(&bytes, Some(9000), |reader| zero12(reader, None));
+        assert!(matches!(result, Err(Stop::Bad(_))), "{word}");
+    }
+}
+
+#[test]
+fn a_body_folder_before_10000_with_a_flag_and_a_non_zero_byte_after_it_stops() {
+    let mut bytes = feature_bytes(9000);
+    bytes.extend([1, 0, 0, 0, 0, 0, 0, 0, 3, 0]);
+    bytes.extend(next_object());
+    let (result, _) = read_object(&bytes, Some(9000), |reader| zero12(reader, None));
+    assert!(matches!(result, Err(Stop::Bad(_))));
+}
+
+#[test]
+fn a_body_folder_from_10000_with_a_flag_in_its_first_word_stops() {
+    let mut bytes = feature_bytes(10000);
+    bytes.extend([1, 0]);
+    bytes.extend([0; 10]);
+    bytes.extend(next_object());
+    let (result, _) = read_object(&bytes, Some(10000), |reader| zero12(reader, None));
+    assert!(matches!(result, Err(Stop::Bad(_))));
+}
+
+#[test]
+fn a_solid_body_folder_before_10000_holds_a_flag_one_in_its_first_word() {
+    let mut bytes = feature_bytes(9000);
+    bytes.extend([1, 0]);
+    bytes.extend([0; 8]);
+    bytes.extend(0x0098_u16.to_le_bytes());
+    let folder_end = bytes.len();
+    bytes.extend(next_object());
+    let (result, end) = read_object(&bytes, Some(9000), solidfolder);
+    assert!(result.is_ok());
+    assert_eq!(end, folder_end);
+}
+
+/// A block's fixed bytes, then the tail's empty string and marks: `zeros` zero bytes, `fixed`
+/// bytes, the empty `CString`, the marks and the tail's `02 00` mark 54 bytes after them.
+fn zero_run_then_fixed_bytes_and_tail(zeros: usize, fixed: usize) -> Vec<u8> {
+    let mut bytes = vec![0; zeros];
+    bytes.resize(zeros + fixed, 1);
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes.extend([0x00, 0xff, 0xff, 0x00, 0x00]);
+    bytes.extend([0; 49]);
+    bytes.extend([0x02, 0x00]);
+    bytes
+}
+
+#[test]
+fn a_long_zero_run_before_a_blocks_fixed_bytes_and_tail_is_read_whole() {
+    for zeros in [17, 20, 27, 32] {
+        let bytes = zero_run_then_fixed_bytes_and_tail(zeros, 35);
+        assert_eq!(
+            with_reader(&bytes, |reader| long_head_zeros(
+                reader,
+                "moProfileFeature_c"
+            )),
+            Ok(Some(zeros)),
+            "{zeros}"
+        );
+    }
+}
+
+#[test]
+fn a_long_zero_run_before_an_extrusions_block_leaves_thirty_seven_fixed_bytes() {
+    let bytes = zero_run_then_fixed_bytes_and_tail(21, 37);
+    assert_eq!(
+        with_reader(&bytes, |reader| long_head_zeros(reader, "moExtrusion_c")),
+        Ok(Some(21))
+    );
+    assert_eq!(
+        with_reader(&bytes, |reader| long_head_zeros(
+            reader,
+            "moProfileFeature_c"
+        )),
+        Ok(None)
+    );
+}
+
+#[test]
+fn a_zero_run_outside_the_long_range_is_not_a_long_head() {
+    for zeros in [16, 33] {
+        let bytes = zero_run_then_fixed_bytes_and_tail(zeros, 35);
+        assert_eq!(
+            with_reader(&bytes, |reader| long_head_zeros(
+                reader,
+                "moProfileFeature_c"
+            )),
+            Ok(None),
+            "{zeros}"
+        );
+    }
+}
+
+#[test]
+fn a_long_zero_run_with_a_non_zero_byte_in_it_is_not_a_long_head() {
+    let mut bytes = zero_run_then_fixed_bytes_and_tail(24, 35);
+    bytes[10] = 5;
+    assert_eq!(
+        with_reader(&bytes, |reader| long_head_zeros(
+            reader,
+            "moProfileFeature_c"
+        )),
+        Ok(None)
+    );
 }
 
 #[test]
