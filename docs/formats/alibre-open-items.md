@@ -46,11 +46,11 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ### ALB-07. Edge and face selection
 
-**Question.** How does a `TOPOLOGYSIGNATURE` select edges and faces of the body?
+**Question.** Which edges of a fillet and which face of a sketch does a `TOPOLOGYSIGNATURE` select, in a part with more than one choice?
 
-**Known.** An `OPERATIONTARGETPROXY` of a fillet or of a sketch on a face references a `TOPOLOGYSIGNATURE` whose attribute 0 is a short text of the form `#<n>`. The text names no edge or face by an index of the `SAB_DATA` records. The decoder keeps the text as the native selection text of an unread selection, and reports `alibre/history.edge-selection-unresolved` for a fillet and `alibre/history.face-selection-unresolved` for a sketch on a face.
+**Known.** `alibre.md` §4.7 gives the resolution: the text `#<n>` is a signature record of `AUTOGRAPH_DATA`, whose target is a face record or an edge between two face records, and a face of `SAB_DATA` names its face record by its `Autograph-Alibre-attrib`. The corpus holds one sketch on a face (the top face of a box) and one fillet (the edge between the lateral face and the back face of a cylinder), and both resolve. The signature number is `0` in both.
 
-**Need.** A fillet on two different edges of one body, and sketches on two different faces, with the signature texts compared against the edge and face order of the body.
+**Need.** A fillet on two different edges of one body, a fillet of several edges in one operation, and sketches on two different faces, with the signature records compared against the face records; and a part in which a later feature splits or trims a face that an earlier signature names, to show whether the record then names two faces.
 
 ### ALB-08. Loft settings and sketch constraint kinds
 
@@ -64,7 +64,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What do `PROP_DATA`, `VERSION`, `AUTOGRAPH_DATA`, `DESIGN_PARAMETER_DATA`, `HOLE_OPERATIONS_DATA`, `EXTERNAL_THREAD_OPERATIONS_DATA`, `CUSTOM_ITEM_PROP_DATA`, `STANDARD_DESIGN_PROP_DATA`, `GLOBAL_PARAMETER_DATA_CACHE`, and `LIGHT_CONFIGURATION_DATA` hold?
 
-**Known.** A part stores all of these streams. `AUTOGRAPH_DATA` holds text records of the form `#<n>{<number>,<n>,<n>,<n>,<n>,<word>,<n>}`. The streams other than `PROP_DATA`, `VERSION`, and `AUTOGRAPH_DATA` hold at most 48 bytes.
+**Known.** A part stores all of these streams. `AUTOGRAPH_DATA` holds the face records and signature records of `alibre.md` §4.7. The streams other than `PROP_DATA`, `VERSION`, and `AUTOGRAPH_DATA` hold at most 48 bytes.
 
 **Need.** Parts that change one document property, one hole operation, or one thread at a time, with the stream changes compared.
 
