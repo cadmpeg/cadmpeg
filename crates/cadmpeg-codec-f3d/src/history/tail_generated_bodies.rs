@@ -58,8 +58,7 @@ fn generated_selection(
                 _ => return None,
             },
             None => inserted_slot(creator, inputs)
-                .map(|slot| slot.to_string())
-                .unwrap_or_else(|| pair.id().clone()),
+                .map_or_else(|| pair.id().clone(), |slot| slot.to_string()),
         };
         refs.push(GeneratedBodyRef::new(generator.clone(), local_id).ok()?);
         generators.push(generator.clone());
