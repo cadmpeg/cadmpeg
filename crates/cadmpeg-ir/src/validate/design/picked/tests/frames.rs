@@ -260,6 +260,7 @@ fn a_container_of_a_definition_that_an_occurrence_places_reads_the_definition_s_
         ]),
         suppressed: None,
         visible: None,
+        representation: None,
         overrides: Vec::new(),
         name: None,
         native_ref: None,

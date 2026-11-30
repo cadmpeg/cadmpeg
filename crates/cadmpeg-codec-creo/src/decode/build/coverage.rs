@@ -1,868 +1,472 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode-coverage counters for transferred features and numeric carriers.
 
+use std::collections::BTreeMap;
+
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::edge_treatments::RadiusSpec;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeStart};
-use cadmpeg_ir::features::holes::HoleKind;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::revolve::RevolveExtent;
-use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
-use cadmpeg_ir::features::{
-    FeatureDefinition as IrFeatureDefinition, FeatureOperation as IrFeatureOperation,
-    UnresolvedFamily,
-};
+use cadmpeg_ir::report::decode::CoverageKey;
 
 use crate::container::ContainerScan;
+use crate::coverage as key;
 
 use super::super::feature_history::round::replayed_torus_minor_radius;
-use super::ir::{
-    angular_termination_has_unresolved_operands, body_selection_has_unresolved_operands,
-    face_selection_has_unresolved_operands, linear_termination_has_unresolved_operands,
-    pattern_kind_has_unresolved_operands, surface_boundary_has_unresolved_operands,
+use super::super::feature_record::FeatureRecord;
+use super::super::feature_result::FeatureResult;
+use super::super::operation::{
+    Effect, FillBoundary, Helix, HelixAxis, HoleForm, HolePlacement, Operand, Operation, Profile,
 };
 
-/// Count transferred features by kind and record the counts in `coverage`.
-///
-/// Walks the transferred feature list once, classifying each feature by its
-/// definition and by whether its operands resolved, then writes one
-/// `transferred_*` entry per counted kind. Reads the built model; emits no
-/// entities and no annotations.
+/// The measures of [`Tally`]. A report states each of them, also where no
+/// feature counts towards it.
+const FEATURE_KEYS: [CoverageKey; 76] = [
+    key::TRANSFERRED_CHAMFER_FEATURE_COUNT,
+    key::TRANSFERRED_DRAFT_FEATURE_COUNT,
+    key::TRANSFERRED_EXPLICITLY_UNRESOLVED_DRAFT_FEATURE_COUNT,
+    key::TRANSFERRED_EXTRUDE_FEATURE_COUNT,
+    key::TRANSFERRED_FILLED_SURFACE_FEATURE_COUNT,
+    key::TRANSFERRED_FILLET_FEATURE_COUNT,
+    key::TRANSFERRED_HOLE_FEATURE_COUNT,
+    key::TRANSFERRED_INCOMPLETE_CHAMFER_FEATURE_COUNT,
+    key::TRANSFERRED_INCOMPLETE_DRAFT_FEATURE_COUNT,
+    key::TRANSFERRED_INCOMPLETE_EXTRUDE_FEATURE_COUNT,
+    key::TRANSFERRED_INCOMPLETE_EXTRUDE_START_FEATURE_COUNT,
+    key::TRANSFERRED_INCOMPLETE_EXTRUDE_TERMINATION_FEATURE_COUNT,
+    key::TRANSFERRED_INCOMPLETE_FILLED_SURFACE_FEATURE_COUNT,
+    key::TRANSFERRED_INCOMPLETE_FILLET_FEATURE_COUNT,
+    key::TRANSFERRED_INCOMPLETE_HOLE_FEATURE_COUNT,
+    key::TRANSFERRED_INCOMPLETE_HOLE_TERMINATION_FEATURE_COUNT,
+    key::TRANSFERRED_INCOMPLETE_KNIT_SURFACE_FEATURE_COUNT,
+    key::TRANSFERRED_INCOMPLETE_PATTERN_FEATURE_COUNT,
+    key::TRANSFERRED_INCOMPLETE_REVOLVE_EXTENT_FEATURE_COUNT,
+    key::TRANSFERRED_INCOMPLETE_REVOLVE_FEATURE_COUNT,
+    key::TRANSFERRED_INCOMPLETE_SECTION_SHAPE_FEATURE_COUNT,
+    key::TRANSFERRED_INCOMPLETE_THICKEN_FEATURE_COUNT,
+    key::TRANSFERRED_KNIT_SURFACE_FEATURE_COUNT,
+    key::TRANSFERRED_NATIVE_AXIS_HELIX_FEATURE_COUNT,
+    key::TRANSFERRED_NATIVE_CHAMFER_EDGE_SELECTION_FEATURE_COUNT,
+    key::TRANSFERRED_NATIVE_DRAFT_FACE_SELECTION_FEATURE_COUNT,
+    key::TRANSFERRED_NATIVE_DRAFT_NEUTRAL_PLANE_FEATURE_COUNT,
+    key::TRANSFERRED_NATIVE_EXTRUDE_PROFILE_FEATURE_COUNT,
+    key::TRANSFERRED_NATIVE_FEATURE_COUNT,
+    key::TRANSFERRED_NATIVE_FILLET_EDGE_SELECTION_FEATURE_COUNT,
+    key::TRANSFERRED_NATIVE_HOLE_FACE_SELECTION_FEATURE_COUNT,
+    key::TRANSFERRED_NATIVE_HOLE_PROFILE_FEATURE_COUNT,
+    key::TRANSFERRED_NATIVE_KNIT_SURFACE_FACES_FEATURE_COUNT,
+    key::TRANSFERRED_NATIVE_REVOLVE_PROFILE_FEATURE_COUNT,
+    key::TRANSFERRED_PATTERN_FEATURE_COUNT,
+    key::TRANSFERRED_REVOLVE_FEATURE_COUNT,
+    key::TRANSFERRED_SECTION_SHAPE_FEATURE_COUNT,
+    key::TRANSFERRED_THICKEN_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_BOUNDARY_SURFACE_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_CHAMFER_EDGE_SELECTION_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_CHAMFER_SPEC_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_DATUM_COORDINATE_SYSTEM_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_DATUM_PLANE_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_DRAFT_ANGLE_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_DRAFT_DIRECTION_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_DRAFT_FACE_SELECTION_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_DRAFT_NEUTRAL_PLANE_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_DRAFT_OUTWARD_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_EXTRUDE_BOOLEAN_OPERATION_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_EXTRUDE_PROFILE_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_FILLED_SURFACE_BOUNDARY_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_FILLED_SURFACE_CONTINUITY_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_FILLED_SURFACE_MERGE_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_FILLED_SURFACE_SUPPORT_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_FILLET_EDGE_SELECTION_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_FILLET_RADIUS_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_FILLET_RADIUS_WITHOUT_GENERATED_SURFACE_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_FILLET_RADIUS_WITH_GENERATED_SURFACE_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_HOLE_DIAMETER_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_HOLE_DIRECTION_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_HOLE_FACE_SELECTION_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_HOLE_KIND_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_HOLE_LOCATION_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_HOLE_PROFILE_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_KNIT_SURFACE_FACES_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_KNIT_SURFACE_MERGE_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_KNIT_SURFACE_SOLID_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_PATTERN_SEED_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_PATTERN_TRANSFORM_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_REVOLVE_AXIS_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_REVOLVE_BOOLEAN_OPERATION_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_REVOLVE_PROFILE_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_THICKEN_FACES_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_THICKEN_SIDE_FEATURE_COUNT,
+    key::TRANSFERRED_UNRESOLVED_THICKEN_THICKNESS_FEATURE_COUNT,
+    key::TRANSFERRED_VARIABLE_RADIUS_FILLET_FEATURE_COUNT,
+];
+
+/// The features that count towards each measure.
+struct Tally(BTreeMap<CoverageKey, usize>);
+
+impl Tally {
+    fn new() -> Self {
+        Self(FEATURE_KEYS.into_iter().map(|key| (key, 0)).collect())
+    }
+
+    fn count(&mut self, key: CoverageKey) {
+        *self.0.entry(key).or_default() += 1;
+    }
+
+    /// Counts a feature of `kind`, which is incomplete where one of `open`
+    /// holds.
+    fn operation(
+        &mut self,
+        kind: CoverageKey,
+        incomplete: CoverageKey,
+        open: &[(CoverageKey, bool)],
+    ) {
+        self.count(kind);
+        for (key, _) in open.iter().filter(|(_, holds)| *holds) {
+            self.count(*key);
+        }
+        if open.iter().any(|(_, holds)| *holds) {
+            self.count(incomplete);
+        }
+    }
+
+    fn sum(&self, keys: &[CoverageKey]) -> usize {
+        keys.iter().filter_map(|key| self.0.get(key)).sum()
+    }
+}
+
+/// Counts the features of `records` by kind, and by whether the rows give
+/// their operands, in `coverage`.
 pub(super) fn collect_feature_coverage(
     scan: &ContainerScan,
-    ir: &CadIr,
+    records: &[FeatureRecord],
+    results: &[FeatureResult],
     geometry_generator_feature_count: usize,
-    feature_result_topology_count: usize,
-    feature_result_edge_count: usize,
     coverage: &mut cadmpeg_ir::report::decode::Coverage,
 ) {
-    let native_feature_count = ir
-        .model
-        .features
-        .iter()
-        .filter(|feature| {
-            matches!(
-                feature.evaluation.definition(),
-                IrFeatureDefinition::Operation(IrFeatureOperation::Native { .. })
-            )
-        })
-        .count();
-    let mut unresolved_datum_plane_feature_count = 0;
-    let mut unresolved_datum_coordinate_system_feature_count = 0;
-    let mut unresolved_boundary_surface_feature_count = 0;
-    let mut extrude_feature_count = 0;
-    let mut incomplete_extrude_feature_count = 0;
-    let mut unresolved_extrude_profile_feature_count = 0;
-    let mut native_extrude_profile_feature_count = 0;
-    let mut incomplete_extrude_start_feature_count = 0;
-    let mut incomplete_extrude_termination_feature_count = 0;
-    let mut unresolved_extrude_boolean_operation_feature_count = 0;
-    let mut revolve_feature_count = 0;
-    let mut incomplete_revolve_feature_count = 0;
-    let mut unresolved_revolve_profile_feature_count = 0;
-    let mut native_revolve_profile_feature_count = 0;
-    let mut unresolved_revolve_axis_feature_count = 0;
-    let mut incomplete_revolve_extent_feature_count = 0;
-    let mut unresolved_revolve_boolean_operation_feature_count = 0;
-    let mut hole_feature_count = 0;
-    let mut incomplete_hole_feature_count = 0;
-    let mut unresolved_hole_location_feature_count = 0;
-    let mut unresolved_hole_profile_feature_count = 0;
-    let mut native_hole_profile_feature_count = 0;
-    let mut unresolved_hole_face_selection_feature_count = 0;
-    let mut native_hole_face_selection_feature_count = 0;
-    let mut unresolved_hole_direction_feature_count = 0;
-    let mut unresolved_hole_kind_feature_count = 0;
-    let mut unresolved_hole_diameter_feature_count = 0;
-    let mut incomplete_hole_termination_feature_count = 0;
-    let mut fillet_feature_count = 0;
-    let mut incomplete_fillet_feature_count = 0;
-    let mut unresolved_fillet_edge_selection_feature_count = 0;
-    let mut native_fillet_edge_selection_feature_count = 0;
-    let mut unresolved_fillet_radius_feature_count = 0;
-    let mut unresolved_fillet_radius_without_generated_surface_feature_count = 0;
-    let mut unresolved_fillet_radius_with_generated_surface_feature_count = 0;
-    let mut variable_radius_fillet_feature_count = 0;
-    let mut chamfer_feature_count = 0;
-    let mut incomplete_chamfer_feature_count = 0;
-    let mut unresolved_chamfer_edge_selection_feature_count = 0;
-    let mut native_chamfer_edge_selection_feature_count = 0;
-    let mut unresolved_chamfer_spec_feature_count = 0;
-    let mut draft_feature_count = 0;
-    let mut incomplete_draft_feature_count = 0;
-    let mut explicitly_unresolved_draft_feature_count = 0;
-    let mut unresolved_draft_face_selection_feature_count = 0;
-    let mut native_draft_face_selection_feature_count = 0;
-    let mut unresolved_draft_neutral_plane_feature_count = 0;
-    let mut native_draft_neutral_plane_feature_count = 0;
-    let mut unresolved_draft_direction_feature_count = 0;
-    let mut unresolved_draft_angle_feature_count = 0;
-    let mut unresolved_draft_outward_feature_count = 0;
-    let mut filled_surface_feature_count = 0;
-    let mut incomplete_filled_surface_feature_count = 0;
-    let mut unresolved_filled_surface_boundary_feature_count = 0;
-    let mut unresolved_filled_surface_support_feature_count = 0;
-    let mut unresolved_filled_surface_continuity_feature_count = 0;
-    let mut unresolved_filled_surface_merge_feature_count = 0;
-    let mut knit_surface_feature_count = 0;
-    let mut incomplete_knit_surface_feature_count = 0;
-    let mut unresolved_knit_surface_faces_feature_count = 0;
-    let mut native_knit_surface_faces_feature_count = 0;
-    let mut unresolved_knit_surface_merge_feature_count = 0;
-    let mut unresolved_knit_surface_solid_feature_count = 0;
-    let mut thicken_feature_count = 0;
-    let mut incomplete_thicken_feature_count = 0;
-    let mut unresolved_thicken_faces_feature_count = 0;
-    let mut unresolved_thicken_thickness_feature_count = 0;
-    let mut unresolved_thicken_side_feature_count = 0;
-    let mut section_shape_feature_count = 0;
-    let mut incomplete_section_shape_feature_count = 0;
-    let mut pattern_feature_count = 0;
-    let mut incomplete_pattern_feature_count = 0;
-    let mut unresolved_pattern_seed_feature_count = 0;
-    let mut unresolved_pattern_transform_feature_count = 0;
-    let mut native_axis_helix_feature_count = 0;
-    for feature in &ir.model.features {
-        match feature.evaluation.definition() {
-            IrFeatureDefinition::Operation(IrFeatureOperation::Unresolved {
-                family: UnresolvedFamily::DatumPlane,
-            }) => {
-                unresolved_datum_plane_feature_count += 1;
-            }
-            IrFeatureDefinition::Operation(IrFeatureOperation::Unresolved {
-                family: UnresolvedFamily::DatumCoordinateSystem,
-            }) => {
-                unresolved_datum_coordinate_system_feature_count += 1;
-            }
-            IrFeatureDefinition::Operation(IrFeatureOperation::Unresolved {
-                family: UnresolvedFamily::BoundarySurface,
-            }) => {
-                unresolved_boundary_surface_feature_count += 1;
-            }
-            IrFeatureDefinition::Operation(IrFeatureOperation::Extrude {
-                profile,
-                start,
-                extent,
-                op,
-                ..
-            }) => {
-                extrude_feature_count += 1;
-                let unresolved_profile =
-                    matches!(profile, ProfileRef::Planar(PlanarProfileRef::Unresolved(_)));
-                let native_profile =
-                    matches!(profile, ProfileRef::Planar(PlanarProfileRef::Native(_)));
-                let incomplete_start = matches!(
-                    start,
-                    ExtrudeStart::FromFace { face, .. }
-                        if face_selection_has_unresolved_operands(face)
-                );
-                let incomplete_termination = match extent {
-                    ExtrudeExtent::OneSided { side } | ExtrudeExtent::Symmetric { side } => {
-                        linear_termination_has_unresolved_operands(&side.termination)
-                    }
-                    ExtrudeExtent::TwoSided { first, second } => {
-                        linear_termination_has_unresolved_operands(&first.termination)
-                            || linear_termination_has_unresolved_operands(&second.termination)
-                    }
-                };
-                let unresolved_op = *op == BooleanOp::Unresolved;
-                unresolved_extrude_profile_feature_count += usize::from(unresolved_profile);
-                native_extrude_profile_feature_count += usize::from(native_profile);
-                incomplete_extrude_start_feature_count += usize::from(incomplete_start);
-                incomplete_extrude_termination_feature_count += usize::from(incomplete_termination);
-                unresolved_extrude_boolean_operation_feature_count += usize::from(unresolved_op);
-                incomplete_extrude_feature_count += usize::from(
-                    unresolved_profile
-                        || native_profile
-                        || incomplete_start
-                        || incomplete_termination
-                        || unresolved_op,
-                );
-            }
-            IrFeatureDefinition::Operation(IrFeatureOperation::Revolve { construction, op }) => {
-                revolve_feature_count += 1;
-                let unresolved_profile = construction
-                    .profile()
-                    .is_none_or(|profile| matches!(profile, PlanarProfileRef::Unresolved(_)));
-                let native_profile =
-                    matches!(construction.profile(), Some(PlanarProfileRef::Native(_)));
-                let unresolved_axis = construction.axis().is_none();
-                let incomplete_extent = construction.extent().is_none_or(|extent| match extent {
-                    RevolveExtent::OneSided { termination }
-                    | RevolveExtent::Symmetric { termination } => {
-                        angular_termination_has_unresolved_operands(termination)
-                    }
-                    RevolveExtent::TwoSided { first, second } => {
-                        angular_termination_has_unresolved_operands(first)
-                            || angular_termination_has_unresolved_operands(second)
-                    }
-                });
-                let unresolved_op = *op == BooleanOp::Unresolved;
-                unresolved_revolve_profile_feature_count += usize::from(unresolved_profile);
-                native_revolve_profile_feature_count += usize::from(native_profile);
-                unresolved_revolve_axis_feature_count += usize::from(unresolved_axis);
-                incomplete_revolve_extent_feature_count += usize::from(incomplete_extent);
-                unresolved_revolve_boolean_operation_feature_count += usize::from(unresolved_op);
-                incomplete_revolve_feature_count += usize::from(
-                    unresolved_profile
-                        || native_profile
-                        || unresolved_axis
-                        || incomplete_extent
-                        || unresolved_op,
-                );
-            }
-            IrFeatureDefinition::Operation(IrFeatureOperation::Hole {
-                profile,
-                face,
-                placements,
-                shape,
+    let mut tally = Tally::new();
+    for record in records {
+        tally_feature(&mut tally, scan, record);
+    }
+    let sweeps = tally.sum(&[
+        key::TRANSFERRED_INCOMPLETE_EXTRUDE_FEATURE_COUNT,
+        key::TRANSFERRED_INCOMPLETE_REVOLVE_FEATURE_COUNT,
+    ]);
+    let recognized = tally.sum(&[
+        key::TRANSFERRED_INCOMPLETE_HOLE_FEATURE_COUNT,
+        key::TRANSFERRED_INCOMPLETE_FILLET_FEATURE_COUNT,
+        key::TRANSFERRED_INCOMPLETE_CHAMFER_FEATURE_COUNT,
+        key::TRANSFERRED_INCOMPLETE_DRAFT_FEATURE_COUNT,
+    ]);
+    let surface_operations = tally.sum(&[
+        key::TRANSFERRED_INCOMPLETE_FILLED_SURFACE_FEATURE_COUNT,
+        key::TRANSFERRED_INCOMPLETE_KNIT_SURFACE_FEATURE_COUNT,
+        key::TRANSFERRED_INCOMPLETE_THICKEN_FEATURE_COUNT,
+    ]);
+    let other_constructions = tally.sum(&[
+        key::TRANSFERRED_INCOMPLETE_SECTION_SHAPE_FEATURE_COUNT,
+        key::TRANSFERRED_INCOMPLETE_PATTERN_FEATURE_COUNT,
+        key::TRANSFERRED_NATIVE_AXIS_HELIX_FEATURE_COUNT,
+    ]);
+    let explicitly_unresolved = tally.sum(&[
+        key::TRANSFERRED_UNRESOLVED_DATUM_PLANE_FEATURE_COUNT,
+        key::TRANSFERRED_UNRESOLVED_DATUM_COORDINATE_SYSTEM_FEATURE_COUNT,
+        key::TRANSFERRED_UNRESOLVED_BOUNDARY_SURFACE_FEATURE_COUNT,
+        key::TRANSFERRED_EXPLICITLY_UNRESOLVED_DRAFT_FEATURE_COUNT,
+    ]);
+    let typed = records.len() - tally.sum(&[key::TRANSFERRED_NATIVE_FEATURE_COUNT]);
+    coverage.extend(tally.0);
+    coverage.extend([
+        (key::TRANSFERRED_FEATURE_COUNT, records.len()),
+        (
+            key::TRANSFERRED_FEATURE_RESULT_EDGE_COUNT,
+            results.iter().map(|result| result.curves.len()).sum(),
+        ),
+        (
+            key::TRANSFERRED_FEATURE_RESULT_TOPOLOGY_COUNT,
+            results.len(),
+        ),
+        (key::TRANSFERRED_TYPED_FEATURE_COUNT, typed),
+        (
+            key::TRANSFERRED_GEOMETRY_GENERATOR_FEATURE_COUNT,
+            geometry_generator_feature_count,
+        ),
+        (
+            key::TRANSFERRED_EXPLICITLY_UNRESOLVED_FEATURE_COUNT,
+            explicitly_unresolved,
+        ),
+        (key::TRANSFERRED_INCOMPLETE_SWEEP_FEATURE_COUNT, sweeps),
+        (
+            key::TRANSFERRED_INCOMPLETE_RECOGNIZED_FEATURE_COUNT,
+            recognized,
+        ),
+        (
+            key::TRANSFERRED_INCOMPLETE_SURFACE_OPERATION_FEATURE_COUNT,
+            surface_operations,
+        ),
+        (
+            key::TRANSFERRED_INCOMPLETE_OTHER_CONSTRUCTION_FEATURE_COUNT,
+            other_constructions,
+        ),
+    ]);
+}
 
-                extent,
-                ..
-            }) => {
-                let construction = shape.construction();
-                let exit_kind = shape.exit_kind();
-                let diameter = shape.diameter();
-                hole_feature_count += 1;
-                let unresolved_location = profile.is_none() && placements.is_none();
-                let unresolved_profile = matches!(profile, Some(PlanarProfileRef::Unresolved(_)));
-                let native_profile = matches!(profile, Some(PlanarProfileRef::Native(_)));
-                let unresolved_face = matches!(
-                    face,
-                    Some(FaceSelection::Unresolved | FaceSelection::HistoricalPartial { .. })
-                );
-                let native_face = matches!(face, Some(FaceSelection::Native(_)));
-                let unresolved_direction = placements.as_ref().is_none_or(|placements| {
-                    !placements.iter().any(|placement| {
-                        matches!(
-                            placement,
-                            cadmpeg_ir::features::holes::HolePlacement::Directed { .. }
-                        )
-                    })
-                });
-                let unresolved_kind = matches!(
-                    construction,
-                    cadmpeg_ir::features::holes::HoleConstruction::Form { kind, .. }
-                        if kind.is_unresolved()
-                ) || exit_kind.as_ref().is_some_and(HoleKind::is_unresolved);
-                let unresolved_diameter = diameter.is_none();
-                let incomplete_termination = extent
-                    .as_ref()
-                    .is_none_or(linear_termination_has_unresolved_operands);
-                unresolved_hole_location_feature_count += usize::from(unresolved_location);
-                unresolved_hole_profile_feature_count += usize::from(unresolved_profile);
-                native_hole_profile_feature_count += usize::from(native_profile);
-                unresolved_hole_face_selection_feature_count += usize::from(unresolved_face);
-                native_hole_face_selection_feature_count += usize::from(native_face);
-                unresolved_hole_direction_feature_count += usize::from(unresolved_direction);
-                unresolved_hole_kind_feature_count += usize::from(unresolved_kind);
-                unresolved_hole_diameter_feature_count += usize::from(unresolved_diameter);
-                incomplete_hole_termination_feature_count += usize::from(incomplete_termination);
-                incomplete_hole_feature_count += usize::from(
-                    unresolved_location
-                        || unresolved_profile
-                        || native_profile
-                        || unresolved_face
-                        || native_face
-                        || unresolved_direction
-                        || unresolved_kind
-                        || unresolved_diameter
-                        || incomplete_termination,
-                );
-            }
-            IrFeatureDefinition::Operation(IrFeatureOperation::Fillet { groups }) => {
-                fillet_feature_count += 1;
-                let unresolved_edges = groups.is_empty()
-                    || groups.iter().any(|group| {
-                        matches!(
-                            &group.edges,
-                            EdgeSelection::Unresolved | EdgeSelection::HistoricalPartial { .. }
-                        )
-                    });
-                let native_edges = groups
-                    .iter()
-                    .any(|group| matches!(&group.edges, EdgeSelection::Native(_)));
-                let unresolved_radius =
-                    groups.is_empty() || groups.iter().any(|group| group.radius.is_unresolved());
-                let variable_radius = groups.iter().any(|group| {
-                    matches!(
-                        &group.radius,
-                        RadiusSpec::Unresolved {
-                            form: Some(cadmpeg_ir::features::edge_treatments::RadiusForm::Variable)
+fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord) {
+    match &record.operation {
+        Operation::DatumPlane(None) => {
+            tally.count(key::TRANSFERRED_UNRESOLVED_DATUM_PLANE_FEATURE_COUNT);
+        }
+        Operation::CoordinateSystem(None) => {
+            tally.count(key::TRANSFERRED_UNRESOLVED_DATUM_COORDINATE_SYSTEM_FEATURE_COUNT);
+        }
+        Operation::BoundaryBlend => {
+            tally.count(key::TRANSFERRED_UNRESOLVED_BOUNDARY_SURFACE_FEATURE_COUNT);
+        }
+        Operation::Extrude(extrude) => tally.operation(
+            key::TRANSFERRED_EXTRUDE_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_EXTRUDE_FEATURE_COUNT,
+            &[
+                (
+                    key::TRANSFERRED_UNRESOLVED_EXTRUDE_PROFILE_FEATURE_COUNT,
+                    extrude.profile == Profile::Unread,
+                ),
+                (
+                    key::TRANSFERRED_NATIVE_EXTRUDE_PROFILE_FEATURE_COUNT,
+                    matches!(extrude.profile, Profile::Native(_)),
+                ),
+                (
+                    key::TRANSFERRED_INCOMPLETE_EXTRUDE_TERMINATION_FEATURE_COUNT,
+                    extrude.extent.is_none(),
+                ),
+                (
+                    key::TRANSFERRED_UNRESOLVED_EXTRUDE_BOOLEAN_OPERATION_FEATURE_COUNT,
+                    extrude.effect == Effect::Unread,
+                ),
+            ],
+        ),
+        Operation::Revolve(revolve) => tally.operation(
+            key::TRANSFERRED_REVOLVE_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_REVOLVE_FEATURE_COUNT,
+            &[
+                (
+                    key::TRANSFERRED_UNRESOLVED_REVOLVE_PROFILE_FEATURE_COUNT,
+                    revolve.profile == Profile::Unread,
+                ),
+                (
+                    key::TRANSFERRED_NATIVE_REVOLVE_PROFILE_FEATURE_COUNT,
+                    matches!(revolve.profile, Profile::Native(_)),
+                ),
+                (
+                    key::TRANSFERRED_UNRESOLVED_REVOLVE_AXIS_FEATURE_COUNT,
+                    revolve.axis.is_none(),
+                ),
+                (
+                    key::TRANSFERRED_INCOMPLETE_REVOLVE_EXTENT_FEATURE_COUNT,
+                    revolve.angle.is_none(),
+                ),
+                (
+                    key::TRANSFERRED_UNRESOLVED_REVOLVE_BOOLEAN_OPERATION_FEATURE_COUNT,
+                    revolve.effect == Effect::Unread,
+                ),
+            ],
+        ),
+        Operation::Hole(hole) => tally.operation(
+            key::TRANSFERRED_HOLE_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_HOLE_FEATURE_COUNT,
+            &[
+                (
+                    key::TRANSFERRED_UNRESOLVED_HOLE_LOCATION_FEATURE_COUNT,
+                    hole.placements.is_empty(),
+                ),
+                (
+                    key::TRANSFERRED_UNRESOLVED_HOLE_FACE_SELECTION_FEATURE_COUNT,
+                    hole.entry == Some(Operand::Unread),
+                ),
+                (
+                    key::TRANSFERRED_NATIVE_HOLE_FACE_SELECTION_FEATURE_COUNT,
+                    matches!(hole.entry, Some(Operand::Native(_))),
+                ),
+                (
+                    key::TRANSFERRED_UNRESOLVED_HOLE_DIRECTION_FEATURE_COUNT,
+                    !hole
+                        .placements
+                        .iter()
+                        .any(|placement| matches!(placement, HolePlacement::Directed { .. })),
+                ),
+                (
+                    key::TRANSFERRED_UNRESOLVED_HOLE_KIND_FEATURE_COUNT,
+                    match hole.form {
+                        HoleForm::Simple | HoleForm::Drilled { .. } => false,
+                        HoleForm::Counterbore { diameter, depth } => {
+                            diameter.is_none() || depth.is_none()
                         }
-                    )
-                });
-                let has_generated_surface = feature
-                    .id
-                    .as_str()
-                    .strip_prefix("creo:model:feature#")
-                    .and_then(|value| value.parse::<u32>().ok())
+                        HoleForm::Unread => true,
+                    },
+                ),
+                (
+                    key::TRANSFERRED_UNRESOLVED_HOLE_DIAMETER_FEATURE_COUNT,
+                    hole.diameter.is_none(),
+                ),
+                (
+                    key::TRANSFERRED_INCOMPLETE_HOLE_TERMINATION_FEATURE_COUNT,
+                    hole.depth.is_none(),
+                ),
+            ],
+        ),
+        Operation::Round(round) => {
+            let generates_surface =
+                crate::identity::numbered_identity(record.id.as_str(), "creo:model:feature#")
                     .is_some_and(|feature_id| {
                         scan.surfaces
                             .rows
                             .iter()
                             .any(|row| row.feature_id == feature_id)
                     });
-                unresolved_fillet_edge_selection_feature_count += usize::from(unresolved_edges);
-                native_fillet_edge_selection_feature_count += usize::from(native_edges);
-                unresolved_fillet_radius_feature_count += usize::from(unresolved_radius);
-                unresolved_fillet_radius_without_generated_surface_feature_count +=
-                    usize::from(unresolved_radius && !has_generated_surface);
-                unresolved_fillet_radius_with_generated_surface_feature_count +=
-                    usize::from(unresolved_radius && has_generated_surface);
-                variable_radius_fillet_feature_count += usize::from(variable_radius);
-                incomplete_fillet_feature_count +=
-                    usize::from(unresolved_edges || native_edges || unresolved_radius);
-            }
-            IrFeatureDefinition::Operation(IrFeatureOperation::Chamfer { groups, .. }) => {
-                chamfer_feature_count += 1;
-                let unresolved_edges = groups.is_empty()
-                    || groups.iter().any(|group| {
-                        matches!(
-                            &group.edges,
-                            EdgeSelection::Unresolved | EdgeSelection::HistoricalPartial { .. }
-                        )
-                    });
-                let native_edges = groups
-                    .iter()
-                    .any(|group| matches!(&group.edges, EdgeSelection::Native(_)));
-                let unresolved_spec =
-                    groups.is_empty() || groups.iter().any(|group| group.spec.is_unresolved());
-                unresolved_chamfer_edge_selection_feature_count += usize::from(unresolved_edges);
-                native_chamfer_edge_selection_feature_count += usize::from(native_edges);
-                unresolved_chamfer_spec_feature_count += usize::from(unresolved_spec);
-                incomplete_chamfer_feature_count +=
-                    usize::from(unresolved_edges || native_edges || unresolved_spec);
-            }
-            IrFeatureDefinition::Operation(IrFeatureOperation::Draft {
-                faces,
-                anchor,
-                angle,
-                outward,
-                ..
-            }) => {
-                draft_feature_count += 1;
-                let unresolved_faces = matches!(
-                    faces,
-                    FaceSelection::Unresolved | FaceSelection::HistoricalPartial { .. }
-                );
-                let native_faces = matches!(faces, FaceSelection::Native(_));
-                let unresolved_neutral_plane = match anchor {
-                    cadmpeg_ir::features::direct_edit::DraftAnchor::NeutralPlane {
-                        plane, ..
-                    } => matches!(
-                        plane,
-                        FaceSelection::Unresolved | FaceSelection::HistoricalPartial { .. }
+            let unread_radius = round.radius.is_none();
+            tally.operation(
+                key::TRANSFERRED_FILLET_FEATURE_COUNT,
+                key::TRANSFERRED_INCOMPLETE_FILLET_FEATURE_COUNT,
+                &[
+                    (
+                        key::TRANSFERRED_UNRESOLVED_FILLET_EDGE_SELECTION_FEATURE_COUNT,
+                        round.edges == Operand::Unread,
                     ),
-                    cadmpeg_ir::features::direct_edit::DraftAnchor::PartingLine { .. } => true,
-                };
-                let native_neutral_plane = matches!(
-                    anchor,
-                    cadmpeg_ir::features::direct_edit::DraftAnchor::NeutralPlane {
-                        plane: FaceSelection::Native(_),
-                        ..
-                    }
-                );
-                let unresolved_direction = anchor.pull().is_none();
-                let unresolved_angle = angle.is_none();
-                let unresolved_outward = outward.is_none();
-                unresolved_draft_face_selection_feature_count += usize::from(unresolved_faces);
-                native_draft_face_selection_feature_count += usize::from(native_faces);
-                unresolved_draft_neutral_plane_feature_count +=
-                    usize::from(unresolved_neutral_plane);
-                native_draft_neutral_plane_feature_count += usize::from(native_neutral_plane);
-                unresolved_draft_direction_feature_count += usize::from(unresolved_direction);
-                unresolved_draft_angle_feature_count += usize::from(unresolved_angle);
-                unresolved_draft_outward_feature_count += usize::from(unresolved_outward);
-                incomplete_draft_feature_count += usize::from(
-                    unresolved_faces
-                        || native_faces
-                        || unresolved_neutral_plane
-                        || native_neutral_plane
-                        || unresolved_direction
-                        || unresolved_angle
-                        || unresolved_outward,
-                );
-            }
-            IrFeatureDefinition::Operation(IrFeatureOperation::Unresolved {
-                family: UnresolvedFamily::Draft,
-            }) => {
-                draft_feature_count += 1;
-                incomplete_draft_feature_count += 1;
-                explicitly_unresolved_draft_feature_count += 1;
-            }
-            IrFeatureDefinition::Operation(IrFeatureOperation::FilledSurface {
-                boundary,
-                support_faces,
-                continuity,
-                merge_result,
-                ..
-            }) => {
-                filled_surface_feature_count += 1;
-                let unresolved_boundary = surface_boundary_has_unresolved_operands(boundary);
-                let unresolved_support = face_selection_has_unresolved_operands(support_faces);
-                let unresolved_continuity = continuity.is_none();
-                let unresolved_merge = merge_result.is_none();
-                unresolved_filled_surface_boundary_feature_count +=
-                    usize::from(unresolved_boundary);
-                unresolved_filled_surface_support_feature_count += usize::from(unresolved_support);
-                unresolved_filled_surface_continuity_feature_count +=
-                    usize::from(unresolved_continuity);
-                unresolved_filled_surface_merge_feature_count += usize::from(unresolved_merge);
-                incomplete_filled_surface_feature_count += usize::from(
-                    unresolved_boundary
-                        || unresolved_support
-                        || unresolved_continuity
-                        || unresolved_merge,
-                );
-            }
-            IrFeatureDefinition::Operation(IrFeatureOperation::KnitSurface {
-                faces,
-                merge_entities,
-                create_solid,
-                ..
-            }) => {
-                knit_surface_feature_count += 1;
-                let unresolved_faces = matches!(
-                    faces,
-                    FaceSelection::Unresolved | FaceSelection::HistoricalPartial { .. }
-                );
-                let native_faces = matches!(faces, FaceSelection::Native(_));
-                let unresolved_merge = merge_entities.is_none();
-                let unresolved_solid = create_solid.is_none();
-                unresolved_knit_surface_faces_feature_count += usize::from(unresolved_faces);
-                native_knit_surface_faces_feature_count += usize::from(native_faces);
-                unresolved_knit_surface_merge_feature_count += usize::from(unresolved_merge);
-                unresolved_knit_surface_solid_feature_count += usize::from(unresolved_solid);
-                incomplete_knit_surface_feature_count += usize::from(
-                    unresolved_faces || native_faces || unresolved_merge || unresolved_solid,
-                );
-            }
-            IrFeatureDefinition::Operation(IrFeatureOperation::Thicken {
-                faces,
-                thickness,
-                side,
-                ..
-            }) => {
-                thicken_feature_count += 1;
-                let unresolved_faces = face_selection_has_unresolved_operands(faces);
-                let unresolved_thickness = thickness.is_none();
-                let unresolved_side = side.is_none();
-                unresolved_thicken_faces_feature_count += usize::from(unresolved_faces);
-                unresolved_thicken_thickness_feature_count += usize::from(unresolved_thickness);
-                unresolved_thicken_side_feature_count += usize::from(unresolved_side);
-                incomplete_thicken_feature_count +=
-                    usize::from(unresolved_faces || unresolved_thickness || unresolved_side);
-            }
-            IrFeatureDefinition::Operation(IrFeatureOperation::SectionShape {
-                operands, ..
-            }) => {
-                let first = operands.first();
-                let second = operands.second();
-                section_shape_feature_count += 1;
-                incomplete_section_shape_feature_count += usize::from(
-                    body_selection_has_unresolved_operands(first)
-                        || body_selection_has_unresolved_operands(second),
-                );
-            }
-            IrFeatureDefinition::Operation(IrFeatureOperation::Pattern { seeds, pattern }) => {
-                pattern_feature_count += 1;
-                let unresolved_seeds = seeds.is_empty()
-                    || seeds.iter().any(|seed| match seed {
-                        cadmpeg_ir::features::patterns::PatternSeed::Feature(_) => false,
-                        cadmpeg_ir::features::patterns::PatternSeed::Native(_) => true,
-                        cadmpeg_ir::features::patterns::PatternSeed::Faces(faces) => {
-                            face_selection_has_unresolved_operands(faces)
-                        }
-                        cadmpeg_ir::features::patterns::PatternSeed::Bodies(bodies) => {
-                            matches!(
-                                bodies,
-                                cadmpeg_ir::features::selections::BodySelection::Unresolved
-                                    | cadmpeg_ir::features::selections::BodySelection::Native(_)
-                            )
-                        }
-                        cadmpeg_ir::features::patterns::PatternSeed::Occurrences(occurrences) => {
-                            occurrences.is_empty()
-                        }
-                    });
-                let unresolved_transform = pattern_kind_has_unresolved_operands(pattern);
-                unresolved_pattern_seed_feature_count += usize::from(unresolved_seeds);
-                unresolved_pattern_transform_feature_count += usize::from(unresolved_transform);
-                incomplete_pattern_feature_count +=
-                    usize::from(unresolved_seeds || unresolved_transform);
-            }
-            IrFeatureDefinition::Operation(IrFeatureOperation::HelixNativeAxis { .. }) => {
-                native_axis_helix_feature_count += 1;
-            }
-            _ => {}
+                    (
+                        key::TRANSFERRED_NATIVE_FILLET_EDGE_SELECTION_FEATURE_COUNT,
+                        matches!(round.edges, Operand::Native(_)),
+                    ),
+                    (
+                        key::TRANSFERRED_UNRESOLVED_FILLET_RADIUS_FEATURE_COUNT,
+                        unread_radius,
+                    ),
+                    (
+                        key::TRANSFERRED_UNRESOLVED_FILLET_RADIUS_WITHOUT_GENERATED_SURFACE_FEATURE_COUNT,
+                        unread_radius && !generates_surface,
+                    ),
+                    (
+                        key::TRANSFERRED_UNRESOLVED_FILLET_RADIUS_WITH_GENERATED_SURFACE_FEATURE_COUNT,
+                        unread_radius && generates_surface,
+                    ),
+                ],
+            );
         }
+        Operation::Chamfer(chamfer) => tally.operation(
+            key::TRANSFERRED_CHAMFER_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_CHAMFER_FEATURE_COUNT,
+            &[
+                (
+                    key::TRANSFERRED_UNRESOLVED_CHAMFER_EDGE_SELECTION_FEATURE_COUNT,
+                    chamfer.edges == Operand::Unread,
+                ),
+                (
+                    key::TRANSFERRED_NATIVE_CHAMFER_EDGE_SELECTION_FEATURE_COUNT,
+                    matches!(chamfer.edges, Operand::Native(_)),
+                ),
+                (
+                    key::TRANSFERRED_UNRESOLVED_CHAMFER_SPEC_FEATURE_COUNT,
+                    chamfer.distance.is_none(),
+                ),
+            ],
+        ),
+        // The decoder reads no faces, pull direction, angle or sense of a
+        // draft.
+        Operation::Draft { neutral } => tally.operation(
+            key::TRANSFERRED_DRAFT_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_DRAFT_FEATURE_COUNT,
+            &[
+                (
+                    key::TRANSFERRED_UNRESOLVED_DRAFT_FACE_SELECTION_FEATURE_COUNT,
+                    true,
+                ),
+                (
+                    key::TRANSFERRED_UNRESOLVED_DRAFT_NEUTRAL_PLANE_FEATURE_COUNT,
+                    *neutral == Operand::Unread,
+                ),
+                (
+                    key::TRANSFERRED_NATIVE_DRAFT_NEUTRAL_PLANE_FEATURE_COUNT,
+                    matches!(neutral, Operand::Native(_)),
+                ),
+                (
+                    key::TRANSFERRED_UNRESOLVED_DRAFT_DIRECTION_FEATURE_COUNT,
+                    true,
+                ),
+                (key::TRANSFERRED_UNRESOLVED_DRAFT_ANGLE_FEATURE_COUNT, true),
+                (
+                    key::TRANSFERRED_UNRESOLVED_DRAFT_OUTWARD_FEATURE_COUNT,
+                    true,
+                ),
+            ],
+        ),
+        Operation::Fill(boundary) => tally.operation(
+            key::TRANSFERRED_FILLED_SURFACE_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_FILLED_SURFACE_FEATURE_COUNT,
+            &[(
+                key::TRANSFERRED_UNRESOLVED_FILLED_SURFACE_BOUNDARY_FEATURE_COUNT,
+                *boundary == FillBoundary::Unread,
+            )],
+        ),
+        Operation::Merge { faces } => tally.operation(
+            key::TRANSFERRED_KNIT_SURFACE_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_KNIT_SURFACE_FEATURE_COUNT,
+            &[
+                (
+                    key::TRANSFERRED_UNRESOLVED_KNIT_SURFACE_FACES_FEATURE_COUNT,
+                    *faces == Operand::Unread,
+                ),
+                (
+                    key::TRANSFERRED_NATIVE_KNIT_SURFACE_FACES_FEATURE_COUNT,
+                    matches!(faces, Operand::Native(_)),
+                ),
+            ],
+        ),
+        Operation::Thicken(thicken) => tally.operation(
+            key::TRANSFERRED_THICKEN_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_THICKEN_FEATURE_COUNT,
+            &[
+                (
+                    key::TRANSFERRED_UNRESOLVED_THICKEN_FACES_FEATURE_COUNT,
+                    matches!(thicken.faces, Operand::Unread | Operand::Native(_)),
+                ),
+                (
+                    key::TRANSFERRED_UNRESOLVED_THICKEN_THICKNESS_FEATURE_COUNT,
+                    thicken.offset.is_none(),
+                ),
+                (
+                    key::TRANSFERRED_UNRESOLVED_THICKEN_SIDE_FEATURE_COUNT,
+                    thicken.offset.is_none(),
+                ),
+            ],
+        ),
+        // The decoder reads no operand of an intersection or a mirror.
+        Operation::Intersect => {
+            tally.count(key::TRANSFERRED_SECTION_SHAPE_FEATURE_COUNT);
+            tally.count(key::TRANSFERRED_INCOMPLETE_SECTION_SHAPE_FEATURE_COUNT);
+        }
+        Operation::Mirror => tally.operation(
+            key::TRANSFERRED_PATTERN_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_PATTERN_FEATURE_COUNT,
+            &[
+                (key::TRANSFERRED_UNRESOLVED_PATTERN_SEED_FEATURE_COUNT, true),
+                (
+                    key::TRANSFERRED_UNRESOLVED_PATTERN_TRANSFORM_FEATURE_COUNT,
+                    true,
+                ),
+            ],
+        ),
+        Operation::Helix(Helix {
+            axis: HelixAxis::Native { .. },
+            ..
+        }) => tally.count(key::TRANSFERRED_NATIVE_AXIS_HELIX_FEATURE_COUNT),
+        Operation::CurveEquation { .. } | Operation::Native { .. } => {
+            tally.count(key::TRANSFERRED_NATIVE_FEATURE_COUNT);
+        }
+        Operation::Sketch(_)
+        | Operation::Section(_)
+        | Operation::DatumPlane(Some(_))
+        | Operation::CoordinateSystem(Some(_))
+        | Operation::StoredGeometry
+        | Operation::TreeNode(_)
+        | Operation::Helix(Helix {
+            axis: HelixAxis::Placed { .. },
+            ..
+        }) => {}
     }
-    let explicitly_unresolved_feature_count = unresolved_datum_plane_feature_count
-        + unresolved_datum_coordinate_system_feature_count
-        + unresolved_boundary_surface_feature_count
-        + explicitly_unresolved_draft_feature_count;
-    let incomplete_recognized_feature_count = incomplete_hole_feature_count
-        + incomplete_fillet_feature_count
-        + incomplete_chamfer_feature_count
-        + incomplete_draft_feature_count;
-    let incomplete_sweep_feature_count =
-        incomplete_extrude_feature_count + incomplete_revolve_feature_count;
-    let incomplete_surface_operation_feature_count = incomplete_filled_surface_feature_count
-        + incomplete_knit_surface_feature_count
-        + incomplete_thicken_feature_count;
-    let incomplete_other_construction_feature_count = incomplete_section_shape_feature_count
-        + incomplete_pattern_feature_count
-        + native_axis_helix_feature_count;
-    for (key, count) in [
-        (
-            crate::coverage::TRANSFERRED_FEATURE_COUNT,
-            ir.model.features.len(),
-        ),
-        (
-            crate::coverage::TRANSFERRED_FEATURE_RESULT_EDGE_COUNT,
-            feature_result_edge_count,
-        ),
-        (
-            crate::coverage::TRANSFERRED_FEATURE_RESULT_TOPOLOGY_COUNT,
-            feature_result_topology_count,
-        ),
-        (
-            crate::coverage::TRANSFERRED_TYPED_FEATURE_COUNT,
-            ir.model.features.len() - native_feature_count,
-        ),
-        (
-            crate::coverage::TRANSFERRED_NATIVE_FEATURE_COUNT,
-            native_feature_count,
-        ),
-        (
-            crate::coverage::TRANSFERRED_GEOMETRY_GENERATOR_FEATURE_COUNT,
-            geometry_generator_feature_count,
-        ),
-        (
-            crate::coverage::TRANSFERRED_EXPLICITLY_UNRESOLVED_FEATURE_COUNT,
-            explicitly_unresolved_feature_count,
-        ),
-        (
-            crate::coverage::TRANSFERRED_INCOMPLETE_SWEEP_FEATURE_COUNT,
-            incomplete_sweep_feature_count,
-        ),
-        (
-            crate::coverage::TRANSFERRED_INCOMPLETE_RECOGNIZED_FEATURE_COUNT,
-            incomplete_recognized_feature_count,
-        ),
-        (
-            crate::coverage::TRANSFERRED_INCOMPLETE_SURFACE_OPERATION_FEATURE_COUNT,
-            incomplete_surface_operation_feature_count,
-        ),
-        (
-            crate::coverage::TRANSFERRED_INCOMPLETE_OTHER_CONSTRUCTION_FEATURE_COUNT,
-            incomplete_other_construction_feature_count,
-        ),
-    ] {
-        coverage.record(key, count);
-    }
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_DATUM_PLANE_FEATURE_COUNT,
-        unresolved_datum_plane_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_DATUM_COORDINATE_SYSTEM_FEATURE_COUNT,
-        unresolved_datum_coordinate_system_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_BOUNDARY_SURFACE_FEATURE_COUNT,
-        unresolved_boundary_surface_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_EXTRUDE_FEATURE_COUNT,
-        extrude_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_INCOMPLETE_EXTRUDE_FEATURE_COUNT,
-        incomplete_extrude_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_EXTRUDE_PROFILE_FEATURE_COUNT,
-        unresolved_extrude_profile_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_NATIVE_EXTRUDE_PROFILE_FEATURE_COUNT,
-        native_extrude_profile_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_INCOMPLETE_EXTRUDE_START_FEATURE_COUNT,
-        incomplete_extrude_start_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_INCOMPLETE_EXTRUDE_TERMINATION_FEATURE_COUNT,
-        incomplete_extrude_termination_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_EXTRUDE_BOOLEAN_OPERATION_FEATURE_COUNT,
-        unresolved_extrude_boolean_operation_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_REVOLVE_FEATURE_COUNT,
-        revolve_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_INCOMPLETE_REVOLVE_FEATURE_COUNT,
-        incomplete_revolve_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_REVOLVE_PROFILE_FEATURE_COUNT,
-        unresolved_revolve_profile_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_NATIVE_REVOLVE_PROFILE_FEATURE_COUNT,
-        native_revolve_profile_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_REVOLVE_AXIS_FEATURE_COUNT,
-        unresolved_revolve_axis_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_INCOMPLETE_REVOLVE_EXTENT_FEATURE_COUNT,
-        incomplete_revolve_extent_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_REVOLVE_BOOLEAN_OPERATION_FEATURE_COUNT,
-        unresolved_revolve_boolean_operation_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_HOLE_FEATURE_COUNT,
-        hole_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_INCOMPLETE_HOLE_FEATURE_COUNT,
-        incomplete_hole_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_HOLE_LOCATION_FEATURE_COUNT,
-        unresolved_hole_location_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_HOLE_PROFILE_FEATURE_COUNT,
-        unresolved_hole_profile_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_NATIVE_HOLE_PROFILE_FEATURE_COUNT,
-        native_hole_profile_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_HOLE_FACE_SELECTION_FEATURE_COUNT,
-        unresolved_hole_face_selection_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_NATIVE_HOLE_FACE_SELECTION_FEATURE_COUNT,
-        native_hole_face_selection_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_HOLE_DIRECTION_FEATURE_COUNT,
-        unresolved_hole_direction_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_HOLE_KIND_FEATURE_COUNT,
-        unresolved_hole_kind_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_HOLE_DIAMETER_FEATURE_COUNT,
-        unresolved_hole_diameter_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_INCOMPLETE_HOLE_TERMINATION_FEATURE_COUNT,
-        incomplete_hole_termination_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_FILLET_FEATURE_COUNT,
-        fillet_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_INCOMPLETE_FILLET_FEATURE_COUNT,
-        incomplete_fillet_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_FILLET_EDGE_SELECTION_FEATURE_COUNT,
-        unresolved_fillet_edge_selection_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_NATIVE_FILLET_EDGE_SELECTION_FEATURE_COUNT,
-        native_fillet_edge_selection_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_FILLET_RADIUS_FEATURE_COUNT,
-        unresolved_fillet_radius_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_FILLET_RADIUS_WITHOUT_GENERATED_SURFACE_FEATURE_COUNT,
-        unresolved_fillet_radius_without_generated_surface_feature_count
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_FILLET_RADIUS_WITH_GENERATED_SURFACE_FEATURE_COUNT,
-        unresolved_fillet_radius_with_generated_surface_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_VARIABLE_RADIUS_FILLET_FEATURE_COUNT,
-        variable_radius_fillet_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_CHAMFER_FEATURE_COUNT,
-        chamfer_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_INCOMPLETE_CHAMFER_FEATURE_COUNT,
-        incomplete_chamfer_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_CHAMFER_EDGE_SELECTION_FEATURE_COUNT,
-        unresolved_chamfer_edge_selection_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_NATIVE_CHAMFER_EDGE_SELECTION_FEATURE_COUNT,
-        native_chamfer_edge_selection_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_CHAMFER_SPEC_FEATURE_COUNT,
-        unresolved_chamfer_spec_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_DRAFT_FEATURE_COUNT,
-        draft_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_INCOMPLETE_DRAFT_FEATURE_COUNT,
-        incomplete_draft_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_EXPLICITLY_UNRESOLVED_DRAFT_FEATURE_COUNT,
-        explicitly_unresolved_draft_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_DRAFT_FACE_SELECTION_FEATURE_COUNT,
-        unresolved_draft_face_selection_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_NATIVE_DRAFT_FACE_SELECTION_FEATURE_COUNT,
-        native_draft_face_selection_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_DRAFT_NEUTRAL_PLANE_FEATURE_COUNT,
-        unresolved_draft_neutral_plane_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_NATIVE_DRAFT_NEUTRAL_PLANE_FEATURE_COUNT,
-        native_draft_neutral_plane_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_DRAFT_DIRECTION_FEATURE_COUNT,
-        unresolved_draft_direction_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_DRAFT_ANGLE_FEATURE_COUNT,
-        unresolved_draft_angle_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_DRAFT_OUTWARD_FEATURE_COUNT,
-        unresolved_draft_outward_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_FILLED_SURFACE_FEATURE_COUNT,
-        filled_surface_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_INCOMPLETE_FILLED_SURFACE_FEATURE_COUNT,
-        incomplete_filled_surface_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_FILLED_SURFACE_BOUNDARY_FEATURE_COUNT,
-        unresolved_filled_surface_boundary_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_FILLED_SURFACE_SUPPORT_FEATURE_COUNT,
-        unresolved_filled_surface_support_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_FILLED_SURFACE_CONTINUITY_FEATURE_COUNT,
-        unresolved_filled_surface_continuity_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_FILLED_SURFACE_MERGE_FEATURE_COUNT,
-        unresolved_filled_surface_merge_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_KNIT_SURFACE_FEATURE_COUNT,
-        knit_surface_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_INCOMPLETE_KNIT_SURFACE_FEATURE_COUNT,
-        incomplete_knit_surface_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_KNIT_SURFACE_FACES_FEATURE_COUNT,
-        unresolved_knit_surface_faces_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_NATIVE_KNIT_SURFACE_FACES_FEATURE_COUNT,
-        native_knit_surface_faces_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_KNIT_SURFACE_MERGE_FEATURE_COUNT,
-        unresolved_knit_surface_merge_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_KNIT_SURFACE_SOLID_FEATURE_COUNT,
-        unresolved_knit_surface_solid_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_THICKEN_FEATURE_COUNT,
-        thicken_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_INCOMPLETE_THICKEN_FEATURE_COUNT,
-        incomplete_thicken_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_THICKEN_FACES_FEATURE_COUNT,
-        unresolved_thicken_faces_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_THICKEN_THICKNESS_FEATURE_COUNT,
-        unresolved_thicken_thickness_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_THICKEN_SIDE_FEATURE_COUNT,
-        unresolved_thicken_side_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_SECTION_SHAPE_FEATURE_COUNT,
-        section_shape_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_INCOMPLETE_SECTION_SHAPE_FEATURE_COUNT,
-        incomplete_section_shape_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_PATTERN_FEATURE_COUNT,
-        pattern_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_INCOMPLETE_PATTERN_FEATURE_COUNT,
-        incomplete_pattern_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_PATTERN_SEED_FEATURE_COUNT,
-        unresolved_pattern_seed_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_UNRESOLVED_PATTERN_TRANSFORM_FEATURE_COUNT,
-        unresolved_pattern_transform_feature_count,
-    );
-    coverage.record(
-        crate::coverage::TRANSFERRED_NATIVE_AXIS_HELIX_FEATURE_COUNT,
-        native_axis_helix_feature_count,
-    );
 }
 
 #[derive(Default)]
@@ -933,18 +537,4 @@ where
 }
 
 #[cfg(test)]
-mod tests {
-    use super::collect_feature_coverage;
-
-    use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::report::decode::Coverage;
-
-    #[test]
-    fn feature_coverage_of_empty_scan_reports_no_transferred_features() {
-        let scan = crate::test_support::empty_container_scan();
-        let ir = CadIr::empty();
-        let mut coverage = Coverage::default();
-        collect_feature_coverage(&scan, &ir, 0, 0, 0, &mut coverage);
-        assert_eq!(coverage.get("transferred_feature_count"), Some(&0));
-    }
-}
+mod tests;

@@ -1,28 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed edge treatments from decoded feature operands.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{NativeName, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Chamfer, ChamferSet, ChamferSize, Fillet, FilletSection, FilletSet,
     FilletSize, StationAt, Stations, ValueStation,
 };
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, NativeOwner, PickTarget, Picks, Selection,
+    Anchor, MemberOrder, Members, NativeOwner, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features::edge_treatments::{ChamferSpec, RadiusSpec};
-use cadmpeg_ir::features::selections::EdgeSelection;
 use cadmpeg_ir::features::{
     FeatureDefinition, FeatureId, FeatureOperation as OldOperation, ParameterId,
 };
 use cadmpeg_ir::scalar::{Angle, Length};
 
+use super::read::selections::StoredEdge;
 use super::swept::{self, Context};
+use crate::records;
 
 #[derive(Default)]
 pub(super) struct Dressups {
@@ -55,46 +57,71 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Dressu
     out
 }
 
+/// The edges `record` stores: each vector by the names of the two faces
+/// beside its edge and the two at its ends, else by its path in the result
+/// that holds it. A record with no vector states the text of its own.
 fn edges<O: MemberOrder>(
-    value: &EdgeSelection,
     owner: &FeatureId,
+    record: Option<&records::Feature>,
+    context: &Context<'_>,
     order: &HashMap<FeatureId, usize>,
 ) -> Option<Selection<O>> {
-    let (picks, native) = match value {
-        EdgeSelection::Unresolved => (Picks::Unread, None),
-        EdgeSelection::Native(value) => (Picks::Unread, Some(vec![value.clone()].try_into().ok()?)),
-        EdgeSelection::Generated { edges, native } => {
-            let position = order.get(owner)?;
-            let picks = edges
-                .iter()
-                .map(|edge| {
-                    if order.get(&edge.feature)? >= position {
-                        return None;
-                    }
-                    let mut pick = super::sketch::pick(PickTarget::Native {
-                        within: Some(NativeOwner::Feature(edge.feature.clone())),
-                    });
-                    pick.native = Some(NativeName {
-                        codec: cadmpeg_ir::codec_id!("sldprt"),
-                        value: NativeNameValue::Text(cadmpeg_core::text::NonBlankString::new(
-                            edge.local_id.as_str(),
-                        )?),
-                    });
-                    Some(pick)
-                })
-                .collect::<Option<Vec<_>>>()?;
-            (
-                Picks::Named(Members::new(picks).ok()?),
-                Some(vec![native.as_str().to_owned()].try_into().ok()?),
-            )
+    let stored = record.and_then(|record| context.read.edges(record));
+    let (picks, native) = match stored {
+        Some(stored) => {
+            let precedes = |feature: &FeatureId| order.get(feature) < order.get(owner);
+            let mut picks = Vec::new();
+            for edge in &stored.vectors {
+                let picked = pick(edge, context, precedes)?;
+                if !picks.contains(&picked) {
+                    picks.push(picked);
+                }
+            }
+            (Picks::Named(Members::new(picks).ok()?), Some(stored.native))
         }
-        _ => return None,
+        None => (
+            Picks::Unread,
+            record.and_then(|record| record.properties.get("Edges").cloned()),
+        ),
     };
     Some(Selection {
         at: Anchor::Input,
         picks,
-        native,
+        native: native.and_then(|native| vec![native].try_into().ok()),
     })
+}
+
+fn pick(
+    edge: &StoredEdge<'_>,
+    context: &Context<'_>,
+    precedes: impl Fn(&FeatureId) -> bool,
+) -> Option<Picked> {
+    let name = |list: &Vec<u32>| context.names.face(list, &precedes);
+    if let [faces @ .., _, _] = edge.hops {
+        let names = |lists: &[Vec<u32>]| lists.iter().map(name).collect::<Option<BTreeSet<_>>>();
+        let ends = &edge.hops[faces.len()..];
+        if let (2, Some(faces), Some(ends)) = (faces.len(), names(faces), names(ends)) {
+            let mut picked = super::sketch::pick(PickTarget::Entity(TopoName::Bounded {
+                faces,
+                ends,
+                index: None,
+            }));
+            picked.native = Some(super::names::native(&edge.hops.concat()));
+            return Some(picked);
+        }
+    }
+    let within = edge
+        .owner
+        .and_then(|owner| context.features.get(owner))
+        .filter(|feature| precedes(feature));
+    let mut picked = super::sketch::pick(PickTarget::Native {
+        within: within.cloned().map(NativeOwner::Feature),
+    });
+    picked.native = Some(NativeName {
+        codec: cadmpeg_ir::codec_id!("sldprt"),
+        value: NativeNameValue::Text(NonBlankString::new(edge.path.as_str())?),
+    });
+    Some(picked)
 }
 
 fn controls() -> BlendControls {
@@ -128,8 +155,8 @@ fn chamfer(
     let [group] = groups.as_slice() else {
         return None;
     };
-    let edges = edges(&group.edges, &feature.id, order)?;
     let record = context.read.record(feature);
+    let edges = edges(&feature.id, record, context, order)?;
     let mut bound = HashMap::new();
     let mut options = BTreeMap::new();
     let parameter = |distance| {
@@ -307,8 +334,8 @@ fn fillet(
     if group.tangency_weight.is_some() {
         return None;
     }
-    let edges = edges(&group.edges, &feature.id, order)?;
     let record = context.read.record(feature);
+    let edges = edges(&feature.id, record, context, order)?;
     let mut bound = HashMap::new();
     let constant_parameter = |radius| {
         record.and_then(|record| {
@@ -438,36 +465,4 @@ fn fillet(
         },
         bound,
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cadmpeg_ir::design::selection::OrderedSelection;
-    use cadmpeg_ir::features::selections::{GeneratedEdgeRef, NonEmptyMembers, SelectionReference};
-
-    #[test]
-    fn generated_edges_keep_their_owner_and_native_name() {
-        let producer = FeatureId::mint("sldprt:model:feature#producer").unwrap();
-        let consumer = FeatureId::mint("sldprt:model:feature#consumer").unwrap();
-        let edge = GeneratedEdgeRef::new(producer.clone(), "local-edge".into()).unwrap();
-        let source = EdgeSelection::Generated {
-            edges: NonEmptyMembers::one(edge),
-            native: SelectionReference::new("edge-group".into()).unwrap(),
-        };
-        let order = HashMap::from([(producer.clone(), 0), (consumer.clone(), 1)]);
-        let selected: OrderedSelection = edges(&source, &consumer, &order).unwrap();
-        let Picks::Named(picks) = selected.picks else {
-            panic!("expected named edge")
-        };
-        assert!(
-            matches!(&picks.as_slice()[0].target, PickTarget::Native { within: Some(NativeOwner::Feature(id)) } if id == &producer)
-        );
-        assert!(
-            matches!(&picks.as_slice()[0].native, Some(NativeName { value: NativeNameValue::Text(name), .. }) if name.as_str() == "local-edge")
-        );
-        assert!(
-            edges::<cadmpeg_ir::design::selection::Ordered>(&source, &producer, &order).is_none()
-        );
-    }
 }

@@ -7,22 +7,24 @@ use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::construction::{InputReference, Relation, Subject};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
-use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::ops::sketch::{SketchPlane, SketchRelation};
-use cadmpeg_ir::design::options::BooleanOp;
+use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use cadmpeg_ir::design::refs::{Member, Position};
-use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::report::check::Check;
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::{CadIr, ReadOptions};
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::loss::CatiaLossCode;
+use crate::operation::{Operation, Record};
 use crate::test_support::test_container::outer_container_catpart;
 use crate::test_support::test_feature_tree::{
-    compact, escaped, part, stream, stream_with_catalog, stream_with_sketches, FTR_LIST, GSM_PLANE,
-    HYBRID_BODY, PAD, SKETCH,
+    compact, escaped, part, stream, stream_with_catalog, stream_with_sketches, CATALOG, FTR_LIST,
+    GSM_PLANE, HYBRID_BODY, PAD, SKETCH,
 };
 use crate::test_support::test_formula::standard_catpart_with_formula_relation;
 use crate::test_support::test_object_graph::{
@@ -151,12 +153,19 @@ fn container<'ir>(ir: &'ir CadIr, prefix: &str, entity_id: u32) -> &'ir Containe
         .unwrap()
 }
 
-/// A feature's operation by its native kind or its unresolved family.
+/// A feature's operation by its native kind, its unresolved family, or the
+/// family it is typed as.
 fn operation(operation: &FeatureOperation) -> String {
     match operation {
         FeatureOperation::Native { kind, .. } => kind.as_str().to_owned(),
         FeatureOperation::Unresolved { family, .. } => format!("unresolved {family:?}"),
-        other => panic!("an untyped operation: {other:?}"),
+        FeatureOperation::Datum(_) => "Datum".to_owned(),
+        FeatureOperation::Extrude(extrude) => match &extrude.output.boolean {
+            Some(Boolean::NewBody) => "Extrude NewBody".to_owned(),
+            Some(Boolean::Apply { op, targets: None }) => format!("Extrude {op:?}"),
+            other => panic!("an extrude of a body: {other:?}"),
+        },
+        other => panic!("an unexpected operation: {other:?}"),
     }
 }
 
@@ -317,28 +326,117 @@ fn a_part_root_states_its_group_and_its_bodies_in_list_order() {
             })
             .collect::<Vec<_>>(),
         [
-            (
-                "catia:outer:feature",
-                4,
-                "unresolved Datum".to_owned(),
-                true
-            ),
-            (
-                "catia:outer:feature",
-                5,
-                "unresolved Extrude".to_owned(),
-                true
-            ),
-            (
-                "catia:outer:feature",
-                6,
-                "unresolved Extrude".to_owned(),
-                true
-            ),
+            ("catia:outer:feature", 4, "Datum".to_owned(), true),
+            ("catia:outer:feature", 5, "Extrude NewBody".to_owned(), true),
+            ("catia:outer:feature", 6, "Extrude Join".to_owned(), true),
         ]
     );
     assert_eq!(design_findings(&result), Vec::<String>::new());
     assert_design_survives_cadir(ir);
+}
+
+/// The decode of a part whose main body lists one member of each class of
+/// `classes`, as the entities 8 and up.
+fn part_listing(classes: &[&'static str]) -> EditableDecodeResult {
+    let mut catalog = CATALOG.to_vec();
+    let mut records = part();
+    records[0].2[19] = 0x88;
+    let count = u8::try_from(classes.len()).unwrap();
+    let mut list = vec![FTR_LIST, 0x81 + count, 0x81];
+    for (entity_id, class) in (8..).zip(classes) {
+        let tag = 0x34 + u8::try_from(catalog.len()).unwrap();
+        catalog.push(class);
+        list.push(0x81 + entity_id);
+        list.extend(escaped(0x2000 + u32::from(entity_id)));
+        records.push((u32::from(entity_id), compact(0x08, tag), vec![0xfe]));
+    }
+    list.push(0xfe);
+    records[1].2 = list;
+    let result = decode(
+        outer_container_catpart(&stream_with_catalog(&records, &catalog)).0,
+        &DecodeOptions::default(),
+    );
+    assert_eq!(design_findings(&result), Vec::<String>::new());
+    result
+}
+
+/// A body's first feature that adds material makes the body, and a loft
+/// before it is material: the class does not tell a solid from a surface.
+#[test]
+fn a_pad_joins_the_material_a_loft_leaves() {
+    let pad = |classes: &[&'static str]| {
+        let result = part_listing(classes);
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .max_by_key(|feature| entity(feature.id.as_str()))
+            .unwrap();
+        operation(&feature.definition.operation)
+    };
+    assert_eq!(pad(&["PRTSketch", "GSMPlane", "Pad"]), "Extrude NewBody");
+    assert_eq!(
+        pad(&["PRTSketch", "GSMPlane", "GSMLoft", "Pad"]),
+        "Extrude Join"
+    );
+}
+
+/// The `NewBody` of a body's first solid feature is inferred. A class that
+/// makes a sheet states its own, and a `Join` or `Cut` is not marked.
+#[test]
+fn the_new_body_of_a_first_solid_feature_is_inferred() {
+    const OUTPUT: &str = "definition.operation.value.output.boolean";
+    const RIB: &str = "definition.operation.value.boolean";
+    for (class, expected) in [
+        ("Pad", vec![(8, OUTPUT)]),
+        ("Shaft", vec![(8, OUTPUT)]),
+        ("Rib", vec![(8, OUTPUT)]),
+        ("Stiffener", vec![(8, RIB)]),
+        ("Pocket", vec![]),
+        ("GSMExtrude", vec![(9, OUTPUT)]),
+        ("GSMOffset", vec![(9, OUTPUT)]),
+        ("GSMAssemble", vec![(9, OUTPUT)]),
+    ] {
+        let result = part_listing(&[class, "Pad"]);
+        let annotations = &result.source_fidelity().annotations;
+        let unresolved = cadmpeg_ir::validate::validate_neutral_with_annotations(
+            result.ir(),
+            annotations,
+            Vec::new(),
+        )
+        .unwrap()
+        .findings
+        .into_iter()
+        .filter(|finding| finding.check == Check::Annotations)
+        .map(|finding| finding.message)
+        .collect::<Vec<_>>();
+        assert_eq!(unresolved, Vec::<String>::new(), "{class}");
+        let marks = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .filter_map(|feature| {
+                let note = annotations.exactness().get(feature.id.as_str())?;
+                Some((entity(feature.id.as_str()), note.fields()))
+            })
+            .flat_map(|(entity, fields)| {
+                fields
+                    .iter()
+                    .map(move |(field, mark)| (entity, field.as_str(), *mark))
+            })
+            .filter(|(_, field, _)| field.ends_with("boolean"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            marks,
+            expected
+                .into_iter()
+                .map(|(entity, field)| (entity, field, cadmpeg_ir::Exactness::Inferred))
+                .collect::<Vec<_>>(),
+            "{class}"
+        );
+    }
 }
 
 /// The rollback of each body of a part whose `CurrentFeature` selects the
@@ -484,9 +582,9 @@ fn a_set_whose_kind_is_unread_is_an_unordered_geometrical_set() {
             ))
             .collect::<Vec<_>>(),
         [
-            (4, "unresolved Datum".to_owned()),
-            (5, "unresolved Datum".to_owned()),
-            (6, "unresolved Datum".to_owned()),
+            (4, "Datum".to_owned()),
+            (5, "Datum".to_owned()),
+            (6, "Datum".to_owned()),
         ]
     );
     assert!(has_loss(
@@ -610,6 +708,7 @@ fn a_member_whose_class_is_blank_keeps_its_place() {
         operation(&placeholder.definition.operation),
         "catia:feature"
     );
+    assert_eq!(placeholder.unstated, Some(Unstated::Members));
     assert!(has_loss(
         &result,
         CatiaLossCode::DesignMembersUnread,
@@ -706,6 +805,7 @@ fn a_root_record_of_a_class_with_no_family_is_a_native_feature() {
             operation(&feature.definition.operation),
             format!("catia:{class}")
         );
+        assert!(feature.unstated.is_none());
         assert_eq!(design_findings(&result), Vec::<String>::new());
         assert_design_survives_cadir(ir);
     }
@@ -781,23 +881,17 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
     let FeatureOperation::Combine(combine) = &feature.definition.operation else {
         panic!("the Boolean is a combine");
     };
+    assert!(feature.unstated.is_none());
     assert_eq!(combine.op, Some(BooleanOp::Join));
     assert_eq!(combine.tools_after, Some(ToolDisposition::Absorbed));
-    assert_eq!(
-        combine
-            .target
-            .as_ref()
-            .map(|target| (&target.at, &target.picks)),
-        Some((&Anchor::Input, &Picks::Unread))
-    );
+    let target = combine.target.as_ref().expect("the Boolean's own body");
+    assert_eq!(target.at, Anchor::Input);
+    assert_eq!(body_results(&target.picks), [3]);
     assert_eq!(
         combine.tools.at,
         Anchor::Pinned(Position::After(Member::Container(tool.id().clone())))
     );
-    let Picks::Named(picks) = &combine.tools.picks else {
-        panic!("the tool is one named pick");
-    };
-    assert_eq!(picks.as_slice().len(), 1);
+    assert_eq!(body_results(&combine.tools.picks), [9]);
     assert!(has_loss(
         &result,
         CatiaLossCode::DesignSetsUnlisted,
@@ -836,13 +930,7 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
         FTR_LIST, 0x83, 0x81, 0x8c, 0x81, 0x8a, 0x81, tool_list, 0x82, 0x81, 0x88, 0x81, 0xfe,
     ];
     let conflict = decode_records(&records);
-    assert!(matches!(
-        boolean_operation(&conflict),
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Combine,
-            ..
-        }
-    ));
+    assert_unread_tool(&conflict);
     assert!(has_loss(
         &conflict,
         CatiaLossCode::DesignBooleanToolUnread,
@@ -856,13 +944,7 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
 
     records[6].2 = vec![FTR_LIST, 0x83, 0x81, 0x8a, 0x81, 0x8c, 0x81, 0xfe];
     let reversed = decode_records(&records);
-    assert!(matches!(
-        boolean_operation(&reversed),
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Combine,
-            ..
-        }
-    ));
+    assert_unread_tool(&reversed);
     assert!(!has_loss(
         &reversed,
         CatiaLossCode::DesignSetsUnlisted,
@@ -872,18 +954,47 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
     records[7].1 = compact(0x08, 0x46);
     records[6].2 = vec![FTR_LIST, 0x83, 0x81, 0x8c, 0x81, 0x8a, 0x81, 0xfe];
     let geometrical_set = decode_records(&records);
-    assert!(matches!(
-        boolean_operation(&geometrical_set),
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Combine,
-            ..
-        }
-    ));
+    assert_unread_tool(&geometrical_set);
     assert!(!has_loss(
         &geometrical_set,
         CatiaLossCode::DesignSetsUnlisted,
         "the tool of"
     ));
+}
+
+/// The bodies whose results `picks` names.
+fn body_results<O: MemberOrder>(picks: &Picks<O>) -> Vec<u32> {
+    let Picks::Named(picks) = picks else {
+        panic!("named bodies");
+    };
+    picks
+        .as_slice()
+        .iter()
+        .map(|pick| match &pick.target {
+            PickTarget::ContainerResult(id) => entity(id.as_str()),
+            other => panic!("a body's result: {other:?}"),
+        })
+        .collect()
+}
+
+fn assert_unread_tool(result: &EditableDecodeResult) {
+    let feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| entity(feature.id.as_str()) == 8)
+        .unwrap();
+    let FeatureOperation::Combine(combine) = &feature.definition.operation else {
+        panic!("the Boolean is a combine");
+    };
+    assert_eq!(combine.op, Some(BooleanOp::Join));
+    assert_eq!(
+        (&combine.tools.at, &combine.tools.picks),
+        (&Anchor::Input, &Picks::Unread)
+    );
+    assert_eq!(feature.unstated, Some(Unstated::Members));
+    assert_eq!(design_findings(result), Vec::<String>::new());
 }
 
 fn boolean_operation(result: &EditableDecodeResult) -> &FeatureOperation {
@@ -1120,6 +1231,7 @@ fn a_feature_no_read_set_lists_is_a_member_of_the_part_group() {
         origin_plane(&feature.definition.operation),
         (PrincipalEntity::XyPlane, Anchor::Current)
     );
+    assert!(feature.unstated.is_none());
     assert!(result.report().losses.iter().any(|loss| loss.code
         == CatiaLossCode::DesignFeaturesUngrouped.note("").code
         && loss.message.contains(legacy.id.as_str())));
@@ -1145,6 +1257,7 @@ fn the_part_planes_are_origin_datums_on_the_principal_planes() {
             origin_plane(&feature.definition.operation),
             (entity, Anchor::Current)
         );
+        assert!(feature.unstated.is_none());
         assert_eq!(design_findings(&result), Vec::<String>::new());
         assert_design_survives_cadir(ir);
     }
@@ -1187,9 +1300,15 @@ fn a_tree_sketch_with_no_decoded_sketch_is_an_unresolved_sketch() {
         [
             (4, "unresolved Sketch".to_owned()),
             (5, "unresolved Sketch".to_owned()),
-            (6, "unresolved Extrude".to_owned()),
+            (6, "Extrude NewBody".to_owned()),
         ]
     );
+    assert!(ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| matches!(entity(feature.id.as_str()), 4..=6))
+        .all(|feature| feature.unstated == Some(Unstated::Members)));
     assert!(ir.design.sketches.is_empty());
     assert_eq!(design_findings(&result), Vec::<String>::new());
     assert_design_survives_cadir(ir);
@@ -1212,6 +1331,7 @@ fn a_decoded_sketch_keeps_its_resolved_frame() {
         feature.definition.operation,
         FeatureOperation::Sketch(legacy.id.clone())
     );
+    assert_eq!(feature.unstated, Some(Unstated::Members));
     let [sketch] = ir.design.sketches.as_slice() else {
         panic!("one design sketch");
     };
@@ -1251,54 +1371,69 @@ fn a_decoded_sketch_keeps_its_resolved_frame() {
     assert_design_survives_cadir(ir);
 }
 
-/// A native constraint of a decoded sketch is a `Native` relation written
-/// `catia:<kind>`, whose native properties and operands are text options
-/// (§6.1, Rule N). A CADIR write states the legacy constraint in part
-/// without its `definition`, which the relation holds under no field of
-/// that name (§3.2).
+/// A stored constraint is a `Native` relation `catia:<kind>` with one model
+/// operand. The operand's record is the pick's name. Each stored property
+/// is its own text option, and the operand's class and index are options
+/// beside that name (§6.1). A CADIR write states the arena constraint in
+/// part without its `definition` (§3.2).
 #[test]
 fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
     use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+    use cadmpeg_ir::design::ops::sketch::Operand;
     use cadmpeg_ir::design::options::NativeOption;
-    use cadmpeg_ir::sketches::{
-        SketchConstraint, SketchConstraintDefinition, SketchConstraintId, SketchNativeOperand,
-    };
+    use cadmpeg_ir::design::selection::Picked;
+
+    use crate::sketch::record::{ConstraintOperand, ConstraintRecord, SketchFrame, SketchRecord};
 
     let mut ir = decode(placed_sketch_catpart(), &DecodeOptions::default())
         .ir()
         .clone();
-    let sketch = ir.model.sketches[0].id.clone();
-    let operand = SketchNativeOperand {
-        native_kind: cadmpeg_core::nonblank_literal!("Length"),
-        field: None,
-        object_index: Some(3),
-        native_ref: Some("catia:outer:entity-record#source".to_owned()),
-    };
-    let properties =
-        std::collections::BTreeMap::from([("catia_framing".to_owned(), "range".to_owned())]);
-    ir.model.sketch_constraints.push(SketchConstraint {
-        id: SketchConstraintId::mint(
+    let sketch = ir.design.sketches[0].id.clone();
+    let feature = ir.design.sketches[0].owner.clone();
+    let record = ConstraintRecord {
+        id: cadmpeg_ir::sketches::SketchConstraintId::mint(
             "catia:outer:sketch-constraint#0000000000-0000000009".to_owned(),
         )
         .unwrap(),
         sketch: sketch.clone(),
-        definition: SketchConstraintDefinition::native_with_operand(
-            cadmpeg_core::nonblank_literal!("Distance"),
-            properties.clone(),
-            Vec::new(),
-            operand.clone(),
-        ),
-        name: None,
-        driving: None,
-        active: Some(true),
-        virtual_space: None,
-        visible: None,
-        orientation: None,
-        label_distance: None,
-        label_position: None,
-        metadata: None,
+        kind: cadmpeg_core::nonblank_literal!("Distance"),
+        properties: std::collections::BTreeMap::from([(
+            "catia_framing".to_owned(),
+            "range".to_owned(),
+        )]),
+        operand: ConstraintOperand {
+            native_kind: cadmpeg_core::nonblank_literal!("Length"),
+            field: None,
+            role: None,
+            object_index: Some(3),
+            native_ref: Some("catia:outer:entity-record#source".to_owned()),
+        },
         native_ref: Some("catia:outer:entity-record#range".to_owned()),
-    });
+    };
+    let (origin, normal, u_axis) = ir.model.sketches[0]
+        .resolved_placement()
+        .expect("a resolved sketch placement");
+    let native_ref = ir.design.sketches[0].native_ref.clone().unwrap();
+    let operations = [Record {
+        id: feature.clone(),
+        native_ref: native_ref.clone(),
+        ordinal: 0,
+        class: "Sketch".to_owned(),
+        operation: Operation::Sketch(Box::new(SketchRecord {
+            id: sketch.clone(),
+            feature,
+            native_ref,
+            frame: Some(SketchFrame {
+                origin: *origin.as_raw(),
+                normal: *normal.as_raw(),
+                u_axis: *u_axis.as_raw(),
+            }),
+        })),
+        owner: None,
+        parents: Vec::new(),
+    }];
+    ir.model.sketch_constraints.push(record.arena());
     ir.design = cadmpeg_ir::document::Design::default();
     let mut losses = Vec::new();
     crate::test_support::with_service_context(|ctx| {
@@ -1307,6 +1442,11 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
             &mut ir,
             &crate::native::CatiaNative::default(),
             &crate::decode::ModelingGraphScope::Unscoped,
+            &crate::design_v11::Records {
+                parameters: &[],
+                constraints: std::slice::from_ref(&record),
+                operations: &operations,
+            },
             &mut losses,
         )
     })
@@ -1314,20 +1454,45 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
     let [constraint] = ir.design.sketch_constraints.as_slice() else {
         panic!("one design constraint");
     };
-    assert_eq!(constraint.id, ir.model.sketch_constraints[0].id);
+    assert_eq!(constraint.id, record.id);
     assert_eq!(constraint.sketch, sketch);
-    assert_eq!(
-        constraint.relation,
-        SketchRelation::Native {
-            kind: cadmpeg_core::nonblank_literal!("catia:Distance"),
-            operands: Vec::new(),
-            values: Vec::new(),
-        }
-    );
-    assert_eq!(constraint.active, Some(Dimension::Literal(true)));
+    assert!(constraint.active.is_none());
     assert_eq!(
         constraint.native_ref.as_deref(),
         Some("catia:outer:entity-record#range")
+    );
+    let SketchRelation::Native {
+        kind,
+        operands,
+        values,
+    } = &constraint.relation
+    else {
+        panic!("a native relation");
+    };
+    assert_eq!(kind.as_str(), "catia:Distance");
+    assert!(values.is_empty());
+    let [Operand::Model(selection)] = operands.as_slice() else {
+        panic!("one model operand");
+    };
+    assert_eq!(selection.at, Anchor::Current);
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("a named pick");
+    };
+    assert_eq!(
+        picks.as_slice(),
+        &[Picked {
+            target: PickTarget::Native { within: None },
+            context: None,
+            native: Some(NativeName {
+                codec: cadmpeg_ir::codec_id!("catia"),
+                value: NativeNameValue::Text(cadmpeg_core::nonblank_literal!(
+                    "catia:outer:entity-record#source"
+                )),
+            }),
+            domain: None,
+            witness: None,
+            resolved: None,
+        }]
     );
     let text = |key: &str| {
         let Some(NativeOption::Text(Dimension::Literal(text))) = constraint.native_options.get(
@@ -1338,15 +1503,18 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
         };
         text.as_str().to_owned()
     };
-    assert_eq!(
-        serde_json::from_str::<std::collections::BTreeMap<String, String>>(&text("properties"))
-            .unwrap(),
-        properties
-    );
-    assert_eq!(
-        serde_json::from_str::<Vec<SketchNativeOperand>>(&text("operands")).unwrap(),
-        [operand]
-    );
+    assert_eq!(text("framing"), "range");
+    assert_eq!(text("operand.kind"), "Length");
+    let Some(NativeOption::Integer(Dimension::Literal(index))) = constraint.native_options.get(
+        &cadmpeg_ir::design::names::CodecName::new(
+            &cadmpeg_ir::codec_id!("catia"),
+            "operand.index",
+        )
+        .unwrap(),
+    ) else {
+        panic!("an index option");
+    };
+    assert_eq!(*index, 3);
     assert_eq!(
         design_read_back(&ir),
         [format!(
@@ -1357,56 +1525,64 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
     );
 }
 
-/// A constraint of a decoded sketch whose kind the projection does not
-/// restate is charged, and no design constraint stands for it.
+/// An operand with neither a record nor an index is unread. Its class stays
+/// the `operand.kind` option, so two operands of one class are not one pick.
 #[test]
-fn a_sketch_constraint_of_another_kind_is_charged() {
-    use cadmpeg_ir::sketches::{
-        SketchConstraint, SketchConstraintDefinition, SketchConstraintDefinitionInput,
-        SketchConstraintId,
-    };
+fn an_operand_with_neither_record_nor_index_is_unread() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::sketch::Operand;
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::sketches::SketchConstraintId;
 
-    let mut ir = decode(placed_sketch_catpart(), &DecodeOptions::default())
-        .ir()
-        .clone();
-    let id =
-        SketchConstraintId::mint("catia:outer:sketch-constraint#0000000000-0000000009".to_owned())
-            .unwrap();
-    ir.model.sketch_constraints.push(SketchConstraint {
-        id: id.clone(),
-        sketch: ir.model.sketches[0].id.clone(),
-        definition: SketchConstraintDefinition::try_from(
-            SketchConstraintDefinitionInput::Disabled {},
+    use crate::sketch::record::{ConstraintOperand, ConstraintRecord};
+
+    let record = ConstraintRecord {
+        id: SketchConstraintId::mint(
+            "catia:outer:sketch-constraint#0000000000-0000000009".to_owned(),
         )
         .unwrap(),
-        name: None,
-        driving: None,
-        active: None,
-        virtual_space: None,
-        visible: None,
-        orientation: None,
-        label_distance: None,
-        label_position: None,
-        metadata: None,
-        native_ref: None,
-    });
-    ir.design = cadmpeg_ir::document::Design::default();
-    let mut losses = Vec::new();
-    crate::test_support::with_service_context(|ctx| {
-        crate::design_v11::project(
-            ctx,
-            &mut ir,
-            &crate::native::CatiaNative::default(),
-            &crate::decode::ModelingGraphScope::Unscoped,
-            &mut losses,
+        sketch: cadmpeg_ir::sketches::SketchId::mint(
+            "catia:outer:sketch#0000000000-0000000001".to_owned(),
         )
-    })
-    .unwrap();
-    assert!(ir.design.sketch_constraints.is_empty());
-    let code = CatiaLossCode::DesignSketchConstraintsUnstated.note("").code;
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == code && loss.message.contains(id.as_str())));
+        .unwrap(),
+        kind: cadmpeg_core::nonblank_literal!("Distance"),
+        properties: std::collections::BTreeMap::new(),
+        operand: ConstraintOperand {
+            native_kind: cadmpeg_core::nonblank_literal!("Length"),
+            field: Some(cadmpeg_core::nonblank_literal!("value")),
+            role: None,
+            object_index: None,
+            native_ref: None,
+        },
+        native_ref: None,
+    };
+    let constraint = super::sketches::constraint(&record, Anchor::Current).unwrap();
+    let SketchRelation::Native { operands, .. } = &constraint.relation else {
+        panic!("a native relation");
+    };
+    let [Operand::Model(selection)] = operands.as_slice() else {
+        panic!("one model operand");
+    };
+    assert_eq!(selection.picks, Picks::Unread);
+    let option = |key: &str| {
+        constraint.native_options.get(
+            &cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("catia"), key)
+                .unwrap(),
+        )
+    };
+    assert_eq!(
+        option("operand.kind"),
+        Some(&NativeOption::Text(Dimension::Literal(
+            cadmpeg_core::nonblank_literal!("Length")
+        )))
+    );
+    assert_eq!(
+        option("operand.field"),
+        Some(&NativeOption::Text(Dimension::Literal(
+            cadmpeg_core::nonblank_literal!("value")
+        )))
+    );
+    assert!(option("operand.index").is_none());
 }
 
 #[test]

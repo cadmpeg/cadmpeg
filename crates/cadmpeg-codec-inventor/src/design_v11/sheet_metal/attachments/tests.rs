@@ -153,98 +153,6 @@ fn attached_contour_requires_state_revision_and_operation_form() {
     assert!(read(&parent, &source, &invalid).is_none());
 }
 
-#[test]
-fn native_validation_rejects_an_altered_attachment_pick() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::selections::DistinctMembers;
-    use cadmpeg_ir::features::{
-        Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation as LegacyOperation,
-    };
-    let (parent, source, properties) = fixture();
-    let mut ir = crate::test_support::root_part_ir();
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("inventor:design:feature#contour").expect("id"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        // A refused contour plate stays a native legacy operation.
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            LegacyOperation::Native {
-                kind: "contour_flange".into(),
-                parameters: BTreeMap::new(),
-            },
-        )),
-        native_ref: Some(source.id()),
-    });
-    let mut inventory = FeatureInventory::default();
-    inventory.features.push(source);
-    inventory.properties = properties;
-    inventory.sheet_metal_flanges.push(parent);
-    let sketches = crate::sketch::SketchInventory {
-        sketches: Vec::new(),
-        entities: Vec::new(),
-        transforms: Vec::new(),
-        directions: Vec::new(),
-        constraints: Vec::new(),
-        text_members: Vec::new(),
-        issues: Vec::new(),
-    };
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    crate::design_v11::project(
-        &ctx,
-        &mut ir,
-        &inventory,
-        &sketches,
-        crate::design_v11::ParameterRecords::default(),
-        crate::design_v11::Reads::EMPTY,
-        &mut Vec::new(),
-    )
-    .expect("projection");
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("inventor"));
-    namespace
-        .set_arena(&ctx, "pm_dc_features", &inventory.features)
-        .expect("native features");
-    namespace
-        .set_arena(&ctx, "pm_dc_feature_properties", &inventory.properties)
-        .expect("native properties");
-    namespace
-        .set_arena(
-            &ctx,
-            "pm_dc_sheet_metal_flanges",
-            &inventory.sheet_metal_flanges,
-        )
-        .expect("native flanges");
-    assert!(crate::design_v11::tests::validate_from_native(&ctx, &ir)
-        .expect("validation")
-        .is_empty());
-    let FeatureOperation::SheetMetal(operation) = &mut ir.design.features[0].definition.operation
-    else {
-        panic!("sheet metal");
-    };
-    let SheetMetalKind::ContourFlange {
-        edges: Some(edges), ..
-    } = &mut operation.kind
-    else {
-        panic!("contour flange");
-    };
-    edges.picks = Picks::Unread;
-    let findings = crate::design_v11::tests::validate_from_native(&ctx, &ir).expect("validation");
-    assert_eq!(findings.len(), 1);
-    assert_eq!(
-        findings[0].check,
-        cadmpeg_ir::report::check::Check::NativeLinks
-    );
-}
-
 const CONTOUR: &str = "inventor:design:feature#contour";
 const STATE: &str = "inventor:design:feature-input#contour";
 
@@ -270,30 +178,44 @@ fn sample(source: u32) -> cadmpeg_ir::features::evaluation::HistoricalEdgeGeomet
     }
 }
 
+fn edge_geometry(source: u32) -> crate::feature::edge_selection::geometry::EdgeGeometry {
+    let sample = sample(source);
+    crate::feature::edge_selection::geometry::EdgeGeometry {
+        start: sample.start.expect("start"),
+        end: sample.end.expect("end"),
+        interior: sample.interior,
+        tangent: sample.tangent.expect("tangent"),
+    }
+}
+
 /// A part whose contour plate attaches to the edges with selector sources
 /// 903 and 901 of its input state, which stores a sample of each, under
 /// the flange `parent`.
 fn attached_plate(parent: Flange) -> CadIr {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureInputTopology};
     use cadmpeg_ir::features::selections::DistinctMembers;
-    use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureId};
+    use cadmpeg_ir::features::{Feature, FeatureContent, FeatureId};
     let (_, source, properties) = fixture();
-    let operation = json::from_value(cadmpeg_core::json!({
-        "kind": "sheet_metal_attached_plate",
-        "value": {
-            "profile": {"kind": "sketch", "value": "inventor:model:sketch#profile"},
-            "thickness": 1.0,
-            "side": "forward",
-            "attachment": {"kind": "historical", "value": {
-                "state": STATE,
-                "edges": [input_edge(903).as_str(), input_edge(901).as_str()],
-                "native": "inventor:pmdc:selection#contour",
-            }},
+    let operation = Operation::AttachedPlate {
+        profile: crate::feature::maps::ProfileRead::Native(
+            "inventor:pmdc:profile#contour".to_owned(),
+        ),
+        thickness: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("thickness"),
+        side: crate::feature::operation::operands::PlateSide::Forward,
+        attachment: EdgeRead::Historical {
+            state: cadmpeg_ir::ids::FeatureInputTopologyId::mint(STATE).expect("state"),
+            edges: [903, 901]
+                .into_iter()
+                .map(|selector| crate::feature::operation::operands::InputEdge {
+                    id: input_edge(selector),
+                    selector,
+                    sample: edge_geometry(selector),
+                })
+                .collect(),
+            native: "inventor:pmdc:selection#contour".to_owned(),
         },
-    }))
-    .expect("attached plate");
+    };
     let mut ir = crate::test_support::root_part_ir();
     ir.model.features.push(Feature {
         product_definition: None,
@@ -306,7 +228,7 @@ fn attached_plate(parent: Flange) -> CadIr {
         source_tag: None,
         source_text: None,
         source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(operation)),
+        evaluation: FeatureEvaluation::from_definition(operation.definition().expect("copy")),
         native_ref: Some(source.id()),
     });
     ir.model
@@ -324,29 +246,24 @@ fn attached_plate(parent: Flange) -> CadIr {
             edge_geometry: vec![sample(903), sample(901)],
             native_ref: None,
         });
+    let operations = Operations::from([(source.id(), operation)]);
     let mut inventory = FeatureInventory::default();
     inventory.features.push(source);
     inventory.properties = properties;
     inventory.sheet_metal_flanges.push(parent);
-    let sketches = crate::sketch::SketchInventory {
-        sketches: Vec::new(),
-        entities: Vec::new(),
-        transforms: Vec::new(),
-        directions: Vec::new(),
-        constraints: Vec::new(),
-        text_members: Vec::new(),
-        issues: Vec::new(),
-    };
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    let reads = crate::design_v11::Reads {
+        nodes: crate::test_support::records::read_with(&ir.model.features, &operations),
+        ..crate::design_v11::Reads::EMPTY
+    };
     crate::design_v11::project(
         &ctx,
         &mut ir,
         &inventory,
-        &sketches,
         crate::design_v11::ParameterRecords::default(),
-        crate::design_v11::Reads::EMPTY,
+        reads,
         &mut Vec::new(),
     )
     .expect("projection");
@@ -395,6 +312,11 @@ fn input_cut(ir: &CadIr) -> Vec<&'static str> {
 fn attachment_picks_witness_their_input_edges() {
     let (parent, _, _) = fixture();
     let ir = attached_plate(parent);
+    // The plate's extent, thickness, and bend stay in its controls record.
+    assert_eq!(
+        ir.design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
     let witness = crate::design_v11::topologies::edge_witness;
     assert_eq!(
         witnesses(&ir),

@@ -3047,21 +3047,11 @@ impl<'a> Builder<'a> {
                 let ranges =
                     self.procedural_surfaces
                         .get(surface_id.as_str())
-                        .and_then(|procedural| {
-                            match procedural.definition() {
-                        ProceduralSurfaceDefinition::Exact(payload) => match payload.spline() {
-                            cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
-                                ranges,
-                                ..
-                            } => Some(
-                                ranges.map(|range| range.map(cadmpeg_ir::scalar::FiniteReal::get)),
-                            ),
-                            cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Revision {
-                                ..
-                            } => None,
-                        },
-                        _ => None,
-                    }
+                        .and_then(|procedural| match procedural.definition() {
+                            ProceduralSurfaceDefinition::Exact(payload) => payload
+                                .parameter_ranges()
+                                .map(cadmpeg_ir::scalar::FiniteReal::raw_grid),
+                            _ => None,
                         });
                 let reference = match ranges {
                     Some(ranges) => self.emit_rectangular_trim(
@@ -5206,6 +5196,17 @@ impl<'a> Builder<'a> {
             return;
         }
         let annotations = self.ir.model.pmi.clone();
+        let general_definitions = if self.ir.model.pmi.iter().any(|annotation| {
+            matches!(
+                &annotation.definition,
+                PmiDefinition::Dimension(dimension)
+                    if matches!(dimension.tolerance, Some(Tolerance::General))
+            )
+        }) {
+            cadmpeg_ir::validate::general_tolerance_contexts(self.ir)
+        } else {
+            HashMap::new()
+        };
         let Some(pds) = self.default_product_definition_shape else {
             return;
         };
@@ -5783,6 +5784,14 @@ impl<'a> Builder<'a> {
                         );
                         self.emitter
                             .emit("PLUS_MINUS_TOLERANCE", &format!("{fit},{characteristic}"));
+                    }
+                    if let Some(Tolerance::General) = tolerance {
+                        self.losses
+                            .push(cadmpeg_ir::codec::write::general_tolerance_dropped(
+                                "STEP",
+                                annotation.id.as_str(),
+                                general_definitions.get(annotation.id.as_str()).copied(),
+                            ));
                     }
                     annotation_refs.insert(annotation.id.clone(), characteristic);
                     let nominal_exact = relation.nominal.is_none() || nominal.is_some();

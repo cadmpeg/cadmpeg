@@ -24,14 +24,19 @@ use crate::design::ops::sketch::{SketchConstraint, SketchRelation};
 use crate::design::ops::surface::{CurveDefinition, CurveFeature, EquationCoordinates};
 use crate::design::ops::swept::Extrude;
 use crate::design::options::SolidOutput;
-use crate::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue, Tolerance};
+use crate::design::parameter::{
+    Deviations, ParameterDefinition, ParameterOwner, ParameterValue, Tolerance,
+};
 use crate::design::selection::{Anchor, OccurrencePath, Picks, Selection};
 use crate::design::spreadsheet::Spreadsheet;
 use crate::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use crate::document::CadIr;
 use crate::ids::ProductDefinitionId;
 use crate::pmi::{FitZone, LimitsAndFits};
-use crate::products::{ExternalDocument, ProductDefinition, Storage};
+use crate::products::{
+    AngularGeneral, ExternalDocument, GeneralTolerance, LinearGeneral, LinearGeneralClass,
+    ProductDefinition, Storage,
+};
 use crate::report::Severity;
 use crate::scalar::{Angle, FiniteReal, Length};
 use crate::validate::design::fixture::{
@@ -454,6 +459,64 @@ fn an_unset_parameter_has_no_value() {
     assert_finding(&ir, "an `Unset` parameter states a `value`");
     ir.design.parameters[0].value = None;
     assert_no_design_finding(&ir);
+}
+
+#[test]
+fn a_general_parameter_needs_its_definitions_rule_and_an_entry() {
+    let mut ir = with_width();
+    ir.design.parameters[0].tolerance = Some(Tolerance::General);
+    assert_finding(&ir, "states no general tolerance rule for its quantity");
+
+    let part_id = id::<ProductDefinitionId>("definition", "part");
+    let part = ir
+        .model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.id == part_id)
+        .expect("part");
+    part.general_tolerance = Some(GeneralTolerance {
+        linear: Some(LinearGeneral::Iso2768(LinearGeneralClass::Fine)),
+        angular: None,
+    });
+    assert_no_design_finding(&ir);
+
+    ir.design.parameters[0].value = Some(number(0.1));
+    assert_finding(&ir, "states no entry for it");
+
+    ir.design.parameters[0].value = Some(number(2.0));
+    ir.design.parameters[0].decimals = Some(2);
+    let part = ir
+        .model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.id == part_id)
+        .expect("part");
+    part.general_tolerance = Some(GeneralTolerance {
+        linear: Some(LinearGeneral::ByDecimals(BTreeMap::from([(
+            1,
+            Deviations {
+                lower: FiniteReal::new(-0.1).unwrap(),
+                upper: FiniteReal::new(0.1).unwrap(),
+            },
+        )]))),
+        angular: Some(AngularGeneral::Uniform(Deviations {
+            lower: FiniteReal::new(0.1).unwrap(),
+            upper: FiniteReal::new(0.1).unwrap(),
+        })),
+    });
+    assert_finding(&ir, "states no entry for it");
+    assert_finding(&ir, "is not below its upper deviation");
+    let part = ir
+        .model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.id == part_id)
+        .expect("part");
+    part.general_tolerance = Some(GeneralTolerance {
+        linear: None,
+        angular: None,
+    });
+    assert_finding(&ir, "states neither a linear nor an angular rule");
 }
 
 #[test]

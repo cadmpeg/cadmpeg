@@ -409,7 +409,7 @@ pub(in super::super) fn transfer_positional_line_extrusion_planes(
                 None,
                 Vector3::from(frame.direction),
                 None,
-                cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                None,
             )
             .map(|admitted_payload| {
                 ProceduralSurface::new(
@@ -628,7 +628,7 @@ pub(in super::super) fn transfer_tabulated_cylinder_spline_extrusions(
                 Some([0.0, 1.0]),
                 Vector3::from(sweep),
                 None,
-                cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                None,
             )
             .map(|admitted_payload| {
                 ProceduralSurface::new(

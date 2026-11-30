@@ -12,6 +12,7 @@ use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
+use super::names::Names;
 use super::parameters::Entries;
 use super::profile_check::{self, Difference, Unchecked};
 use super::read::Read;
@@ -22,6 +23,9 @@ pub(super) struct Context<'a> {
     pub(super) model: &'a cadmpeg_ir::document::Model,
     pub(super) read: &'a Read<'a>,
     pub(super) entries: &'a Entries<'a>,
+    pub(super) names: &'a Names<'a>,
+    /// The feature each member's native record became.
+    pub(super) features: &'a HashMap<String, FeatureId>,
     /// The sketches the design states.
     pub(super) sketches: &'a HashSet<SketchId>,
     /// The entities of those sketches.

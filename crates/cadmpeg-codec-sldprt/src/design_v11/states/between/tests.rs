@@ -91,6 +91,7 @@ fn timeline_features() -> Vec<Feature> {
             },
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: Some(format!("record-{name}")),
         })
         .collect()

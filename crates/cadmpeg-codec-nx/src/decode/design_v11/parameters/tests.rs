@@ -43,6 +43,10 @@ fn parameter(key: &str, name: &str, unit: &str, expression: &str) -> serde_json:
 }
 
 fn projected(records: &[serde_json::Value]) -> Vec<DesignParameter> {
+    read(records).stated
+}
+
+fn read(records: &[serde_json::Value]) -> Parameters {
     let mut ir = CadIr::empty();
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
@@ -92,7 +96,9 @@ fn an_expression_is_placed_by_the_record_order_of_its_table() {
             .namespace_mut(cadmpeg_ir::codec_id!("nx"))
             .set_arena(&ctx, "expressions", &records)
             .unwrap();
-        state(&ir, &[], &definition, &mut Vec::new()).unwrap()
+        state(&ir, &[], &definition, &mut Vec::new())
+            .unwrap()
+            .stated
     };
     let parameters = install(&[("a", "b + 1", TABLE, 10), ("b", "2", TABLE, 20)]);
     assert_eq!(positions(&parameters), [("a", Some(0)), ("b", Some(1))]);
@@ -311,5 +317,58 @@ fn a_name_repeated_in_one_table_resolves_no_reference() {
     assert_eq!(
         definition_json(&projected[2]),
         source(&json!([{"kind": "text", "value": "p1"}]))
+    );
+}
+
+/// A name repeated in one table is the expression of the formula's own unit.
+#[test]
+fn a_name_repeated_in_one_table_resolves_within_the_declared_unit() {
+    let read = read(&[
+        parameter("angle", "p1", "degree", "30"),
+        parameter("length", "p1", "millimeter", "5"),
+        parameter("formula", "p2", "millimeter", "p1"),
+    ]);
+    let formula = read
+        .stated
+        .iter()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "p2")
+        })
+        .unwrap();
+    assert_eq!(definition_json(formula), neutral("$0", &["length"]));
+    assert_eq!(read.unread, Vec::<ParameterId>::new());
+}
+
+#[test]
+fn an_unread_unit_or_name_is_unread() {
+    let read = read(&[
+        parameter("a", "p1", "millimeter", "5"),
+        parameter("b", "p2", "millimeter", "p1 + 1"),
+        parameter("c", "p3", "custom/unit", "4"),
+        parameter("d", "p4", "millimeter", "p9 + 1"),
+        parameter("e", "p5", "millimeter", "1"),
+        parameter("f", "p5", "millimeter", "2"),
+        parameter("g", "p6", "millimeter", "p5"),
+        parameter("h", "p7", "millimeter", "width + 1"),
+        parameter("i", "p8", "millimeter", "sin ( p1 ) + pi()"),
+        parameter("j", "p10", "millimeter", "p1 ? 1"),
+    ]);
+    let keys = read
+        .unread
+        .iter()
+        .map(ParameterId::as_str)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        keys,
+        [
+            "nx:om-entry-0:parameter#c",
+            "nx:om-entry-0:parameter#d",
+            "nx:om-entry-0:parameter#g",
+            "nx:om-entry-0:parameter#h",
+            "nx:om-entry-0:parameter#j",
+        ]
     );
 }

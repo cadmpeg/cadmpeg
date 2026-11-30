@@ -31,6 +31,7 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::loss::NxLossCode;
 use crate::native::operation::{Definition, History};
+use operation::Operands;
 
 mod native_values;
 mod operation;
@@ -38,6 +39,7 @@ mod parameters;
 mod results;
 mod sketches;
 pub(super) mod states;
+mod unread;
 
 /// The root definition of an NX part that states no assembly root.
 pub(super) const PART_ROOT: &str = "nx:document:product-definition#root";
@@ -104,10 +106,12 @@ fn state(
         .collect::<Vec<_>>();
     let parameters = parameters::state(ir, &history.operations, definition, losses)?;
     let lengths = parameters
+        .stated
         .iter()
         .filter(|parameter| parameter.kind == ValueKind::Quantity(Quantity::LENGTH))
         .map(|parameter| &parameter.id)
         .collect::<BTreeSet<_>>();
+    let mut unread = unread::Unread::default();
     let mut features = Vec::with_capacity(history.operations.len());
     for operation in &history.operations {
         let mut stated = operation::state(operation, &lengths)?;
@@ -125,13 +129,14 @@ fn state(
             }
             _ => None,
         };
-        if operation.definition == Definition::TopologyOptimization {
-            losses.push(NxLossCode::FeatureNativeValueOmitted.note(format!(
-                "feature {}: the native design operation does not state its operands.",
-                operation.id
-            )));
-        }
-        native_values::bind(operation, &mut stated, sketch.as_mut(), &parameters, losses);
+        unread.note(operation, &stated);
+        native_values::bind(
+            operation,
+            &mut stated,
+            sketch.as_mut(),
+            &parameters.stated,
+            losses,
+        );
         design.sketches.extend(sketch);
         if matches!(
             &stated.operation,
@@ -143,7 +148,7 @@ fn state(
             )));
         }
         features.push(Feature {
-            unstated: stated.unstated.then_some(Unstated::Members),
+            unstated: (stated.operands == Operands::PartlyRead).then_some(Unstated::Members),
             id: operation.id.clone(),
             name: Some(operation.label.clone()),
             suppressed: None,
@@ -155,9 +160,12 @@ fn state(
             },
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: Some(operation.native_ref.clone()),
         });
     }
+    unread.charge(history, &parameters, losses);
+    let parameters = parameters.stated;
     if features.is_empty() && history.arrangements.is_empty() && parameters.is_empty() {
         return Ok(());
     }
@@ -190,18 +198,25 @@ fn state(
     design.parameters.extend(parameters);
     design
         .arrangements
-        .extend(history.arrangements.iter().map(|arrangement| Arrangement {
-            id: arrangement.id.clone(),
-            scope: definition.clone(),
-            name: NonBlankString::new(arrangement.name.clone()),
-            kind: None,
-            configuration: None,
-            overrides: Overrides::default(),
-            appearances: Vec::new(),
-            moves: Vec::new(),
-            nested: Vec::new(),
-            native_ref: Some(arrangement.native_ref.clone()),
-            unstated: None,
+        .extend(history.arrangements.iter().map(|arrangement| {
+            Arrangement {
+                id: arrangement.id.clone(),
+                scope: definition.clone(),
+                name: NonBlankString::new(arrangement.name.clone()),
+                kind: None,
+                configuration: None,
+                overrides: Overrides::default(),
+                appearances: Vec::new(),
+                moves: Vec::new(),
+                nested: Vec::new(),
+                native_ref: Some(arrangement.native_ref.clone()),
+                // The arrangement in force is the stored default, which states no
+                // overrides (§5.11).
+                unstated: arrangement
+                    .active_use
+                    .is_none()
+                    .then_some(Unstated::Members),
+            }
         }));
     design
         .scopes

@@ -56,6 +56,7 @@ pub(crate) fn unresolved(key: &str, family: OperationFamily) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }
@@ -141,6 +142,7 @@ pub(crate) fn parameter(key: &str, kind: ValueKind) -> DesignParameter {
         value: None,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),

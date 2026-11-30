@@ -184,7 +184,7 @@ fn validator_uses_all_mirror_operand_and_suffix_gates() {
             let source = pattern(version, body, if body { &[] } else { &[3] }, &[]);
             let (feature, result) = fixture
                 .index()
-                .project(&ctx, &source, &fixture.label, seed, |_| {})
+                .project(&ctx, &source, &fixture.label, seed, |_| {}, |_| {})
                 .expect("mirror form")
                 .expect("projection");
             assert!(fixture.index().matches_projection(
@@ -201,7 +201,7 @@ fn validator_uses_all_mirror_operand_and_suffix_gates() {
     let source = pattern(19, false, &[3], &[]);
     let (feature, result) = fixture
         .index()
-        .project(&ctx, &source, &fixture.label, seed, |_| {})
+        .project(&ctx, &source, &fixture.label, seed, |_| {}, |_| {})
         .expect("mirror")
         .expect("projection");
     for (name, changed, source) in crate::test_support::mirror::refusal_cases() {
@@ -231,7 +231,7 @@ fn validator_rejects_body_mirror_boolean_controls_against_a_body_projection() {
         let (fixture, source) = body_boolean_form(version, false, Some(false));
         let (feature, result) = fixture
             .index()
-            .project(&ctx, &source, &fixture.label, seed, |_| {})
+            .project(&ctx, &source, &fixture.label, seed, |_| {}, |_| {})
             .expect("body mirror")
             .expect("projection");
         assert!(fixture.index().matches_projection(
@@ -301,7 +301,7 @@ fn validator_checks_each_auxiliary_payload_length_against_the_versioned_header()
         let source = pattern(version, false, &[3], &[]);
         let (feature, result) = fixture
             .index()
-            .project(&ctx, &source, &fixture.label, seed, |_| {})
+            .project(&ctx, &source, &fixture.label, seed, |_| {}, |_| {})
             .expect("mirror")
             .expect("projection");
         let token = fixture.properties[0].identity.segment_token.as_str();
@@ -346,7 +346,7 @@ fn validator_checks_the_body_copy_form_and_instance_map_lengths() {
     let (fixture, source) = new_body_form();
     let (feature, result) = fixture
         .index()
-        .project(&ctx, &source, &fixture.label, |_| None, |_| {})
+        .project(&ctx, &source, &fixture.label, |_| None, |_| {}, |_| {})
         .expect("body copy")
         .expect("projection");
     assert!(is_mirror_construction(&feature));
@@ -439,7 +439,7 @@ fn validator_rejects_each_unresolved_body_copy_operand() {
     let (fixture, source) = new_body_form();
     let (feature, result) = fixture
         .index()
-        .project(&ctx, &source, &fixture.label, |_| None, |_| {})
+        .project(&ctx, &source, &fixture.label, |_| None, |_| {}, |_| {})
         .expect("body copy")
         .expect("projection");
     for (name, changed, source) in body_copy_refusal_cases() {
@@ -472,7 +472,7 @@ fn validator_admits_each_measured_body_copy_outline() {
         fixture.generated_features[0] = json::from_value(node).expect("outline form");
         let (feature, result) = fixture
             .index()
-            .project(&ctx, &source, &fixture.label, |_| None, |_| {})
+            .project(&ctx, &source, &fixture.label, |_| None, |_| {}, |_| {})
             .expect("body copy")
             .expect("projection");
         assert!(fixture.index().matches_projection(
@@ -497,7 +497,7 @@ fn validator_checks_the_replacement_form_and_each_neighbouring_refusal() {
     let (fixture, source) = replacement_form();
     let (feature, result) = fixture
         .index()
-        .project(&ctx, &source, &fixture.label, |_| None, |_| {})
+        .project(&ctx, &source, &fixture.label, |_| None, |_| {}, |_| {})
         .expect("replacement")
         .expect("projection");
     assert!(fixture.index().matches_projection(
@@ -567,6 +567,18 @@ fn supplied_records(fixture: &Fixture, plane_reference_len: Option<u64>) -> Vec<
     records
 }
 
+/// Remove the native plane reference of a projected mirror.
+fn drop_plane_reference(feature: &mut Feature) {
+    feature.evaluation.edit(|definition, _| {
+        if let FeatureDefinition::Operation(FeatureOperation::MirrorShape {
+            plane_reference, ..
+        }) = definition
+        {
+            *plane_reference = None;
+        }
+    });
+}
+
 #[test]
 fn validator_checks_the_plane_reference_length_against_the_versioned_header() {
     use crate::test_support::mirror::supplied_form;
@@ -578,13 +590,11 @@ fn validator_checks_the_plane_reference_length_against_the_versioned_header() {
     let (fixture, source) = supplied_form();
     let (mut feature, result) = fixture
         .index()
-        .project(&ctx, &source, &fixture.label, |_| None, |_| {})
+        .project(&ctx, &source, &fixture.label, |_| None, |_| {}, |_| {})
         .expect("mirror")
         .expect("projection");
     // History drops the reference where the work plane is a dependency.
-    let mut definition = feature.evaluation.definition().clone();
-    crate::feature::mirror::without_supplied_plane_reference(&mut definition);
-    feature.evaluation.set_definition(definition);
+    drop_plane_reference(&mut feature);
     let header = u64::try_from(crate::layout::pm_dc_content_header::LEN).expect("header");
     let nodes = HashSet::new();
     let admitted = |length: Option<u64>| {
@@ -760,11 +770,7 @@ fn validator_admits_a_work_plane_dependency_after_the_seeds_and_no_other_order()
 fn validator_derives_the_plane_reference_from_the_plane_dependency() {
     use crate::test_support::mirror::SupplierPlacement;
 
-    let cleared = |feature: &mut Feature| {
-        let mut definition = feature.evaluation.definition().clone();
-        crate::feature::mirror::without_supplied_plane_reference(&mut definition);
-        feature.evaluation.set_definition(definition);
-    };
+    let cleared = drop_plane_reference;
     // A supplier that precedes the Mirror is a dependency, so the reference is
     // dropped; the unchanged projection keeps it and is refused.
     let (fixture, source) = crate::test_support::mirror::supplied_form();

@@ -82,7 +82,7 @@ fn projection_writes_a_named_datum_plane_or_a_native_work_plane() {
         FeatureDefinition::Operation(FeatureOperation::DatumPlane { frame })
             if Some(*frame) == super::frame(&plane)
     ));
-    assert!(native_losses(std::slice::from_ref(&plane), &[feature]).is_empty());
+    assert!(native_losses(crate::test_support::records::read(&[feature]).nodes).is_empty());
 
     let skewed = work_plane(3, [0.0; 3], [1.0, 0.0, 0.0], [0.6, 0.8, 0.0]);
     let feature = project(&ctx, &skewed, Some(&label)).expect("projection");
@@ -94,7 +94,7 @@ fn projection_writes_a_named_datum_plane_or_a_native_work_plane() {
             ..
         }) if kind == NATIVE_KIND
     ));
-    let losses = native_losses(std::slice::from_ref(&skewed), &[feature]);
+    let losses = native_losses(crate::test_support::records::read(&[feature]).nodes);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
