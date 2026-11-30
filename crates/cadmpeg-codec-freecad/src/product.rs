@@ -1325,17 +1325,20 @@ fn project(
             description: metadata_string(ctx, owned, "Description")?,
             part_number: metadata_string(ctx, owned, part_number_carrier)?
                 .filter(|value| !value.is_empty()),
+            title: None,
             bom_properties,
             bodies: definition_bodies,
             native_ref: Some((*object).to_owned()),
-            generated_from: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
-            representations: Vec::new(),
+            representations: None,
+            default_representation: None,
             units: None,
             general_tolerance: None,
+            unstated: None,
             active: None,
+            generated_from: None,
         });
     }
 

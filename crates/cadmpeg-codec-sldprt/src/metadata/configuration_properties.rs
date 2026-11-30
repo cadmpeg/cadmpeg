@@ -487,7 +487,6 @@ fn project_rows(
             target: AttributeTarget::Document.into(),
             name: ATTRIBUTE_NAME.into(),
             values: values.into_iter().map(Some).collect(),
-            native_ref: None,
         });
     }
     Ok(())

@@ -1551,7 +1551,6 @@ pub(super) fn build_standard_edge_curve(
         id: id.clone(),
         geometry,
         source_object: Some(cgm_source("edge-support", support.tag)?),
-        native_ref: None,
     });
     if matches!(
         &support.geometry,
@@ -1626,10 +1625,9 @@ pub(super) fn build_standard_edge_curve(
                     Exactness::Derived,
                 )?;
                 annotations.derived(&procedural_id, "definition")?;
-                let Ok(context) = IntcurveSupportContext::try_new(
+                let Ok(context) = IntcurveSupportContext::without_discontinuities(
                     sides,
                     ordered_range(curve_parameter_range),
-                    std::array::from_fn(|_| Vec::new()),
                 ) else {
                     return Ok((None, None));
                 };
@@ -1638,7 +1636,7 @@ pub(super) fn build_standard_edge_curve(
                     procedural_id,
                     ProceduralCurveDefinition::Intersection {
                         context,
-                        discontinuity_flag: false,
+                        asm: None,
                         cache: None,
                     },
                 );
@@ -1741,7 +1739,6 @@ pub(super) fn ensure_native_edge_support_surface(
         id: id.clone(),
         geometry,
         source_object: Some(source),
-        native_ref: None,
     });
     if let (
         Some(procedural_id),
@@ -2156,7 +2153,6 @@ pub(super) fn attach_standard_circles(
             id,
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(payload)),
             source_object: Some(cgm_source("edge-support", support.tag)?),
-            native_ref: None,
         });
     }
     Ok(())
@@ -2377,7 +2373,6 @@ pub(super) fn attach_standard_lines(
             id,
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(payload)),
             source_object: Some(cgm_source("edge-support", support.tag)?),
-            native_ref: None,
         });
     }
     Ok(())

@@ -149,23 +149,23 @@ enum PreservedWritePath {
 impl F3dCodec {
     /// Replay retained source bytes when the document is the one the decode
     /// returned (§3.1, Rule B); otherwise patch, adding to `losses` what the
-    /// patch writes otherwise. Returns which branch ran.
+    /// patch writes otherwise. Returns which branch ran, and the design edits
+    /// that the patch leaves as the archive stores them.
     fn write_preserved_bytes(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         ir: &CadIr,
         fidelity: &cadmpeg_ir::SourceFidelity,
         data: &[u8],
-        restored: Option<&writer::RetainedArchive<'_>>,
         writer: &mut dyn Write,
         notes: &mut Vec<String>,
-    ) -> Result<(PreservedWritePath, Vec<cadmpeg_ir::report::loss::LossNote>), CodecError> {
-        let mut losses = Vec::new();
+        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    ) -> Result<(PreservedWritePath, Vec<writer::patch::design::Dropped>), CodecError> {
         if fidelity.edited(ctx, ir)? {
-            writer::patch::write_semantic(ctx, ir, data, restored, writer, notes, &mut losses)?;
-            return Ok((PreservedWritePath::Patched, losses));
+            let dropped = writer::patch::write_semantic(ctx, ir, data, writer, notes, losses)?;
+            return Ok((PreservedWritePath::Patched, dropped));
         }
         writer.write_all(data)?;
-        Ok((PreservedWritePath::VerbatimReplay, losses))
+        Ok((PreservedWritePath::VerbatimReplay, Vec::new()))
     }
 }
 
@@ -244,7 +244,7 @@ impl EncoderBackend for F3dCodec {
     const NAME: &'static str = "F3D";
     /// Patches the retained source, so it plans from the history and design
     /// records it rewrites.
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = true;
     const REPORT_STALE_CURRENT: bool = false;
     type Target = Catalog;
@@ -257,28 +257,7 @@ impl EncoderBackend for F3dCodec {
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        writer::target::plan(ctx, input, &target, None)
-    }
-
-    fn plan_prepared(
-        &self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        input: EncodeInput<'_>,
-        target: ResolvedWrite<'_>,
-    ) -> Result<(ExportBody, Option<CadIr>), CodecError> {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        ctx.with_arena(&arena, |ctx| {
-            let (mut notes, mut losses) = (Vec::new(), Vec::new());
-            let restored = writer::saved::restore(ctx, input, &target, &mut notes, &mut losses)?;
-            let (input, source) = match &restored {
-                Some((ir, source)) => (EncodeInput { ir, ..input }, Some(source)),
-                None => (input, None),
-            };
-            let mut body = writer::target::plan(ctx, input, &target, source)?;
-            body.notes.append(&mut notes);
-            body.losses.append(&mut losses);
-            Ok((body, restored.map(|(ir, _)| ir)))
-        })
+        writer::target::plan(ctx, input, &target)
     }
 }
 

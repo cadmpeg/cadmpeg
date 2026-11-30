@@ -209,17 +209,33 @@ pub(super) fn check_boolean(
         }
         _ => {}
     }
-    if let Some(targets) = targets {
-        check_targets(index, site, targets, findings);
-    }
+    check_targets(index, site, targets.as_ref(), findings);
 }
 
 pub(super) fn check_targets(
     index: &DesignRecords<'_>,
     site: Site<'_, '_>,
-    targets: &Targets,
+    targets: Option<&Targets>,
     findings: &mut Vec<Finding>,
 ) {
+    let body_member = in_body_container(index, site.feature);
+    let Some(targets) = targets else {
+        let partly_read = index
+            .features
+            .get(site.feature)
+            .is_some_and(|feature| feature.unstated.is_some());
+        if body_member == Some(false) && !site.assembly && !partly_read {
+            error(
+                findings,
+                site.entity,
+                crate::rule!(
+                    "design.targets-none-feature-no-body-member",
+                    "targets is None on a feature that is no member of a Body container and no assembly feature"
+                ),
+            );
+        }
+        return;
+    };
     if let Targets::Selected(selection) = targets {
         if let Some(class) = picks::refused(selection, picks::is_body) {
             error(
@@ -232,7 +248,7 @@ pub(super) fn check_targets(
             );
         }
     }
-    if in_body_container(index, site.feature) {
+    if body_member == Some(true) {
         error(
             findings,
             site.entity,
@@ -244,17 +260,15 @@ pub(super) fn check_targets(
     }
 }
 
-fn in_body_container(index: &DesignRecords<'_>, feature: &str) -> bool {
-    let Some(parent) = index.parents.get(&MemberKey::Feature(feature)) else {
-        return false;
-    };
-    matches!(
-        index.containers.get(parent),
-        Some(Container::Ordered {
-            kind: OrderedKind::Body,
-            ..
-        })
-    )
+/// Whether the feature is a member of a `Body` container. `None` where no
+/// container lists it, or its container does not state its kind.
+fn in_body_container(index: &DesignRecords<'_>, feature: &str) -> Option<bool> {
+    let parent = index.parents.get(&MemberKey::Feature(feature))?;
+    match index.containers.get(parent)? {
+        Container::Ordered { kind, .. } => Some(matches!(kind, OrderedKind::Body)),
+        Container::Unordered { .. } => Some(false),
+        Container::Unstated { .. } => None,
+    }
 }
 
 const fn op_name(op: &BooleanOp) -> &'static str {
@@ -284,7 +298,7 @@ pub(super) fn check_length_span(
             check_limit(site, field, end, false, findings);
         }
         Span::Symmetric { amount, .. } => site.bound(findings, |values| {
-            (values.get(amount)?.get() == 0.0)
+            (values.get(amount.as_ref()?)?.get() == 0.0)
                 .then(|| format!("{field} is a symmetric span of zero"))
         }),
     }
@@ -310,7 +324,7 @@ pub(super) fn check_angle_span(
                 Some(SymmetricMeasure::Total) | None => std::f64::consts::TAU,
             };
             site.bound(findings, |values| {
-                let value = values.get(amount)?.get();
+                let value = values.get(amount.as_ref()?)?.get();
                 (value == 0.0 || value.abs() > most).then(|| {
                     format!("{field} is a symmetric angular span of {value}; an amount is nonzero and at most π per side or 2π in total")
                 })
@@ -360,7 +374,9 @@ pub(super) fn check_limit<Q>(
     let allowed = |class: Class| {
         matches!(
             class,
-            Class::Name(NameKind::Face | NameKind::Surface | NameKind::Body) | Class::FeatureResult
+            Class::Name(NameKind::Face | NameKind::Surface | NameKind::Body)
+                | Class::FeatureResult
+                | Class::ContainerResult
         )
     };
     if let Some(class) = picks::refused(target, allowed) {
@@ -412,7 +428,7 @@ pub(super) fn check_thickness(
 ) {
     if let Thickness::Offsets { outside, inside } = thickness {
         site.bound(findings, |values| {
-            (values.get(outside)?.get() + values.get(inside)?.get() <= 0.0)
+            (values.get(outside.as_ref()?)?.get() + values.get(inside.as_ref()?)?.get() <= 0.0)
                 .then(|| "Thickness::Offsets has outside + inside not above zero".to_owned())
         });
     }

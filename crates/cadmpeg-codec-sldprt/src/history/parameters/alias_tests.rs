@@ -7,18 +7,13 @@ use crate::history::parameters::parameter_aliases;
 use crate::history::parameters::parameters_with_unevaluable_expressions;
 use crate::history::parameters::project_parameters;
 use crate::history::parameters::ParameterAliases;
+use crate::history::parameters::{rewrite_parameter_expression, unquoted_expression_identifier};
 use crate::history::project::incomplete_history_reference_features;
 use crate::history::project::project_features;
 use crate::history::tests::design_configuration;
 use crate::history::tests::feature;
 use crate::history::tests::feature_input_lane;
-use crate::history::tests::native_configuration;
-use crate::history::tests::native_with_configuration_lanes;
 use crate::history::tests::with_configuration_id;
-use crate::history::write::configurations::sync_neutral_configurations;
-use crate::history::write::parameters::{
-    rewrite_parameter_expression, unquoted_expression_identifier,
-};
 use crate::records::FeatureContent;
 use crate::records::FeatureHistory;
 use crate::records::FeatureSource;
@@ -463,33 +458,17 @@ fn ambiguous_and_missing_history_references_do_not_bind_arbitrarily() {
         features: vec![first, second, dependent, malformed],
     };
 
-    let projected = project_features(std::slice::from_ref(&history)).unwrap();
+    let projected = project_features(
+        std::slice::from_ref(&history),
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
 
     assert!(projected[2].dependencies.is_empty());
     assert_eq!(
         incomplete_history_reference_features(&[history],).unwrap(),
         4
     );
-}
-
-#[test]
-fn assigning_configuration_index_does_not_capture_global_input_lane() {
-    let mut native = native_with_configuration_lanes(
-        vec![native_configuration("native-configuration", 0, None)],
-        vec![feature_input_lane("global-lane", None)],
-    )
-    .into();
-    let mut configuration =
-        design_configuration("configuration", 0, Some(0), Some("native-configuration"));
-    configuration.active = true;
-    sync_neutral_configurations(&[configuration], &mut native);
-
-    let native = native.expect("required invariant");
-    assert_eq!(
-        native.feature_histories[0].configurations[0].source_index,
-        Some(0)
-    );
-    assert_eq!(native.feature_input_lanes[0].configuration, None);
 }
 
 #[test]

@@ -26,7 +26,7 @@
 //! whose decoded axis carries that sense and whose solid depends on it, a
 //! partial turn on one side or a two-sided turn, is named with a warning,
 //! typed or not. A partial turn whose sense the decoder does not read, a
-//! two-sided turn, a revolution whose axis lies outside its sketch's plane
+//! two-sided turn without a stored sense, a revolution whose axis lies outside its sketch's plane
 //! (open item DI-85), and one whose sketch holds no profile curve stay
 //! `Unresolved`.
 
@@ -41,9 +41,9 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput, SymmetricMeasure,
+    BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput, SymmetricMeasure, Targets,
 };
-use cadmpeg_ir::design::selection::PickTarget;
+use cadmpeg_ir::design::selection::{Anchor, PickTarget};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features as v10;
 use cadmpeg_ir::features::extents::AngularTermination;
@@ -215,7 +215,7 @@ fn revolve(
     let span = span(
         extent,
         sensed,
-        |angle| angle_dimension(&feature.id, context, angle),
+        |angle, second| angle_dimension(feature, context, angle, second),
         bound,
     )?;
     let sketch = sketch
@@ -228,13 +228,7 @@ fn revolve(
     if matches!(profile.differences, Err(Unchecked::NoProfileCurve)) {
         return Err("the revolve's sketch holds no profile curve");
     }
-    let record = feature.native_ref.as_deref().and_then(|native| {
-        context
-            .histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .find(|record| record.id == native)
-    });
+    let record = context.read.record(feature);
     let (axis, line) = axis_construction(axis, sketch, context)?;
     if !stored && line.is_none() {
         return Err(
@@ -312,7 +306,12 @@ fn sense_applies(feature: &Feature, context: &Context<'_>) -> bool {
 /// decoder did not read is a new body where no member precedes it that can
 /// hold a body; after one, no read field decides, and the boolean is `None`.
 fn boolean(op: DecodedOp, adds: bool, body_before: bool) -> Option<Boolean> {
-    let apply = |op| Some(Boolean::Apply { op, targets: None });
+    let apply = |op| {
+        Some(Boolean::Apply {
+            op,
+            targets: Some(Targets::unread(Anchor::Input)),
+        })
+    };
     match op {
         DecodedOp::Cut => apply(BooleanOp::Cut),
         DecodedOp::Intersect => apply(BooleanOp::Intersect),
@@ -331,15 +330,15 @@ fn boolean(op: DecodedOp, adds: bool, body_before: bool) -> Option<Boolean> {
 fn span(
     extent: &RevolveExtent,
     sensed: bool,
-    dimension: impl Fn(f64) -> Option<ParameterId>,
+    dimension: impl Fn(f64, bool) -> Option<ParameterId>,
     bound: &mut HashMap<ParameterId, Quantity>,
 ) -> Result<Span<Angle>, &'static str> {
-    let mut amount = |termination: &AngularTermination| {
+    let mut amount = |termination: &AngularTermination, second| {
         let AngularTermination::Angle { angle } = termination else {
             return Err("the revolve's limit is no angle");
         };
         let angle = angle.get();
-        let amount = match dimension(angle) {
+        let amount = match dimension(angle, second) {
             Some(parameter) => {
                 bound.insert(parameter.clone(), Quantity::ANGLE);
                 Dimension::Parameter(parameter)
@@ -352,7 +351,7 @@ fn span(
     };
     match extent {
         RevolveExtent::OneSided { termination } => {
-            let (angle, amount) = amount(termination)?;
+            let (angle, amount) = amount(termination, false)?;
             if (angle - std::f64::consts::TAU).abs() > EPS_REVOLVE_ANGLE_RAD && !sensed {
                 return Err("the revolve turns less than a full turn on one side, and its sense is not read");
             }
@@ -362,40 +361,59 @@ fn span(
             })
         }
         RevolveExtent::Symmetric { termination } => Ok(Span::Symmetric {
-            amount: amount(termination)?.1,
+            amount: Some(amount(termination, false)?.1),
             measure: Some(SymmetricMeasure::Total),
         }),
-        RevolveExtent::TwoSided { .. } => {
-            Err("the revolve is two-sided, and its sense is not read")
+        RevolveExtent::TwoSided { first, second } => {
+            if !sensed {
+                return Err("the revolve is two-sided, and its sense is not read");
+            }
+            Ok(Span::Between {
+                start: Box::new(Limit::Amount(amount(second, true)?.1)),
+                end: Box::new(Limit::Amount(amount(first, false)?.1)),
+            })
         }
     }
 }
 
-/// The dimension the decoder read a revolve's first angle from (sldprt.md
-/// §2): `Angle`, else `D1`, else the feature's first dimension whose value is
-/// a positive angle; `None` where its value is not `angle`.
-fn angle_dimension(feature: &FeatureId, context: &Context<'_>, angle: f64) -> Option<ParameterId> {
+/// The dimension the decoder read a revolve angle from (sldprt.md §2).
+fn angle_dimension(
+    feature: &Feature,
+    context: &Context<'_>,
+    angle: f64,
+    second: bool,
+) -> Option<ParameterId> {
     let value = |parameter: &v10::parameters::DesignParameter| match &parameter.value {
         Some(ParameterValue::Angle(value)) => Some(value.get()),
         _ => None,
     };
-    let named = ["Angle", "D1"]
-        .iter()
-        .find_map(|name| context.entries.owned(feature, name));
-    let first = || {
-        context
-            .model
-            .parameters
-            .iter()
-            .filter(|parameter| {
-                parameter.owner.as_ref() == Some(feature)
-                    && value(parameter).is_some_and(|value| value > 0.0)
-                    && context.entries.contains(&parameter.id)
-            })
-            .min_by_key(|parameter| parameter.ordinal)
-            .map(|parameter| &parameter.id)
+    let record = context.read.record(feature)?;
+    let names = if second {
+        ["Angle2", "D2"]
+    } else {
+        ["Angle", "D1"]
     };
-    let parameter = named.or_else(first)?;
+    let named = names
+        .iter()
+        .find_map(|name| record.parameters.get(*name).map(|value| (*name, value)));
+    let parse = |value: &str| crate::history::literals::parse_positive_angle_rad(value);
+    let selected = named
+        .filter(|(_, value)| parse(value).is_some())
+        .map(|(name, _)| name)
+        .or_else(|| {
+            record
+                .content
+                .iter()
+                .filter_map(|content| match content {
+                    crate::records::FeatureContent::Dimension(name) => record
+                        .parameters
+                        .get(name.as_str())
+                        .and_then(|value| parse(value).map(|_| name.as_str())),
+                    _ => None,
+                })
+                .nth(usize::from(second))
+        })?;
+    let parameter = context.entries.owned(&feature.id, selected)?;
     context
         .model
         .parameters

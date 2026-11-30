@@ -122,7 +122,7 @@ fn rectangular_body_seed_missing_join_stays_local_with_one_body_selection_loss()
     assert_eq!(&expected, feature.evaluation.definition());
     let mut model = cadmpeg_ir::document::Model::default();
     model.features.push(feature);
-    let losses = super::super::super::body_selection::native_losses(&model, &HashMap::new());
+    let losses = super::super::super::body_selection::tests::losses_of(&model, &HashMap::new());
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code.local_code(), "feature.body-selection-native");
 }

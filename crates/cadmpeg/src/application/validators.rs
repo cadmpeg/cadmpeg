@@ -27,7 +27,6 @@ pub(crate) fn validate_loaded(
         if let Some(report) = &document.read_report {
             losses.extend(report.losses.iter().cloned());
         }
-        losses.extend(document.stale_sidecar.clone());
         let report = cadmpeg_registry::check_with_context(
             &ctx,
             inputs,

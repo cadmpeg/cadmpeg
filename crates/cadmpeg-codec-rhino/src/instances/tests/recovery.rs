@@ -158,7 +158,7 @@ fn duplicate_definitions_retain_every_record_and_locate_every_ambiguity() {
             .ambiguous_ids
             .contains(&Uuid::from_wire(duplicate)));
         for depth in [
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
             cadmpeg_core::decode::DecodeDepth::Container,
         ] {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
@@ -337,7 +337,7 @@ fn nil_definition_identity_is_not_admitted_and_keeps_source_membership() {
                 .start,
         );
         for depth in [
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
             cadmpeg_core::decode::DecodeDepth::Container,
         ] {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;

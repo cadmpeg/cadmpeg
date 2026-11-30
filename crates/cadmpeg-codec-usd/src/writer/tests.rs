@@ -13,6 +13,15 @@ fn has_loss(report: &cadmpeg_ir::report::export::ExportReport, code: UsdLossCode
     report.losses.iter().any(|loss| loss.code == code.kind())
 }
 
+fn nested_override(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::products::NestedOverride {
+    use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+    let path = OccurrencePath(vec![PathStep {
+        occurrence: StepRef::Occurrence(id),
+        configuration: None,
+    }]);
+    cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({"path": path})).unwrap()
+}
+
 #[test]
 fn the_layer_states_metres_and_one_root() {
     let source = decode(&format!(
@@ -38,6 +47,233 @@ fn each_root_occurrence_is_a_root_prim() {
     let round = decode(&text);
     assert_eq!(round.ir().model.tessellations.len(), 2);
     assert_eq!(round.ir().model.occurrences.len(), 2);
+}
+
+#[test]
+fn suppressed_occurrence_is_an_inactive_prim() {
+    let source = decode(&format!(
+        "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Mesh \"B\"\n{{\n        {MESH}\n}}\n"
+    ));
+    let mut ir = source.ir().clone();
+    ir.model.occurrences[0].suppressed = Some(true);
+    ir.model.occurrences[1].suppressed = Some(false);
+    let (text, report) = encode(&ir);
+    assert!(
+        text.contains("def Mesh \"A\" (\n    active = false\n)"),
+        "{text}"
+    );
+    assert_eq!(text.matches("active = false").count(), 1, "{text}");
+    assert!(text.contains("def Mesh \"B\""), "{text}");
+    assert!(
+        report
+            .losses
+            .iter()
+            .all(|loss| !loss.message.contains("suppressed")),
+        "{:?}",
+        report.losses
+    );
+}
+
+#[test]
+fn an_instance_of_an_inactive_definition_is_an_inactive_prim() {
+    let source = decode(&format!(
+        "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Mesh \"B\"\n{{\n        {MESH}\n}}\n"
+    ));
+    let mut ir = source.ir().clone();
+    let prototype = ir.model.occurrences[0].prototype.clone();
+    ir.model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.id == prototype)
+        .unwrap()
+        .active = Some(false);
+    let (text, report) = encode(&ir);
+    assert!(
+        text.contains("def Mesh \"A\" (\n    active = false\n)"),
+        "{text}"
+    );
+    assert_eq!(text.matches("active = false").count(), 1, "{text}");
+    assert!(
+        report
+            .losses
+            .iter()
+            .all(|loss| !loss.message.contains("deactivation")),
+        "{:?}",
+        report.losses
+    );
+}
+
+#[test]
+fn a_joint_does_not_target_a_suppressed_occurrence() {
+    let source = decode("#usda 1.0\ndef Xform \"A\"\n{\n}\ndef Xform \"B\"\n{\n}\ndef PhysicsFixedJoint \"J\"\n{\n    rel physics:body0 = </A>\n    rel physics:body1 = </B>\n}\n");
+    let mut ir = source.ir().clone();
+    ir.model
+        .occurrences
+        .iter_mut()
+        .find(|item| item.name.as_deref() == Some("A"))
+        .unwrap()
+        .suppressed = Some(true);
+    let (text, report) = encode(&ir);
+    assert!(text.contains("active = false"), "{text}");
+    assert!(!text.contains("PhysicsFixedJoint"), "{text}");
+    assert!(has_loss(&report, UsdLossCode::ExportJointNotWritten));
+}
+
+#[test]
+fn nested_override_changes_only_one_use_of_a_shared_definition() {
+    let source = decode(&format!(
+        "#usda 1.0\nclass \"Proto\"\n{{\n    def Mesh \"Part\"\n    {{\n        {MESH}\n    }}\n}}\ndef Xform \"Asm\"\n{{\n    def \"I1\" (\n        instanceable = true\n        references = </Proto>\n    )\n    {{\n    }}\n    def \"I2\" (\n        instanceable = true\n        references = </Proto>\n    )\n    {{\n    }}\n}}\n"
+    ));
+    let mut ir = source.ir().clone();
+    let child = ir
+        .model
+        .occurrences
+        .iter()
+        .find(|item| item.name.as_deref() == Some("Part"))
+        .unwrap()
+        .id
+        .clone();
+    let first = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|item| item.name.as_deref() == Some("I1"))
+        .unwrap();
+    let mut nested = nested_override(child);
+    nested.suppressed = Some(true);
+    nested.visible = Some(false);
+    first.overrides.push(nested);
+    let (text, report) = encode(&ir);
+    let first = text
+        .split("\"I1\"")
+        .nth(1)
+        .unwrap()
+        .split("\"I2\"")
+        .next()
+        .unwrap();
+    assert!(first.contains("active = false"), "{text}");
+    assert!(first.contains("visibility = \"invisible\""), "{text}");
+    assert_eq!(text.matches("active = false").count(), 1, "{text}");
+    assert!(!has_loss(
+        &report,
+        UsdLossCode::ExportOccurrenceStateNotWritten
+    ));
+
+    ir.model
+        .occurrences
+        .iter_mut()
+        .find(|item| item.name.as_deref() == Some("Part"))
+        .unwrap()
+        .suppressed = Some(true);
+    let first = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|item| item.name.as_deref() == Some("I1"))
+        .unwrap();
+    first.overrides[0].suppressed = Some(false);
+    first.overrides[0].visible = Some(true);
+    let (text, report) = encode(&ir);
+    let first = text
+        .split("\"I1\"")
+        .nth(1)
+        .unwrap()
+        .split("\"I2\"")
+        .next()
+        .unwrap();
+    assert!(!first.contains("active = false"), "{text}");
+    assert!(!first.contains("visibility = \"invisible\""), "{text}");
+    assert!(text.contains("active = false"), "{text}");
+    assert!(!has_loss(
+        &report,
+        UsdLossCode::ExportOccurrenceStateNotWritten
+    ));
+
+    let child = ir
+        .model
+        .occurrences
+        .iter()
+        .find(|item| item.name.as_deref() == Some("Part"))
+        .unwrap()
+        .id
+        .clone();
+    ir.design.features.push(grounded_joint(child));
+    let (text, report) = encode(&ir);
+    assert!(!text.contains("PhysicsFixedJoint"), "{text}");
+    assert!(has_loss(&report, UsdLossCode::ExportJointNotWritten));
+}
+
+fn grounded_joint(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::design::feature::Feature {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::shared::JointConnector;
+    use cadmpeg_ir::design::selection::{PickContext, Picks, StepRef};
+    let source = decode("#usda 1.0\ndef Xform \"Body\" {}\ndef PhysicsFixedJoint \"Ground\" {\n    rel physics:body1 = </Body>\n}\n");
+    let mut feature = source
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| matches!(feature.definition.operation, FeatureOperation::Joint(_)))
+        .unwrap()
+        .clone();
+    let FeatureOperation::Joint(joint) = &mut feature.definition.operation else {
+        unreachable!()
+    };
+    let JointConnector::Frame(frame) = &mut joint.connectors[1] else {
+        unreachable!()
+    };
+    let Some(InputReference::Picks(selection)) = &mut frame.inputs[0].reference else {
+        unreachable!()
+    };
+    let Picks::Named(members) = &mut selection.picks else {
+        unreachable!()
+    };
+    let mut picks = members.as_slice().to_vec();
+    let Some(PickContext::Occurrence(path)) = &mut picks[0].context else {
+        unreachable!()
+    };
+    path.0.last_mut().unwrap().occurrence = StepRef::Occurrence(id);
+    *members = cadmpeg_ir::design::selection::Members::new(picks).unwrap();
+    feature
+}
+
+#[test]
+fn authored_world_frame_survives_a_nested_transform_override() {
+    let source = decode(&format!("#usda 1.0\ndef Xform \"Parent\"\n{{\n    def Mesh \"Part\"\n    {{\n        {MESH}\n    }}\n}}\n"));
+    let mut ir = source.ir().clone();
+    let child = ir
+        .model
+        .occurrences
+        .iter()
+        .find(|item| item.name.as_deref() == Some("Part"))
+        .unwrap()
+        .id
+        .clone();
+    for occurrence in &mut ir.model.occurrences {
+        occurrence.transform = Some(cadmpeg_ir::transform::Transform::identity());
+    }
+    ir.design.features.push(grounded_joint(child.clone()));
+    let (before, report) = encode(&ir);
+    assert!(before.contains("PhysicsFixedJoint"), "{before}");
+    assert!(!has_loss(&report, UsdLossCode::ExportJointNotWritten));
+    let mut nested = nested_override(child.clone());
+    nested.transform = cadmpeg_ir::transform::Transform::affine([
+        [1.0, 0.0, 0.0, 5.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+    ir.model
+        .occurrences
+        .iter_mut()
+        .find(|item| item.name.as_deref() == Some("Parent"))
+        .unwrap()
+        .overrides
+        .push(nested);
+    let (text, report) = encode(&ir);
+    assert!(text.contains("PhysicsFixedJoint"), "{text}");
+    assert!(!has_loss(&report, UsdLossCode::ExportJointNotWritten));
+    assert!(text.contains("physics:localPos0 = (0, 0, 0)"), "{text}");
 }
 
 #[test]
@@ -140,6 +376,25 @@ fn transforms_are_written_as_row_vector_matrices() {
         .affine_rows();
     assert_eq!(original, written);
     assert!(text.contains("(0.001, 0.002, 0.003, 1))"), "{text}");
+}
+
+#[test]
+fn constant_display_color_round_trips_as_linear_rgb() {
+    let source = decode(&format!("#usda 1.0\ndef Mesh \"Part\"\n{{\n{MESH}\ncolor3f[] primvars:displayColor = [(0.5, 0.25, 1)]\nfloat[] primvars:displayOpacity = [0.5]\n}}\n"));
+    let cadmpeg_ir::tessellation::Meshed::Definition {
+        color: Some(color), ..
+    } = &source.ir().model.tessellations[0].of
+    else {
+        panic!("mesh color")
+    };
+    assert!((color.r() - 0.735_356_983_052_449_5).abs() < 1e-14);
+    assert_eq!(color.a(), 0.5);
+    let (text, _) = encode(source.ir());
+    assert!(
+        text.contains("primvars:displayColor = [(0.5, 0.25, 1)]"),
+        "{text}"
+    );
+    assert!(text.contains("primvars:displayOpacity = [0.5]"), "{text}");
 }
 
 #[test]
@@ -404,4 +659,23 @@ fn native_records_are_charged_by_id_and_given_up_stubs_are_not() {
         "{:?}",
         report.losses
     );
+}
+
+#[test]
+fn authored_srgb_material_writes_linear_values() {
+    let source = decode(&format!("#usda 1.0\ndef Material \"M\" {{\n token outputs:surface.connect = </M/S.outputs:surface>\n def Shader \"S\" {{\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = (0.5, 0.25, 1) ( colorSpace = \"srgb_texture\" )\n token outputs:surface\n }}\n}}\ndef Mesh \"Part\" {{\n {MESH}\n rel material:binding = </M>\n}}\n"));
+    let (text, _) = encode(source.ir());
+    assert!(!text.contains("colorSpace"), "{text}");
+    let round = decode(&text);
+    let color = round.ir().model.appearances[0].base_color.unwrap();
+    assert!((color.r() - 0.5).abs() < 1e-6);
+    assert!((color.g() - 0.25).abs() < 1e-6);
+}
+
+#[test]
+fn alternate_shader_context_writes_encoded_input_as_linear() {
+    let source = decode(&format!("#usda 1.0\ndef Material \"M\" {{\n token outputs:mtlx:surface.connect = </M/A.outputs:surface>\n token outputs:surface.connect = </M/B.outputs:surface>\n def Shader \"A\" {{\n uniform token info:id = \"ND_open_pbr_surface_surfaceshader\"\n color3f inputs:base_color = (0.2, 0.3, 0.4)\n token outputs:surface\n }}\n def Shader \"B\" {{\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = (0.5, 0.25, 1) ( colorSpace = \"srgb_texture\" )\n token outputs:surface\n }}\n}}\ndef Mesh \"Part\" {{\n {MESH}\n rel material:binding = </M>\n}}\n"));
+    let (text, _) = encode(source.ir());
+    assert!(!text.contains("colorSpace"), "{text}");
+    assert!(text.contains("inputs:diffuseColor = (0.214"), "{text}");
 }

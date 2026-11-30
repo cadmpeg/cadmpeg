@@ -208,12 +208,12 @@ fn design_records_project_from_design_depth() {
             )
             .expect("synthetic design envelope decodes")
     };
-    let full = decode(DecodeDepth::Full);
+    let full = decode(DecodeDepth::Design);
     let design = decode(DecodeDepth::Design);
     let geometry = decode(DecodeDepth::Geometry);
     let container = decode(DecodeDepth::Container);
 
-    assert_eq!(full.report().depth(), DecodeDepth::Full);
+    assert_eq!(full.report().depth(), DecodeDepth::Design);
     let [parameter] = full.ir().model.parameters.as_slice() else {
         panic!("one projected parameter: {:#?}", full.ir().model.parameters)
     };

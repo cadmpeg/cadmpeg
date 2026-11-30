@@ -20,7 +20,11 @@ use cadmpeg_ir::features::FeatureOperation as LegacyOperation;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
-use super::selections::SketchData;
+#[derive(Clone, Copy, Default)]
+pub(super) struct SketchData<'a> {
+    pub(super) sketches: &'a [cadmpeg_ir::sketches::Sketch],
+}
+
 use super::{selections, swept, Projected};
 
 pub(super) fn operation(
@@ -35,7 +39,7 @@ pub(super) fn operation(
             side,
         } => (|| {
             Ok(SheetMetalKind::Wall {
-                profile: selections::planar(profile, sketches)?,
+                profile: planar(profile, sketches)?,
                 thickness: thickness.map(Dimension::Literal),
                 side: side.map(|side| match side {
                     SheetMetalThicknessSide::Forward => NormalSide::Along,
@@ -85,7 +89,7 @@ pub(super) fn operation(
                         .any(|sketch| &sketch.id == id && !sketch.profiles.is_empty()) => {}
                 _ => return Err("the attached plate closed sketch profile is unresolved"),
             }
-            let profile = selections::planar(profile, sketches)?;
+            let profile = planar(profile, sketches)?;
             if !matches!(
                 &profile.picks,
                 cadmpeg_ir::design::selection::Picks::Named(_)
@@ -253,15 +257,15 @@ fn contour(
                 Thickness::Symmetric(Dimension::Literal(value_thickness))
             }
             Some(old::sheet_metal::SheetMetalContourThicknessSide::Left) => Thickness::OneSide {
-                value: Dimension::Literal(value_thickness),
+                value: Some(Dimension::Literal(value_thickness)),
                 side: Some(WallSide::Left),
             },
             Some(old::sheet_metal::SheetMetalContourThicknessSide::Right) => Thickness::OneSide {
-                value: Dimension::Literal(value_thickness),
+                value: Some(Dimension::Literal(value_thickness)),
                 side: Some(WallSide::Right),
             },
             None => Thickness::OneSide {
-                value: Dimension::Literal(value_thickness),
+                value: Some(Dimension::Literal(value_thickness)),
                 side: None,
             },
         }),
@@ -277,7 +281,7 @@ fn contour(
         })
         .transpose()?;
     Ok(SheetMetalKind::ContourFlange {
-        profile: selections::planar(profile, sketches)?,
+        profile: planar(profile, sketches)?,
         edges: None,
         width: None,
         extent: Some(Span::Between {
@@ -299,3 +303,43 @@ fn contour(
 mod tests;
 
 mod attachments;
+
+fn planar(
+    profile: &PlanarProfileRef,
+    data: SketchData<'_>,
+) -> Projected<cadmpeg_ir::design::selection::OrderedSelection> {
+    use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
+    match profile {
+        PlanarProfileRef::Native(text) => selections::native(text),
+        PlanarProfileRef::Sketch(id) | PlanarProfileRef::SketchRegions { sketch: id, .. } => {
+            let sketch = data
+                .sketches
+                .iter()
+                .find(|s| &s.id == id)
+                .ok_or("the profile sketch is absent")?;
+            selections::selection(
+                sketch
+                    .profiles
+                    .as_slice()
+                    .iter()
+                    .map(|ring| {
+                        selections::picked(PickTarget::SketchRegion {
+                            sketch: id.clone(),
+                            region: SketchRegion {
+                                outer: ring
+                                    .iter()
+                                    .map(|u| BoundaryUse {
+                                        entity: u.entity.clone(),
+                                        fragment: None,
+                                    })
+                                    .collect(),
+                                holes: Vec::new(),
+                            },
+                        })
+                    })
+                    .collect(),
+            )
+        }
+        _ => Err("the profile operands are unresolved"),
+    }
+}

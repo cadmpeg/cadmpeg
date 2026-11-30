@@ -12,6 +12,7 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{Drawing, DrawingId, DrawingKind};
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId, UnknownId};
+use cadmpeg_ir::pmi::PmiDefinition;
 use cadmpeg_ir::references::{InstanceTarget, ReferenceEntity};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::Cause;
@@ -142,6 +143,7 @@ pub(super) fn decode(
     ir: &mut CadIr,
     known_typed: &dyn SourceClaims,
     product_definition_ids_by_shape: &BTreeMap<u64, ProductDefinitionId>,
+    callouts: &BTreeMap<u64, u64>,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<()>, CodecError> {
     let mut losses = Vec::new();
@@ -202,9 +204,24 @@ pub(super) fn decode(
     }
 
     let mut target_identities = record_targets(ir, |record_id| known_typed.contains(record_id));
+    // An occurrence is part of the presentation of its callout, or a
+    // presentation of its own.
+    let presentations = ir.model.pmi.iter().filter_map(|annotation| {
+        matches!(annotation.definition, PmiDefinition::Presentation(_))
+            .then(|| super::source_record_id(annotation.id.as_str()))?
+    });
+    let of_callouts = callouts.iter().map(|(&member, &callout)| (member, callout));
+    for (record, shown) in presentations.map(|id| (id, id)).chain(of_callouts) {
+        let presentation = ids::presentation(kind!("pmi"), shown);
+        target_identities.insert(record, BTreeSet::from([presentation.as_str().to_owned()]));
+    }
     for candidate in &candidates {
-        let targets = target_identities.entry(candidate.id).or_default();
-        targets.insert(candidate.identity.as_str().to_owned());
+        // A callout is also a presentation; the drawing relationships name its
+        // drawing record.
+        target_identities.insert(
+            candidate.id,
+            BTreeSet::from([candidate.identity.as_str().to_owned()]),
+        );
     }
     // DR-01: a drawing association scoped by PRODUCT_DEFINITION_SHAPE targets
     // that shape's one owning product-definition view, not a product-wide
@@ -230,10 +247,7 @@ pub(super) fn decode(
     }
     let mut targets = reference_targets(ir);
     let mut drawing_kinds = BTreeMap::new();
-    for (order, candidate) in candidates.iter().enumerate() {
-        if cadmpeg_core::decode::id_from_index(order).is_none() {
-            continue;
-        }
+    for candidate in &candidates {
         let drawing = DrawingId::from(candidate.identity.clone());
         drawing_kinds.insert(drawing.clone(), drawing_kind(candidate.name));
         targets.insert(
@@ -254,7 +268,7 @@ pub(super) fn decode(
     };
 
     let mut drawings = BTreeMap::<u64, Drawing>::new();
-    for (order, candidate) in candidates.into_iter().enumerate() {
+    for candidate in candidates {
         let DrawingCandidate {
             id,
             name,
@@ -282,17 +296,6 @@ pub(super) fn decode(
                 stored_parameters.insert(key, value);
             }
         }
-
-        let Some(order) = cadmpeg_core::decode::id_from_index(order) else {
-            exchange.lost().give_up(
-                id,
-                Cause::Undecoded,
-                format!(
-                    "drawing #{id} position in the stored order exceeds the stated order width"
-                ),
-            );
-            continue;
-        };
 
         let mut relationships = BTreeMap::new();
         add_reference_fields(
@@ -326,8 +329,7 @@ pub(super) fn decode(
                     DrawingId::from(identity.clone()),
                     identity.clone(),
                     drawing_kind(name),
-                    name.into(),
-                    order,
+                    Some(name.into()),
                     Some(identity.into_string()),
                 )
             },

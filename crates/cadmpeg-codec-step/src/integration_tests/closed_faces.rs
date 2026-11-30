@@ -45,7 +45,6 @@ fn solid(ir: &mut CadIr, surfaces: Vec<(SolvedSurfaceGeometry, Sense)>) {
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.faces.push(Face {
             id: face.clone(),
@@ -56,7 +55,6 @@ fn solid(ir: &mut CadIr, surfaces: Vec<(SolvedSurfaceGeometry, Sense)>) {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry
             .shells
@@ -73,7 +71,6 @@ fn solid(ir: &mut CadIr, surfaces: Vec<(SolvedSurfaceGeometry, Sense)>) {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
 }
@@ -184,7 +181,6 @@ fn pole_pair(ir: &mut CadIr, height: f64) {
             id: vertex.clone(),
             point,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.loops.push(Loop {
             id: lp.clone(),
@@ -193,7 +189,6 @@ fn pole_pair(ir: &mut CadIr, height: f64) {
                 vertex,
                 pcurves: Vec::new(),
             },
-            native_ref: None,
         });
         let mut loops: Vec<_> = ir.geometry.faces[0].loops.stated().cloned().collect();
         loops.push(lp);

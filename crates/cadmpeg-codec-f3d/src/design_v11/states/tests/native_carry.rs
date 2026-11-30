@@ -27,7 +27,6 @@ fn a_late_native_conflict_discards_its_staged_carriers_and_keeps_the_accepted_pr
                     record: Some(unknown.id().clone()),
                 }),
                 source_object: None,
-                native_ref: None,
             })
             .collect();
         StateRecords {

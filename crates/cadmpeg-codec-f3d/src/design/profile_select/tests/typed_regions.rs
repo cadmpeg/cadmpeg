@@ -299,11 +299,17 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
         resolution.profile_curves = selections;
         super::super::compact_profile_loop_selection(&group, &resolution)
     };
-    let expected = |indices| {
+    let expected = |indices: Vec<u32>| {
         Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_profiles(
+            cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
                 sketch_id.clone(),
-                indices,
+                indices
+                    .into_iter()
+                    .map(|index| {
+                        cadmpeg_ir::features::profiles::SketchProfileRegion::loops(index, vec![])
+                            .unwrap()
+                    })
+                    .collect(),
             )
             .unwrap(),
         ))

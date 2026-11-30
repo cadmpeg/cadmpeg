@@ -227,7 +227,7 @@ pub fn recover_edge_curves<'a>(
                 let Ok(range) = DirectedParameterRange::new(range) else {
                     continue;
                 };
-                let Ok(context) = IntcurveSupportContext::try_new(
+                let Ok(context) = IntcurveSupportContext::without_discontinuities(
                     [
                         IntcurveSupportSide {
                             surface: Some(surface),
@@ -239,7 +239,6 @@ pub fn recover_edge_curves<'a>(
                         },
                     ],
                     [0.0, 1.0],
-                    [Vec::new(), Vec::new(), Vec::new()],
                 ) else {
                     continue;
                 };
@@ -253,6 +252,8 @@ pub fn recover_edge_curves<'a>(
                                 context,
                                 tail: None,
                             },
+
+                            fit_tolerance: None,
                         },
                     ));
                 fit_construction = Some(construction_id.clone());
@@ -273,7 +274,6 @@ pub fn recover_edge_curves<'a>(
                 geometry,
                 parameter_range: None,
                 source_object: None,
-                native_ref: None,
             });
             if let Some(construction) = fit_construction {
                 fitted_candidates.push((ordinal, curve_index, curve.clone(), construction));

@@ -147,7 +147,6 @@ fn fixture() -> CadIr {
             id: vertex,
             point,
             tolerance: None,
-            native_ref: None,
         });
     }
     let curve = CurveId::mint("catia:test:curve#edge").expect("curve id");
@@ -164,7 +163,6 @@ fn fixture() -> CadIr {
             .expect("circle"),
         )),
         source_object: Some(crate::assemble::cgm_source("edge-support", 7).expect("source tag")),
-        native_ref: None,
     });
     let edge = EdgeId::mint("catia:test:edge#one").expect("edge id");
     ir.geometry.edges.push(Edge {
@@ -176,7 +174,6 @@ fn fixture() -> CadIr {
         carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([0.28, 0.74]))
             .expect("curve interval"),
         tolerance: None,
-        native_ref: None,
     });
     for side in 0..2 {
         let surface = SurfaceId::mint(format!("catia:test:surface#{side}")).expect("surface id");
@@ -210,7 +207,6 @@ fn fixture() -> CadIr {
                 crate::assemble::cgm_source("carrier", if side == 0 { 8 } else { 10 })
                     .expect("face tag"),
             ),
-            native_ref: None,
         });
         ir.geometry.faces.push(Face {
             id: face.clone(),
@@ -221,7 +217,6 @@ fn fixture() -> CadIr {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.loops.push(Loop {
             id: owner_loop.clone(),
@@ -229,7 +224,6 @@ fn fixture() -> CadIr {
             boundary: LoopBoundary::Ring(
                 LoopRing::new(vec![coedge.clone()], Vec::new()).expect("ring"),
             ),
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge.clone(),
@@ -244,7 +238,6 @@ fn fixture() -> CadIr {
             },
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
     }
     ir
@@ -263,7 +256,6 @@ fn add_existing(
             LinePcurve::try_new(Point2::new(9.0, 8.0), Point2::new(1.0, 2.0)).expect("line"),
         ),
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     });
     ir.geometry.coedges[0]
         .pcurves

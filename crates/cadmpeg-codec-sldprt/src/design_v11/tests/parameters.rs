@@ -21,6 +21,50 @@ fn parameter_named<'a>(
 }
 
 #[test]
+fn native_operation_keeps_properties_and_binds_dimensions() {
+    use cadmpeg_ir::design::options::{BlankText, NativeOption};
+
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part">
+            <Feature Name="Odd" Type="CustomOperation" id="11" Mode="custom" Empty=" ">
+                <Dimension Name="D1">12.5mm</Dimension>
+                <Dimension Name="D2">2</Dimension>
+            </Feature>
+        </Keywords>"#,
+        &[],
+    );
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let ir = result.ir();
+    let feature = feature_named(ir, "Odd");
+    let FeatureOperation::Native { native_options, .. } = &feature.definition.operation else {
+        panic!("native operation")
+    };
+    assert_eq!(
+        native_options["sldprt:D1"],
+        NativeOption::Length(Dimension::Parameter(parameter_named(ir, "D1").id.clone()))
+    );
+    assert!(
+        matches!(&native_options["sldprt:Mode"], NativeOption::Text(Dimension::Literal(value)) if value.as_str() == "custom")
+    );
+    assert_eq!(
+        native_options["sldprt:Empty"],
+        NativeOption::Blank(BlankText::new(" ".to_owned()).unwrap())
+    );
+    assert!(!native_options.contains_key("sldprt:D2"));
+    assert!(result.report().losses.iter().any(|loss| loss.code
+        == SldprtLossCode::DesignNativeValueOmitted.kind()
+        && loss.message.contains(feature.id.as_str())
+        && loss.message.contains("D2")));
+    assert_no_design_findings(ir);
+}
+
+#[test]
 fn dimensions_and_global_variables_are_parameters_of_the_scope() {
     use cadmpeg_ir::design::parameter::{ParameterOwner, ParameterValue};
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -1192,6 +1236,7 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
         ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::SolidWorks,
             tokens: vec![ExpressionToken::Text(text.to_owned())],
+            unplaced: Vec::new(),
         })
     };
     let wall = named("wall").id.clone();

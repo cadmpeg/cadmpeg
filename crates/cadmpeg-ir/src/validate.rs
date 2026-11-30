@@ -21,6 +21,7 @@ use cadmpeg_core::CodecError;
 
 /// Narrow admissibility predicates as documented `Check` subsets.
 pub mod admit;
+pub use pmi::general_tolerance_contexts;
 mod annotations_native;
 mod appearance_attributes;
 pub(crate) mod carriers_parameterization;
@@ -36,6 +37,7 @@ mod physics;
 mod pmi;
 mod point_clouds;
 mod presentation;
+pub(crate) mod process;
 mod products;
 mod referential_integrity;
 mod semantic_annotations;
@@ -48,13 +50,11 @@ use carriers_parameterization::{check_carrier_reachability, check_parameter_doma
 use evaluation_cycles::check_evaluation_cycles;
 use geometry_consistency::{
     check_edge_endpoint_consistency, check_pcurve_surface_consistency,
-    check_procedural_support_consistency,
+    check_procedural_support_consistency, check_surface_curve_fit_home,
 };
-use geometry_payloads::check_tessellations;
 use identity_order::check_identity_and_order;
 use pmi::check_pmi;
 use presentation::check_presentation;
-use referential_integrity::check_typed_references;
 use sketches::check_sketches;
 use spreadsheets::check_spreadsheets;
 use topology::graphs::{
@@ -155,6 +155,7 @@ fn validate_model_with_index<'ir>(
 
     let mut findings = Vec::new();
     let design_records = std::rc::Rc::new(design::records::DesignRecords::new(ir));
+    let state_records = std::rc::Rc::new(design::states::States::new(ir));
     let doc_records = std::cell::OnceCell::new();
 
     // The identity walk enumerates every entity id in the product document;
@@ -167,7 +168,7 @@ fn validate_model_with_index<'ir>(
     check_pmi(ir, &mut findings);
     check_topology_rules(ctx, ids, ids.native_view(), true, &mut findings)?;
     check_native_links(ids.native_view(), ids, &mut findings);
-    check_tessellations(ids, &mut findings);
+    geometry_payloads::check_tessellations_with(ids, &state_records, &mut findings);
     check_sketches(ctx, ir, &mut findings)?;
     check_spreadsheets(ir, &mut findings);
     products::check_products_with(ctx, ir, &design_records, &mut findings)?;
@@ -177,10 +178,16 @@ fn validate_model_with_index<'ir>(
     appearance_attributes::check_appearance_attributes_with(ir, ids, &doc_records, &mut findings);
     drawings::check_drawings_with(ir, ids, &doc_records, &mut findings);
     semantic_annotations::check_semantic_annotations_with(ir, ids, &doc_records, &mut findings);
-    check_typed_references(ctx, ir, ids, &mut findings)?;
+    referential_integrity::check_typed_references_with(
+        ctx,
+        ir,
+        ids,
+        &state_records,
+        &mut findings,
+    )?;
     history_bodies::check_history_bodies(ctx, ir, ids, nests, &mut findings)?;
-    let matchers = design::matching::Matchers::owned(design::states::States::new(ir));
-    design::check_design(ctx, design_records, ids, &matchers, &mut findings)?;
+    let matchers = design::matching::Matchers::shared(state_records);
+    process::check_design_and_process_with(ctx, design_records, ids, &matchers, &mut findings)?;
 
     Ok(ValidationReport {
         entity_counts: crate::document::census::count(ids.native_view()),
@@ -220,6 +227,7 @@ fn check_topology_rules(
         check_carrier_reachability(ctx, reach, &ir.geometry, findings)?;
     }
     check_parameter_domains(ctx, ir, findings)?;
+    check_surface_curve_fit_home(ir, findings);
     check_edge_endpoint_consistency(ctx, index, findings)?;
     let evaluations = crate::eval::admission::ModelEvaluationPass::new();
     check_pcurve_surface_consistency(ctx, index, &evaluations, findings)?;

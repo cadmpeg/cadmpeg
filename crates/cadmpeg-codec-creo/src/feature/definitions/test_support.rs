@@ -42,3 +42,33 @@ pub(crate) fn replace_points(table: &mut FeatureVariableTable, points: Vec<Featu
         u32::try_from(previous_count - table.rows.len()).expect("fixture value fits u32");
     append_points(table, points);
 }
+
+pub(crate) fn named_trim_tables(entity: u8, vertices: [u8; 2], incident: [u8; 2]) -> Vec<u8> {
+    assert!(std::iter::once(entity)
+        .chain(vertices)
+        .chain(incident)
+        .all(|value| value < 0x80));
+    let mut payload = b"ent_tab\0\xf1\xf8\x01\xf7\x42\xfb\xe2\
+        chains\0\xf8\x01\xf7\x42\xfb\xe2\
+        bucket_index\0\x00bucket_xar\0\xf8\x02\xf7\x43\xfb\xe3\
+        entry_ptr(entity_entry)\0\xe3xid\0\x00ent_mode\0\x00\
+        start_vtx\0\xf6end_vtx\0\xf6center_vtx\0\xf6pers_attribs\0\x00\
+        \xf2\xf7\x45\xe2\xf7\x44\x00\xe3"
+        .to_vec();
+    payload.extend_from_slice(&[entity, 0, vertices[0], vertices[1], 0xf6, 0]);
+    payload.extend_from_slice(
+        b"\xf4\x04\xf7\x42\xe2\
+        vert_tab\0\xf1\xf8\x01\xf7\x46\xfb\xe2\
+        chains\0\xf8\x01\xf7\x46\xfb\xe2\
+        bucket_index\0\x00bucket_xar\0\xf8\x02\xf7\x47\xfb\xe3\xe0\x00\
+        ent_ids\0\xf8\x02",
+    );
+    payload.extend_from_slice(&incident);
+    payload.extend_from_slice(b"\xe0\x01vertex_id\0");
+    payload.push(vertices[0]);
+    payload.extend_from_slice(b"\xe0\x01attribs\0\x00\xf3\xf7\x46\xe2\x00\xf7\x48");
+    payload.extend_from_slice(&incident);
+    payload.extend_from_slice(&[vertices[1], 0]);
+    payload.extend_from_slice(b"p_saved_result\0");
+    payload
+}

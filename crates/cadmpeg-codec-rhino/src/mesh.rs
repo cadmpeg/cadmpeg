@@ -92,13 +92,13 @@ const OPENNURBS4: Uuid = Uuid::from_canonical([
     0x17, 0xb3, 0xec, 0xda, 0x17, 0xba, 0x4e, 0x45, 0x9e, 0x67, 0xa2, 0xb8, 0xd9, 0xbe, 0x52, 0x0d,
 ]);
 /// Codec-owned UV channel kind.
-const CHANNEL_UV: u32 = 0x5248_0001;
+const CHANNEL_UV: &str = "rhino:uv";
 /// Codec-owned color channel kind.
-const CHANNEL_COLOR: u32 = 0x5248_0002;
+const CHANNEL_COLOR: &str = "rhino:color";
 /// Codec-owned surface-parameter channel kind.
-const CHANNEL_SURFACE_PARAMETERS: u32 = 0x5248_0003;
+const CHANNEL_SURFACE_PARAMETERS: &str = "rhino:surface-parameters";
 /// Codec-owned curvature channel kind.
-const CHANNEL_CURVATURE: u32 = 0x5248_0004;
+const CHANNEL_CURVATURE: &str = "rhino:curvature";
 /// The most vertices, and the most faces, one mesh declares.
 // resource-cap: MAX_MESH_COUNT = 2
 pub(crate) const MAX_MESH_COUNT: usize = 1 << 24;
@@ -827,7 +827,7 @@ fn read_raw_channels(
 enum MeshChannelAction {
     Vertices,
     Normals,
-    Raw(u32),
+    Raw(&'static str),
 }
 
 /// One compressed mesh vertex channel: its name, per-vertex size and decode action.
@@ -1566,12 +1566,19 @@ fn retained_channel(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<u8>, Co
     Ok(bytes.to_vec())
 }
 
-fn channel(kind: u32, item_size: u32, data: Vec<u8>) -> Result<TessellationChannel, GeometryError> {
+fn channel(
+    kind: &str,
+    item_size: u32,
+    data: Vec<u8>,
+) -> Result<TessellationChannel, GeometryError> {
+    let kind = kind.to_owned().try_into().map_err(|error: &str| {
+        GeometryError::unpositioned(format!("invalid mesh channel: {error}"))
+    })?;
     TessellationChannel::new(
         cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
         item_size,
         kind,
-        0,
+        None,
         data,
     )
     .map_err(|error| GeometryError::unpositioned(format!("invalid mesh channel: {error}")))

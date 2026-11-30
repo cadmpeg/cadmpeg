@@ -56,7 +56,7 @@ pub(super) fn transfer(
         {
             continue;
         }
-        if annotation.runtime_type != "TechDraw::DrawViewDimension" {
+        if annotation.runtime_type.as_deref() != Some("TechDraw::DrawViewDimension") {
             losses.push(
                 FreecadLossCode::DrawingDimensionGeometryNotTransferred.note(format!(
                     "{owner}: dimension family has no admitted measurement or reference anchors"
@@ -171,7 +171,7 @@ fn exact_reference(
     let Some(view) = drawings.get(object) else {
         return Ok(None);
     };
-    if view.runtime_type != "TechDraw::DrawViewPart" {
+    if view.runtime_type.as_deref() != Some("TechDraw::DrawViewPart") {
         return Ok(None);
     }
     let rotation = view.rotation.map(cadmpeg_ir::scalar::Angle::get);

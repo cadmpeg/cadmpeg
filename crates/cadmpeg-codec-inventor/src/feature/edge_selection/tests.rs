@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use cadmpeg_ir::features::selections::{EdgeSelection, GeneratedEdgeRef};
 
 mod native;
 
@@ -213,6 +214,7 @@ fn feature_with_generated_group(ctx: &DecodeContext<'_>) -> Vec<cadmpeg_ir::feat
         cadmpeg_ir::ids::IdentityKey::try_new("test-2").expect("valid edge selection fixture"),
     );
     consumer.ordinal = 1;
+    consumer.native_ref = Some("inventor:pmdc:feature#test-2".into());
     consumer.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
         FeatureOperation::Fillet {
             groups: NonEmptyMembers::one(FilletGroup {
@@ -242,8 +244,9 @@ fn generated_operands_require_a_producer_dependency() {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("valid edge selection fixture");
     let mut features = feature_with_generated_group(&ctx);
+    let mut operations = crate::test_support::records::records(&features);
     let mut results = Vec::new();
-    bind_generated(&mut features, &mut results).expect("bind generated operands");
+    bind_generated(&mut features, &mut operations, &mut results).expect("bind generated operands");
     assert_eq!(
         features[1].dependencies.as_slice(),
         [features[0].id.clone()]
@@ -269,6 +272,7 @@ fn adding_named_edges_keeps_existing_result_members_and_source_reference() {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("valid edge selection fixture");
     let mut features = feature_with_generated_group(&ctx);
+    let mut operations = crate::test_support::records::records(&features);
     let mut results = vec![FeatureResultTopology::new(
         cadmpeg_ir::ids::FeatureResultTopologyId::compose(
             &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-result"),
@@ -284,8 +288,8 @@ fn adding_named_edges_keeps_existing_result_members_and_source_reference() {
         .expect("valid edge selection fixture"),
         Some("source-result".into()),
     )];
-    bind_generated(&mut features, &mut results).expect("bind generated operands");
-    bind_generated(&mut features, &mut results).expect("bind generated operands");
+    bind_generated(&mut features, &mut operations, &mut results).expect("bind generated operands");
+    bind_generated(&mut features, &mut operations, &mut results).expect("bind generated operands");
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].bodies()[0].as_str(), "body");
     assert_eq!(results[0].edges().len(), 1);
@@ -302,14 +306,15 @@ fn absent_or_later_producers_keep_the_native_group() {
         HashMap::new(),
         HashMap::from([(producer.as_str().to_owned(), 2)]),
     ] {
-        let mut selection = EdgeSelection::generated(
-            vec![GeneratedEdgeRef::new(producer.clone(), "named-edge".into())
-                .expect("valid edge selection fixture")],
-            "native-collection".into(),
-        )
-        .expect("valid edge selection fixture");
+        let mut selection = EdgeRead::Generated {
+            edges: vec![GeneratedEdge {
+                feature: producer.clone(),
+                local_id: NonBlankString::new("named-edge").expect("valid edge selection fixture"),
+            }],
+            native: "native-collection".into(),
+        };
         retain_producers(&mut selection, 1, &producers);
-        assert_eq!(selection, EdgeSelection::Native("native-collection".into()));
+        assert_eq!(selection, EdgeRead::Native("native-collection".into()));
     }
 }
 
@@ -339,6 +344,7 @@ fn base_flange_result_carries_the_selected_generated_edge() {
             side: Some(SheetMetalThicknessSide::Forward),
         },
     ));
+    let mut operations = crate::test_support::records::records(&features);
     let mut results = vec![FeatureResultTopology::new(
         cadmpeg_ir::ids::FeatureResultTopologyId::compose(
             &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-result"),
@@ -354,7 +360,7 @@ fn base_flange_result_carries_the_selected_generated_edge() {
         .expect("members"),
         Some("plate-collection".into()),
     )];
-    bind_generated(&mut features, &mut results).expect("bind edge");
+    bind_generated(&mut features, &mut operations, &mut results).expect("bind edge");
     let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) =
         features[1].evaluation.definition()
     else {
