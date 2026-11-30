@@ -29,9 +29,22 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "extrude",
                 "value": {
-                  "family": "extrude"
+                  "native_options": {},
+                  "output": {},
+                  "profile": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:feature-history:extrude-construction-profile#0000000000-0000000000"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "source_settings": {}
                 }
               }
             },
@@ -44,7 +57,9 @@
               "operation": {
                 "kind": "unresolved",
                 "value": {
-                  "family": "pattern"
+                  "family": "pattern",
+                  "native_options": {},
+                  "source_settings": {}
                 }
               }
             },
@@ -123,7 +138,6 @@
         "physics_scenes": [],
         "pmi": [],
         "point_clouds": [],
-        "presentation_documents": [],
         "presentation_layers": [],
         "product_definitions": [
           {
@@ -133,7 +147,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -143,8 +156,7 @@
         "rigid_bodies": [],
         "semantic_annotations": [],
         "solver_settings": [],
-        "tessellations": [],
-        "view_presentations": []
+        "tessellations": []
       },
       "native": {
         "nx": {

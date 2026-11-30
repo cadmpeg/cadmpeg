@@ -7,11 +7,8 @@ use std::io::Cursor;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, SketchFeatureBinding};
-use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::CadIr;
 
-use crate::history::hash::configuration_feature_state_hash;
-use crate::history::write::configurations::prepare_configurations_for_write;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::test_support::container::{make_block, scan};
 use crate::test_support::history::sldprt_with_nested_sketch_profiles;
@@ -26,7 +23,7 @@ fn decoded() -> (CadIr, cadmpeg_ir::SourceFidelity, ExactProfiles) {
     let mut file = sldprt_with_nested_sketch_profiles(&triangle_body(), 2);
     file.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default" id="0" SourceIndex="0"/><Sketch Name="Sketch1" Type="Sketch" id="0"/></Keywords>"#,
     ));
     let stream = scan(&file)
@@ -112,56 +109,4 @@ fn a_configuration_binds_the_profile_body_the_interval_rule_leaves_unbound() {
     );
     let bound = sketch1_binding(&projected(&ir, &annotations, &exact)).unwrap();
     assert!(bound.as_str().ends_with(":1:0"), "{bound:?}");
-}
-
-#[test]
-fn the_writer_projects_configuration_states_with_the_decoded_profile_bodies() {
-    let (ir, fidelity, exact) = decoded();
-    let projected = projected(&ir, &fidelity.annotations, &exact);
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    let hash = configuration_feature_state_hash(&ctx, &projected.model.configurations).unwrap();
-    let mut digests = fidelity.codec_digests.clone();
-    digests.insert(
-        cadmpeg_core::nonblank_literal!("sldprt_configuration_feature_states_local_sha256"),
-        Sha256Digest::try_from(hash).unwrap(),
-    );
-    digests.insert(
-        cadmpeg_core::nonblank_literal!("sldprt_configuration_parameter_values_local_sha256"),
-        Sha256Digest::digest(b"stale"),
-    );
-    let write = |ir: &CadIr, profiles: Option<ExactProfiles>| {
-        prepare_configurations_for_write(
-            ir,
-            &digests,
-            &mut Some(sldprt_native(ir)),
-            &fidelity.annotations,
-            &mut crate::history::write::edits::SourceEdits::without_source(
-                ir,
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-            ),
-            |_| Ok(profiles),
-        )
-    };
-    write(&projected, Some(exact.clone())).unwrap();
-
-    // A configuration value edited against a changed native state.
-    let mut edited = projected.clone();
-    let value = edited.model.configurations[0]
-        .parameter_values
-        .values_mut()
-        .next()
-        .unwrap();
-    *value = cadmpeg_ir::features::parameters::ParameterValue::Length(
-        cadmpeg_ir::scalar::Length::new(30.0).unwrap(),
-    );
-    assert!(matches!(
-        write(&edited, None),
-        Err(cadmpeg_core::CodecError::NotImplemented(message))
-            if message.contains("retained source image")
-    ));
-    assert!(matches!(
-        write(&edited, Some(exact)),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
 }

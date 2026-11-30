@@ -56,6 +56,8 @@ use crate::native::{ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord
 use crate::product::{ProductNodes, UnresolvedLink};
 
 mod joints;
+mod native_values;
+mod operations;
 mod parameters;
 pub(crate) mod sketches;
 pub(crate) mod states;
@@ -66,6 +68,13 @@ pub(crate) struct Assembly<'a> {
     pub(crate) nodes: &'a ProductNodes,
     pub(crate) joints: &'a [JointRecord],
     pub(crate) topology: &'a [crate::topology_transfer::TopologyOccurrence],
+}
+
+pub(crate) struct Document<'a> {
+    pub(crate) graph: &'a crate::persistence::Graph,
+    pub(crate) entries: &'a [crate::native::EntryRecord],
+    /// Parameters and sheets read from `graph` before dependency ordering.
+    pub(crate) read: &'a crate::design::FileParameters,
 }
 
 /// Project the decoded design of `ir` into its v11 design layer, a scope of
@@ -83,16 +92,16 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     definition: ProductDefinitionId,
-    graph: &crate::persistence::Graph,
+    document: &Document<'_>,
     assembly: &Assembly<'_>,
     stored_sketches: &sketches::StoredSketches,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let objects = &graph.objects;
-    let properties = &graph.properties;
+    let objects = &document.graph.objects;
+    let properties = &document.graph.properties;
     let source = Source::of(objects, properties);
     let history = History::of(&ir.model.features, &source);
-    let sheets = sheets(ir, &history);
+    let sheets = sheets(&document.read.spreadsheets, &history);
     let mut features = history
         .features
         .values()
@@ -128,13 +137,13 @@ pub(crate) fn project(
             .cloned()
             .map(Member::Feature)
             .collect::<Vec<_>>();
-        // A stored empty `Tip` builds no member; a `Tip` that names no member
-        // of the Body fixes no rollback (cadir-v11.md §5.2), and the state at
-        // it is spelled `After(Container(body))`.
         let tip_position = body
             .tip
             .as_ref()
             .and_then(|tip| body.members.iter().position(|member| member == tip));
+        let empty_tip = body.native_ref.as_deref().and_then(|object| source.properties.get(&(object, "Tip"))).is_some_and(|property| {
+            property.type_name == "App::PropertyLink" && matches!(property.values(), [value] if value.tag == "Link" && value.attributes.get("value").is_some_and(String::is_empty))
+        });
         let (rollback, at) = match tip_position {
             Some(index) => (
                 Some(
@@ -144,14 +153,7 @@ pub(crate) fn project(
                 ),
                 Position::After(members[index].clone()),
             ),
-            None if body
-                .native_ref
-                .as_deref()
-                .is_some_and(|object| source.named_tips.contains(object)) =>
-            {
-                (None, Position::After(Member::Container(id.clone())))
-            }
-            None => (
+            None if empty_tip => (
                 Some(
                     members
                         .first()
@@ -159,6 +161,7 @@ pub(crate) fn project(
                 ),
                 Position::Start(id.clone()),
             ),
+            None => (None, Position::After(Member::Container(id.clone()))),
         };
         current.push(CurrentState {
             at,
@@ -215,7 +218,7 @@ pub(crate) fn project(
     containers.sort_by(|a, b| a.id().cmp(b.id()));
     features.sort_by(|a, b| a.id.cmp(&b.id));
     let parameters = parameters::project(
-        [&ir.model.parameters, &joints.parameters],
+        [&document.read.parameters, &joints.parameters],
         &definition,
         &body_containers,
         &features,
@@ -240,6 +243,60 @@ pub(crate) fn project(
         &mut features,
         losses,
     )?;
+    let part_edges = history
+        .features
+        .values()
+        .filter_map(|feature| {
+            if !matches!(
+                feature.source_tag.as_deref(),
+                Some("Part::Fillet" | "Part::Chamfer")
+            ) {
+                return None;
+            }
+            let object = feature.native_ref.as_deref()?;
+            let property = source.property(object, "Edges")?;
+            Some((feature.id.clone(), property))
+        })
+        .map(|(id, property)| {
+            crate::design::part_fillet_edge_values(ctx, &[property], document.entries)
+                .map(|values| (id, values))
+        })
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
+    let stated_features = features
+        .iter()
+        .map(|feature| feature.id.clone())
+        .collect::<BTreeSet<_>>();
+    let operation_context = operations::Context {
+        parameters: &parameters,
+        sketches: &sketches.sketches,
+        source: &source,
+        objects,
+        model_features: &ir.model.features,
+        stated_features: &stated_features,
+        part_edges: &part_edges,
+    };
+    for feature in &mut features {
+        let Some(legacy) = history.features.get(&feature.id) else {
+            continue;
+        };
+        if let Some(operation) = operations::project(
+            legacy,
+            history.contained.contains(&feature.id),
+            &operation_context,
+            losses,
+        ) {
+            feature.definition.operation = operation;
+        }
+    }
+    native_values::project(
+        &mut features,
+        &history.features,
+        &sketches.targets,
+        &parameters,
+        &ir.model.parameters,
+        &source,
+        losses,
+    );
     ir.design.sketches = sketches.sketches;
     ir.design.sketch_entities = sketches.entities;
     ir.design.sketch_constraints = sketches.constraints;
@@ -463,6 +520,7 @@ fn places(
             continue;
         };
         features.push(Feature {
+            unstated: None,
             id,
             name: names
                 .get(link.object.as_str())
@@ -476,7 +534,6 @@ fn places(
             },
             placement: None,
             component: None,
-            driven_by: None,
             native_ref: Some(link.object.clone()),
         });
     }
@@ -496,6 +553,7 @@ fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) ->
             continue;
         };
         features.push(Feature {
+            unstated: None,
             id,
             name: objects
                 .iter()
@@ -503,16 +561,13 @@ fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) ->
                 .map(|object| object.name().to_owned()),
             suppressed: None,
             definition: FeatureDefinition {
-                operation: FeatureOperation::Unresolved {
-                    family: OperationFamily::Place,
-                },
+                operation: FeatureOperation::unresolved(OperationFamily::Place),
                 assembly: None,
                 refine: None,
                 fuzzy_tolerance: None,
             },
             placement: link.placement.and_then(fixed).map(Box::new),
             component: None,
-            driven_by: None,
             native_ref: Some(link.object.clone()),
         });
     }
@@ -587,7 +642,7 @@ fn scale_factors(factors: [f64; 3]) -> Option<ScaleFactors> {
         ScaleFactors::Uniform(Dimension::Literal(x))
     } else {
         ScaleFactors::PerAxis {
-            factors: [x, y, z].map(Dimension::Literal),
+            factors: [x, y, z].map(|factor| Some(Dimension::Literal(factor))),
             frame: None,
         }
     })
@@ -631,7 +686,6 @@ struct Source<'a> {
     touched: BTreeSet<&'a str>,
     /// The properties each object stores, by object and name.
     properties: HashMap<(&'a str, &'a str), &'a PropertyRecord>,
-    named_tips: BTreeSet<&'a str>,
     /// The objects a `MultiTransform` lists in `Transformations`.
     stages: BTreeSet<&'a str>,
 }
@@ -649,22 +703,9 @@ impl<'a> Source<'a> {
                 .entry((property.owner.as_str(), property.name.as_str()))
                 .or_insert(property);
         }
-        let named_tips = properties
-            .iter()
-            .filter(|property| {
-                property.name == "Tip"
-                    && property
-                        .links()
-                        .iter()
-                        .flatten()
-                        .any(|link| link.object().is_some())
-            })
-            .map(|property| property.owner.as_str())
-            .collect();
         Self {
             touched,
             properties: stored,
-            named_tips,
             stages: multi_transform_stages(objects, properties),
         }
     }
@@ -807,10 +848,12 @@ impl<'a> History<'a> {
 }
 
 /// The sheet record of each spreadsheet feature of `history`, by its
-/// feature (§5.12).
-fn sheets<'a>(ir: &CadIr, history: &History<'a>) -> BTreeMap<&'a FeatureId, Spreadsheet> {
-    ir.model
-        .spreadsheets
+/// feature (§5.12). `spreadsheets` is the sheets read from the document.
+fn sheets<'a>(
+    spreadsheets: &[cadmpeg_ir::spreadsheets::Spreadsheet],
+    history: &History<'a>,
+) -> BTreeMap<&'a FeatureId, Spreadsheet> {
+    spreadsheets
         .iter()
         .filter_map(|sheet| {
             let (feature, _) = history.features.get_key_value(&sheet.feature)?;
@@ -872,11 +915,13 @@ fn feature(
                     | OperationFamily::Datum
                     | OperationFamily::Sketch
                     | OperationFamily::SpatialSketch,
+                ..
             } => false,
             // A section (a `Part::Boolean`) and a projection on a surface
             // place their result; the other curves place their local frame.
             FeatureOperation::Unresolved {
                 family: OperationFamily::Curve,
+                ..
             } => matches!(kind, Some("Part::Section" | "Part::ProjectOnSurface")),
             _ => true,
         };
@@ -886,6 +931,7 @@ fn feature(
         .filter(|_| placed)
         .and_then(|object| source.placement(object));
     Feature {
+        unstated: None,
         id: legacy.id.clone(),
         name: legacy.name.clone(),
         suppressed: legacy.suppressed.map(Dimension::Literal),
@@ -897,7 +943,6 @@ fn feature(
         },
         placement,
         component: None,
-        driven_by: None,
         native_ref: legacy.native_ref.clone(),
     }
 }
@@ -1005,7 +1050,7 @@ fn operation(legacy: &LegacyFeature, operation: &LegacyOperation) -> FeatureOper
         }
         _ => return native(kind),
     };
-    FeatureOperation::Unresolved { family }
+    FeatureOperation::unresolved(family)
 }
 
 #[cfg(test)]

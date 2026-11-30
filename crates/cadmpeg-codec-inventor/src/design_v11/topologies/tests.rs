@@ -108,6 +108,7 @@ fn project_part(ir: &mut CadIr) {
         &crate::feature::FeatureInventory::default(),
         &sketches,
         super::super::ParameterRecords::default(),
+        super::super::Reads::EMPTY,
         &mut losses,
     )
     .expect("projection");

@@ -907,15 +907,12 @@
             "f3d:brep:entity#1"
           ],
           "occurrences": [],
-          "instance_bodies": [],
-          "representations": []
+          "instance_bodies": []
         }
       ],
       "occurrences": [],
       "drawings": [],
       "semantic_annotations": [],
-      "presentation_documents": [],
-      "view_presentations": [],
       "tessellations": [],
       "appearances": [],
       "appearance_bindings": [],

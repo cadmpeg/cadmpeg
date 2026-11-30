@@ -215,7 +215,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -225,7 +224,6 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -235,8 +233,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "creo": {
@@ -1096,6 +1093,18 @@
           }
         },
         "message": "Named feature operations and their decoded dependency/input tables transfer as typed or native design records. Curve-equation assignments transfer with their source, dependencies, and closed numeric and string operator and deterministic function values. Full neutral operation semantics, configuration presence, graph, case-study, cabling, and cross-model relation functions, materials, and display data remain untransferred.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "geometry.length-unit-assumed",
+            "kind": "decode_diagnostic",
+            "namespace": "creo"
+          }
+        },
+        "message": "The model length unit is unread; length values are interpreted as millimetres",
         "severity": "warning"
       }
     ],

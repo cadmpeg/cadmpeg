@@ -160,7 +160,6 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
             value: None,
             display: None,
             tolerance: None,
-            decimals: None,
             comment: None,
             native_options: std::collections::BTreeMap::new(),
             source_settings: std::collections::BTreeMap::new(),
@@ -784,6 +783,30 @@ fn an_omitted_design_arena_is_charged_only_without_v10_design_records() {
     let losses = coverage_losses(&ir, omitted);
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(losses[0].message.contains("`spreadsheets`"), "{losses:?}");
+}
+
+/// A payload that reads no arena the CADIR wire omits writes none of what a
+/// v10 design record restates, so it is charged as the document read from
+/// CADIR JSON is.
+#[test]
+fn a_payload_that_reads_no_wire_omitted_arena_charges_the_design_home_alone() {
+    let mut ir = CadIr::empty();
+    ir.design.spreadsheets.push(design_sheet("v11"));
+    let mut dispositions = uniform_dispositions(ArenaDisposition::Omitted);
+    macro_rules! ignore {
+        ($($field:ident: $ty:ty, $class:ident, $home:ident;)*) => {
+            |dispositions: &mut ArenaDispositions| {
+                $(dispositions.$field = ArenaDisposition::Ignored;)*
+            }
+        };
+    }
+    (crate::document::wire_omitted_arenas!(ignore))(&mut dispositions);
+    let coverage = ArenaCoverage::Declared(dispositions);
+    let read = coverage_losses(&ir, coverage);
+    assert_eq!(read.len(), 1, "{read:?}");
+
+    ir.model.spreadsheets.push(v10_sheet());
+    assert_eq!(coverage_losses(&ir, coverage), read);
 }
 
 /// No v10 record restates an evaluation, so an omitted `design.evaluations`
@@ -1723,7 +1746,6 @@ fn negated_parameter(key: &str, depth: usize) -> crate::design::parameter::Desig
         value: None,
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: std::collections::BTreeMap::default(),
         source_settings: std::collections::BTreeMap::default(),
@@ -1793,48 +1815,4 @@ fn the_cadir_writer_restates_an_expression_past_its_bound() {
             crate::design::expr::Expression::Source { tokens, .. }
         ) if tokens.is_empty()
     ));
-}
-
-/// `repro` outside every record is written unstated where it passes the
-/// document bound.
-#[test]
-fn the_cadir_writer_writes_repro_past_the_document_bound_unstated() {
-    let mut ir = unit_cube().unwrap();
-    let finding = Finding {
-        rule: crate::rule_name!("test.unresolved-link"),
-        check: Check::NativeLinks,
-        severity: Severity::Error,
-        entity: None,
-        related: Vec::new(),
-        message: "unresolved link".into(),
-    };
-    ir.repro = Some(Box::new(crate::repro::BundleMetadata {
-        signature: crate::repro::Signature::new(
-            &finding,
-            crate::codec_id!("cadir"),
-            crate::repro::Stage::Check,
-        ),
-        roots: Vec::new(),
-        context: (0..crate::bounds::MAX_DOCUMENT_DEPTH)
-            .fold(crate::attributes::AttributeJson::Null, |inner, _| {
-                crate::attributes::AttributeJson::Array(vec![inner])
-            }),
-        manifest: Vec::new(),
-        incomplete_reason: None,
-    }));
-    let plan = CadirEncoder
-        .plan(EncodeInput::new(&ir, None))
-        .expect("repro past the bound does not refuse the write");
-    assert!(
-        plan.report()
-            .losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "value.unwritable"
-                && loss.message.contains("repro"))
-    );
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    let read = CadIr::from_json(std::str::from_utf8(&written).unwrap())
-        .expect("the written bytes read back");
-    assert!(read.repro.is_none());
 }

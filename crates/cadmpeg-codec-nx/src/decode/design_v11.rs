@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::configuration::{Arrangement, ArrangementKind, Overrides};
+use cadmpeg_ir::design::configuration::{Arrangement, Overrides};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
@@ -39,10 +39,13 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::NxLossCode;
 
+mod combine;
+mod native_values;
 mod parameters;
 mod results;
 mod sketches;
 pub(super) mod states;
+mod swept;
 
 /// The root definition of an NX part that states no assembly root.
 pub(super) const PART_ROOT: &str = "nx:document:product-definition#root";
@@ -75,7 +78,15 @@ pub(super) fn project(
                 operation(feature)?
             }
         };
+        if matches!(&operation, FeatureOperation::Combine(combine) if combine.tools_after.is_none())
+        {
+            losses.push(NxLossCode::CombineToolDispositionUnresolved.note(format!(
+                "NX combine {} has a tool body in current geometry; its tool disposition is unstated.",
+                feature.id
+            )));
+        }
         features.push(Feature {
+            unstated: None,
             id: feature.id.clone(),
             name: feature.name.clone(),
             suppressed: feature.suppressed.map(Dimension::Literal),
@@ -87,7 +98,6 @@ pub(super) fn project(
             },
             placement: None,
             component: None,
-            driven_by: None,
             native_ref: feature.native_ref.clone(),
         });
     }
@@ -97,9 +107,20 @@ pub(super) fn project(
         .iter()
         .map(|body| body.id.clone())
         .collect::<Vec<_>>();
-    let (arrangements, active_arrangements) = arrangements(ir, &definition, losses)?;
+    let (arrangements, active_arrangements) = arrangements(ir, &definition)?;
     sketches::project(ir, &owners, losses);
     parameters::project(ir, &definition, losses)?;
+    let uses = match ir.native.namespace("nx") {
+        Some(namespace) => crate::native::stated_parameter_uses(namespace)?,
+        None => Vec::new(),
+    };
+    native_values::project(
+        &mut features,
+        &ir.design.parameters,
+        &uses,
+        &ir.model,
+        losses,
+    );
     if features.is_empty() && arrangements.is_empty() && ir.design.parameters.is_empty() {
         return Ok(());
     }
@@ -155,7 +176,7 @@ fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
             ModelFeatureField::SourceTag,
         ],
         FeatureField::NativeRef => &[ModelFeatureField::NativeRef],
-        FeatureField::Placement | FeatureField::Component | FeatureField::DrivenBy => &[],
+        FeatureField::Placement | FeatureField::Component | FeatureField::Unstated => &[],
     }
 }
 
@@ -250,37 +271,27 @@ fn timeline(
     Ok((container, current))
 }
 
-/// The NX arrangements, each a positional arrangement that states no
-/// overrides and restates the model configuration of its id, and the ones
-/// the part names as in use. An arrangement with no name has no design
-/// record.
+/// The NX arrangements. Each restates the model configuration of its id
+/// and states no overrides. The file states no arrangement kind. A
+/// configuration with no name is an arrangement with no name.
 fn arrangements(
     ir: &mut CadIr,
     scope: &ProductDefinitionId,
-    losses: &mut Vec<LossNote>,
 ) -> Result<(Vec<Arrangement>, BTreeSet<ArrangementId>), CodecError> {
     let mut arrangements = Vec::with_capacity(ir.model.configurations.len());
     let mut active = BTreeSet::new();
     let mut restated = Vec::new();
     for configuration in &ir.model.configurations {
-        let Some(name) = configuration.name.clone().and_then(NonBlankString::new) else {
-            let stored = if configuration.name.is_some() {
-                "a blank name"
-            } else {
-                "no name"
-            };
-            losses.push(NxLossCode::ArrangementUnnamed.note(format!(
-                "NX arrangement {} stores {stored} and has no design record.",
-                configuration.id
-            )));
-            continue;
-        };
+        let name = configuration.name.clone().and_then(NonBlankString::new);
         let id = ArrangementId::mint(configuration.id.as_str()).map_err(CodecError::malformed)?;
         if configuration.active {
             active.insert(id.clone());
         }
         let held = [
-            ("name", configuration.name.as_deref() != Some(name.as_str())),
+            (
+                "name",
+                configuration.name.as_deref() != name.as_ref().map(NonBlankString::as_str),
+            ),
             ("properties", !configuration.properties.is_empty()),
             ("material", configuration.material.is_some()),
             (
@@ -314,7 +325,7 @@ fn arrangements(
             id,
             scope: scope.clone(),
             name,
-            kind: ArrangementKind::Positional,
+            kind: None,
             configuration: None,
             overrides: Overrides::default(),
             appearances: Vec::new(),
@@ -339,10 +350,6 @@ fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
     })
 }
 
-/// The v11 operation of a decoded feature. The decoder resolves no operand
-/// of an NX feature into a neutral selection yet, so a feature of a known
-/// family is `Unresolved`; a feature whose family is not established keeps
-/// its NX kind.
 fn operation(feature: &LegacyFeature) -> Result<FeatureOperation, CodecError> {
     let kind = feature.source_tag.as_deref();
     let family = match feature.evaluation.definition().operation() {
@@ -369,7 +376,12 @@ fn operation(feature: &LegacyFeature) -> Result<FeatureOperation, CodecError> {
         LegacyOperation::Block { .. } | LegacyOperation::Sphere { .. } => {
             OperationFamily::Primitive
         }
-        LegacyOperation::Extrude { .. } => OperationFamily::Extrude,
+        value @ LegacyOperation::Extrude { .. } => {
+            if let Some(operation) = swept::extrude(value) {
+                return Ok(operation);
+            }
+            OperationFamily::Extrude
+        }
         LegacyOperation::Revolve { .. } => OperationFamily::Revolve,
         LegacyOperation::Sweep { .. } => OperationFamily::Sweep,
         LegacyOperation::Loft { .. } => OperationFamily::Loft,
@@ -385,7 +397,12 @@ fn operation(feature: &LegacyFeature) -> Result<FeatureOperation, CodecError> {
         LegacyOperation::Hole { .. } => OperationFamily::Hole,
         LegacyOperation::CosmeticThread { .. } => OperationFamily::Thread,
         LegacyOperation::Pattern { .. } => OperationFamily::Pattern,
-        LegacyOperation::Combine { .. } => OperationFamily::Combine,
+        value @ LegacyOperation::Combine { .. } => {
+            if let Some(operation) = combine::operation(value) {
+                return Ok(operation);
+            }
+            OperationFamily::Combine
+        }
         LegacyOperation::TrimBodies { .. } | LegacyOperation::TrimSurface { .. } => {
             OperationFamily::Split
         }
@@ -405,7 +422,7 @@ fn operation(feature: &LegacyFeature) -> Result<FeatureOperation, CodecError> {
         },
         _ => return native(kind.unwrap_or("operation")),
     };
-    Ok(FeatureOperation::Unresolved { family })
+    Ok(FeatureOperation::unresolved(family))
 }
 
 /// A feature defined by stored geometry whose result bodies the decoder

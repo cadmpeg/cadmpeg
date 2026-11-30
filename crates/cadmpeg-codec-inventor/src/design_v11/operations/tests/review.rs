@@ -208,9 +208,8 @@ fn validator_checks_the_shared_projection_and_native_gate() {
     let mut ir = part(operation);
     project_part(&mut ir);
     assert!(validate(&ir).expect("valid native gate").is_empty());
-    ir.design.features[0].definition.operation = FeatureOperation::Unresolved {
-        family: cadmpeg_ir::design::feature::OperationFamily::Extrude,
-    };
+    ir.design.features[0].definition.operation =
+        FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Extrude);
     assert_eq!(validate(&ir).expect("gate bypass").len(), 1);
 }
 

@@ -116,6 +116,14 @@ struct DesignReferenceGraph<'a> {
     properties_by_owner: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
 }
 
+/// Parameters and spreadsheet sheets read from the document, before
+/// `bind_parameter_dependencies` orders the parameter arena for the writers
+/// that still read it.
+pub(crate) struct FileParameters {
+    pub(crate) parameters: Vec<DesignParameter>,
+    pub(crate) spreadsheets: Vec<Spreadsheet>,
+}
+
 pub(crate) fn transfer(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -129,6 +137,7 @@ pub(crate) fn transfer(
         BTreeSet<String>,
         Vec<cadmpeg_ir::report::loss::LossNote>,
         StoredSketches,
+        FileParameters,
     ),
     CodecError,
 > {
@@ -604,6 +613,10 @@ pub(crate) fn transfer(
         &properties_by_owner,
     )?;
     offset_parameters::append(&mut ir.model.parameters, objects, &properties_by_owner)?;
+    let read = FileParameters {
+        parameters: ir.model.parameters.clone(),
+        spreadsheets: ir.model.spreadsheets.clone(),
+    };
     let parameter_cycle_features = bind_parameter_dependencies(
         &mut ir.model.parameters,
         objects,
@@ -632,7 +645,7 @@ pub(crate) fn transfer(
             feature.dependencies.clear();
         }
     }
-    Ok((cycle_affected, losses, stored_sketches))
+    Ok((cycle_affected, losses, stored_sketches, read))
 }
 
 pub(crate) fn body_membership_property<'a>(
@@ -1520,6 +1533,10 @@ fn append_operation_parameters(
         "Size2",
         "Length",
         "Length2",
+        "Offset",
+        "Offset2",
+        "TaperAngle",
+        "TaperAngle2",
         "Value",
         "Diameter",
         "Depth",
@@ -1532,6 +1549,32 @@ fn append_operation_parameters(
         "ThreadDiameter",
         "ThreadDepth",
         "CustomThreadClearance",
+        "LengthFwd",
+        "LengthRev",
+        "TaperAngleRev",
+        "Width",
+        "Height",
+        "Radius1",
+        "Radius2",
+        "Radius3",
+        "Angle1",
+        "Angle3",
+        "Circumradius",
+        "Polygon",
+        "Xmin",
+        "Ymin",
+        "Zmin",
+        "X2min",
+        "Z2min",
+        "Xmax",
+        "Ymax",
+        "Zmax",
+        "X2max",
+        "Z2max",
+        "MaxDegree",
+        "Occurrences",
+        "Occurrences2",
+        "Factor",
     ];
     let owner = feature_id(object)?;
     for property in properties
@@ -1539,6 +1582,63 @@ fn append_operation_parameters(
         .copied()
         .filter(|property| NAMES.contains(&property.name.as_str()))
     {
+        if matches!(
+            property.name.as_str(),
+            "Offset" | "Offset2" | "TaperAngle" | "TaperAngle2"
+        ) && !matches!(
+            object.type_name.as_str(),
+            "PartDesign::Pad" | "PartDesign::Pocket" | "Part::Extrusion"
+        ) && !is_pattern(&object.type_name)
+        {
+            continue;
+        }
+        if matches!(
+            property.name.as_str(),
+            "LengthFwd" | "LengthRev" | "TaperAngleRev"
+        ) && object.type_name != "Part::Extrusion"
+        {
+            continue;
+        }
+        if matches!(
+            property.name.as_str(),
+            "Width"
+                | "Height"
+                | "Radius1"
+                | "Radius2"
+                | "Radius3"
+                | "Angle1"
+                | "Angle3"
+                | "Circumradius"
+                | "Polygon"
+                | "Xmin"
+                | "Ymin"
+                | "Zmin"
+                | "X2min"
+                | "Z2min"
+                | "Xmax"
+                | "Ymax"
+                | "Zmax"
+                | "X2max"
+                | "Z2max"
+        ) && !is_primitive(&object.type_name)
+        {
+            continue;
+        }
+        if property.name == "MaxDegree"
+            && !matches!(
+                object.type_name.as_str(),
+                "Part::Loft" | "PartDesign::AdditiveLoft" | "PartDesign::SubtractiveLoft"
+            )
+        {
+            continue;
+        }
+        if matches!(
+            property.name.as_str(),
+            "Occurrences" | "Occurrences2" | "Factor"
+        ) && !is_pattern(&object.type_name)
+        {
+            continue;
+        }
         if parameters.iter().any(|parameter| {
             parameter.owner.as_ref() == Some(&owner) && parameter.name == property.name
         }) {
@@ -1555,14 +1655,19 @@ fn append_operation_parameters(
                 None => (None, format!("{}", value.get())),
             },
         };
-        parameters.push(property_parameter(
-            object,
-            owner.clone(),
-            property,
-            value,
-            expression,
-            engine,
-        )?);
+        let mut parameter =
+            property_parameter(object, owner.clone(), property, value, expression, engine)?;
+        if matches!(
+            property.type_name.as_str(),
+            "App::PropertyInteger" | "App::PropertyIntegerConstraint"
+        ) {
+            parameter.value = scalar_text(ctx, property, str::parse::<i64>)?
+                .and_then(Result::ok)
+                .map(ParameterValue::Integer);
+        } else if property.name == "Factor" && is_pattern(&object.type_name) {
+            parameter.value = Some(ParameterValue::Real(value));
+        }
+        parameters.push(parameter);
     }
     Ok(())
 }
@@ -1579,7 +1684,8 @@ fn property_parameter(
     expression: String,
     engine: Option<String>,
 ) -> Result<DesignParameter, CodecError> {
-    let is_angle = property.type_name.contains("Angle");
+    let is_angle = property.type_name.contains("Angle")
+        || (object.type_name == "Part::Revolution" && property.name == "Angle");
     let mut retained = BTreeMap::new();
     if let Some(native_ref) = engine {
         retained.insert(
@@ -9547,62 +9653,6 @@ fn is_design_object(kind: &str) -> bool {
             "Part::RuledSurface" | "Part::Section" | "Part::Mirroring" | "Part::ProjectOnSurface"
         )
         || kind == "PartDesign::FeatureBase"
-}
-
-pub(crate) fn census(
-    objects: &[ObjectRecord],
-    features: &[Feature],
-) -> Result<Vec<crate::native::DesignCensusRecord>, CodecError> {
-    let mut features_by_native = HashMap::new();
-    for feature in features {
-        if let Some(native_ref) = feature.native_ref.as_deref() {
-            features_by_native.insert(native_ref, feature);
-        }
-    }
-    let mut census = Vec::new();
-    for object in objects
-        .iter()
-        .filter(|object| is_design_object(&object.type_name))
-    {
-        let feature = features_by_native
-            .get(object.id().as_str())
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "design object {} has no neutral history projection",
-                    object.id()
-                ))
-            })?;
-        let (definition, post_processed) = match feature.evaluation.definition() {
-            FeatureDefinition::PostProcess { operation, .. } => (operation, true),
-            FeatureDefinition::Operation(operation) => (operation, false),
-        };
-        let value = cadmpeg_ir::hash::finite_json::to_json_value(definition).map_err(|error| {
-            CodecError::malformed(format_args!(
-                "cannot classify design feature {}: {error}",
-                feature.id
-            ))
-        })?;
-        let semantic_kind = value
-            .get("kind")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "design feature {} has no semantic family tag",
-                    feature.id
-                ))
-            })?;
-        let semantic_kind = semantic_kind.to_owned();
-        census.push(crate::native::DesignCensusRecord {
-            id: crate::native::native_child_id("design-census", object.id(), "projection"),
-            object: object.id().to_owned(),
-            type_name: object.type_name.clone(),
-            feature: feature.id.as_str().to_owned(),
-            semantic_kind,
-            post_processed,
-        });
-    }
-    census.sort_by(|left, right| left.id.cmp(&right.id));
-    Ok(census)
 }
 
 #[cfg(test)]

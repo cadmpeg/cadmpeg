@@ -16,6 +16,20 @@ fn with_damaged(
     needs_update: &str,
     damaged: Option<&[u8]>,
 ) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    with_active_flag(
+        needs_update,
+        "Default",
+        "swConfigurationNeedsUpdate=\"NO\"",
+        damaged,
+    )
+}
+
+fn with_active_flag(
+    needs_update: &str,
+    active: &str,
+    active_flag: &str,
+    damaged: Option<&[u8]>,
+) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let mut source = with_history(
         sldprt_with_body(&triangle_body()),
         br#"<Keywords Name="Bracket">
@@ -29,7 +43,7 @@ fn with_damaged(
         0x43,
         "Contents/SolidWorks",
         format!(
-            r#"<swSolidWorks><swModel swConfigurationName="Default"/><swConfigurationList><swConfiguration swName="Default" swID="0" swConfigurationNeedsUpdate="NO"/><swConfiguration swName="Long" swID="1" swConfigurationNeedsUpdate="{needs_update}"/></swConfigurationList></swSolidWorks>"#
+            r#"<swSolidWorks><swModel swConfigurationName="{active}"/><swConfigurationList><swConfiguration swName="Default" swID="0" {active_flag}/><swConfiguration swName="Long" swID="1" swConfigurationNeedsUpdate="{needs_update}"/></swConfigurationList></swSolidWorks>"#
         )
         .as_bytes(),
     ));
@@ -46,6 +60,35 @@ fn with_damaged(
         .decode(&mut Cursor::new(enveloped), &DecodeOptions::default())
         .unwrap();
     (result.ir().clone(), result.report().losses.clone())
+}
+
+#[test]
+fn active_configuration_update_flag_sets_current_state_status() {
+    use cadmpeg_ir::design::evaluation::EvaluationStatus;
+    for (active, flag, expected) in [
+        (
+            "Default",
+            "swConfigurationNeedsUpdate=\"YES\"",
+            EvaluationStatus::Stale,
+        ),
+        (
+            "Default",
+            "swConfigurationNeedsUpdate=\"NO\"",
+            EvaluationStatus::Current,
+        ),
+        ("Default", "", EvaluationStatus::Current),
+        (
+            "Missing",
+            "swConfigurationNeedsUpdate=\"YES\"",
+            EvaluationStatus::Current,
+        ),
+    ] {
+        let (ir, _) = with_active_flag("NO", active, flag, None);
+        assert_eq!(
+            ir.design.scopes[0].current[0].status, expected,
+            "{active} {flag}"
+        );
+    }
 }
 
 fn not_stored(losses: &[cadmpeg_ir::report::loss::LossNote]) -> Vec<&str> {
@@ -68,6 +111,74 @@ fn a_stale_configuration_without_a_partition_charges_a_loss_naming_it() {
     };
     assert!(message.contains("\"Long\""), "{message}");
     assert!(message.contains("stale"), "{message}");
+}
+
+#[test]
+fn a_configuration_state_is_not_after_its_suppressed_feature() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_ir::design::configuration::FeatureStateOverride;
+    let (mut ir, _) = without_partition("YES");
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Boss"))
+        .unwrap()
+        .id
+        .clone();
+    let configuration = ir
+        .design
+        .configurations
+        .iter_mut()
+        .find(|config| config.name.as_ref().is_some_and(|name| name == "Long"))
+        .unwrap();
+    configuration.overrides.features.insert(
+        feature.clone(),
+        FeatureStateOverride {
+            suppressed: Some(true),
+            definition: None,
+        },
+    );
+    let config_id = configuration.id.clone();
+    assert_eq!(ir.is_stateless(&feature, Some(&config_id)), Ok(true));
+    let scope = &ir.design.scopes[0];
+    let Container::Ordered { id: timeline, .. } = &ir.design.containers[0] else {
+        panic!("timeline")
+    };
+    let records = std::collections::HashMap::new();
+    let names = super::super::names::Names::new(
+        super::super::Persistent {
+            faces: &[],
+            bodies: &[],
+        },
+        &[],
+        &records,
+    );
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let result = super::super::states::configuration_states(
+        &ctx,
+        &ir,
+        &super::super::states::Scope {
+            resolver: &ir,
+            definition: &scope.definition,
+            timeline,
+            features: &ir.design.features,
+            configurations: &ir.design.configurations,
+            active: scope.active_configuration.as_ref(),
+            current: &[],
+            given_up: &std::collections::BTreeSet::new(),
+        },
+        &names,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(result.evaluations.len(), 1);
+    assert!(result.evaluations.iter().all(|evaluation| evaluation.of
+        != cadmpeg_ir::design::refs::Evaluated::State(cadmpeg_ir::design::refs::Position::After(
+            cadmpeg_ir::design::refs::Member::Feature(feature.clone())
+        ))));
 }
 
 #[test]

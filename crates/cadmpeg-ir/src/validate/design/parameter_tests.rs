@@ -24,19 +24,14 @@ use crate::design::ops::sketch::{SketchConstraint, SketchRelation};
 use crate::design::ops::surface::{CurveDefinition, CurveFeature, EquationCoordinates};
 use crate::design::ops::swept::Extrude;
 use crate::design::options::SolidOutput;
-use crate::design::parameter::{
-    Deviations, ParameterDefinition, ParameterOwner, ParameterValue, Tolerance,
-};
+use crate::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue, Tolerance};
 use crate::design::selection::{Anchor, OccurrencePath, Picks, Selection};
 use crate::design::spreadsheet::Spreadsheet;
 use crate::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use crate::document::CadIr;
 use crate::ids::ProductDefinitionId;
 use crate::pmi::{FitZone, LimitsAndFits};
-use crate::products::{
-    AngularGeneral, ExternalDocument, GeneralTolerance, LinearGeneral, LinearGeneralClass,
-    ProductDefinition, Storage,
-};
+use crate::products::{ExternalDocument, ProductDefinition, Storage};
 use crate::report::Severity;
 use crate::scalar::{Angle, FiniteReal, Length};
 use crate::validate::design::fixture::{
@@ -260,13 +255,35 @@ fn expressions_type_check_and_resolve() {
     ir.design.parameters[0].definition = ParameterDefinition::Expression(Expression::Source {
         dialect: ExpressionDialect::Fusion,
         tokens: vec![ExpressionToken::Reference(reference("width"))],
+        unplaced: Vec::new(),
     });
     assert_finding(&ir, "source expression holds no text token");
     ir.design.parameters[0].definition = ParameterDefinition::Expression(Expression::Source {
         dialect: ExpressionDialect::Fusion,
         tokens: Vec::new(),
+        unplaced: Vec::new(),
     });
     assert_no_finding_containing(&ir, "source expression");
+    let unplaced = |tokens, unplaced| {
+        ParameterDefinition::Expression(Expression::Source {
+            dialect: ExpressionDialect::Creo,
+            tokens,
+            unplaced,
+        })
+    };
+    let text = || ExpressionToken::Text("2".to_owned());
+    ir.design.parameters[0].definition = unplaced(vec![text()], vec![reference("missing")]);
+    assert_finding(&ir, "which is no parameter of the design");
+    for repeated in [
+        unplaced(vec![text()], vec![reference("width"), reference("width")]),
+        unplaced(
+            vec![text(), ExpressionToken::Reference(reference("width"))],
+            vec![reference("width")],
+        ),
+    ] {
+        ir.design.parameters[0].definition = repeated;
+        assert_finding(&ir, "states an unplaced reference twice");
+    }
     let mut ir = with_width();
     let mut flag = parameter("flag", ValueKind::Boolean);
     flag.definition = expression("$0", &[reference("width")]);
@@ -457,28 +474,6 @@ fn fit_designations_are_capital_letters_and_a_grade() {
 }
 
 #[test]
-fn a_general_tolerance_needs_a_rule_and_an_entry() {
-    let mut ir = with_width();
-    ir.design.parameters[0].tolerance = Some(Tolerance::General);
-    assert_finding(&ir, "states no general tolerance rule for its quantity");
-    let part = id::<ProductDefinitionId>("definition", "part");
-    let definition = ir
-        .model
-        .product_definitions
-        .iter_mut()
-        .find(|definition| definition.id == part)
-        .unwrap();
-    definition.general_tolerance = Some(GeneralTolerance {
-        linear: Some(LinearGeneral::Iso2768(LinearGeneralClass::Medium)),
-        angular: None,
-    });
-    assert_no_design_finding(&ir);
-    ir.design.parameters[0].definition = expression("0.25[mm]", &[]);
-    ir.design.parameters[0].value = Some(number(0.25));
-    assert_finding(&ir, "states no entry for it");
-}
-
-#[test]
 fn names_of_documents_and_external_parameters_need_storage() {
     let mut ir = with_width();
     let external = ParameterRef {
@@ -613,50 +608,6 @@ fn law_expressions_type_check() {
     ir.design.parameters[0].definition = expression("t * 1[mm]", &[]);
     ir.design.features[0].definition.operation = equation_curve("t * 10[mm]");
     assert_finding(&ir, "the law parameter occurs only in a law expression");
-}
-
-#[test]
-fn a_definitions_general_tolerance_is_checked() {
-    let mut ir = with_width();
-    let part = id::<ProductDefinitionId>("definition", "part");
-    let index = ir
-        .model
-        .product_definitions
-        .iter()
-        .position(|definition| definition.id == part)
-        .unwrap();
-    let deviations = |lower: f64, upper: f64| Deviations {
-        lower: FiniteReal::new(lower).unwrap(),
-        upper: FiniteReal::new(upper).unwrap(),
-    };
-    ir.model.product_definitions[index].general_tolerance = Some(GeneralTolerance {
-        linear: Some(LinearGeneral::Uniform(deviations(-0.1, 0.2))),
-        angular: Some(AngularGeneral::ByDecimals(BTreeMap::from([(
-            1,
-            deviations(-0.01, 0.01),
-        )]))),
-    });
-    assert_no_design_finding(&ir);
-    ir.model.product_definitions[index].general_tolerance = Some(GeneralTolerance {
-        linear: Some(LinearGeneral::Uniform(deviations(0.2, -0.1))),
-        angular: Some(AngularGeneral::ByDecimals(BTreeMap::new())),
-    });
-    assert_finding(
-        &ir,
-        "general tolerance's linear lower deviation 0.2 is not below its upper deviation -0.1",
-    );
-    assert_finding(
-        &ir,
-        "general tolerance's angular `by_decimals` rule holds no entry",
-    );
-    ir.model.product_definitions[index].general_tolerance = Some(GeneralTolerance {
-        linear: None,
-        angular: None,
-    });
-    assert_finding(
-        &ir,
-        "general tolerance states neither a linear nor an angular rule",
-    );
 }
 
 /// Part 10: a `through` path resolves from the referencing scope's

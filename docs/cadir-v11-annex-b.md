@@ -60,6 +60,26 @@ Each type below is given by the JSON Schema of its wire form in the decode sidec
 }
 ```
 
+### `ArenaClass`
+
+```json
+{
+  "description": "The class of a neutral arena.",
+  "oneOf": [
+    {
+      "description": "The current geometry, product structure, presentation, physics,\nassets, drawings, and PMI.",
+      "type": "string",
+      "const": "model"
+    },
+    {
+      "description": "The design that built the model: features, sketches, parameters,\nconfigurations, spreadsheets, and their topology bindings.",
+      "type": "string",
+      "const": "design"
+    }
+  ]
+}
+```
+
 ### `Exactness`
 
 ```json
@@ -270,7 +290,7 @@ Each type below is given by the JSON Schema of its wire form in the decode sidec
       "type": "array",
       "uniqueItems": true,
       "items": {
-        "type": "string"
+        "$ref": "#/$defs/ArenaClass"
       }
     }
   },
@@ -325,7 +345,7 @@ Each type below is given by the JSON Schema of its wire form in the decode sidec
       "type": "array",
       "uniqueItems": true,
       "items": {
-        "type": "string"
+        "$ref": "#/$defs/ArenaClass"
       }
     },
     "annotations": {

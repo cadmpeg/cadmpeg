@@ -382,7 +382,7 @@ struct FindingProbe {
     entity: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct LossProbe {
     #[serde(default)]
     code: Option<LossCodeProbe>,
@@ -394,12 +394,12 @@ struct LossProbe {
 
 /// Wire loss code: `{ kind, value: { namespace, code, kind } }`; the loss
 /// kind is not projected.
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct LossCodeProbe {
     value: NamespacedLossCodeProbe,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct NamespacedLossCodeProbe {
     namespace: String,
     code: String,
@@ -727,8 +727,12 @@ fn detect(bytes: &[u8], path: &Path) -> Result<Artifact> {
             Ok(Artifact::Cadir(cadir))
         }
         ArtifactKind::Sidecar => {
-            let sidecar: SidecarProbe = json::from_slice(bytes)
-                .with_context(|| format!("parsing the decode sidecar {}", path.display()))?;
+            let sidecar: SidecarProbe = json::from_slice(bytes).with_context(|| {
+                format!(
+                    "decode sidecar report is unread by this build: {}",
+                    path.display()
+                )
+            })?;
             Ok(Artifact::Sidecar(sidecar))
         }
     }
@@ -1283,7 +1287,13 @@ fn losses(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
                         has_stage = true;
                     }
                     if let Some(loss) = stale {
-                        rows.push(loss);
+                        if ![decode, read]
+                            .into_iter()
+                            .flatten()
+                            .any(|section| section.losses.contains(loss))
+                        {
+                            rows.push(loss);
+                        }
                         has_stage = true;
                     }
                 }

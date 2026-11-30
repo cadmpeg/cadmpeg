@@ -117,7 +117,7 @@
         "design.containers": 1,
         "design.evaluations": 0,
         "design.features": 3,
-        "design.parameters": 3,
+        "design.parameters": 6,
         "design.scopes": 1,
         "design.sheet_metal_rules": 0,
         "design.sketch_constraints": 0,
@@ -140,7 +140,6 @@
         "native.fcstd.attachments": 3,
         "native.fcstd.byte_coverage": 1,
         "native.fcstd.carrier_census": 3,
-        "native.fcstd.design_census": 3,
         "native.fcstd.document": 1,
         "native.fcstd.drawings": 17,
         "native.fcstd.entries": 19,
@@ -152,14 +151,13 @@
         "native.fcstd.shape_payloads": 3,
         "native.fcstd.string_tables": 1,
         "occurrences": 0,
-        "parameters": 3,
+        "parameters": 6,
         "pcurves": 29,
         "physical_materials": 0,
         "physics_scenes": 0,
         "pmi": 0,
         "point_clouds": 0,
         "points": 13,
-        "presentation_documents": 0,
         "presentation_layers": 0,
         "procedural_curves": 0,
         "procedural_surfaces": 0,
@@ -180,8 +178,7 @@
         "surfaces": 9,
         "surfaces_unknown_geometry": 0,
         "tessellations": 0,
-        "vertices": 13,
-        "view_presentations": 0
+        "vertices": 13
       }
     },
     "identity": {

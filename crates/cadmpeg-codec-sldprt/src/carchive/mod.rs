@@ -53,6 +53,7 @@ pub(crate) struct Walk {
 /// references (sldprt.md §2.2, §2.3).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PatternSeeds {
+    pub(crate) at: usize,
     /// The pattern's name, when its header gave one.
     pub(crate) pattern: Option<String>,
     /// Each seed's name, `None` where the entry names no object this stream
@@ -76,6 +77,7 @@ fn pattern_seeds(
     lists
         .iter()
         .map(|list| PatternSeeds {
+            at: list.at,
             pattern: names.get(&list.at).cloned(),
             seeds: list
                 .seeds

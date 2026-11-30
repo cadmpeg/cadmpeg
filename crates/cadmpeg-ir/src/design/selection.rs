@@ -401,7 +401,7 @@ pub enum PickTarget {
     Entity(TopoName),
     /// A pick known only by its native name or its witness.
     Native {
-        /// The sketch or feature the pick lies in.
+        /// The sketch, feature, or container the pick lies in.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -458,6 +458,8 @@ pub enum PickTarget {
     Feature(FeatureId),
     /// The whole geometric result of a feature.
     FeatureResult(FeatureId),
+    /// The whole result of an ordered container, in the pick's anchored state.
+    ContainerResult(ContainerId),
     /// An input of a template instance, from inside the features the
     /// instance generates.
     TemplateInput {
@@ -471,7 +473,7 @@ pub enum PickTarget {
     Component,
 }
 
-/// The sketch or feature a native pick lies in.
+/// The sketch, feature, or container a native pick lies in.
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, cadmpeg_derive::DeserializeTagged,
 )]
@@ -489,6 +491,8 @@ pub enum NativeOwner {
     SpatialSketch(SpatialSketchId),
     /// A feature.
     Feature(FeatureId),
+    /// An ordered container.
+    Container(ContainerId),
 }
 
 /// Where a pick resolves.
@@ -630,7 +634,9 @@ pub enum DatumPart {
 
 /// A pick's evaluated geometry as the source cached it: a cache of the pick
 /// in its anchored state.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Witness {
@@ -680,27 +686,6 @@ pub struct Witness {
     pub body: Option<Box<Topology>>,
 }
 
-impl Witness {
-    /// The witness of an edge as a feature's stored input state samples it:
-    /// its interior point, the carrier tangent there, and its two end points
-    /// where both are stored.
-    #[must_use]
-    pub fn edge_sample(sample: &crate::features::evaluation::HistoricalEdgeGeometry) -> Self {
-        Self {
-            point: Some(sample.interior),
-            direction: sample.tangent,
-            endpoints: sample
-                .start
-                .zip(sample.end)
-                .map(|(start, end)| [start, end]),
-            frame: None,
-            curves: Vec::new(),
-            surface: None,
-            body: None,
-        }
-    }
-}
-
 /// The part of an entity that a pick is restricted to.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -711,7 +696,7 @@ impl Witness {
     deny_unknown_fields
 )]
 pub enum PickDomain {
-    /// An interval of an edge.
+    /// An interval in the parameter of the edge's carrier.
     EdgeInterval {
         /// The start of the interval.
         start: FiniteReal,

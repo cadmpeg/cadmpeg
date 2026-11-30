@@ -104,7 +104,7 @@ fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
         | FeatureField::Suppressed
         | FeatureField::Placement
         | FeatureField::Component
-        | FeatureField::DrivenBy => &[],
+        | FeatureField::Unstated => &[],
     }
 }
 

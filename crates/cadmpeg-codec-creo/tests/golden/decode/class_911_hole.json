@@ -26,7 +26,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "hole"
+                "family": "hole",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -145,7 +147,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -155,7 +156,6 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -165,8 +165,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "creo": {
@@ -767,6 +766,18 @@
           }
         },
         "message": "1 recognized non-sweep history feature(s) retain incomplete required construction operands (hole=1).",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "geometry.length-unit-assumed",
+            "kind": "decode_diagnostic",
+            "namespace": "creo"
+          }
+        },
+        "message": "The model length unit is unread; length values are interpreted as millimetres",
         "severity": "warning"
       }
     ],

@@ -114,13 +114,15 @@ impl Walk for FlexKind {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
             Self::Bend { angle, radius } => {
-                angle.walk(into)?;
+                into.operand(angle.as_ref(), "FlexKind::Bend.angle")?;
                 radius.walk(into)?;
                 Ok(())
             }
-            Self::Twist { angle } => angle.walk(into),
-            Self::Taper { factor } => factor.walk(into),
-            Self::Stretch { distance } => distance.walk(into),
+            Self::Twist { angle } => into.operand(angle.as_ref(), "FlexKind::Twist.angle"),
+            Self::Taper { factor } => into.operand(factor.as_ref(), "FlexKind::Taper.factor"),
+            Self::Stretch { distance } => {
+                into.operand(distance.as_ref(), "FlexKind::Stretch.distance")
+            }
             Self::Native(_) => Ok(()),
         }
     }
@@ -270,7 +272,9 @@ impl Walk for ScaleFactors {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
             Self::PerAxis { factors, frame } => {
-                factors.walk(into)?;
+                factors.iter().try_for_each(|entry| {
+                    into.operand(entry.as_ref(), "ScaleFactors::PerAxis.factors")
+                })?;
                 frame.walk(into)
             }
             Self::Uniform(f0) => f0.walk(into),
@@ -382,7 +386,7 @@ impl Walk for TransformMode {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
             Self::Copy { count, divisions } => {
-                count.walk(into)?;
+                into.operand(count.as_ref(), "TransformMode::Copy.count")?;
                 divisions.walk(into)?;
                 Ok(())
             }
@@ -398,11 +402,13 @@ impl Walk for TransformStep {
                 direction,
                 distance,
             } => {
-                distance.walk(into)?;
+                into.operand(distance.as_ref(), "TransformStep::Translate.distance")?;
                 direction.walk(into)
             }
             Self::Components { frame, delta } => {
-                delta.walk(into)?;
+                delta.iter().try_for_each(|entry| {
+                    into.operand(entry.as_ref(), "TransformStep::Components.delta")
+                })?;
                 frame.walk(into)
             }
             Self::PointToPoint { from, to } => {
@@ -411,7 +417,7 @@ impl Walk for TransformStep {
                 Ok(())
             }
             Self::Rotate { axis, angle } => {
-                angle.walk(into)?;
+                into.operand(angle.as_ref(), "TransformStep::Rotate.angle")?;
                 axis.walk(into)
             }
             Self::FrameToFrame { from, to } => {
@@ -421,7 +427,7 @@ impl Walk for TransformStep {
             }
             Self::Scale { center, factors } => {
                 center.walk(into)?;
-                factors.walk(into)?;
+                into.operand(factors.as_ref(), "TransformStep::Scale.factors")?;
                 Ok(())
             }
             Self::Constrained { mates } => mates.walk(into),

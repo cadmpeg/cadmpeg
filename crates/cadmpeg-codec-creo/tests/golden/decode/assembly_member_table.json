@@ -134,7 +134,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -143,7 +142,6 @@
           "id": "creo:model:product_definition#member-0",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "source_name": "SUBASM",
           "storage": {
             "kind": "external",
@@ -156,7 +154,6 @@
           "id": "creo:model:product_definition#member-1",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "source_name": "BRACKET",
           "storage": {
             "kind": "external",
@@ -176,7 +173,6 @@
             "creo:model:occurrence#member-2"
           ],
           "part_number": "TOP_ASSY",
-          "representations": [],
           "source_name": "TOP_ASSY",
           "storage": {
             "document": {},
@@ -187,8 +183,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {},
     "scope": {
@@ -698,6 +693,18 @@
           }
         },
         "message": "component placement constraints are not decoded; 3 occurrence(s) carry their stored placements",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "geometry.length-unit-assumed",
+            "kind": "decode_diagnostic",
+            "namespace": "creo"
+          }
+        },
+        "message": "The model length unit is unread; length values are interpreted as millimetres",
         "severity": "warning"
       }
     ],

@@ -614,7 +614,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -627,7 +626,6 @@
           "kind": "part",
           "native_ref": "/include library/model_1_include/shared/body0",
           "occurrences": [],
-          "representations": [],
           "source_name": "single",
           "storage": {
             "document": {},
@@ -638,8 +636,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {},
     "scope": {

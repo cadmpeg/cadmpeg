@@ -487,7 +487,6 @@ fn decode_container<'a>(
         .product_definitions
         .extend(assembly_projection.definitions);
     ir.model.occurrences = assembly_projection.occurrences;
-    ir.model.assembly_joints = assembly_projection.joints;
     let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("inventor"));
     namespace.set_arena(ctx, "storage_bands", &storage_bands)?;
     namespace.set_arena(ctx, "databases", &databases)?;
@@ -750,8 +749,8 @@ fn decode_container<'a>(
         Some(views) => Some(views),
         None => None,
     };
-    let mut unresolved = if delivered >= DecodeDepth::Design {
-        project_design(
+    let mut projected = if delivered >= DecodeDepth::Design {
+        Some(project_design(
             ctx,
             &mut ir,
             &container.rse,
@@ -759,10 +758,14 @@ fn decode_container<'a>(
             &sketch_inventory,
             &feature_inventory,
             result_states,
-        )?
+        )?)
     } else {
-        UnresolvedDesign::default()
+        None
     };
+    let mut unresolved = projected
+        .as_mut()
+        .map(|projected| std::mem::take(&mut projected.unresolved))
+        .unwrap_or_default();
     let mut malformed_annotations = Vec::new();
     let mut needs_parameter = Vec::new();
     if delivered >= DecodeDepth::Geometry {
@@ -1457,9 +1460,6 @@ fn decode_container<'a>(
                     )));
                 }
                 losses.extend(nested_visibility_loss(assembly_projection.nested_hidden));
-                losses.extend(grounding_placement_loss(
-                    assembly_projection.grounding_without_placement,
-                ));
                 // An occurrence given up below has its one loss there.
                 let mut kept = assembly_projection
                     .unresolved_placements
@@ -1792,6 +1792,15 @@ fn decode_container<'a>(
         }
     }
     if document_kind == DocumentKind::Part && ctx.depth() >= DecodeDepth::Design {
+        let reads = match projected.as_ref() {
+            Some(projected) => crate::design_v11::Reads {
+                parameters: projected.parameters.as_slice(),
+                sketches: &projected.sketches.reads,
+            },
+            // A container delivery never ran the record read. Design then
+            // states no parameters and no sketches.
+            None => crate::design_v11::Reads::EMPTY,
+        };
         project_layer(ctx, "inventor", &mut ir, &mut losses, |ir, losses| {
             crate::design_v11::project(
                 ctx,
@@ -1800,9 +1809,9 @@ fn decode_container<'a>(
                 &sketch_inventory,
                 crate::design_v11::ParameterRecords {
                     parameters: &design_inventory.parameters,
-                    units: &design_inventory.units,
                     tables: &design_inventory.parameter_tables,
                 },
+                reads,
                 losses,
             )?;
             crate::design_v11::evaluations::project(
@@ -1843,7 +1852,12 @@ fn decode_container<'a>(
         transfer_ledger: TransferLedger::default(),
     };
     if document_kind == DocumentKind::Assembly {
-        crate::design_v11::assembly::project(ctx, &mut ir, &mut body)?;
+        crate::design_v11::assembly::project(
+            ctx,
+            &mut ir,
+            &mut body,
+            &assembly_projection.grounded,
+        )?;
     }
     body.coverage.record(
         crate::coverage::DESIGN_UNPRODUCED_BODIES,
@@ -1892,7 +1906,15 @@ struct UnresolvedDesign {
     mirror_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
-/// Projects the design inventories into the document's design arenas.
+/// The record read of parameters and sketches, kept beside the arena fill.
+struct ProjectedDesign {
+    unresolved: UnresolvedDesign,
+    parameters: Vec<crate::design::ReadParameter>,
+    sketches: crate::sketch::SketchProjection,
+}
+
+/// Projects the design inventories into the document's design arenas and
+/// keeps the parameter and sketch read for the design statement.
 fn project_design(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1901,16 +1923,19 @@ fn project_design(
     sketch: &crate::sketch::SketchInventory,
     feature: &crate::feature::FeatureInventory,
     result_states: Option<&dyn crate::feature::history_views::ResultStates>,
-) -> Result<UnresolvedDesign, CodecError> {
+) -> Result<ProjectedDesign, CodecError> {
     let mut admitted_entities = 0_u64;
     let scopes = crate::design::parameter_scopes(design)?;
     let parameters =
         crate::design::project_parameters(ctx, design, &scopes, &mut admitted_entities)?;
-    ir.model.parameters = parameters.parameters;
-    let sketches = crate::sketch::project(ctx, sketch, &ir.model.parameters)?;
-    ir.model.sketches = sketches.sketches;
-    ir.model.sketch_entities = sketches.entities;
-    ir.model.sketch_constraints = sketches.constraints;
+    let sketches = crate::sketch::project(ctx, sketch, &parameters.reads)?;
+    // The arenas are filled from this read. Design states the same read.
+    ir.model.parameters.clone_from(&parameters.parameters);
+    ir.model.sketches.clone_from(&sketches.sketches);
+    ir.model.sketch_entities.clone_from(&sketches.entities);
+    ir.model
+        .sketch_constraints
+        .clone_from(&sketches.constraints);
     let profile_bodies = crate::feature::profile::decode_profile_bodies(ctx, rse)?;
     let features = crate::feature::project(
         ctx,
@@ -1954,33 +1979,37 @@ fn project_design(
         first_model_ordinal,
     )?;
     ir.model.features.extend(model_features);
-    Ok(UnresolvedDesign {
-        parameters: parameters.unresolved,
-        parameter_scopes: parameters.unresolved_scopes,
-        bounded_parameters: parameters.bounded,
-        value_only_parameters: parameters.value_only,
-        layout_assumed_parameters: parameters.layout_assumed,
-        sketches: sketches.unresolved_sketches,
-        sketch_entities: sketches.unresolved_entities,
-        sketch_constraints: sketches.unresolved_constraints,
-        features: features.unresolved_features,
-        feature_states: features.unresolved_states,
-        profile_bodies: profile_bodies.undecoded,
-        profile_losses: profile_bodies.bounded,
-        sketch_construction: sketches.unresolved_construction,
-        sketch_axis_distances: sketches.native_axis_distances,
-        sketch_carrier_conflicts: sketches.native_carrier_conflicts,
-        sketch_degenerate_lines: sketches.native_degenerate_lines,
-        sketch_rounded_lines: sketches.native_rounded_lines,
-        extrusion_losses: features.extrusion_losses,
-        revolve_losses: features.revolve_losses,
-        edge_treatment_losses: features.edge_treatment_losses,
-        loft_losses: features.loft_losses,
-        refused_surface_lofts: features.refused_surface_lofts,
-        split_losses: features.split_losses,
-        thicken_losses: features.thicken_losses,
-        plate_losses: features.plate_losses,
-        mirror_losses: features.mirror_losses,
+    Ok(ProjectedDesign {
+        unresolved: UnresolvedDesign {
+            parameters: parameters.unresolved,
+            parameter_scopes: parameters.unresolved_scopes,
+            bounded_parameters: parameters.bounded,
+            value_only_parameters: parameters.value_only,
+            layout_assumed_parameters: parameters.layout_assumed,
+            sketches: sketches.unresolved_sketches,
+            sketch_entities: sketches.unresolved_entities,
+            sketch_constraints: sketches.unresolved_constraints,
+            features: features.unresolved_features,
+            feature_states: features.unresolved_states,
+            profile_bodies: profile_bodies.undecoded,
+            profile_losses: profile_bodies.bounded,
+            sketch_construction: sketches.unresolved_construction,
+            sketch_axis_distances: sketches.native_axis_distances,
+            sketch_carrier_conflicts: sketches.native_carrier_conflicts,
+            sketch_degenerate_lines: sketches.native_degenerate_lines,
+            sketch_rounded_lines: sketches.native_rounded_lines,
+            extrusion_losses: features.extrusion_losses,
+            revolve_losses: features.revolve_losses,
+            edge_treatment_losses: features.edge_treatment_losses,
+            loft_losses: features.loft_losses,
+            refused_surface_lofts: features.refused_surface_lofts,
+            split_losses: features.split_losses,
+            thicken_losses: features.thicken_losses,
+            plate_losses: features.plate_losses,
+            mirror_losses: features.mirror_losses,
+        },
+        parameters: parameters.reads,
+        sketches,
     })
 }
 
@@ -2460,14 +2489,6 @@ pub(crate) fn nested_visibility_loss(nested_hidden: usize) -> Option<LossNote> {
     (nested_hidden != 0).then(|| {
         InventorLossCode::AssemblyVisibilityNestedNative.note(format!(
             "Retained {nested_hidden} hidden occurrence(s) below a root occurrence in native records."
-        ))
-    })
-}
-
-fn grounding_placement_loss(count: usize) -> Option<LossNote> {
-    (count != 0).then(|| {
-        InventorLossCode::AssemblyGroundingPlacementMissing.note(format!(
-            "Could not transfer {count} grounding joint(s) without a placement frame."
         ))
     })
 }

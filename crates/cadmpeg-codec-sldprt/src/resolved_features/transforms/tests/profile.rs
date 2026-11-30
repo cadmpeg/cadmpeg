@@ -1315,7 +1315,10 @@ fn numerical_followup_parabola_endpoints_avoid_intermediate_overflow() {
         .try_into()
         .unwrap(),
     );
-    let points = super::super::sketch_entity_loci(&entity);
+    let points = super::super::sketch_entity_locus_points(&entity)
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
     assert_eq!(points.len(), 2);
     for ((point, _), expected) in points
         .into_iter()

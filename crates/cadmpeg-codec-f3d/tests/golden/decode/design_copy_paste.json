@@ -262,8 +262,7 @@
           },
           "bodies": [],
           "occurrences": [],
-          "instance_bodies": [],
-          "representations": []
+          "instance_bodies": []
         },
         {
           "id": "f3d:model:product-definition#root",
@@ -279,8 +278,7 @@
             "f3d:model:occurrence#aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
             "f3d:model:occurrence#cccccccc-1111-2222-3333-dddddddddddd"
           ],
-          "instance_bodies": [],
-          "representations": []
+          "instance_bodies": []
         }
       ],
       "occurrences": [
@@ -339,8 +337,6 @@
       ],
       "drawings": [],
       "semantic_annotations": [],
-      "presentation_documents": [],
-      "view_presentations": [],
       "tessellations": [],
       "appearances": [
         {

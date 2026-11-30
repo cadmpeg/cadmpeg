@@ -332,10 +332,10 @@ fn each_primitive_is_a_feature_whose_current_state_holds_its_body() {
     let PrimitiveShape::Box { size } = &primitive.shape else {
         panic!("a box");
     };
-    let literal = |dimension: &cadmpeg_ir::design::dimension::Dimension<
-        cadmpeg_ir::scalar::PositiveLength,
+    let literal = |dimension: &Option<
+        cadmpeg_ir::design::dimension::Dimension<cadmpeg_ir::scalar::PositiveLength>,
     >| match dimension {
-        cadmpeg_ir::design::dimension::Dimension::Literal(value) => value.get(),
+        Some(cadmpeg_ir::design::dimension::Dimension::Literal(value)) => value.get(),
         _ => panic!("a literal size"),
     };
     assert_eq!(size.each_ref().map(literal), [2.0, 3.0, 4.0]);

@@ -25,7 +25,7 @@ use crate::ids::ProductDefinitionId;
 use crate::products::Storage;
 use crate::report::check::Finding;
 use crate::validate::design::selections::{check_path, check_unconfigured};
-use crate::validate::products::definitions::{check_representation_name, last_prototype};
+use crate::validate::products::definitions::last_prototype;
 
 /// What holds a set of overrides.
 #[derive(Clone, Copy)]
@@ -265,7 +265,7 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
                     ),
                 );
             }
-            check_parameter_override_fields(value, parameter.as_str(), id, findings);
+            check_parameter_override_fields(index, value, parameter.as_str(), id, findings);
         }
     }
 }
@@ -300,7 +300,11 @@ pub(super) fn check_configuration_ref(
             let local = prototype
                 .and_then(|prototype| index.scope_configurations.get(prototype))
                 .is_some_and(|configurations| {
-                    configurations.iter().any(|c| c.name == name.as_str())
+                    configurations.iter().any(|c| {
+                        c.name
+                            .as_ref()
+                            .is_some_and(|stored| stored == name.as_str())
+                    })
                 });
             if local {
                 super::error(
@@ -332,7 +336,10 @@ fn check_arrangement_refs(
         };
         match index.arrangements.get(local.as_str()) {
             Some(record) if Some(record.scope.as_str()) == prototype => {
-                if kinds.contains(&&record.kind) {
+                let Some(kind) = record.kind.as_ref() else {
+                    continue;
+                };
+                if kinds.contains(&kind) {
                     super::error(
                         findings,
                         entity,
@@ -342,7 +349,7 @@ fn check_arrangement_refs(
                         ),
                     );
                 }
-                kinds.push(&record.kind);
+                kinds.push(kind);
             }
             _ => super::error(
                 findings,
@@ -370,7 +377,10 @@ fn check_active_arrangements(
     for arrangement in active {
         match index.arrangements.get(arrangement.as_str()) {
             Some(record) if record.scope.as_str() == scope => {
-                if kinds.contains(&&record.kind) {
+                let Some(kind) = record.kind.as_ref() else {
+                    continue;
+                };
+                if kinds.contains(&kind) {
                     super::error(
                         findings,
                         entity,
@@ -380,7 +390,7 @@ fn check_active_arrangements(
                         ),
                     );
                 }
-                kinds.push(&record.kind);
+                kinds.push(kind);
             }
             _ => super::error(
                 findings,
@@ -414,7 +424,7 @@ fn check_arrangements_in_force(index: &DesignRecords<'_>, findings: &mut Vec<Fin
                 .iter()
                 .filter_map(|id| index.arrangements.get(id.as_str()))
             {
-                if !in_force.iter().any(|held| held.kind == arrangement.kind) {
+                if !in_force.iter().any(|held| held.replaces(arrangement)) {
                     in_force.push(arrangement);
                 }
             }
@@ -480,7 +490,7 @@ fn check_arrangement(
         Holder::Arrangement,
         findings,
     );
-    if arrangement.kind == ArrangementKind::Explode
+    if arrangement.kind == Some(ArrangementKind::Explode)
         && !(arrangement.overrides.parameters.is_empty()
             && arrangement.overrides.features.is_empty())
     {
@@ -495,7 +505,7 @@ fn check_arrangement(
     }
     if matches!(
         arrangement.kind,
-        ArrangementKind::Positional | ArrangementKind::Display
+        Some(ArrangementKind::Positional | ArrangementKind::Display)
     ) && !arrangement.moves.is_empty()
     {
         super::error(
@@ -593,7 +603,7 @@ fn check_overrides(
             }
             Some(_) => {}
         }
-        check_parameter_override_fields(value, key, holder, findings);
+        check_parameter_override_fields(index, value, key, holder, findings);
     }
     for (feature, state) in &overrides.features {
         check_feature_override(index, holder, feature.as_str(), state, findings);
@@ -627,11 +637,25 @@ fn check_overrides(
 }
 
 fn check_parameter_override_fields(
+    index: &DesignRecords<'_>,
     value: &ParameterOverride,
     parameter: &str,
     holder: &str,
     findings: &mut Vec<Finding>,
 ) {
+    if let (Some(record), Some(stated)) = (index.parameters.get(parameter), &value.value) {
+        if !super::parameter_records::follows_kind(&record.kind, stated) {
+            super::error(
+                findings,
+                holder,
+                crate::rule!(
+                    "design.override-value-does-not-follow-kind",
+                    "override of {parameter} states {stated:?}, which does not follow its kind {:?}",
+                    record.kind
+                ),
+            );
+        }
+    }
     if value.expression.is_none() && value.value.is_none() {
         super::error(
             findings,
@@ -795,14 +819,6 @@ fn check_occurrence_override(
             .or_else(|| index.prototype(occurrence));
         check_configuration_ref(index, configuration, prototype, holder, findings);
     }
-    if let Some(name) = &value.representation {
-        let prototype = value
-            .prototype
-            .as_ref()
-            .map(ProductDefinitionId::as_str)
-            .or_else(|| index.prototype(occurrence));
-        check_representation_name(index, prototype, name.as_str(), holder, findings);
-    }
     let mut paths = BTreeSet::new();
     let moved = index.moved_occurrences();
     let prototype = value
@@ -813,10 +829,6 @@ fn check_occurrence_override(
     for nested in &value.nested {
         check_path(index, prototype, &nested.path, moved, holder, findings);
         check_unconfigured(&nested.path, holder, "a nested override's path", findings);
-        if let Some(name) = &nested.representation {
-            let prototype = last_prototype(index, &nested.path);
-            check_representation_name(index, prototype, name.as_str(), holder, findings);
-        }
         if !paths.insert(&nested.path) {
             super::error(
                 findings,
@@ -911,7 +923,7 @@ fn check_definition_override(
     }
 }
 
-/// A parameter's `tolerance` and `decimals` occur only with a `Quantity`
+/// A parameter's `tolerance` occurs only with a `Quantity`
 /// kind; a `Fit` only with a length; every `Deviations` has its lower below
 /// its upper.
 fn check_parameter_tolerance(parameter: &DesignParameter, findings: &mut Vec<Finding>) {
@@ -920,16 +932,6 @@ fn check_parameter_tolerance(parameter: &DesignParameter, findings: &mut Vec<Fin
         ValueKind::Quantity(quantity) => Some(quantity),
         ValueKind::Integer | ValueKind::Boolean | ValueKind::Text | ValueKind::Native(_) => None,
     };
-    if parameter.decimals.is_some() && quantity.is_none() {
-        super::error(
-            findings,
-            id,
-            crate::rule!(
-                "design.parameter-states-decimals-kind-no-quantity",
-                "parameter states `decimals` but its kind is no quantity"
-            ),
-        );
-    }
     let Some(tolerance) = &parameter.tolerance else {
         return;
     };
@@ -967,7 +969,7 @@ fn check_parameter_tolerance(parameter: &DesignParameter, findings: &mut Vec<Fin
                 | FitDeviations::Unchecked(deviations) => deviations,
             })
         }
-        Tolerance::General | Tolerance::Basic | Tolerance::SingleLimit(_) => None,
+        Tolerance::Basic | Tolerance::SingleLimit(_) => None,
     };
     if let Some(Deviations { lower, upper }) = deviations {
         if lower.get() >= upper.get() {

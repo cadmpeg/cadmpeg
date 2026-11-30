@@ -160,7 +160,7 @@ impl Walk for Feature {
             definition,
             placement,
             component: _,
-            driven_by: _,
+            unstated: _,
             native_ref: _,
         } = self;
         definition.walk(into)?;
@@ -240,7 +240,12 @@ impl Walk for FeatureOperation {
                 tessellations: _,
                 origin,
             } => origin.walk(into),
-            Self::Native {
+            Self::Unresolved {
+                family: _,
+                native_options,
+                source_settings,
+            }
+            | Self::Native {
                 kind: _,
                 native_options,
                 source_settings,
@@ -249,10 +254,7 @@ impl Walk for FeatureOperation {
                 source_settings.walk(into)?;
                 Ok(())
             }
-            Self::Sketch(_)
-            | Self::SpatialSketch(_)
-            | Self::Spreadsheet(_)
-            | Self::Unresolved { family: _ } => Ok(()),
+            Self::Sketch(_) | Self::SpatialSketch(_) | Self::Spreadsheet(_) => Ok(()),
         }
     }
 }
@@ -293,17 +295,25 @@ impl Walk for Boolean {
 
 impl Walk for NativeOption {
     fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Selection(f0) => f0.walk(into),
-            Self::OrderedSelection(f0) => f0.walk(into),
-            Self::Bool(_)
-            | Self::Integer(_)
-            | Self::Real(_)
-            | Self::Length(_)
-            | Self::Angle(_)
-            | Self::Text(_)
-            | Self::Blank(_) => Ok(()),
+        let mut pending = vec![self];
+        while let Some(value) = pending.pop() {
+            match value {
+                Self::Selection(f0) => f0.walk(into)?,
+                Self::OrderedSelection(f0) => f0.walk(into)?,
+                Self::List(values) => pending.extend(values.iter_mut().rev()),
+                Self::Bool(_)
+                | Self::Integer(_)
+                | Self::Real(_)
+                | Self::Length(_)
+                | Self::Angle(_)
+                | Self::Text(_)
+                | Self::Blank(_)
+                | Self::Point(_)
+                | Self::Vector(_)
+                | Self::Frame(_) => {}
+            }
         }
+        Ok(())
     }
 }
 
@@ -393,7 +403,6 @@ impl Walk for DesignParameter {
             value: _,
             display: _,
             tolerance: _,
-            decimals: _,
             comment: _,
             native_options,
             source_settings,

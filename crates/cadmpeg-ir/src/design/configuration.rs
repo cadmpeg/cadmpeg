@@ -36,8 +36,13 @@ pub struct DesignConfiguration {
     pub id: ConfigurationId,
     /// The product definition whose scope holds the configuration.
     pub scope: ProductDefinitionId,
-    /// The configuration's name, which identifies it.
-    pub name: String,
+    /// The configuration's name. Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_name"
+    )]
+    pub name: Option<NonBlankString>,
     /// The configuration's place, from 0, in the one list where the source
     /// lists the configurations of its scope. It orders display only. `None`
     /// where the source lists none.
@@ -363,13 +368,6 @@ pub struct OccurrenceOverride {
         deserialize_with = "deserialize_flexible"
     )]
     pub flexible: Option<bool>,
-    /// The representation of its prototype that the occurrence shows.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_representation"
-    )]
-    pub representation: Option<NonBlankString>,
     /// The configuration's nested overrides of the occurrences below this
     /// one.
     pub nested: Vec<NestedOverride>,
@@ -418,10 +416,20 @@ pub struct Arrangement {
     pub id: ArrangementId,
     /// The product definition whose scope holds the arrangement.
     pub scope: ProductDefinitionId,
-    /// The arrangement's name.
-    pub name: NonBlankString,
-    /// What the arrangement overrides.
-    pub kind: ArrangementKind,
+    /// The arrangement's name. Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_name"
+    )]
+    pub name: Option<NonBlankString>,
+    /// What the arrangement overrides. Absent when the source states no kind.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_kind"
+    )]
+    pub kind: Option<ArrangementKind>,
     /// The configuration the arrangement belongs to. `None` is an arrangement
     /// available in every configuration.
     #[serde(
@@ -447,6 +455,14 @@ pub struct Arrangement {
         deserialize_with = "deserialize_native_ref"
     )]
     pub native_ref: Option<String>,
+}
+
+impl Arrangement {
+    /// Whether this arrangement stands in for `other` because both state the same kind.
+    /// An arrangement that states no kind replaces nothing.
+    pub(crate) fn replaces(&self, other: &Self) -> bool {
+        self.kind.is_some() && self.kind == other.kind
+    }
 }
 
 /// What an arrangement overrides.
@@ -557,12 +573,13 @@ cadmpeg_core::named_optional_field!(deserialize_expression<T>, T, "expression");
 cadmpeg_core::named_optional_field!(deserialize_flexible<T>, T, "flexible");
 cadmpeg_core::named_optional_field!(deserialize_grounded<T>, T, "grounded");
 cadmpeg_core::named_optional_field!(deserialize_label<T>, T, "label");
+cadmpeg_core::named_optional_field!(deserialize_kind<T>, T, "kind");
+cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_parent<T>, T, "parent");
 cadmpeg_core::named_optional_field!(deserialize_position<T>, T, "position");
 cadmpeg_core::named_optional_field!(deserialize_part_number<T>, T, "part_number");
 cadmpeg_core::named_optional_field!(deserialize_prototype<T>, T, "prototype");
-cadmpeg_core::named_optional_field!(deserialize_representation<T>, T, "representation");
 cadmpeg_core::named_optional_field!(deserialize_source_name<T>, T, "source_name");
 cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_target<T>, T, "target");

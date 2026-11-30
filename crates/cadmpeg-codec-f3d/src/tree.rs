@@ -567,7 +567,6 @@ pub(crate) fn own_once(
             .collect::<Vec<_>>();
         occurrence.visible = common(values.iter().map(|value| value.visible));
         occurrence.suppressed = common(values.iter().map(|value| value.suppressed));
-        occurrence.representation = common(values.iter().map(|value| value.representation.clone()));
         occurrence.overrides.clear();
         stated_at.insert(canonical, stated.len());
         stated.push(occurrence);
@@ -591,15 +590,7 @@ pub(crate) fn own_once(
         let suppressed = value
             .suppressed
             .filter(|_| value.suppressed != base.suppressed);
-        let representation = value
-            .representation
-            .clone()
-            .filter(|_| value.representation != base.representation);
-        if transform.is_none()
-            && visible.is_none()
-            && suppressed.is_none()
-            && representation.is_none()
-        {
+        if transform.is_none() && visible.is_none() && suppressed.is_none() {
             continue;
         }
         let mut chain = Vec::new();
@@ -635,7 +626,6 @@ pub(crate) fn own_once(
                     transform: None,
                     suppressed: None,
                     visible: None,
-                    representation: None,
                 });
                 position
             }
@@ -644,7 +634,6 @@ pub(crate) fn own_once(
         entry.transform = entry.transform.or(transform);
         entry.visible = entry.visible.or(visible);
         entry.suppressed = entry.suppressed.or(suppressed);
-        entry.representation = entry.representation.take().or(representation);
     }
     for (top, entries) in overrides {
         if let Some(&at) = stated_at.get(&top) {
@@ -1238,7 +1227,6 @@ pub(crate) fn expand(
             copy.transform = entry.transform.or(copy.transform);
             copy.visible = entry.visible.or(copy.visible);
             copy.suppressed = entry.suppressed.or(copy.suppressed);
-            copy.representation = entry.representation.clone().or(copy.representation.take());
         }
         if pending.parent.is_some() {
             if let Some(&owner) = cadmpeg_ir::products::owner(definitions, &occurrence.id)
