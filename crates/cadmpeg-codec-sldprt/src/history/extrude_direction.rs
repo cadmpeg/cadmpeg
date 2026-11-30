@@ -55,51 +55,11 @@ pub(crate) fn reversal_flag(properties: &BTreeMap<NonBlankString, String>) -> bo
         == Some(true)
 }
 
-/// The reversal flag the encoder writes for `feature`: the flag its record
-/// states, cleared where an edit cleared the reversal the decoder read.
-pub(crate) fn written_reversal_flag(feature: &Feature) -> bool {
-    reversal_flag(&feature.source_properties) && !cleared_reversal(feature)
-}
-
-/// The JSON pointer of the travel in `definition`, the wire form of a
-/// feature definition, where it is an extrusion: with [`REVERSE_DECODED`],
-/// what [`retain_contradicted_directions`] and [`settle_reversal`] settle
-/// against the stored solid over the reversal flag the record states.
-pub(crate) fn settled_travel(definition: &serde_json::Value) -> Option<&'static str> {
-    let kind = |pointer: &str| {
-        definition
-            .pointer(pointer)
-            .and_then(serde_json::Value::as_str)
-    };
-    match kind("/kind")? {
-        "operation" if kind("/value/kind") == Some("extrude") => Some("/value/value/direction"),
-        "post_process" if kind("/value/operation/kind") == Some("extrude") => {
-            Some("/value/operation/value/direction")
-        }
-        _ => None,
-    }
-}
-
 /// Whether the decoder left the reversal flag of `properties` unread.
 pub(crate) fn reversal_unread(properties: &BTreeMap<NonBlankString, String>) -> bool {
     properties
         .get(REVERSE_DECODED)
         .is_some_and(|value| value == "false")
-}
-
-/// Whether an edit cleared the reversal that the decoder read: `feature`
-/// travels along its profile normal over a reversal flag `1` that the
-/// decoder read as its travel.
-pub(crate) fn cleared_reversal(feature: &Feature) -> bool {
-    reversal_flag(&feature.source_properties)
-        && !reversal_unread(&feature.source_properties)
-        && matches!(
-            feature.evaluation.definition().operation(),
-            FeatureOperation::Extrude {
-                direction: ExtrudeDirection::ProfileNormal {},
-                ..
-            }
-        )
 }
 
 /// Marks a projected extrusion that travels along its profile normal over a
@@ -180,15 +140,6 @@ fn witness(ir: &CadIr, probes: &[Feature], work: &WorkBudget) -> Option<Witness>
     evidence(ir, work, reversed)
 }
 
-pub(crate) fn contradicted_features(ir: &CadIr) -> HashSet<FeatureId> {
-    let work = WorkBudget::new(MAX_WITNESS_WORK);
-    witness(ir, &[], &work).map_or_else(HashSet::new, |witness| {
-        matching(&ir.model, &work, |feature| {
-            verdict(&ir.model, feature, &witness, &work) == Some(false)
-        })
-    })
-}
-
 /// The features of `model` that `test` holds for, while `work` lasts.
 fn matching(
     model: &Model,
@@ -210,8 +161,6 @@ fn matching(
 /// What [`retain_contradicted_directions`] changed.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Retained {
-    /// Whether a feature changed.
-    pub(crate) changed: bool,
     /// The decoded reversals that the solid contradicts, each named by its
     /// feature name and id.
     pub(crate) reversals: Vec<String>,
@@ -327,120 +276,6 @@ fn active_verdicts(ir: &CadIr, probes: &[Feature], work: &WorkBudget) -> HashMap
     verdicts
 }
 
-/// Settles configuration states that the writer reads back from the lanes
-/// as the decoder settled them on decode, so that a part whose lanes no
-/// edit changed reads back to the states it decoded to. The model of `ir`
-/// is decoded and so already settled: the settlement is rebuilt from each
-/// model extrusion as it read before the decoder settled it, tested against
-/// the same solid, and applied by the decoder's own step.
-///
-/// The decoder's settlement changes a model extrusion's direction only, so
-/// each settled reading is recovered from what it left: a reversal the
-/// solid contradicts reads along the normal over an unread flag `1`, travel
-/// along the normal that the solid contradicts reads unresolved, and a
-/// two-direction reversal the end caps confirm reads reversed over a flag
-/// the decoder read. The model of `ir` is left as it is.
-pub(crate) fn settle_projected_configurations(ir: &mut CadIr) {
-    if ir.model.configurations.is_empty() {
-        return;
-    }
-    let work = WorkBudget::new(MAX_WITNESS_WORK);
-    let mut settlement = Settlement::default();
-    let unsettled = ir
-        .model
-        .features
-        .iter()
-        .filter_map(unsettled_reading)
-        .collect::<Vec<_>>();
-    let readings = unsettled
-        .iter()
-        .map(|(feature, _)| feature.clone())
-        .collect::<Vec<_>>();
-    if let Some(witness) = (!readings.is_empty())
-        .then(|| witness(ir, &readings, &work))
-        .flatten()
-    {
-        for (feature, settled_by) in &unsettled {
-            let settled = match settled_by {
-                SettledBy::Contradiction => {
-                    verdict(&ir.model, feature, &witness, &work) == Some(false)
-                }
-                SettledBy::Confirmation => confirms(&ir.model, feature, &witness.caps, &work),
-            };
-            if !settled {
-                continue;
-            }
-            let original = feature.evaluation.definition().clone();
-            if reversed(&original) && *settled_by == SettledBy::Contradiction {
-                settlement.fallen.insert(feature.id.clone());
-            }
-            let step: Step = match settled_by {
-                SettledBy::Contradiction => retain,
-                SettledBy::Confirmation => reverse,
-            };
-            settlement.travel.push((feature.id.clone(), original, step));
-        }
-    }
-    // The decoder probes the active states of model extrusions that read
-    // along the normal before the settlement, which a fallen reversal did
-    // not.
-    let probes = active_reversals(ir)
-        .into_iter()
-        .filter(|probe| !settlement.fallen.contains(&probe.id))
-        .collect::<Vec<_>>();
-    settlement.active_verdicts = active_verdicts(ir, &probes, &work);
-    settle_configuration_states(ir, &settlement, &mut Retained::default());
-}
-
-/// How the decoder settled a model extrusion's travel.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SettledBy {
-    /// The solid contradicted the decoded travel.
-    Contradiction,
-    /// The end caps confirmed a two-direction reversal.
-    Confirmation,
-}
-
-/// A decoded model extrusion that the decoder may have settled, as it read
-/// before the settlement, with the test that settles it.
-fn unsettled_reading(feature: &Feature) -> Option<(Feature, SettledBy)> {
-    let FeatureOperation::Extrude {
-        direction, extent, ..
-    } = feature.evaluation.definition().operation()
-    else {
-        return None;
-    };
-    let flag = reversal_flag(&feature.source_properties);
-    let unread = reversal_unread(&feature.source_properties);
-    let (before, settled_by) = match (direction, extent) {
-        (ExtrudeDirection::ProfileNormal {}, ExtrudeExtent::OneSided { .. }) if flag && unread => (
-            ExtrudeDirection::ReversedProfileNormal {},
-            SettledBy::Contradiction,
-        ),
-        (ExtrudeDirection::Unresolved {}, ExtrudeExtent::OneSided { .. }) => {
-            (ExtrudeDirection::ProfileNormal {}, SettledBy::Contradiction)
-        }
-        (ExtrudeDirection::ReversedProfileNormal {}, ExtrudeExtent::TwoSided { .. })
-            if flag && !unread =>
-        {
-            (ExtrudeDirection::ProfileNormal {}, SettledBy::Confirmation)
-        }
-        _ => return None,
-    };
-    let mut reading = feature.clone();
-    reading.evaluation.edit(|definition, _| {
-        if let FeatureDefinition::Operation(FeatureOperation::Extrude { direction, .. }) =
-            definition
-        {
-            *direction = before;
-        }
-    });
-    if settled_by == SettledBy::Confirmation {
-        set_unread(&mut reading, true);
-    }
-    Some((reading, settled_by))
-}
-
 /// The feature's name and id, or its id where it has no name.
 pub(crate) fn label(feature: &Feature) -> String {
     feature.name.as_ref().map_or_else(
@@ -469,15 +304,12 @@ fn settle_travel(
         };
         let original = feature.evaluation.definition().clone();
         feature.evaluation.edit(|definition, _| settle(definition));
-        retained.changed |= original != *feature.evaluation.definition();
         if reversed(&original) {
             retained.reversals.push(label(feature));
             settlement.fallen.insert(feature.id.clone());
             set_unread(feature, true);
-            retained.changed = true;
         } else if confirmed.contains(&feature.id) {
             set_unread(feature, false);
-            retained.changed = true;
         }
         settlement
             .travel

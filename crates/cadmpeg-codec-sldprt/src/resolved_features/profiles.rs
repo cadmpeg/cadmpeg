@@ -130,11 +130,6 @@ impl ExactProfiles {
         self.0.insert(lane.to_owned(), profiles);
     }
 
-    /// Keep the lanes for which `keep` holds.
-    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
-        self.0.retain(|lane, _| keep(lane));
-    }
-
     fn of(&self, lane: &str) -> Option<&[crate::carchive::SketchProfile]> {
         self.0.get(lane).map(Vec::as_slice)
     }
