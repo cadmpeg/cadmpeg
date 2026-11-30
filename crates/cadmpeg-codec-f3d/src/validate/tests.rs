@@ -941,6 +941,7 @@ fn validation_checks_generic_sweep_group_carriers() {
                 values: crate::test_support::reals([0.0; 6]).to_vec(),
                 record_indexes: vec![11, 12, 13, 14, 15, 16],
                 value_offsets: vec![0; 6],
+                orientation: None,
             },
         ));
         scope

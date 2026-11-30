@@ -112,6 +112,7 @@ pub(super) fn fixed_kind_path_operations(
                 value_offsets: (0..6)
                     .map(|ordinal| u64_from_index(sweep_scalar_start + ordinal * 111 + 40))
                     .collect(),
+                orientation: None,
             }
         ))
     );
@@ -172,6 +173,7 @@ pub(super) fn fixed_kind_path_operations(
                 value_offsets: (0..6)
                     .map(|ordinal| u64_from_index(sweep_scalar_start + ordinal * 111 + 40))
                     .collect(),
+                orientation: None,
             },
         ));
         sweep_scope
@@ -210,6 +212,7 @@ pub(super) fn fixed_kind_path_operations(
                 value_offsets: (0..6)
                     .map(|ordinal| u64_from_index(sweep_scalar_start + ordinal * 111 + 40))
                     .collect(),
+                orientation: None,
             },
         ));
         sweep_scope
@@ -362,6 +365,7 @@ pub(super) fn fixed_kind_path_operations(
                 value_offsets: (0..6)
                     .map(|ordinal| u64_from_index(sweep_scalar_start + ordinal * 111 + 40))
                     .collect(),
+                orientation: None,
             },
         ));
         sweep_scope

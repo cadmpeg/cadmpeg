@@ -11,6 +11,7 @@ use crate::design::feature_project::LoftPointSources;
 use crate::design::feature_project::ProjectInputs;
 use crate::ids::native_stream;
 use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::records::feature::path_features::DesignSweepOrientationKind;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::edge_identity::DesignEdgeIdentityOperand;
@@ -525,6 +526,17 @@ pub(in crate::design) fn project_fixed_sweep(
         }
         _ => return Ok(None),
     };
+    // A parallel section keeps its start orientation. The neutral orientation
+    // laws have no perpendicular form, so that stored value stays unstated.
+    let stored_orientation = match &scope.payload() {
+        crate::records::feature::scope::DesignScopePayload::Sweep(Some(
+            crate::records::feature::scope::DesignSweepScope {
+                construction: Some(construction),
+                ..
+            },
+        )) => construction.orientation.and_then(|stored| stored.kind()),
+        _ => None,
+    };
     let orientation = guide_surfaces
         .first()
         .map(|group| SweepOrientation::GuideSurface {
@@ -537,6 +549,10 @@ pub(in crate::design) fn project_fixed_sweep(
                 Some(selection) => selection,
                 None => FaceSelection::Native(group.id.clone()),
             },
+        })
+        .or(match stored_orientation {
+            Some(DesignSweepOrientationKind::Parallel) => Some(SweepOrientation::Fixed {}),
+            Some(DesignSweepOrientationKind::Perpendicular) | None => None,
         });
     Ok(Some(FeatureDefinition::Operation(
         FeatureOperation::Sweep {

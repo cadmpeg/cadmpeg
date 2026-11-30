@@ -28,6 +28,7 @@ fn sweep_input() -> (
                         .to_vec(),
                     record_indexes: vec![0; 6],
                     value_offsets: vec![128; 6],
+                    orientation: None,
                 }),
                 sweep_profile: None,
             }));
@@ -57,6 +58,30 @@ fn sweep_projects_profile_and_path() {
             .unwrap(),
         FeatureDefinition::Operation(FeatureOperation::Sweep { .. })
     ));
+}
+
+#[test]
+fn sweep_projects_a_parallel_orientation_as_a_fixed_frame() {
+    use crate::records::feature::path_features::DesignSweepOrientation;
+    use cadmpeg_ir::features::sweeps::SweepOrientation;
+    for (value, expected) in [(1, Some(SweepOrientation::Fixed {})), (2, None)] {
+        let (mut scope, groups) = sweep_input();
+        if let crate::records::feature::scope::DesignScopePayloadMut::Sweep(Some(sweep)) =
+            scope.payload_mut()
+        {
+            sweep.construction.as_mut().unwrap().orientation =
+                Some(DesignSweepOrientation { value, offset: 0 });
+        }
+        let Some(FeatureDefinition::Operation(FeatureOperation::Sweep { orientation, .. })) =
+            crate::test_support::with_decode_context(|decode_ctx| {
+                project(decode_ctx, &scope, &groups)
+            })
+            .unwrap()
+        else {
+            panic!("expected a sweep")
+        };
+        assert_eq!(orientation, expected, "{value}");
+    }
 }
 
 #[test]
@@ -274,6 +299,7 @@ fn two_lane_sweep_projects_with_along_and_against_extents() {
                     values: vec![FiniteReal::new(1.0).unwrap(), FiniteReal::new(0.0).unwrap()],
                     record_indexes: vec![97580, 97583],
                     value_offsets: vec![1_152_647, 1_152_971],
+                    orientation: None,
                 }),
                 sweep_profile: None,
             }));

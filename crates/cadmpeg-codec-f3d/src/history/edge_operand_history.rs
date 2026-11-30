@@ -525,7 +525,15 @@ pub(super) fn bind_historical_edge_operand<'a>(
             crate::design::edge_resolve::unique_incidence_edge_shared_by_reference_faces(
                 &operand.recipe_selectors,
                 reference_edge_sets.iter().map(Vec::as_slice),
-            );
+            )
+            .or_else(|| {
+                side_one_recipe_edge(
+                    operand.recipe_structure.as_ref(),
+                    &operand.recipe_reference_contexts,
+                    &operand.recipe_selectors,
+                    &operand.preceding_boundary_edge_slots,
+                )
+            });
         return Ok(false);
     }
     if crate::design::design_feature_family(&scope.kind())

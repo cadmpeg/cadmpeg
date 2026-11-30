@@ -509,7 +509,7 @@ fn project_one(
     }
     note(
         F3dLossCode::FeatureSweepPathTangentAssumedFalse,
-        "the undecoded path-tangent control is assumed false",
+        "no stored path-tangent control exists, so it is assumed false",
     );
     note(
         F3dLossCode::FeatureSweepLinearizeAssumedFalse,

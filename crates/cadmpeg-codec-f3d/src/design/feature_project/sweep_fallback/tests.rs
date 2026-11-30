@@ -346,6 +346,7 @@ fn sheet_mode_requires_known_new_body_operation() {
                                 .to_vec(),
                             record_indexes: vec![20, 21, 22, 23, 24, 25],
                             value_offsets: vec![540, 655, 770, 885, 1000, 1115],
+                            orientation: None,
                         },
                     ),
                     sweep_profile: None,
