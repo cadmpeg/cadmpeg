@@ -28,8 +28,8 @@ fn saved_spline_loss_joins_lane_records() {
 
 #[test]
 fn revolved_nurbs_surface_sweeps_the_directrix_through_nine_columns() {
+    use crate::decode::operation::RevolutionAxis;
     use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-    use cadmpeg_ir::features::revolve::RevolutionAxis;
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
     use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -44,7 +44,6 @@ fn revolved_nurbs_surface_sweeps_the_directrix_through_nine_columns() {
     let axis = RevolutionAxis {
         origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite origin"),
         direction: FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).expect("axis direction"),
-        reference: None,
     };
     let surface = super::revolved_nurbs_surface(
         &directrix,
@@ -196,9 +195,9 @@ fn malformed_saved_spline_reports_transfer_loss() {
 
 #[test]
 fn numerical_followup_revolution_refuses_skew_line_specialization() {
+    use crate::decode::operation::RevolutionAxis;
     use crate::decode::section::SectionGeometry;
     use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-    use cadmpeg_ir::features::revolve::RevolutionAxis;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
     for radius in [2e-10, 2.] {
         let axis = RevolutionAxis {
@@ -206,7 +205,6 @@ fn numerical_followup_revolution_refuses_skew_line_specialization() {
                 .expect("valid finite regression fixture"),
             direction: FeatureDirection3::new(Vector3::new(0., 0., 1.))
                 .expect("valid finite regression fixture"),
-            reference: None,
         };
         let transform = crate::placement::FeatureSectionTransform::new(
             1,
