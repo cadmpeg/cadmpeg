@@ -6,13 +6,14 @@ use super::{
 };
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::selections::{FaceSelection, GeneratedFaceRef};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId};
 use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Face, Loop as IrLoop, Region, Sense, Shell};
 use std::collections::BTreeMap;
 
-use super::{insert_feature_parameter, insert_feature_source_property, replace_feature_parameter};
+use super::insert_feature_source_property;
+use crate::decode::feature_record::FeatureRecord;
+use crate::decode::operation::{Operand, Operation, Thicken};
+use crate::decode::source_carriers::SourceUnitCarriers;
 
 #[test]
 fn section_feature_lookups_keep_unique_source_selection() {
@@ -56,23 +57,6 @@ fn section_feature_lookups_keep_unique_source_selection() {
         .push(scan.features.definitions[0].clone());
     assert_eq!(super::owned_section_feature_id(&scan, 17), None);
     assert!(super::section_definition_for_history_feature(&scan, 40).is_none());
-}
-
-#[test]
-fn feature_parameter_keeps_duplicate_suffix_and_direct_replacement() {
-    let mut parameters = BTreeMap::new();
-    insert_feature_parameter(&mut parameters, "choice.value", "a");
-    insert_feature_parameter(&mut parameters, "choice.value", "b");
-    insert_feature_parameter(&mut parameters, "choice.value", "c");
-    replace_feature_parameter(&mut parameters, "choice.value", "z");
-    assert_eq!(
-        parameters.into_iter().collect::<Vec<_>>(),
-        vec![
-            ("choice.value".into(), "z".into()),
-            ("choice.value#2".into(), "b".into()),
-            ("choice.value#3".into(), "c".into()),
-        ]
-    );
 }
 
 #[test]
@@ -142,11 +126,30 @@ fn generated_edge_outputs_follow_producer_history_before_ir_feature_insertion() 
 
     assert_eq!(
         crate::decode::with_service_context(
-            |ctx| FeatureOutputIndex::new(&scan, &ir).output_bodies(ctx, 10)
+            |ctx| FeatureOutputIndex::new(&scan, &ir, &[]).output_bodies(ctx, 10)
         )
         .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:feature:extrusion#70:body".to_string()).expect("identity grammar")]
     );
+}
+
+/// A feature whose operand is a face of the result of feature 50.
+fn thickened_feature() -> SourceUnitCarriers {
+    let id = |id| cadmpeg_ir::features::FeatureId::mint(id).expect("identity grammar");
+    let mut carriers = SourceUnitCarriers::default();
+    carriers
+        .admit_feature(FeatureRecord::new(
+            id("creo:model:feature#10"),
+            Operation::Thicken(Thicken {
+                faces: Operand::generated(
+                    vec![(id("creo:model:feature#50"), 7)],
+                    "creo:generated-face#7".to_string(),
+                ),
+                offset: None,
+            }),
+        ))
+        .expect("feature admission");
+    carriers
 }
 
 #[test]
@@ -163,41 +166,15 @@ fn generated_face_outputs_follow_producer_history_after_feature_insertion() {
         native_ref: None,
         unstated: None,
     });
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("creo:model:feature#10")
-            .expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::thicken(
-                FaceSelection::generated(
-                    vec![GeneratedFaceRef::new(
-                        cadmpeg_ir::features::FeatureId::mint("creo:model:feature#50")
-                            .expect("identity grammar"),
-                        "surface#7".to_string(),
-                    )
-                    .expect("valid test fixture")],
-                    "creo:generated-face#7".to_string(),
-                )
-                .expect("valid test fixture"),
-                None,
-                None,
-            )),
-        ),
-        native_ref: None,
-    });
+    let mut carriers = thickened_feature();
 
     assert_eq!(
-        crate::decode::with_service_context(
-            |ctx| FeatureOutputIndex::new(&scan, &ir).output_bodies(ctx, 10)
+        crate::decode::with_service_context(|ctx| FeatureOutputIndex::new(
+            &scan,
+            &ir,
+            carriers.features()
         )
+        .output_bodies(ctx, 10))
         .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:feature:extrusion#50:body".to_string()).expect("identity grammar")]
     );
@@ -207,13 +184,14 @@ fn generated_face_outputs_follow_producer_history_after_feature_insertion() {
             ctx,
             &scan,
             &mut ir,
+            &mut carriers,
             &BTreeMap::new(),
             &mut Vec::new(),
         )
     })
     .expect("the fixture feature links reconcile");
     assert_eq!(
-        *ir.model.features[0].evaluation.outputs(),
+        carriers.features()[0].outputs,
         vec![BodyId::mint("creo:feature:extrusion#50:body".to_string()).expect("identity grammar")]
     );
 }
@@ -274,41 +252,15 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
         tolerance: None,
         native_ref: None,
     });
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("creo:model:feature#10")
-            .expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::thicken(
-                FaceSelection::generated(
-                    vec![GeneratedFaceRef::new(
-                        cadmpeg_ir::features::FeatureId::mint("creo:model:feature#50")
-                            .expect("identity grammar"),
-                        "surface#7".to_string(),
-                    )
-                    .expect("valid test fixture")],
-                    "creo:generated-face#7".to_string(),
-                )
-                .expect("valid test fixture"),
-                None,
-                None,
-            )),
-        ),
-        native_ref: None,
-    });
+    let carriers = thickened_feature();
 
     assert_eq!(
-        crate::decode::with_service_context(
-            |ctx| FeatureOutputIndex::new(&scan, &ir).output_bodies(ctx, 10)
+        crate::decode::with_service_context(|ctx| FeatureOutputIndex::new(
+            &scan,
+            &ir,
+            carriers.features()
         )
+        .output_bodies(ctx, 10))
         .expect("compute the feature output bodies"),
         vec![
             BodyId::mint("creo:generated:result#10".to_string()).expect("identity grammar"),
@@ -322,9 +274,12 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
         RegionId::mint("creo:ambiguous:region#10".to_string()).expect("identity grammar"),
     ));
     assert_eq!(
-        crate::decode::with_service_context(
-            |ctx| FeatureOutputIndex::new(&scan, &duplicate_shell).output_bodies(ctx, 10)
+        crate::decode::with_service_context(|ctx| FeatureOutputIndex::new(
+            &scan,
+            &duplicate_shell,
+            carriers.features()
         )
+        .output_bodies(ctx, 10))
         .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:feature:extrusion#50:body".to_string()).expect("identity grammar")]
     );
@@ -338,22 +293,19 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
     assert_eq!(
         crate::decode::with_service_context(|ctx| FeatureOutputIndex::new(
             &scan,
-            &duplicate_region
+            &duplicate_region,
+            carriers.features()
         )
         .output_bodies(ctx, 10))
         .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:feature:extrusion#50:body".to_string()).expect("identity grammar")]
     );
 
-    let mut duplicate_feature = ir.clone();
-    let feature = duplicate_feature.model.features[0].clone();
-    duplicate_feature.model.features.push(feature);
+    let features = [carriers.features(), carriers.features()].concat();
     assert_eq!(
-        crate::decode::with_service_context(|ctx| FeatureOutputIndex::new(
-            &scan,
-            &duplicate_feature
+        crate::decode::with_service_context(
+            |ctx| FeatureOutputIndex::new(&scan, &ir, &features).output_bodies(ctx, 10)
         )
-        .output_bodies(ctx, 10))
         .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:generated:result#10".to_string()).expect("identity grammar")]
     );

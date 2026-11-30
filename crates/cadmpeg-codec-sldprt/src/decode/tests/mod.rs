@@ -2,7 +2,8 @@
 //! Design-loss and geometry-report tests for SLDPRT decode.
 
 fn empty_report(geometry_transferred: bool) -> cadmpeg_ir::codec::DecodeBody {
-    cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::full(
+    cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+        cadmpeg_core::decode::DecodeDepth::Design,
         geometry_transferred,
     ))
 }

@@ -3973,7 +3973,7 @@ fn build_ir(
         linear,
     )?;
     let pmi_dimensions = crate::pmi::dimensions(ctx, scan, &mut annotations, &mut pmi_losses)?;
-    let (parameter_histories, configuration_samples) = project_design_history(
+    let design_history = project_design_history(
         ctx,
         &mut ir,
         DesignHistoryInput {
@@ -4857,9 +4857,11 @@ fn build_ir(
             &mut ir,
             crate::design_v11::Part {
                 histories: &native.feature_histories,
-                parameter_histories: &parameter_histories,
-                configuration_samples: &configuration_samples,
+                parameter_histories: &design_history.parameter_histories,
+                configuration_samples: &design_history.configuration_samples,
                 lanes: &native.feature_input_lanes,
+                datums: &design_history.datums,
+                configuration_datums: &design_history.configuration_datums,
                 configuration_maps: &configuration_maps,
                 bodies: current_bodies,
                 persistent: crate::design_v11::Persistent {
@@ -5353,7 +5355,10 @@ fn build_geometry_report(
     append_swift_pmi_losses(ctx, scan, &mut losses)?;
     classification.append_losses(&mut losses);
     Ok(DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        ),
         coverage: crate::archive::coverage(scan, ctx)?,
         losses,
         notes,
@@ -5590,6 +5595,17 @@ struct DesignHistoryInput<'a> {
     pmi_dimensions: &'a [crate::records::PmiDimension],
 }
 
+/// What the design reads of the history with the lanes.
+struct DesignHistory {
+    parameter_histories: Vec<crate::records::FeatureHistory>,
+    configuration_samples: crate::history::configuration::ConfigurationSamples,
+    datums: crate::resolved_features::datums::Datums,
+    configuration_datums: Vec<(
+        cadmpeg_ir::features::ConfigurationId,
+        crate::resolved_features::datums::Datums,
+    )>,
+}
+
 fn project_design_history(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -5597,13 +5613,7 @@ fn project_design_history(
     scan: &ContainerScan,
     form_padding: Option<usize>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<
-    (
-        Vec<crate::records::FeatureHistory>,
-        crate::history::configuration::ConfigurationSamples,
-    ),
-    cadmpeg_core::CodecError,
-> {
+) -> Result<DesignHistory, cadmpeg_core::CodecError> {
     let DesignHistoryInput {
         histories,
         lanes,
@@ -5613,17 +5623,19 @@ fn project_design_history(
     let mut semantic_projection = histories.to_vec();
     let scene_feature_classes = crate::tessellation::scene_feature_classes(scan);
     crate::history::enrich_scene_classes(&mut semantic_projection, &scene_feature_classes);
-    losses.extend(crate::history::configuration::enrich_history_semantic(
+    let (datums, notes) = crate::history::configuration::enrich_history_semantic(
         ctx,
         &mut semantic_projection,
         lanes,
         pmi_dimensions,
         crate::history::configuration::HistoryEnrichment::Read,
         length_unit,
-    )?);
+    )?;
+    losses.extend(notes);
     ir.model.semantic_annotations =
         crate::history::project::project_semantic_notes(&semantic_projection)?;
-    crate::history::project::project_feature_model(&semantic_projection)?
+    losses.extend(datums.offset_sides.losses());
+    crate::history::project::project_feature_model(&semantic_projection, &datums)?
         .install(&mut ir.model, losses)?;
     crate::resolved_features::bindings::bind_pattern_inputs(
         &mut ir.model.features,
@@ -5701,7 +5713,12 @@ fn project_design_history(
             )),
         );
     }
-    Ok((parameter_projection, projection.observed))
+    Ok(DesignHistory {
+        parameter_histories: parameter_projection,
+        configuration_samples: projection.observed,
+        datums,
+        configuration_datums: projection.datums,
+    })
 }
 
 fn parameter_identity_lanes(
@@ -6743,7 +6760,10 @@ fn build_container_report(
     classification.append_losses(&mut losses);
 
     Ok(DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(false),
+        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            false,
+        ),
         coverage: crate::archive::coverage(scan, ctx)?,
         losses,
         notes,

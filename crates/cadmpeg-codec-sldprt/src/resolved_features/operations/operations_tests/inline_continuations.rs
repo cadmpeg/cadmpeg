@@ -147,8 +147,11 @@ fn compact_join_requires_a_declared_ordinary_class_for_a_nonzero_continuation() 
             configurations: Vec::new(),
             features: vec![native],
         }];
-        let mut features = crate::history::project::project_features(&histories)
-            .expect("synthetic extrusion projects");
+        let mut features = crate::history::project::project_features(
+            &histories,
+            &crate::resolved_features::datums::Datums::default(),
+        )
+        .expect("synthetic extrusion projects");
         if default_join {
             assert!(crate::history::classify::has_default_extrusion_operation(
                 &histories[0].features[0]

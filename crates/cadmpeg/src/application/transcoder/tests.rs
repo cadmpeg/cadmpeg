@@ -326,7 +326,7 @@ impl cadmpeg_ir::codec::write::EncoderBackend for NotImplementedEncoder {
     const FORMAT: cadmpeg_ir::codec::FormatId =
         cadmpeg_ir::codec::FormatId::new("notimplementedtest");
     const NAME: &'static str = "test";
-    const REQUEST: cadmpeg_core::decode::DecodeDepth = cadmpeg_core::decode::DecodeDepth::Full;
+    const REQUEST: cadmpeg_core::decode::DecodeDepth = cadmpeg_core::decode::DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = cadmpeg_ir::codec::write::target::DialectFree;
     const TARGET: Self::Target = cadmpeg_ir::codec::write::target::DialectFree;
@@ -723,8 +723,10 @@ fn a_design_arena_error_does_not_refuse_a_step_export_under_reject_errors() {
         parameters,
         spreadsheets,
         sheet_metal_rules,
+        programs,
         configurations,
         arrangements,
+        publications,
         evaluations,
     );
     assert!(
@@ -1003,7 +1005,7 @@ fn an_output_extension_that_names_a_dialect_selects_it() {
 fn empty_decode_report() -> cadmpeg_ir::report::decode::DecodeReport {
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
         "identity": {"kind": "unclassified", "format": "test"},
-        "transfer": {"kind": "full", "geometry_transferred": false},
+        "transfer": {"kind": "design", "geometry_transferred": false},
         "coverage": {},
         "losses": [],
         "notes": [],

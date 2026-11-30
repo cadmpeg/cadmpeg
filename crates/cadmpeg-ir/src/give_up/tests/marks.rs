@@ -184,3 +184,77 @@ fn a_lost_body_marks_its_definition_and_its_scope() {
         .any(|definition| definition.unstated.is_some() && definition.bodies.is_empty()));
     assert_eq!(error_messages(&ir), Vec::<String>::new());
 }
+
+fn process_id<T>(kind: &str, key: &str) -> T
+where
+    T: TryFrom<String>,
+    T::Error: std::fmt::Debug,
+{
+    T::try_from(format!("test:process:{kind}#{key}")).unwrap()
+}
+
+/// A setup and a program that list an operation lose that step and keep the
+/// others when the operation is given up. The same mark drops an optional
+/// machine from each.
+#[test]
+fn a_setup_and_a_program_lose_a_listed_record() {
+    use crate::process::setup::{ProgramStep, Step};
+    use crate::validate::process::fixture::document;
+
+    let mill: crate::design::ids::OperationId = process_id("operation", "mill");
+    let mut ir = document();
+    ir.process.programs[0]
+        .steps
+        .push(ProgramStep::Operation(mill.clone()));
+    ir.finalize();
+    assert_eq!(error_messages(&ir), Vec::<String>::new());
+
+    let outcome = lose(&mut ir, &seed("process", "operations", mill.as_str()));
+    assert!(
+        !ir.process
+            .operations
+            .iter()
+            .any(|operation| operation.id.as_str() == mill.as_str()),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        outcome.marked,
+        BTreeSet::from([
+            process_id::<String>("setup", "1"),
+            process_id::<String>("program", "1"),
+        ])
+    );
+    let setup = &ir.process.setups[0];
+    assert_eq!(setup.unstated, Some(Unstated::Members));
+    assert_eq!(
+        setup.steps,
+        vec![Step::Folder {
+            name: Some("holes".to_owned()),
+            steps: vec![Step::Operation(process_id("operation", "dogbone"))],
+        }]
+    );
+    let program = &ir.process.programs[0];
+    assert_eq!(program.unstated, Some(Unstated::Members));
+    assert_eq!(
+        program.steps,
+        vec![ProgramStep::Setup(process_id("setup", "1"))]
+    );
+    assert_eq!(error_messages(&ir), Vec::<String>::new());
+
+    let mut ir = document();
+    let machine: String = process_id("machine", "1");
+    let outcome = lose(&mut ir, &seed("process", "machines", &machine));
+    assert_eq!(
+        outcome.marked,
+        BTreeSet::from([
+            process_id::<String>("setup", "1"),
+            process_id::<String>("program", "1"),
+        ])
+    );
+    assert!(ir.process.machines.is_empty());
+    assert_eq!(ir.process.setups[0].machine, None);
+    assert_eq!(ir.process.setups[0].unstated, Some(Unstated::Members));
+    assert_eq!(ir.process.programs[0].machine, None);
+    assert_eq!(ir.process.programs[0].unstated, Some(Unstated::Members));
+    assert_eq!(error_messages(&ir), Vec::<String>::new());
+}

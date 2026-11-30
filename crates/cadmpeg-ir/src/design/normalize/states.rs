@@ -2,8 +2,8 @@
 //! The positions of §5.3 and the instance-target `state` of §8.
 //!
 //! `After(Container(c))` of an ordered container `c` is the state at `c`'s
-//! rollback position, so an evaluation's `of`, an evaluation's
-//! state base, a current state, and a `StateRef` name
+//! rollback position, so an evaluation's `of`, a state base (of an
+//! evaluation or of a process state), a current state, and a `StateRef` name
 //! that state through its member: `After` the nearest feature of `c` before
 //! the rollback, else `Start(c)`. A target into a state that `state: None`
 //! reaches has `state: None` (§8): with no path, a current state of its
@@ -24,12 +24,13 @@ use crate::design::evaluation::StateBase;
 use crate::design::ids::ContainerId;
 use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::design::selection::OccurrencePath;
-use crate::document::{CadIr, Design, Model};
+use crate::document::{CadIr, Design, Model, Process};
 use crate::features::ConfigurationId;
 use crate::ids::ProductDefinitionId;
 use crate::physics::solver::SolverValue;
 use crate::pmi::{PmiDefinition, PmiDimensionKind, PmiTarget};
 use crate::presentation::{PresentationItem, PresentationLayer};
+use crate::process::state::ProcessBase;
 use crate::references::{InstanceTarget, ReferenceTarget};
 
 /// What the position and target rules read of the design, gathered before
@@ -492,6 +493,18 @@ impl States {
         for scope in &mut design.scopes {
             for current in &mut scope.current {
                 self.position(&mut current.at);
+            }
+        }
+    }
+
+    /// Spells the design state base of every process state through its
+    /// member.
+    pub(super) fn normalize_process(&self, process: &mut Process) {
+        for state in &mut process.states {
+            if let Some(content) = &mut state.content {
+                if let ProcessBase::Design(StateBase::Current(position)) = &mut content.base {
+                    self.position(position);
+                }
             }
         }
     }

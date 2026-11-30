@@ -1,56 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::history::project::project_features;
-use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureSource};
+use crate::records::FeatureInputLane;
 use crate::resolved_features::curves::lane_sketch_plane_frames;
+use crate::resolved_features::datums::{Plane, PlaneFace, PlaneFaceIdentity};
 use crate::resolved_features::holes::coplanar_plane_frames;
+use crate::test_support::datums::{frame, history, placed, plane_record};
 use cadmpeg_ir::features::datums::DatumPlaneReference;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, PrincipalPlane};
 use cadmpeg_ir::math::{Point3, Vector3};
-use std::collections::BTreeMap;
 
 fn front_offset_pair(distance: f64) {
-    let native = |id: &str, source, ordinal, name: &str| Feature {
-        id: id.into(),
-        parent: "history".into(),
-        xml_tag: "RefPlane".into(),
-        tree_parent: None,
-        source_id: FeatureSource::from_value(source),
-        ordinal,
-        name: name.into(),
-        kind: String::new(),
-        input_class: Some("moRefPlane_c".into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
-    };
-    let principal = native("sldprt:history:feature#0:front", 2, 0, "Front");
-    let mut offset = native("sldprt:history:feature#0:offset", 7, 1, "Offset");
-    offset.parameters.insert(
-        cadmpeg_core::nonblank_literal!("D1"),
-        format!("{distance}mm"),
-    );
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        format!("0mm,0mm,{distance}mm"),
-    );
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "0,0,1".into());
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "1,0,0".into());
-    let mut history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![principal, offset],
-    };
+    let principal = plane_record("sldprt:history:feature#0:front", 2, 0, None);
+    let d1 = format!("{distance}mm");
+    let offset = plane_record("sldprt:history:feature#0:offset", 7, 1, Some(&d1));
+    let histories = [history(vec![principal, offset])];
     let lane = FeatureInputLane {
         id: "lane".into(),
         configuration: None,
@@ -68,14 +32,17 @@ fn front_offset_pair(distance: f64) {
         sketch_entities: Vec::new(),
     };
     for explicit_reference in [false, true] {
-        if explicit_reference {
-            let reference = history.features[0].id.clone();
-            history.features[1]
-                .properties
-                .insert(cadmpeg_core::nonblank_literal!("Reference"), reference);
-        }
-        let histories = [history.clone()];
-        let features = project_features(&histories).expect("synthetic history");
+        let plane = Plane {
+            frame: Some(frame(
+                [0.0, 0.0, distance],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+            )),
+            source: explicit_reference.then(|| histories[0].features[0].id.clone()),
+            ..Plane::default()
+        };
+        let datums = placed(&histories, [("sldprt:history:feature#0:offset", plane)]);
+        let features = project_features(&histories, &datums).expect("synthetic history");
         assert!(matches!(
             features[0].evaluation.definition(),
             FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane {
@@ -117,66 +84,26 @@ fn negative_front_datum_offset_matches_opposite_side() {
 
 #[test]
 fn serialized_support_offset_preserves_model_frame_and_polarity() {
-    let native = |id: &str, source, ordinal| Feature {
-        id: id.into(),
-        parent: "history".into(),
-        xml_tag: "ReferencePlane".into(),
-        tree_parent: None,
-        source_id: FeatureSource::from_value(source),
-        ordinal,
-        name: id.into(),
-        kind: String::new(),
-        input_class: Some("moRefPlane_c".into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
-    };
     for distance in [-6.0, 6.0] {
-        let front = native("sldprt:history:feature#0:front", 2, 0);
-        let mut offset = native("sldprt:history:feature#0:offset", 7, 1);
-        let top = native("sldprt:history:feature#0:top", 3, 2);
-        let right = native("sldprt:history:feature#0:right", 4, 3);
-        offset.parameters.insert(
-            cadmpeg_core::nonblank_literal!("D1"),
-            format!("{distance}mm"),
-        );
-        offset
-            .properties
-            .insert(cadmpeg_core::nonblank_literal!("Reference"), "3".into());
-        offset.properties.insert(
-            cadmpeg_core::nonblank_literal!("Origin"),
-            format!("0mm,{distance}mm,0mm"),
-        );
-        offset
-            .properties
-            .insert(cadmpeg_core::nonblank_literal!("Normal"), "0,1,0".into());
-        offset
-            .properties
-            .insert(cadmpeg_core::nonblank_literal!("UAxis"), "1,0,0".into());
-        offset.properties.insert(
-            cadmpeg_core::nonblank_literal!("ReferenceFaceOrigin"),
-            "0mm,0mm,0mm".into(),
-        );
-        offset.properties.insert(
-            cadmpeg_core::nonblank_literal!("ReferenceFaceNormal"),
-            "0,1,0".into(),
-        );
-        offset.properties.insert(
-            cadmpeg_core::nonblank_literal!("ReferenceFaceUAxis"),
-            "1,0,0".into(),
-        );
-        let histories = [FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![front, offset, top, right],
-        }];
-        let features = project_features(&histories).expect("synthetic serialized support frame");
+        let front = plane_record("sldprt:history:feature#0:front", 2, 0, None);
+        let d1 = format!("{distance}mm");
+        let offset = plane_record("sldprt:history:feature#0:offset", 7, 1, Some(&d1));
+        let top = plane_record("sldprt:history:feature#0:top", 3, 2, None);
+        let right = plane_record("sldprt:history:feature#0:right", 4, 3, None);
+        let plane = Plane {
+            frame: Some(frame(
+                [0.0, distance, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0],
+            )),
+            support: Some(frame([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0])),
+            source: Some(top.id.clone()),
+            ..Plane::default()
+        };
+        let histories = [history(vec![front, offset, top, right])];
+        let datums = placed(&histories, [("sldprt:history:feature#0:offset", plane)]);
+        let features =
+            project_features(&histories, &datums).expect("synthetic serialized support frame");
         // The stored source frame is the Top frame the reference names.
         assert!(matches!(
             features[1].evaluation.definition(),
@@ -225,98 +152,48 @@ fn serialized_support_offset_preserves_model_frame_and_polarity() {
     }
 }
 
-/// Projects a Front offset plane at `D1 = 6mm` whose single stored frame lies
-/// at `stored_origin`, and returns its distance and the loss codes installed.
-fn offset_plane_with_stored_origin(
-    stored_origin: &str,
-) -> (f64, Vec<cadmpeg_ir::report::loss::LossKind>) {
-    offset_plane_with_properties(stored_origin, &[])
-}
-
-/// Projects the Front offset plane of [`offset_plane_with_stored_origin`]
-/// with the further stored properties `extra`.
-fn offset_plane_with_properties(
-    stored_origin: &str,
-    extra: &[(&str, &str)],
-) -> (f64, Vec<cadmpeg_ir::report::loss::LossKind>) {
-    let mut properties = vec![
-        ("Reference", "2"),
-        ("Origin", stored_origin),
-        ("Normal", "0,0,1"),
-        ("UAxis", "1,0,0"),
-    ];
-    properties.extend_from_slice(extra);
-    offset_plane_stating(&properties)
-}
-
-/// Projects an offset plane at `D1 = 6mm` after the three principal planes,
-/// whose record states `properties`, and returns its distance and the loss
-/// codes installed.
-fn offset_plane_stating(
-    properties: &[(&str, &str)],
-) -> (f64, Vec<cadmpeg_ir::report::loss::LossKind>) {
-    let native = |id: &str, source, ordinal| Feature {
-        id: id.into(),
-        parent: "history".into(),
-        xml_tag: "ReferencePlane".into(),
-        tree_parent: None,
-        source_id: FeatureSource::from_value(source),
-        ordinal,
-        name: id.into(),
-        kind: String::new(),
-        input_class: Some("moRefPlane_c".into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
-    };
-    let mut offset = native("sldprt:history:feature#0:offset", 7, 3);
-    offset
-        .parameters
-        .insert(cadmpeg_core::nonblank_literal!("D1"), "6mm".into());
-    for (key, value) in properties {
-        offset.properties.insert(
-            cadmpeg_core::text::NonBlankString::new((*key).to_owned()).expect("key"),
-            (*value).to_owned(),
-        );
-    }
-    let histories = [FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![
-            native("sldprt:history:feature#0:front", 2, 0),
-            native("sldprt:history:feature#0:top", 3, 1),
-            native("sldprt:history:feature#0:right", 4, 2),
-            offset,
-        ],
-    }];
-    let mut model = cadmpeg_ir::document::Model::default();
-    let mut losses = Vec::new();
-    crate::history::project::project_feature_model(&histories)
-        .expect("synthetic offset plane")
-        .install(&mut model, &mut losses)
-        .expect("installed");
+/// The distance of an offset plane at `D1 = 6mm` after the three principal
+/// planes, whose object stores `plane`, and the codes of the losses it states.
+fn offset_plane_stating(plane: Plane) -> (f64, Vec<cadmpeg_ir::report::loss::LossKind>) {
+    let histories = [history(vec![
+        plane_record("sldprt:history:feature#0:front", 2, 0, None),
+        plane_record("sldprt:history:feature#0:top", 3, 1, None),
+        plane_record("sldprt:history:feature#0:right", 4, 2, None),
+        plane_record("sldprt:history:feature#0:offset", 7, 3, Some("6mm")),
+    ])];
+    let datums = placed(&histories, [("sldprt:history:feature#0:offset", plane)]);
+    let features = project_features(&histories, &datums).expect("synthetic offset plane");
     let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane { distance, .. }) =
-        model.features[3].evaluation.definition()
+        features[3].evaluation.definition()
     else {
         panic!("offset plane");
     };
     (
         distance.get(),
-        losses.iter().map(|loss| loss.code.clone()).collect(),
+        datums
+            .offset_sides
+            .losses()
+            .into_iter()
+            .map(|loss| loss.code)
+            .collect(),
     )
+}
+
+/// A plane that names the Front plane and stores a frame parallel to it at
+/// `origin`.
+fn offset_from_front(origin: [f64; 3]) -> Plane {
+    Plane {
+        frame: Some(frame(origin, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])),
+        source: Some("sldprt:history:feature#0:front".into()),
+        ..Plane::default()
+    }
 }
 
 /// An offset plane whose only stored frame is its source plane's frame states
 /// no side: the projection keeps its `D1` and reports the assumption.
 #[test]
 fn offset_plane_without_a_side_stating_frame_reports_its_side() {
-    let (distance, codes) = offset_plane_with_stored_origin("0mm,0mm,0mm");
+    let (distance, codes) = offset_plane_stating(offset_from_front([0.0, 0.0, 0.0]));
     assert_eq!(distance, 6.0);
     let kind = crate::loss::SldprtLossCode::FeatureOffsetPlaneSideAssumed.kind();
     assert_eq!(
@@ -331,14 +208,18 @@ fn offset_plane_without_a_side_stating_frame_reports_its_side() {
 /// projection keeps its `D1` and reports the assumption.
 #[test]
 fn offset_plane_from_a_face_with_an_unread_plane_reports_its_side() {
-    let (distance, codes) = offset_plane_stating(&[
-        (
-            "ReferenceFaceNative",
-            "sldprt:feature-input:legacy-face-alias#7:120:1279372437:31",
-        ),
-        ("PlanePoint", "0mm,0mm,-6mm"),
-        ("PlaneNormal", "0,0,1"),
-    ]);
+    let (distance, codes) = offset_plane_stating(Plane {
+        head: Some((Point3::new(0.0, 0.0, -6.0), Vector3::new(0.0, 0.0, 1.0))),
+        face: Some(PlaneFace {
+            lane: "lane".into(),
+            at: 120,
+            identity: PlaneFaceIdentity::Alias {
+                identity: 0x4c41_ac95,
+                owner: 31,
+            },
+        }),
+        ..Plane::default()
+    });
     assert_eq!(distance, 6.0);
     let kind = crate::loss::SldprtLossCode::FeatureOffsetPlaneSideAssumed.kind();
     assert_eq!(
@@ -353,7 +234,7 @@ fn offset_plane_from_a_face_with_an_unread_plane_reports_its_side() {
 /// disagreement instead of a side assumption.
 #[test]
 fn offset_plane_whose_stored_frame_contradicts_it_reports_the_conflict() {
-    let (distance, codes) = offset_plane_with_stored_origin("0mm,0mm,9mm");
+    let (distance, codes) = offset_plane_stating(offset_from_front([0.0, 0.0, 9.0]));
     assert_eq!(distance, 6.0);
     let conflict = crate::loss::SldprtLossCode::FeatureOffsetPlaneFrameConflict.kind();
     let side = crate::loss::SldprtLossCode::FeatureOffsetPlaneSideAssumed.kind();
@@ -369,7 +250,7 @@ fn offset_plane_whose_stored_frame_contradicts_it_reports_the_conflict() {
 /// when its origin lies elsewhere in the offset plane: the plane is the same.
 #[test]
 fn offset_plane_frame_displaced_within_its_plane_states_the_side() {
-    let (distance, codes) = offset_plane_with_stored_origin("3mm,-2mm,-6mm");
+    let (distance, codes) = offset_plane_stating(offset_from_front([3.0, -2.0, -6.0]));
     assert_eq!(distance, -6.0);
     for code in [
         crate::loss::SldprtLossCode::FeatureOffsetPlaneFrameConflict.kind(),
@@ -383,8 +264,11 @@ fn offset_plane_frame_displaced_within_its_plane_states_the_side() {
 /// `feature.offset-plane-distance-displayed`.
 #[test]
 fn offset_plane_with_a_displayed_distance_names_it() {
-    let (distance, codes) =
-        offset_plane_with_properties("0mm,0mm,6mm", &[("DistanceDisplayed", "6")]);
+    let (distance, codes) = offset_plane_stating(Plane {
+        d1: cadmpeg_ir::scalar::Length::new(6.0),
+        displayed: true,
+        ..offset_from_front([0.0, 0.0, 6.0])
+    });
     assert_eq!(distance, 6.0);
     let displayed = crate::loss::SldprtLossCode::FeatureOffsetPlaneDistanceDisplayed.kind();
     assert_eq!(

@@ -1752,7 +1752,10 @@ impl CodecBackend for DeepCodec {
         ));
         Ok(Decoded {
             ir,
-            body: DecodeBody::new(crate::report::decode::DecodeTransfer::full(true)),
+            body: DecodeBody::new(crate::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                true,
+            )),
             source_fidelity: SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(
                 b"deep",
             )),

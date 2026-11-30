@@ -123,7 +123,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             source_carriers,
             feature_id,
             (definition, transform),
-            extent.as_ref(),
+            extent,
         )?
         else {
             continue;
@@ -497,7 +497,7 @@ impl PrevalidatedRevolutionBoundary {
         transform: &crate::placement::FeatureSectionTransform,
         segment: &super::profiles::ProfileEntity,
         surface: &cadmpeg_ir::geometry::SurfaceGeometry,
-        axis: &cadmpeg_ir::features::revolve::RevolutionAxis,
+        axis: &crate::decode::operation::RevolutionAxis,
         boundary_point: ([f64; 2], RevolutionBoundary),
         diagnostics: &mut crate::lane_refusal::LaneRefusalContext<'_, '_>,
     ) -> Result<Option<Self>, cadmpeg_core::CodecError> {

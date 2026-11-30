@@ -16,7 +16,7 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOption, SolidOutput, Targets,
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
-use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, Picks};
 use cadmpeg_ir::features::extents::{
     ExtrudeDirection as OldDirection, ExtrudeExtent, ExtrudeStart, LinearTermination,
 };
@@ -25,16 +25,19 @@ use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::{FeatureId, FeatureOperation as OldOperation};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, SlopeAngle};
+use cadmpeg_ir::topology::Unstated;
 
 use super::selections;
 use crate::loss::F3dLossCode;
+use crate::records::feature::scope::DesignParameterScope;
 
-pub(super) fn project(
+pub(super) fn project<'s>(
     features: &mut [Feature],
     model: &cadmpeg_ir::document::Model,
     sketches: &super::sketch::Sketches,
     parameters: &[&DesignParameter],
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
+    scopes: &'s [DesignParameterScope],
+    profile: &dyn Fn(&'s DesignParameterScope) -> Option<OrderedSelection>,
     losses: &mut Vec<LossNote>,
 ) {
     let mut legacy = BTreeMap::new();
@@ -68,39 +71,7 @@ pub(super) fn project(
             .and_modify(|entry| *entry = None)
             .or_insert(Some(scope));
     }
-    let mut empty_inputs = BTreeMap::new();
-    for input in &model.feature_input_topologies {
-        let empty = input.native_ref.is_some()
-            && input.bodies.is_empty()
-            && input.faces.is_empty()
-            && input.edges.is_empty()
-            && input.vertices.is_empty();
-        empty_inputs
-            .entry(&input.input_of)
-            .and_modify(|value| *value = None)
-            .or_insert(Some(empty));
-    }
-    let first_solid =
-        |id: &FeatureId,
-         output: &mut SolidOutput,
-         settings: &mut cadmpeg_ir::design::options::NativeOptions| {
-            if empty_inputs.get(id) == Some(&Some(true))
-                && output.body == Some(BodyForm::Solid)
-                && matches!(
-                    output.boolean,
-                    Some(Boolean::Apply {
-                        op: BooleanOp::Join,
-                        ..
-                    })
-                )
-            {
-                output.boolean = Some(Boolean::NewBody);
-                settings.insert(
-                    cadmpeg_ir::codec_name!("f3d:operation"),
-                    NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!("join"))),
-                );
-            }
-        };
+    let first = first_features(model);
     for feature in features {
         let Some(Some(source)) = legacy.get(&feature.id) else {
             continue;
@@ -112,65 +83,130 @@ pub(super) fn project(
         let parameters = owned_parameters
             .get(&feature.id)
             .map_or(&[][..], Vec::as_slice);
-        if let Some((mut value, mut omitted, face_losses)) = extrude(
+        let scope = source
+            .native_ref
+            .as_deref()
+            .and_then(|id| scoped.get(id).copied().flatten());
+        let projected = if let Some((mut value, omitted, mut unread)) = extrude(
             operation,
             &feature.id,
             model,
             &feature_ids,
             legacy_parameters,
             parameters,
-            source
-                .native_ref
-                .as_deref()
-                .and_then(|id| scoped.get(id).copied().flatten()),
+            scope,
         ) {
-            first_solid(&feature.id, &mut value.output, &mut value.source_settings);
-            for reason in face_losses {
-                losses.push(F3dLossCode::FeatureSweptDesignOperandOmitted.note(format!(
-                    "feature {}: the design extrude does not state {}.",
-                    feature.id, reason
-                )));
-            }
             if !selections::stated(&value.profile, sketches, &feature_ids) {
-                omitted.push("the profile's unstated sketch or feature");
+                unread.push(PROFILE);
+                value.profile = selections::unread_empty();
             }
-            if omitted.is_empty() {
-                feature.definition.operation = FeatureOperation::Extrude(Box::new(value));
-            } else {
-                losses.push(F3dLossCode::FeatureSweptDesignOperandOmitted.note(format!(
-                    "feature {}: the design extrude does not state {}.",
-                    feature.id,
-                    omitted.join(", ")
-                )));
-            }
-        } else if let Some((mut value, omitted, face_losses)) = super::revolve::project(
-            operation,
-            &feature.id,
-            model,
-            sketches,
-            &feature_ids,
-            (legacy_parameters, parameters),
-            source
-                .native_ref
-                .as_deref()
-                .and_then(|id| scoped.get(id).copied().flatten()),
-        ) {
-            first_solid(&feature.id, &mut value.output, &mut value.source_settings);
-            feature.definition.operation = FeatureOperation::Revolve(Box::new(value));
-            for reason in face_losses {
-                losses.push(F3dLossCode::FeatureSweptDesignOperandOmitted.note(format!(
-                    "feature {}: the design revolve does not state {}.",
-                    feature.id, reason
-                )));
-            }
-            if !omitted.is_empty() {
-                losses.push(F3dLossCode::FeatureSweptDesignOperandOmitted.note(format!(
-                    "feature {}: the design revolve does not state {}.",
-                    feature.id,
-                    omitted.join(", ")
-                )));
+            Some((FeatureOperation::Extrude(Box::new(value)), omitted, unread))
+        } else {
+            super::revolve::project(
+                operation,
+                &feature.id,
+                model,
+                sketches,
+                &feature_ids,
+                (legacy_parameters, parameters),
+                scope,
+            )
+            .map(|(value, omitted, unread)| {
+                (FeatureOperation::Revolve(Box::new(value)), omitted, unread)
+            })
+        };
+        let Some((mut operation, omitted, mut unread)) = projected else {
+            continue;
+        };
+        let stored = match &mut operation {
+            FeatureOperation::Extrude(extrude) => Some((
+                &mut extrude.profile,
+                &mut extrude.output,
+                &mut extrude.source_settings,
+            )),
+            FeatureOperation::Revolve(revolve) => Some((
+                &mut revolve.profile,
+                &mut revolve.output,
+                &mut revolve.source_settings,
+            )),
+            _ => None,
+        };
+        if let Some((section, output, settings)) = stored {
+            stored_profile(section, scope, profile, &mut unread);
+            if first.contains(&feature.id) {
+                first_solid(output, settings);
             }
         }
+        if !omitted.is_empty() {
+            feature.unstated = Some(Unstated::Members);
+        }
+        for reason in unread.iter().chain(&omitted) {
+            losses.push(F3dLossCode::FeatureSweptDesignOperandOmitted.note(format!(
+                "feature {}: the design operation does not state {reason}.",
+                feature.id
+            )));
+        }
+        feature.definition.operation = operation;
+    }
+}
+
+pub(super) const PROFILE: &str = "the profile selection";
+
+/// State a profile that has no pick by the operand records of its scope.
+fn stored_profile<'s>(
+    profile: &mut OrderedSelection,
+    scope: Option<&'s DesignParameterScope>,
+    stored: &dyn Fn(&'s DesignParameterScope) -> Option<OrderedSelection>,
+    unread: &mut Vec<&'static str>,
+) {
+    if !matches!(profile.picks, Picks::Unread) {
+        return;
+    }
+    if let Some(stored) = scope.and_then(stored) {
+        *profile = stored;
+        unread.retain(|operand| *operand != PROFILE);
+    }
+}
+
+/// The features whose one input state the source holds and is empty.
+pub(super) fn first_features(model: &cadmpeg_ir::document::Model) -> BTreeSet<&FeatureId> {
+    let mut empty_inputs = BTreeMap::new();
+    for input in &model.feature_input_topologies {
+        let empty = input.native_ref.is_some()
+            && input.bodies.is_empty()
+            && input.faces.is_empty()
+            && input.edges.is_empty()
+            && input.vertices.is_empty();
+        empty_inputs
+            .entry(&input.input_of)
+            .and_modify(|value| *value = false)
+            .or_insert(empty);
+    }
+    empty_inputs
+        .into_iter()
+        .filter_map(|(feature, empty)| empty.then_some(feature))
+        .collect()
+}
+
+/// A join of a solid with the empty state makes a new body.
+pub(super) fn first_solid(
+    output: &mut SolidOutput,
+    settings: &mut cadmpeg_ir::design::options::NativeOptions,
+) {
+    if output.body == Some(BodyForm::Solid)
+        && matches!(
+            output.boolean,
+            Some(Boolean::Apply {
+                op: BooleanOp::Join,
+                ..
+            })
+        )
+    {
+        output.boolean = Some(Boolean::NewBody);
+        settings.insert(
+            cadmpeg_ir::codec_name!("f3d:operation"),
+            NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!("join"))),
+        );
     }
 }
 
@@ -258,14 +294,12 @@ fn linear(
     roles: &[&str],
     parameters: &[&DesignParameter],
     faces: &mut impl FnMut(&FaceSelection) -> cadmpeg_ir::design::selection::SetSelection,
-) -> Option<Limit<Length>> {
-    Some(match value {
-        LinearTermination::Blind { length } => Limit::Amount(amount(
-            Length::new(length.get())?,
-            feature,
-            roles,
-            parameters,
-        )),
+) -> Limit<Length> {
+    match value {
+        LinearTermination::Blind { length } => Length::new(length.get())
+            .map_or(Limit::Unread, |length| {
+                Limit::Amount(amount(length, feature, roles, parameters))
+            }),
         LinearTermination::ThroughAll {} => Limit::ThroughAll,
         LinearTermination::ToFirst {} => Limit::Next,
         LinearTermination::ToLast {} => Limit::Last,
@@ -289,9 +323,14 @@ fn linear(
             plane,
             native,
             source,
-        } => Limit::ToPlane(plane_construction(*plane, native.as_str(), *source)?),
-        _ => return None,
-    })
+        } => plane_construction(*plane, native.as_str(), *source)
+            .map_or(Limit::Unread, Limit::ToPlane),
+        LinearTermination::Unresolved {}
+        | LinearTermination::ThroughNext {}
+        | LinearTermination::ToFace { .. }
+        | LinearTermination::ToVertex { .. }
+        | LinearTermination::OffsetFromFace { .. } => Limit::Unread,
+    }
 }
 
 pub(super) fn plane_construction(
@@ -354,7 +393,7 @@ fn span(
                 &["AlongDistance", "AgainstDistance"],
                 parameters,
                 faces,
-            )?),
+            )),
         }),
         ExtrudeExtent::TwoSided { first, second } => Some(Span::Between {
             start: Box::new(linear(
@@ -363,14 +402,14 @@ fn span(
                 &["AgainstDistance"],
                 parameters,
                 faces,
-            )?),
+            )),
             end: Box::new(linear(
                 &first.termination,
                 feature,
                 &["AlongDistance"],
                 parameters,
                 faces,
-            )?),
+            )),
         }),
         ExtrudeExtent::Symmetric { side } => {
             match linear(
@@ -379,7 +418,7 @@ fn span(
                 &["AlongDistance"],
                 parameters,
                 faces,
-            )? {
+            ) {
                 Limit::Amount(amount) => {
                     let amount = match &side.termination {
                         LinearTermination::Blind { length }
@@ -416,7 +455,7 @@ fn span_binds(span: &Span<Length>, id: &cadmpeg_ir::features::ParameterId) -> bo
 
 fn fixed_symmetric_span(
     extent: &ExtrudeExtent,
-    scope: Option<&crate::records::feature::scope::DesignParameterScope>,
+    scope: Option<&DesignParameterScope>,
 ) -> Option<Span<Length>> {
     const MM_PER_CM: f64 = 10.0;
     const EPS_FIXED_DISTANCE_MATCH: f64 = 1e-9;
@@ -570,7 +609,7 @@ fn extrude(
     features: &BTreeSet<FeatureId>,
     legacy_parameters: &[&cadmpeg_ir::features::parameters::DesignParameter],
     parameters: &[&DesignParameter],
-    scope: Option<&crate::records::feature::scope::DesignParameterScope>,
+    scope: Option<&DesignParameterScope>,
 ) -> Option<(Extrude, Vec<&'static str>, Vec<&'static str>)> {
     let OldOperation::Extrude {
         profile,
@@ -588,14 +627,14 @@ fn extrude(
         return None;
     };
     let mut omitted = Vec::new();
-    let mut face_losses = Vec::new();
+    let mut unread = Vec::new();
     let historical = profile
         .planar()
         .and_then(|profile| selections::historical_profile(profile, model, feature));
     let profile = match historical {
         Some((selection, lost)) => {
             if lost {
-                omitted.push("the resolved profile faces");
+                unread.push(PROFILE);
             }
             selection
         }
@@ -604,13 +643,14 @@ fn extrude(
                 match selections::planar(profile, &model.sketches, &model.sketch_entities) {
                     Ok(selection) => selection,
                     Err(_) => {
-                        face_losses.push("the regions of the profile selection");
-                        selections::native_profile(profile, scope).ok()?
+                        unread.push("the regions of the profile selection");
+                        selections::native_profile(profile, scope)
+                            .unwrap_or_else(|_| selections::unread_empty())
                     }
                 }
             }
             None => {
-                omitted.push("the profile selection");
+                unread.push(PROFILE);
                 selections::unread_empty()
             }
         },
@@ -693,7 +733,7 @@ fn extrude(
         {
             let (faces, lost) = selections::faces(face, model, feature, features);
             if lost {
-                face_losses.push("the start faces");
+                unread.push("the start faces");
             }
             Some(ExtrudeOrigin::Faces {
                 faces,
@@ -713,7 +753,7 @@ fn extrude(
             span(extent, feature, span_parameters, &mut |face| {
                 let (selection, lost) = selections::faces(face, model, feature, features);
                 if lost {
-                    face_losses.push("the target faces");
+                    unread.push("the target faces");
                 }
                 selection
             })
@@ -721,6 +761,11 @@ fn extrude(
         .or_else(|| fixed_symmetric_span(extent, scope));
     if span.is_none() {
         omitted.push("the extent");
+    }
+    if matches!(&span, Some(Span::Between { start, end })
+        if [start, end].iter().any(|limit| matches!(***limit, Limit::Unread)))
+    {
+        unread.push("a limit of the extent");
     }
     if legacy_parameters.iter().any(|parameter| {
         parameter.properties.iter().any(|(name, value)| {
@@ -876,7 +921,7 @@ fn extrude(
             source_settings: BTreeMap::new(),
         },
         omitted,
-        face_losses,
+        unread,
     ))
 }
 
@@ -943,7 +988,6 @@ mod tests {
             DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
         };
         use cadmpeg_ir::design::feature::{FeatureDefinition, OperationFamily};
-        use cadmpeg_ir::design::selection::Picks;
         use cadmpeg_ir::features::evaluation::{
             FeatureEvaluation, FeatureInputTopology, HistoricalFaceGeometry, HistoricalFaceSurface,
         };
@@ -1090,6 +1134,7 @@ mod tests {
                 &super::super::sketch::Sketches::default(),
                 &[],
                 std::slice::from_ref(&scope),
+                &|_| None,
                 &mut losses,
             );
             let FeatureOperation::Extrude(value) = &features[0].definition.operation else {
@@ -1149,12 +1194,12 @@ mod tests {
             face: FaceSelection::Native("f3d:selection#face".into()),
             offset: None,
         };
-        let Some(Limit::ToGeometry {
+        let Limit::ToGeometry {
             target,
             offset,
             extend,
             far,
-        }) = linear(&termination, &feature, &[], &[], &mut test_faces)
+        } = linear(&termination, &feature, &[], &[], &mut test_faces)
         else {
             panic!("expected a target limit")
         };
@@ -1243,7 +1288,6 @@ mod tests {
     #[test]
     fn feature_projection_states_the_section_and_extent() {
         use cadmpeg_ir::design::feature::{FeatureDefinition, OperationFamily};
-        use cadmpeg_ir::design::selection::Picks;
         use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureInputTopology};
         use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
         use cadmpeg_ir::features::{
@@ -1304,6 +1348,7 @@ mod tests {
             &super::super::sketch::Sketches::default(),
             &[],
             &[],
+            &|_| None,
             &mut losses,
         );
         let FeatureOperation::Extrude(extrude) = &features[0].definition.operation else {
@@ -1349,6 +1394,7 @@ mod tests {
             &super::super::sketch::Sketches::default(),
             &[],
             &[],
+            &|_| None,
             &mut Vec::new(),
         );
         let FeatureOperation::Extrude(extrude) = &features[0].definition.operation else {
@@ -1370,6 +1416,7 @@ mod tests {
             &super::super::sketch::Sketches::default(),
             &[],
             &[],
+            &|_| None,
             &mut Vec::new(),
         );
         let FeatureOperation::Extrude(extrude) = &features[0].definition.operation else {
@@ -1386,7 +1433,7 @@ mod tests {
 
     #[test]
     fn unread_boolean_targets_are_not_implicit_body_targets() {
-        use cadmpeg_ir::design::selection::{Picks, Selection};
+        use cadmpeg_ir::design::selection::Selection;
 
         for operation in [OldBoolean::Join, OldBoolean::Cut, OldBoolean::Intersect] {
             let result = output(operation, Some(true));
