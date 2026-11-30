@@ -4230,12 +4230,12 @@ pub struct Presentation {
     pub assets: Vec<Identity>,
 }
 pub enum PresentationForm {
-    Note, Symbol, Image, Dimension(DimensionDisplay),
+    Note, Symbol, Image, Dimension(PmiDimensionDisplay),
     Balloon { tip: Option<FiniteCoordinates2> },
     Leader { path: Vec<FiniteCoordinates2> },
     CenterMark { radius: Option<NonNegativeLength> },
 }
-pub struct DimensionDisplay {
+pub struct PmiDimensionDisplay {
     pub number_format: Option<NumberFormat>,
     pub negated: Option<bool>,
     pub line_directions: Option<LineDirections>,

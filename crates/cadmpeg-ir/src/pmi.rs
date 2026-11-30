@@ -962,6 +962,8 @@ pub enum PresentationForm {
 /// How a dimension is drawn.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+// `DimensionDisplay` is already the parameter display enum's schema name.
+#[cfg_attr(feature = "schema", schemars(rename = "PmiDimensionDisplay"))]
 #[serde(deny_unknown_fields)]
 pub struct DimensionDisplay {
     /// The format of the number. Its `decimals` is the places shown.
