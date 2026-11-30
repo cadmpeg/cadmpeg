@@ -282,7 +282,7 @@ impl Stated {
     /// Whether the one loss names `operand`.
     pub(in crate::design_v11) fn lost(&self, operand: &str) -> bool {
         matches!(self.losses.as_slice(), [loss]
-            if loss.code.to_string().contains("feature.design-operand-omitted")
+            if loss.code == F3dLossCode::FeatureDesignOperandOmitted.kind()
                 && loss.message.contains(operand))
     }
 }
