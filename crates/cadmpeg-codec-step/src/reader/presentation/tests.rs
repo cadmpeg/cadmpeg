@@ -1496,7 +1496,7 @@ pub(crate) fn presentation_reader_normalizes_invalid_layer_and_common_datum_inpu
     assert!(result.ir().model.pmi.iter().any(|annotation| matches!(
         &annotation.definition,
         PmiDefinition::DatumSystem { references }
-            if references.as_slice().len() == 1 && references.as_slice()[0].common_group.is_none()
+            if references.len() == 1
     )));
     let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
         .expect("validate the neutral model");
@@ -1530,7 +1530,6 @@ fn presentation_reader_resolves_complex_datum_reference_inheritance() {
         PmiDefinition::DatumSystem { references }
             if references.as_slice().len() == 1
                 && references.as_slice()[0].datum.as_str() == "step:presentation:pmi#7"
-                && references.as_slice()[0].common_group.is_none()
                 && references.as_slice()[0].modifiers == ["distance:0.2"]
     ));
     assert!(result

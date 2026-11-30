@@ -1280,7 +1280,7 @@ fn tolerance(
     let magnitude = PmiValue::new(0.1, PmiQuantity::Length).expect("finite");
     let definition = PmiDefinition::GeometricTolerance {
         tolerance: GeometricToleranceKind::Position,
-        magnitude: PmiMagnitude::new(magnitude).expect("not negative"),
+        magnitude: Some(PmiMagnitude::new(magnitude).expect("not negative")),
         defined_unit: None,
         defined_area_unit: None,
         defined_area_second_unit: None,
@@ -1295,6 +1295,30 @@ fn tolerance(
         }],
     };
     PmiAnnotation::new(pmi_id(key), targets, definition)
+}
+
+#[test]
+fn a_tolerance_without_a_magnitude_keeps_its_zone_and_largest_value() {
+    let mut ir = CadIr::empty();
+    let mut annotation = tolerance("t", Vec::new(), Vec::new());
+    let PmiDefinition::GeometricTolerance {
+        magnitude,
+        modifiers,
+        maximum_upper,
+        ..
+    } = &mut annotation.definition
+    else {
+        panic!("a tolerance");
+    };
+    *magnitude = None;
+    *maximum_upper = crate::scalar::PositiveLength::new(0.05);
+    modifiers.push("maximum_material_requirement".to_owned());
+    let value = cadmpeg_core::serde_erase::json::to_value(&annotation.definition).expect("write");
+    assert!(value.get("magnitude").is_none());
+    let read: PmiDefinition = cadmpeg_core::serde_erase::json::from_value(value).expect("read");
+    assert_eq!(read, annotation.definition);
+    ir.model.pmi = vec![annotation];
+    assert_errors(&mut ir, "", 0);
 }
 
 #[test]

@@ -676,7 +676,7 @@ fn joint_drives() -> Vec<JointDrive> {
             target_velocity: Some(real(-1.5)),
             stiffness: Some(non_negative_real(100.0)),
             damping: Some(non_negative_real(0.0)),
-            max_force: Some(positive_real(20.0)),
+            max_force: Some(non_negative_real(0.0)),
         },
         JointDrive {
             axis: DriveAxis::Translation { axis: FrameAxis::Y },

@@ -17,8 +17,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::{
-    DatumReference, DatumReferences, GeometricToleranceKind, PmiAnnotation, PmiDefinition,
-    PmiMagnitude, PmiQuantity, PmiTarget, PmiValue,
+    DatumReference, GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiMagnitude,
+    PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
@@ -603,7 +603,6 @@ fn datum_system(
             references.push(DatumReference {
                 datum,
                 precedence,
-                common_group: (count > 1).then_some(precedence.get()),
                 modifiers: modifier
                     .map(|value| vec![value.to_owned()])
                     .unwrap_or_default(),
@@ -613,8 +612,6 @@ fn datum_system(
     let Some(offset) = offset else {
         return Ok(None);
     };
-    let references = DatumReferences::try_from(references)
-        .map_err(|_| CodecError::malformed("invalid Creo datum-reference compartments"))?;
     let id = PmiId::try_from(format!("creo:annotation:pmi#system:{key}"))
         .map_err(|_| CodecError::malformed("invalid Creo datum-system identity"))?;
     ctx.charge_entities(1, "Creo datum system")?;
@@ -702,7 +699,7 @@ fn push_tolerance(
         targets: targets.into_iter().map(Into::into).collect(),
         definition: PmiDefinition::GeometricTolerance {
             tolerance: definition.0,
-            magnitude: definition.1,
+            magnitude: Some(definition.1),
             defined_unit: None,
             defined_area_unit: None,
             defined_area_second_unit: None,
