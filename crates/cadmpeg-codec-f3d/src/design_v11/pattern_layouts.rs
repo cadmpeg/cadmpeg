@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::Witness;
+use cadmpeg_ir::design::selection::{PickTarget, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -33,8 +33,9 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 const SEEDS: &str = "the seeds";
+const MIRROR_PLANE: &str = "the mirror plane";
 
-fn pattern(
+pub(super) fn pattern(
     seeds: PatternSeeds,
     layout: PatternLayout,
     instances: Vec<InstanceOverride>,
@@ -49,9 +50,9 @@ fn pattern(
     }))
 }
 
-/// The seeds of a circular pattern or a mirror: the one group of a body role,
+/// The seeds of a rectangular pattern, a circular pattern or a mirror: the one group of a body role,
 /// else the group of role 0x10 that follows the first reference.
-fn seeds(source: &mut Source<'_>) -> PatternSeeds {
+pub(super) fn seeds(source: &mut Source<'_>) -> PatternSeeds {
     let groups = source.read.groups(source.scope);
     let sole = |roles: &[DesignOperandRole]| {
         let mut groups = groups
@@ -71,9 +72,9 @@ fn seeds(source: &mut Source<'_>) -> PatternSeeds {
     group_seeds(group, source)
 }
 
-/// Role 0x8 selects bodies. Roles 0x4 and 0x10 select faces where every member
-/// is a face operand, and role 0x4 selects features where the identity of
-/// every member is the record index of a listed scope.
+/// Role 0x8 selects bodies, and role 0x10 selects faces where every member is
+/// the operand of a bounded face. Role 0x4 selects the features whose listed
+/// scopes its members name, else faces.
 fn group_seeds(
     group: Option<&DesignConstructionOperandGroup>,
     source: &mut Source<'_>,
@@ -93,66 +94,135 @@ fn group_seeds(
         };
     }
     let members = group.members().iter().map(|member| member.value);
-    if members.clone().all(|member| {
-        source.read.face(scope, member).is_some_and(|operand| {
-            group.role() != DesignOperandRole::ROLE_0X10
-                || operand.recipe_kind == ConstructionRecipeKind::BoundedFace
-        })
-    }) {
-        return PatternSeeds::Faces(source.members(Some(group), SEEDS));
-    }
     let features = members
-        .map(|member| {
+        .clone()
+        .filter_map(|member| {
             let identity = source.read.entity(scope, member)?.compact_identity()?;
             let seed = source.read.scope(scope, u32::try_from(identity).ok()?)?;
             (seed.record_index != scope.record_index && seed.history_state_id().is_some())
                 .then(|| source.read.feature(seed))?
         })
-        .collect::<Option<Vec<_>>>();
-    if features.is_none() {
-        source.unstated("the kind of the seeds");
+        .collect::<Vec<_>>();
+    let faces = if group.role() == DesignOperandRole::BODIES_A {
+        features.is_empty()
+    } else {
+        members.clone().all(|member| {
+            source
+                .read
+                .face(scope, member)
+                .is_some_and(|operand| operand.recipe_kind == ConstructionRecipeKind::BoundedFace)
+        })
+    };
+    if faces {
+        return PatternSeeds::Faces(source.members(Some(group), SEEDS));
     }
+    let features = if group.role() == DesignOperandRole::BODIES_A && features.len() == members.len()
+    {
+        source.selection(features, SEEDS)
+    } else {
+        source.unstated("the kind of the seeds");
+        source.members(Some(group), SEEDS)
+    };
     PatternSeeds::Features {
-        features: match features {
-            Some(features) => source.selection(features, SEEDS),
-            None => source.members(Some(group), SEEDS),
-        },
+        features,
         method: None,
     }
 }
 
+/// A rectangular pattern whose construction is not read.
+pub(super) fn unread(source: &mut Source<'_>) -> Option<FeatureOperation> {
+    let seeds = read_seeds(source)?;
+    source.unstated("the runs");
+    let layout = PatternLayout::Native(cadmpeg_core::nonblank_literal!("f3d:rectangular"));
+    Some(pattern(seeds, layout, Vec::new(), NativeOptions::new()))
+}
+
+/// The seeds of a pattern whose construction is not read, where it stores any.
+fn read_seeds(source: &mut Source<'_>) -> Option<PatternSeeds> {
+    source
+        .read
+        .groups(source.scope)
+        .iter()
+        .any(|group| !group.members().is_empty())
+        .then(|| seeds(source))
+}
+
 pub(super) fn circular(
-    stored: &DesignCircularPatternConstruction,
+    stored: Option<&DesignCircularPatternConstruction>,
     source: &mut Source<'_>,
-) -> FeatureOperation {
+) -> Option<FeatureOperation> {
     let mut instances = Vec::new();
-    let layout = PatternLayout::Circular(circle(stored, &mut instances, source));
-    pattern(seeds(source), layout, instances, NativeOptions::new())
+    let (seeds, layout) = match stored {
+        Some(stored) => (seeds(source), circle(stored, &mut instances, source)),
+        None => {
+            let seeds = read_seeds(source)?;
+            let axis = source.unread("the axis");
+            source.unstated("the angular run");
+            (
+                seeds,
+                CircularLayout {
+                    axis: construction(vec![input(axis, None)], None),
+                    angular: PatternRun {
+                        spacing: Spacing::Span {
+                            count: None,
+                            span: None,
+                        },
+                        sides: None,
+                        seed: None,
+                        increments: Vec::new(),
+                    },
+                    radial: None,
+                    orientation: None,
+                },
+            )
+        }
+    };
+    Some(pattern(
+        seeds,
+        PatternLayout::Circular(layout),
+        instances,
+        NativeOptions::new(),
+    ))
 }
 
 pub(super) fn mirror(
-    stored: &DesignMirrorConstruction,
+    stored: Option<&DesignMirrorConstruction>,
     source: &mut Source<'_>,
-) -> FeatureOperation {
+) -> Option<FeatureOperation> {
     let scope = source.scope;
     let feature = stored
-        .seed_feature_scope_record_index
-        .as_ref()
+        .and_then(|stored| stored.seed_feature_scope_record_index.as_ref())
         .and_then(|reference| source.read.scope(scope, reference.value))
         .and_then(|seed| source.read.feature(seed));
-    let seeds = match feature {
-        Some(feature) => PatternSeeds::Features {
+    let seeds = match (feature, stored) {
+        (Some(feature), _) => PatternSeeds::Features {
             features: source.selection(vec![feature], SEEDS),
             method: None,
         },
-        None => seeds(source),
+        (None, Some(_)) => seeds(source),
+        (None, None) => read_seeds(source)?,
     };
-    pattern(
+    let layout = match stored {
+        Some(stored) => reflection(stored, source),
+        None => {
+            let plane = source.group(DesignOperandRole::ROLE_0X5);
+            let plane = source.members(plane, MIRROR_PLANE);
+            source.unstated("the stitch tolerance");
+            MirrorLayout {
+                plane: construction(
+                    vec![input(plane, Some((Subject::Whole, Relation::Coincident)))],
+                    None,
+                ),
+                stitch_tolerance: None,
+            }
+        }
+    };
+    Some(pattern(
         seeds,
-        reflection(stored, source),
+        PatternLayout::Mirror(layout),
         Vec::new(),
         NativeOptions::new(),
-    )
+    ))
 }
 
 fn circle(
@@ -221,9 +291,11 @@ fn circle(
             )
         }
     };
-    if inputs.is_empty() && resolved.is_none() {
-        source.unstated("the axis");
-    }
+    let inputs = if inputs.is_empty() && resolved.is_none() {
+        vec![input(source.unread("the axis"), None)]
+    } else {
+        inputs
+    };
     let span = Angle::new(angle)
         .map(|literal| source.owned(literal, angle, Quantity::ANGLE, stored.angle_record_index));
     CircularLayout {
@@ -267,8 +339,7 @@ pub(super) fn work_plane(scope: &DesignParameterScope) -> Option<PlaneValue> {
     })
 }
 
-fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> PatternLayout {
-    const OPERAND: &str = "the mirror plane";
+fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> MirrorLayout {
     let plane = stored
         .plane_scope_record_index
         .as_ref()
@@ -295,9 +366,9 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Pat
             (Some(pick), None)
         }
     };
-    let selection = source.selection(pick.into_iter().collect(), OPERAND);
+    let selection = source.selection(pick.into_iter().collect(), MIRROR_PLANE);
     let tolerance = stored.stitch_tolerance.get() * MM_PER_CM;
-    PatternLayout::Mirror(MirrorLayout {
+    MirrorLayout {
         plane: construction(
             vec![input(
                 selection,
@@ -311,7 +382,7 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Pat
             }
             DesignMirrorToleranceSource::Scope(_) => Dimension::Literal(literal),
         }),
-    })
+    }
 }
 
 /// A path pattern stores its path in its group of role 0x5 and its seeds in
@@ -445,10 +516,28 @@ pub(super) fn path(
         },
         orientation,
     };
-    Some(pattern(
-        group_seeds(Some(seeds), source),
-        layout,
-        Vec::new(),
-        native_options,
-    ))
+    // Whether a member of a role 0x4 group selects a feature here is assumed.
+    let identities = seeds
+        .members()
+        .iter()
+        .map(|member| {
+            let operand = source.read.entity(source.scope, member.value)?;
+            i64::try_from(operand.compact_identity()?).ok()
+        })
+        .collect::<Option<Vec<_>>>()
+        .filter(|_| seeds.role() == DesignOperandRole::BODIES_A);
+    let seeds = match identities {
+        Some(identities) => PatternSeeds::Features {
+            features: source.selection(
+                identities
+                    .into_iter()
+                    .map(|identity| read::named(PickTarget::Native { within: None }, identity))
+                    .collect(),
+                SEEDS,
+            ),
+            method: None,
+        },
+        None => group_seeds(Some(seeds), source),
+    };
+    Some(pattern(seeds, layout, Vec::new(), native_options))
 }

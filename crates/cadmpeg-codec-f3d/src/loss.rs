@@ -508,8 +508,6 @@ pub(crate) enum F3dLossCode {
     FeatureRectangularPatternDirectionLinksNative,
     /// A malformed rectangular-pattern construction remains native.
     FeatureRectangularPatternConstructionNative,
-    /// A rectangular pattern or an unproved input retains its native record.
-    FeatureRectangularPatternDesignNative,
     /// A decoded swept-operation operand cannot be stated in the design layer.
     FeatureSweptDesignOperandOmitted,
     /// An operand of a body, pattern or datum operation cannot be stated in the
@@ -1840,9 +1838,6 @@ impl F3dLossCode {
             Self::FeatureRectangularPatternConstructionNative => {
                 "feature.rectangular-pattern-construction-native"
             }
-            Self::FeatureRectangularPatternDesignNative => {
-                "feature.rectangular-pattern-design-native"
-            }
             Self::FeatureSweptDesignOperandOmitted => "feature.swept-design-operand-omitted",
             Self::FeatureDesignOperandOmitted => "feature.design-operand-omitted",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
@@ -3060,7 +3055,6 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionOneRecordAssumed
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
-            | Self::FeatureRectangularPatternDesignNative
             | Self::FeatureSweptDesignOperandOmitted
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureNativeValueOmitted
@@ -3860,7 +3854,6 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionOneRecordAssumed
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
-            | Self::FeatureRectangularPatternDesignNative
             | Self::FeatureSweptDesignOperandOmitted
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureNativeValueOmitted
@@ -4882,7 +4875,6 @@ mod tests {
                 "feature.rectangular-pattern-direction-unresolved",
                 "feature.rectangular-pattern-direction-links-native",
                 "feature.rectangular-pattern-construction-native",
-                "feature.rectangular-pattern-design-native",
                 "feature.swept-design-operand-omitted",
                 "feature.design-operand-omitted",
                 "feature.native-value-omitted",

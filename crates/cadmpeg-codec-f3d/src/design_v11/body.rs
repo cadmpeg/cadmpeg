@@ -43,7 +43,7 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 pub(super) const MM_PER_CM: f64 = 10.0;
 
@@ -55,7 +55,7 @@ pub(super) struct Source<'a> {
     pub(super) read: &'a Read<'a>,
     parameters: &'a [&'a DesignParameter],
     places: &'a HashMap<String, OwnerPlace>,
-    unread: Vec<&'static str>,
+    pub(super) unread: Vec<&'static str>,
     unstated: Vec<&'static str>,
 }
 
@@ -220,7 +220,19 @@ pub(super) fn project(
             unread: Vec::new(),
             unstated: Vec::new(),
         };
-        let Some(mut operation) = operation(ctx, &mut source)? else {
+        let operation = operation(ctx, &mut source)?;
+        let Source {
+            unread, unstated, ..
+        } = source;
+        let marked = !unstated.is_empty();
+        if marked || !unread.is_empty() {
+            losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
+                "feature {}: the design operation does not state {}.",
+                feature.id,
+                [unread, unstated].concat().join(", ")
+            )));
+        }
+        let Some(mut operation) = operation else {
             continue;
         };
         if let FeatureOperation::Sweep(sweep) = &mut operation {
@@ -228,18 +240,8 @@ pub(super) fn project(
                 swept::first_solid(&mut sweep.output, &mut sweep.source_settings);
             }
         }
-        let Source {
-            unread, unstated, ..
-        } = source;
-        if !unstated.is_empty() {
+        if marked {
             feature.unstated = Some(Unstated::Members);
-        }
-        if !unread.is_empty() || !unstated.is_empty() {
-            losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-                "feature {}: the design operation does not state {}.",
-                feature.id,
-                [unread, unstated].concat().join(", ")
-            )));
         }
         feature.definition.operation = operation;
     }
@@ -260,15 +262,21 @@ fn operation(
         DesignScopePayload::SplitFace(_) => split_face(source),
         DesignScopePayload::DeleteFace => Some(delete_faces(Heal::Extend, source)),
         DesignScopePayload::SurfaceDeleteFace => Some(delete_faces(Heal::Open, source)),
+        DesignScopePayload::Hole(stored) => super::hole::hole(stored, source),
         DesignScopePayload::Shell(Some(stored)) => shell(stored, source),
         DesignScopePayload::Sweep(Some(stored)) => super::sweep::sweep(stored, source),
         DesignScopePayload::Pipe(Some(stored)) => Some(super::sweep::pipe(stored, source)),
-        DesignScopePayload::CPattern(Some(stored))
-        | DesignScopePayload::CircularPattern(Some(stored)) => {
-            Some(super::pattern_layouts::circular(stored, source))
+        DesignScopePayload::RPattern(stored) | DesignScopePayload::RectangularPattern(stored) => {
+            match stored {
+                Some(stored) => pattern::rectangular(stored, source),
+                None => super::pattern_layouts::unread(source),
+            }
         }
-        DesignScopePayload::Mirror(Some(stored)) => {
-            Some(super::pattern_layouts::mirror(stored, source))
+        DesignScopePayload::CPattern(stored) | DesignScopePayload::CircularPattern(stored) => {
+            super::pattern_layouts::circular(stored.as_ref(), source)
+        }
+        DesignScopePayload::Mirror(stored) => {
+            super::pattern_layouts::mirror(stored.as_ref(), source)
         }
         DesignScopePayload::PathPattern(stored) => {
             super::pattern_layouts::path(stored.as_ref(), source)

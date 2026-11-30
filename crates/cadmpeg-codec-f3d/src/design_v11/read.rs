@@ -61,9 +61,12 @@ pub(super) fn reads(kind: &DesignFeatureKind) -> bool {
             | DesignFeatureKind::SplitFace
             | DesignFeatureKind::DeleteFace
             | DesignFeatureKind::SurfaceDeleteFace
+            | DesignFeatureKind::Hole
             | DesignFeatureKind::Shell
             | DesignFeatureKind::Sweep
             | DesignFeatureKind::Pipe
+            | DesignFeatureKind::RPattern
+            | DesignFeatureKind::RectangularPattern
             | DesignFeatureKind::CPattern
             | DesignFeatureKind::CircularPattern
             | DesignFeatureKind::Mirror
@@ -105,6 +108,7 @@ type EdgeSlot = (Option<i64>, i64);
 pub(super) struct Read<'a> {
     pub(super) model: &'a Model,
     pub(super) features: &'a BTreeSet<FeatureId>,
+    pub(super) face_operands: &'a [DesignFaceOperand],
     curve_records: &'a [SketchCurveIdentity],
     scopes: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>>,
     groups: HashMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
@@ -200,6 +204,7 @@ impl<'a> Read<'a> {
         Self {
             model,
             features,
+            face_operands: &records.faces,
             curve_records: curves,
             scopes: unique(scopes.iter().filter_map(|scope| {
                 Some(((native_stream(&scope.id)?, scope.record_index), scope))
@@ -344,6 +349,38 @@ impl<'a> Read<'a> {
     ) -> Option<&'a DesignFaceOperand> {
         let key = (native_stream(&scope.id)?, scope.record_index, record);
         *self.faces.get(&key)?
+    }
+
+    /// The face operands that `scope` references outside its groups, in the
+    /// order of its reference table.
+    pub(super) fn direct_faces(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Vec<&'a DesignFaceOperand> {
+        let stream = native_stream(&scope.id);
+        let mut faces = self
+            .face_operands
+            .iter()
+            .filter(|operand| {
+                operand.scope_record_index == scope.record_index
+                    && native_stream(&operand.id) == stream
+                    && operand.group_record_index().is_none()
+            })
+            .collect::<Vec<_>>();
+        faces.sort_by_key(|operand| operand.scope_reference_ordinal);
+        faces
+    }
+
+    /// Whether a thread of the stream of `hole` names it as its hole.
+    pub(super) fn threaded(&self, hole: &DesignParameterScope) -> bool {
+        let stream = native_stream(&hole.id);
+        self.scopes.iter().any(|((held, _), scope)| {
+            Some(*held) == stream
+                && scope
+                    .and_then(DesignParameterScope::thread_construction)
+                    .and_then(|construction| construction.form.hole_reference())
+                    .is_some_and(|owner| owner.value.get() == hole.record_index)
+        })
     }
 
     /// The pick of the operand of `scope` at `record`.

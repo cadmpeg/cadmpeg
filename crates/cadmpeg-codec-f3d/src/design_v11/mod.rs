@@ -33,6 +33,7 @@
 mod body;
 pub(crate) mod configurations;
 mod datum;
+mod hole;
 pub(crate) mod joint;
 mod native_values;
 mod operation;
@@ -300,10 +301,10 @@ pub(crate) fn project(
             losses,
         );
         drop(features);
-        pattern::bind_all(
+        pattern::type_counts(
             scopes
-                .values_mut()
-                .flat_map(|(_, projected)| &mut projected.features),
+                .values()
+                .flat_map(|(_, projected)| &projected.features),
             &scope_records,
             &mut scoped_parameters,
             &places,

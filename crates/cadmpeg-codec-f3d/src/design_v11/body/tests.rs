@@ -26,10 +26,13 @@ use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-const STREAM: &str = "f3d:Design/BulkStream.dat";
-const SCOPE: u32 = 10;
+pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
+pub(in crate::design_v11) const SCOPE: u32 = 10;
 
-fn scope_at(kind: DesignFeatureKind, record: u32) -> DesignParameterScope {
+pub(in crate::design_v11) fn scope_at(
+    kind: DesignFeatureKind,
+    record: u32,
+) -> DesignParameterScope {
     DesignParameterScope::empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
         kind,
@@ -37,7 +40,7 @@ fn scope_at(kind: DesignFeatureKind, record: u32) -> DesignParameterScope {
     )
 }
 
-fn scope(kind: DesignFeatureKind) -> DesignParameterScope {
+pub(in crate::design_v11) fn scope(kind: DesignFeatureKind) -> DesignParameterScope {
     scope_at(kind, SCOPE)
 }
 
@@ -57,7 +60,7 @@ fn work_plane(record: u32) -> DesignParameterScope {
     plane
 }
 
-fn group(
+pub(in crate::design_v11) fn group(
     ordinal: u32,
     record: u32,
     members: &[u32],
@@ -106,7 +109,11 @@ fn group(
 }
 
 /// The entity selection at `record` that names `identity` alone.
-fn entity(record: u32, identity: u64, edge: Option<i64>) -> DesignEntitySelectionOperand {
+pub(in crate::design_v11) fn entity(
+    record: u32,
+    identity: u64,
+    edge: Option<i64>,
+) -> DesignEntitySelectionOperand {
     DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
         id: format!("{STREAM}:entity-selection#{record}"),
         scope_record_index: SCOPE,
@@ -142,33 +149,37 @@ fn entity(record: u32, identity: u64, edge: Option<i64>) -> DesignEntitySelectio
 
 /// The records of a document whose first scope is the one under test.
 #[derive(Default)]
-struct Document {
-    scopes: Vec<DesignParameterScope>,
-    records: read::Records,
-    parameters: Vec<DesignParameter>,
+pub(in crate::design_v11) struct Document {
+    pub(in crate::design_v11) scopes: Vec<DesignParameterScope>,
+    pub(in crate::design_v11) records: read::Records,
+    pub(in crate::design_v11) parameters: Vec<DesignParameter>,
+    pub(in crate::design_v11) places: HashMap<String, OwnerPlace>,
     states: Vec<FeatureInputTopology>,
 }
 
-struct Stated {
-    operation: FeatureOperation,
-    marked: bool,
-    losses: Vec<LossNote>,
+pub(in crate::design_v11) struct Stated {
+    pub(in crate::design_v11) operation: FeatureOperation,
+    pub(in crate::design_v11) marked: bool,
+    pub(in crate::design_v11) losses: Vec<LossNote>,
 }
 
 impl Document {
-    fn new(scopes: impl Into<Vec<DesignParameterScope>>) -> Self {
+    pub(in crate::design_v11) fn new(scopes: impl Into<Vec<DesignParameterScope>>) -> Self {
         Self {
             scopes: scopes.into(),
             ..Self::default()
         }
     }
 
-    fn groups(mut self, groups: impl IntoIterator<Item = DesignConstructionOperandGroup>) -> Self {
+    pub(in crate::design_v11) fn groups(
+        mut self,
+        groups: impl IntoIterator<Item = DesignConstructionOperandGroup>,
+    ) -> Self {
         self.records.groups.extend(groups);
         self
     }
 
-    fn entities(
+    pub(in crate::design_v11) fn entities(
         mut self,
         entities: impl IntoIterator<Item = DesignEntitySelectionOperand>,
     ) -> Self {
@@ -176,12 +187,17 @@ impl Document {
         self
     }
 
-    fn id(&self) -> FeatureId {
+    pub(in crate::design_v11) fn id(&self) -> FeatureId {
         crate::ids::neutral_feature_id(&self.scopes[0])
     }
 
     /// A parameter of the first feature whose source role is `role`.
-    fn parameter(mut self, role: &str, kind: ValueKind, value: ParameterValue) -> Self {
+    pub(in crate::design_v11) fn parameter(
+        mut self,
+        role: &str,
+        kind: ValueKind,
+        value: ParameterValue,
+    ) -> Self {
         let ordinal = self.parameters.len();
         self.parameters.push(DesignParameter {
             id: cadmpeg_ir::features::ParameterId::mint(format!("f3d:model:parameter#{ordinal}"))
@@ -211,7 +227,7 @@ impl Document {
 
     /// The operation of the first scope, with every scope a feature of the
     /// design.
-    fn stated(&self) -> Stated {
+    pub(in crate::design_v11) fn stated(&self) -> Stated {
         let mut ir = cadmpeg_ir::CadIr::empty();
         ir.model.feature_input_topologies.clone_from(&self.states);
         let ids = self
@@ -244,7 +260,7 @@ impl Document {
                 &read,
                 &self.parameters.iter().collect::<Vec<_>>(),
                 &self.scopes,
-                &HashMap::new(),
+                &self.places,
                 &mut losses,
             )
         })
@@ -259,19 +275,19 @@ impl Document {
 }
 
 impl Stated {
-    fn complete(&self) -> bool {
+    pub(in crate::design_v11) fn complete(&self) -> bool {
         !self.marked && self.losses.is_empty()
     }
 
     /// Whether the one loss names `operand`.
-    fn lost(&self, operand: &str) -> bool {
+    pub(in crate::design_v11) fn lost(&self, operand: &str) -> bool {
         matches!(self.losses.as_slice(), [loss]
             if loss.code.to_string().contains("feature.design-operand-omitted")
                 && loss.message.contains(operand))
     }
 }
 
-fn picks<O: MemberOrder>(selection: &Selection<O>) -> &[Picked] {
+pub(in crate::design_v11) fn picks<O: MemberOrder>(selection: &Selection<O>) -> &[Picked] {
     let Picks::Named(members) = &selection.picks else {
         panic!("expected named picks")
     };
@@ -279,7 +295,7 @@ fn picks<O: MemberOrder>(selection: &Selection<O>) -> &[Picked] {
 }
 
 /// The operand record that names each pick.
-fn names<O: MemberOrder>(selection: &Selection<O>) -> Vec<i64> {
+pub(in crate::design_v11) fn names<O: MemberOrder>(selection: &Selection<O>) -> Vec<i64> {
     picks(selection)
         .iter()
         .map(|pick| match &pick.native.as_ref().unwrap().value {
@@ -289,7 +305,7 @@ fn names<O: MemberOrder>(selection: &Selection<O>) -> Vec<i64> {
         .collect()
 }
 
-fn reference(input: &ConstructionInput) -> &OrderedSelection {
+pub(in crate::design_v11) fn reference(input: &ConstructionInput) -> &OrderedSelection {
     let Some(InputReference::Picks(selection)) = &input.reference else {
         panic!("expected picks")
     };
@@ -602,20 +618,20 @@ fn a_seed_record_of_a_listed_scope_seeds_that_feature() {
             .groups(groups())
             .entities([entity(101, 40, None)])
             .stated();
+        assert!(stated.complete());
         let FeatureOperation::Pattern(pattern) = stated.operation else {
             panic!("expected a pattern")
         };
-        let PatternSeeds::Features { features, .. } = pattern.seeds else {
-            panic!("expected feature seeds")
-        };
-        (features, stated.marked)
+        pattern.seeds
     };
-    let (features, marked) = seeds(vec![circular(false), seed]);
+    let PatternSeeds::Features { features, .. } = seeds(vec![circular(false), seed]) else {
+        panic!("expected feature seeds")
+    };
     assert_eq!(picks(&features)[0].target, PickTarget::FeatureResult(id));
-    assert!(!marked);
-    let (features, marked) = seeds(vec![circular(false)]);
-    assert_eq!(names(&features), [101]);
-    assert!(marked);
+    let PatternSeeds::Faces(faces) = seeds(vec![circular(false)]) else {
+        panic!("expected face seeds")
+    };
+    assert_eq!(names(&faces), [101]);
 }
 
 #[test]
@@ -683,6 +699,10 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
 }
 
 fn path_pattern(reordered_owners: bool) -> Stated {
+    path_document(reordered_owners).stated()
+}
+
+fn path_document(reordered_owners: bool) -> Document {
     use crate::records::feature::patterns::DesignPathPatternSettings;
     let located = |value| Some(Located { value, offset: 0 });
     let mut scope = scope(DesignFeatureKind::PathPattern);
@@ -710,7 +730,27 @@ fn path_pattern(reordered_owners: bool) -> Stated {
             ValueKind::Quantity(Quantity::LENGTH),
             ParameterValue::Number(crate::test_support::real(15.0)),
         )
-        .stated()
+}
+
+#[test]
+fn a_path_pattern_names_the_stored_identity_of_an_assumed_feature_seed() {
+    let mut document = path_document(false).entities([entity(336, 40, None)]);
+    document.records.groups[1] = group(1, 335, &[336], DesignOperandRole::BODIES_A);
+    let mut seed = scope_at(DesignFeatureKind::Extrude, 40);
+    seed.try_edit(|draft| draft.history_state_id = Some(3))
+        .unwrap();
+    document.scopes.push(seed);
+    let FeatureOperation::Pattern(pattern) = document.stated().operation else {
+        panic!("expected a pattern")
+    };
+    let PatternSeeds::Features { features, .. } = &pattern.seeds else {
+        panic!("expected feature seeds")
+    };
+    assert_eq!(names(features), [40]);
+    assert_eq!(
+        picks(features)[0].target,
+        PickTarget::Native { within: None }
+    );
 }
 
 #[test]
@@ -949,4 +989,41 @@ fn a_pick_carries_the_geometry_of_the_edge_that_its_record_resolves_to() {
     };
     let witness = picks(&delete.faces)[0].witness.as_ref().unwrap();
     assert_eq!(witness.point, Some(interior));
+}
+
+#[test]
+fn a_pattern_without_its_construction_keeps_its_seeds_under_the_mark() {
+    for kind in [
+        DesignFeatureKind::RPattern,
+        DesignFeatureKind::CPattern,
+        DesignFeatureKind::Mirror,
+    ] {
+        assert!(matches!(
+            Document::new([scope(kind.clone())]).stated().operation,
+            FeatureOperation::Unresolved { .. }
+        ));
+        let stated = Document::new([scope(kind)])
+            .groups([
+                group(0, 100, &[101, 102], DesignOperandRole::BODIES_B),
+                group(1, 110, &[111], DesignOperandRole::ROLE_0X5),
+            ])
+            .stated();
+        assert!(stated.marked);
+        let FeatureOperation::Pattern(pattern) = stated.operation else {
+            panic!("expected a pattern")
+        };
+        let PatternSeeds::Bodies { bodies, .. } = &pattern.seeds else {
+            panic!("expected body seeds")
+        };
+        assert_eq!(names(bodies), [101, 102]);
+        match &pattern.layout {
+            PatternLayout::Native(_) => {}
+            PatternLayout::Circular(layout) => assert_eq!(layout.axis.resolved, None),
+            PatternLayout::Mirror(layout) => {
+                assert_eq!(names(reference(&layout.plane.inputs[0])), [111]);
+                assert_eq!(layout.stitch_tolerance, None);
+            }
+            _ => panic!("expected the layout of the scope's kind"),
+        }
+    }
 }
