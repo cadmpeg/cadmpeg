@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature plane equations and generated cylinder and cap extents.
 
-use super::super::holes::sweep::blind_extrude_side;
 use super::super::uniqueness::exactly_one;
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::analytic::planes::{canonical_plane, placed_planes, reconciled_model_plane};
+use crate::decode::operation::ExtrudeExtent;
 use crate::surface::SurfaceParameterRecord;
 use crate::vecmath::dot;
 use crate::vecmath::unit_length;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::scalar::NonZeroLength;
 use std::collections::{BTreeMap, BTreeSet};
 
 const EPS_CYLINDER_CARRIER: f64 = 1.0e-9;
@@ -304,9 +304,7 @@ pub(super) fn ordered_parallel_cap_extent(
         .fold(1.0, f64::max);
     (signed_length.abs() > EPS_SIGNED_LENGTH * scale).then_some(())?;
     Some((
-        ExtrudeExtent::OneSided {
-            side: blind_extrude_side(signed_length.abs())?,
-        },
+        ExtrudeExtent::OneSided(NonZeroLength::new(signed_length.abs())?),
         start
             .normal
             .map(|component| component * signed_length.signum()),
@@ -410,14 +408,7 @@ pub(in super::super) fn agreed_generated_cylinder_extent<'a>(
     (agrees(&first) && frames.all(agrees)).then_some(())?;
     close(dot(direction, normal).abs(), 1.0).then_some(())?;
     Some((
-        ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: LinearTermination::Blind {
-                    length: cadmpeg_ir::scalar::NonZeroLength::from(length),
-                },
-                draft: None,
-            },
-        },
+        ExtrudeExtent::OneSided(NonZeroLength::from(length)),
         direction,
     ))
 }

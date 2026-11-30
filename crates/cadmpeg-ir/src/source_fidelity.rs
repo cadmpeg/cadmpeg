@@ -601,12 +601,14 @@ impl TryFrom<SourceFidelityWire> for SourceFidelity {
     }
 }
 
-/// Returns the sidecar wire name of an arena class (`model` or `design`).
+/// Returns the sidecar wire name of an arena class (`model`, `design`, or
+/// `process`).
 #[must_use]
 pub const fn arena_class_name(class: ArenaClass) -> &'static str {
     match class {
         ArenaClass::Model => "model",
         ArenaClass::Design => "design",
+        ArenaClass::Process => "process",
     }
 }
 
@@ -1012,7 +1014,10 @@ mod tests {
     fn report() -> DecodeReport {
         DecodeReport::unclassified(
             crate::codec_id!("test"),
-            crate::report::decode::DecodeTransfer::full(true),
+            crate::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                true,
+            ),
             std::collections::BTreeMap::default(),
             Vec::new(),
             Vec::new(),

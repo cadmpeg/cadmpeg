@@ -1,4 +1,4 @@
-use super::{write_repeating, SpellingSweep, Step};
+use super::{states_another_value, write_repeating, SpellingSweep, Step};
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -50,4 +50,32 @@ fn every_example_document_has_one_spelling() {
         accepting.len(),
         accepting.into_iter().collect::<Vec<_>>().join("\n")
     );
+}
+
+#[test]
+fn an_optional_record_that_states_no_field_is_no_empty_map() {
+    let document = |shape: serde_json::Value| {
+        let mut document = json::to_value(cadmpeg_ir::CadIr::empty()).expect("a CadIr serializes");
+        document["design"]["features"] = cadmpeg_core::json!([{
+            "id": "test:history:feature#hole",
+            "definition": {"operation": {"kind": "hole", "value": {
+                "positions": {"kind": "points", "value": {
+                    "points": {"at": {"kind": "input"}, "picks": {"kind": "unread"}},
+                }},
+                "shape": shape,
+                "series": [],
+                "native_options": {},
+                "source_settings": {},
+            }}},
+        }]);
+        document
+    };
+    let chamfered = document(cadmpeg_core::json!({"kind": "bore", "near_chamfer": {}}));
+    let plain = document(cadmpeg_core::json!({"kind": "bore"}));
+    assert!(states_another_value(&chamfered, &plain));
+    assert!(!states_another_value(&chamfered, &chamfered));
+    let found = SpellingSweep::default()
+        .sweep(&chamfered)
+        .expect("the hole reads back");
+    assert!(found.is_empty(), "{found:?}");
 }

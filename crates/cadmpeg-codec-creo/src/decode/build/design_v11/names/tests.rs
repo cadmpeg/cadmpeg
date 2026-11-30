@@ -129,34 +129,24 @@ fn a_pick_names_only_a_producer_before_the_picking_feature() {
 #[test]
 fn the_name_table_restates_the_result_topologies_it_names() {
     use cadmpeg_ir::design::projection::restated::Restater;
-    use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
     use cadmpeg_ir::ids::FeatureResultTopologyId;
 
-    let local = |text: &str| cadmpeg_core::text::NonBlankString::new(text).expect("local id");
-    let result = |key: &str, producer: u32, faces: &[&str], edges: &[&str]| {
-        FeatureResultTopology::new(
-            FeatureResultTopologyId::mint(format!("creo:model:feature-result-topology#{key}"))
-                .expect("result id"),
-            feature(producer),
-            FeatureResultMembers::new(
-                Vec::new(),
-                faces.iter().map(|face| local(face)).collect(),
-                edges.iter().map(|edge| local(edge)).collect(),
-                Vec::new(),
-            )
-            .expect("members"),
-            None,
-        )
+    let result = |key: &str, producer: u32, surfaces: &[u32], curves: &[u32]| FeatureResult {
+        feature: feature(producer),
+        surfaces: surfaces.to_vec(),
+        curves: curves.to_vec(),
+        copy: FeatureResultTopologyId::mint(format!("creo:model:feature-result-topology#{key}"))
+            .expect("result id"),
     };
     let scan = scan();
     let mut ir = geometry();
-    ir.model.feature_result_topologies = vec![
-        result("named", 10, &["surface#7"], &["curve#9"]),
-        result("consumed", 10, &["surface#7", "surface#5"], &[]),
-        result("unnamed", 11, &["surface#8"], &[]),
+    let results = [
+        result("named", 10, &[7], &[9]),
+        result("consumed", 10, &[7, 5], &[]),
+        result("unnamed", 11, &[8], &[]),
     ];
     let order = [feature(10), feature(11)];
-    Names::new(&scan, order.iter()).restate_results(&mut ir);
+    Names::new(&scan, order.iter()).restate_results(&results, &mut ir);
     let restated = |key: &str| {
         ir.model
             .restated()

@@ -6813,7 +6813,8 @@ row or a dimensional row with a null `ref_id` or `ref_type` is a
 so each part keeps only their length and digest.
 
 In the attribute real lane, the single-byte tokens `09`, `0a`, `0b`, `0c`,
-`0d`, `0e`, and `0f` encode 0.005, 0.01, 0.06, 0.1, 0.25, 0.5, and 1.0.
+`0d`, `0e`, and `0f` encode 0.005, 0.01, 0.06, 0.1, 0.25, 0.5, and 1.0, and `07`
+encodes 0.001.
 Tokens `00`, `01`, and `02` select a constant and replace its low one, two,
 or three IEEE bytes. Other real tokens follow the scalar grammar in §9.1.
 
@@ -6931,6 +6932,135 @@ e3 <ldr_attrib> <note_att>`, where the three identifiers are `f6` or compact
 integers. `note_att` stores the attachment fields of a tolerance placement:
 named in its first occurrence, then `e3 [f0] [f7 <class>] <type> <attach_id>`.
 Attachment type `25` selects a surface. Type `5` selects a `dim_array` slot.
+
+### 8.10 Feature records in version 11
+
+A version 11 timeline lists the stored operations in their order. A feature
+that has `AllFeatur` rows and no stored operation follows the last operation
+whose row precedes its first row. A datum plane or geometry generator with
+neither a row nor an operation precedes them, and a curve relation, which
+names no feature, follows them. The order of a timeline that lists a feature
+without a stored operation beside another feature is inferred.
+
+A recipe states that a sweep adds or removes material. That an adding sweep
+starts a body or joins one follows from the features before it (§6), so the
+Boolean `NewBody` or `Join` of a sweep is inferred.
+
+A class-926 feature owns the section its row holds. A section no class-926 row
+holds belongs to the one feature whose operation names it as its profile. Else
+it belongs to the feature its definition record names, where no other
+definition names that feature and its operation names no section. A section
+that none of these places is the sketch of a feature without a name, in the
+unordered group `creo:model:sections#root`.
+
+A native operation has the kind `creo:<schema class>`. Without an established
+class the kind is the family of the stored display name, else `creo:feature`.
+The kinds `creo:annotations`, `creo:cross_sections`, `creo:solid_bodies`,
+`creo:surface_bodies`, `creo:merge`, and `creo:stored_geometry` are nodes and
+operations that the rows identify otherwise.
+
+The stored values that have no field in the operation are its native options
+under Rule N case (a). The options of a sketch feature are its sketch's. A name
+that occurs more than once has the list of its values in row order.
+
+| Native option | Value |
+|---|---|
+| `creo:parents` | The features the rows name as parents that precede the feature and that no other operand names. |
+| `creo:section` | The section the feature's definition record holds, where no operand of the operation names it. |
+| `creo:choice.<label>.<field>` | The value of a feature choice field. |
+| `creo:affected_geometry_ids`, `creo:affected_edge_ids`, `creo:affected_quilt_ids`, `creo:contour_ids`, `creo:strong_parent_feature_ids`, `creo:parent_feature_ids` | The id list of the row field. |
+| `creo:replay_affected_geometry_ids`, `creo:replay_affected_edge_ids` | The id lists of a replayed affected-id row. |
+| `creo:replay_geometry_extent`, `creo:replay_edge_extent` | `explicit`, or `inherited` where the row repeats the preceding list's length. |
+| `creo:surface_merge_replay_affected_geometry_ids`, `creo:surface_merge_replay_affected_edge_ids`, `creo:surface_merge_replay_affected_quilt_ids` | The id lists of a replayed surface-merge row. |
+| `creo:surface_merge_replay_geometry_extent`, `creo:surface_merge_replay_edge_extent`, `creo:surface_merge_replay_quilt_extent` | The extent of each list, as above. |
+| `creo:loop_restore.direction`, `creo:loop_restore.direction2` | The stored direction code. |
+| `creo:revolution_extent` | `full_turn`, where the operation states no angle. |
+| `creo:generated_entities` | For each entity table, its entries that name a section entity, each as the list of entity id, section entity id, and entry class. |
+| `creo:row_classes` | The schema classes of the feature's rows, where they establish none. |
+| `creo:faces` | The faces a surface merge names. |
+| `creo:bore_axes` | Each axis of a hole, as a point and a direction. |
+
+A parent that the stored order puts after the feature is not in `creo:parents`.
+`feature.parent-after-feature` reports it.
+
+### 8.11 General tolerance record
+
+The `tol_default_ptr` object holds the tolerances of the dimensions that state
+no tolerance of their own. A model stores it at most once. A legacy ASCII model
+stores it in its `Solid` object or in the `Sld_BasicData` object of its
+`BasicData` section. A binary model stores it in its `BasicData` section. A
+null object states no record. A drawing can store the object in its `draft_ptr`
+object. That object is not a model's record.
+
+| Field | Value |
+|---|---|
+| `type` | `10` |
+| `value` | Seven linear deviations, in model length units. |
+| `ang_value` | Seven angular deviations, in degrees. |
+| `lin_digits`, `ang_digits` | Seven integers each. An older record omits the two fields. |
+| `standard` | `0` for no standard, `1` for ISO 2768. An older record omits the field and the next one. |
+| `iso_tol_tbls_ptr` | The ISO tables, or null. |
+
+Entry `n` of an array is the symmetric deviation of a dimension with `n`
+decimal places. A zero entry states no deviation.
+
+In a binary record each array is `f8 07` and its elements. An element of
+`value` and of `ang_value` is one scalar of the attribute real lane (§8.9).
+An element of `lin_digits` and of `ang_digits` is one compact
+integer, and `f6` is none. `e4`, `e5`, and `e6` repeat the preceding element one, two,
+or three times. `e7 <count>` repeats the preceding element `count` times. The
+record opens with `e3`, and one framing byte `f1` can precede the `e3` or the
+null token `e1`. Its fields follow in the order of the table, each with its
+named header:
+
+```text
+e0 00 tol_default_ptr\0 [f1] e3
+e0 01 type\0 0a
+e0 02 value\0      f8 07 <elements>
+e0 02 ang_value\0  f8 07 <elements>
+e0 01 lin_digits\0 f8 07 <elements>
+e0 01 ang_digits\0 f8 07 <elements>
+e0 01 standard\0   <byte>
+e0 00 iso_tol_tbls_ptr\0
+```
+
+A null `iso_tol_tbls_ptr` is `e1`. A present one opens with `e3` and the header
+`e0 01 class\0`. The class `f6` is no class. The legacy ASCII form of no class is
+`-1`.
+
+The ISO tables hold the integer `class` and the object `p_general`. `class` is
+the zero-based class in force: fine, medium, coarse, or very coarse. The value
+`-1` is no class. `p_general` is the table of linear deviations. It holds
+`unit` and `range_unit`, which are `11` for millimetres, and the array `class`
+of five rows. Each row holds the array `class_array` of eight cells, and each
+cell holds the array `tbl_entr` of two values. The first row holds the lower
+and the upper limit of each nominal range. Each other row holds the upper and
+the lower deviation of one class for each range. An empty cell holds two zeros.
+
+A user can edit the table. The decoder states the class only where `unit` and
+`range_unit` are `11`, the eight ranges equal the ranges of ISO 2768-1 table 1,
+and the cells of the class equal the cells of that table. A cell is stored as a
+rounded binary fraction, so a difference of 1e-12 mm or less is equality.
+
+The decoder states the record as the `general_tolerance` of the model's
+definition:
+
+- The angular rule is `ang_value` by decimal places, in radians.
+- The linear rule is the class in force where `standard` is `1` and a class is
+  set. It is `value` by decimal places, in millimetres, where `standard` is `0`,
+  where `standard` is `1` and the class is no class, and where a legacy ASCII
+  record omits both `standard` and `iso_tol_tbls_ptr`.
+- An array with no entry other than zero states no rule.
+
+`product.general-tolerance-unresolved` reports each part that the record stores
+and the decoder does not state: a record whose `type`, `value`, or `ang_value`
+does not read, or that occurs more than once; an array with a negative entry; and
+a linear array in a model whose length unit is unread. It also reports a linear
+rule that does not read, and the angular rule stays stated. Such a rule has a
+`standard` that does not read or is not `0` or `1`, a `standard` of `1` with a
+null `iso_tol_tbls_ptr` or a class that does not read, a class table that is not
+ISO 2768-1 table 1, or a class in a binary record. A `standard` that is absent
+where `iso_tol_tbls_ptr` is present does not read.
 
 ## 9. Assembly component table
 

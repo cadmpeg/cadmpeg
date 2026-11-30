@@ -73,7 +73,6 @@ fn body(name: &str, label: Option<&str>) -> Body {
         color: None,
         visible: None,
         unstated: None,
-        native_ref: None,
     }
 }
 
@@ -114,7 +113,7 @@ struct Design {
 /// rigid group, or a new component where its name starts with that word,
 /// else an extrude.
 fn operation(name: &str) -> FeatureOperation {
-    let family = |family| FeatureOperation::Unresolved { family };
+    let family = FeatureOperation::unresolved;
     match name {
         _ if name.starts_with("joint") => family(OperationFamily::Joint),
         _ if name.starts_with("move") => family(OperationFamily::TransformBodies),
@@ -139,6 +138,7 @@ fn design(names: &[&str], at: &str, bodies: Vec<Body>) -> Design {
     for (record, name) in (10..).zip(names) {
         let id = feature_id(name);
         ir.design.features.push(Feature {
+            unstated: None,
             id: id.clone(),
             name: None,
             suppressed: None,
@@ -150,6 +150,7 @@ fn design(names: &[&str], at: &str, bodies: Vec<Body>) -> Design {
             },
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: None,
         });
         members.push(Member::Feature(id.clone()));
@@ -172,6 +173,7 @@ fn design(names: &[&str], at: &str, bodies: Vec<Body>) -> Design {
             native_ref: None,
         }],
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     let held = bodies.iter().map(|body| body.id.clone()).collect();
     ir.geometry.bodies = bodies;
@@ -223,7 +225,8 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
     let fidelity = SourceFidelity::new(Sha256Digest::digest(b""));
     let scope_histories = std::collections::HashMap::new();
     let history_owners = std::collections::HashMap::new();
-    let sources = super::super::StoredStates {
+    let sources = super::super::Sources {
+        records: &super::super::records::Records::default(),
         scan: &scan,
         scope_histories: &scope_histories,
         history_owners: &history_owners,
@@ -328,7 +331,7 @@ fn a_scope_with_configurations_and_no_active_one_states_no_evaluation() {
     design.ir.design.configurations.push(DesignConfiguration {
         id: ConfigurationId::mint("test:design:configuration#large").expect("identity grammar"),
         scope: definition.clone(),
-        name: "Large".to_owned(),
+        name: cadmpeg_core::text::NonBlankString::new("Large".to_owned()),
         parent: None,
         position: None,
         comment: None,
@@ -336,6 +339,7 @@ fn a_scope_with_configurations_and_no_active_one_states_no_evaluation() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     let losses = project_without_blobs(&mut design, &rolled_back(11, 7));
     assert!(design.ir.design.evaluations.is_empty());
@@ -576,6 +580,7 @@ fn run_under(
         scope: &design.scope,
         tails: &tails,
         pairs: &pairs,
+        bindings: &[],
         losses: &mut losses,
     };
     stops.extend(
@@ -1286,7 +1291,6 @@ fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<Read, String>>, UnknownR
             record: Some(spline.clone()),
         }),
         source_object: None,
-        native_ref: None,
     };
     let unknown = UnknownRecord::retained(spline, 0, bytes, Vec::new());
     let unreferenced = UnknownRecord::retained(

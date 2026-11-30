@@ -107,6 +107,7 @@ fn design_counts_match_through_cadir_json() {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     ir.design.features.push(joint_feature());
     ir.model.assembly_joints.push(old_joint("one"));

@@ -941,7 +941,10 @@ fn seed_placement_is_admitted(
     seed_model_history && pattern_model_history && !seed_is_sketch && seed_ordinal < pattern_ordinal
 }
 
-fn body_seed(source: &PmDcPatternFeature, index: &ProjectionIndex<'_>) -> Option<PatternSeed> {
+fn body_seed(
+    source: &PmDcPatternFeature,
+    index: &ProjectionIndex<'_>,
+) -> Option<super::maps::BodyOperand> {
     let collection = property_at(source, 10, index)?;
     let PmDcFeaturePropertyKind::References {
         family: super::PmDcFeatureReferenceFamily::ObjectCollection,
@@ -962,9 +965,9 @@ fn body_seed(source: &PmDcPatternFeature, index: &ProjectionIndex<'_>) -> Option
         }
         wrappers.push(wrapper.id());
     }
-    Some(PatternSeed::Bodies(
-        cadmpeg_ir::features::selections::BodySelection::local(wrappers, collection.id()).ok()?,
-    ))
+    cadmpeg_ir::features::selections::BodySelection::local(wrappers.clone(), collection.id())
+        .ok()?;
+    Some(super::maps::BodyOperand::local(collection.id(), wrappers))
 }
 
 pub(super) fn project(
@@ -983,7 +986,7 @@ pub(super) fn project(
     let bodies_mode = bool_at(source, 6, index)?;
     let mut seeds = Vec::new();
     if bodies_mode {
-        seeds.push(body_seed(source, index)?);
+        seeds.push(super::operation::Seed::Bodies(body_seed(source, index)?));
     }
     let mut distinct = HashSet::new();
     for reference in source.participants.references() {
@@ -1007,7 +1010,7 @@ pub(super) fn project(
             Ok(id) => id,
             Err(error) => return Some(Err(error)),
         };
-        seeds.push(PatternSeed::Feature(id));
+        seeds.push(super::operation::Seed::Feature(id));
     }
     if seeds.is_empty() {
         return None;
@@ -1028,8 +1031,11 @@ pub(super) fn project(
     };
     feature.id = id;
     feature.source_tag = Some("rectangular_pattern".into());
+    let operation = super::operation::Operation::pattern(seeds, &pattern)?;
+    let arena = operation.arena()?;
+    index.note_operation(&source.id(), operation);
     feature.evaluation = cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-        FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern }),
+        FeatureDefinition::Operation(arena),
     );
     Some(Ok((feature, result)))
 }
@@ -1113,11 +1119,14 @@ pub(crate) fn matches_source(
         if feature.source_properties.contains_key("history") {
             return false;
         }
-        let Some(seed) = body_seed(source, index) else {
+        let Some(operand) = body_seed(source, index) else {
+            return false;
+        };
+        let Some(selection) = operand.arena() else {
             return false;
         };
         let mut expected = FeatureDefinition::Operation(FeatureOperation::Pattern {
-            seeds: vec![seed],
+            seeds: vec![PatternSeed::Bodies(selection)],
             pattern: pattern.clone(),
         });
         if let Some(bodies) = index.body_joins {
@@ -1200,12 +1209,21 @@ pub(crate) fn matches_source(
 
 pub(crate) fn native_losses<'a>(
     sources: impl Iterator<Item = &'a PmDcPatternFeature>,
-    features: &[Feature],
+    nodes: super::node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let projected = features
-        .iter()
-        .filter(|feature| is_linear_pattern(feature))
-        .filter_map(|feature| feature.native_ref.as_deref())
+    use super::operation::{Operation, PatternLaw};
+    let projected = nodes
+        .stated()
+        .filter(|(_, operation)| {
+            matches!(
+                operation,
+                Operation::Pattern {
+                    law: PatternLaw::Linear { .. },
+                    ..
+                }
+            )
+        })
+        .map(|(node, _)| node.record.as_str())
         .collect::<HashSet<_>>();
     sources
         .filter(|source| {

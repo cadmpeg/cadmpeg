@@ -677,7 +677,7 @@ pub(super) fn model_surface_point_by_id_inner(
             Some(ProceduralSurfaceDefinition::Offset(definition_payload)) => {
                 let support = definition_payload.support();
                 let distance = definition_payload.distance();
-                let linear_extension = definition_payload.linear_support_extension();
+                let linear_extension = definition_payload.linear_support_extension() == Some(true);
                 {
                     let support = linear_extension
                         .then(|| linear_nurbs_support_extension(admission, index, support, u, v))

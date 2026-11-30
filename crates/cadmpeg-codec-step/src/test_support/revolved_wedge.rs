@@ -78,7 +78,6 @@ impl Builder {
                     id: id(VertexId::mint, "vertex", &key),
                     point: id(PointId::mint, "point", &key),
                     tolerance: None,
-                    native_ref: None,
                 });
             }
         }
@@ -96,7 +95,6 @@ impl Builder {
             id: id(CurveId::mint, "curve", key),
             geometry: CurveGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         });
         let [start, end] = ends;
         self.ir.geometry.edges.push(Edge {
@@ -108,7 +106,6 @@ impl Builder {
                 id(VertexId::mint, "vertex", &end),
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
 
@@ -155,7 +152,6 @@ impl Builder {
             id: id(SurfaceId::mint, "surface", key),
             geometry: SurfaceGeometry::Solved(carrier),
             source_object: None,
-            native_ref: None,
         });
         let mut ring = Vec::with_capacity(uses.len());
         for (edge, use_sense) in uses {
@@ -169,14 +165,12 @@ impl Builder {
                 sense: *use_sense,
                 pcurves: Vec::new(),
                 use_curve: None,
-                native_ref: None,
             });
         }
         self.ir.geometry.loops.push(Loop {
             id: id(LoopId::mint, "loop", key),
             face: id(FaceId::mint, "face", key),
             boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).expect("non-empty ring")),
-            native_ref: None,
         });
         self.ir.geometry.faces.push(Face {
             id: id(FaceId::mint, "face", key),
@@ -187,7 +181,6 @@ impl Builder {
             name: Some(key.to_owned()),
             color: None,
             tolerance: None,
-            native_ref: None,
         });
     }
 
@@ -246,7 +239,6 @@ impl Builder {
             name: Some("wedge".into()),
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
     }

@@ -18,14 +18,14 @@ use crate::history::literals::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::history) enum NativePatternClass {
+pub(crate) enum NativePatternClass {
     Linear,
     Circular,
     CurveDriven,
     Mirror,
 }
 
-pub(in crate::history) fn pattern_form(feature: &Feature) -> Option<NativePatternClass> {
+pub(crate) fn pattern_form(feature: &Feature) -> Option<NativePatternClass> {
     let parse = |form: &str| {
         if ["linear", "linearpattern", "lpattern"]
             .iter()
@@ -56,6 +56,9 @@ pub(in crate::history) fn pattern_form(feature: &Feature) -> Option<NativePatter
     }
     if feature_input_class(feature, NativeClassKind::CurvePattern) {
         return Some(NativePatternClass::CurveDriven);
+    }
+    if feature_input_class(feature, NativeClassKind::MirrorPattern) {
+        return Some(NativePatternClass::Mirror);
     }
     if let Some(form) = parse(&feature.kind) {
         return Some(form);

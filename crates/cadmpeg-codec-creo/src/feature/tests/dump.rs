@@ -1062,6 +1062,17 @@ fn decode_promotes_unnamed_depdb_recipe_into_feature_history() {
         "feature_recipe",
         Exactness::ByteExact,
     );
+    let note = &result.source_fidelity().annotations.exactness()["creo:model:feature#8053"];
+    assert_eq!(
+        note.fields()
+            .iter()
+            .map(|(field, mark)| (field.as_str(), *mark))
+            .collect::<Vec<_>>(),
+        [(
+            "definition.operation.value.output.boolean",
+            Exactness::Inferred
+        )]
+    );
 }
 
 #[test]

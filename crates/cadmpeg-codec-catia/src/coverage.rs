@@ -448,8 +448,6 @@ pub(crate) const STANDARD_TOPOLOGY_MULTIPLE_ENDPOINT_DOMAIN_COUNT: CoverageKey =
     CoverageKey::new("standard_topology_multiple_endpoint_domain_count");
 pub(crate) const STANDARD_TOPOLOGY_SINGLETON_ENDPOINT_DOMAIN_COUNT: CoverageKey =
     CoverageKey::new("standard_topology_singleton_endpoint_domain_count");
-pub(crate) const TRANSFERRED_CONFIGURATION_COUNT: CoverageKey =
-    CoverageKey::new("transferred_configuration_count");
 pub(crate) const TRANSFERRED_CONSOLIDATED_LINE_PROFILE_COUNT: CoverageKey =
     CoverageKey::new("transferred_consolidated_line_profile_count");
 pub(crate) const TRANSFERRED_CONSOLIDATED_REVOLUTION_COUNT: CoverageKey =
@@ -819,8 +817,6 @@ pub(crate) const TRANSFERRED_APPEARANCE_BINDING_COUNT: CoverageKey =
     CoverageKey::new("transferred_appearance_binding_count");
 pub(crate) const TRANSFERRED_PRINCIPAL_PLANE_RECORD_COUNT: CoverageKey =
     CoverageKey::new("transferred_principal_plane_record_count");
-pub(crate) const TRANSFERRED_SKETCH_ENTITY_COUNT: CoverageKey =
-    CoverageKey::new("transferred_sketch_entity_count");
 pub(crate) const UNCLASSIFIED_DESIGN_PARALLEL_REFERENCE_CELL_COUNT: CoverageKey =
     CoverageKey::new("unclassified_design_parallel_reference_cell_count");
 pub(crate) const UNCLASSIFIED_DESIGN_PARALLEL_REFERENCE_COLUMN_COUNT: CoverageKey =
@@ -1006,7 +1002,6 @@ const ALL: &[CoverageKey] = &[
     TRANSFERRED_APPEARANCE_ASSET_COUNT,
     TRANSFERRED_APPEARANCE_BINDING_COUNT,
     TRANSFERRED_PRINCIPAL_PLANE_RECORD_COUNT,
-    TRANSFERRED_SKETCH_ENTITY_COUNT,
     UNCLASSIFIED_DESIGN_PARALLEL_REFERENCE_CELL_COUNT,
     UNCLASSIFIED_DESIGN_PARALLEL_REFERENCE_COLUMN_COUNT,
     UNCLASSIFIED_RELATION_PROGRAM_REFERENCE_INCIDENCE_COUNT,
@@ -1259,7 +1254,6 @@ const ALL: &[CoverageKey] = &[
     STANDARD_TOPOLOGY_MESH_REJECTION_INCIDENCE_INPUT_SHAPE_COUNT,
     STANDARD_TOPOLOGY_MULTIPLE_ENDPOINT_DOMAIN_COUNT,
     STANDARD_TOPOLOGY_SINGLETON_ENDPOINT_DOMAIN_COUNT,
-    TRANSFERRED_CONFIGURATION_COUNT,
     TRANSFERRED_CONSOLIDATED_LINE_PROFILE_COUNT,
     TRANSFERRED_CONSOLIDATED_REVOLUTION_COUNT,
     TRANSFERRED_DEFINITION_CHAIN_PARAMETER_COUNT,

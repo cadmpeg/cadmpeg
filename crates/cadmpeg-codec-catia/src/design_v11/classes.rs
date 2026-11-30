@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The operation family of each compact feature class (`catia.md` §7.3.2,
-//! Feature classes).
+//! The operation of each compact feature class (`catia.md` §7.3.2, Feature
+//! classes).
 
-use cadmpeg_ir::design::feature::OperationFamily;
-use cadmpeg_ir::design::options::BooleanOp;
+use crate::operation::{BooleanKind, Curve, Effect, Operation};
 
 /// The class of a sketch record.
 pub(crate) const SKETCH: &str = "PRTSketch";
@@ -25,85 +24,83 @@ pub(crate) const PLANES: [&str; 9] = [
     "GSMPlaneTangent",
 ];
 
-/// Each feature class and the §6 family of its operation.
-const FAMILIES: &[(&str, OperationFamily)] = &[
-    (SKETCH, OperationFamily::Sketch),
-    ("GSMPoint", OperationFamily::Datum),
-    ("GSMPointBetween", OperationFamily::Datum),
-    ("GSMPointCenter", OperationFamily::Datum),
-    ("GSMPointCoord", OperationFamily::Datum),
-    ("GSMPointOnCurve", OperationFamily::Datum),
-    ("GSMPointOnPlane", OperationFamily::Datum),
-    ("GSMPointOnSurface", OperationFamily::Datum),
-    (PLANE, OperationFamily::Datum),
-    ("GSMPlane2Lines", OperationFamily::Datum),
-    ("GSMPlaneAngle", OperationFamily::Datum),
-    ("GSMPlaneBetween", OperationFamily::Datum),
-    ("GSMPlaneEquation", OperationFamily::Datum),
-    ("GSMPlaneNormal", OperationFamily::Datum),
-    ("GSMPlaneOffset", OperationFamily::Datum),
-    ("GSMPlaneOffsetPt", OperationFamily::Datum),
-    ("GSMPlaneTangent", OperationFamily::Datum),
-    ("AxisSystem", OperationFamily::Datum),
-    ("Pad", OperationFamily::Extrude),
-    ("Pocket", OperationFamily::Extrude),
-    ("GSMExtrude", OperationFamily::Extrude),
-    ("Shaft", OperationFamily::Revolve),
-    ("Groove", OperationFamily::Revolve),
-    ("Rib", OperationFamily::Sweep),
-    ("Slot", OperationFamily::Sweep),
-    ("Stiffener", OperationFamily::Rib),
-    ("GSMLoft", OperationFamily::Loft),
-    ("EdgeFillet", OperationFamily::Fillet),
-    ("TritangentFillet", OperationFamily::Fillet),
-    ("Chamfer", OperationFamily::Chamfer),
-    ("Shell", OperationFamily::Shell),
-    ("Draft", OperationFamily::Draft),
-    ("ThickSurface", OperationFamily::Thicken),
-    ("GSMOffset", OperationFamily::Offset),
-    ("Thickness", OperationFamily::Offset),
-    ("Hole", OperationFamily::Hole),
-    ("CATSm_Hole3D", OperationFamily::Hole),
-    ("Thread", OperationFamily::Thread),
-    ("RectPattern", OperationFamily::Pattern),
-    ("CircPattern", OperationFamily::Pattern),
-    ("UserPattern", OperationFamily::Pattern),
-    ("Mirror", OperationFamily::Pattern),
-    ("UdfFeature", OperationFamily::TemplateInstance),
-    ("Split", OperationFamily::Split),
-    ("GSMSplit", OperationFamily::Split),
-    ("GSMTrim", OperationFamily::Split),
-    ("RemoveFace", OperationFamily::DeleteFaces),
-    ("GSMFill", OperationFamily::Patch),
-    ("GSMAssemble", OperationFamily::Knit),
-    ("CloseSurface", OperationFamily::Knit),
-    ("SewSurface", OperationFamily::Graft),
-    ("GSMExtract", OperationFamily::Extract),
-    ("GSMExtrapol", OperationFamily::Extend),
-    ("GSMTranslate", OperationFamily::TransformBodies),
-    ("GSMRotate", OperationFamily::TransformBodies),
-    ("GSMSymmetry", OperationFamily::TransformBodies),
-    ("GSMLine", OperationFamily::Curve),
-    ("GSMLinePtDir", OperationFamily::Curve),
-    ("GSMLinePtPt", OperationFamily::Curve),
-    ("GSMAxisLine", OperationFamily::Curve),
-    ("GSMHelix", OperationFamily::Curve),
-    ("GSMSpiral", OperationFamily::Curve),
-    ("GSMIntersect", OperationFamily::Curve),
-    ("GSMProject", OperationFamily::Curve),
-    ("GSMCombine", OperationFamily::Curve),
-    ("GSMBoundary", OperationFamily::Curve),
-    ("ShePart", OperationFamily::SheetMetal),
-    ("PredefinedFlange", OperationFamily::SheetMetal),
-    ("CATSmd_Stamp", OperationFamily::SheetMetal),
-    ("CATSmCorner", OperationFamily::SheetMetal),
-    ("CATSmCutOut", OperationFamily::SheetMetal),
-    ("CATSmd_Extrusion", OperationFamily::SheetMetal),
-    ("CATSmd_Wall", OperationFamily::SheetMetal),
-    ("CATSmd_NewWallOnEdge", OperationFamily::SheetMetal),
-    ("CATSm_ExtrudedHolePunch", OperationFamily::SheetMetal),
-    ("CATSmd_BendExtremity", OperationFamily::SheetMetal),
-];
+/// The operation of each feature class. A class with none here holds no
+/// operation the decoder knows.
+pub(super) fn operation(class: &str) -> Operation {
+    match class {
+        SKETCH => Operation::UnreadSketch,
+        "GSMPoint" | "GSMPointBetween" | "GSMPointCenter" | "GSMPointCoord" | "GSMPointOnCurve"
+        | "GSMPointOnPlane" | "GSMPointOnSurface" => Operation::Point,
+        "AxisSystem" => Operation::AxisSystem,
+        "GSMLine" | "GSMLinePtDir" | "GSMLinePtPt" | "GSMAxisLine" => Operation::Curve(Curve::Line),
+        "GSMHelix" => Operation::Curve(Curve::Helix),
+        "GSMSpiral" => Operation::Curve(Curve::Spiral),
+        "GSMIntersect" => Operation::Curve(Curve::Intersection),
+        "GSMProject" => Operation::Curve(Curve::Projection),
+        "GSMCombine" => Operation::Curve(Curve::Combined),
+        "Pad" => Operation::Extrude {
+            effect: Effect::Add,
+        },
+        "Pocket" => Operation::Extrude {
+            effect: Effect::Remove,
+        },
+        "GSMExtrude" => Operation::SurfaceExtrude,
+        "Shaft" => Operation::Revolve {
+            effect: Effect::Add,
+        },
+        "Groove" => Operation::Revolve {
+            effect: Effect::Remove,
+        },
+        "Rib" => Operation::Sweep {
+            effect: Effect::Add,
+        },
+        "Slot" => Operation::Sweep {
+            effect: Effect::Remove,
+        },
+        "Stiffener" => Operation::Stiffener,
+        "GSMLoft" => Operation::Loft,
+        "EdgeFillet" => Operation::EdgeFillet,
+        "TritangentFillet" => Operation::TritangentFillet,
+        "Chamfer" => Operation::Chamfer,
+        "Shell" => Operation::Shell,
+        "Draft" => Operation::Draft,
+        "ThickSurface" => Operation::ThickSurface,
+        "GSMOffset" => Operation::OffsetSurface,
+        "Thickness" => Operation::Thickness,
+        "Hole" | "CATSm_Hole3D" => Operation::Hole,
+        "Thread" => Operation::Thread,
+        "RectPattern" | "CircPattern" | "UserPattern" | "Mirror" => Operation::Pattern,
+        "UdfFeature" => Operation::Template,
+        "Split" => Operation::Split,
+        "GSMSplit" => Operation::SurfaceSplit,
+        "GSMTrim" => Operation::Trim,
+        "RemoveFace" => Operation::RemoveFace,
+        "GSMFill" => Operation::Fill,
+        "GSMAssemble" => Operation::Join,
+        "CloseSurface" => Operation::CloseSurface,
+        "SewSurface" => Operation::SewSurface,
+        "GSMExtract" | "GSMBoundary" => Operation::Extract,
+        "GSMExtrapol" => Operation::Extrapolate,
+        "GSMTranslate" | "GSMRotate" | "GSMSymmetry" => Operation::Transform,
+        "CATSmd_Wall" => Operation::Wall,
+        "ShePart"
+        | "PredefinedFlange"
+        | "CATSmd_Stamp"
+        | "CATSmCorner"
+        | "CATSmCutOut"
+        | "CATSmd_Extrusion"
+        | "CATSmd_NewWallOnEdge"
+        | "CATSm_ExtrudedHolePunch"
+        | "CATSmd_BendExtremity" => Operation::SheetMetal,
+        class if PLANES.contains(&class) => Operation::Plane,
+        class => boolean(class).map_or_else(
+            || Operation::Native {
+                class: class.to_owned(),
+            },
+            |kind| Operation::Boolean { kind, tool: None },
+        ),
+    }
+}
 
 /// The solid feature classes: a set that lists one of them is a body.
 pub(super) const BODY_FEATURES: [&str; 21] = [
@@ -130,27 +127,18 @@ pub(super) const BODY_FEATURES: [&str; 21] = [
     "Mirror",
 ];
 
-/// The §6 family of a feature class's operation.
-pub(super) fn family(class: &str) -> Option<OperationFamily> {
-    if boolean_op(class).is_some() {
-        return Some(OperationFamily::Combine);
-    }
-    FAMILIES
-        .iter()
-        .find(|(name, _)| *name == class)
-        .map(|(_, family)| *family)
-}
-
-pub(crate) fn boolean_op(class: &str) -> Option<BooleanOp> {
+/// The combination of a Boolean feature class.
+pub(crate) fn boolean(class: &str) -> Option<BooleanKind> {
     match class {
-        "Add" => Some(BooleanOp::Join),
-        "Remove" => Some(BooleanOp::Cut),
-        "Intersect" => Some(BooleanOp::Intersect),
-        "Assemble" => Some(BooleanOp::Assemble),
+        "Add" => Some(BooleanKind::Add),
+        "Remove" => Some(BooleanKind::Remove),
+        "Intersect" => Some(BooleanKind::Intersect),
+        "Assemble" => Some(BooleanKind::Assemble),
         _ => None,
     }
 }
 
+/// The class of a record that a compact class names. A blank entry names none.
 pub(crate) fn read(name: &str) -> Option<&str> {
     (!name.trim().is_empty()).then_some(name)
 }

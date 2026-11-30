@@ -4875,6 +4875,7 @@ fn model_curve_point_by_id_inner(
         }
         ProceduralCurveDefinition::SurfaceCurve {
             family: crate::geometry::surface_curves::SurfaceCurveFamily::Parametric { context, .. },
+            ..
         } if curve.geometry.solved_cache().is_none() => {
             let mut sides = context
                 .sides()
@@ -7113,7 +7114,11 @@ fn cacheless_law_sweep_differentials(
 > {
     let no_value = EvaluationFailure::NoValue;
     let unreached = |failure: EvaluationFailure<()>| failure.map(|()| UNREACHED_POINT);
-    let form = construction.cache.form().ok_or(no_value)?;
+    let form = construction
+        .cache
+        .as_ref()
+        .and_then(crate::geometry::legacy_cache::CacheContract::form)
+        .ok_or(no_value)?;
     let parameterization = form.cache.parameterization().ok_or(no_value)?;
     let path_origin = straight_sweep_path_origin(admission, index, spine).map_err(unreached)?;
     let SweepSurfaceLayout::LawDriven {
@@ -7434,7 +7439,8 @@ fn sweep_has_current_cache(
 ) -> bool {
     construction
         .cache
-        .form()
+        .as_ref()
+        .and_then(crate::geometry::legacy_cache::CacheContract::form)
         .is_some_and(|form| revision_surface_tail_has_current_cache(&form.cache))
 }
 

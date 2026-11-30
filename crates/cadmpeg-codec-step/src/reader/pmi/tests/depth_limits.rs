@@ -12,28 +12,36 @@ const TAIL: &str = "ENDSEC;END-ISO-10303-21;";
 
 #[test]
 fn composite_aspect_walk_bounds_depth_and_terminates_cycles() {
-    let parents = BTreeMap::from([(1, BTreeSet::from([2])), (2, BTreeSet::from([1]))]);
+    let source = format!(
+        "{HEADER}#9=ITEM();#1=COMPOSITE_SHAPE_ASPECT('',$,#9,.T.);#2=COMPOSITE_SHAPE_ASPECT('',$,#9,.T.);#3=SHAPE_ASPECT_RELATIONSHIP('',$,#1,#2);#4=SHAPE_ASPECT_RELATIONSHIP('',$,#2,#1);{TAIL}"
+    );
+    let (exchange, _) =
+        crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
+            .expect("valid exchange");
+    let topology = crate::test_support::with_service_context(source.as_bytes(), |_, ctx| {
+        let mut ir = cadmpeg_ir::document::CadIr::empty();
+        let (_, carriers) = crate::reader::geometry::decode(&exchange, &mut ir, ctx)?;
+        Ok::<_, CodecError>(
+            crate::reader::topology::decode(&exchange, &mut ir, &carriers, ctx)?.value,
+        )
+    })
+    .expect("topology stage");
     for depth in [1, 2] {
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
         policy.limits.max_recursion_depth = depth;
         let (ctx, _) = DecodeContext::from_root_bytes(b"", &arena, &policy).expect("root policy");
-        let mut output = BTreeSet::new();
-        let result = super::super::collect_composite_annotations(
-            1,
-            &parents,
-            &BTreeMap::new(),
-            &mut BTreeSet::new(),
-            &mut output,
-            &ctx,
-        );
+        let ir = cadmpeg_ir::document::CadIr::empty();
+        let mut aspects =
+            super::super::Aspects::new(&exchange, &topology, &ir, &ctx).expect("no usage to walk");
+        let result = aspects.resolve(1, &ctx);
         if depth == 1 {
             assert!(matches!(result, Err(CodecError::ResourceLimit(refusal))
                 if refusal.dimension == ResourceDimension::RecursionDepth
                     && refusal.operation == "step_pmi_composite_aspect_walk"));
         } else {
-            result.expect("cycle terminates within two levels");
-            assert!(output.is_empty());
+            let targets = result.expect("cycle terminates within two levels");
+            assert_eq!(targets, [super::super::unresolved(2).into()]);
         }
     }
 }
@@ -67,32 +75,6 @@ fn pmi_datum_id_walk_refuses_depth_limit() {
         Err(CodecError::ResourceLimit(refusal))
             if refusal.dimension == ResourceDimension::RecursionDepth
                 && refusal.operation == "step_pmi_datum_id_walk"
-    ));
-}
-
-#[test]
-fn pmi_placement_walk_refuses_depth_limit() {
-    let source = format!("{HEADER}#1=ITEM();{TAIL}");
-    let (exchange, _) =
-        crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
-            .expect("valid exchange");
-    let arena = DecodeArena::new();
-    let (setup_ctx, _) =
-        DecodeContext::from_root_bytes(source.as_bytes(), &arena, &DecodePolicy::default())
-            .expect("setup root fits policy");
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    let (geometry, _) =
-        crate::reader::geometry::decode(&exchange, &mut ir, &setup_ctx).expect("geometry setup");
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = 0;
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(b"", &arena, &policy).expect("empty root fits depth policy");
-    assert!(matches!(
-        super::super::collect_placement_candidates(1, &exchange, &geometry.value, &mut BTreeMap::new(), &mut BTreeMap::new(), 0, &ctx),
-        Err(CodecError::ResourceLimit(refusal))
-            if refusal.dimension == ResourceDimension::RecursionDepth
-                && refusal.operation == "step_pmi_placement_walk"
     ));
 }
 
@@ -209,22 +191,4 @@ fn pmi_measure_quantity_walk_refuses_depth_limit() {
             if refusal.dimension == ResourceDimension::RecursionDepth
                 && refusal.operation == "step_pmi_measure_quantity_walk"
     ));
-}
-
-#[test]
-fn pmi_target_reference_filter_propagates_depth_refusal() {
-    let value = crate::parse::Value::List(vec![crate::parse::Value::Reference(1)]);
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = 1;
-    crate::test_support::with_policy_context(b"", &policy, |_, ctx| {
-        let ids = crate::reader::reference::references(&value, ctx).filter(|id| match id {
-            Ok(id) => *id == 1,
-            Err(_) => true,
-        });
-        assert!(
-            matches!(super::super::targets(ids), Err(CodecError::ResourceLimit(refusal))
-            if refusal.dimension == ResourceDimension::RecursionDepth
-                && refusal.operation == "step_reference_value_walk")
-        );
-    });
 }

@@ -715,6 +715,7 @@ impl super::Builder<'_, '_, '_, '_> {
         let id = crate::ids::joint_feature(path);
         let name = self.stage.find(path).map(|prim| prim.name.clone());
         self.ir.design.features.push(Feature {
+            unstated: None,
             id: id.clone(),
             name,
             suppressed: Some(Dimension::Literal(!data.enabled)),
@@ -726,6 +727,7 @@ impl super::Builder<'_, '_, '_, '_> {
             },
             placement: None,
             component: Some(component),
+            driven_by: None,
             native_ref: Some(path.to_owned()),
         });
         Some(id)
@@ -834,6 +836,7 @@ impl super::Builder<'_, '_, '_, '_> {
             occurrences: BTreeMap::new(),
             current: Vec::new(),
             unproduced,
+            unstated: None,
         });
         self.admit("usd_joint_scope")
     }

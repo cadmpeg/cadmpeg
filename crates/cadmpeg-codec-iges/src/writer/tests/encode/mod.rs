@@ -253,7 +253,6 @@ fn encode_emits_the_legacy_plane_target_for_4_0_and_5_0() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let plan =
             plan_at(version, &ir, None).unwrap_or_else(|error| panic!("{version:?}: {error}"));
@@ -673,7 +672,6 @@ fn encode_regenerates_planar_and_nurbs_surfaces() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: SurfaceId::mint("test:model:surface#nurbs").expect("identity grammar"),
@@ -701,7 +699,6 @@ fn encode_regenerates_planar_and_nurbs_surfaces() {
                 .expect("valid test NURBS surface"),
             )),
             source_object: None,
-            native_ref: None,
         },
     ]);
 
@@ -892,7 +889,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     for (index, position) in positions.into_iter().enumerate() {
         ir.geometry.points.push(Point::new(
@@ -905,7 +901,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
             id: vertex_ids[index].clone(),
             point: point_ids[index].clone(),
             tolerance: None,
-            native_ref: None,
         });
     }
     for index in 0..4 {
@@ -921,7 +916,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge_ids[index].clone(),
@@ -935,7 +929,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
                 vertex_ids[end].clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
         let start = positions[index];
         let end_position = positions[end];
@@ -966,7 +959,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
                 ),
                 None,
             ),
-            native_ref: None,
         });
         let mut pcurve_uses = vec![cadmpeg_ir::topology::PcurveUse {
             pcurve: pcurve_ids[index].clone(),
@@ -997,7 +989,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
                     ),
                     None,
                 ),
-                native_ref: None,
             });
             pcurve_uses.push(cadmpeg_ir::topology::PcurveUse {
                 pcurve: split_pcurve_id,
@@ -1013,7 +1004,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
             sense: Sense::Forward,
             pcurves: pcurve_uses,
             use_curve: None,
-            native_ref: None,
         });
     }
     ir.geometry.loops.push(Loop {
@@ -1023,7 +1013,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
             cadmpeg_ir::topology::LoopRing::new(coedge_ids.clone(), Vec::new())
                 .expect("valid loop ring"),
         ),
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: face_id.clone(),
@@ -1034,7 +1023,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry
         .shells
@@ -1049,7 +1037,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
 
@@ -1568,7 +1555,6 @@ fn encode_orients_a_source_less_brep_pcurve_for_a_reversed_edge_use() {
             Some(cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).expect("finite fixture range")),
             None,
         ),
-        native_ref: None,
     });
     decoded.ir_mut().geometry.coedges[coedge_index]
         .pcurves

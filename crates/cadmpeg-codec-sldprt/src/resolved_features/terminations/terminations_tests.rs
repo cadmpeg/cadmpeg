@@ -795,12 +795,13 @@ fn compact_extrusion_to_face_preserves_an_unparsed_framed_face_path() {
 
 #[test]
 fn termination_consensus_uses_stable_reference_identity_across_lanes() {
-    let vote = |reference: &str, identity: &str| super::TerminationVote::Face {
+    let vote = |reference: &str, identity: &str| super::Termination::Face {
         condition: super::FaceCondition::ToFace,
         reference: super::FaceReference::Lane {
             reference: reference.into(),
             canonical: Some("components:1,2,3".into()),
         },
+        selection: None,
         identity: identity.into(),
     };
     let first = vote("lane-0:100", "components:1,2,3");
@@ -817,10 +818,10 @@ fn termination_consensus_uses_stable_reference_identity_across_lanes() {
     ])
     .is_none());
 
-    let first_depth = super::TerminationVote::Blind {
+    let first_depth = super::Termination::Blind {
         depth_m: Some(0.01),
     };
-    let second_depth = super::TerminationVote::Blind {
+    let second_depth = super::Termination::Blind {
         depth_m: Some(0.02),
     };
     assert!(super::consensus_termination_vote(&[Some(first_depth), Some(second_depth)]).is_none());
@@ -1811,7 +1812,7 @@ fn compact_combine_operation_is_name_length_relative() {
     payload[operation + 10..operation + 14].copy_from_slice(&[0xff; 4]);
     assert_eq!(
         compact_combine_operation_at(&payload, offset),
-        Some("Intersect")
+        Some(cadmpeg_ir::design::options::BooleanOp::Intersect)
     );
     payload[operation - 1] = 1;
     assert_eq!(compact_combine_operation_at(&payload, offset), None);
@@ -1824,7 +1825,7 @@ fn compact_combine_operation_is_name_length_relative() {
     tokenized[operation + 4..operation + 10].copy_from_slice(&[0, 0, 0xff, 0xff, 0xff, 0xff]);
     assert_eq!(
         compact_combine_operation_at(&tokenized, offset),
-        Some("Join")
+        Some(cadmpeg_ir::design::options::BooleanOp::Join)
     );
     tokenized[operation + 9] = 0;
     assert_eq!(compact_combine_operation_at(&tokenized, offset), None);

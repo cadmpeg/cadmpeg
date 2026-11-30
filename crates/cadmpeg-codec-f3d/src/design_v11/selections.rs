@@ -5,11 +5,15 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, BoundaryUse, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
-    Picks, Selection, SketchRegion,
+    Picks, Selection, SketchRegion, Witness,
 };
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
+use cadmpeg_ir::features::evaluation::{
+    HistoricalEdgeGeometry, HistoricalFaceGeometry, HistoricalFaceSurface,
+};
+use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
 use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
-use cadmpeg_ir::sketches::{Sketch, SketchEntity};
+use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchGeometryDefinition};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(super) type Projected<T> = Result<T, &'static str>;
@@ -152,6 +156,35 @@ pub(super) fn edges<O: MemberOrder>(
     }
 }
 
+/// The geometry that an input state holds for an edge.
+pub(super) fn edge_witness(sample: &HistoricalEdgeGeometry) -> Witness {
+    Witness {
+        point: Some(sample.interior),
+        direction: sample.tangent,
+        endpoints: sample
+            .start
+            .zip(sample.end)
+            .map(|(start, end)| [start, end]),
+        ..Witness::default()
+    }
+}
+
+/// The geometry that an input state holds for a face.
+pub(super) fn face_witness(sample: &HistoricalFaceGeometry) -> Witness {
+    let surface = match &sample.surface {
+        HistoricalFaceSurface::Plane(value) => InlineSurface::Plane(*value),
+        HistoricalFaceSurface::Cylinder(value) => InlineSurface::Cylinder(*value),
+        HistoricalFaceSurface::Cone(value) => InlineSurface::Cone(*value),
+        HistoricalFaceSurface::Sphere(value) => InlineSurface::Sphere(*value),
+        HistoricalFaceSurface::Torus(value) => InlineSurface::Torus(*value),
+        HistoricalFaceSurface::Nurbs(value) => InlineSurface::Nurbs(value.clone()),
+    };
+    Witness {
+        surface: Some(surface),
+        ..Witness::default()
+    }
+}
+
 fn historical_edges<'a, O: MemberOrder>(
     state: &cadmpeg_ir::ids::FeatureInputTopologyId,
     edges: impl Iterator<Item = &'a cadmpeg_ir::ids::HistoricalEdgeId>,
@@ -183,7 +216,7 @@ fn historical_edges<'a, O: MemberOrder>(
         }
         let sample = samples.get(edge).copied().flatten()?;
         let mut pick = picked(PickTarget::Native { within: None });
-        pick.witness = Some(cadmpeg_ir::design::selection::Witness::edge_sample(sample));
+        pick.witness = Some(edge_witness(sample));
         picks.push(pick);
     }
     for text in unresolved {
@@ -274,8 +307,6 @@ fn historical_faces<'a, O: MemberOrder>(
     model: &cadmpeg_ir::document::Model,
     feature: &cadmpeg_ir::features::FeatureId,
 ) -> Option<(Selection<O>, bool)> {
-    use cadmpeg_ir::features::evaluation::HistoricalFaceSurface as OldSurface;
-    use cadmpeg_ir::geometry::InlineSurface;
     let mut states = model
         .feature_input_topologies
         .iter()
@@ -298,24 +329,8 @@ fn historical_faces<'a, O: MemberOrder>(
             return None;
         }
         let sample = samples.get(face).copied().flatten()?;
-        let surface = match &sample.surface {
-            OldSurface::Plane(value) => InlineSurface::Plane(*value),
-            OldSurface::Cylinder(value) => InlineSurface::Cylinder(*value),
-            OldSurface::Cone(value) => InlineSurface::Cone(*value),
-            OldSurface::Sphere(value) => InlineSurface::Sphere(*value),
-            OldSurface::Torus(value) => InlineSurface::Torus(*value),
-            OldSurface::Nurbs(_) => return None,
-        };
         let mut pick = picked(PickTarget::Native { within: None });
-        pick.witness = Some(cadmpeg_ir::design::selection::Witness {
-            point: None,
-            direction: None,
-            endpoints: None,
-            frame: None,
-            curves: Vec::new(),
-            surface: Some(surface),
-            body: None,
-        });
+        pick.witness = Some(face_witness(sample));
         picks.push(pick);
     }
     for text in unresolved {
@@ -396,17 +411,6 @@ pub(super) fn stated(
             _ => true,
         }),
         Picks::Rule { .. } => false,
-    }
-}
-
-pub(super) fn profile(
-    value: &ProfileRef,
-    sketches: &[Sketch],
-    entities: &[SketchEntity],
-) -> Projected<OrderedSelection> {
-    match value {
-        ProfileRef::Planar(value) => planar(value, sketches, entities),
-        _ => Err("the spatial profile has no planar selection"),
     }
 }
 
@@ -515,9 +519,49 @@ pub(super) fn planar(
             );
             Ok(result)
         }
-        PlanarProfileRef::SketchProfiles { .. } => Err("selected loops have no region nesting"),
+        PlanarProfileRef::SketchProfiles { sketch, profiles } => {
+            let source = sketches
+                .iter()
+                .find(|item| &item.id == sketch)
+                .ok_or("profile sketch absent")?;
+            let ([ring], [0]) = (source.profiles.as_slice(), profiles.as_slice()) else {
+                return Err("selected loops have no region nesting");
+            };
+            // A further curve can bound a hole of the loop.
+            if entities.iter().any(|entity| {
+                &entity.sketch == sketch
+                    && !entity.construction
+                    && !matches!(
+                        entity.geometry.definition(),
+                        SketchGeometryDefinition::Point { .. }
+                    )
+                    && !ring.iter().any(|usage| &usage.entity == entity.id())
+            }) {
+                return Err("selected loops have no region nesting");
+            }
+            selection(vec![loop_region(sketch, 0, &[])?])
+        }
         PlanarProfileRef::Faces(_) => Err("profile faces have no persistent input-state names"),
     }
+}
+
+/// The profile selection by its source record, within the sketch that holds it.
+pub(super) fn native_profile(
+    value: &PlanarProfileRef,
+    scope: Option<&crate::records::feature::scope::DesignParameterScope>,
+) -> Projected<OrderedSelection> {
+    let (
+        PlanarProfileRef::SketchProfiles { sketch, .. }
+        | PlanarProfileRef::SketchRegions { sketch, .. },
+        Some(scope),
+    ) = (value, scope)
+    else {
+        return unread(None);
+    };
+    selection(vec![named(
+        &scope.id,
+        Some(NativeOwner::Sketch(sketch.clone())),
+    )?])
 }
 
 #[cfg(test)]

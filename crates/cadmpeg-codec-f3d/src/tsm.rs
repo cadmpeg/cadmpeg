@@ -1726,7 +1726,6 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
             }),
             cage: cadmpeg_ir::subd::SubdCage::new(vertices, edges, faces, symmetries)
                 .map_err(|error| malformed(name, error))?,
-            native_ref: None,
         },
         unknown_record_kinds,
         unresolved_radial_pairs,

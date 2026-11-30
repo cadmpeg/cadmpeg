@@ -3,6 +3,34 @@ use super::*;
 
 mod ambiguity;
 
+/// Join the edges of features whose records are built from their operations.
+fn project(
+    ctx: &DecodeContext<'_>,
+    features: &mut [Feature],
+    inventory: &crate::feature::FeatureInventory,
+) -> Result<Vec<FeatureInputTopology>, CodecError> {
+    let mut operations = crate::test_support::records::records(features);
+    super::project(ctx, features, &mut operations, inventory)
+}
+
+fn native_losses(features: &[Feature]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    super::native_losses(&crate::test_support::records::records(features))
+}
+
+fn ambiguous_owner_losses(
+    inventory: &crate::feature::FeatureInventory,
+    features: &[Feature],
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    super::ambiguous_owner_losses(inventory, &crate::test_support::records::records(features))
+}
+
+fn generator_losses(
+    inventory: &crate::feature::FeatureInventory,
+    features: &[Feature],
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    super::generator_losses(inventory, &crate::test_support::records::records(features))
+}
+
 fn parse(payload: View<'_>, version: u8) -> Result<Option<StoredSelector>, CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(
@@ -909,7 +937,7 @@ fn attachment_features(ctx: &DecodeContext<'_>) -> [Feature; 3] {
                 cadmpeg_ir::sketches::SketchId::mint("test:design:sketch#plate").expect("sketch"),
             ),
             thickness: values.thickness,
-            side: values.side,
+            side: values.side.arena(),
             attachment: attachment(&fixture.plate),
         },
     );
@@ -919,8 +947,8 @@ fn attachment_features(ctx: &DecodeContext<'_>) -> [Feature; 3] {
             plate: plate.id.clone(),
             attachment: attachment(&fixture.bend),
             inside_radius: values.inside_radius,
-            relief: values.relief,
-            transition: values.transition,
+            relief: values.relief.arena(),
+            transition: crate::feature::operation::operands::transition_arena(values.transition),
         },
     );
     let corner = make(

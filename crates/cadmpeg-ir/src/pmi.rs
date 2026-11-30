@@ -7,17 +7,25 @@ use std::num::NonZeroU32;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
+use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 
 use crate::design::dimension::Dimension;
+use crate::design::names::NativeName;
 use crate::design::options::NativeOptions;
 use crate::design::parameter::Tolerance;
+use crate::drawings::DrawingId;
+use crate::features::geometry::FinitePoint3;
+use crate::features::FeatureId;
 use crate::ids::{
-    BodyId, CurveId, EdgeId, FaceId, OccurrenceId, PmiId, PointId, ProductDefinitionId, VertexId,
+    BodyId, CurveId, EdgeId, FaceId, Identity, OccurrenceId, PmiId, PointId, ProductDefinitionId,
+    SubdId, SurfaceId, VertexId,
 };
 use crate::references::InstanceTarget;
-use crate::scalar::{Length, PositiveLength};
+use crate::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
+use crate::semantic_annotations::{LineDirections, NumberFormat};
 use crate::transform::Transform;
+use crate::units::FiniteVector;
 
 pub mod zones;
 
@@ -69,12 +77,90 @@ pub enum PmiTarget {
         /// Qualified occurrence.
         occurrence: OccurrenceId,
     },
-    /// Source shape-aspect identity whose geometric target is not resolved.
-    ShapeAspect {
-        /// Stable source identity of the unresolved aspect.
-        #[serde(deserialize_with = "deserialize_source_id")]
-        source_id: cadmpeg_core::text::NonBlankString,
+    /// Surface carrier.
+    Surface {
+        /// Qualified surface.
+        surface: SurfaceId,
     },
+    /// Subdivision surface.
+    Subd {
+        /// Qualified subdivision surface.
+        subd: SubdId,
+    },
+    /// A feature. Absent when `design` is out of scope.
+    Feature {
+        /// Qualified feature.
+        feature: FeatureId,
+    },
+    /// A view, or one element of it.
+    ViewElement {
+        /// The view.
+        view: DrawingId,
+        /// One element of the view. Absent names the view as a whole.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_view_element"
+        )]
+        element: Option<ViewElementRef>,
+    },
+    /// An object of a document that was not read.
+    External {
+        /// The document.
+        document: cadmpeg_core::text::NonBlankString,
+        /// The object's token in that document.
+        object: cadmpeg_core::text::NonBlankString,
+    },
+    /// A target known by the source's name only.
+    Unresolved {
+        /// The source's name for the target.
+        native: NativeName,
+    },
+}
+
+/// One element of a view that an annotation targets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum ViewElementRef {
+    /// The curve at this index of the view's `curves`.
+    Curve(u32),
+    /// A part of the view known by the source's name only.
+    Native(NativeName),
+}
+
+impl PmiTarget {
+    /// A target known by the source's text name.
+    #[must_use]
+    pub fn unresolved(
+        codec: cadmpeg_core::text::CodecId,
+        name: cadmpeg_core::text::NonBlankString,
+    ) -> Self {
+        Self::Unresolved {
+            native: NativeName {
+                codec,
+                value: crate::design::names::NativeNameValue::Text(name),
+            },
+        }
+    }
+
+    /// The source's text name of an unresolved target.
+    #[must_use]
+    pub fn unresolved_text(&self) -> Option<&str> {
+        let Self::Unresolved { native } = self else {
+            return None;
+        };
+        match &native.value {
+            crate::design::names::NativeNameValue::Text(text) => Some(text.as_str()),
+            crate::design::names::NativeNameValue::Integers(_)
+            | crate::design::names::NativeNameValue::Bytes(_) => None,
+        }
+    }
 }
 
 /// Numeric semantic-PMI quantity in canonical units.
@@ -82,8 +168,8 @@ pub enum PmiTarget {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PmiValue {
-    /// Numeric value in millimeters, radians, or unitless ratio as selected by
-    /// `quantity`.
+    /// Numeric value in millimeters, square millimeters, radians, or a unitless
+    /// ratio, as selected by `quantity`.
     #[serde(deserialize_with = "deserialize_pmi_value")]
     pub value: crate::scalar::FiniteReal,
     /// Physical quantity and canonical unit of `value`.
@@ -153,6 +239,8 @@ pub enum PmiQuantity {
     Angle,
     /// Dimensionless ratio.
     Ratio,
+    /// Area in square millimeters.
+    Area,
 }
 
 /// Semantic dimensional characteristic.
@@ -167,11 +255,27 @@ pub enum PmiDimensionKind {
     /// Relative location of two shape aspects.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Location,
-    /// A location measured from an origin to a target: the annotation's
-    /// first target is the origin and its second the target.
+    /// A location measured from an origin to a target. The first side is the
+    /// origin.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     DirectedLocation,
-    /// Angular size or location.
+    /// A straight distance whose source does not classify it as size or location.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Linear,
+    /// The coordinate of the target from the origin of the dimension along
+    /// `along`.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Ordinate,
+    /// The span of the targets along `along`.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Extent,
+    /// Angular size.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    AngularSize,
+    /// Angular location.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    AngularLocation,
+    /// An angle whose source does not classify it as size or location.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Angular,
     /// Diameter.
@@ -186,11 +290,73 @@ pub enum PmiDimensionKind {
     /// Radius of a spherical feature.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     SphericalRadius,
-    /// Length along the picked curve between its ends.
+    /// Length along `path`. Empty where the annotation's targets are the curve.
+    CurveLength {
+        /// The curve the length follows.
+        path: Vec<InstanceTarget<PmiTarget>>,
+    },
+    /// An area. `holes_excluded` states whether holes are left out of it.
+    Area {
+        /// Whether holes are left out of the area.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_holes_excluded"
+        )]
+        holes_excluded: Option<bool>,
+    },
+    /// Source-defined dimensional subtype: a bare lower-case name, or `codec:name`.
+    Other(cadmpeg_core::text::NonBlankString),
+}
+
+/// Whether a dimension measures model geometry or its projection in a view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum MeasuredIn {
+    /// Model geometry.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    CurveLength,
-    /// Source-defined dimensional subtype.
-    Other(String),
+    Model,
+    /// Geometry projected in this view.
+    View(crate::drawings::DrawingId),
+}
+
+/// The direction along which a dimension measures.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum MeasuredAlong {
+    /// The sheet's horizontal axis.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    SheetX,
+    /// The sheet's vertical axis.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    SheetY,
+    /// A direction in model coordinates.
+    Direction(crate::units::NonzeroVector<3>),
+}
+
+/// The selected angle between the operands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum AngleSelection {
+    /// The smaller angle.
+    Small,
+    /// The larger angle.
+    Large,
+    /// Equal angles.
+    Equal,
 }
 
 impl PmiDimensionKind {
@@ -199,18 +365,85 @@ impl PmiDimensionKind {
     #[must_use]
     pub fn quantity(&self) -> Option<PmiQuantity> {
         match self {
-            Self::Angular => Some(PmiQuantity::Angle),
+            Self::Angular | Self::AngularSize | Self::AngularLocation => Some(PmiQuantity::Angle),
+            Self::Area { .. } => Some(PmiQuantity::Area),
             Self::Size
             | Self::Location
             | Self::DirectedLocation
+            | Self::Linear
+            | Self::Ordinate
+            | Self::Extent
             | Self::Diameter
             | Self::Radius
             | Self::SphericalDiameter
             | Self::SphericalRadius
-            | Self::CurveLength => Some(PmiQuantity::Length),
+            | Self::CurveLength { .. } => Some(PmiQuantity::Length),
             Self::Other(_) => None,
         }
     }
+
+    /// Whether this kind is an angle.
+    #[must_use]
+    pub fn is_angular(&self) -> bool {
+        matches!(
+            self,
+            Self::Angular | Self::AngularSize | Self::AngularLocation
+        )
+    }
+
+    /// Whether `first_side` may divide this kind's targets.
+    #[must_use]
+    pub fn admits_first_side(&self) -> bool {
+        matches!(
+            self,
+            Self::Location
+                | Self::DirectedLocation
+                | Self::AngularLocation
+                | Self::Linear
+                | Self::Angular
+                | Self::CurveLength { .. }
+        )
+    }
+
+    /// Whether an `Other` text names one of the typed kinds.
+    #[must_use]
+    pub fn other_names_a_typed_kind(&self) -> bool {
+        match self {
+            Self::Other(text) => dimension_kind_named(text.as_str()).is_some(),
+            _ => false,
+        }
+    }
+}
+
+/// The typed kind `text` names, compared with spaces, hyphens, and
+/// underscores ignored and without regard to ASCII case. `curve length`
+/// is a curve length with an empty path; `area` excludes nothing stated.
+pub(crate) fn dimension_kind_named(text: &str) -> Option<PmiDimensionKind> {
+    let folded: String = text
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace() && *c != '_' && *c != '-')
+        .flat_map(char::to_lowercase)
+        .collect();
+    Some(match folded.as_str() {
+        "size" => PmiDimensionKind::Size,
+        "location" => PmiDimensionKind::Location,
+        "directedlocation" => PmiDimensionKind::DirectedLocation,
+        "linear" => PmiDimensionKind::Linear,
+        "ordinate" => PmiDimensionKind::Ordinate,
+        "extent" => PmiDimensionKind::Extent,
+        "angularsize" => PmiDimensionKind::AngularSize,
+        "angularlocation" => PmiDimensionKind::AngularLocation,
+        "angular" => PmiDimensionKind::Angular,
+        "diameter" => PmiDimensionKind::Diameter,
+        "radius" => PmiDimensionKind::Radius,
+        "sphericaldiameter" => PmiDimensionKind::SphericalDiameter,
+        "sphericalradius" => PmiDimensionKind::SphericalRadius,
+        "curvelength" => PmiDimensionKind::CurveLength { path: Vec::new() },
+        "area" => PmiDimensionKind::Area {
+            holes_excluded: None,
+        },
+        _ => return None,
+    })
 }
 
 /// A qualifier of a dimension, as ASME Y14.5 defines it.
@@ -311,8 +544,8 @@ pub enum DatumTargetForm {
     /// A region given explicitly by the curves `basis` names.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Curve,
-    /// Source-defined or invalid target form.
-    Other(String),
+    /// Source-defined target form.
+    Other(cadmpeg_core::text::NonBlankString),
 }
 
 /// Semantic geometric-tolerance characteristic.
@@ -367,7 +600,7 @@ pub enum GeometricToleranceKind {
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     TotalRunout,
     /// Source-defined tolerance subtype.
-    Other(String),
+    Other(cadmpeg_core::text::NonBlankString),
 }
 
 /// One datum in an ordered datum system.
@@ -452,11 +685,11 @@ impl TryFrom<Vec<DatumReference>> for DatumReferences {
 #[serde(deny_unknown_fields)]
 pub struct LimitsAndFits {
     /// The fundamental deviation's letter, stored in capitals.
-    pub form_variance: String,
+    pub form_variance: cadmpeg_core::text::NonBlankString,
     /// The feature the designation applies to.
     pub zone: FitZone,
     /// The tolerance grade.
-    pub grade: String,
+    pub grade: cadmpeg_core::text::NonBlankString,
     /// The standard whose table defines the designation, where the source
     /// names one.
     #[serde(
@@ -521,7 +754,8 @@ pub struct PmiDimension {
         deserialize_with = "deserialize_tolerance"
     )]
     pub tolerance: Option<Tolerance>,
-    /// The number of decimal places the source stores for the dimension.
+    /// The key a general tolerance by decimal places looks the dimension up
+    /// by; not the places it displays.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -536,6 +770,34 @@ pub struct PmiDimension {
     )]
     #[cfg_attr(feature = "schema", schemars(with = "BTreeSet<DimensionModifier>"))]
     pub modifiers: BTreeSet<DimensionModifier>,
+    /// The model or view in which the dimension measures.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_measured"
+    )]
+    pub measured: Option<MeasuredIn>,
+    /// The direction along which it measures.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_along"
+    )]
+    pub along: Option<MeasuredAlong>,
+    /// The selected angle, where the source states one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_angle_selection"
+    )]
+    pub angle_selection: Option<AngleSelection>,
+    /// The number of initial targets on the first side.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_first_side"
+    )]
+    pub first_side: Option<NonZeroU32>,
 }
 
 impl PmiDimension {
@@ -549,6 +811,10 @@ impl PmiDimension {
             tolerance: None,
             decimals: None,
             modifiers: BTreeSet::new(),
+            measured: None,
+            along: None,
+            angle_selection: None,
+            first_side: None,
         }
     }
 
@@ -571,15 +837,285 @@ impl PmiDimension {
             .or_else(|| self.literal_nominal().map(|value| value.quantity))
     }
 
-    /// Whether a literal nominal's quantity disagrees with the kind: an
-    /// `Angular` dimension takes an angle, every other kind but `Other` a
-    /// length.
+    /// Whether a literal nominal's quantity disagrees with the kind.
+    /// `Other` takes its nominal's quantity.
     #[must_use]
     pub fn nominal_disagrees_with_kind(&self) -> bool {
         match (self.dimension.quantity(), self.literal_nominal()) {
             (Some(expected), Some(nominal)) => nominal.quantity != expected,
             _ => false,
         }
+    }
+}
+
+/// The characters and placement of one shown annotation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Presentation {
+    /// What the presentation shows.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_form"
+    )]
+    pub form: Option<PresentationForm>,
+    /// The characters shown, lines separated by LF. On a dimension, this text
+    /// stands in place of the formatted number.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_text"
+    )]
+    pub text: Option<String>,
+    /// Where the presentation is drawn.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_placement"
+    )]
+    pub placement: Option<Placement>,
+    /// The stored size and family of the text, where the presentation states one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_text_style"
+    )]
+    pub text_style: Option<TextStyle>,
+    /// Semantic annotations this presentation depicts.
+    pub semantics: Vec<PmiId>,
+    /// Drawn strokes, in model space.
+    pub curves: Vec<CurveId>,
+    /// Images and other assets the presentation shows.
+    pub assets: Vec<Identity>,
+}
+
+impl Presentation {
+    /// A presentation that shows `text` at `placement` and depicts `semantics`.
+    #[must_use]
+    pub fn new(text: Option<String>, placement: Option<Placement>, semantics: Vec<PmiId>) -> Self {
+        Self {
+            form: None,
+            text,
+            placement,
+            text_style: None,
+            semantics,
+            curves: Vec::new(),
+            assets: Vec::new(),
+        }
+    }
+
+    /// The transform of a plane placement.
+    #[must_use]
+    pub fn at_transform(&self) -> Option<&Transform> {
+        match &self.placement {
+            Some(Placement::Plane { plane, .. }) => Some(plane),
+            _ => None,
+        }
+    }
+}
+
+/// What a presentation shows.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PresentationForm {
+    /// A note.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Note,
+    /// A symbol.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Symbol,
+    /// An image.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Image,
+    /// The display of a dimension.
+    Dimension(DimensionDisplay),
+    /// A balloon.
+    Balloon {
+        /// The point the balloon indicates, in the placement's frame.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_tip"
+        )]
+        tip: Option<FiniteVector<2>>,
+    },
+    /// A leader, from its tip.
+    Leader {
+        /// The leader's path, from the tip, in the placement's frame.
+        path: Vec<FiniteVector<2>>,
+    },
+    /// A center mark.
+    CenterMark {
+        /// The mark's radius.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_center_radius"
+        )]
+        radius: Option<NonNegativeLength>,
+    },
+}
+
+/// How a dimension is drawn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+// `DimensionDisplay` is already the parameter display enum's schema name.
+#[cfg_attr(feature = "schema", schemars(rename = "PmiDimensionDisplay"))]
+#[serde(deny_unknown_fields)]
+pub struct DimensionDisplay {
+    /// The format of the number. Its `decimals` is the places shown.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_number_format"
+    )]
+    pub number_format: Option<NumberFormat>,
+    /// Whether the display shows the negative of the value.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_negated"
+    )]
+    pub negated: Option<bool>,
+    /// The directions of the dimension line and the extension lines.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_line_directions"
+    )]
+    pub line_directions: Option<LineDirections>,
+    /// Where the extension lines start, in the placement's frame. At most two.
+    pub anchors: Vec<FiniteVector<2>>,
+    /// A point of the dimension line or arc, in the placement's frame.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_line_at"
+    )]
+    pub line_at: Option<FiniteVector<2>>,
+}
+
+/// Where a presentation is drawn.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum Placement {
+    /// A point in model space, with no stated orientation.
+    Point(FinitePoint3),
+    /// The annotation's plane, in model space. `plane` is a proper rigid
+    /// transform in the coordinates of the definition that owns the targets.
+    Plane {
+        /// The plane's placement.
+        plane: Transform,
+        /// A point in the plane.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_at"
+        )]
+        at: Option<FiniteVector<2>>,
+    },
+    /// A point on a sheet, view, group, or clip.
+    Drawing {
+        /// The drawing the point lies on.
+        on: DrawingId,
+        /// The point, in that drawing's frame.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_at"
+        )]
+        at: Option<FiniteVector<2>>,
+        /// The rotation from that drawing's axes.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_rotation"
+        )]
+        rotation: Option<Angle>,
+    },
+    /// An offset from another presentation, in that presentation's frame.
+    Annotation {
+        /// The presentation this one is offset from.
+        on: PmiId,
+        /// The offset from that presentation's `at`.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_at"
+        )]
+        at: Option<FiniteVector<2>>,
+        /// The rotation from that presentation's axes.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_rotation"
+        )]
+        rotation: Option<Angle>,
+    },
+}
+
+impl Placement {
+    /// A plane placement with no point in the plane.
+    #[must_use]
+    pub fn plane(plane: Transform) -> Self {
+        Self::Plane { plane, at: None }
+    }
+}
+
+/// The stored size and family of a presentation's text.
+///
+/// States a height or a font family. A style that states neither does not read.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(extend("minProperties" = 1)))]
+#[serde(deny_unknown_fields)]
+pub struct TextStyle {
+    /// Font em size in millimetres.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<PositiveLength>,
+    /// Stored font family name, without a font substitution.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_family: Option<String>,
+}
+
+impl TextStyle {
+    /// Whether no size and no family are stated.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.height.is_none() && self.font_family.is_none()
+    }
+}
+
+/// The read form of a text style. A style that states neither a height nor a font does not read.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TextStyleWire {
+    #[serde(default, deserialize_with = "deserialize_text_height")]
+    height: Option<PositiveLength>,
+    #[serde(default, deserialize_with = "deserialize_font_family")]
+    font_family: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for TextStyle {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = TextStyleWire::deserialize(deserializer)?;
+        if wire.height.is_none() && wire.font_family.is_none() {
+            return Err(serde::de::Error::custom(
+                "text style states neither a height nor a font",
+            ));
+        }
+        Ok(Self {
+            height: wire.height,
+            font_family: wire.font_family,
+        })
     }
 }
 
@@ -591,7 +1127,12 @@ pub enum PmiDefinition {
     /// Datum identification attached to a datum feature.
     Datum {
         /// Datum identifier shown in the feature-control frame.
-        identification: String,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_identification"
+        )]
+        identification: Option<cadmpeg_core::text::NonBlankString>,
     },
     /// Ordered collection of datum references.
     DatumSystem {
@@ -601,10 +1142,21 @@ pub enum PmiDefinition {
     /// Datum target feature and its geometric form.
     DatumTarget {
         /// Geometric form of the target feature.
-        form: DatumTargetForm,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_target_form"
+        )]
+        form: Option<DatumTargetForm>,
         /// Target identifier shown with the datum target.
-        identification: String,
-        /// Shape aspects that provide the datum-target basis.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_identification"
+        )]
+        identification: Option<cadmpeg_core::text::NonBlankString>,
+        /// The faces, edges, curves, or points that give the region of the
+        /// target. The annotation's targets are the feature on which it lies.
         basis: Vec<InstanceTarget<PmiTarget>>,
     },
     /// Geometric tolerance, zone units, modifiers, and optional datum system.
@@ -659,30 +1211,20 @@ pub enum PmiDefinition {
             deserialize_with = "deserialize_maximum_upper"
         )]
         maximum_upper: Option<PositiveLength>,
+        /// The segment above this one in a composite tolerance frame.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_composite_of"
+        )]
+        composite_of: Option<PmiId>,
         /// The forms of the tolerance zone, in source order.
         zones: Vec<ToleranceZone>,
     },
     /// Size or location dimension with optional plus/minus limits.
     Dimension(PmiDimension),
     /// Graphical annotation retained independently of semantic PMI.
-    Presentation {
-        /// Decoded annotation text.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_text"
-        )]
-        text: Option<String>,
-        /// Model-space graphical placement.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_placement"
-        )]
-        placement: Option<Transform>,
-        /// Semantic annotations depicted by this presentation.
-        semantics: Vec<PmiId>,
-    },
+    Presentation(Presentation),
 }
 
 /// One document-level PMI annotation.
@@ -709,6 +1251,13 @@ pub struct PmiAnnotation {
     /// Qualified model objects, each in the placed instance and the state
     /// that hold it.
     pub targets: Vec<InstanceTarget<PmiTarget>>,
+    /// The source links this annotation to members that are not stated.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// Semantic or graphical payload.
     pub definition: PmiDefinition,
     /// The native record that supplies the annotation.
@@ -741,6 +1290,7 @@ impl PmiAnnotation {
             name: None,
             visible: None,
             targets,
+            unstated: None,
             definition,
             native_ref: None,
             native_options: NativeOptions::new(),
@@ -748,12 +1298,6 @@ impl PmiAnnotation {
         }
     }
 }
-
-crate::units::named_field!(
-    deserialize_source_id,
-    cadmpeg_core::text::NonBlankString,
-    "source_id"
-);
 
 #[cfg(test)]
 mod tests;
@@ -770,15 +1314,49 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_datum_system, PmiId, "datum_system");
 cadmpeg_core::named_optional_field!(deserialize_displacement, Length, "displacement");
 cadmpeg_core::named_optional_field!(deserialize_maximum_upper, PositiveLength, "maximum_upper");
+cadmpeg_core::named_optional_field!(deserialize_composite_of, PmiId, "composite_of");
+cadmpeg_core::named_optional_field!(
+    deserialize_identification,
+    cadmpeg_core::text::NonBlankString,
+    "identification"
+);
+cadmpeg_core::named_optional_field!(deserialize_target_form, DatumTargetForm, "form");
+cadmpeg_core::named_optional_field!(deserialize_unstated, crate::topology::Unstated, "unstated");
+cadmpeg_core::named_optional_field!(deserialize_measured, MeasuredIn, "measured");
+cadmpeg_core::named_optional_field!(deserialize_along, MeasuredAlong, "along");
+cadmpeg_core::named_optional_field!(
+    deserialize_angle_selection,
+    AngleSelection,
+    "angle_selection"
+);
+cadmpeg_core::named_optional_field!(deserialize_first_side, NonZeroU32, "first_side");
 cadmpeg_core::named_optional_field!(deserialize_nominal, Dimension<PmiValue>, "nominal");
 cadmpeg_core::named_optional_field!(deserialize_tolerance, Tolerance, "tolerance");
 cadmpeg_core::named_optional_field!(deserialize_decimals, u8, "decimals");
 cadmpeg_core::named_optional_field!(deserialize_fit_source, FitStandard, "source");
 cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_text, String, "text");
-cadmpeg_core::named_optional_field!(deserialize_placement, Transform, "placement");
+cadmpeg_core::named_optional_field!(deserialize_placement, Placement, "placement");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
+cadmpeg_core::named_optional_field!(deserialize_view_element, ViewElementRef, "element");
+cadmpeg_core::named_optional_field!(deserialize_holes_excluded, bool, "holes_excluded");
+cadmpeg_core::named_optional_field!(deserialize_form, PresentationForm, "form");
+cadmpeg_core::named_optional_field!(deserialize_text_style, TextStyle, "text_style");
+cadmpeg_core::named_optional_field!(deserialize_number_format, NumberFormat, "number_format");
+cadmpeg_core::named_optional_field!(deserialize_negated, bool, "negated");
+cadmpeg_core::named_optional_field!(
+    deserialize_line_directions,
+    LineDirections,
+    "line_directions"
+);
+cadmpeg_core::named_optional_field!(deserialize_line_at, FiniteVector<2>, "line_at");
+cadmpeg_core::named_optional_field!(deserialize_tip, FiniteVector<2>, "tip");
+cadmpeg_core::named_optional_field!(deserialize_center_radius, NonNegativeLength, "radius");
+cadmpeg_core::named_optional_field!(deserialize_at, FiniteVector<2>, "at");
+cadmpeg_core::named_optional_field!(deserialize_rotation, Angle, "rotation");
+cadmpeg_core::named_optional_field!(deserialize_text_height, PositiveLength, "height");
+cadmpeg_core::named_optional_field!(deserialize_font_family, String, "font_family");
 
 mod identity_rewrite;
 

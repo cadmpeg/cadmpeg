@@ -102,6 +102,13 @@ fn a_sketch_and_its_extrusion_plan_the_same_through_json() {
     assert!(!direct.stale);
 }
 
+#[test]
+fn an_extrusion_with_unread_operands_is_left_out() {
+    let mut ir = cube_with_extrusion();
+    design::feature(&mut ir, "Boss").unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+    assert_boss_left_out_because(&ir, "it has unread operands");
+}
+
 /// A native tree holds the sketch an extrusion takes directly before it.
 #[test]
 fn the_extruded_sketch_stands_directly_before_its_extrusion() {
@@ -317,9 +324,10 @@ fn the_configuration_takes_the_active_configuration_name() {
     assert_eq!(Plan::of(&ir).configuration, "Default");
     for name in ["Large", "Small"] {
         ir.design.configurations.push(DesignConfiguration {
+            unstated: None,
             id: ConfigurationId::mint(format!("synthetic:test:configuration#{name}")).expect("id"),
             scope: ir.design.scopes[0].definition.clone(),
-            name: name.into(),
+            name: cadmpeg_core::text::NonBlankString::new(name.to_owned()),
             position: None,
             parent: None,
             comment: None,

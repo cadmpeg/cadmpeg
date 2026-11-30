@@ -2,14 +2,14 @@
 //! Source-less F3D archive generation: assemble a ZIP archive from a neutral
 //! `CadIr` with no retained source.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Seek, Write};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::subset_lowering::{lower_subset_curves, SubsetLowering};
 use cadmpeg_ir::codec::write::{
-    ArenaDisposition, ArenaDispositions, MissingStateForm, NativeDispositions,
+    ArenaDisposition, ArenaDispositions, DesignArenaDispositions, MissingStateForm,
+    NativeDispositions,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
@@ -17,7 +17,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::design_v11::configurations::rebase::{rebased, Rebased};
 use crate::design_v11::configurations::ActiveRows;
 use crate::manifest::{self, GENERATED_DESIGN_ASSET_FOLDER as DESIGN_FOLDER};
-use crate::writer::primitives::{configuration_targets, decoded_configurations, f3d_native};
+use crate::writer::primitives::f3d_native;
 mod attributes;
 pub(in crate::writer) mod configuration_root;
 pub(in crate::writer) mod configuration_table;
@@ -114,7 +114,10 @@ pub(super) fn write_new(
         }
     };
     if reduction.drops_neutral_design() {
-        coverage.design = design::DROPPED;
+        coverage.design = DesignArenaDispositions {
+            configurations: coverage.design.configurations,
+            ..design::DROPPED
+        };
     }
     writer.write_all(staged.get_ref())?;
     let geometry_true = missing_states == MissingStateForm::HistoryTrue
@@ -129,7 +132,7 @@ pub(super) fn write_new(
         .flatten()
         .is_some_and(|design| design.rolls_back());
     reduction.finish_configurations(matches!(
-        coverage.configurations,
+        coverage.design.configurations,
         ArenaDisposition::Written | ArenaDisposition::Reported
     ));
     reduction.declare_regenerated_parameters(restated_parameters.as_ref());
@@ -332,7 +335,7 @@ fn attempt(
         }
         None => (smbh, Vec::new()),
     };
-    let projected = if write_design {
+    if write_design {
         if let Some(unwritable) = unowned_sketch_records(&native)
             .or_else(|| sketch_records_naming(&native, &gone))
             .or_else(|| unwritable_sketch_records(&native))
@@ -343,56 +346,13 @@ fn attempt(
         }
         let native_design = || {
             validate_source_less_history_graph(target, &native)?;
-            let projected = design::parameters::native_projection(ctx, &native)?;
             validate_source_less_design_ownership(&native)?;
-            validate_source_less_recipes(&native)?;
-            Ok(projected)
+            validate_source_less_recipes(&native)
         };
-        Some(native_design().map_err(Failure::design)?)
-    } else {
-        None
-    };
-    let projected_model = projected
-        .as_ref()
-        .filter(|_| !target.model.omitted_arenas_held());
-    let mut stated_parameters = Cow::Borrowed(
-        projected_model.map_or(target.model.parameters.as_slice(), |projected| {
-            projected.parameters.as_slice()
-        }),
-    );
-    if let Some(rebased) = rebased.filter(|_| projected.is_some()) {
-        let parameters = stated_parameters.to_mut();
-        if projected_model.is_some() {
-            rebased.apply(parameters);
-        }
-        // A rebased parameter also keeps the name stated by its design scope.
-        let names = target
-            .design
-            .parameters
-            .iter()
-            .filter(|parameter| rebased.parameters.contains_key(&parameter.id))
-            .filter_map(|parameter| Some((&parameter.id, parameter.name.as_ref()?)))
-            .collect::<BTreeMap<_, _>>();
-        for parameter in parameters {
-            if let Some(name) = names
-                .get(&parameter.id)
-                .filter(|name| parameter.name != name.as_str())
-            {
-                parameter.name = name.to_string();
-            }
-        }
+        native_design().map_err(Failure::design)?;
     }
-    let mut native_parameters = projected
-        .as_ref()
-        .map(|projected| {
-            design::parameters::native_or_neutral(
-                ctx,
-                target,
-                &native,
-                &stated_parameters,
-                &projected.parameters,
-            )
-        })
+    let mut native_parameters = write_design
+        .then(|| design::parameters::native_or_neutral(target, &native))
         .transpose()
         .map_err(Failure::design)?;
     let selection = if neutral.is_some() {
@@ -418,7 +378,6 @@ fn attempt(
         };
         let (members, configurations) = design
             .archive(
-                ctx,
                 target,
                 configuration_source,
                 rebased,
@@ -435,19 +394,11 @@ fn attempt(
             destination.read_back(
                 ctx.policy(),
                 staged.get_ref(),
-                &configurations.expected,
-                &configurations.expected.model.parameters,
-                &[],
+                target,
                 &mut configuration_losses,
             );
         }
-        let mut coverage = coverage(
-            false,
-            ArenaDisposition::Reported,
-            true,
-            ArenaDisposition::Reported,
-        );
-        coverage.configurations = ArenaDisposition::Reported;
+        let mut coverage = coverage(false, true, ArenaDisposition::Reported);
         coverage.design.configurations = ArenaDisposition::Reported;
         // The written `Sketch` items carry the design's sketches; the plan
         // charges each sketch, entity and relation it does not write.
@@ -513,51 +464,50 @@ fn attempt(
     let mut table_losses = Vec::new();
     let mut destination = None;
     if write_design {
-        let mut targets = configuration_targets(target, &native);
-        targets.neutral_parameters = &stated_parameters;
-        if let Some(projected) = projected_model {
-            targets.neutral_features = &projected.features;
-        }
-        let destinations = match &native_parameters {
-            Some(design::parameters::ParameterSource::Native(parameters)) => {
-                parameters.destinations(&native)
-            }
-            Some(design::parameters::ParameterSource::Neutral(plan)) => {
-                plan.destinations(&parameter_records.indices)
-            }
-            None => BTreeMap::new(),
+        let destinations = configuration_table::Destinations {
+            parameters: match &native_parameters {
+                Some(design::parameters::ParameterSource::Native(parameters)) => {
+                    parameters.destinations()
+                }
+                Some(design::parameters::ParameterSource::Neutral(plan)) => {
+                    plan.destinations(&parameter_records.indices)
+                }
+                None => BTreeMap::new(),
+            },
+            features: None,
         };
-        let decoded = decoded_configurations(&native.design_configurations, &targets)
+        let mut columns = configuration_table::columns::Columns::new(&native, &target.design);
+        if let Some(rebased) = rebased {
+            columns.rebase(rebased);
+        }
+        columns.place(&destinations.parameters);
+        let decoded = columns
+            .decoded(&native.design_configurations)
             .map_err(Failure::design)?;
         let mut stated = configuration_table::stated_rows(
             target,
             &decoded.configurations,
-            &targets,
+            &columns,
             &rebased
                 .map(|rebased| rebased.parameters.keys().cloned().collect())
                 .unwrap_or_default(),
             ActiveRows::Design,
             &mut table_losses,
         );
-        if matches!(
-            &native_parameters,
-            Some(design::parameters::ParameterSource::Neutral(_))
-        ) {
-            stated.place_expressions(
-                target,
-                targets.neutral_parameters,
-                &destinations,
-                &mut table_losses,
-            );
-        }
+        stated.place_expressions(
+            target,
+            &columns,
+            &destinations.parameters,
+            &mut table_losses,
+        );
         let part_numbers = std::mem::take(&mut stated.part_numbers);
         let (written, plan) = configuration_table::generated(
             target,
             &native.design_configurations,
             &decoded,
             &stated,
-            &targets,
-            Some(&destinations),
+            &columns,
+            &destinations,
             &mut table_losses,
         )
         .map_err(Failure::design)?;
@@ -585,11 +535,11 @@ fn attempt(
         }
         let planned = configuration_table::read_back::Destination::synthesized(
             written,
+            &columns,
             placed,
             &plan,
             part_numbers,
             &destinations,
-            design::root_scope(target).map(|scope| scope.definition.clone()),
             DESIGN_BULK,
         )
         .map_err(Failure::design)?;
@@ -655,16 +605,13 @@ fn attempt(
             ctx.policy(),
             staged.get_ref(),
             target,
-            &stated_parameters,
-            &native.design_parameter_scopes,
             &mut configuration_losses,
         );
     }
     let mut native_losses = Vec::new();
-    let parameters = match native_parameters {
+    match native_parameters {
         Some(design::parameters::ParameterSource::Native(parameters)) => {
             native_losses = parameters.into_losses();
-            ArenaDisposition::Written
         }
         Some(design::parameters::ParameterSource::Neutral(plan)) => {
             let restated_parameters = Some(plan.restated());
@@ -673,19 +620,13 @@ fn attempt(
             losses.extend(member_runs);
             losses.extend(configuration_losses);
             return Ok(Attempted {
-                coverage: coverage(
-                    write_design,
-                    ArenaDisposition::Reported,
-                    false,
-                    ArenaDisposition::Written,
-                ),
+                coverage: coverage(write_design, false, ArenaDisposition::Written),
                 losses,
                 restated_parameters,
             });
         }
-        None if neutral.is_some() => ArenaDisposition::Reported,
-        None => ArenaDisposition::Dropped,
-    };
+        None => {}
+    }
     let written = neutral.is_some();
     let restated_parameters = neutral
         .as_ref()
@@ -696,7 +637,7 @@ fn attempt(
     losses.extend(member_runs);
     losses.extend(configuration_losses);
     Ok(Attempted {
-        coverage: coverage(write_design, parameters, written, ArenaDisposition::Written),
+        coverage: coverage(write_design, written, ArenaDisposition::Written),
         losses,
         restated_parameters,
     })
@@ -966,21 +907,21 @@ fn omit_geometry(coverage: &mut ArenaDispositions) {
 }
 
 /// What [`write_new`] does with each model arena.
-/// `subds`, assets, tessellations and assembly joints are `Dropped`: the
-/// reduction removes them and charges a loss naming each. Configurations use
-/// the native Design writer or the timeline's table writer, which reports
-/// each value it cannot carry. `parameters` states what the attempt did with the neutral
-/// parameters. Where the root definition's design scope is written
-/// (`neutral`), its scopes, containers, features and parameters are
-/// `Reported`: the design module charges a loss for each record it does not
-/// write. Sketches and the remaining design arenas are not represented.
-fn coverage(
-    write_design: bool,
-    parameters: ArenaDisposition,
-    neutral: bool,
-    appearances: ArenaDisposition,
-) -> ArenaDispositions {
+/// `subds`, assets and tessellations are `Dropped`: the reduction removes
+/// them and charges a loss naming each. The writer reads no arena that the
+/// CADIR wire omits. Configurations use the native Design writer or the
+/// timeline's table writer, which reports each value it cannot carry, and
+/// [`Reduction::finish_configurations`] charges them where neither writes.
+/// Where the root definition's design scope is written (`neutral`), its
+/// scopes, containers, features and parameters are `Reported`: the design
+/// module charges a loss for each record it does not write. A copied native
+/// design segment (`write_design`) carries the parameters. It holds no
+/// feature scope and no sketch placement, which a design scope, container,
+/// feature or sketch is read from, so those are `Omitted`: the omission
+/// names each one.
+fn coverage(write_design: bool, neutral: bool, appearances: ArenaDisposition) -> ArenaDispositions {
     use ArenaDisposition::{Dropped, Ignored, Omitted, Reported, Written};
+    let configurations = if write_design { Reported } else { Dropped };
     ArenaDispositions {
         bodies: Written,
         regions: Written,
@@ -998,21 +939,21 @@ fn coverage(
         procedural_surfaces: Written,
         procedural_curves: Written,
         assets: Dropped,
-        features: Omitted,
-        feature_input_topologies: Omitted,
-        feature_result_topologies: Omitted,
-        configurations: if write_design { Written } else { Dropped },
-        parameters,
-        sketches: Omitted,
-        sketch_entities: Omitted,
-        sketch_constraints: Omitted,
-        spatial_sketches: Omitted,
-        spatial_sketch_entities: Omitted,
-        spatial_sketch_constraints: Omitted,
-        spreadsheets: Omitted,
+        features: Ignored,
+        feature_input_topologies: Ignored,
+        feature_result_topologies: Ignored,
+        configurations: Ignored,
+        parameters: Ignored,
+        sketches: Ignored,
+        sketch_entities: Ignored,
+        sketch_constraints: Ignored,
+        spatial_sketches: Ignored,
+        spatial_sketch_entities: Ignored,
+        spatial_sketch_constraints: Ignored,
+        spreadsheets: Ignored,
         product_definitions: Omitted,
         occurrences: Omitted,
-        assembly_joints: Dropped,
+        assembly_joints: Ignored,
         drawings: Omitted,
         semantic_annotations: Omitted,
         tessellations: Dropped,
@@ -1032,16 +973,27 @@ fn coverage(
         solver_settings: Omitted,
         declared_measures: Omitted,
         design: if neutral {
-            cadmpeg_ir::codec::write::DesignArenaDispositions {
+            DesignArenaDispositions {
                 scopes: Reported,
                 containers: Reported,
                 features: Reported,
                 parameters: Reported,
+                configurations,
                 evaluations: Dropped,
-                ..cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted)
+                ..DesignArenaDispositions::uniform(Omitted)
+            }
+        } else if write_design {
+            DesignArenaDispositions {
+                parameters: Reported,
+                configurations,
+                ..DesignArenaDispositions::uniform(Omitted)
             }
         } else {
-            cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted)
+            DesignArenaDispositions {
+                configurations,
+                ..DesignArenaDispositions::uniform(Omitted)
+            }
         },
+        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }
 }

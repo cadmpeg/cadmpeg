@@ -125,7 +125,7 @@ fn ftc_06_emits_base_datums_with_face_targets() {
             .filter(|annotation| {
                 matches!(
                     &annotation.definition,
-                    PmiDefinition::Datum { identification: actual }
+                    PmiDefinition::Datum { identification: Some(actual) }
                         if actual == identification
                 )
             })

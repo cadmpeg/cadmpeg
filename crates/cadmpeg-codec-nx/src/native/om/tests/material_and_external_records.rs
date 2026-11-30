@@ -683,15 +683,6 @@ fn decode_selects_dominant_rmfastload_body() {
         .surfaces
         .iter()
         .all(|surface| surface.id.as_str().starts_with("nx:s0:")));
-    assert_eq!(
-        result
-            .ir()
-            .source
-            .as_ref()
-            .and_then(|source| source.attributes.get("active_body_selector"))
-            .map(String::as_str),
-        Some("rmfastload_object_id_membership")
-    );
     let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
         .expect("validate the neutral model");
     // The fixture's FACE records state no loop on a PLANE, so each face is

@@ -2494,10 +2494,13 @@ required `AXIS2_PLACEMENT_3D` and defines that placement as the origin and axis
 system for the referenced point coordinates. A valid repositioned item applies
 that placement, including nested repositioning, to a detached leaf. Detached
 annotation leaves do not require an exact body owner and do not produce a
-body-association loss. Unsupported annotation wrappers and unsupported
+body-association loss. The placement applies in the same way to the line strips
+of a `TESSELLATED_CURVE_SET`. Unsupported annotation wrappers and unsupported
 descendants remain native records. If one detached leaf is reached through
 multiple distinct placement transforms, no transform is selected, source
-coordinates remain, and `tessellation.placement-ambiguous` is recorded.
+coordinates remain, and `tessellation.placement-ambiguous` is recorded. An
+occurrence that draws a curve set directly places it at the identity. A curve
+set in that state belongs to no presentation.
 
 CADIR placement admission requires the location reference to resolve to an
 `AXIS2_PLACEMENT_3D` whose location is a valid three-dimensional point. A
@@ -2642,10 +2645,38 @@ appearance for an unavailable or unselected context and does not infer a
 selection from direct membership. An unscoped sibling style may transfer
 independently. An `ANNOTATION_PLANE` owns each
 referenced surface carrier. A native presentation carrier without a neutral
-geometry arena retains its carrier identity as the style target. Semantic PMI
-retains every supported STEP `SHAPE_ASPECT` subtype as a shape-aspect target,
-including a simple leaf subtype and a shape-aspect partial in a complex datum
-feature. ISO 10303-47 defines `DATUM` as a `SHAPE_ASPECT` subtype with the
+geometry arena retains its carrier identity as the style target.
+
+A `SHAPE_ASPECT` identifies geometric items by
+`GEOMETRIC_ITEM_SPECIFIC_USAGE` or `ITEM_IDENTIFIED_REPRESENTATION_USAGE`
+records whose `definition` is the aspect. Their `identified_item` is one item, a
+list, a set, or a `SET_REPRESENTATION_ITEM`.
+`item_identified_representation_usage` UR1 and UR2 permit one record for each
+pair of `used_representation` and `definition`.
+An aspect consists of other aspects by `SHAPE_ASPECT_RELATIONSHIP`, the whole as
+`relating_shape_aspect`. `COMPOSITE_SHAPE_ASPECT` and its subtypes consist of
+their members. A `DATUM` is established by the `DATUM_FEATURE` that a
+relationship relates to it, or by its `DATUM_TARGET` records where it has no
+feature. A `DERIVED_SHAPE_ASPECT` is computed from its related aspects and does
+not consist of them. A `COMPONENT_PATH_SHAPE_ASPECT` is its
+`component_shape_aspect` in the occurrence that its `location` names. The
+`location` is one `NEXT_ASSEMBLY_USAGE_OCCURRENCE` or a
+`MULTI_LEVEL_REFERENCE_DESIGNATOR` with a list of them from the root.
+
+CADIR decision: the targets of an annotation are the items of the aspect that
+its attribute names, in the order of the usage records, each once. The items of
+a plain aspect with no usage of its own are those of the aspects it relates to.
+Where the direction of the relationships gives an aspect no part, its parts are
+the aspects with usages of their own that relate to it, and
+`pmi.aspect-direction-assumed` reports it. A datum is not a part of the feature
+that establishes it. A datum target is not a part of the feature on which it
+lies, and a member of a composite takes no part in this way.
+An aspect, or a part of one, that identifies no decoded item is one unresolved
+target that names it and reports `pmi.aspect-unresolved`. An item that does not
+decode as topology or as a carrier reports the same code, and its usage remains
+a named opaque record.
+
+ISO 10303-47 defines `DATUM` as a `SHAPE_ASPECT` subtype with the
 explicit `identification` attribute. A simple `DATUM` instance lists the
 inherited `name`, `description`, `of_shape`, and `product_definitional`
 attributes and then `identification` as its fifth attribute. In external
@@ -2653,8 +2684,7 @@ mapping, the `DATUM` partial supplies `identification`; the inherited
 `SHAPE_ASPECT` partial supplies `name`, `description`, `of_shape`, and
 `product_definitional`. A datum requires
 an empty `name` and `product_definitional = .F.`. CADIR reads these fields by
-partial name, retains the source datum identity as a shape-aspect target, and
-does not use the first complex partial as an attribute source. A complex datum
+partial name and does not use the first complex partial as an attribute source. A complex datum
 therefore retains its `identification` even when a recoverable noncanonical
 partial order places `DATUM` after another partial.
 A dimension is an instance of `DIMENSIONAL_SIZE`, `DIMENSIONAL_LOCATION`,
@@ -2664,8 +2694,26 @@ whose name begins with `DIMENSIONAL_SIZE_`, `DIMENSIONAL_LOCATION_`,
 `DIMENSIONAL_LOCATION_WITH_DATUM_FEATURE`. A record named `DIAMETER_SIZE` or
 `RADIUS_SIZE` is a diameter or radius size dimension. A
 `DIRECTED_DIMENSIONAL_LOCATION` is a location dimension directed from its
-`relating_shape_aspect` to its `related_shape_aspect`; its CADIR dimension kind
-is `other` with the name `directed_dimensional_location`.
+`relating_shape_aspect` to its `related_shape_aspect`.
+
+`DIMENSIONAL_SIZE.applies_to` names the one aspect of a size.
+`DIMENSIONAL_LOCATION` is a `SHAPE_ASPECT_RELATIONSHIP` whose two aspects are
+the sides of the location; `dimensional_location` WR1 requires two different
+aspects. A simple instance of a `_WITH_DATUM_FEATURE` subtype lists the four
+`SHAPE_ASPECT` attributes before those of the dimension. The `path` of
+`DIMENSIONAL_SIZE_WITH_PATH` and `DIMENSIONAL_LOCATION_WITH_PATH` is an aspect
+along which the dimension measures. `ANGULAR_SIZE.angle_selection` and
+`ANGULAR_LOCATION.angle_selection` are `EQUAL`, `LARGE` or `SMALL`.
+
+CADIR decision: the targets of a location are those of its relating aspect,
+then those of its related aspect, and the number of the first is `first_side`
+unless each side has one target. A location whose two attributes name one
+aspect has one side. A `DIRECTED_DIMENSIONAL_LOCATION` with no target on one
+side has the kind `other` with the name `directed_dimensional_location` and
+reports `pmi.location-sides-unstated`. A dimension with a path is a curve
+length along the items of that path. A path, an angle selection or a side that
+the kind of the dimension does not admit is reported.
+
 A complex dimension uses its dimensional partial for its kind and all inherited
 partials for its name, targets, and characteristic value. Dimensions of CADIR kind size,
 location, diameter, radius, spherical diameter, and spherical radius carry
@@ -2696,7 +2744,8 @@ items. Aggregate order and entity identity do not assign measure roles.
 Complex measure records referenced by a characteristic representation are
 typed measure carriers.
 The name of a `DIMENSIONAL_SIZE` distinguishes `diameter`, `radius`,
-`spherical diameter`, and `spherical radius`. Each has a length quantity.
+`spherical diameter`, `spherical radius`, and `curve length`. Each has a length
+quantity.
 A `DESCRIPTIVE_REPRESENTATION_ITEM` named `dimensional note` supplies a
 dimension modifier through its `description`. `theoretical` denotes a basic
 dimension and `auxiliary` denotes a reference dimension. Other modifiers
@@ -2704,13 +2753,28 @@ include `statistical` and `controlled radius`. A
 `COMPOUND_REPRESENTATION_ITEM` groups secondary modifiers. The modifier
 belongs to the dimensional characteristic whose representation contains the
 item. Numeric measure selection does not consume a modifier as a nominal.
-`GEOMETRIC_ITEM_SPECIFIC_USAGE` resolves a shape-aspect definition, including a
-definition reached through a `SHAPE_ASPECT_RELATIONSHIP`, to its identified
-geometric or topology item. A resolved face, edge, vertex, body, point, or curve
-is added as a typed PMI target while the source shape-aspect target remains. An
-unresolved usage remains source-native with its identity and links.
-`DIMENSIONAL_SIZE.applies_to` identifies a product-definitional shape aspect.
-Geometric usages of that aspect identify the sized feature's geometry.
+An `AXIS2_PLACEMENT_3D` named `orientation` among the items of the
+`SHAPE_DIMENSION_REPRESENTATION` states the direction of measurement by its x
+axis (CAx-IF AP242 PMI Recommended Practices 4.1 §5.1.4). Older files state it
+in a `REPRESENTATION` that a `PROPERTY_DEFINITION` of the dimension carries.
+A measure that is also a `QUALIFIED_REPRESENTATION_ITEM` holds qualifiers. A
+`TYPE_QUALIFIER` states a qualifier of the dimension, such as `maximum`,
+`minimum` or `average`. A `VALUE_FORMAT_TYPE_QUALIFIER` states the format of
+the number: `NR2 x.y` is `x` digits before the decimal mark and `y` after it.
+The name of the `SHAPE_DIMENSION_REPRESENTATION` is `independency` or
+`envelope requirement` where it states a tolerance principle.
+
+CADIR decision: the qualifiers of the nominal are those of the dimension. A
+`maximum` of the upper limit or a `minimum` of the lower limit restates the
+limit, and any other qualifier of a limit remains a named opaque record.
+`maximum` and `minimum` are single limits of a dimension with a
+nominal and no other tolerance, also none of a `PLUS_MINUS_TOLERANCE`. Any other type qualifier and a tolerance
+principle are modifiers of the dimension. The format of the nominal is the
+number format of the one dimension presentation that depicts the dimension, and
+`step:value_format` of the dimension where there is none or several. `NR2..x.y`
+shows no zeros at the ends. Orientations or formats that disagree transfer none
+and report `pmi.orientation-ambiguous` or `pmi.value-format-disagreed`.
+
 `GEOMETRIC_TOLERANCE.toleranced_shape_aspect` identifies the tolerance's
 target. An `ALL_AROUND_SHAPE_ASPECT` target specifies all-around scope and
 inherits the four explicit `SHAPE_ASPECT` attributes. This scope is separate
@@ -2719,16 +2783,31 @@ relationships have the enclosing aspect as `relating_shape_aspect` and each
 member as `related_shape_aspect`. A composite aspect has at least two such
 relationships. Composite membership can nest; a member belongs to its enclosing
 aspects without inheriting a sibling member's tolerance association.
-`DATUM_TARGET` and `PLACED_DATUM_TARGET_FEATURE` transfer as typed datum-target
-definitions with their target form and identification, while their source
-shape-aspect identity remains a PMI target. Standard placed-target forms are
-point, line, rectangle, circle, and circular curve; another source description
-is retained as an `Other` form. A `FEATURE_FOR_DATUM_TARGET_RELATIONSHIP` whose
-related shape aspect is a datum target transfers its relating shape aspect into
-the datum target basis; the writer emits the relationship for each shape-aspect
-basis target. A relationship without a resolvable datum target remains
-source-native. Geometric-item usages whose identified item is a Cartesian point
-transfer that point as a typed PMI target.
+`toleranced_shape_aspect` can also name a dimension or a
+`PRODUCT_DEFINITION_SHAPE`. The targets of a tolerance of a dimension are those
+of the dimension, reported as `pmi.tolerance-on-dimension`. A product definition
+shape is the product definition it defines. The targets of any other record are
+one unresolved target, reported as `pmi.product-target-unresolved`.
+
+A `GEOMETRIC_TOLERANCE_RELATIONSHIP` named `composite` joins two segments of a
+composite tolerance. Its `relating_geometric_tolerance` is the upper segment
+and its `related_geometric_tolerance` is the lower one. CADIR decision: the
+lower segment names the upper as `composite_of`. A relationship of another
+name, between tolerances of two characteristics, or in a cycle remains a named
+opaque record and reports `pmi.tolerance-relationship-unmapped`.
+
+`DATUM_TARGET` and `PLACED_DATUM_TARGET_FEATURE` are typed datum-target
+definitions with their target form and identification. Standard placed-target
+forms are point, line, rectangle, circle, and circular curve; another source
+description is retained as an `Other` form. The geometric items that a
+`DATUM_TARGET` identifies are the region of contact (CAx-IF AP242 PMI
+Recommended Practices 4.1 §6.6.2). The `relating_shape_aspect` of a
+`FEATURE_FOR_DATUM_TARGET_RELATIONSHIP` is the feature on which the target lies
+(§6.6.3); a target is in at most one such relationship. CADIR decision: the
+items of the target are its `basis` and those of the feature are its targets.
+A target with two features has none. Identified Cartesian points transfer as
+typed PMI targets.
+
 A geometric validation property is a `PROPERTY_DEFINITION` named
 `geometric validation property`, linked to a representation by
 `PROPERTY_DEFINITION_REPRESENTATION`. Its definition is either a
@@ -2808,7 +2887,8 @@ in a simple instance and occupy their declaring partials in a complex one.
 circular` and `spherical`. `PROJECTED_ZONE_DEFINITION` adds a boundary set,
 projection-end shape aspect, and positive projected length to a zone.
 `PROJECTED_ZONE_DEFINITION_WITH_OFFSET` adds a signed offset. A zone can have
-more than one projected definition. Zone references supply ownership;
+more than one projected definition. CADIR decision: an end that is not exactly
+one item is unresolved, and `pmi.zone-unresolved` reports it. Zone references supply ownership;
 aggregate order does not. All length values use their explicit measure units.
 ISO 10303-47 `tolerance_zone_target` admits a geometric tolerance, a
 dimensional location, a dimensional size, and a general datum reference as a
@@ -2842,56 +2922,84 @@ including the abstract `GEOMETRIC_TOLERANCE` name, is not a kind and remains a
 named opaque source record. An unrecognized partial inside a complex instance
 does not override an exact leaf. Partial order does not select the kind. The
 writer emits each supported IR kind with its corresponding characteristic
-leaf entity. Presentation PMI retains
-annotation identity, text, placement, and explicit occurrence visibility across
-inherited annotation partials. `INVISIBILITY` targeting a transferred
-presentation annotation sets its `visible=false`; it does not change visibility
-on a shared geometry or tessellation carrier. Annotation placeholder
-occurrences with a leader line transfer through the same presentation PMI
-model. ISO 10303-46 §5.4.13 defines `ANNOTATION_TEXT_OCCURRENCE.item` as a
-SELECT of `TEXT_LITERAL`, `ANNOTATION_TEXT`, `ANNOTATION_TEXT_CHARACTER`,
-`DEFINED_CHARACTER_GLYPH`, and `COMPOSITE_TEXT`. Its recursive text graph uses
+leaf entity.
+
+A presentation is a `DRAUGHTING_CALLOUT` or a subtype with its contents, or one
+annotation occurrence that is in no callout. ISO 10303-46 §5.4.13 defines
+`ANNOTATION_TEXT_OCCURRENCE.item` as a SELECT of `TEXT_LITERAL`,
+`ANNOTATION_TEXT`, `ANNOTATION_TEXT_CHARACTER`, `DEFINED_CHARACTER_GLYPH`, and
+`COMPOSITE_TEXT`. Its recursive text graph uses
 `TEXT_STRING_REPRESENTATION.items : SET[1:?]` (§5.4.46) and
 `COMPOSITE_TEXT.collected_text : SET[2:?]` (§5.4.18); §5.2 describes these
 entities as recursive collections. Aggregate order therefore has no text
-composition meaning. A direct text carrier or a graph with exactly one
-reachable text carrier supplies the presentation text.
-CADIR decision: the reader traverses the complete reachable reference graph
-and counts each text-carrier identity once. A graph with multiple reachable
-text carriers has no ordered composition, so the text remains absent, a
-metadata loss is emitted, and every carrier and unresolved composition record
-remains named opaque data with its source links. Traversal order, aggregate
-serialization order, and entity identity never select a carrier. Unmodeled
-tessellated annotation carriers remain named opaque records with their source
-links. ISO 10303-46 §5.4.11 defines `ANNOTATION_TEXT.mapping_target` as the
-placement of an annotation text, §5.4.12 defines
-`ANNOTATION_TEXT_CHARACTER.mapping_target`, §5.4.23 defines
-`DEFINED_CHARACTER_GLYPH.placement`, §5.4.34 defines
-`SYMBOL_TARGET.placement`, and §5.4.41 defines `TEXT_LITERAL.placement`.
-The text-literal placement is inherited by its subtypes, including
-`TEXT_LITERAL_WITH_ASSOCIATED_CURVES`. `ANNOTATION_SYMBOL.mapping_target` and
-`DEFINED_SYMBOL.target` supply a `SYMBOL_TARGET`; their placement is the
-`SYMBOL_TARGET.placement` attribute. §5.4.18 defines
-`COMPOSITE_TEXT.collected_text` as a SET and gives composite text no placement
-attribute. A placement on an associated curve or another reachable geometric
-item locates that geometric item and does not locate the presentation
-annotation.
+composition meaning. A `TEXT_LITERAL` is a representation item: a simple
+instance lists `name`, `literal`, `placement`, `alignment`, `path`, and `font`.
+A `TEXT_LITERAL` with the five attributes after `name` states no name. A
+`PRE_DEFINED_TEXT_FONT` or an `EXTERNALLY_DEFINED_TEXT_FONT` with a blank name
+states no font.
 
-CADIR decision: for each presentation annotation, the reader traverses the
-reachable reference graph to find typed placement-carrier attributes only.
-In a complex instance, the inherited `MAPPED_ITEM` parameters carry the
-`ANNOTATION_TEXT` or `ANNOTATION_TEXT_CHARACTER` mapping target. A typed
-`TEXT_LITERAL`, `DEFINED_CHARACTER_GLYPH`, or `SYMBOL_TARGET` partial carries
-its placement directly. An `AXIS2_PLACEMENT_3D` reached through any other
-attribute is not a candidate. The reader counts each source placement
-identity once. A shared placement reference is one candidate. Exactly one
-candidate supplies the presentation PMI placement. No candidate leaves the
-placement absent. More than one candidate leaves the placement absent,
-retains the source annotation graph, and reports
-`pmi.presentation-annotation-placement-ambiguous`. The reader does not
-compose or select candidates from mapped-item structure, aggregate
-serialization order, record order, numeric entity identifiers, or equal
-transform values from different placement identities. `PLUS_MINUS_TOLERANCE` carries
+The text of an occurrence is placed by `TEXT_LITERAL.placement` (§5.4.41),
+which its subtypes inherit, or by `DEFINED_CHARACTER_GLYPH.placement` (§5.4.23).
+`ANNOTATION_TEXT.mapping_target` (§5.4.11) and
+`ANNOTATION_TEXT_CHARACTER.mapping_target` (§5.4.12) place the mapped text: they
+move the origin of the representation map to the target. In a complex instance
+the `MAPPED_ITEM` partial carries the map and the target.
+`ANNOTATION_SYMBOL.mapping_target` and `DEFINED_SYMBOL.target` supply a
+`SYMBOL_TARGET`, whose `placement` (§5.4.34) places the symbol. §5.4.18 gives
+composite text no placement. A placement on an associated curve or another
+geometric item locates that item and not the annotation. A `TERMINATOR_SYMBOL`
+locates the end of its curve. The text in the map of a symbol is a text of the
+occurrence, and the symbol places it.
+
+The item of an `ANNOTATION_PLANE` is a `PLANE` or a `PLANAR_BOX`, and its
+`elements` are the callouts and occurrences it lists. The annotation lies
+parallel to the plane and need not lie in it.
+
+CADIR decision: the reader follows these attributes and no others. A text
+carrier in an occurrence with several carriers has no order, so the text stays
+absent, `pmi.presentation-annotation-text-unordered` reports it, and the
+carriers remain named opaque data. A callout whose occurrences hold several
+texts is one presentation for each text and one for the rest, reported as
+`pmi.callout-text-apart`. A presentation in one annotation plane lies in that
+plane, moved along its normal to the text, and the text is a point of it. A
+text or placeholder whose axes are not those of the plane lies in the plane of
+its own placement. The name of an annotation plane has no CADIR field. A plane
+with other axes, or with a name that is not the name of a presentation it lists,
+remains a named opaque record and reports `pmi.presentation-element-omitted`. Planes or placements that
+differ state no placement and report
+`pmi.presentation-annotation-placement-ambiguous`. A two-dimensional text is
+placed on the one sheet or view that lists its presentation, from the corner of
+the `PRESENTATION_SIZE` box of a sheet or the origin of a view. With no such
+drawing, or no such origin, `pmi.drawing-frame-unstated` reports it. A text
+alignment other than baseline left, or a path other than `RIGHT`, reports
+`pmi.presentation-element-omitted`.
+
+The curves of a presentation are those that an `ANNOTATION_CURVE_OCCURRENCE`,
+a `LEADER_CURVE`, a `DIMENSION_CURVE` or a `PROJECTION_CURVE` draws, itself or
+as elements of a `GEOMETRIC_CURVE_SET`, the boundaries of the
+`ANNOTATION_FILL_AREA` of an `ANNOTATION_FILL_AREA_OCCURRENCE`, and the line
+strips of a `TESSELLATED_CURVE_SET` that a `TESSELLATED_ANNOTATION_OCCURRENCE`
+draws through its `TESSELLATED_GEOMETRIC_SET` and
+`REPOSITIONED_TESSELLATED_ITEM`. The meshes are the faceted items of that
+occurrence. The practices (CAx-IF AP242 PMI Recommended Practices 4.1 §8.4) give
+a geometric set the type of the presented PMI as its name. CADIR decision: a
+`LEADER_DIRECTED_CALLOUT`, or a callout with a `LEADER_CURVE`, has the leader
+form. One leader that is a polyline of the plane of the presentation is its
+path, from the end at which a terminator of it stands. Any other leader remains
+a drawn curve and reports `pmi.leader-path-unplaced`. A dimension callout has
+the dimension form. These have no CADIR field and remain named opaque data, each
+reported by `pmi.presentation-element-omitted`: an element of a curve set that
+is not a curve, the fill of a fill area, a terminator symbol, a curve in a
+representation map, the name of a set, and the name of an occurrence that is not
+the name of its presentation.
+
+`INVISIBILITY` of a callout, or of all its contents, hides the presentation; it
+does not change visibility on a shared geometry or tessellation carrier. Where
+it hides some of the contents, `pmi.callout-visibility-mixed` reports it.
+Annotation placeholder occurrences are occurrences of the same model. They draw
+nothing: the visibility of a callout is that of its other contents.
+
+`PLUS_MINUS_TOLERANCE` carries
 numeric lower and upper
 deviations, or the form variance, zone variance, grade, and source fields of
 `LIMITS_AND_FITS`. A `TOLERANCE_VALUE` whose `lower_bound` exceeds its
@@ -2912,14 +3020,90 @@ with the APLL source identity. The APLL and leader-line records remain named
 opaque records because the neutral model has no fields for `symbol_applied`,
 `associated_surface`, or ordered leader-line semantics.
 
-Drawing structure is a linked object graph. `DRAWING_DEFINITION` identifies the
-drawing, `DRAWING_REVISION` identifies one revision of it, and
-`DRAWING_SHEET_REVISION` identifies a sheet revision with its set of drawing
-items, presentation context, and revision. `DRAWING_SHEET_REVISION_USAGE`
-links a sheet revision to its drawing revision and carries the sheet sequence.
-`PRESENTATION_VIEW` carries a named view, its set of representation items, and
-presentation context. `PRESENTATION_SIZE` links a sheet revision to its
-presentation size.
+Drawing structure is a linked object graph. `DRAWING_DEFINITION(drawing_number,
+drawing_type)` identifies a drawing, and `DRAWING_REVISION(revision_identifier,
+drawing_identifier, intended_scale)` one revision of it.
+`DRAWING_SHEET_REVISION(name, items, context, revision_identifier)` is one
+sheet, and `DRAWING_SHEET_REVISION_USAGE(sheet, drawing_revision, sheet_number)`
+puts it in a drawing revision. `PRESENTATION_VIEW(name, items, context)` is one
+view. In a complex instance `name`, `items`, and `context` of a sheet or a view
+come from the inherited `REPRESENTATION` partial, and the sheet's own partial
+holds `revision_identifier` alone. The aggregates are SETs; their serialization
+order has no drawing meaning, so a list read from one is in identity order.
+
+Each drawing revision transfers as a set with the number and type of its
+definition, its own identifier, its intended scale as text, and its sheets with
+their numbers. A definition with no revision transfers as a set that states
+none. A sheet states its own `revision_identifier`, whatever sets use it.
+
+`PRESENTATION_SIZE(unit, size)` assigns a `PLANAR_BOX` to a sheet revision or to
+one usage of it. Its extents, in the length unit of the sheet's context, are the
+sheet's size where every assignment agrees and the box's axes are the sheet's,
+up to rounding. Its placement is the sheet's lower-left corner, from which
+positions on the sheet are stated. A sheet with no size assigned takes its own
+origin as the corner; one whose assigned size gives no corner states no
+position. A size assigned to a view has no member, and `drawing.fact-unstated`
+names it.
+
+A sheet places a view by a `MAPPED_ITEM` whose `REPRESENTATION_MAP` maps the
+`PRESENTATION_VIEW`. The map's origin and the item's target are
+`AXIS2_PLACEMENT_2D`, the origin in the view's units and the target in the
+sheet's. The view's own origin under the mapping is the position of the view on
+the sheet, and the turn from the origin's x axis to the target's is its
+rotation. A view that the item set names without a mapping has no position. A
+mapping by a `CARTESIAN_TRANSFORMATION_OPERATOR_2D` states no position, and its
+`MAPPED_ITEM` stays opaque.
+
+A view's one `CAMERA_IMAGE(name, usage, box)`, or its `CAMERA_IMAGE_2D_WITH_SCALE`
+or `CAMERA_IMAGE_3D_WITH_SCALE` subtype, states its projection. The
+`CAMERA_USAGE` names the camera and the shape representation it maps. What the
+view shows is the product whose `SHAPE_DEFINITION_REPRESENTATION` uses that
+representation, or one joined to it by `SHAPE_REPRESENTATION_RELATIONSHIP`
+without a transformation. The view's scale is the image box over the view
+window, each in its own context's length unit, where width and height agree. A
+`CAMERA_MODEL_D2` states the scale alone.
+
+A `CAMERA_MODEL_D3` states the direction of view. `projection_point` and
+`view_plane_distance` are in its `view_reference_system`, whose y axis is up.
+The recommended practice puts the projection point at the origin and the plane
+at a positive distance, so the z axis points from the camera to the target: then
+the direction to the viewer is against the z axis and the horizontal axis of the
+view against the x axis. Where the projection point has the greater z, they are
+the z and the x axis. Where the two are equal or either is unread, the view
+states neither. The window's centre lies under the image's centre, so the view's
+origin lies over the model point that the two boxes, the scale, and the view
+plane fix. Where either box is turned against its axes, the view states neither
+the horizontal axis nor that point. A `.CENTRAL.` `VIEW_VOLUME` whose
+projection point lies over the window's centre, with the image's centre at the
+view's origin, is a perspective. Its distance is that from the projection point
+to the view plane, in model space. Any other central projection states no
+perspective, and `drawing.fact-unstated` names the projection point; so it does
+for a parallel one whose projection point is not over the window's centre.
+
+`CAMERA_MODEL_D3_WITH_HLHSR` with `.T.` draws no hidden edge; with `.F.` it
+states nothing. `CAMERA_MODEL_D3_MULTI_CLIPPING` makes the view a section, with
+the plane where it is clipped by exactly one `PLANE`. The clipping keeps the
+half space the plane's axis points to and removes the other, so the section's
+normal is against the axis. Several cameras state no projection. The camera
+records stay opaque beside the facts read from them: the extents of the window
+and of the image, and the front and back planes of the view volume, have no
+neutral member.
+
+An `ANNOTATION_CURVE_OCCURRENCE` in a view whose item is a `CIRCLE`, an
+`ELLIPSE`, a `POLYLINE`, a B-spline curve, or a `TRIMMED_CURVE` of a `LINE`, a
+`CIRCLE`, or an `ELLIPSE` transfers as a curve of the view; so does a
+`TRIMMED_CURVE` whose parameters take in the whole of a B-spline curve. Its
+points are in the view's length unit and divided by the view's scale. An
+ellipse whose second semi-axis is the longer has its major axis a quarter turn
+on. A view with no camera draws at scale one. Any other curve stays opaque.
+
+An item of a sheet or a view that none of these rules reads leaves the record
+marked, and `drawing.fact-unstated` names the item. Its own record transfers or
+stays opaque as elsewhere. A sheet or a view whose item set is no list is a
+native drawing record and stays opaque. `INVISIBILITY` on a sheet or a view
+sets its `visible=false`; it does not change the visibility of what the record
+lists.
+
 `DRAUGHTING_MODEL` carries a presentation model with its set of items and context;
 in a complex instance, these attributes come from its inherited
 `REPRESENTATION` partial.
@@ -2931,37 +3115,13 @@ that one product-definition view.
 same definition, draughting model, and callout links plus its annotation
 placeholder occurrence. Complex association instances read these attributes
 from their inherited `ITEM_IDENTIFIED_REPRESENTATION_USAGE` partial.
-`DRAUGHTING_CALLOUT` carries a set of callout contents. These representation
-aggregates are SETs; their serialization order has no drawing meaning. A
-`PRODUCT` is not a `representation_item`, so a valid drawing representation
-does not select one of several product-definition views from a bare product
-reference. A product-definition shape supplies that view scope through its
-owning product definition when its characterized definition is a
-`PRODUCT_DEFINITION`. The reader transfers this scoped target to the
-corresponding product-definition identity; other typed definition scopes follow
-the generic target rule below.
-Each other drawing relationship target transfers when its source record has
-exactly one neutral, named opaque, or source-native identity. A terminal
-source-typed target with no neutral identity owns
-an identity-only `NativeRecord` in the STEP `drawing_targets` arena; its
-source id and complete source type remain available for the relationship.
-A target whose identity is a drawing record, a PMI annotation, or a semantic
-annotation is a reference to that record; a target kept only as a native record
-keeps its instance name. The drawing records in a sheet revision's `items` set
-are `Drawing.views` in identity order, since the set has no order; its other
-items stay in the relationship.
-`INVISIBILITY` targeting a transferred drawing entity sets its `visible=false`;
-it does not change the visibility of that entity's relationships or contents.
-A representation-context relationship without a neutral context target uses an
-identity-only source-native target in the STEP `drawing_targets` arena. An
-annotation plane transfers through its plane carrier, and a mapped item
-transfers through the items of its mapped representation, when that wrapper has
-no identity of its own and the reachable carrier graph has exactly one neutral
-identity and is acyclic. If a source record has multiple neutral identities and
-the STEP relation has no type-defined scope that selects one, no target is
-selected and the raw source parameter remains stored with
-`drawing.relationship-target-ambiguous`. A typed wrapper whose carrier graph is
-cyclic or yields no neutral identity receives its own source-native identity.
-Target selection does not use identity ordering.
+`DRAUGHTING_CALLOUT` carries a set of callout contents. CADIR decision: an
+association with a dimension, a tolerance, a datum, a datum target or a datum
+system is a semantic link of the presentation of each identified item, one with
+a `DATUM_FEATURE` is a link to the datum it establishes, and one with another
+shape aspect or with a product is a set of targets of it. An association with a
+record that states neither leaves the members of the presentation unstated and
+remains a named opaque record. A draughting model is annotated model space and
+no sheet or view, so neither it nor a callout is a drawing record.
 Unsupported drawing graphics retain their source entity and references without
 becoming geometric carriers.

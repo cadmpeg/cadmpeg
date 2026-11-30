@@ -2,8 +2,8 @@
 //! The positions of §5.3 and the instance-target `state` of §8.
 //!
 //! `After(Container(c))` of an ordered container `c` is the state at `c`'s
-//! rollback position, so an evaluation's `of`, an evaluation's
-//! state base, a current state, and a `StateRef` name
+//! rollback position, so an evaluation's `of`, a state base (of an
+//! evaluation or of a process state), a current state, and a `StateRef` name
 //! that state through its member: `After` the nearest feature of `c` before
 //! the rollback, else `Start(c)`. A target into a state that `state: None`
 //! reaches has `state: None` (§8): with no path, a current state of its
@@ -24,11 +24,13 @@ use crate::design::evaluation::StateBase;
 use crate::design::ids::ContainerId;
 use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::design::selection::OccurrencePath;
-use crate::document::{CadIr, Design, Model};
+use crate::document::{CadIr, Design, Model, Process};
 use crate::features::ConfigurationId;
 use crate::ids::ProductDefinitionId;
 use crate::physics::solver::SolverValue;
-use crate::pmi::{PmiDefinition, PmiTarget};
+use crate::pmi::{PmiDefinition, PmiDimensionKind, PmiTarget};
+use crate::presentation::{PresentationItem, PresentationLayer};
+use crate::process::state::ProcessBase;
 use crate::references::{InstanceTarget, ReferenceTarget};
 
 /// What the position and target rules read of the design, gathered before
@@ -50,13 +52,13 @@ pub(crate) struct States {
 
 /// Visits every instance target of the model-class records (§8): the
 /// targets of appearance bindings, attributes, PMI, presentation layers,
-/// physics and solver records, and the `Entity` arm of drawing and semantic
-/// annotation references. `$visit` takes the id of the record that holds
+/// physics and solver records, what a view or a projection group shows, and
+/// the `Entity` arm of semantic annotation references. `$visit` takes the id of the record that holds
 /// the target and the target, borrowed with `$mutability`;
-/// `$definition_targets` lists the targets of a PMI definition with the same
-/// borrow.
+/// `$definition_targets` lists the targets of a PMI definition, and
+/// `$layer_items` visits the items of a layer, with the same borrow.
 macro_rules! instance_targets {
-    ($model:expr, $visit:ident, $definition_targets:ident $(, $mutability:tt)?) => {{
+    ($model:expr, $visit:ident, $definition_targets:ident, $layer_items:ident $(, $mutability:tt)?) => {{
         let model = $model;
         for record in & $($mutability)? model.appearance_bindings {
             $visit.visit(record.id.as_str(), & $($mutability)? record.target);
@@ -74,10 +76,7 @@ macro_rules! instance_targets {
             }
         }
         for layer in & $($mutability)? model.presentation_layers {
-            let owner = layer.id.as_str();
-            for item in & $($mutability)? layer.items {
-                $visit.visit(owner, item);
-            }
+            $layer_items(layer, |owner, item| $visit.visit(owner, item));
         }
         for record in & $($mutability)? model.mass_properties {
             $visit.visit(record.id.as_str(), & $($mutability)? record.target);
@@ -104,12 +103,18 @@ macro_rules! instance_targets {
         }
         for drawing in & $($mutability)? model.drawings {
             let owner = drawing.id.as_str();
-            for (_, selections) in & $($mutability)? drawing.relationships {
-                for selection in selections {
-                    if let ReferenceTarget::Entity(target) = & $($mutability)? selection.target {
+            match & $($mutability)? drawing.definition {
+                crate::drawings::DrawingDefinition::View(view) => {
+                    for target in & $($mutability)? view.shows {
                         $visit.visit(owner, target);
                     }
                 }
+                crate::drawings::DrawingDefinition::ProjectionGroup(group) => {
+                    for target in & $($mutability)? group.shows {
+                        $visit.visit(owner, target);
+                    }
+                }
+                _ => {}
             }
         }
         for annotation in & $($mutability)? model.semantic_annotations {
@@ -131,7 +136,7 @@ pub(crate) fn each_target(
     visit: impl FnMut(&str, Option<&OccurrencePath>, &Option<StateRef>),
 ) {
     let mut visit = TargetReader(visit);
-    instance_targets!(model, visit, definition_targets);
+    instance_targets!(model, visit, definition_targets, layer_items);
 }
 
 /// Visits every instance target of `model`, its `state` mutably.
@@ -140,7 +145,7 @@ pub(crate) fn each_target_state_mut(
     visit: impl FnMut(&str, Option<&OccurrencePath>, &mut Option<StateRef>),
 ) {
     let mut visit = TargetWriter(visit);
-    instance_targets!(model, visit, definition_targets_mut, mut);
+    instance_targets!(model, visit, definition_targets_mut, layer_items_mut, mut);
 }
 
 struct TargetReader<F>(F);
@@ -185,7 +190,7 @@ pub(crate) fn each_target_entity(
     visit: impl FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &Option<StateRef>),
 ) -> Result<(), serde_json::Error> {
     let mut visit = TargetEntityReader { visit, error: None };
-    instance_targets!(model, visit, definition_targets);
+    instance_targets!(model, visit, definition_targets, layer_items);
     match visit.error {
         Some(error) => Err(error),
         None => Ok(()),
@@ -210,15 +215,16 @@ pub(crate) fn each_target_entity_mut(
     visit: impl FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &mut Option<StateRef>),
 ) -> Result<(), serde_json::Error> {
     let mut visit = TargetEntityWriter { visit, error: None };
-    instance_targets!(model, visit, definition_targets_mut, mut);
+    instance_targets!(model, visit, definition_targets_mut, layer_items_mut, mut);
     match visit.error {
         Some(error) => Err(error),
         None => Ok(()),
     }
 }
 
-/// The instance targets a PMI definition holds: a datum target's basis and
-/// the boundaries and end of each tolerance-zone projection.
+/// The instance targets a PMI definition holds: a datum target's basis, the
+/// steps of a curve-length path, and the boundaries and end of each
+/// tolerance-zone projection.
 fn definition_targets(definition: &PmiDefinition) -> Vec<&InstanceTarget<PmiTarget>> {
     match definition {
         PmiDefinition::DatumTarget { basis, .. } => basis.iter().collect(),
@@ -227,10 +233,13 @@ fn definition_targets(definition: &PmiDefinition) -> Vec<&InstanceTarget<PmiTarg
             .flat_map(|zone| &zone.projections)
             .flat_map(|projection| projection.boundaries.iter().chain([&projection.end]))
             .collect(),
+        PmiDefinition::Dimension(dimension) => match &dimension.dimension {
+            PmiDimensionKind::CurveLength { path } => path.iter().collect(),
+            _ => Vec::new(),
+        },
         PmiDefinition::Datum { .. }
         | PmiDefinition::DatumSystem { .. }
-        | PmiDefinition::Dimension(_)
-        | PmiDefinition::Presentation { .. } => Vec::new(),
+        | PmiDefinition::Presentation(_) => Vec::new(),
     }
 }
 
@@ -248,11 +257,33 @@ fn definition_targets_mut(definition: &mut PmiDefinition) -> Vec<&mut InstanceTa
                     .chain([&mut projection.end])
             })
             .collect(),
+        PmiDefinition::Dimension(dimension) => match &mut dimension.dimension {
+            PmiDimensionKind::CurveLength { path } => path.iter_mut().collect(),
+            _ => Vec::new(),
+        },
         PmiDefinition::Datum { .. }
         | PmiDefinition::DatumSystem { .. }
-        | PmiDefinition::Dimension(_)
-        | PmiDefinition::Presentation { .. } => Vec::new(),
+        | PmiDefinition::Presentation(_) => Vec::new(),
     }
+}
+
+/// Visits each item of `layer` with the layer's id.
+fn layer_items(
+    layer: &PresentationLayer,
+    mut visit: impl FnMut(&str, &InstanceTarget<PresentationItem>),
+) {
+    for item in &layer.items {
+        visit(layer.id.as_str(), item);
+    }
+}
+
+/// [`layer_items`], borrowed mutably.
+fn layer_items_mut(
+    layer: &mut PresentationLayer,
+    mut visit: impl FnMut(&str, &mut InstanceTarget<PresentationItem>),
+) {
+    let owner = layer.id.clone();
+    layer.each_item_mut(|item| visit(owner.as_str(), item));
 }
 
 /// What `state: None` reaches for an instance target of one document.
@@ -406,7 +437,9 @@ impl States {
                     .or_insert_with(|| definition.to_owned());
                 let members: Vec<&Member> = match container {
                     Container::Ordered { members, .. } => members.iter().collect(),
-                    Container::Unordered { members, .. } => members.iter().collect(),
+                    Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
+                        members.iter().collect()
+                    }
                 };
                 for member in members {
                     states
@@ -466,6 +499,18 @@ impl States {
         for scope in &mut design.scopes {
             for current in &mut scope.current {
                 self.position(&mut current.at);
+            }
+        }
+    }
+
+    /// Spells the design state base of every process state through its
+    /// member.
+    pub(super) fn normalize_process(&self, process: &mut Process) {
+        for state in &mut process.states {
+            if let Some(content) = &mut state.content {
+                if let ProcessBase::Design(StateBase::Current(position)) = &mut content.base {
+                    self.position(position);
+                }
             }
         }
     }

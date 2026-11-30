@@ -79,19 +79,19 @@ fn timeline_features() -> Vec<Feature> {
     ["Boss", "Cut", "Fillet"]
         .into_iter()
         .map(|name| Feature {
+            unstated: None,
             id: FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
             name: Some(name.to_owned()),
             suppressed: None,
             definition: FeatureDefinition {
-                operation: FeatureOperation::Unresolved {
-                    family: OperationFamily::Extrude,
-                },
+                operation: FeatureOperation::unresolved(OperationFamily::Extrude),
                 assembly: None,
                 refine: None,
                 fuzzy_tolerance: None,
             },
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: Some(format!("record-{name}")),
         })
         .collect()
@@ -208,6 +208,7 @@ fn replayed(
             ctx,
             names: &names,
             definition: &definition,
+            features,
         };
         let at = after(&features[2]);
         let latest = named("fillet");

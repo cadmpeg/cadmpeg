@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! STEP drawing definitions, revisions, sheets, views, and their relations.
+//! STEP drawing sets, sheets, and views.
+//!
+//! A record this stage does not state in full stays unclaimed, and the
+//! decode keeps it as a named opaque record.
 
 use crate::ids::kind;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -7,1259 +10,1015 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
-use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::drawings::{Drawing, DrawingId, DrawingKind};
-use cadmpeg_ir::ids::{Identity, ProductDefinitionId, UnknownId};
-use cadmpeg_ir::references::{InstanceTarget, ReferenceEntity};
+use cadmpeg_ir::drawings::{
+    Drawing, DrawingDefinition, DrawingId, DrawingSet, EdgeClass, Placed, SetSheet, Sheet,
+    SheetSize, View, ViewDerivation,
+};
+use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::pmi::PmiTarget;
+use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
+use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::unknown::part::Cause;
-use cadmpeg_ir::{ReferenceSelection, ReferenceTarget};
-use serde::Serialize;
 
 use crate::ids;
 use crate::loss::StepLossCode;
-use crate::parse::{Exchange, RawRecord, ReferenceName, Value};
+use crate::parse::{Exchange, RawRecord, Value};
 
-use super::claims::SourceClaims;
-use super::representation;
-use super::ValueExt;
-use super::{decode_text, opaque_record_id, record_targets, StageOutcome};
+use super::geometry::GeometryData;
+use super::reference::references;
+use super::{decode_text, representation, RecordExt, StageOutcome, ValueExt};
 
-const DRAWING_ASSOCIATION_TYPES: &[&str] = &[
-    "DRAUGHTING_MODEL_ITEM_ASSOCIATION",
-    "DRAUGHTING_MODEL_ITEM_ASSOCIATION_WITH_PLACEHOLDER",
-];
+pub(super) mod curves;
 
-struct TargetContext<'a> {
-    target_identities: &'a BTreeMap<u64, BTreeSet<String>>,
-    targets: &'a BTreeMap<String, ReferenceTarget>,
-    known_typed: &'a dyn SourceClaims,
-    exchange: &'a Exchange,
-    external_documents: &'a BTreeMap<u64, &'a str>,
-    ctx: &'a DecodeContext<'a>,
+/// The attributes a sheet revision or a view takes from `REPRESENTATION`.
+struct Area<'a> {
+    name: &'a Value,
+    items: Option<&'a [Value]>,
+    context: Option<u64>,
 }
 
-struct DrawingCandidate<'a> {
-    id: u64,
-    name: &'static str,
-    identity: Identity,
-    offset: usize,
-    parameters: DrawingParameters<'a>,
+fn area<'a>(record: &'a RawRecord, entity: &str) -> Option<Area<'a>> {
+    let parameters = record
+        .partial(entity)
+        .map(|partial| partial.parameters.as_slice())
+        .filter(|parameters| parameters.len() >= 3)
+        .or_else(|| representation::parameters(record).filter(|values| values.len() >= 3))?;
+    Some(Area {
+        name: parameters.first()?,
+        items: parameters.get(1).and_then(ValueExt::list),
+        context: parameters.get(2).and_then(ValueExt::reference),
+    })
 }
 
+/// The record's identifier of the sheet revision: the last attribute of the
+/// simple instance, or the own attribute of the complex one.
+fn sheet_revision_value(record: &RawRecord) -> Option<&Value> {
+    record
+        .partial("DRAWING_SHEET_REVISION")
+        .map(|partial| partial.parameters.as_slice())
+        .and_then(|parameters| match parameters {
+            [own] | [_, _, _, own, ..] => Some(own),
+            _ => None,
+        })
+}
+
+fn area_entity(record: &RawRecord) -> Option<&'static str> {
+    ["DRAWING_SHEET_REVISION", "PRESENTATION_VIEW"]
+        .into_iter()
+        .find(|entity| record.partial(entity).is_some())
+}
+
+/// Whether the record becomes a drawing that states its own visibility.
+pub(super) fn is_supported_invisibility_target(record: &RawRecord) -> bool {
+    area_entity(record).is_some_and(|entity| is_readable(record, entity))
+}
+
+fn is_readable(record: &RawRecord, entity: &str) -> bool {
+    area(record, entity).is_some()
+        && (entity != "DRAWING_SHEET_REVISION" || sheet_revision_value(record).is_some())
+}
+
+/// A placement on a plane: its origin in millimetres and its x axis.
 #[derive(Clone, Copy)]
-struct DrawingParameters<'a> {
-    inherited_name: Option<&'a Value>,
-    direct: &'a [Value],
+struct Placement2 {
+    origin: [f64; 2],
+    x_axis: [f64; 2],
 }
 
-impl<'a> DrawingParameters<'a> {
-    fn from_slice(direct: &'a [Value]) -> Self {
-        Self {
-            inherited_name: None,
-            direct,
-        }
-    }
-
-    fn len(self) -> usize {
-        self.direct.len() + usize::from(self.inherited_name.is_some())
-    }
-
-    fn get(self, index: usize) -> Option<&'a Value> {
-        match self.inherited_name {
-            Some(name) if index == 0 => Some(name),
-            Some(_) => index
-                .checked_sub(1)
-                .and_then(|index| self.direct.get(index)),
-            None => self.direct.get(index),
-        }
-    }
-
-    fn first(self) -> Option<&'a Value> {
-        self.get(0)
-    }
-
-    fn iter(self) -> impl Iterator<Item = &'a Value> {
-        self.inherited_name.into_iter().chain(self.direct.iter())
-    }
+/// What later passes need of the drawings.
+#[derive(Default)]
+pub(super) struct Outcome {
+    /// Mapped items whose claim by the product stage is withdrawn, because no
+    /// drawing states where they are.
+    pub(super) released: BTreeSet<u64>,
+    /// The lower-left corner of each sheet in the coordinates of its items, in
+    /// millimetres, where it is read.
+    pub(super) corners: BTreeMap<u64, [f64; 2]>,
 }
 
-enum TargetResolution {
-    Resolved(ReferenceSelection),
-    Ambiguous(BTreeSet<String>),
-    Unresolved,
+struct Reader<'a> {
+    exchange: &'a Exchange,
+    geometry: &'a GeometryData,
+    products: &'a BTreeMap<u64, ProductDefinitionId>,
+    ctx: &'a DecodeContext<'a>,
+    claims: HashSet<u64>,
+    outcome: Outcome,
+    losses: Vec<LossNote>,
+    /// The products that each shape representation is the shape of.
+    shapes: BTreeMap<u64, BTreeSet<ProductDefinitionId>>,
+    hidden: BTreeSet<u64>,
+    /// Each `PRESENTATION_SIZE` of a sheet revision or view and the box it
+    /// names.
+    sizes: BTreeMap<u64, Vec<(u64, Option<u64>)>>,
 }
 
-fn clone_drawing_identities(
-    source: &BTreeSet<String>,
-) -> std::collections::BTreeSet<std::string::String> {
-    let mut copy = BTreeSet::new();
-    for identity in source {
-        let text = identity.to_owned();
-        copy.insert(text);
-    }
-    copy
-}
-
-fn visit_drawing_references(
-    value: &Value,
-    ctx: &DecodeContext<'_>,
-    visitor: &mut impl FnMut(u64) -> Result<(), CodecError>,
-) -> Result<(), CodecError> {
-    let _nested = ctx.enter_nested("step_drawing_reference_walk")?;
-    match value {
-        Value::Reference(id) => visitor(*id)?,
-        Value::List(values) => {
-            for value in values {
-                visit_drawing_references(value, ctx, visitor)?;
-            }
-        }
-        Value::Typed(_, value) => visit_drawing_references(value, ctx, visitor)?,
-        _ => {}
-    }
-    Ok(())
-}
-
-impl TargetContext<'_> {
-    fn resolve(&self, id: u64) -> Result<TargetResolution, CodecError> {
-        target_resolution(
-            id,
-            self.target_identities,
-            self.targets,
-            self.known_typed,
-            self.exchange,
-            self.external_documents,
-            self.ctx,
-        )
-    }
-}
-
-/// Decode the drawing object graph without claiming unsupported graphics.
+/// Decode the drawing structure.
 pub(super) fn decode(
     exchange: &Exchange,
+    geometry: &GeometryData,
+    products: &BTreeMap<u64, ProductDefinitionId>,
     ir: &mut CadIr,
-    known_typed: &dyn SourceClaims,
-    product_definition_ids_by_shape: &BTreeMap<u64, ProductDefinitionId>,
     ctx: &DecodeContext<'_>,
-) -> Result<StageOutcome<()>, CodecError> {
-    let mut losses = Vec::new();
-    let mut candidates = Vec::new();
-    for (&id, record) in exchange.records() {
-        let Some((name, kind)) = drawing_type(record) else {
-            continue;
-        };
-        let parameters = source_parameters(record, name);
-        if required_parameter_count(name).is_some_and(|count| parameters.len() < count) {
-            exchange.lost().give_up(
-                id,
-                Cause::Unreadable,
-                format!("STEP drawing record #{id} has too few {name} parameters"),
-            );
-            continue;
-        }
-
-        candidates.push(DrawingCandidate {
-            id,
-            name,
-            identity: ids::drawing(kind, id),
-            offset: record.span.start,
-            parameters,
-        });
-    }
-    candidates.sort_by_key(|left| left.offset);
-
-    if candidates.is_empty() {
-        return Ok(StageOutcome {
-            value: (),
-            claims: HashSet::new(),
-            losses,
-            notes: Vec::new(),
-        });
-    }
-
-    let mut drawing_ids = BTreeSet::new();
-    for candidate in &candidates {
-        drawing_ids.insert(candidate.id);
-    }
-    let mut hidden_drawing_ids = BTreeSet::new();
-    for record in exchange.records().values() {
-        let Some(items) = record
-            .partials
-            .iter()
-            .find(|partial| partial.name == "INVISIBILITY")
-            .and_then(|partial| partial.parameters.first())
-        else {
-            continue;
-        };
-        visit_drawing_references(items, ctx, &mut |id| {
-            if drawing_ids.contains(&id) {
-                hidden_drawing_ids.insert(id);
-            }
-            Ok(())
-        })?;
-    }
-
-    let mut target_identities = record_targets(ir, |record_id| known_typed.contains(record_id));
-    for candidate in &candidates {
-        let targets = target_identities.entry(candidate.id).or_default();
-        targets.insert(candidate.identity.as_str().to_owned());
-    }
-    // DR-01: a drawing association scoped by PRODUCT_DEFINITION_SHAPE targets
-    // that shape's one owning product-definition view, not a product-wide
-    // identity set.
-    for (&shape_id, product_definition_id) in product_definition_ids_by_shape {
-        let targets = target_identities.entry(shape_id).or_default();
-        targets.insert(product_definition_id.as_str().to_owned());
-    }
-    let drawing_target_ids = referenced_target_ids(exchange, &candidates, ctx)?;
-    add_source_typed_targets(
-        ir,
+) -> Result<StageOutcome<Outcome>, CodecError> {
+    let mut reader = Reader {
         exchange,
-        known_typed,
-        &drawing_target_ids,
-        &mut target_identities,
+        geometry,
+        products,
         ctx,
-    )?;
-    let mut external_documents = BTreeMap::new();
-    for entry in exchange.references() {
-        if let ReferenceName::Entity(id) = entry.name {
-            external_documents.insert(id, entry.uri.as_str());
-        }
-    }
-    let mut targets = reference_targets(ir);
-    let mut drawing_kinds = BTreeMap::new();
-    for candidate in &candidates {
-        let drawing = DrawingId::from(candidate.identity.clone());
-        drawing_kinds.insert(drawing.clone(), drawing_kind(candidate.name));
-        targets.insert(
-            candidate.identity.as_str().to_owned(),
-            ReferenceTarget::Drawing {
-                drawing,
-                part: None,
-            },
-        );
-    }
-    let target_context = TargetContext {
-        target_identities: &target_identities,
-        targets: &targets,
-        known_typed,
-        exchange,
-        external_documents: &external_documents,
-        ctx,
+        claims: HashSet::new(),
+        outcome: Outcome::default(),
+        losses: Vec::new(),
+        shapes: BTreeMap::new(),
+        hidden: BTreeSet::new(),
+        sizes: BTreeMap::new(),
     };
-
-    let mut drawings = BTreeMap::<u64, Drawing>::new();
-    for candidate in candidates {
-        let DrawingCandidate {
-            id,
-            name,
-            identity,
-            parameters,
-            ..
-        } = candidate;
-        let mut stored_parameters = BTreeMap::new();
-        stored_parameters.insert(
-            cadmpeg_core::nonblank_literal!("source_id"),
-            format!("#{id}"),
-        );
-        stored_parameters.insert(cadmpeg_core::nonblank_literal!("source_type"), name.into());
-        for (index, value) in parameters.iter().enumerate() {
-            if let Some(value) = value_text(
-                exchange,
-                value,
-                &mut losses,
-                id,
-                &format!("drawing parameter {index}"),
-                ctx,
-            )? {
-                let key = parameter_key(name, index);
-
-                stored_parameters.insert(key, value);
-            }
+    let has_areas = exchange
+        .entities_any(&["DRAWING_SHEET_REVISION", "PRESENTATION_VIEW"])
+        .next()
+        .is_some();
+    if has_areas {
+        reader.shapes = reader.shape_representations();
+        reader.hidden = reader.hidden_areas()?;
+        reader.sizes = reader.sheet_sizes();
+    }
+    let mut drawings = Vec::new();
+    for (id, record) in exchange.entities("PRESENTATION_VIEW") {
+        if record.partial("PRESENTATION_VIEW").is_none() || !reader.readable(id, record) {
+            continue;
         }
-
-        let mut relationships = BTreeMap::new();
-        add_reference_fields(
-            &mut relationships,
-            name,
-            parameters,
-            id,
-            &target_context,
-            &mut losses,
-        )?;
-        let views = if name == "DRAWING_SHEET_REVISION" {
-            sheet_views(&mut relationships, &drawing_kinds)
-        } else {
-            Vec::new()
-        };
-
-        drawings.insert(
-            id,
-            Drawing {
-                visible: hidden_drawing_ids.contains(&id).then_some(false),
-                relationships,
-                template: None,
-                views,
-                position: None,
-                scale: None,
-                direction: None,
-                rotation: None,
-                parameters: stored_parameters,
-                assets: Vec::new(),
-                ..Drawing::new(
-                    DrawingId::from(identity.clone()),
-                    identity.clone(),
-                    drawing_kind(name),
-                    Some(name.into()),
-                    Some(identity.into_string()),
-                )
-            },
-        );
+        drawings.push((record.span.start, reader.view(id, record)?));
     }
-
-    add_sheet_revision_usages(exchange, &mut drawings, &target_context, &mut losses, ctx)?;
-    let mut association_ids = HashSet::new();
-    add_draughting_model_associations(
-        exchange,
-        &mut drawings,
-        &target_context,
-        &mut losses,
-        &mut association_ids,
-    )?;
-
-    let mut typed_records = HashSet::new();
-    for &id in drawings.keys() {
-        typed_records.insert(id);
+    for (id, record) in exchange.entities("DRAWING_SHEET_REVISION") {
+        if record.partial("DRAWING_SHEET_REVISION").is_none() || !reader.readable(id, record) {
+            continue;
+        }
+        drawings.push((record.span.start, reader.sheet(id, record)?));
     }
-    for id in association_ids {
-        typed_records.insert(id);
+    for (offset, set) in reader.sets() {
+        drawings.push((offset, set));
     }
-
-    ir.model.drawings.extend(drawings.into_values());
+    drawings.sort_by_key(|(offset, _)| *offset);
+    ir.model
+        .drawings
+        .extend(drawings.into_iter().map(|(_, drawing)| drawing));
     Ok(StageOutcome {
-        value: (),
-        claims: typed_records,
-        losses,
+        value: reader.outcome,
+        claims: reader.claims,
+        losses: reader.losses,
         notes: Vec::new(),
     })
 }
 
-pub(super) fn is_supported_invisibility_target(record: &RawRecord) -> bool {
-    let Some((name, _)) = drawing_type(record) else {
-        return false;
-    };
-    required_parameter_count(name)
-        .is_none_or(|count| source_parameters(record, name).len() >= count)
-}
+impl<'a> Reader<'a> {
+    fn record(&self, id: u64) -> Option<&'a RawRecord> {
+        self.exchange.records().get(&id)
+    }
 
-fn referenced_target_ids(
-    exchange: &Exchange,
-    candidates: &[DrawingCandidate<'_>],
-    ctx: &DecodeContext<'_>,
-) -> Result<BTreeSet<u64>, CodecError> {
-    let mut ids = BTreeSet::new();
-    for candidate in candidates {
-        for &index in relationship_indices(candidate.name) {
-            if let Some(value) = candidate.parameters.get(index) {
-                collect_reference_ids(value, &mut ids, ctx)?;
-            }
-        }
-    }
-    for (_, record) in exchange.entities("DRAWING_SHEET_REVISION_USAGE") {
-        let parameters = source_parameters(record, "DRAWING_SHEET_REVISION_USAGE");
-        for value in parameters.iter().take(2) {
-            collect_reference_ids(value, &mut ids, ctx)?;
-        }
-    }
-    for association_id in
-        exchange.matching_entity_ids(|name| DRAWING_ASSOCIATION_TYPES.contains(&name))
-    {
-        let Some(record) = exchange.records().get(&association_id) else {
-            continue;
+    /// Whether the record states every attribute of its type. One that does
+    /// not is given up.
+    fn readable(&self, id: u64, record: &RawRecord) -> bool {
+        let Some(entity) = area_entity(record) else {
+            return false;
         };
-        let Some(parameters) = association_parameters(record) else {
-            continue;
-        };
-        for index in [2, 4] {
-            if let Some(value) = parameters.get(index) {
-                collect_reference_ids(value, &mut ids, ctx)?;
-            }
+        let readable = is_readable(record, entity);
+        if !readable {
+            self.too_few(id, entity);
         }
-        if record
-            .partials
-            .iter()
-            .any(|partial| partial.name == "DRAUGHTING_MODEL_ITEM_ASSOCIATION_WITH_PLACEHOLDER")
-        {
-            if let Some(placeholder_id) = association_placeholder_reference(record, parameters) {
-                ids.insert(placeholder_id);
-            }
-        }
+        readable
     }
-    Ok(ids)
-}
 
-fn collect_reference_ids(
-    value: &Value,
-    output: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    visit_drawing_references(value, ctx, &mut |id| {
-        output.insert(id);
+    fn too_few(&self, id: u64, entity: &str) {
+        self.exchange.lost().give_up(
+            id,
+            Cause::Unreadable,
+            format!("STEP drawing record #{id} has too few {entity} parameters"),
+        );
+    }
+
+    fn text(&mut self, id: u64, value: &Value, field: &str) -> Option<NonBlankString> {
+        decode_text(
+            self.exchange,
+            value,
+            &mut self.losses,
+            id,
+            field,
+            StepLossCode::MetadataStringInvalid,
+        )
+        .and_then(NonBlankString::new)
+    }
+
+    fn name(&mut self, id: u64, value: &Value) -> Option<String> {
+        self.text(id, value, "drawing name")
+            .map(|name| name.as_str().to_owned())
+    }
+
+    /// Millimetres per length unit of a representation context.
+    fn length_unit(&self, context: Option<u64>) -> Result<PositiveReal, CodecError> {
+        let stated = match context {
+            Some(context) => {
+                super::geometry::context_unit_scales(context, self.exchange, self.ctx)?.0
+            }
+            None => None,
+        };
+        Ok(stated.unwrap_or_else(|| self.geometry.units.length([])))
+    }
+
+    /// Radians per plane-angle unit of a representation context.
+    fn angle_unit(&self, context: Option<u64>) -> Result<PositiveReal, CodecError> {
+        let stated = match context {
+            Some(context) => {
+                super::geometry::context_unit_scales(context, self.exchange, self.ctx)?.1
+            }
+            None => None,
+        };
+        Ok(stated.unwrap_or_else(|| self.geometry.units.angle([])))
+    }
+
+    /// The products of each shape representation: of the one that a
+    /// `SHAPE_DEFINITION_REPRESENTATION` uses, and of those joined to it
+    /// without a transformation.
+    fn shape_representations(&self) -> BTreeMap<u64, BTreeSet<ProductDefinitionId>> {
+        let related = representation::related(self.exchange);
+        let mut shapes = BTreeMap::<u64, BTreeSet<ProductDefinitionId>>::new();
+        for (_, record) in self.exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
+            let parameter = |index: usize| {
+                record
+                    .partial("SHAPE_DEFINITION_REPRESENTATION")
+                    .and_then(|partial| partial.parameters.get(index))
+                    .and_then(ValueExt::reference)
+            };
+            if let (Some(shape), Some(representation)) = (parameter(0), parameter(1)) {
+                if let Some(product) = self.products.get(&shape) {
+                    for joined in representation::joined(representation, &related) {
+                        shapes.entry(joined).or_default().insert(product.clone());
+                    }
+                }
+            }
+        }
+        shapes
+    }
+
+    fn sheet_sizes(&self) -> BTreeMap<u64, Vec<(u64, Option<u64>)>> {
+        let mut sizes = BTreeMap::<u64, Vec<(u64, Option<u64>)>>::new();
+        for (size, record) in self.exchange.entities("PRESENTATION_SIZE") {
+            let parameter = |index: usize| {
+                record
+                    .partial("PRESENTATION_SIZE")
+                    .and_then(|partial| partial.parameters.get(index))
+                    .and_then(ValueExt::reference)
+            };
+            let Some(unit) = parameter(0) else {
+                continue;
+            };
+            let sheet = self
+                .record(unit)
+                .and_then(usage_parts)
+                .map_or(unit, |(sheet, _, _)| sheet);
+            sizes.entry(sheet).or_default().push((size, parameter(1)));
+        }
+        sizes
+    }
+
+    fn hidden_areas(&self) -> Result<BTreeSet<u64>, CodecError> {
+        let mut hidden = BTreeSet::new();
+        for (_, record) in self.exchange.entities("INVISIBILITY") {
+            let Some(items) = record
+                .partial("INVISIBILITY")
+                .and_then(|partial| partial.parameters.first())
+            else {
+                continue;
+            };
+            for item in references(items, self.ctx) {
+                hidden.insert(item?);
+            }
+        }
+        Ok(hidden)
+    }
+
+    /// The drawing of one sheet revision or view, and a loss that names what
+    /// the source lists in it and the drawing does not state.
+    fn area_drawing(
+        &mut self,
+        id: u64,
+        entity: &str,
+        area: &Area<'_>,
+        definition: DrawingDefinition,
+        unstated: &[String],
+    ) -> Drawing {
+        if !unstated.is_empty() {
+            self.losses
+                .push(StepLossCode::DrawingFactUnstated.note(format!(
+                    "STEP drawing #{id} {entity} does not state {}",
+                    unstated.join(", ")
+                )));
+        }
+        Drawing {
+            name: self.name(id, area.name),
+            visible: self.hidden.contains(&id).then_some(false),
+            unstated: (!unstated.is_empty()).then_some(Unstated::Members),
+            ..Drawing::new(drawing_id(id, entity), definition)
+        }
+    }
+
+    fn view(&mut self, id: u64, record: &'a RawRecord) -> Result<Drawing, CodecError> {
+        const ENTITY: &str = "PRESENTATION_VIEW";
+        let Some(area) = area(record, ENTITY) else {
+            return Err(CodecError::malformed("STEP view has no attributes"));
+        };
+        let Some(items) = area.items else {
+            return Ok(self.area_drawing(id, ENTITY, &area, native(ENTITY), &[]));
+        };
+        let unit = self.length_unit(area.context)?;
+        let mut unstated: Vec<_> = self
+            .sizes
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .map(|(size, _)| format!("size #{size}"))
+            .collect();
+        let mut cameras = Vec::new();
+        let mut strokes = Vec::new();
+        for item in items.iter().filter_map(ValueExt::reference) {
+            let Some(record) = self.record(item) else {
+                unstated.push(format!("item #{item}"));
+                continue;
+            };
+            if is_camera_image(record) {
+                cameras.push(item);
+            } else if record.partial("ANNOTATION_CURVE_OCCURRENCE").is_some() {
+                strokes.push(item);
+            } else {
+                if record.partial("MAPPED_ITEM").is_some() {
+                    self.outcome.released.insert(item);
+                }
+                unstated.push(format!("item #{item}"));
+            }
+        }
+        cameras.sort_unstable();
+        strokes.sort_unstable();
+        let mut view = View::default();
+        match cameras.as_slice() {
+            [] => {}
+            [camera] => self.camera(*camera, unit, &mut view, &mut unstated)?,
+            _ => unstated.extend(cameras.iter().map(|camera| format!("camera #{camera}"))),
+        }
+        let scale = view.scale.map_or(1.0, PositiveReal::get);
+        let angle = self.angle_unit(area.context)?.get();
+        // Without a scale the view frame is the sheet's, so the strokes are
+        // stored at scale one.
+        if view.scale.is_none() && !strokes.is_empty() && cameras.is_empty() {
+            view.scale = Some(PositiveReal::ONE);
+        }
+        for stroke in strokes {
+            let curve = (view.scale.is_some())
+                .then(|| {
+                    let unit = unit.get() / scale;
+                    curves::stroke(self.exchange, stroke, unit, angle, &mut self.losses)
+                })
+                .flatten();
+            match curve {
+                Some((curve, sources)) => {
+                    view.curves.push(curve);
+                    self.claims.extend(sources);
+                }
+                None => unstated.push(format!("curve #{stroke}")),
+            }
+        }
+        self.claims.insert(id);
+        Ok(self.area_drawing(
+            id,
+            ENTITY,
+            &area,
+            DrawingDefinition::View(Box::new(view)),
+            &unstated,
+        ))
+    }
+
+    /// The projection a camera image states. The camera records stay
+    /// unclaimed: the extents of the window and of the image, and the front
+    /// and back planes of the view volume, have no member.
+    fn camera(
+        &mut self,
+        image: u64,
+        unit: PositiveReal,
+        view: &mut View,
+        unstated: &mut Vec<String>,
+    ) -> Result<(), CodecError> {
+        let Some(camera) = Camera::read(self.exchange, image) else {
+            unstated.push(format!("camera #{image}"));
+            return Ok(());
+        };
+        let shown = self.record(camera.representation);
+        let model_unit =
+            self.length_unit(shown.and_then(super::geometry::representation_context))?;
+        match self.shapes.get(&camera.representation) {
+            Some(products) => view.shows.extend(products.iter().map(|product| {
+                InstanceTarget::new(PmiTarget::Product {
+                    product: product.clone(),
+                })
+            })),
+            None => unstated.push(format!("shown representation #{}", camera.representation)),
+        }
+        view.scale = camera
+            .scale()
+            .and_then(|ratio| PositiveReal::new(ratio * unit.get() / model_unit.get()));
+        if view.scale.is_none() {
+            unstated.push(format!("camera scale #{image}"));
+        }
+        let Some(projection) = camera.projection else {
+            return Ok(());
+        };
+        let centres = camera
+            .window
+            .and_then(|window| self.box_centre(window, model_unit))
+            .zip(self.box_centre(camera.image, unit));
+        self.frame(&projection, model_unit, centres, view, unstated);
+        if projection.removes_hidden {
+            view.edge_classes = [
+                EdgeClass::HiddenHard,
+                EdgeClass::HiddenSmooth,
+                EdgeClass::HiddenSeam,
+                EdgeClass::HiddenIso,
+            ]
+            .into_iter()
+            .map(|class| (class, false))
+            .collect();
+        }
+        match projection.clipping.as_slice() {
+            [] => {}
+            clipping => view.derivation = Some(self.section(clipping, unstated)),
+        }
         Ok(())
-    })
-}
+    }
 
-fn add_source_typed_targets(
-    ir: &mut CadIr,
-    exchange: &Exchange,
-    known_typed: &dyn SourceClaims,
-    referenced_ids: &BTreeSet<u64>,
-    target_identities: &mut BTreeMap<u64, BTreeSet<String>>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    let mut native_targets = Vec::new();
-    for &id in referenced_ids {
-        if !known_typed.contains(id) || target_identities.contains_key(&id) {
-            continue;
-        }
-        let Some(record) = exchange.records().get(&id) else {
-            continue;
-        };
-        if wrapper_target_resolution(id, target_identities, exchange, ctx)?.is_some() {
-            continue;
-        }
-        let identity = opaque_record_id(id, record)?;
-        let copied_identity = identity.as_str().to_owned();
-        let source_type = record
-            .partials
-            .iter()
-            .map(|partial| partial.name.as_str())
-            .map(std::string::ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("+");
-
-        native_targets.push(DrawingTarget {
-            id: identity,
-            source_id: format!("#{id}"),
-            source_type,
+    /// The frame and the eye of a three-dimensional camera. `centres` are
+    /// the centre of its window in the view reference system and of its image
+    /// in the view, where the boxes are parallel to the axes there.
+    fn frame(
+        &self,
+        projection: &Projection,
+        unit: PositiveReal,
+        centres: Option<([f64; 2], [f64; 2])>,
+        view: &mut View,
+        unstated: &mut Vec<String>,
+    ) {
+        const RELATIVE_TOLERANCE: f64 = 1.0e-6;
+        let camera = || format!("camera #{}", projection.model);
+        let eye = projection
+            .eye
+            .and_then(|eye| self.geometry.points.get(&eye))
+            .map(|eye| eye.get());
+        let plane = projection.plane.map(|plane| plane * unit.get());
+        // The eye lies in front of the plane or behind it, so the z axis
+        // points to the viewer or away from them. The y axis is up.
+        let from_plane = eye.zip(plane).and_then(|(eye, plane)| {
+            let distance = eye.z - plane;
+            let least = RELATIVE_TOLERANCE * eye.z.abs().max(plane.abs());
+            (distance.abs() > least).then_some(distance)
         });
-
-        target_identities.insert(id, BTreeSet::from([copied_identity]));
+        let (Some((at, z_axis, x_axis)), Some(eye), Some(plane), Some(from_plane)) = (
+            self.geometry.placements.get(&projection.system),
+            eye,
+            plane,
+            from_plane,
+        ) else {
+            unstated.push(camera());
+            return;
+        };
+        let side = from_plane.signum();
+        let (z, x) = (*z_axis.as_raw(), *x_axis.as_raw());
+        let turned =
+            |axis: Vector3| NonzeroVector::new([axis.x * side, axis.y * side, axis.z * side]);
+        view.direction = turned(z);
+        let Some((window, image)) = centres else {
+            unstated.push(camera());
+            return;
+        };
+        view.x_direction = turned(x);
+        // The image's centre shows the window's.
+        view.origin = view.scale.and_then(|scale| {
+            let (y, at) = (z.cross(x), at.get());
+            let across = window[0] - side * image[0] / scale.get();
+            let up = window[1] - image[1] / scale.get();
+            FinitePoint3::new(Point3::new(
+                at.x + across * x.x + up * y.x + plane * z.x,
+                at.y + across * x.y + up * y.y + plane * z.y,
+                at.z + across * x.z + up * y.z + plane * z.z,
+            ))
+        });
+        let near = |left: [f64; 2], right: [f64; 2]| {
+            let offset = (left[0] - right[0]).portable_hypot(left[1] - right[1]);
+            offset <= RELATIVE_TOLERANCE * from_plane.abs()
+        };
+        let centred = near([eye.x, eye.y], window);
+        if projection.central && centred && near(image, [0.0; 2]) {
+            view.perspective = PositiveLength::new(from_plane.abs());
+        } else if projection.central || !centred {
+            unstated.push(format!("projection point of camera #{}", projection.model));
+        }
     }
-    if native_targets.is_empty() {
-        return Ok(());
+
+    /// The centre of a box in millimetres, where it is parallel to the axes
+    /// of the frame it lies in.
+    fn box_centre(&self, planar: PlanarBox, unit: PositiveReal) -> Option<[f64; 2]> {
+        let corner = match self.geometry.placements.get(&planar.placement) {
+            Some((at, z_axis, x_axis)) => {
+                let (at, z, x) = (at.get(), z_axis.as_raw(), x_axis.as_raw());
+                (is_first_axis([z.z, z.x.portable_hypot(z.y)])
+                    && is_first_axis([x.x, x.y.portable_hypot(x.z)]))
+                .then_some([at.x, at.y])?
+            }
+            None => {
+                let placement = placement2(self.exchange, planar.placement, unit.get())?;
+                is_first_axis(placement.x_axis).then_some(placement.origin)?
+            }
+        };
+        Some([
+            corner[0] + planar.width * unit.get() / 2.0,
+            corner[1] + planar.height * unit.get() / 2.0,
+        ])
     }
-    let native_targets =
-        cadmpeg_ir::native::arena_from(ctx, native_targets.into_iter().map(Ok::<_, CodecError>))?;
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("step"));
-    let arenas = namespace.arenas_mut();
-    let arena_key = cadmpeg_core::nonblank_literal!("drawing_targets");
 
-    let target_arena = arenas.entry(arena_key).or_default();
+    /// A section by the one plane that clips the model. The clipping keeps
+    /// the side the record's normal points to.
+    fn section(&self, clipping: &[u64], unstated: &mut Vec<String>) -> ViewDerivation {
+        let plane = match clipping {
+            [plane] => self
+                .record(*plane)
+                .and_then(|record| record.partial("PLANE"))
+                .and_then(|partial| partial.parameters.get(1))
+                .and_then(ValueExt::reference)
+                .and_then(|placement| self.geometry.placements.get(&placement))
+                .and_then(|(origin, kept, _)| {
+                    let kept = kept.as_raw();
+                    let removed = NonzeroVector::new([-kept.x, -kept.y, -kept.z])?;
+                    Some((*origin, removed))
+                }),
+            _ => None,
+        };
+        if plane.is_none() {
+            unstated.extend(clipping.iter().map(|id| format!("clipping #{id}")));
+        }
+        ViewDerivation::Section {
+            of: None,
+            mark: None,
+            origin: plane.map(|(origin, _)| origin),
+            normal: plane.map(|(_, normal)| normal),
+        }
+    }
 
-    target_arena.extend(native_targets);
-    Ok(())
-}
+    fn sheet(&mut self, id: u64, record: &'a RawRecord) -> Result<Drawing, CodecError> {
+        const ENTITY: &str = "DRAWING_SHEET_REVISION";
+        let Some(area) = area(record, ENTITY) else {
+            return Err(CodecError::malformed("STEP sheet has no attributes"));
+        };
+        let Some(items) = area.items else {
+            return Ok(self.area_drawing(id, ENTITY, &area, native(ENTITY), &[]));
+        };
+        let unit = self.length_unit(area.context)?;
+        let mut unstated = Vec::new();
+        let size = self.sheet_size(id, unit, &mut unstated);
+        // Positions are from the sheet's lower-left corner: the area's origin
+        // where no size is assigned, and unread where an assigned size is.
+        let corner = match size {
+            Some((_, corner)) => Some(corner),
+            None => (!self.sizes.contains_key(&id)).then_some([0.0; 2]),
+        };
+        self.outcome
+            .corners
+            .extend(corner.map(|corner| (id, corner)));
+        let mut placed = Vec::new();
+        for item in items.iter().filter_map(ValueExt::reference) {
+            if let Some(view) = self.view_id(item) {
+                placed.push((
+                    item,
+                    Placed {
+                        drawing: view,
+                        position: None,
+                        rotation: None,
+                    },
+                ));
+                continue;
+            }
+            match self.placed_view(item, unit, corner)? {
+                Some(listed) => {
+                    if listed.position.is_none() {
+                        self.outcome.released.insert(item);
+                        unstated.push(format!("position of item #{item}"));
+                    } else {
+                        self.claims.insert(item);
+                    }
+                    placed.push((item, listed));
+                }
+                None => {
+                    let mapped = self
+                        .record(item)
+                        .and_then(|item| item.partial("MAPPED_ITEM"));
+                    if mapped.is_some() {
+                        self.outcome.released.insert(item);
+                    }
+                    unstated.push(format!("item #{item}"));
+                }
+            }
+        }
+        placed.sort_by(|(left_item, left), (right_item, right)| {
+            (&left.drawing, left_item).cmp(&(&right.drawing, right_item))
+        });
+        let revision = sheet_revision_value(record)
+            .and_then(|value| self.text(id, value, "drawing sheet revision"));
+        self.claims.insert(id);
+        let sheet = Sheet {
+            revision,
+            size: size.map(|(size, _)| size),
+            items: placed.into_iter().map(|(_, placed)| placed).collect(),
+            ..Sheet::default()
+        };
+        Ok(self.area_drawing(
+            id,
+            ENTITY,
+            &area,
+            DrawingDefinition::Sheet(sheet),
+            &unstated,
+        ))
+    }
 
-/// A source-typed record that a drawing names and no drawing record holds.
-#[derive(Serialize)]
-struct DrawingTarget {
-    id: UnknownId,
-    source_id: String,
-    source_type: String,
-}
+    /// The drawing of a readable `PRESENTATION_VIEW`.
+    fn view_id(&self, id: u64) -> Option<DrawingId> {
+        let record = self.record(id)?;
+        (record.partial("PRESENTATION_VIEW").is_some() && is_readable(record, "PRESENTATION_VIEW"))
+            .then(|| drawing_id(id, "PRESENTATION_VIEW"))
+    }
 
-/// Each drawing entity name and the identity kind that name spells.
-///
-/// The pairing is the type that makes the drawing mint path total: a drawing
-/// record reaches [`ids::drawing`] with a kind that came from this table, so
-/// no identity kind is ever derived from record text at run time.
-fn drawing_entities() -> [(&'static str, &'static crate::ids::IdentityKind); 7] {
-    [
-        ("DRAWING_DEFINITION", kind!("drawing_definition")),
-        ("DRAWING_REVISION", kind!("drawing_revision")),
-        ("DRAWING_SHEET_REVISION", kind!("drawing_sheet_revision")),
-        ("PRESENTATION_VIEW", kind!("presentation_view")),
-        ("PRESENTATION_SIZE", kind!("presentation_size")),
-        ("DRAUGHTING_MODEL", kind!("draughting_model")),
-        ("DRAUGHTING_CALLOUT", kind!("draughting_callout")),
-    ]
-}
+    /// A mapped view and where the mapping puts it on the sheet.
+    fn placed_view(
+        &self,
+        item: u64,
+        unit: PositiveReal,
+        corner: Option<[f64; 2]>,
+    ) -> Result<Option<Placed>, CodecError> {
+        let parameter = |id: u64, entity: &str, index: usize| {
+            self.record(id)
+                .and_then(|record| record.partial(entity))
+                .and_then(|partial| partial.parameters.get(index))
+                .and_then(ValueExt::reference)
+        };
+        let Some(map) = parameter(item, "MAPPED_ITEM", 1) else {
+            return Ok(None);
+        };
+        let Some(view) = parameter(map, "REPRESENTATION_MAP", 1) else {
+            return Ok(None);
+        };
+        let Some(drawing) = self.view_id(view) else {
+            return Ok(None);
+        };
+        let context = self
+            .record(view)
+            .and_then(|record| area(record, "PRESENTATION_VIEW"))
+            .and_then(|area| area.context);
+        let view_unit = self.length_unit(context)?;
+        let origin = parameter(map, "REPRESENTATION_MAP", 0)
+            .and_then(|id| placement2(self.exchange, id, view_unit.get()));
+        let target = parameter(item, "MAPPED_ITEM", 2)
+            .and_then(|id| placement2(self.exchange, id, unit.get()));
+        let (position, rotation) = match origin.zip(target).zip(corner) {
+            Some(((origin, target), corner)) => {
+                let [tx, ty] = target.x_axis;
+                let [ox, oy] = origin.x_axis;
+                // The rotation that carries the origin's x axis onto the
+                // target's, and the view's own origin under the mapping.
+                let (cos, sin) = (tx * ox + ty * oy, ty * ox - tx * oy);
+                let [x, y] = origin.origin;
+                let position = FiniteVector::new([
+                    target.origin[0] - (cos * x - sin * y) - corner[0],
+                    target.origin[1] - (sin * x + cos * y) - corner[1],
+                ]);
+                (position, Angle::new(curves::atan2(sin, cos)))
+            }
+            None => (None, None),
+        };
+        Ok(Some(Placed {
+            drawing,
+            rotation: rotation.filter(|_| position.is_some()),
+            position,
+        }))
+    }
 
-fn drawing_type(record: &RawRecord) -> Option<(&'static str, &'static crate::ids::IdentityKind)> {
-    drawing_entities()
-        .into_iter()
-        .find(|(name, _)| record.partials.iter().any(|partial| partial.name == *name))
-}
+    /// The size a `PRESENTATION_SIZE` assigns to the sheet, or to one use of
+    /// it, and the box's lower-left corner in the area's millimetres.
+    fn sheet_size(
+        &mut self,
+        id: u64,
+        unit: PositiveReal,
+        unstated: &mut Vec<String>,
+    ) -> Option<(SheetSize, [f64; 2])> {
+        let assigned = self.sizes.get(&id)?.clone();
+        let read: Vec<_> = assigned
+            .iter()
+            .filter_map(|&(size, extent)| {
+                let planar = PlanarBox::read(self.exchange, extent?)?;
+                let placement = placement2(self.exchange, planar.placement, unit.get())?;
+                let size_mm = SheetSize {
+                    width: PositiveLength::new(planar.width * unit.get())?,
+                    height: PositiveLength::new(planar.height * unit.get())?,
+                };
+                is_first_axis(placement.x_axis).then_some((size, size_mm, placement.origin))
+            })
+            .collect();
+        let first = read.first().copied();
+        let agreed = read.len() == assigned.len()
+            && read
+                .iter()
+                .all(|read| first.is_some_and(|first| (read.1, read.2) == (first.1, first.2)));
+        if !agreed {
+            unstated.extend(assigned.iter().map(|(size, _)| format!("size #{size}")));
+            return None;
+        }
+        let (_, size, corner) = first?;
+        for (assignment, _) in assigned {
+            self.claims.insert(assignment);
+        }
+        Some((size, corner))
+    }
 
-fn drawing_kind(name: &str) -> DrawingKind {
-    match name {
-        "DRAWING_SHEET_REVISION" => DrawingKind::Page,
-        "PRESENTATION_VIEW" => DrawingKind::View,
-        "DRAUGHTING_CALLOUT" => DrawingKind::Annotation,
-        _ => DrawingKind::Other,
+    /// One set per drawing revision, and one per definition that has none.
+    fn sets(&mut self) -> Vec<(usize, Drawing)> {
+        let mut sheets = BTreeMap::<u64, Vec<(u64, u64, &'a Value)>>::new();
+        for (usage, record) in self.exchange.entities("DRAWING_SHEET_REVISION_USAGE") {
+            match usage_parts(record) {
+                Some((sheet, revision, number)) => {
+                    sheets
+                        .entry(revision)
+                        .or_default()
+                        .push((usage, sheet, number));
+                }
+                None => self.too_few(usage, "DRAWING_SHEET_REVISION_USAGE"),
+            }
+        }
+        let mut definitions = BTreeMap::new();
+        for (id, record) in self.exchange.entities("DRAWING_DEFINITION") {
+            match record
+                .partial("DRAWING_DEFINITION")
+                .map(|partial| partial.parameters.as_slice())
+            {
+                Some([number, drawing_type, ..]) => {
+                    let set = DrawingSet {
+                        number: self.text(id, number, "drawing number"),
+                        drawing_type: self.text(id, drawing_type, "drawing type"),
+                        ..DrawingSet::default()
+                    };
+                    self.claims.insert(id);
+                    definitions.insert(id, (record.span.start, set, false));
+                }
+                Some(_) => self.too_few(id, "DRAWING_DEFINITION"),
+                None => {}
+            }
+        }
+        let mut sets = Vec::new();
+        for (id, record) in self.exchange.entities("DRAWING_REVISION") {
+            let parameters = record
+                .partial("DRAWING_REVISION")
+                .map(|partial| partial.parameters.as_slice());
+            let Some([revision, definition, intended_scale, ..]) = parameters else {
+                if parameters.is_some() {
+                    self.too_few(id, "DRAWING_REVISION");
+                }
+                continue;
+            };
+            let mut unstated = Vec::new();
+            let stated = definition
+                .reference()
+                .and_then(|definition| definitions.get_mut(&definition));
+            let mut set = match stated {
+                Some((_, set, used)) => {
+                    *used = true;
+                    set.clone()
+                }
+                None => {
+                    unstated.push("its drawing definition".to_owned());
+                    DrawingSet::default()
+                }
+            };
+            set.revision = self.text(id, revision, "drawing revision");
+            set.intended_scale = self.text(id, intended_scale, "drawing intended scale");
+            for (usage, sheet, number) in sheets.remove(&id).unwrap_or_default() {
+                let readable = self
+                    .record(sheet)
+                    .filter(|record| record.partial("DRAWING_SHEET_REVISION").is_some())
+                    .is_some_and(|record| is_readable(record, "DRAWING_SHEET_REVISION"));
+                if !readable {
+                    unstated.push(format!("sheet #{sheet}"));
+                    continue;
+                }
+                set.sheets.push(SetSheet {
+                    sheet: drawing_id(sheet, "DRAWING_SHEET_REVISION"),
+                    number: self.text(usage, number, "drawing sheet number"),
+                });
+                self.claims.insert(usage);
+            }
+            let key = |sheet: &SetSheet| (sheet.sheet.clone(), sheet.number.clone());
+            set.sheets.sort_by_key(key);
+            if !unstated.is_empty() {
+                self.losses
+                    .push(StepLossCode::DrawingFactUnstated.note(format!(
+                        "STEP drawing #{id} DRAWING_REVISION does not state {}",
+                        unstated.join(", ")
+                    )));
+            }
+            self.claims.insert(id);
+            sets.push((
+                record.span.start,
+                Drawing {
+                    unstated: (!unstated.is_empty()).then_some(Unstated::Members),
+                    ..Drawing::new(
+                        drawing_id(id, "DRAWING_REVISION"),
+                        DrawingDefinition::Set(set),
+                    )
+                },
+            ));
+        }
+        for (id, (offset, set, used)) in definitions {
+            if !used {
+                sets.push((
+                    offset,
+                    Drawing::new(
+                        drawing_id(id, "DRAWING_DEFINITION"),
+                        DrawingDefinition::Set(set),
+                    ),
+                ));
+            }
+        }
+        sets
     }
 }
 
-fn required_parameter_count(name: &str) -> Option<usize> {
-    match name {
-        "DRAWING_DEFINITION" => Some(2),
-        "DRAWING_REVISION" => Some(3),
-        "DRAWING_SHEET_REVISION" => Some(4),
-        "PRESENTATION_VIEW" => Some(3),
-        "PRESENTATION_SIZE" => Some(2),
-        "DRAUGHTING_MODEL" => Some(3),
-        "DRAUGHTING_CALLOUT" => Some(2),
+/// Sheet, drawing revision, and sheet number of a sheet's use in a set.
+fn usage_parts(record: &RawRecord) -> Option<(u64, u64, &Value)> {
+    let partial = record.partial("DRAWING_SHEET_REVISION_USAGE")?;
+    match partial.parameters.as_slice() {
+        [area, set, number, ..] => Some((area.reference()?, set.reference()?, number)),
         _ => None,
     }
 }
 
-fn source_parameters<'a>(record: &'a RawRecord, name: &str) -> DrawingParameters<'a> {
-    let direct = record
-        .partials
-        .iter()
-        .find(|partial| partial.name == name)
-        .map(|partial| partial.parameters.as_slice());
-    if name == "DRAUGHTING_CALLOUT" {
-        if let Some(parameters) = direct.filter(|parameters| parameters.len() >= 2) {
-            return DrawingParameters::from_slice(parameters);
-        }
-        let inherited_name = record
-            .partials
-            .iter()
-            .find(|partial| partial.name == "REPRESENTATION_ITEM")
-            .and_then(|partial| partial.parameters.first());
-        return DrawingParameters {
-            inherited_name,
-            direct: direct.unwrap_or_default(),
-        };
-    }
-    if let Some(parameters) = direct.filter(|parameters| !parameters.is_empty()) {
-        return DrawingParameters::from_slice(parameters);
-    }
-    if matches!(
-        name,
-        "DRAUGHTING_MODEL" | "PRESENTATION_VIEW" | "DRAWING_SHEET_REVISION"
-    ) {
-        if let Some(parameters) = representation::parameters(record) {
-            return DrawingParameters::from_slice(parameters);
-        }
-    }
-    DrawingParameters::from_slice(direct.unwrap_or_default())
-}
-
-fn parameter_key(name: &str, index: usize) -> NonBlankString {
-    match (name, index) {
-        ("DRAWING_DEFINITION", 0) => cadmpeg_core::nonblank_literal!("name"),
-        ("DRAWING_DEFINITION", 1) => cadmpeg_core::nonblank_literal!("description"),
-        ("DRAWING_REVISION", 0) => cadmpeg_core::nonblank_literal!("name"),
-        ("DRAWING_REVISION", 1) => cadmpeg_core::nonblank_literal!("drawing"),
-        ("DRAWING_REVISION", 2) => cadmpeg_core::nonblank_literal!("description"),
-        ("DRAWING_SHEET_REVISION", 0) => cadmpeg_core::nonblank_literal!("name"),
-        ("DRAWING_SHEET_REVISION", 1) => cadmpeg_core::nonblank_literal!("items"),
-        ("DRAWING_SHEET_REVISION", 2) => cadmpeg_core::nonblank_literal!("presentation_context"),
-        ("DRAWING_SHEET_REVISION", 3) => cadmpeg_core::nonblank_literal!("revision"),
-        ("PRESENTATION_VIEW", 0) => cadmpeg_core::nonblank_literal!("name"),
-        ("PRESENTATION_VIEW", 1) => cadmpeg_core::nonblank_literal!("items"),
-        ("PRESENTATION_VIEW", 2) => cadmpeg_core::nonblank_literal!("presentation_context"),
-        ("PRESENTATION_SIZE", 0) => cadmpeg_core::nonblank_literal!("drawing_sheet_revision"),
-        ("PRESENTATION_SIZE", 1) => cadmpeg_core::nonblank_literal!("size"),
-        ("DRAUGHTING_MODEL", 0) => cadmpeg_core::nonblank_literal!("name"),
-        ("DRAUGHTING_MODEL", 1) => cadmpeg_core::nonblank_literal!("items"),
-        ("DRAUGHTING_MODEL", 2) => cadmpeg_core::nonblank_literal!("presentation_context"),
-        ("DRAUGHTING_CALLOUT", 0) => cadmpeg_core::nonblank_literal!("name"),
-        ("DRAUGHTING_CALLOUT", 1) => cadmpeg_core::nonblank_literal!("contents"),
-        _ => cadmpeg_core::nonblank_literal!("parameter_{index}"),
-    }
-}
-
-fn relationship_indices(name: &str) -> &'static [usize] {
-    match name {
-        "DRAWING_REVISION" | "DRAUGHTING_CALLOUT" => &[1],
-        "DRAWING_SHEET_REVISION" => &[1, 2, 3],
-        "PRESENTATION_VIEW" | "DRAUGHTING_MODEL" => &[1, 2],
-        "PRESENTATION_SIZE" => &[0, 1],
-        _ => &[],
-    }
-}
-
-fn add_reference_fields(
-    relationships: &mut BTreeMap<NonBlankString, Vec<ReferenceSelection>>,
-    name: &str,
-    parameters: DrawingParameters<'_>,
-    source_id: u64,
-    target_context: &TargetContext<'_>,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
-    for &index in relationship_indices(name) {
-        let Some(value) = parameters.get(index) else {
-            continue;
-        };
-        let role = parameter_key(name, index);
-        visit_drawing_references(value, target_context.ctx, &mut |target_id| {
-            match target_context.resolve(target_id)? {
-                TargetResolution::Resolved(target) => {
-                    relationships.entry(role.clone()).or_default().push(target);
-                }
-                TargetResolution::Ambiguous(identities) => note_ambiguous_target(
-                    losses,
-                    &format!("drawing #{source_id} {name}"),
-                    role.as_str(),
-                    target_id,
-                    &identities,
-                ),
-                TargetResolution::Unresolved => {
-                    losses.push(StepLossCode::DrawingRelationshipUntypedTarget.note(format!(
-                        "STEP drawing #{source_id} {name} relationship {role} references source-typed record #{target_id} without a neutral identity; the raw source parameter is retained"
-                    )));
-                }
-            }
-            Ok(())
-        })?;
-    }
-    Ok(())
-}
-
-/// The drawing records a sheet revision's `items` set names that are no page
-/// and no template, which leave `relationships` for `views`, in id order: the
-/// set's serialization order has no drawing meaning.
-fn sheet_views(
-    relationships: &mut BTreeMap<NonBlankString, Vec<ReferenceSelection>>,
-    kinds: &BTreeMap<DrawingId, DrawingKind>,
-) -> Vec<DrawingId> {
-    let role = parameter_key("DRAWING_SHEET_REVISION", 1);
-    let Some(items) = relationships.remove(&role) else {
-        return Vec::new();
+fn drawing_id(id: u64, entity: &str) -> DrawingId {
+    let kind = match entity {
+        "DRAWING_DEFINITION" => kind!("drawing_definition"),
+        "DRAWING_REVISION" => kind!("drawing_revision"),
+        "DRAWING_SHEET_REVISION" => kind!("drawing_sheet_revision"),
+        _ => kind!("presentation_view"),
     };
-    let mut views = BTreeSet::new();
-    let mut kept = Vec::new();
-    for item in items {
-        match &item.target {
-            ReferenceTarget::Drawing {
-                drawing,
-                part: None,
-            } if kinds
-                .get(drawing)
-                .is_some_and(|kind| !matches!(kind, DrawingKind::Page | DrawingKind::Template)) =>
-            {
-                views.insert(drawing.clone());
-            }
-            _ => kept.push(item),
-        }
-    }
-    if !kept.is_empty() {
-        relationships.insert(role, kept);
-    }
-    views.into_iter().collect()
+    DrawingId::from(ids::drawing(kind, id))
 }
 
-fn note_ambiguous_target(
-    losses: &mut Vec<LossNote>,
-    source: &str,
-    role: &str,
-    target_id: u64,
-    identities: &BTreeSet<String>,
-) {
-    let identities = identities
-        .iter()
-        .map(String::as_str)
-        .map(std::string::ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(", ");
-
-    let message = format!("STEP {source} relationship {role} references source record #{target_id} with multiple neutral identities ({identities}); no target was selected and the raw source parameter is retained");
-    losses.push(StepLossCode::DrawingRelationshipTargetAmbiguous.note(message));
-}
-
-fn add_sheet_revision_usages(
-    exchange: &Exchange,
-    drawings: &mut BTreeMap<u64, Drawing>,
-    target_context: &TargetContext<'_>,
-    losses: &mut Vec<LossNote>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    for (usage_id, record) in exchange.entities("DRAWING_SHEET_REVISION_USAGE") {
-        let parameters = source_parameters(record, "DRAWING_SHEET_REVISION_USAGE");
-        let Some(sheet_id) = parameters.first().and_then(ValueExt::reference) else {
-            continue;
-        };
-        let Some(revision_id) = parameters.get(1).and_then(ValueExt::reference) else {
-            continue;
-        };
-        let sheet_target = target_context.resolve(revision_id)?;
-        let revision_target = target_context.resolve(sheet_id)?;
-        if let Some(sheet) = drawings.get_mut(&sheet_id) {
-            match sheet_target {
-                TargetResolution::Resolved(target) => sheet
-                    .relationships
-                    .entry(cadmpeg_core::nonblank_literal!("drawing_revision"))
-                    .or_default()
-                    .push(target),
-                TargetResolution::Ambiguous(identities) => note_ambiguous_target(
-                    losses,
-                    &format!("drawing sheet #{sheet_id} usage #{usage_id}"),
-                    "drawing_revision",
-                    revision_id,
-                    &identities,
-                ),
-                TargetResolution::Unresolved => {
-                    losses.push(StepLossCode::DrawingSheetRevisionUnresolved.note(format!(
-                        "STEP drawing sheet #{sheet_id} usage #{usage_id} has no resolvable drawing revision #{revision_id}"
-                    )));
-                }
-            }
-            if let Some(sequence) = parameters
-                .get(2)
-                .map(|value| {
-                    value_text(
-                        target_context.exchange,
-                        value,
-                        losses,
-                        usage_id,
-                        "drawing sheet revision usage sequence",
-                        ctx,
-                    )
-                })
-                .transpose()?
-                .flatten()
-            {
-                let key = cadmpeg_core::nonblank_literal!("usage_{usage_id}_sequence");
-
-                sheet.parameters.insert(key, sequence);
-            }
-        }
-        if let Some(revision) = drawings.get_mut(&revision_id) {
-            match revision_target {
-                TargetResolution::Resolved(target) => revision
-                    .relationships
-                    .entry(cadmpeg_core::nonblank_literal!("sheet_revision"))
-                    .or_default()
-                    .push(target),
-                TargetResolution::Ambiguous(identities) => note_ambiguous_target(
-                    losses,
-                    &format!("drawing revision #{revision_id} usage #{usage_id}"),
-                    "sheet_revision",
-                    sheet_id,
-                    &identities,
-                ),
-                TargetResolution::Unresolved => {
-                    losses.push(StepLossCode::DrawingRevisionSheetUnresolved.note(format!(
-                        "STEP drawing revision #{revision_id} usage #{usage_id} has no resolvable sheet revision #{sheet_id}"
-                    )));
-                }
-            }
-        }
+fn native(entity: &str) -> DrawingDefinition {
+    DrawingDefinition::Native {
+        native_type: NonBlankString::new(entity),
     }
-    Ok(())
 }
 
-fn add_draughting_model_associations(
-    exchange: &Exchange,
-    drawings: &mut BTreeMap<u64, Drawing>,
-    target_context: &TargetContext<'_>,
-    losses: &mut Vec<LossNote>,
-    typed: &mut HashSet<u64>,
-) -> Result<(), CodecError> {
-    for association_id in
-        exchange.matching_entity_ids(|name| DRAWING_ASSOCIATION_TYPES.contains(&name))
-    {
-        let Some(record) = exchange.records().get(&association_id) else {
-            continue;
-        };
-        let Some(parameters) = association_parameters(record) else {
-            continue;
-        };
-        let Some(model_id) = parameters.get(3).and_then(ValueExt::reference) else {
-            continue;
-        };
-        let Some(model) = drawings.get_mut(&model_id) else {
-            continue;
-        };
-
-        let mut complete = true;
-        let definition_id = parameters.get(2).and_then(ValueExt::reference);
-        let definition_target = if let Some(definition_id) = definition_id {
-            match target_context.resolve(definition_id)? {
-                TargetResolution::Resolved(definition) => Some(definition),
-                TargetResolution::Ambiguous(identities) => {
-                    note_ambiguous_target(
-                        losses,
-                        &format!("draughting model #{model_id} association #{association_id}"),
-                        "semantic_definition",
-                        definition_id,
-                        &identities,
-                    );
-                    complete = false;
-                    None
-                }
-                TargetResolution::Unresolved => {
-                    losses.push(StepLossCode::DraughtingSemanticDefinitionUntyped.note(
-                        format!(
-                            "STEP draughting model #{model_id} association #{association_id} references a typed semantic definition without a neutral identity; the raw source parameter is retained"
-                        ),
-                    ));
-                    complete = false;
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        if definition_id.is_none() {
-            complete = false;
-        }
-
-        model
-            .relationships
-            .entry(cadmpeg_core::nonblank_literal!("associated_items"))
-            .or_default();
-        let mut has_items = false;
-        if let Some(items) = parameters.get(4) {
-            visit_drawing_references(items, target_context.ctx, &mut |item_id| {
-                has_items = true;
-                match target_context.resolve(item_id)? {
-                    TargetResolution::Resolved(item) => model
-                        .relationships
-                        .entry(cadmpeg_core::nonblank_literal!("associated_items"))
-                        .or_default()
-                        .push(item),
-                    TargetResolution::Ambiguous(identities) => {
-                        note_ambiguous_target(
-                            losses,
-                            &format!("draughting model #{model_id} association #{association_id}"),
-                            "associated_items",
-                            item_id,
-                            &identities,
-                        );
-                        complete = false;
-                    }
-                    TargetResolution::Unresolved => {
-                        losses.push(StepLossCode::DraughtingAssociatedItemUntyped.note(
-                            format!(
-                                "STEP draughting model #{model_id} association #{association_id} references source-typed item #{item_id} without a neutral identity; the raw source parameter is retained"
-                            ),
-                        ));
-                        complete = false;
-                    }
-                }
-                Ok(())
-            })?;
-        }
-        if !has_items {
-            complete = false;
-        }
-
-        let placeholder_target = if record
-            .partials
-            .iter()
-            .any(|partial| partial.name == "DRAUGHTING_MODEL_ITEM_ASSOCIATION_WITH_PLACEHOLDER")
-        {
-            match association_placeholder_reference(record, parameters) {
-                Some(placeholder_id) => match target_context.resolve(placeholder_id)? {
-                    TargetResolution::Resolved(placeholder) => Some(placeholder),
-                    TargetResolution::Ambiguous(identities) => {
-                        note_ambiguous_target(
-                            losses,
-                            &format!("draughting model #{model_id} association #{association_id}"),
-                            "annotation_placeholder",
-                            placeholder_id,
-                            &identities,
-                        );
-                        complete = false;
-                        None
-                    }
-                    TargetResolution::Unresolved => {
-                        losses.push(StepLossCode::DrawingRelationshipUntypedTarget.note(format!(
-                            "STEP draughting model #{model_id} association #{association_id} relationship annotation_placeholder references source-typed record #{placeholder_id} without a neutral identity"
-                        )));
-                        complete = false;
-                        None
-                    }
-                },
-                None => {
-                    complete = false;
-                    None
-                }
-            }
-        } else {
-            None
-        };
-
-        if let Some(definition) = definition_target {
-            model
-                .relationships
-                .entry(cadmpeg_core::nonblank_literal!("semantic_definition"))
-                .or_default()
-                .push(definition);
-        }
-        if let Some(placeholder) = placeholder_target {
-            model
-                .relationships
-                .entry(cadmpeg_core::nonblank_literal!("annotation_placeholder"))
-                .or_default()
-                .push(placeholder);
-        }
-        if complete {
-            typed.insert(association_id);
-        }
-    }
-    Ok(())
-}
-
-fn association_parameters(record: &RawRecord) -> Option<&[Value]> {
+fn is_camera_image(record: &RawRecord) -> bool {
     [
-        "DRAUGHTING_MODEL_ITEM_ASSOCIATION_WITH_PLACEHOLDER",
-        "DRAUGHTING_MODEL_ITEM_ASSOCIATION",
-        "ITEM_IDENTIFIED_REPRESENTATION_USAGE",
+        "CAMERA_IMAGE",
+        "CAMERA_IMAGE_2D_WITH_SCALE",
+        "CAMERA_IMAGE_3D_WITH_SCALE",
     ]
-    .into_iter()
-    .find_map(|name| {
-        record
-            .partials
-            .iter()
-            .find(|partial| partial.name == name && partial.parameters.len() >= 5)
-            .map(|partial| partial.parameters.as_slice())
-    })
+    .iter()
+    .any(|name| record.partial(name).is_some())
 }
 
-fn association_placeholder_reference(record: &RawRecord, parameters: &[Value]) -> Option<u64> {
-    parameters.get(5).and_then(ValueExt::reference).or_else(|| {
-        record
-            .partials
-            .iter()
-            .find(|partial| partial.name == "ANNOTATION_PLACEHOLDER_OCCURRENCE")
-            .and_then(|partial| partial.parameters.first())
-            .and_then(ValueExt::reference)
-    })
+/// A camera image: the window of the camera and the box the image fills.
+struct Camera {
+    representation: u64,
+    window: Option<PlanarBox>,
+    image: PlanarBox,
+    projection: Option<Projection>,
 }
 
-/// The targets, by identity, that a drawing reference can name: the
-/// entities of the geometry and the products, PMI annotations, and semantic
-/// annotations. The drawing records join them as the stage mints them.
-fn reference_targets(ir: &CadIr) -> BTreeMap<String, ReferenceTarget> {
-    let mut targets: BTreeMap<String, ReferenceTarget> = reference_entities(ir)
-        .into_iter()
-        .map(|(id, entity)| (id, ReferenceTarget::Entity(InstanceTarget::new(entity))))
-        .collect();
-    for annotation in &ir.model.pmi {
-        targets.insert(
-            annotation.id.as_str().to_owned(),
-            ReferenceTarget::Pmi(annotation.id.clone()),
-        );
-    }
-    for annotation in &ir.model.semantic_annotations {
-        targets.insert(
-            annotation.id.as_str().to_owned(),
-            ReferenceTarget::Annotation(annotation.id.clone()),
-        );
-    }
-    targets
+/// The projection of a three-dimensional camera.
+struct Projection {
+    model: u64,
+    system: u64,
+    central: bool,
+    eye: Option<u64>,
+    plane: Option<f64>,
+    removes_hidden: bool,
+    clipping: Vec<u64>,
 }
 
-/// The entities of the geometry and the products, by identity.
-fn reference_entities(ir: &CadIr) -> BTreeMap<String, ReferenceEntity> {
-    let geometry = &ir.geometry;
-    geometry
-        .bodies
-        .iter()
-        .map(|record| EntityRef::Body(record.id.clone()))
-        .chain(
-            geometry
-                .faces
-                .iter()
-                .map(|record| EntityRef::Face(record.id.clone())),
-        )
-        .chain(
-            geometry
-                .edges
-                .iter()
-                .map(|record| EntityRef::Edge(record.id.clone())),
-        )
-        .chain(
-            geometry
-                .vertices
-                .iter()
-                .map(|record| EntityRef::Vertex(record.id.clone())),
-        )
-        .chain(
-            geometry
-                .surfaces
-                .iter()
-                .map(|record| EntityRef::Surface(record.id.clone())),
-        )
-        .chain(
-            geometry
-                .curves
-                .iter()
-                .map(|record| EntityRef::Curve(record.id.clone())),
-        )
-        .chain(
-            geometry
-                .subds
-                .iter()
-                .map(|record| EntityRef::Subd(record.id.clone())),
-        )
-        .map(ReferenceEntity::Topology)
-        .chain(
-            ir.model
-                .product_definitions
-                .iter()
-                .map(|record| ReferenceEntity::Definition(record.id.clone())),
-        )
-        .chain(
-            ir.model
-                .occurrences
-                .iter()
-                .map(|record| ReferenceEntity::Occurrence(record.id.clone())),
-        )
-        .map(|entity| (entity.id().to_owned(), entity))
-        .collect()
-}
-
-/// The reference a resolved identity is: an entity, a drawing record, or an
-/// annotation the document holds, or else, for a record kept only as native,
-/// the source record by its STEP instance name.
-fn resolved_reference(
-    id: u64,
-    identity: &str,
-    targets: &BTreeMap<String, ReferenceTarget>,
-) -> Result<ReferenceSelection, CodecError> {
-    Ok(match targets.get(identity) {
-        Some(target) => ReferenceSelection::new(target.clone()),
-        None => ReferenceSelection::unresolved(instance_name(id)?),
-    })
-}
-
-fn instance_name(id: u64) -> Result<NativeName, CodecError> {
-    let blank = || CodecError::malformed("STEP instance name is empty");
-    Ok(NativeName {
-        codec: cadmpeg_ir::codec_id!("step"),
-        value: NativeNameValue::Text(NonBlankString::new(format!("#{id}")).ok_or_else(blank)?),
-    })
-}
-
-fn target_resolution(
-    id: u64,
-    target_identities: &BTreeMap<u64, BTreeSet<String>>,
-    targets: &BTreeMap<String, ReferenceTarget>,
-    known_typed: &dyn SourceClaims,
-    exchange: &Exchange,
-    external_documents: &BTreeMap<u64, &str>,
-    ctx: &DecodeContext<'_>,
-) -> Result<TargetResolution, CodecError> {
-    if let Some(identity) = target_identities
-        .get(&id)
-        .filter(|identities| identities.len() == 1)
-        .and_then(|identities| identities.first())
-    {
-        return Ok(TargetResolution::Resolved(resolved_reference(
-            id, identity, targets,
-        )?));
-    }
-    if let Some(uri) = external_documents.get(&id) {
-        return Ok(TargetResolution::Resolved(ReferenceSelection::new(
-            ReferenceTarget::External {
-                document: (*uri).to_owned(),
-                object: format!("#{id}"),
-            },
-        )));
-    }
-    let wrapper_ambiguity = match wrapper_target_resolution(id, target_identities, exchange, ctx)? {
-        Some(WrapperTargetResolution::Singleton(identity)) => {
-            return Ok(TargetResolution::Resolved(resolved_reference(
-                id, &identity, targets,
-            )?));
-        }
-        Some(WrapperTargetResolution::Ambiguous(identities)) => Some(identities),
-        None => None,
-    };
-    if !known_typed.contains(id) && exchange.records().contains_key(&id) {
-        return Ok(TargetResolution::Resolved(ReferenceSelection::unresolved(
-            instance_name(id)?,
-        )));
-    }
-    let ambiguity = target_identities
-        .get(&id)
-        .filter(|identities| identities.len() > 1)
-        .map(clone_drawing_identities)
-        .or(wrapper_ambiguity);
-    Ok(ambiguity.map_or(TargetResolution::Unresolved, TargetResolution::Ambiguous))
-}
-
-enum WrapperTargetResolution {
-    Singleton(String),
-    Ambiguous(BTreeSet<String>),
-}
-
-fn wrapper_target_resolution(
-    id: u64,
-    target_identities: &BTreeMap<u64, BTreeSet<String>>,
-    exchange: &Exchange,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<WrapperTargetResolution>, CodecError> {
-    if target_identities.contains_key(&id) {
-        return Ok(None);
-    }
-    let mut identities = BTreeSet::new();
-    let mut active = BTreeSet::new();
-    let mut complete = BTreeSet::new();
-    let mut pending = ctx.alloc_filled(1, (id, false), "step_drawing_wrapper_pending")?;
-    while let Some((id, leaving)) = pending.pop() {
-        if leaving {
-            active.remove(&id);
-            complete.insert(id);
-            continue;
-        }
-        if complete.contains(&id) {
-            continue;
-        }
-        if active.contains(&id) {
-            return Ok(None);
-        }
-        active.insert(id);
-
-        pending.push((id, true));
-        if let Some(targets) = target_identities.get(&id) {
-            for target in targets {
-                if !identities.contains(target) {
-                    let copy = target.to_owned();
-                    identities.insert(copy);
-                }
-            }
-            continue;
-        }
-        let Some(record) = exchange.records().get(&id) else {
-            continue;
+impl Camera {
+    fn read(exchange: &Exchange, image: u64) -> Option<Self> {
+        let simple = |id: u64| {
+            let record = exchange.records().get(&id)?;
+            Some((record.simple_name()?, record.parameters()))
         };
-        if let Some(plane) = record
-            .partials
-            .iter()
-            .find(|partial| partial.name == "ANNOTATION_PLANE")
-            .and_then(|partial| partial.parameters.get(2))
-            .and_then(ValueExt::reference)
-        {
-            pending.push((plane, false));
-        } else if let Some(items) = mapped_representation(record, exchange)
-            .and_then(|representation| exchange.records().get(&representation))
-            .and_then(representation::items)
-        {
-            for item in items.rev() {
-                pending.push((item, false));
-            }
-        }
-    }
-    if identities.len() == 1 {
-        let Some(identity) = identities.pop_first() else {
-            return Ok(None);
+        let (_, image) = simple(image)?;
+        let usage = image.get(1)?.reference()?;
+        let image = PlanarBox::read(exchange, image.get(2)?.reference()?)?;
+        let ("CAMERA_USAGE", usage) = simple(usage)? else {
+            return None;
         };
-        return Ok(Some(WrapperTargetResolution::Singleton(identity)));
-    }
-    if identities.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(WrapperTargetResolution::Ambiguous(identities)))
-    }
-}
-
-fn mapped_representation(record: &RawRecord, exchange: &Exchange) -> Option<u64> {
-    let map_id = record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "MAPPED_ITEM")
-        .and_then(|partial| partial.parameters.get(1))
-        .and_then(ValueExt::reference)?;
-    exchange
-        .records()
-        .get(&map_id)
-        .and_then(|map| {
-            map.partials
-                .iter()
-                .find(|partial| partial.name == "REPRESENTATION_MAP")
+        let model = usage.first()?.reference()?;
+        let representation = usage.get(1)?.reference()?;
+        let (name, parameters) = simple(model)?;
+        let window = |id: u64| PlanarBox::read(exchange, id);
+        if name == "CAMERA_MODEL_D2" {
+            return Some(Self {
+                representation,
+                window: window(parameters.get(1)?.reference()?),
+                image,
+                projection: None,
+            });
+        }
+        let own = parameters.get(3);
+        let (removes_hidden, clipping) = match name {
+            "CAMERA_MODEL_D3" => (false, Vec::new()),
+            "CAMERA_MODEL_D3_WITH_HLHSR" => {
+                (own.and_then(ValueExt::logical) == Some(true), Vec::new())
+            }
+            "CAMERA_MODEL_D3_MULTI_CLIPPING" => (
+                false,
+                own.and_then(ValueExt::list)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(ValueExt::reference)
+                    .collect(),
+            ),
+            _ => return None,
+        };
+        let system = parameters.get(1)?.reference()?;
+        let ("VIEW_VOLUME", volume) = simple(parameters.get(2)?.reference()?)? else {
+            return None;
+        };
+        Some(Self {
+            representation,
+            window: window(volume.get(8)?.reference()?),
+            image,
+            projection: Some(Projection {
+                model,
+                system,
+                central: volume.first()?.enumeration() == Some("CENTRAL"),
+                eye: volume.get(1)?.reference(),
+                plane: volume.get(2)?.typed_number(),
+                removes_hidden,
+                clipping,
+            }),
         })
-        .and_then(|partial| partial.parameters.get(1))
-        .and_then(ValueExt::reference)
+    }
+
+    /// Image length over window length, where both extents agree on it.
+    fn scale(&self) -> Option<f64> {
+        const RELATIVE_TOLERANCE: f64 = 1.0e-6;
+        let window = self.window?;
+        let across = self.image.width / window.width;
+        let up = self.image.height / window.height;
+        ((across - up).abs() <= RELATIVE_TOLERANCE * across.abs()).then_some(across)
+    }
 }
 
-fn value_text(
-    exchange: &Exchange,
-    value: &Value,
-    losses: &mut Vec<LossNote>,
-    record_id: u64,
-    field: &str,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<String>, CodecError> {
-    let _depth_guard = ctx.enter_nested("step_drawing_value_text_depth")?;
-    let text = match value {
-        Value::UninterpretedLiteral(_) => return Ok(None),
-        Value::Reference(id) => {
-            format!("#{id}")
+/// Extents and placement of a `PLANAR_BOX`, in its own units.
+#[derive(Clone, Copy)]
+struct PlanarBox {
+    width: f64,
+    height: f64,
+    placement: u64,
+}
+
+impl PlanarBox {
+    fn read(exchange: &Exchange, id: u64) -> Option<Self> {
+        let partial = exchange.records().get(&id)?.partial("PLANAR_BOX")?;
+        match partial.parameters.as_slice() {
+            [_, width, height, placement, ..] => Some(Self {
+                width: width.typed_number()?,
+                height: height.typed_number()?,
+                placement: placement.reference()?,
+            }),
+            _ => None,
         }
-        Value::ExternalReference(id) => {
-            format!("@{id}")
-        }
-        Value::ConstantEntity(name) => {
-            format!("#{name}")
-        }
-        Value::ExpressValueConstant(name) => {
-            format!("@{name}")
-        }
-        Value::Integer(value) => {
-            format!("{value}")
-        }
-        Value::Real(value) => {
-            format!("{}", value.get())
-        }
-        Value::Enumeration(value) => {
-            format!(".{value}.")
-        }
-        Value::String(_) => {
-            return Ok(decode_text(
-                exchange,
-                value,
-                losses,
-                record_id,
-                field,
-                StepLossCode::MetadataStringInvalid,
-            ))
-        }
-        Value::Binary(value) => {
-            const HEX: &[u8; 16] = b"0123456789ABCDEF";
-            let mut text = format!("binary:{}:", value.bit_len());
-            for byte in value.data() {
-                text.push(char::from(HEX[usize::from(byte >> 4)]));
-                text.push(char::from(HEX[usize::from(byte & 0x0f)]));
-            }
-            text
-        }
-        Value::Resource(value) => {
-            format!("<{value}>")
-        }
-        Value::Omitted => "$".to_string(),
-        Value::Derived => "*".to_string(),
-        Value::List(values) => {
-            let mut text = "(".to_string();
-            for (index, value) in values.iter().enumerate() {
-                let Some(part) = value_text(exchange, value, losses, record_id, field, ctx)? else {
-                    return Ok(None);
-                };
-                if index != 0 {
-                    text.push(',');
-                }
-                text.push_str(&part);
-            }
-            text.push(')');
-            text
-        }
-        Value::Typed(name, value) => {
-            let Some(value) = value_text(exchange, value, losses, record_id, field, ctx)? else {
-                return Ok(None);
-            };
-            format!("{name}({value})")
-        }
+    }
+}
+
+/// Whether a unit direction is the first axis of its frame, up to rounding.
+fn is_first_axis([along, off]: [f64; 2]) -> bool {
+    const TOLERANCE: f64 = 1.0e-9;
+    along > 0.0 && off.abs() <= TOLERANCE
+}
+
+/// An `AXIS2_PLACEMENT_2D` with its origin scaled by `unit`.
+fn placement2(exchange: &Exchange, id: u64, unit: f64) -> Option<Placement2> {
+    let partial = exchange.records().get(&id)?.partial("AXIS2_PLACEMENT_2D")?;
+    let origin = curves::point(exchange, partial.parameters.get(1)?.reference()?, unit)?;
+    let x_axis = match partial.parameters.get(2) {
+        Some(Value::Omitted) | None => [1.0, 0.0],
+        Some(value) => curves::direction(exchange, value.reference()?)?,
     };
-    Ok(Some(text))
+    Some(Placement2 { origin, x_axis })
 }
 
 #[cfg(test)]

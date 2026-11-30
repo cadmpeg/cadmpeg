@@ -7449,7 +7449,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "datum"
+                "family": "datum",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -7462,7 +7464,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "datum"
+                "family": "datum",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -7475,7 +7479,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "datum"
+                "family": "datum",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -7488,7 +7494,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "datum"
+                "family": "datum",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -8067,7 +8075,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "pattern"
+                "family": "pattern",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -8361,7 +8371,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "sweep"
+                "family": "sweep",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -8484,7 +8496,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "shell"
+                "family": "shell",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -9083,7 +9097,8 @@
                     "kind": "text",
                     "value": "4"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -9120,7 +9135,8 @@
                     "kind": "text",
                     "value": "1"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -9231,7 +9247,8 @@
                     "kind": "text",
                     "value": "4"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -9588,6 +9605,8 @@
           }
         }
       ],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -9960,7 +9979,6 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#HoleProfile",
-          "name": "HoleProfile",
           "native_options": {},
           "native_ref": "fcstd:native:object#HoleProfile",
           "owner": "fcstd:design:feature#HoleProfile",
@@ -10002,7 +10020,6 @@
         },
         {
           "id": "fcstd:design:sketch#RevolutionProfile",
-          "name": "RevolutionProfile",
           "native_options": {},
           "native_ref": "fcstd:native:object#RevolutionProfile",
           "owner": "fcstd:design:feature#RevolutionProfile",
@@ -32647,9 +32664,6 @@
         },
         {
           "definition": {
-            "cache": {
-              "kind": "legacy"
-            },
             "direction": {
               "x": 0.7071067811865475,
               "y": 0.0,
@@ -40388,9 +40402,23 @@
       },
       "__elided": "attachment and product-node records are pinned directly; remaining native arena values are omitted and pinned by a digest over their canonical JSON"
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -40508,7 +40536,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

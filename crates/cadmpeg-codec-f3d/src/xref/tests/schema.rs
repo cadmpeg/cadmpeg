@@ -17,7 +17,7 @@ fn unsupported_redirections_schema_preserves_error_kind() {
         );
     });
     for depth in [
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
         cadmpeg_core::decode::DecodeDepth::Container,
     ] {
         let options = DecodeOptions {

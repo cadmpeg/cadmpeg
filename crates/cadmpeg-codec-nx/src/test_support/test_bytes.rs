@@ -50,7 +50,6 @@ pub(crate) fn attach_test_body_surface(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         ir.geometry.regions.push(Region::new(
@@ -75,7 +74,6 @@ pub(crate) fn attach_test_body_surface(
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
 }
 

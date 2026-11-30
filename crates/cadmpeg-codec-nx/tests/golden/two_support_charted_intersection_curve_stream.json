@@ -9,6 +9,8 @@
         "features": [],
         "names": [],
         "parameters": [],
+        "programs": [],
+        "publications": [],
         "scopes": [],
         "sheet_metal_rules": [],
         "sketch_constraints": [],
@@ -155,11 +157,6 @@
                 "fit_tolerance": 0.01
               },
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   0.01
@@ -225,7 +222,6 @@
                   }
                 ]
               },
-              "discontinuity_flag": false,
               "kind": "intersection"
             },
             "id": "nx:s0:intersection#0"
@@ -482,9 +478,23 @@
           ]
         }
       },
+      "process": {
+        "features": [],
+        "groups": [],
+        "machines": [],
+        "operations": [],
+        "parameters": [],
+        "presets": [],
+        "programs": [],
+        "setups": [],
+        "states": [],
+        "toolpaths": [],
+        "tools": []
+      },
       "scope": {
         "design": true,
-        "model": true
+        "model": true,
+        "process": false
       },
       "source": {
         "attributes": {},
@@ -598,7 +608,7 @@
       ],
       "transfer": {
         "geometry_transferred": true,
-        "kind": "full"
+        "kind": "design"
       },
       "transfer_ledger": {
         "entries": []
