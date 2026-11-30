@@ -631,6 +631,42 @@ fn admission_rejects_a_radial_ring_crossing_edges() {
 }
 
 #[test]
+fn admission_rejects_a_repeated_record() {
+    let mut cube = cube();
+    cube.points.push(cube.points[0].clone());
+    assert!(!admitted(cube));
+}
+
+#[test]
+fn admission_rejects_a_shell_of_unconnected_faces() {
+    let mut cube = cube();
+    let mut sides = cube.shells[0].clone();
+    sides.id = cadmpeg_ir::ids::ShellId::mint("test:brep:shell#sides").expect("shell id");
+    for face in &mut cube.faces {
+        let id = face.id.as_str();
+        if !id.ends_with("#bottom") && !id.ends_with("#top") {
+            face.shell = sides.id.clone();
+        }
+    }
+    cube.shells.push(sides);
+    assert!(!admitted(cube));
+}
+
+#[test]
+fn a_read_kind_serializes_no_native_record() {
+    use cadmpeg_core::decode::{test_support::charged_at, ResourceDimension};
+
+    let bytes = carrier_bytes(RefWidth::Eight);
+    let ((kinds, _), serialized) = charged_at(
+        ResourceDimension::RetainedBytes,
+        "serialize native record",
+        || run(&bytes, RefWidth::Eight, 12, (1, MAX_HISTORY_BODY_WORK)),
+    );
+    assert_eq!(kinds, [solid()]);
+    assert_eq!(serialized, 0);
+}
+
+#[test]
 fn admission_rejects_displaced_endpoints() {
     let mut cube = cube();
     cube.points[0].set_position(

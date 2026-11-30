@@ -79,7 +79,7 @@ pub(crate) fn plan(
 /// `Builder::note_unrepresented` in `export.rs` charges a specific loss for
 /// every arena or record the graph does not carry. Arenas charged as a whole
 /// are `Dropped`. Design records are counted there from `design`, so the
-/// wrapper does not charge them again. The old assembly-joint list is not read.
+/// wrapper does not charge them again.
 fn coverage(schema: StepSchema) -> ArenaDispositions {
     use ArenaDisposition::{Dropped, Omitted, Reported, Written};
     let ap242 = |supported: bool| if supported { Written } else { Reported };

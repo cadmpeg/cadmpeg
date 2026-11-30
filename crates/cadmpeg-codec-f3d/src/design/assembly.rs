@@ -1251,7 +1251,7 @@ pub(crate) fn project_assembly_joints_with_paths(
     }
     if unprojected_members != 0 {
         losses.push(F3dLossCode::AssemblyJointUnprojected.note(format!(
-            "{unprojected_members} rigid group member(s) have native locators and no legacy assembly joint record: their operands or connector frames cannot form a legacy pair."
+            "{unprojected_members} rigid group member(s) have native locators and no assembly joint: their operands or connector frames cannot form its pair."
         )));
     }
     let (linked, unbound_links) = motion_link::project(scopes, motions, paths, &mut joints);
@@ -2815,7 +2815,7 @@ mod tests {
             loss.code,
             crate::loss::F3dLossCode::AssemblyJointUnprojected.kind()
         );
-        assert_eq!(loss.message, "2 rigid group member(s) have native locators and no legacy assembly joint record: their operands or connector frames cannot form a legacy pair.");
+        assert_eq!(loss.message, "2 rigid group member(s) have native locators and no assembly joint: their operands or connector frames cannot form its pair.");
         let occurrences = instances(&table.references[..1]);
         let bindings = super::super::components::paths::LocalOccurrencePaths::new(
             &[],

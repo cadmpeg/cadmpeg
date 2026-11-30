@@ -1175,9 +1175,9 @@ fn a_joint_one_placement_of_a_repeated_member_binds_names_the_others() {
     );
     assert_eq!(
         losses[0].message,
-        "legacy assembly joint f3d:first@model:joint#bound names an operand of the root of member \
+        "assembly joint f3d:first@model:joint#bound names an operand of the root of member \
          f3d:xref:product-definition#first through placement f3d:model:occurrence#first; \
-         placement(s) f3d:model:occurrence#second of that member have no corresponding legacy joint"
+         placement(s) f3d:model:occurrence#second of that member have no corresponding joint"
     );
 
     model.occurrences.retain(|row| row.id != second.id);

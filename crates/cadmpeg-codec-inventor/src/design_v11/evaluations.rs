@@ -231,6 +231,11 @@ pub(crate) fn project(
         }
         let recorded = active.is_some_and(|record| record.ordinal == ordinal);
         let named = name_body(ir, body, recorded);
+        let state = Some(StateRef {
+            ordinal,
+            state_id: body.identifier,
+        });
+        let recorded = recorded || features.iter().any(|row| row.state_after == state);
         charge_unnamed(body, named, recorded, losses);
     }
     let mut open = Vec::new();

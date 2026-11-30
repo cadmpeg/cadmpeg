@@ -73,10 +73,6 @@ pub(super) struct Source<'a> {
     pub(super) ambiguous: bool,
 }
 
-/// The joints [`super::project`] takes, as the tests name them.
-#[cfg(test)]
-pub(crate) type RootOperands = Vec<ScopeJoint>;
-
 /// The occurrences a connector's context path walks.
 pub(super) struct Places<'a> {
     pub(super) occurrences: &'a [Occurrence],

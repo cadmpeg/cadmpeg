@@ -485,15 +485,14 @@ fn a_base_whose_state_is_not_the_active_state_names_no_result() {
             Evidence {
                 bodies: &bodies,
                 active,
-                features: &[],
+                features: &[bound_history("base", "base", 0, None)],
                 states: &states,
             },
             Vec::new(),
         );
         assert_unnamed(
             &losses,
-            "the operation of its feature does not name it as its result, and no record holds \
-             its state identifier 12",
+            "the operation of its feature does not name it as its result",
         );
         assert!(!stores(&ir, "base", 7));
     }
@@ -542,7 +541,8 @@ fn a_body_that_its_operation_cannot_name_is_charged() {
 }
 
 /// A Split at the current position whose state is not the active state
-/// leaves the identifier of the state in no record.
+/// leaves the identifier of the state in no record, unless the history state
+/// of a feature holds it.
 #[test]
 fn a_held_split_without_an_active_state_is_charged_its_identifier() {
     let mut rolled_back = split("s", 1);
@@ -552,10 +552,23 @@ fn a_held_split_without_an_active_state_is_charged_its_identifier() {
         "below".to_owned(),
     );
     let bodies = [history_body("s", 0, true, 7)];
-    let mut ir = part(vec![extrude("a", 0), rolled_back]);
+    let mut ir = part(vec![extrude("a", 0), rolled_back.clone()]);
     let states = BTreeMap::from([(0, state(vec![body(7)]))]);
     let losses = project_part(&mut ir, &bodies, &states);
     assert_unnamed(&losses, "no record holds its state identifier 12");
+
+    let mut ir = part(vec![extrude("a", 0), rolled_back]);
+    let (losses, _) = project_with_evidence(
+        &mut ir,
+        Evidence {
+            bodies: &bodies,
+            active: None,
+            features: &[bound_history("a", "extrude", 0, None)],
+            states: &states,
+        },
+        Vec::new(),
+    );
+    assert!(losses.is_empty(), "{losses:?}");
 }
 
 /// A decoded state whose surface names spline record 20.
