@@ -21,7 +21,7 @@ use crate::views::layouts::{Layouts, Space};
 use crate::wire::{scaled_coordinate, uuid, Uuid};
 
 const ANONYMOUS: u32 = 0x4000_8000;
-const TEXT: Uuid = Uuid::from_canonical([
+pub(crate) const TEXT: Uuid = Uuid::from_canonical([
     0x57, 0x37, 0x63, 0x49, 0x62, 0xa9, 0x4a, 0x16, 0xb4, 0x11, 0xa4, 0x6b, 0xcd, 0x54, 0x47, 0x90,
 ]);
 const LEADER: Uuid = Uuid::from_canonical([
@@ -1182,6 +1182,22 @@ mod tests {
         assert!(!result.report().losses.iter().any(|loss| {
             loss.code == crate::loss::RhinoLossCode::ObjectFamilyNotTransferred.kind()
         }));
+    }
+
+    #[test]
+    fn a_text_is_turned_in_its_plane_by_its_rotation() {
+        let scan = scan_with_objects(&[object_record_with_payload(
+            ArchiveVersion::V8,
+            0x20,
+            super::TEXT.to_wire(),
+            &modern_annotation(false),
+        )]);
+        let result = crate::decode::decode_for_test(&scan);
+        let (_, shown) = crate::test_support::presentation(result.ir());
+        assert!(matches!(
+            shown.placement,
+            Some(Placement::Plane { rotation: Some(angle), .. }) if angle.get() == 0.25
+        ));
     }
 
     fn v2_annotation_payload(
