@@ -402,7 +402,7 @@ pub(crate) fn project_adjacent_extrusion_profiles(
     }
 }
 
-pub(super) fn is_profile_feature_object(feature: &crate::records::Feature) -> bool {
+pub(crate) fn is_profile_feature_object(feature: &crate::records::Feature) -> bool {
     native_object_class(feature.input_class.as_deref().unwrap_or_default())
         == NativeClassKind::ProfileFeature
         || (feature.input_class.is_none()

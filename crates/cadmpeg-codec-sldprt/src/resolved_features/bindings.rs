@@ -28,7 +28,6 @@ use crate::history::project::pattern::parse_count;
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind, SketchInputLink};
 use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
-use cadmpeg_ir::features::geometry::FeatureDirection3;
 use cadmpeg_ir::features::patterns::{
     LinearPatternDirection, PatternForm, PatternKind, PatternSeed, PatternTransform,
 };
@@ -142,11 +141,11 @@ fn bound_pattern(
             .and_then(crate::history::literals::parse_positive_dimension_length_mm)
             .zip(text("D2").and_then(|text| text.parse::<u32>().ok()));
         let (direction, second) = match (&operands.directions[..], second, run) {
-            ([first], second, _) => (Some(*first), second.clone()),
+            ([first], second, _) => (Some((*first).into()), second.clone()),
             ([first, direction], None, Some((spacing, count))) => (
-                Some(*first),
+                Some((*first).into()),
                 Some(LinearPatternDirection {
-                    direction: *direction,
+                    direction: (*direction).into(),
                     spacing,
                     count,
                     symmetric: false,
@@ -188,7 +187,7 @@ fn bound_pattern(
                 }
             }
             (Some(PatternForm::Circular), _) => {
-                let ([(axis_origin, axis_dir)], Some(angle), Some(count)) = (
+                let ([axis], Some(angle), Some(count)) = (
                     &operands.axes[..],
                     text("Angle").and_then(parse_positive_angle_rad),
                     text("Count").and_then(parse_count),
@@ -196,8 +195,8 @@ fn bound_pattern(
                     return Ok(None);
                 };
                 PatternTransform::Circular {
-                    axis_origin: *axis_origin,
-                    axis_dir: FeatureDirection3::from(*axis_dir),
+                    axis_origin: axis.origin,
+                    axis_dir: axis.direction.into(),
                     angle,
                     count,
                 }

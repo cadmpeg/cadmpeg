@@ -76,7 +76,7 @@ pub(super) fn project(
             ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
             definition: &definition,
             outside_profile: outside,
-            surfaces: &ir.geometry.surfaces,
+            geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
         },
         no_ids(),

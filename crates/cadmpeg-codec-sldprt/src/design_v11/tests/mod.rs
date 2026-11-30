@@ -2,13 +2,11 @@
 //! Decode tests of the v11 design of a part.
 
 use cadmpeg_core::serde_erase::json;
-use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::LazyLock;
 
 use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
@@ -18,13 +16,12 @@ use cadmpeg_ir::design::names::{
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::read::selections::Hops;
-use crate::history::extrude_direction::Travel;
 use crate::loss::SldprtLossCode;
+use crate::resolved_features::compact_reference_planes::PlaneBindings;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
 use crate::test_support::history::resolved_feature_classes_with_ids;
@@ -62,16 +59,11 @@ fn with_history(mut source: Vec<u8>, keywords: &[u8], classes: &[(&str, &str, u3
     source
 }
 
-/// No seed list, and no solid that decides a travel or an axis.
+/// No seed list, and no sketch that a principal-plane component places.
 fn witnessed() -> super::Witnessed<'static> {
-    static NONE: LazyLock<(WalkedPatterns, Travel, HashMap<FeatureId, AxisValue>)> =
-        LazyLock::new(Default::default);
-    let (patterns, travel, axes) = &*NONE;
-    super::Witnessed {
-        patterns,
-        travel,
-        axes,
-    }
+    static NONE: LazyLock<(WalkedPatterns, PlaneBindings)> = LazyLock::new(Default::default);
+    let (patterns, planes) = &*NONE;
+    super::Witnessed { patterns, planes }
 }
 
 /// The objects of `lanes`, with nothing [`witnessed`].
@@ -958,7 +950,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             ctx: &service_decode_context(),
             definition: &definition,
             outside_profile: &std::collections::HashSet::new(),
-            surfaces: &ir.geometry.surfaces,
+            geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
         },
         no_ids(),
@@ -1139,7 +1131,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
             ctx: &service_decode_context(),
             definition: &definition,
             outside_profile: &std::collections::HashSet::new(),
-            surfaces: &ir.geometry.surfaces,
+            geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
         },
         no_ids(),
@@ -1235,7 +1227,7 @@ fn typed_timeline_with<'a>(
             ctx: &service_decode_context(),
             definition: &ir.design.scopes[0].definition,
             outside_profile: &std::collections::HashSet::new(),
-            surfaces: &ir.geometry.surfaces,
+            geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
         },
         no_ids(),
@@ -1625,7 +1617,7 @@ fn members_follow_the_features_they_depend_on() {
             ctx: &service_decode_context(),
             definition: &definition,
             outside_profile: &std::collections::HashSet::new(),
-            surfaces: &ir.geometry.surfaces,
+            geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
         },
         no_ids(),
@@ -1771,8 +1763,6 @@ fn a_folder_states_its_nested_folder_and_absorbed_sketch_as_children() {
 
 #[test]
 fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
-    use std::collections::HashMap;
-
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
     use crate::loss::SldprtLossCode;
@@ -1809,7 +1799,7 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
     let [Container::Ordered { id: timeline, .. }] = ir.design.containers.as_slice() else {
         panic!("one timeline: {:#?}", ir.design.containers);
     };
-    let features = HashMap::new();
+    let features = std::collections::HashMap::new();
     let names = super::names::Names::new(
         super::Persistent {
             faces: &[],

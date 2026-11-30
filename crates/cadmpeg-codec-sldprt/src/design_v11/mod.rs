@@ -35,12 +35,11 @@ mod tree;
 mod typed;
 mod units;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
-use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
@@ -52,17 +51,18 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{ConfigurationId, FeatureId};
+use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
-use crate::history::extrude_direction::Travel;
 use crate::loss::{NamedCount, SldprtLossCode};
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::assembly::ConfigurationMaps;
+use crate::resolved_features::compact_reference_planes::PlaneBindings;
 use crate::resolved_features::datums::Datums;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::rollback::{Reading, StoredMarks, Unread};
@@ -78,11 +78,8 @@ pub(crate) use units::{length_places, length_unit};
 pub(crate) struct Witnessed<'a> {
     /// The seed lists of the patterns of each lane.
     pub(crate) patterns: &'a WalkedPatterns,
-    /// The extrusions whose travel the solid decides.
-    pub(crate) travel: &'a Travel,
-    /// The axis of each revolution whose record stores none, derived from its
-    /// sketch's records or the solid's surfaces.
-    pub(crate) axes: &'a HashMap<FeatureId, AxisValue>,
+    /// The route that gave each planar sketch its plane.
+    pub(crate) planes: &'a PlaneBindings,
 }
 
 /// What a part's design is projected from.
@@ -264,7 +261,7 @@ pub(crate) fn project(
             ctx,
             definition: &definition,
             outside_profile,
-            surfaces: &ir.geometry.surfaces,
+            geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
         },
         persistent,
@@ -276,6 +273,7 @@ pub(crate) fn project(
     losses.extend(typed.operations);
     let mut sketches = typed.sketches;
     let names = typed.names;
+    let inferred = typed.inferred;
     let group = group(std::mem::take(&mut sketches.outside));
     if !listed && group.is_none() && configurations.records.is_empty() {
         losses.extend(equations::without_design(&managers, active));
@@ -527,10 +525,14 @@ pub(crate) fn project(
     ir.design.evaluations.extend(states.evaluations);
     ir.design.evaluations.extend(between.evaluations);
     ir.design.names = NameTable::from(table);
+    let mut annotations = AnnotationBuilder::resume(between.annotations);
+    for (feature, path) in &inferred {
+        annotations.field_exactness(feature, *path, Exactness::Inferred)?;
+    }
     Ok(Projection {
         added,
         retired: states.retired,
-        annotations: between.annotations,
+        annotations: annotations.build(),
     })
 }
 

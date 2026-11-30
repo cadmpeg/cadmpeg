@@ -9,17 +9,18 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget};
 use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::geometry::Surface;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::names::Names;
 use super::parameters::Entries;
 use super::profile_check::{self, Difference, Unchecked};
 use super::read::Read;
-use super::sketch::{pick, selection};
+use super::sketch::{pick, selection, Stored};
+use crate::history::extrude_direction::Evidence;
 
 /// What the readers read besides the feature.
 pub(super) struct Context<'a> {
-    pub(super) model: &'a cadmpeg_ir::document::Model,
     pub(super) read: &'a Read<'a>,
     pub(super) entries: &'a Entries<'a>,
     pub(super) names: &'a Names<'a>,
@@ -31,6 +32,11 @@ pub(super) struct Context<'a> {
     pub(super) sketch_of: HashMap<FeatureId, SketchId>,
     /// The entities of those sketches.
     pub(super) entities: &'a [SketchEntity<Planar>],
+    /// What the decoder read of those sketches besides their records.
+    pub(super) stored: &'a HashMap<SketchId, Stored>,
+    pub(super) surfaces: &'a [Surface],
+    /// What the solid says of an extrude's travel.
+    pub(super) solid: Evidence<'a>,
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
 }
 
@@ -60,7 +66,7 @@ pub(super) fn makes_body(feature: &Feature) -> bool {
     !reference && !suppressed(feature)
 }
 
-fn suppressed(feature: &Feature) -> bool {
+pub(super) fn suppressed(feature: &Feature) -> bool {
     matches!(feature.suppressed, Some(Dimension::Literal(true)))
 }
 
@@ -74,12 +80,8 @@ pub(super) fn profile(
     context: &Context<'_>,
     solid: bool,
 ) -> Result<Profile, &'static str> {
-    let loops = context
-        .model
-        .sketches
-        .iter()
-        .find(|record| &record.id == sketch)
-        .map_or(&[][..], |record| &record.profiles[..]);
+    let stored = context.stored.get(sketch);
+    let loops = stored.map_or(&[][..], |stored| &stored.loops[..]);
     let inspection = (|| {
         let mut curves = profile_check::curves(sketch, context.entities)?;
         let differences = profile_check::check(loops, &curves)?;

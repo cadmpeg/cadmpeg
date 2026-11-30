@@ -5,7 +5,7 @@ const SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x03];
 
 const LEGACY_SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x07, 0x00, 0x01];
 
-const LEGACY_EXTENDED_SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x01];
+pub(crate) const LEGACY_EXTENDED_SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x01];
 
 const CLASS_MARKER: &[u8] = &[0xff, 0xff, 0x01, 0x00];
 
@@ -155,7 +155,7 @@ pub(crate) mod walked_patterns;
 pub(crate) mod sweeps;
 
 mod grid;
-mod transforms;
+pub(crate) mod transforms;
 
 pub(crate) mod turn_sense;
 

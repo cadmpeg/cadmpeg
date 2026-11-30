@@ -5,7 +5,7 @@ use super::curves::{lane_sketch_plane_frames, SketchPlaneFrame, SketchPlaneUAxis
 use super::grid::{quantize, GridCoordinate};
 use super::helix::fit_helix_polyline;
 use super::hole_profile::{
-    hole_sketch_construction, is_hole_profile_construction, HoleHead, HoleProfile, HoleTip,
+    drawn_hole, is_hole_profile_construction, DrawnHole, HoleHead, HoleProfile, HoleTip, Shown,
 };
 use super::reference_geometry::{explicit_reference_plane_frame, reference_plane_frame_key};
 use super::relation_loci::same_dimension_length;
@@ -31,7 +31,7 @@ use cadmpeg_ir::features::holes::{HoleBottom, HoleKind, HolePlacement};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{Length, PositiveLength, SlopeAngle};
+use cadmpeg_ir::scalar::{Length, SlopeAngle};
 use cadmpeg_ir::sketches::{
     Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
     SpatialSketch, SpatialSketchEntity, SpatialSketchGeometryDefinition,
@@ -702,15 +702,30 @@ fn profiled_hole_construction_with_evidence(
             _ => {}
         }
     }
-    axial_hole_profile(profile, &geometry, evidence)
+    axial_hole_profile(profile, &geometry, evidence).map(DrawnHole::values)
+}
+
+/// Whether `later` and `kept` show one value within `tolerance`, of which
+/// `kept` then names no dimension.
+fn same<Q: Copy + Into<f64>>(
+    later: &Shown<'_, Q>,
+    kept: &mut Shown<'_, Q>,
+    tolerance: f64,
+) -> bool {
+    let (later, value): (f64, f64) = (later.value.into(), kept.value.into());
+    let same = (later - value).abs() <= tolerance;
+    if same {
+        kept.name = None;
+    }
+    same
 }
 
 /// The hole that the dimensions of `profile` and what its sketch draws state.
-pub(crate) fn axial_hole_profile(
-    profile: &crate::records::Feature,
+pub(crate) fn axial_hole_profile<'a>(
+    profile: &'a crate::records::Feature,
     ProfileGeometry { lines, points }: &ProfileGeometry,
     evidence: ProfileEvidence,
-) -> Option<HoleProfile> {
+) -> Option<DrawnHole<'a>> {
     let has_source_dimensions = profile
         .content
         .iter()
@@ -719,15 +734,16 @@ pub(crate) fn axial_hole_profile(
     let mut angles = Vec::new();
     let mut lengths = Vec::new();
     let mut flat_bottom = false;
-    let mut add_expression = |value: &str| {
+    let mut add_expression = |name: &'a str, value: &str| {
+        let name = Some(name);
         if let Some(value) = crate::history::literals::strip_diameter_modifier(value)
             .and_then(crate::history::literals::parse_dimension_length_mm)
             .and_then(|value| cadmpeg_ir::scalar::PositiveLength::try_from(value).ok())
         {
-            diameters.push(value);
+            diameters.push(Shown { name, value });
         }
         if let Some(angle) = crate::history::literals::parse_bounded_angle_rad(value) {
-            angles.push(angle);
+            angles.push(Shown { name, value: angle });
         }
         flat_bottom |= crate::history::literals::parse_angle_rad(value).is_some_and(|angle| {
             (angle.get() - std::f64::consts::PI).abs() <= EPS_HOLE_EXACT_GEOMETRY
@@ -738,7 +754,10 @@ pub(crate) fn axial_hole_profile(
             if let Some(length) = crate::history::literals::parse_dimension_length_mm(value)
                 .and_then(|value| cadmpeg_ir::scalar::PositiveLength::try_from(value).ok())
             {
-                lengths.push(length);
+                lengths.push(Shown {
+                    name,
+                    value: length,
+                });
             }
         }
     };
@@ -748,21 +767,21 @@ pub(crate) fn axial_hole_profile(
                 continue;
             };
             if let Some(value) = profile.parameters.get(name.as_str()) {
-                add_expression(value);
+                add_expression(name.as_str(), value);
             }
         }
     } else {
-        for value in profile.parameters.values() {
-            add_expression(value);
+        for (name, value) in &profile.parameters {
+            add_expression(name.as_str(), value);
         }
     }
-    diameters.sort_unstable_by(|left, right| left.get().total_cmp(&right.get()));
-    diameters.dedup_by(|left, right| (left.get() - right.get()).abs() <= EPS_HOLE_GEOMETRY);
-    angles.sort_unstable_by(|left, right| left.get().total_cmp(&right.get()));
-    angles.dedup_by(|left, right| (left.get() - right.get()).abs() <= EPS_HOLE_EXACT_GEOMETRY);
-    lengths.sort_unstable_by(|left, right| left.get().total_cmp(&right.get()));
-    lengths.dedup_by(|left, right| (left.get() - right.get()).abs() <= EPS_HOLE_GEOMETRY);
-    let dimension_only = hole_sketch_construction(profile).filter(|_| {
+    diameters.sort_by(|left, right| left.get().total_cmp(&right.get()));
+    diameters.dedup_by(|later, kept| same(later, kept, EPS_HOLE_GEOMETRY));
+    angles.sort_by(|left, right| left.get().total_cmp(&right.get()));
+    angles.dedup_by(|later, kept| same(later, kept, EPS_HOLE_EXACT_GEOMETRY));
+    lengths.sort_by(|left, right| left.get().total_cmp(&right.get()));
+    lengths.dedup_by(|later, kept| same(later, kept, EPS_HOLE_GEOMETRY));
+    let dimension_only = drawn_hole(profile).filter(|_| {
         matches!(
             (diameters.as_slice(), lengths.as_slice(), angles.as_slice()),
             ([_], [_], [] | [_])
@@ -921,7 +940,7 @@ pub(crate) fn axial_hole_profile(
     let [diameter, entry_diameter] = diameters.as_slice() else {
         return None;
     };
-    if diameter >= entry_diameter {
+    if diameter.get() >= entry_diameter.get() {
         return None;
     }
     let bore_radius = diameter.get() / 2.0;
@@ -939,9 +958,10 @@ pub(crate) fn axial_hole_profile(
                     }
                 };
                 if let ([depth], []) = (lengths.as_slice(), angles.as_slice()) {
-                    for (entry_radius, terminal_radius) in
-                        [(bore_radius, entry_radius), (entry_radius, bore_radius)]
-                    {
+                    for (entry_shown, entry_radius, terminal_radius) in [
+                        (*diameter, bore_radius, entry_radius),
+                        (*entry_diameter, entry_radius, bore_radius),
+                    ] {
                         let axis_entry = point(0.0, 0.0);
                         let wall_entry = point(0.0, entry_radius);
                         let wall_end = point(-depth.get(), terminal_radius);
@@ -967,17 +987,12 @@ pub(crate) fn axial_hole_profile(
                         if !wall.is_finite() || wall == 0.0 {
                             continue;
                         }
-                        let (Some(diameter), Some(taper)) = (
-                            PositiveLength::new(entry_radius * 2.0),
-                            SlopeAngle::new(wall),
-                        ) else {
-                            return None;
-                        };
+                        let taper = SlopeAngle::new(wall)?;
                         return Some(HoleProfile {
                             depth: Some(*depth),
                             tip: Some(HoleTip::Flat),
                             taper: Some(taper),
-                            ..HoleProfile::plain(diameter)
+                            ..HoleProfile::plain(entry_shown)
                         });
                     }
                 }

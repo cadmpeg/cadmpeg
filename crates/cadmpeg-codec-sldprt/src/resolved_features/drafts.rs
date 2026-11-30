@@ -1,5 +1,6 @@
 //! Draft-operation plane and face operands.
 
+use super::axes::without_rounding;
 use super::is_class_token;
 use super::scalars::FeatureObjectNames;
 use super::selections::{
@@ -10,7 +11,6 @@ use crate::classification::{classify, FeatureClass};
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FeatureDirection3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::HashMap;
@@ -30,7 +30,7 @@ const MAX_PATH_CELLS: usize = 65;
 pub(crate) struct DraftOperands {
     pub(crate) anchor: DraftAnchor,
     pub(crate) faces: Vec<Vec<FeatureInputComponentPathEntry>>,
-    pub(crate) pull_direction: FeatureDirection3,
+    pub(crate) pull_direction: UnitVector3,
 }
 
 #[derive(Clone, Debug)]
@@ -40,8 +40,8 @@ pub(crate) enum DraftAnchor {
 }
 
 fn same_draft_operands(left: &DraftOperands, right: &DraftOperands) -> bool {
-    let left_direction = left.pull_direction.get();
-    let right_direction = right.pull_direction.get();
+    let left_direction = left.pull_direction.as_raw();
+    let right_direction = right.pull_direction.as_raw();
     same_draft_anchor(&left.anchor, &right.anchor)
         && left.faces.len() == right.faces.len()
         && left
@@ -378,7 +378,7 @@ fn unique_declared_draft_direction(
     payload: &[u8],
     start: usize,
     end: usize,
-) -> Option<FeatureDirection3> {
+) -> Option<UnitVector3> {
     use crate::layout::draft_declared_neutral_frame as neutral;
     const HANDLES: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
     let last = end
@@ -419,14 +419,12 @@ fn unique_declared_draft_direction(
             View::f64_le_at(frame, neutral::PULL_DIRECTION + 8)?,
             View::f64_le_at(frame, neutral::PULL_DIRECTION + 16)?,
         );
-        direction = Some(FeatureDirection3::from_unit_without_small_components(
-            UnitVector3::new(vector)?,
-        ));
+        direction = Some(without_rounding(UnitVector3::new(vector)?));
     }
     direction
 }
 
-fn unique_draft_direction(payload: &[u8], start: usize, end: usize) -> Option<FeatureDirection3> {
+fn unique_draft_direction(payload: &[u8], start: usize, end: usize) -> Option<UnitVector3> {
     const HANDLES: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
     let final_frame_start = end
         .checked_sub(aligned_dir::LEN)
@@ -457,8 +455,7 @@ fn unique_draft_direction(payload: &[u8], start: usize, end: usize) -> Option<Fe
                     View::f64_le_at(frame, relative + 8)?,
                     View::f64_le_at(frame, relative + 16)?,
                 );
-                UnitVector3::new(direction)
-                    .map(FeatureDirection3::from_unit_without_small_components)
+                UnitVector3::new(direction).map(without_rounding)
             };
             direction_at(aligned_dir::PULL_DIRECTION).or_else(|| {
                 (frame.len() >= extended_dir::LEN
@@ -548,8 +545,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn unique_draft_direction(payload: &[u8], start: usize, end: usize) -> Option<Vector3> {
-        typed_unique_draft_direction(payload, start, end)
-            .map(cadmpeg_ir::features::geometry::FeatureDirection3::get)
+        typed_unique_draft_direction(payload, start, end).map(|direction| *direction.as_raw())
     }
 
     fn component(instance: u16, source: u32, identity: u32, local_id: u32) -> Vec<u8> {
@@ -740,7 +736,10 @@ mod tests {
             .expect("compact parting-line draft operands");
         assert!(matches!(operands.anchor, DraftAnchor::PartingTool(ref paths) if paths.len() == 2));
         assert_eq!(operands.faces.len(), 2);
-        assert_eq!(operands.pull_direction.get(), Vector3::new(0.0, -1.0, 0.0));
+        assert_eq!(
+            *operands.pull_direction.as_raw(),
+            Vector3::new(0.0, -1.0, 0.0)
+        );
     }
 
     #[test]
@@ -794,7 +793,7 @@ mod tests {
             .expect("neutral-plane record");
         assert_eq!(
             super::unique_declared_draft_direction(&lane.native_payload, neutral.2, first_face)
-                .map(cadmpeg_ir::features::geometry::FeatureDirection3::get),
+                .map(|direction| *direction.as_raw()),
             Some(Vector3::new(0.0, 0.0, 1.0))
         );
         let operands = draft_operands(&feature, &lane, object_start, class_offset)
@@ -806,7 +805,10 @@ mod tests {
         ));
         assert_eq!(operands.faces.len(), 1);
         assert_eq!(operands.faces[0].last().unwrap().local_id, Some(8));
-        assert_eq!(operands.pull_direction.get(), Vector3::new(0.0, 0.0, 1.0));
+        assert_eq!(
+            *operands.pull_direction.as_raw(),
+            Vector3::new(0.0, 0.0, 1.0)
+        );
 
         let mut malformed = lane.clone();
         malformed.native_payload[object_start + 15..object_start + 19]

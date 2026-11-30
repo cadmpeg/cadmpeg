@@ -17,7 +17,6 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::options::Thickness;
 use cadmpeg_ir::design::selection::{MemberOrder, OrderedSelection, Selection, SetSelection};
 use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLength, SlopeAngle};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::super::read::selections::{Stored, StoredEdges};
 use super::sizes::{ANGLE, LENGTH};
@@ -196,13 +195,11 @@ pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
     if neutral.is_none() && parting.is_none() {
         reader.unread("the neutral plane or the parting element of a draft");
     }
-    let pull = stored
-        .and_then(|stored| UnitVector3::normalized_nonzero(stored.pull_direction.into()))
-        .map(|direction| {
-            let mut pull = reader.unread_construction("the pull reference of a draft");
-            pull.resolved = Some(direction);
-            pull
-        });
+    let pull = stored.map(|stored| {
+        let mut pull = reader.unread_construction("the pull reference of a draft");
+        pull.resolved = Some(stored.pull_direction);
+        pull
+    });
     let angle = reader.size(&ANGLE, SlopeAngle::new, "the angle of a draft");
     FeatureOperation::Draft(Box::new(Draft {
         sets: vec![DraftSet {

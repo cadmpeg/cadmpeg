@@ -1,13 +1,16 @@
 //! Direct face and body edit inputs.
 
-use super::axes::{compact_line_reference_directions, declared_line_reference_directions};
+use super::axes::{
+    compact_line_reference_directions, declared_line_reference_directions, without_rounding,
+};
 use super::scalars::FeatureObjectNames;
 use crate::classification::{classify, FeatureClass};
 use crate::records::FeatureInputLane;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FiniteVector3};
+use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::BTreeMap;
 
 const EPS_DIRECT_EDITS_MOVE_BODY_TRANSLATION_RECORD_E9: f64 = 1.0e-9;
@@ -159,7 +162,7 @@ pub(crate) fn enrich_history_move_face_translations(
         feature
             .properties
             .insert(cadmpeg_core::nonblank_literal!("Mode"), "Translate".into());
-        let direction = direction.get();
+        let direction = direction.as_raw();
         let direction = format!("{},{},{}", direction.x, direction.y, direction.z);
         feature
             .properties
@@ -172,8 +175,8 @@ pub(crate) fn enrich_history_move_face_translations(
 pub(crate) fn move_face_directions(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
-) -> BTreeMap<String, FeatureDirection3> {
-    let mut candidates = BTreeMap::<(usize, usize), Vec<Option<FeatureDirection3>>>::new();
+) -> BTreeMap<String, UnitVector3> {
+    let mut candidates = BTreeMap::<(usize, usize), Vec<Option<UnitVector3>>>::new();
     for lane in lanes {
         let names = FeatureObjectNames::new(&lane.names);
         let mut starts = Vec::new();
@@ -247,10 +250,7 @@ pub(crate) fn move_face_directions(
             );
             directions.extend(compact);
             let mut unique = Vec::new();
-            for direction in directions
-                .into_iter()
-                .map(FeatureDirection3::from_unit_without_small_components)
-            {
+            for direction in directions.into_iter().map(without_rounding) {
                 if !unique.contains(&direction) {
                     unique.push(direction);
                 }
@@ -271,8 +271,8 @@ pub(crate) fn move_face_directions(
         };
         if rest.iter().any(|candidate| {
             candidate.is_none_or(|candidate| {
-                let candidate = candidate.get();
-                let first = first.get();
+                let candidate = candidate.as_raw();
+                let first = first.as_raw();
                 (candidate.x - first.x).abs()
                     > EPS_DIRECT_EDITS_ENRICH_HISTORY_MOVE_FACE_TRANSLATIONS_E12
                     || (candidate.y - first.y).abs()

@@ -12,7 +12,7 @@ use cadmpeg_ir::design::parameter::DimensionDisplay;
 use cadmpeg_ir::design::projection::spatial_sketch;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::document::Model;
+use cadmpeg_ir::document::{Model, Topology};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
@@ -25,6 +25,7 @@ use super::read::Read;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
 use super::{ops, sketch, swept};
+use crate::history::extrude_direction::Evidence;
 use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
 use crate::resolved_features::side_generators::SideGenerators;
 
@@ -50,6 +51,8 @@ pub(super) struct Typed<'a> {
     pub(super) sketch_notes: Vec<LossNote>,
     /// The notes of the operations stated from their records.
     pub(super) operations: Vec<LossNote>,
+    /// The fields of features whose value no record stores.
+    pub(super) inferred: Vec<(FeatureId, &'static str)>,
 }
 
 /// The scope the typed records belong to, and what the decoder read of
@@ -59,8 +62,8 @@ pub(super) struct Scope<'a> {
     pub(super) definition: &'a ProductDefinitionId,
     /// The sketch entities read from a curve record of state `0`.
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
-    /// The surfaces of the current geometry.
-    pub(super) surfaces: &'a [cadmpeg_ir::geometry::Surface],
+    /// The current geometry.
+    pub(super) geometry: &'a Topology,
     pub(super) linear: f64,
 }
 
@@ -83,7 +86,7 @@ pub(super) fn project<'a>(
             scope: scope.definition,
             supports: &supports,
             outside_profile: scope.outside_profile,
-            surfaces: scope.surfaces,
+            surfaces: &scope.geometry.surfaces,
             linear: scope.linear,
         },
     )?;
@@ -104,7 +107,6 @@ pub(super) fn project<'a>(
         .map(|(index, feature)| (feature.id.clone(), index))
         .collect();
     let context = swept::Context {
-        model,
         read,
         entries,
         names: &names,
@@ -119,6 +121,9 @@ pub(super) fn project<'a>(
             })
             .collect(),
         entities: &sketches.entities,
+        stored: &sketches.stored,
+        surfaces: &scope.geometry.surfaces,
+        solid: Evidence::new(scope.geometry, &model.tessellations),
         outside_profile: scope.outside_profile,
     };
     let operations = ops::project(&mut timeline.features, &context);
@@ -141,7 +146,7 @@ pub(super) fn project<'a>(
     let loss = loss(&sketches.unprojected);
     let state_construction = state_construction(&sketches.outside_profile);
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
-    let operations = operations.notes();
+    let notes = operations.notes();
     let sketch_notes = sketch_notes(&sketches);
     let measured = std::mem::take(&mut sketches.measured);
     let references = std::mem::take(&mut sketches.references);
@@ -158,7 +163,8 @@ pub(super) fn project<'a>(
         state_construction,
         dimension_circles,
         sketch_notes,
-        operations,
+        operations: notes,
+        inferred: operations.inferred,
     })
 }
 

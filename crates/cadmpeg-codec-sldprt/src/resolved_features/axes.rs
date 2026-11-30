@@ -10,7 +10,7 @@ use super::endpoints::{
 };
 use super::grid::quantize;
 use super::scalars::FeatureObjectNames;
-use super::transforms::{feature_sketch_marker_transform, MarkerTransform};
+use super::transforms::{frame_marker_transform, local_markers, Frame, MarkerTransform};
 use super::turn_sense::{turn_sense, TurnSense};
 use super::{is_class_token, CLASS_MARKER, SKETCH_MARKER};
 use crate::layout::revolution_line_reference_nested_end as nested_end;
@@ -28,7 +28,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::Sketch;
+use cadmpeg_ir::sketches::{Sketch, SketchId};
 use cadmpeg_ir::units::{SumSquaresUnitVector3, UnitVector3};
 use cadmpeg_ir::{
     features::{FeatureDefinition, FeatureOperation},
@@ -42,6 +42,21 @@ const EPS_AXES_PROFILE_GENERATED_SURFACE_AXIS_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_ROSTER_ORIGIN_AXIS_ENDPOINTS_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_ROSTER_PRINCIPAL_AXIS_ENDPOINTS_E9: f64 = 1e-9;
 const EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9: f64 = 1e-9;
+
+/// `direction` without the components that rounding leaves.
+pub(super) fn without_rounding(direction: UnitVector3) -> UnitVector3 {
+    const EPS_ROUNDED_COMPONENT: f64 = 1.0e-12;
+    let component = |value: f64| {
+        if value.abs() <= EPS_ROUNDED_COMPONENT {
+            0.0
+        } else {
+            value
+        }
+    };
+    let Vector3 { x, y, z } = *direction.as_raw();
+    let rounded = Vector3::new(component(x), component(y), component(z));
+    UnitVector3::new(rounded).unwrap_or(direction)
+}
 
 fn square_sum_unit_direction(values: [f64; 3]) -> Option<UnitVector3> {
     let [x, y, z] = values;
@@ -963,7 +978,7 @@ pub(crate) struct RevolutionInput {
     /// The source id of the profile.
     pub(crate) profile: Option<u32>,
     /// The axis, whose direction is the one the record stores.
-    pub(crate) axis: Option<(cadmpeg_ir::features::geometry::FinitePoint3, UnitVector3)>,
+    pub(crate) axis: Option<AxisValue>,
     /// The turn sense of a revolution whose axis is read.
     pub(crate) sense: Option<TurnSense>,
     tails: Tails,
@@ -984,18 +999,21 @@ enum Tails {
 impl RevolutionInput {
     /// The axis, about whose direction the revolution turns.
     pub(crate) fn turned_axis(&self) -> Option<AxisValue> {
-        let (origin, stored) = self.axis?;
+        let AxisValue { origin, direction } = self.axis.as_ref()?;
         let turned = |value: f64| match self.sense {
             Some(TurnSense::Reversed) => 0.0 - value,
             Some(TurnSense::Stored) | None => value,
         };
-        let stored = stored.as_raw();
+        let stored = direction.as_raw();
         let direction = UnitVector3::new(Vector3::new(
             turned(stored.x),
             turned(stored.y),
             turned(stored.z),
         ))?;
-        Some(AxisValue { origin, direction })
+        Some(AxisValue {
+            origin: *origin,
+            direction,
+        })
     }
 }
 
@@ -1155,7 +1173,7 @@ pub(crate) fn revolution_inputs<'a>(
                     .get(&id)
                     .and_then(|votes| agreed(votes))
                     .filter(|profile| known.is_some_and(|known| known.contains(profile))),
-                axis,
+                axis: axis.map(|(origin, direction)| AxisValue { origin, direction }),
                 sense: axis.and_then(|_| agreed(senses.get(&id)?)),
                 tails: if axis.is_some() && tail_read.contains(&id) {
                     Tails::Taken
@@ -1266,14 +1284,14 @@ pub(crate) fn enrich_history_revolution_inputs(
 }
 
 /// Bind revolution axes from profile records or complete coaxial generated
-/// geometry, and return the axis of each revolution bound.
+/// geometry.
 pub(crate) fn bind_profile_revolution_axes(
     model_features: &mut [cadmpeg_ir::features::Feature],
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
     sketches: &[Sketch],
     surfaces: &[Surface],
-) -> HashMap<cadmpeg_ir::features::FeatureId, AxisValue> {
+) {
     let native_by_id = crate::records::HistoryFeatures::new(histories);
     let mut model_by_id = HashMap::new();
     for (index, feature) in model_features.iter().enumerate() {
@@ -1363,51 +1381,30 @@ pub(crate) fn bind_profile_revolution_axes(
         } else {
             &[]
         };
-        let mut candidates = Vec::new();
-        for lane in lanes {
-            if let Some(axis) = profile_roster_construction_axis(
-                lane,
-                profile_native,
-                sketch,
-                generated_axis_surfaces,
-                model_features,
-            ) {
-                candidates.push(axis);
-            }
-        }
-        candidates.sort_by(|left, right| {
-            [
-                left.origin.x.to_bits(),
-                left.origin.y.to_bits(),
-                left.origin.z.to_bits(),
-                left.direction.x.to_bits(),
-                left.direction.y.to_bits(),
-                left.direction.z.to_bits(),
-            ]
-            .cmp(&[
-                right.origin.x.to_bits(),
-                right.origin.y.to_bits(),
-                right.origin.z.to_bits(),
-                right.direction.x.to_bits(),
-                right.direction.y.to_bits(),
-                right.direction.z.to_bits(),
-            ])
-        });
-        candidates.dedup();
-        if let [axis] = candidates.as_slice() {
-            assignments.push((feature_index, axis.clone()));
+        let Some(frame) = sketch.resolved_placement() else {
+            continue;
+        };
+        let placed = PlacedProfile {
+            record: profile_native,
+            sketch: sketch_id,
+            frame,
+            local: local_markers(sketch_id, model_features),
+        };
+        if let Some(axis) = profile_axis(lanes, &placed, generated_axis_surfaces) {
+            assignments.push((
+                feature_index,
+                cadmpeg_ir::features::revolve::RevolutionAxis {
+                    origin: axis.origin,
+                    direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(
+                        axis.direction,
+                    ),
+                    reference: None,
+                },
+            ));
         }
     }
 
-    let mut derived = HashMap::new();
     for (index, axis) in assignments {
-        if let Some(direction) = UnitVector3::normalized_nonzero(axis.direction.into()) {
-            let origin = axis.origin;
-            derived.insert(
-                model_features[index].id.clone(),
-                AxisValue { origin, direction },
-            );
-        }
         model_features[index].evaluation.edit(|definition, _| {
             if let FeatureDefinition::Operation(FeatureOperation::Revolve {
                 construction, ..
@@ -1419,7 +1416,31 @@ pub(crate) fn bind_profile_revolution_axes(
             }
         });
     }
-    derived
+}
+
+/// The profile of a revolution, as its sketch is placed.
+pub(crate) struct PlacedProfile<'a> {
+    /// The id of its history record.
+    pub(crate) record: &'a str,
+    pub(crate) sketch: &'a SketchId,
+    pub(crate) frame: Frame,
+    /// Whether its marker pairs are sketch coordinates in the frame of the
+    /// principal plane that its own component record names.
+    pub(crate) local: bool,
+}
+
+/// The axis that the records of `profile` in `lanes` give, or that `surfaces`
+/// share, where every lane that gives one gives the same.
+pub(crate) fn profile_axis<'a>(
+    lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
+    profile: &PlacedProfile<'_>,
+    surfaces: &[Surface],
+) -> Option<AxisValue> {
+    let mut candidates = lanes
+        .into_iter()
+        .filter_map(|lane| profile_roster_construction_axis(lane, profile, surfaces));
+    let axis = candidates.next()?;
+    candidates.all(|other| other == axis).then_some(axis)
 }
 
 /// Name the revolutions whose axis lies outside the plane the decoder binds
@@ -1522,14 +1543,13 @@ pub(crate) fn axis_in_plane(
 
 fn profile_roster_construction_axis(
     lane: &FeatureInputLane,
-    profile_native: &str,
-    sketch: &Sketch,
+    profile: &PlacedProfile<'_>,
     surfaces: &[Surface],
-    features: &[cadmpeg_ir::features::Feature],
-) -> Option<cadmpeg_ir::features::revolve::RevolutionAxis> {
+) -> Option<AxisValue> {
     const QUANTUM: f64 = 1e-8;
     const NATIVE_TO_IR: f64 = 1000.0;
-    let (origin, normal, u_axis) = sketch.resolved_placement()?;
+    let (origin, normal, u_axis) = profile.frame;
+    let profile_native = profile.record;
 
     let mut markers = Vec::new();
     for marker in &lane.sketch_entities {
@@ -1588,16 +1608,9 @@ fn profile_roster_construction_axis(
         }
         _ => return None,
     };
-    let transform = feature_sketch_marker_transform(sketch, QUANTUM, features)?;
+    let transform = frame_marker_transform(profile.sketch, profile.frame, QUANTUM, profile.local)?;
     let Some([native_start, native_end]) = native_endpoints else {
-        return profile_generated_surface_axis(
-            lane,
-            profile_native,
-            &markers,
-            sketch,
-            &transform,
-            surfaces,
-        );
+        return profile_generated_surface_axis(lane, profile, &markers, &transform, surfaces);
     };
     let project = |point: [f64; 2]| {
         let point = transform.apply(quantize(
@@ -1633,27 +1646,22 @@ fn profile_roster_construction_axis(
     ) else {
         return None;
     };
-    Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-        origin,
-        direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(direction),
-        reference: None,
-    })
+    Some(AxisValue { origin, direction })
 }
 
 fn profile_generated_surface_axis(
     lane: &FeatureInputLane,
-    profile_native: &str,
+    profile: &PlacedProfile<'_>,
     markers: &[&SketchInputEntity],
-    sketch: &Sketch,
     transform: &MarkerTransform,
     surfaces: &[Surface],
-) -> Option<cadmpeg_ir::features::revolve::RevolutionAxis> {
+) -> Option<AxisValue> {
     const QUANTUM: f64 = 1e-8;
     const NATIVE_TO_IR: f64 = 1000.0;
     const LINE_TOLERANCE: f64 = 1e-6;
     let coordinate_rosters =
         super::endpoints::coordinate_rosters::CoordinateRosters::borrowed(markers);
-    let (origin, normal, u_axis) = sketch.resolved_placement()?;
+    let (origin, normal, u_axis) = profile.frame;
 
     let mut axis = common_generated_surface_axis(surfaces)?;
     let relative_origin = Vector3::new(
@@ -1661,7 +1669,8 @@ fn profile_generated_surface_axis(
         axis.origin.y - origin.y,
         axis.origin.z - origin.z,
     );
-    if axis.direction.dot(normal.get()).abs() > EPS_AXES_PROFILE_GENERATED_SURFACE_AXIS_E9
+    let direction = *axis.direction.as_raw();
+    if direction.dot(normal.get()).abs() > EPS_AXES_PROFILE_GENERATED_SURFACE_AXIS_E9
         || relative_origin.dot(normal.get()).abs() > LINE_TOLERANCE
     {
         return None;
@@ -1671,15 +1680,15 @@ fn profile_generated_surface_axis(
         origin.y - axis.origin.y,
         origin.z - axis.origin.z,
     );
-    let perpendicular = origin_offset.cross(axis.direction.get());
+    let perpendicular = origin_offset.cross(direction);
     if perpendicular.norm() <= LINE_TOLERANCE {
         axis.origin = origin;
     } else {
-        let projection = origin_offset.dot(axis.direction.get());
+        let projection = origin_offset.dot(direction);
         let projected_origin = cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-            axis.origin.x + projection * axis.direction.x,
-            axis.origin.y + projection * axis.direction.y,
-            axis.origin.z + projection * axis.direction.z,
+            axis.origin.x + projection * direction.x,
+            axis.origin.y + projection * direction.y,
+            axis.origin.z + projection * direction.z,
         ))?;
         axis.origin = projected_origin;
     }
@@ -1693,7 +1702,7 @@ fn profile_generated_surface_axis(
     for curve in markers
         .iter()
         .copied()
-        .filter(|marker| marker.feature_ref.as_deref() == Some(profile_native))
+        .filter(|marker| marker.feature_ref.as_deref() == Some(profile.record))
     {
         let curve_endpoints =
             roster_curve_endpoint_markers(&lane.native_payload, curve, &coordinate_rosters);
@@ -1725,7 +1734,7 @@ fn profile_generated_surface_axis(
                 point.y - axis.origin.y,
                 point.z - axis.origin.z,
             );
-            let side = axis.direction.cross(relative).dot(normal.get());
+            let side = direction.cross(relative).dot(normal.get());
             observed_two |= observed_one;
             observed_one = true;
             off_axis |= side.abs() > LINE_TOLERANCE;
@@ -1739,9 +1748,7 @@ fn profile_generated_surface_axis(
     Some(axis)
 }
 
-fn common_generated_surface_axis(
-    surfaces: &[Surface],
-) -> Option<cadmpeg_ir::features::revolve::RevolutionAxis> {
+fn common_generated_surface_axis(surfaces: &[Surface]) -> Option<AxisValue> {
     const DIRECTION_TOLERANCE: f64 = 1e-9;
     const LINE_TOLERANCE: f64 = 1e-6;
 
@@ -1794,10 +1801,9 @@ fn common_generated_surface_axis(
         origin.y - origin_projection * direction_raw.y,
         origin.z - origin_projection * direction_raw.z,
     );
-    Some(cadmpeg_ir::features::revolve::RevolutionAxis {
+    Some(AxisValue {
         origin: cadmpeg_ir::features::geometry::FinitePoint3::new(origin)?,
-        direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(direction),
-        reference: None,
+        direction,
     })
 }
 

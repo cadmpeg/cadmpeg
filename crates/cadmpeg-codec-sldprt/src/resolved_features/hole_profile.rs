@@ -8,54 +8,73 @@ use crate::history::literals::{
 };
 use crate::records::{Feature, FeatureContent};
 
+/// What the dimension `name` of a profile sketch shows; no name where several
+/// dimensions show it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Shown<'a, Q> {
+    pub(crate) name: Option<&'a str>,
+    pub(crate) value: Q,
+}
+
+impl<Q> std::ops::Deref for Shown<'_, Q> {
+    type Target = Q;
+
+    fn deref(&self) -> &Q {
+        &self.value
+    }
+}
+
+/// A hole whose sizes are the dimensions that its profile sketch draws.
+pub(crate) type DrawnHole<'a> = HoleProfile<Shown<'a, PositiveLength>, Shown<'a, InteriorAngle>>;
+
 /// A hole that its profile sketch draws.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct HoleProfile {
-    pub(crate) diameter: PositiveLength,
+pub(crate) struct HoleProfile<L = PositiveLength, A = InteriorAngle> {
+    pub(crate) diameter: L,
     /// The depth to the shoulder, `None` where the profile runs through.
-    pub(crate) depth: Option<PositiveLength>,
-    pub(crate) head: HoleHead,
-    pub(crate) tip: Option<HoleTip>,
+    pub(crate) depth: Option<L>,
+    pub(crate) head: HoleHead<L, A>,
+    pub(crate) tip: Option<HoleTip<A>>,
     /// The angle of the wall to the axis; positive narrows toward the bottom.
     pub(crate) taper: Option<SlopeAngle>,
     /// The diameter and the included angle of a countersink at the exit.
-    pub(crate) exit: Option<(PositiveLength, InteriorAngle)>,
+    pub(crate) exit: Option<(L, A)>,
     /// The major diameter and the length of the thread.
-    pub(crate) thread: Option<(PositiveLength, PositiveLength)>,
+    pub(crate) thread: Option<(L, L)>,
 }
 
 /// The recess at a hole's entry.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum HoleHead {
+pub(crate) enum HoleHead<L = PositiveLength, A = InteriorAngle> {
     Plain,
     Counterbore {
-        diameter: PositiveLength,
-        depth: PositiveLength,
+        diameter: L,
+        depth: L,
     },
     Countersink {
-        diameter: PositiveLength,
-        angle: InteriorAngle,
+        diameter: L,
+        angle: A,
     },
     /// A cylindrical recess that a cone enters.
     Counterdrill {
-        diameter: PositiveLength,
-        depth: PositiveLength,
-        entry_diameter: PositiveLength,
-        angle: InteriorAngle,
+        diameter: L,
+        depth: L,
+        entry_diameter: L,
+        angle: A,
     },
 }
 
 /// The bottom of a blind hole.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum HoleTip {
+pub(crate) enum HoleTip<A = InteriorAngle> {
     Flat,
     /// A drill point of this included angle.
-    Point(InteriorAngle),
+    Point(A),
 }
 
-impl HoleProfile {
+impl<L, A> HoleProfile<L, A> {
     /// A plain through hole.
-    pub(crate) fn plain(diameter: PositiveLength) -> Self {
+    pub(crate) fn plain(diameter: L) -> Self {
         Self {
             diameter,
             depth: None,
@@ -68,13 +87,61 @@ impl HoleProfile {
     }
 }
 
-/// The hole that the dimensions of `profile` alone state.
+impl DrawnHole<'_> {
+    /// The sizes alone.
+    pub(crate) fn values(self) -> HoleProfile {
+        HoleProfile {
+            diameter: self.diameter.value,
+            depth: self.depth.map(|depth| depth.value),
+            head: match self.head {
+                HoleHead::Plain => HoleHead::Plain,
+                HoleHead::Counterbore { diameter, depth } => HoleHead::Counterbore {
+                    diameter: diameter.value,
+                    depth: depth.value,
+                },
+                HoleHead::Countersink { diameter, angle } => HoleHead::Countersink {
+                    diameter: diameter.value,
+                    angle: angle.value,
+                },
+                HoleHead::Counterdrill {
+                    diameter,
+                    depth,
+                    entry_diameter,
+                    angle,
+                } => HoleHead::Counterdrill {
+                    diameter: diameter.value,
+                    depth: depth.value,
+                    entry_diameter: entry_diameter.value,
+                    angle: angle.value,
+                },
+            },
+            tip: self.tip.map(|tip| match tip {
+                HoleTip::Flat => HoleTip::Flat,
+                HoleTip::Point(angle) => HoleTip::Point(angle.value),
+            }),
+            taper: self.taper,
+            exit: self
+                .exit
+                .map(|(diameter, angle)| (diameter.value, angle.value)),
+            thread: self
+                .thread
+                .map(|(major, length)| (major.value, length.value)),
+        }
+    }
+}
+
+/// The sizes of the hole that the dimensions of `profile` alone state.
 pub(crate) fn hole_sketch_construction(profile: &Feature) -> Option<HoleProfile> {
+    drawn_hole(profile).map(DrawnHole::values)
+}
+
+/// The hole that the dimensions of `profile` alone state.
+pub(crate) fn drawn_hole(profile: &Feature) -> Option<DrawnHole<'_>> {
     #[derive(Clone, Copy)]
-    enum ParsedDimension {
-        Diameter(PositiveLength),
-        Length(PositiveLength),
-        Angle(cadmpeg_ir::scalar::InteriorAngle),
+    enum ParsedDimension<'a> {
+        Diameter(Shown<'a, PositiveLength>),
+        Length(Shown<'a, PositiveLength>),
+        Angle(Shown<'a, InteriorAngle>),
     }
 
     // resource-cap: MAX_DIMENSIONS = 1
@@ -85,8 +152,14 @@ pub(crate) fn hole_sketch_construction(profile: &Feature) -> Option<HoleProfile>
     const MAX_LENGTHS: usize = 2;
     // resource-cap: MAX_ANGLES = 1
     const MAX_ANGLES: usize = 2;
-    let initial_length = PositiveLength::new(1.0)?;
-    let initial_angle = cadmpeg_ir::scalar::InteriorAngle::new(std::f64::consts::FRAC_PI_2)?;
+    let initial_length = Shown {
+        name: None,
+        value: PositiveLength::new(1.0)?,
+    };
+    let initial_angle = Shown {
+        name: None,
+        value: InteriorAngle::new(std::f64::consts::FRAC_PI_2)?,
+    };
     let mut dimensions = [ParsedDimension::Length(initial_length); MAX_DIMENSIONS];
     let mut dimension_count = 0;
     let has_source_dimensions = profile
@@ -95,21 +168,26 @@ pub(crate) fn hole_sketch_construction(profile: &Feature) -> Option<HoleProfile>
         .any(|content| matches!(content, FeatureContent::Dimension(_)));
     let expressions = profile
         .parameters
-        .values()
+        .iter()
+        .map(|(name, expression)| (name.as_str(), expression))
         .filter(|_| !has_source_dimensions)
         .chain(profile.content.iter().filter_map(|content| match content {
-            FeatureContent::Dimension(name) => profile.parameters.get(name.as_str()),
+            FeatureContent::Dimension(name) => {
+                Some((name.as_str(), profile.parameters.get(name.as_str())?))
+            }
             FeatureContent::Feature(_) | FeatureContent::Text(_) => None,
         }));
-    for expression in expressions {
+    for (name, expression) in expressions {
+        let name = Some(name);
         let dimension = if strip_diameter_modifier(expression).is_some() {
             parse_dimension_display_length(expression)
                 .and_then(|value| PositiveLength::try_from(value).ok())
-                .map(ParsedDimension::Diameter)
+                .map(|value| ParsedDimension::Diameter(Shown { name, value }))
         } else if let Some(value) = parse_bounded_angle_rad(expression) {
-            Some(ParsedDimension::Angle(value))
+            Some(ParsedDimension::Angle(Shown { name, value }))
         } else {
-            parse_positive_dimension_length_mm(expression).map(ParsedDimension::Length)
+            parse_positive_dimension_length_mm(expression)
+                .map(|value| ParsedDimension::Length(Shown { name, value }))
         };
         if let Some(dimension) = dimension {
             let slot = dimensions.get_mut(dimension_count)?;
@@ -144,9 +222,9 @@ pub(crate) fn hole_sketch_construction(profile: &Feature) -> Option<HoleProfile>
     let diameters = &mut diameters[..diameter_count];
     let lengths = &mut lengths[..length_count];
     let angles = &mut angles[..angle_count];
-    diameters.sort_unstable_by(|left, right| left.get().total_cmp(&right.get()));
-    lengths.sort_unstable_by(|left, right| left.get().total_cmp(&right.get()));
-    angles.sort_unstable_by(|left, right| left.get().total_cmp(&right.get()));
+    diameters.sort_by(|left, right| left.get().total_cmp(&right.get()));
+    lengths.sort_by(|left, right| left.get().total_cmp(&right.get()));
+    angles.sort_by(|left, right| left.get().total_cmp(&right.get()));
     match (&*diameters, &*lengths, &*angles) {
         ([diameter], [depth], angles @ ([] | [_])) => Some(HoleProfile {
             depth: Some(*depth),

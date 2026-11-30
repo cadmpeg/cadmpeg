@@ -866,7 +866,7 @@ pub(crate) fn project_compact_body_selections(
                     cadmpeg_ir::features::operation_settings::BodyRetentionMode::Unresolved
                 ) {
                     if let Some(native_mode) = selection.mode {
-                        *mode = native_mode;
+                        *mode = crate::history::project::modify::stated_retention(native_mode);
                     }
                 }
             }
@@ -2214,7 +2214,7 @@ pub(crate) fn project_draft_operands(
             let Some(first) = operands.get(native_ref) else {
                 return;
             };
-            let pull_direction = first.pull_direction;
+            let pull_direction = first.pull_direction.into();
 
             let FeatureDefinition::Operation(FeatureOperation::Draft { faces, anchor, .. }) =
                 definition

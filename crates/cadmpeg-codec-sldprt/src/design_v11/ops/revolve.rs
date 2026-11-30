@@ -24,7 +24,9 @@ use super::swept::Profiles;
 use super::Reader;
 use crate::brep::graph::LINEAR_RESOLUTION_MM;
 use crate::loss::SldprtLossCode;
-use crate::resolved_features::axes::{axis_in_plane, RevolutionInput};
+use crate::resolved_features::assembly::is_supplemental_config_lane;
+use crate::resolved_features::axes::{axis_in_plane, profile_axis, PlacedProfile, RevolutionInput};
+use crate::resolved_features::component_paths::is_profile_feature_object;
 
 /// Two angles within this many radians are one angle.
 const EPS_REVOLVE_ANGLE_RAD: f64 = 1e-9;
@@ -130,7 +132,15 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     let picks = sketch
         .as_ref()
         .and_then(|sketch| reader.profile(sketch, solid, |out| &mut out.revolves.profiles));
-    let axis = reader.axis(stored.as_ref(), sketch.as_ref());
+    let derived = match (&stored, profile, &sketch) {
+        (None, Some(profile), Some(sketch)) => reader.derived_axis(profile, sketch),
+        _ => None,
+    };
+    let axis = reader.axis(
+        stored.as_ref().or(derived.as_ref()),
+        stored.is_some(),
+        sketch.as_ref(),
+    );
     let span = reader.turn(sensed);
     let adds = record.input_class.as_deref() == Some("moRevolution_c");
     let op = objects.operations.get(&record.id);
@@ -146,6 +156,10 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+fn full_turn(angle: Option<PositiveAngle>) -> bool {
+    angle.is_some_and(|angle| (angle.get() - std::f64::consts::TAU).abs() <= EPS_REVOLVE_ANGLE_RAD)
+}
+
 impl<'a> Reader<'a> {
     /// The span of a revolve, whose record stores its turn sense where it is
     /// `sensed`. A full turn is the same solid in either sense.
@@ -157,16 +171,14 @@ impl<'a> Reader<'a> {
                 end: Box::new(Limit::Unread),
             });
         };
-        let full = angle.is_some_and(|angle| {
-            (angle.get() - std::f64::consts::TAU).abs() <= EPS_REVOLVE_ANGLE_RAD
-        });
-        if !full {
+        if !full_turn(angle) {
             if !sensed {
                 self.unread("the sense of a partial turn");
                 return None;
             }
             let revolve = (self.feature.id.clone(), self.feature.name.clone());
             self.out.revolves.sense.push(revolve);
+            self.inferred("definition.operation.value.span");
         }
         let end = self.bind(name, &ANGLE, angle.map(Angle::from));
         Some(Span::Between {
@@ -185,19 +197,40 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// The axis `stored`, else the one derived for the feature: its value,
-    /// and a `Coincident` pick of the line of `sketch` that lies on it, a
+    /// The axis that the records of the profile `profile`, whose sketch is
+    /// `sketch`, give, or that the surfaces of the solid share after a full
+    /// turn.
+    fn derived_axis(&self, profile: &str, sketch: &SketchId) -> Option<AxisValue> {
+        let context = self.context;
+        let read = context.read;
+        read.record_of_id(profile)
+            .filter(|record| is_profile_feature_object(record))?;
+        let placed = PlacedProfile {
+            record: profile,
+            sketch,
+            frame: context.stored.get(sketch)?.frame?,
+            local: read.objects.witnessed.planes.principal(sketch).is_some(),
+        };
+        let full = self.angle().is_some_and(|(_, angle)| full_turn(angle));
+        let surfaces = if full { context.surfaces } else { &[] };
+        let lanes = read.lanes.iter();
+        let lanes = lanes.filter(|lane| !is_supplemental_config_lane(lane));
+        profile_axis(lanes, &placed, surfaces)
+    }
+
+    /// The axis `axis`, which a record stores where `stored`: its value, and a
+    /// `Coincident` pick of the line of `sketch` that lies on it, a
     /// construction line before a profile line. A derived axis is stated
     /// only where such a line lies on it, and no axis is stated outside the
     /// plane of `sketch`.
     fn axis(
         &mut self,
-        stored: Option<&AxisValue>,
+        axis: Option<&AxisValue>,
+        stored: bool,
         sketch: Option<&SketchId>,
     ) -> Option<Construction<kinds::Axis>> {
         let context = self.context;
-        let derived = context.read.objects.witnessed.axes.get(&self.feature.id);
-        let axis = stored.or(derived)?;
+        let axis = axis?;
         let lines = sketch.map_or(Some(Vec::new()), |sketch| on_axis(axis, sketch, context))?;
         let mut construction = match lines.first() {
             Some((line, along)) => {
@@ -209,13 +242,16 @@ impl<'a> Reader<'a> {
                 let id = self.feature.id.clone();
                 let pick = (id, self.feature.name.clone(), line.id.clone(), lines.len());
                 let revolves = &mut self.out.revolves;
-                match stored {
-                    Some(_) => revolves.inferred.push(pick),
-                    None => revolves.derived.push(pick),
+                if stored {
+                    revolves.inferred.push(pick);
+                    self.inferred("definition.operation.value.axis.inputs");
+                } else {
+                    revolves.derived.push(pick);
+                    self.inferred("definition.operation.value.axis");
                 }
                 construction
             }
-            None if stored.is_none() => return None,
+            None if !stored => return None,
             None => Construction {
                 inputs: Vec::new(),
                 after: Vec::new(),
@@ -239,12 +275,7 @@ fn on_axis<'a>(
     context: &'a Context<'_>,
 ) -> Option<Vec<(&'a SketchEntity<Planar>, bool)>> {
     let (point, direction) = (axis.origin.get(), *axis.direction.as_raw());
-    let Some((origin, normal, u_axis)) = context
-        .model
-        .sketches
-        .iter()
-        .find(|record| &record.id == sketch)
-        .and_then(cadmpeg_ir::sketches::Sketch::resolved_placement)
+    let Some((origin, normal, u_axis)) = context.stored.get(sketch).and_then(|stored| stored.frame)
     else {
         return Some(Vec::new());
     };

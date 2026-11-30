@@ -102,7 +102,7 @@ impl Part {
                 ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
                 definition: &ir.design.scopes[0].definition,
                 outside_profile: &HashSet::new(),
-                surfaces: &ir.geometry.surfaces,
+                geometry: &ir.geometry,
                 linear: ir.tolerances.linear.get(),
             },
             no_ids(),

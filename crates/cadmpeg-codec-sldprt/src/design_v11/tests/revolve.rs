@@ -2,8 +2,6 @@
 //! Revolves: the profile sketch, the axis picked as a line of that sketch, the
 //! angle, and the boolean.
 
-use std::collections::HashMap;
-
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::construction::{AxisValue, InputReference, InputRole, Relation, Subject};
@@ -16,12 +14,11 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FiniteVector, UnitVector3};
 use serde_json::Value;
 
 use super::{
@@ -34,8 +31,10 @@ use crate::design_v11::tree::Timeline;
 use crate::design_v11::typed::Typed;
 use crate::loss::SldprtLossCode;
 use crate::native::SldprtNative;
+use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind, SketchRelationKind};
 use crate::resolved_features::axes::RevolutionInput;
 use crate::resolved_features::turn_sense::TurnSense;
+use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
 
 const SKETCH: &str = "sldprt:model:sketch#spin";
 
@@ -86,8 +85,9 @@ struct Turn {
     axis: Option<([f64; 3], [f64; 3])>,
     sense: Option<TurnSense>,
     op: Option<BooleanOp>,
-    /// The axis derived for the revolve.
-    derived: Option<([f64; 3], [f64; 3])>,
+    /// The `x` of the axis, along the model y axis, that the records of the
+    /// profile give.
+    derived: Option<f64>,
     /// The source id of the profile.
     profile: Option<u32>,
 }
@@ -111,7 +111,7 @@ fn about_y() -> Turn {
 /// `turn` about an axis that no record stores.
 fn derived(turn: Turn) -> Turn {
     Turn {
-        derived: turn.axis,
+        derived: turn.axis.map(|(origin, _)| origin[0]),
         axis: None,
         ..turn
     }
@@ -194,7 +194,7 @@ fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_firs
         classes.push(("moProfileFeature_c", "Sketch1", 8));
     }
     let mut ir = part_with_history(keywords.as_bytes(), &classes);
-    let native = crate::test_support::native::load_under(
+    let mut native = crate::test_support::native::load_under(
         ir.native.namespace("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
@@ -239,26 +239,50 @@ fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_firs
         let definition = json::from_value(definition).unwrap();
         feature.evaluation.edit(|current, _| *current = definition);
     }
+    if let Some(x) = turns.iter().find_map(|turn| turn.derived) {
+        let mut records = native.feature_histories.iter();
+        let records = records.next().unwrap().features.iter();
+        let mut records = records.filter(|record| record.name == "Sketch1");
+        let profile = records.next().unwrap().id.clone();
+        draw_axis(&mut native.feature_input_lanes[0], &profile, x);
+    }
     Part { ir, native, turns }
+}
+
+/// Draw in `lane` the construction line of `profile` along the model y axis
+/// at `x`.
+fn draw_axis(lane: &mut FeatureInputLane, profile: &str, x: f64) {
+    let base = lane.native_payload.len();
+    let mut payload = lane.native_payload.to_vec();
+    payload.resize(base + 300, 0);
+    for offset in [0, 100, 200] {
+        payload[base + offset..][..5].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
+    }
+    payload[base + 217..][..4].copy_from_slice(&2_u32.to_le_bytes());
+    payload[base + 258..][..2].copy_from_slice(&2_u16.to_le_bytes());
+    payload[base + 260..][..4].copy_from_slice(&[1, 0, 0, 0]);
+    lane.native_payload = payload.into();
+    let mut marker = |id: &str, offset: usize, index: Option<u32>, y: Option<f64>, kind| {
+        let offset = u64::try_from(base + offset).unwrap();
+        let parent = lane.id.clone();
+        let mut marker = SketchInputEntity::new(id, parent, index.unwrap_or(3), offset, kind)
+            .with_test_identity(index, None);
+        marker.feature_ref = Some(profile.to_owned());
+        marker.state_value = None;
+        marker.coordinates_m = y.and_then(|y| FiniteVector::new([x / 1000.0, y / 1000.0]));
+        marker.links = None;
+        lane.sketch_entities.push(marker);
+    };
+    marker("first", 0, Some(1), Some(-5.0), SketchInputKind::Point);
+    let relation = SketchInputKind::Relation(SketchRelationKind::Distance);
+    marker("relation", 50, None, None, relation);
+    marker("second", 100, Some(2), Some(25.0), SketchInputKind::Point);
+    marker("axis", 200, None, None, SketchInputKind::LineOrCircle);
 }
 
 impl Part {
     fn timeline(&self) -> (Timeline, Entries<'_>, Typed<'static>) {
-        let axes = self.axes();
-        let mut objects = self.objects();
-        objects.witnessed.axes = &axes;
-        typed_timeline_with(&self.ir, &self.native, None, objects)
-    }
-
-    /// The axes derived for the revolves.
-    fn axes(&self) -> HashMap<FeatureId, AxisValue> {
-        let turns = self.turns.iter().enumerate();
-        turns
-            .filter_map(|(index, turn)| {
-                let feature = feature_named(&self.ir, &format!("Revolve{}", index + 1));
-                Some((feature.id.clone(), axis_value(turn.derived?)))
-            })
-            .collect()
+        typed_timeline_with(&self.ir, &self.native, None, self.objects())
     }
 
     fn objects(&self) -> Objects<'_> {
@@ -273,10 +297,7 @@ impl Part {
                 .unwrap();
             let mut input = RevolutionInput::default();
             input.profile = turn.profile;
-            input.axis = turn.axis.map(|axis| {
-                let axis = axis_value(axis);
-                (axis.origin, axis.direction)
-            });
+            input.axis = turn.axis.map(axis_value);
             input.sense = turn.sense;
             objects.revolutions.inputs.insert(record.id.clone(), input);
             objects.operations.remove(&record.id);

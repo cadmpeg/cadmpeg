@@ -20,7 +20,7 @@ use crate::resolved_features::holes::direct_hole_position_feature;
 use crate::resolved_features::holes::profiled_hole_construction;
 use crate::resolved_features::holes::profiled_hole_construction_with_evidence;
 use crate::resolved_features::holes::project_profiled_hole_constructions;
-use crate::resolved_features::holes::ProfileEvidence;
+use crate::resolved_features::holes::{axial_hole_profile, ProfileEvidence, ProfileGeometry};
 
 #[test]
 fn axial_profile_resolves_counterbore_roles() {
@@ -437,6 +437,56 @@ fn tapered_profile_reconstructs_missing_edges_from_endpoint_points() {
     assert_eq!(construction.tip, Some(HoleTip::Flat));
     let wall = construction.taper.expect("wall angle").get();
     assert!((wall - ((6.1 - 6.833_115) / 42.0_f64).atan()).abs() < 1.0e-12);
+}
+
+/// Each size of a counterbored hole is the dimension that draws it, and no
+/// dimension where two draw one value.
+#[test]
+fn axial_profile_names_the_dimension_of_each_role() {
+    for (extra, recess) in [("6.2", Some("b")), ("5.7", None)] {
+        let mut profile = native_history().features.remove(0);
+        let dimensions = [
+            ("a", "118°"),
+            ("b", "5.7"),
+            ("c", "<MOD-DIAM>10"),
+            ("d", "15"),
+            ("e", "<MOD-DIAM>5.5"),
+        ];
+        profile.content.clear();
+        profile.parameters.clear();
+        for (name, text) in dimensions.into_iter().chain([("a2", extra)]) {
+            let listed = name != "a2" || recess.is_none();
+            if listed {
+                let content = crate::records::FeatureContent::Dimension(name.into());
+                profile.content.push(content);
+            }
+            let name = cadmpeg_core::text::NonBlankString::new(name).unwrap();
+            profile.parameters.insert(name, text.into());
+        }
+        let point = |u, v| cadmpeg_ir::units::FinitePoint2::new(Point2::new(u, v)).unwrap();
+        let drill_length = 2.75 / (118_f64.to_radians() / 2.0).tan();
+        let geometry = ProfileGeometry {
+            lines: vec![
+                (point(0.0, 5.0), point(-5.7, 5.0)),
+                (point(-5.7, 5.0), point(-5.7, 2.75)),
+                (point(-5.7, 2.75), point(-15.0, 2.75)),
+                (point(-15.0, 2.75), point(-15.0 - drill_length, 0.0)),
+            ],
+            points: Vec::new(),
+        };
+        let hole = axial_hole_profile(&profile, &geometry, ProfileEvidence::Dimensions)
+            .expect("exact profile");
+        assert_eq!(hole.diameter.name, Some("e"));
+        assert_eq!(hole.depth.unwrap().name, Some("d"));
+        let HoleHead::Counterbore { diameter, depth } = hole.head else {
+            panic!("expected a counterbore");
+        };
+        assert_eq!((diameter.name, depth.name), (Some("c"), recess));
+        let Some(HoleTip::Point(angle)) = hole.tip else {
+            panic!("expected a drill point");
+        };
+        assert_eq!(angle.name, Some("a"));
+    }
 }
 
 #[test]

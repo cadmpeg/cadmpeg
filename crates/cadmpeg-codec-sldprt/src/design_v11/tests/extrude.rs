@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
@@ -10,16 +11,16 @@ use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{BooleanOp, NativeOption, SymmetricMeasure};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Length, PositiveLength};
+use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::sketches::SketchPlacement;
 use cadmpeg_ir::topology::Unstated;
 
-use super::{
-    feature_named, noted, objects, sketch_and_extrude_from, timeline_feature, typed_timeline_with,
-};
+use super::{noted, objects, sketch_and_extrude_from, timeline_feature, typed_timeline_with};
 use crate::design_v11::read::objects::Objects;
-use crate::history::extrude_direction::Travel;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::extrusion_start::StartCondition;
 use crate::resolved_features::terminations::{
@@ -58,19 +59,51 @@ impl Boss {
     }
 }
 
-/// `Boss`, whose record holds `dimensions`, whose travel the solid
-/// contradicts or confirms, and whose lane objects are as `change` leaves
-/// them for its record.
+/// A solid of which `Boss` is a part: a cube of side 10 along the normal of
+/// its profile, a square of side 6, which lies `start` above the cube's base.
+struct Solid {
+    start: f64,
+}
+
+impl Solid {
+    fn place(&self, ir: &mut CadIr) {
+        ir.geometry = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
+        ir.model.sketches[0].placement = SketchPlacement::try_resolved(
+            Point3::new(0.0, 0.0, self.start),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap();
+        let sketch = ir.model.sketches[0].id.clone();
+        let corners = [(2.0, 2.0), (8.0, 2.0), (8.0, 8.0), (2.0, 8.0)];
+        let ends = corners.iter().zip(corners.iter().cycle().skip(1));
+        ir.model.sketch_constraints.clear();
+        ir.model.sketch_entities = ends
+            .enumerate()
+            .map(|(index, (start, end))| {
+                json::from_value(cadmpeg_core::json!({
+                    "id": format!("sldprt:model:sketch-entity#test:side{index}"),
+                    "sketch": sketch, "construction": false, "endpoint_refs": [],
+                    "geometry": {"kind": "line", "start": {"u": start.0, "v": start.1},
+                        "end": {"u": end.0, "v": end.1}}}))
+                .unwrap()
+            })
+            .collect();
+    }
+}
+
+/// `Boss`, whose record holds `dimensions`, which is a part of `solid`, and
+/// whose lane objects are as `change` leaves them for its record.
 fn boss(
     dimensions: &[(&'static str, &str)],
-    [contradicted, confirmed]: [bool; 2],
+    solid: Option<Solid>,
     change: impl FnOnce(&mut Objects<'_>, &str),
 ) -> Boss {
     let mut listed = String::new();
     for (name, value) in dimensions {
         write!(listed, r#"<Dimension Name="{name}">{value}</Dimension>"#).unwrap();
     }
-    let (ir, native) = sketch_and_extrude_from(
+    let (mut ir, native) = sketch_and_extrude_from(
         format!(
             r#"<Keywords Name="Block"><Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><Extrusion Name="Boss" Type="BossExtrude" id="7">{listed}</Extrusion></Keywords>"#
         )
@@ -82,14 +115,11 @@ fn boss(
         .flat_map(|history| &history.features)
         .find(|record| record.name == "Boss")
         .unwrap();
+    match solid {
+        Some(solid) => solid.place(&mut ir),
+        None => ir.geometry = Topology::default(),
+    }
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
-    let id = &feature_named(&ir, "Boss").id;
-    let named = |named: bool| named.then(|| id.clone()).into_iter().collect();
-    let travel = Travel {
-        contradicted: named(contradicted),
-        confirmed: named(confirmed),
-    };
-    objects.witnessed.travel = &travel;
     change(&mut objects, &record.id);
     let (timeline, entries, typed) = typed_timeline_with(&ir, &native, None, objects);
     let feature = timeline_feature(&timeline, "Boss");
@@ -110,7 +140,7 @@ fn boss(
 
 /// `Boss` with `dimensions`, whose end spec states `termination`.
 fn ended(dimensions: &[(&'static str, &str)], termination: Option<Termination>) -> Boss {
-    boss(dimensions, [false; 2], |objects, record| {
+    boss(dimensions, None, |objects, record| {
         objects.end_specs.insert(
             record.to_owned(),
             EndSpec {
@@ -142,7 +172,7 @@ fn an_extrude_picks_the_sketch_beside_it() {
 
 #[test]
 fn an_extrude_without_a_profile_states_an_unread_profile() {
-    let boss = boss(&[("D1", "10")], [false; 2], |objects, record| {
+    let boss = boss(&[("D1", "10")], None, |objects, record| {
         objects.profiles.remove(record);
     });
     assert_eq!(boss.extrude.profile.picks, Picks::Unread);
@@ -159,7 +189,7 @@ fn an_extrude_that_starts_off_its_profile_plane_states_no_origin() {
         ),
         (StartCondition::Unresolved, None),
     ] {
-        let boss = boss(&[("D1", "10")], [false; 2], |objects, record| {
+        let boss = boss(&[("D1", "10")], None, |objects, record| {
             objects.end_specs.insert(
                 record.to_owned(),
                 EndSpec {
@@ -355,44 +385,59 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
     let normal = |reversed| Some(ExtrudeDirection::ProfileNormal { reversed });
     let one = Termination::Blind { depth_m: None };
     let two = Termination::BlindTwoDirections {
-        depth_m: PositiveLength::new(0.01).map(PositiveLength::get),
-        second: SecondDirection::ThroughAll,
+        depth_m: None,
+        second: SecondDirection::Blind { depth_m: None },
     };
-    for (op, reversal, termination, contradicted, confirmed, expected) in [
-        (BooleanOp::Join, false, &one, false, false, normal(None)),
+    let blind = [("D1", "10")];
+    let both = [("D1", "4"), ("D2", "6")];
+    for (op, reversal, termination, dimensions, start, expected) in [
+        (BooleanOp::Join, false, &one, &blind[..], None, normal(None)),
         (
             BooleanOp::Join,
             true,
             &one,
-            false,
-            false,
+            &blind,
+            None,
             normal(reversed.clone()),
         ),
-        (BooleanOp::Cut, true, &one, false, false, normal(None)),
-        (BooleanOp::Join, true, &two, false, false, normal(None)),
-        (BooleanOp::Join, true, &two, false, true, normal(reversed)),
-        (BooleanOp::Join, true, &one, true, false, normal(None)),
-        (BooleanOp::Join, false, &one, true, false, None),
+        (BooleanOp::Cut, true, &one, &blind, None, normal(None)),
+        (BooleanOp::Join, true, &two, &both, None, normal(None)),
+        (
+            BooleanOp::Join,
+            true,
+            &two,
+            &both,
+            Some(4.0),
+            normal(reversed),
+        ),
+        (BooleanOp::Join, true, &two, &both, Some(6.0), normal(None)),
+        (BooleanOp::Join, true, &one, &blind, Some(0.0), normal(None)),
+        (
+            BooleanOp::Join,
+            false,
+            &one,
+            &blind,
+            Some(0.0),
+            normal(None),
+        ),
+        (BooleanOp::Join, false, &one, &blind, Some(10.0), None),
     ] {
-        let boss = boss(
-            &[("D1", "10")],
-            [contradicted, confirmed],
-            |objects, record| {
-                objects.operations.insert(record.to_owned(), op);
-                objects.end_specs.insert(
-                    record.to_owned(),
-                    EndSpec {
-                        start: None,
-                        termination: Some(termination.clone()),
-                        reversed: reversal,
-                    },
-                );
-            },
-        );
+        let solid = start.map(|start| Solid { start });
+        let boss = boss(dimensions, solid, |objects, record| {
+            objects.operations.insert(record.to_owned(), op);
+            objects.end_specs.insert(
+                record.to_owned(),
+                EndSpec {
+                    start: None,
+                    termination: Some(termination.clone()),
+                    reversed: reversal,
+                },
+            );
+        });
         assert_eq!(
             boss.unread("the direction of an extrude that its solid contradicts"),
             expected.is_none()
         );
-        assert_eq!(boss.extrude.direction, expected);
+        assert_eq!(boss.extrude.direction, expected, "{start:?}");
     }
 }

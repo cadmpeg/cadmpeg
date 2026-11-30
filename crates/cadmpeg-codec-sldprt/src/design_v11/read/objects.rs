@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::options::BooleanOp;
-use cadmpeg_ir::features::geometry::FeatureDirection3;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::units::UnitVector3;
 
 use super::super::Witnessed;
 use crate::classification::{classify, FeatureClass};
@@ -33,7 +33,7 @@ pub(in crate::design_v11) struct Objects<'a> {
     pub(in crate::design_v11) combines: HashMap<String, CombineSelection>,
     pub(in crate::design_v11) drafts: HashMap<String, DraftOperands>,
     /// The direction of each face move.
-    pub(in crate::design_v11) face_moves: BTreeMap<String, FeatureDirection3>,
+    pub(in crate::design_v11) face_moves: BTreeMap<String, UnitVector3>,
     /// The sketch of the positions of each hole that its lanes name.
     pub(in crate::design_v11) hole_positions: HashMap<String, &'a Feature>,
     /// The sketch of the profile of each hole that lists no children.

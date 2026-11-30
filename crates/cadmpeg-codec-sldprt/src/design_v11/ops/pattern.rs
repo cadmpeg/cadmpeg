@@ -17,7 +17,6 @@ use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, Selection};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::super::sketch::pick;
 use super::sizes::{ANGLE, LENGTH};
@@ -28,9 +27,9 @@ use crate::resolved_features::patterns::PatternOperands;
 use crate::resolved_features::walked_patterns::{walked_circular, EPS_FULL_TURN_RAD};
 
 /// The one value of `values`.
-fn one<T: Copy>(values: &[T]) -> Option<T> {
+fn one<T: Clone>(values: &[T]) -> Option<T> {
     match values {
-        [value] => Some(*value),
+        [value] => Some(value.clone()),
         _ => None,
     }
 }
@@ -130,8 +129,7 @@ impl Reader<'_> {
         LinearRun {
             direction: self.placed(
                 "the direction references of a linear pattern",
-                direction
-                    .and_then(|direction| UnitVector3::normalized_nonzero((*direction).into())),
+                direction.copied(),
             ),
             run: run(self.pitch(count, pitch)),
         }
@@ -170,11 +168,9 @@ impl Reader<'_> {
         });
         let axis = walked
             .and_then(|walked| walked.axis)
+            .map(|(origin, direction)| AxisValue { origin, direction })
             .or_else(|| one(&operands.axes));
-        let axis = self.placed(
-            "the axis reference of a circular pattern",
-            axis.map(|(origin, direction)| AxisValue { origin, direction }),
-        );
+        let axis = self.placed("the axis reference of a circular pattern", axis);
         let dimensions = self.dimensions();
         let held = |holds: &dyn Fn(&str) -> bool| {
             let names = dimensions.iter().copied();
@@ -195,6 +191,7 @@ impl Reader<'_> {
             }
             Some(name @ "D2") if turn.is_some() => {
                 self.out.pattern_pitches.push(self.feature.id.clone());
+                self.inferred("definition.operation.value.layout.value.angular.spacing");
                 Spacing::Pitch {
                     count,
                     pitch: self.named_size(name, &ANGLE, Angle::new),

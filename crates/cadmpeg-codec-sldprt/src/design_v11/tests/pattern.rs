@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ops::shared::{LinearRun, PatternLayout, Spacing};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
+use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
@@ -205,8 +205,8 @@ fn a_circular_pattern_with_no_objects_and_no_dimensions_keeps_its_operands_unrea
     });
 }
 
-fn x() -> FeatureDirection3 {
-    FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+fn x() -> UnitVector3 {
+    UnitVector3::X_AXIS
 }
 
 fn runs(pattern: &Pattern) -> [Option<&LinearRun>; 2] {

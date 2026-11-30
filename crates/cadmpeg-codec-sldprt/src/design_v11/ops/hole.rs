@@ -13,150 +13,105 @@ use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::options::{NativeOptions, Targets};
 use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{InteriorAngle, PositiveLength, SlopeAngle};
 
-use super::sizes::LENGTH;
+use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
-use crate::history::literals::{
-    parse_bounded_angle_rad, parse_dimension_display_length, parse_positive_dimension_length_mm,
-    strip_diameter_modifier,
-};
+use crate::history::literals::strip_diameter_modifier;
 use crate::records;
 use crate::resolved_features::hole_profile::{
-    hole_sketch_construction, HoleHead as Head, HoleProfile, HoleTip,
+    drawn_hole, DrawnHole, HoleHead as Head, HoleTip, Shown,
 };
 use crate::resolved_features::holes::{axial_hole_profile, ProfileEvidence, ProfileGeometry};
 
-/// The length that the text of a diameter dimension states.
-fn diameter(text: &str) -> Option<PositiveLength> {
-    strip_diameter_modifier(text)?;
-    PositiveLength::try_from(parse_dimension_display_length(text)?).ok()
+/// The sizes of a hole that the dimensions of the sketch of `owner` hold.
+struct Sizes<'r, 'a> {
+    reader: &'r mut Reader<'a>,
+    owner: &'r FeatureId,
 }
 
-/// The profile sketch of a hole, with the operands that its dimensions hold.
-struct Profile<'a> {
-    owner: FeatureId,
-    /// The dimensions of the sketch, each name with its text.
-    dimensions: Vec<(&'a str, &'a str)>,
-}
-
-impl<'a> Profile<'a> {
-    fn new(reader: &Reader<'a>, sketch: &'a records::Feature) -> Option<Self> {
-        Some(Self {
-            owner: reader.context.features.get(&sketch.id)?.clone(),
-            dimensions: sketch
-                .parameters
-                .iter()
-                .map(|(name, text)| (name.as_str(), text.as_str()))
-                .collect(),
-        })
-    }
-
-    /// The operand whose value is `value`: the first dimension that `parse`
-    /// reads as it, else a literal.
-    fn operand<Q: PartialEq>(
-        &self,
-        reader: &mut Reader<'_>,
-        quantity: Quantity,
-        value: Q,
-        parse: impl Fn(&str) -> Option<Q>,
-    ) -> Dimension<Q> {
-        let name = self
-            .dimensions
-            .iter()
-            .find(|(_, text)| parse(text).as_ref() == Some(&value))
-            .map(|(name, _)| *name);
-        let parameter = name.and_then(|name| reader.context.entries.owned(&self.owner, name));
+impl Sizes<'_, '_> {
+    /// The operand that the dimension of `shown` holds.
+    fn operand<L, Q: From<L>>(&mut self, kind: &ValueKind, shown: Shown<'_, L>) -> Dimension<Q> {
+        let entries = self.reader.context.entries;
+        let parameter = shown.name.and_then(|name| entries.owned(self.owner, name));
+        if shown.name.is_none() {
+            let operand = "which of several equal dimensions a size of a hole is";
+            self.reader.unread(operand);
+        }
         match parameter {
             Some(parameter) => {
-                let kind = ValueKind::Quantity(quantity);
-                reader.out.bound.push((parameter.clone(), kind));
+                let bound = (parameter.clone(), kind.clone());
+                self.reader.out.bound.push(bound);
                 Dimension::Parameter(parameter.clone())
             }
-            None => Dimension::Literal(value),
+            None => Dimension::Literal(shown.value.into()),
         }
     }
 
-    fn diameter(
-        &self,
-        reader: &mut Reader<'_>,
-        value: PositiveLength,
-    ) -> Dimension<PositiveLength> {
-        self.operand(reader, Quantity::LENGTH, value, diameter)
-    }
-
-    fn length<Q: From<PositiveLength> + PartialEq>(
-        &self,
-        reader: &mut Reader<'_>,
-        value: PositiveLength,
+    fn length<Q: From<PositiveLength>>(
+        &mut self,
+        shown: Shown<'_, PositiveLength>,
     ) -> Dimension<Q> {
-        self.operand(
-            reader,
-            Quantity::LENGTH,
-            value.into(),
-            |text| match diameter(text) {
-                Some(_) => None,
-                None => parse_positive_dimension_length_mm(text).map(Q::from),
-            },
-        )
+        self.operand(&LENGTH, shown)
     }
 
-    fn angle(&self, reader: &mut Reader<'_>, value: InteriorAngle) -> Dimension<InteriorAngle> {
-        self.operand(reader, Quantity::ANGLE, value, parse_bounded_angle_rad)
+    fn cone(
+        &mut self,
+        diameter: Shown<'_, PositiveLength>,
+        angle: Shown<'_, InteriorAngle>,
+    ) -> Cone {
+        Cone {
+            diameter: Some(self.length(diameter)),
+            depth: None,
+            angle: Some(self.operand(&ANGLE, angle)),
+        }
     }
 
     /// The bore that `hole` states.
-    fn bore(&self, reader: &mut Reader<'_>, hole: &HoleProfile) -> Bore {
+    fn bore(&mut self, hole: &DrawnHole<'_>) -> Bore {
         let mut near_chamfer = None;
         let head = match hole.head {
             Head::Plain => HoleHead::Plain,
             Head::Counterbore { diameter, depth } => HoleHead::Counterbore {
-                diameter: Some(self.diameter(reader, diameter)),
-                depth: Some(self.length(reader, depth)),
+                diameter: Some(self.length(diameter)),
+                depth: Some(self.length(depth)),
             },
-            Head::Countersink { diameter, angle } => HoleHead::Countersink(Cone {
-                diameter: Some(self.diameter(reader, diameter)),
-                depth: None,
-                angle: Some(self.angle(reader, angle)),
-            }),
+            Head::Countersink { diameter, angle } => {
+                HoleHead::Countersink(self.cone(diameter, angle))
+            }
             Head::Counterdrill {
                 diameter,
                 depth,
                 entry_diameter,
                 angle,
             } => {
-                near_chamfer = Some(Cone {
-                    diameter: Some(self.diameter(reader, entry_diameter)),
-                    depth: None,
-                    angle: Some(self.angle(reader, angle)),
-                });
+                near_chamfer = Some(self.cone(entry_diameter, angle));
                 HoleHead::Counterbore {
-                    diameter: Some(self.diameter(reader, diameter)),
-                    depth: Some(self.length(reader, depth)),
+                    diameter: Some(self.length(diameter)),
+                    depth: Some(self.length(depth)),
                 }
             }
         };
         Bore {
-            diameter: Some(self.diameter(reader, hole.diameter)),
+            diameter: Some(self.length(hole.diameter)),
             head: Some(head),
             taper: hole.taper.map(Dimension::<SlopeAngle>::Literal),
             bottom: hole.tip.map(|tip| match tip {
                 HoleTip::Flat => HoleBottom::Flat,
                 HoleTip::Point(angle) => HoleBottom::DrillPoint {
-                    angle: Some(self.angle(reader, angle)),
+                    angle: Some(self.operand(&ANGLE, angle)),
                     depth_to: Some(DepthTo::Shoulder),
                 },
             }),
             near_chamfer,
             neck_chamfer: None,
-            far_chamfer: hole.exit.map(|(diameter, angle)| Cone {
-                diameter: Some(self.diameter(reader, diameter)),
-                depth: None,
-                angle: Some(self.angle(reader, angle)),
-            }),
+            far_chamfer: hole
+                .exit
+                .map(|(diameter, angle)| self.cone(diameter, angle)),
         }
     }
 }
@@ -192,8 +147,8 @@ impl<'a> Reader<'a> {
 
     /// The hole that the dimensions of the sketch `profile` and what it draws
     /// state.
-    fn hole_profile(&self, profile: &records::Feature) -> Option<HoleProfile> {
-        if let Some(hole) = hole_sketch_construction(profile) {
+    fn hole_profile(&self, profile: &'a records::Feature) -> Option<DrawnHole<'a>> {
+        if let Some(hole) = drawn_hole(profile) {
             return Some(hole);
         }
         let context = self.context;
@@ -232,21 +187,25 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         .then(|| BTreeSet::from([CenterSource::Points]));
     let points = sketched.unwrap_or_else(|| reader.unread_picks("the positions of a hole"));
     let drawn = profile.and_then(|profile| reader.hole_profile(profile));
-    let bound = profile.and_then(|profile| Profile::new(&reader, profile));
+    let owner = profile.and_then(|profile| reader.context.features.get(&profile.id));
     let mut extent = None;
     let mut thread = None;
-    let shape = match (drawn, bound, profile) {
-        (Some(hole), Some(profile), _) => {
+    let shape = match (drawn, owner, profile) {
+        (Some(hole), Some(owner), _) => {
+            let mut sizes = Sizes {
+                reader: &mut reader,
+                owner,
+            };
             extent = Some(match hole.depth {
-                Some(depth) => Limit::Amount(profile.length(&mut reader, depth)),
+                Some(depth) => Limit::Amount(sizes.length(depth)),
                 None => Limit::ThroughAll,
             });
             thread = hole.thread.map(|(major, length)| ThreadSpec {
-                major_diameter: Some(profile.diameter(&mut reader, major)),
-                length: Some(ThreadLength::Blind(profile.length(&mut reader, length))),
+                major_diameter: Some(sizes.length(major)),
+                length: Some(ThreadLength::Blind(sizes.length(length))),
                 ..UNREAD_THREAD
             });
-            Some(HoleShape::Bore(profile.bore(&mut reader, &hole)))
+            Some(HoleShape::Bore(sizes.bore(&hole)))
         }
         (_, _, Some(profile)) => reader.sketch(&profile.id).map(HoleShape::Revolved),
         _ => None,
@@ -318,10 +277,16 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
                 Some((sketch?, major))
             })
             .collect::<Vec<_>>();
-        threads.dedup_by_key(|(_, major)| *major);
+        threads.dedup_by_key(|(_, major)| major.value);
         if let [(sketch, major)] = threads[..] {
-            let profile = Profile::new(&reader, sketch);
-            major_diameter = profile.map(|profile| profile.diameter(&mut reader, major));
+            if let Some(owner) = context.features.get(&sketch.id) {
+                let mut sizes = Sizes {
+                    reader: &mut reader,
+                    owner,
+                };
+                major_diameter = Some(sizes.length(major));
+                reader.inferred("definition.operation.value.spec.major_diameter");
+            }
         }
     }
     if major_diameter.is_none() {

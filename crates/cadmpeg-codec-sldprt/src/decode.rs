@@ -4137,7 +4137,7 @@ fn build_ir(
         &sketches,
         &histories,
     );
-    let derived_axes = crate::resolved_features::axes::bind_profile_revolution_axes(
+    crate::resolved_features::axes::bind_profile_revolution_axes(
         &mut ir.model.features,
         &histories,
         lanes,
@@ -4798,7 +4798,6 @@ fn build_ir(
         annotation_builder.field_exactness(&id, "of", Exactness::Derived)?;
     }
     let mut annotations = annotation_builder.build();
-    let mut travel = crate::history::extrude_direction::Travel::default();
     if solid {
         crate::metadata::mass_properties::append(ctx, &mut ir, &mut pmi_losses)?;
         let retained = crate::history::extrude_direction::retain_contradicted_directions(&mut ir);
@@ -4840,7 +4839,6 @@ fn build_ir(
             states.extrusions.join(", ")
         )));
         }
-        travel = retained.travel;
     }
     crate::resolved_features::projections::note_blend_edge_generators(
         &ir.model.features,
@@ -4865,8 +4863,7 @@ fn build_ir(
                 form_padding,
                 witnessed: crate::design_v11::Witnessed {
                     patterns: &walked_patterns,
-                    travel: &travel,
-                    axes: &derived_axes,
+                    planes: &plane_bindings,
                 },
                 datums: &design_history.datums,
                 configuration_datums: &design_history.configuration_datums,

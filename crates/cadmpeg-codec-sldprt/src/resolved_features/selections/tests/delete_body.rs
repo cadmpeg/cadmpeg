@@ -72,7 +72,7 @@ fn decode_and_validate_compact_delete_body_selection() {
     assert_eq!(selection.body_state_ids, [287]);
     assert_eq!(
         selection.mode,
-        Some(cadmpeg_ir::features::operation_settings::BodyRetentionMode::DeleteSelected)
+        Some(crate::records::BodyRetention::DeleteSelected)
     );
 
     assert!(selection.feature_ref.starts_with("sldprt:history:feature#"));

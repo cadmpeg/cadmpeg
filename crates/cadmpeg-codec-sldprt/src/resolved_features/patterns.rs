@@ -4,13 +4,13 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
+use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::axes::{
     compact_line_reference_directions, declared_line_reference_directions,
     linear_pattern_display_directions, temporary_axis_reference, typed_linear_pattern_dimensions,
-    TypedRun,
+    without_rounding, TypedRun,
 };
 use super::bindings::history_metadata_ids;
 use super::datums::PlaneFrame;
@@ -33,8 +33,8 @@ pub(crate) struct PatternOperands<'a> {
     /// The count and the spacing that its typed dimension objects name.
     pub(crate) run: Option<TypedRun<'a>>,
     /// The directions of its runs, in order.
-    pub(crate) directions: Vec<FeatureDirection3>,
-    pub(crate) axes: Vec<(FinitePoint3, UnitVector3)>,
+    pub(crate) directions: Vec<UnitVector3>,
+    pub(crate) axes: Vec<AxisValue>,
     /// The frames of its mirror plane.
     pub(crate) planes: Vec<PlaneFrame>,
     pub(crate) seeds: Vec<&'a Feature>,
@@ -98,6 +98,7 @@ pub(crate) fn pattern_operands<'a>(
                 let pattern = patterns.entry(record.id.clone()).or_default();
                 extend(&mut pattern.seeds, object.seed(identities, &records));
                 let axis = temporary_axis_reference(&lane.native_payload, start, end);
+                let axis = axis.map(|(origin, direction)| AxisValue { origin, direction });
                 extend(&mut pattern.axes, axis);
             } else if class == "moLPattern_c" {
                 let pattern = patterns.entry(record.id.clone()).or_default();
@@ -178,7 +179,7 @@ impl<'a> Object<'a> {
     }
 
     /// The one or two directions of the linear pattern.
-    fn directions(&self) -> Vec<FeatureDirection3> {
+    fn directions(&self) -> Vec<UnitVector3> {
         let payload = &self.lane.native_payload;
         let interval = u64_from_index(self.start)..u64_from_index(self.end);
         let declarations = self.lane.classes.iter().filter(|class| {
@@ -214,11 +215,11 @@ impl<'a> Object<'a> {
                 [spacing("D3"), spacing("D4")],
             ));
         }
-        let mut unique = Vec::<FeatureDirection3>::new();
+        let mut unique = Vec::<UnitVector3>::new();
         for direction in directions {
-            let direction = FeatureDirection3::from_unit_without_small_components(direction);
-            let parallel = |known: &FeatureDirection3| {
-                (known.get().dot(direction.get()).abs() - 1.0).abs() <= EPS_PATTERN_PARALLEL
+            let direction = without_rounding(direction);
+            let parallel = |known: &UnitVector3| {
+                (known.as_raw().dot(*direction.as_raw()).abs() - 1.0).abs() <= EPS_PATTERN_PARALLEL
             };
             if !unique.iter().any(parallel) {
                 unique.push(direction);

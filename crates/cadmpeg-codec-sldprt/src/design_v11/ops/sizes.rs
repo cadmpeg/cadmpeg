@@ -5,8 +5,9 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use super::Reader;
-use crate::history::literals::{parse_angle_rad, parse_length_mm};
+use crate::history::literals::{parse_angle_rad, parse_dimension_length_mm, parse_length_mm};
 use crate::records::FeatureContent;
+use cadmpeg_ir::scalar::Length;
 
 pub(super) const LENGTH: ValueKind = ValueKind::Quantity(Quantity::LENGTH);
 pub(super) const ANGLE: ValueKind = ValueKind::Quantity(Quantity::ANGLE);
@@ -130,6 +131,21 @@ impl<'a> Reader<'a> {
     ) -> Option<Dimension<Q>> {
         let Value(value) = self.value(name, kind, of)?;
         self.bind(name, kind, value)
+    }
+
+    /// The length that `operand` of the feature holds, where it is read, else
+    /// the one that its text shows.
+    pub(super) fn amount(&self, operand: &Dimension<Length>) -> Option<Length> {
+        let parameter = match operand {
+            Dimension::Literal(value) => return Some(*value),
+            Dimension::Parameter(parameter) => parameter,
+            Dimension::Negated(_) => return None,
+        };
+        let name = self.record.parameters.keys().find(|name| {
+            self.context.entries.owned(&self.feature.id, name.as_str()) == Some(parameter)
+        })?;
+        let Value(read) = self.value(name.as_str(), &LENGTH, Length::new)?;
+        read.or_else(|| parse_dimension_length_mm(&self.record.parameters[name]))
     }
 
     /// The operand that the dimension `D1` of the record holds, or its one

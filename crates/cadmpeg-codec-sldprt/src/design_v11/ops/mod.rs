@@ -37,6 +37,8 @@ pub(super) struct Out {
     /// The operands that a feature's record states and the operation does
     /// not.
     unread: Vec<(FeatureId, &'static str)>,
+    /// The fields whose value no record of their feature stores.
+    pub(super) inferred: Vec<(FeatureId, &'static str)>,
 }
 
 impl Out {
@@ -95,6 +97,12 @@ impl Reader<'_> {
         if self.out.unread.last() != Some(&unread) {
             self.out.unread.push(unread);
         }
+    }
+
+    /// State that the operation's field at `path` holds what no record of the
+    /// feature stores.
+    fn inferred(&mut self, path: &'static str) {
+        self.out.inferred.push((self.feature.id.clone(), path));
     }
 }
 

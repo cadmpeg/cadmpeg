@@ -17,7 +17,6 @@ use cadmpeg_ir::design::options::{NativeOptions, ProjectionDirection};
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picks, Selection, SetSelection,
 };
-use cadmpeg_ir::features::operation_settings::BodyRetentionMode;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::UnitVector3;
 
@@ -26,7 +25,7 @@ use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::modify::body_retention_mode;
-use crate::records::FeatureInputBodySelection;
+use crate::records::{BodyRetention, FeatureInputBodySelection};
 
 /// The body that the body path `path` names.
 fn body<O: MemberOrder>(path: &str) -> Option<Selection<O>> {
@@ -158,15 +157,13 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
 pub(super) fn delete_bodies(mut reader: Reader<'_>) -> FeatureOperation {
     let stored = reader.body_selection().cloned();
     let mode = match body_retention_mode(reader.record) {
-        None | Some(BodyRetentionMode::Unresolved) => {
-            stored.as_ref().and_then(|stored| stored.mode)
-        }
+        None | Some(BodyRetention::Unresolved) => stored.as_ref().and_then(|stored| stored.mode),
         stated => stated,
     };
     let retain = match mode {
-        Some(BodyRetentionMode::DeleteSelected) => Some(Retention::DeleteSelected),
-        Some(BodyRetentionMode::KeepSelected) => Some(Retention::KeepSelected),
-        Some(BodyRetentionMode::Unresolved) | None => {
+        Some(BodyRetention::DeleteSelected) => Some(Retention::DeleteSelected),
+        Some(BodyRetention::KeepSelected) => Some(Retention::KeepSelected),
+        Some(BodyRetention::Unresolved) | None => {
             reader.unread("which bodies a body deletion keeps");
             None
         }
@@ -216,10 +213,7 @@ pub(super) fn move_faces(mut reader: Reader<'_>) -> FeatureOperation {
             angle: reader.size(&ANGLE, Angle::new, "the angle of a face rotation"),
         },
         Some(direction) if distance => TransformStep::Translate {
-            direction: resolved(
-                UnitVector3::normalized_nonzero((*direction).into()),
-                &mut reader,
-            ),
+            direction: resolved(Some(*direction), &mut reader),
             distance: reader.size(&LENGTH, Length::new, "the distance of a face move"),
         },
         _ => {

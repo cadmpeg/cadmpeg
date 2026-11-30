@@ -13,6 +13,7 @@ use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Thickness};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::Exactness;
 
 use super::dressup::{dressed, unread};
 use super::{part_with_history, timeline_feature, typed_timeline};
@@ -409,4 +410,25 @@ fn a_size_of_the_wrong_kind_is_unread_and_binds_nothing() {
             );
         },
     );
+}
+
+/// The line along the axis of each `Revolve` of the part, which its record
+/// does not name.
+#[test]
+fn a_line_that_no_record_names_is_inferred() {
+    let part = crate::test_support::nist::ftc_06();
+    let exactness = part.source_fidelity().annotations.exactness();
+    for name in ["Revolve1", "Revolve2"] {
+        let feature = super::feature_named(part.ir(), name);
+        let Operation::Revolve(revolve) = &feature.definition.operation else {
+            panic!("{name} is no revolve");
+        };
+        assert_eq!(revolve.axis.as_ref().unwrap().inputs.len(), 1);
+        assert_eq!(
+            exactness[feature.id.as_str()]
+                .fields()
+                .get("definition.operation.value.axis.inputs"),
+            Some(&Exactness::Inferred)
+        );
+    }
 }
