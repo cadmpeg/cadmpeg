@@ -228,6 +228,7 @@ fn machined() -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     document.design.features = vec![
         native_feature(
@@ -497,6 +498,7 @@ fn switching_the_active_configuration_rebases_process_states() {
             overrides: Overrides::default(),
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
+            unstated: None,
             native_ref: None,
         });
     }

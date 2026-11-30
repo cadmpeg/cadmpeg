@@ -46,6 +46,7 @@ fn stale_current_state_marks_active_configuration() {
             status: EvaluationStatus::Stale,
             native_ref: None,
         }],
+        unstated: None,
     });
     let states = super::StaleStates::of(&ir, &[]);
     let arena = DecodeArena::new();

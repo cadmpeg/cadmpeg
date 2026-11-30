@@ -66,6 +66,7 @@ fn write_scoped<'a>(
         occurrences: std::collections::BTreeMap::new(),
         current: Vec::new(),
         unproduced: std::collections::BTreeSet::new(),
+        unstated: None,
     }));
     let plan = super::super::configuration_root::plan(
         &ir,

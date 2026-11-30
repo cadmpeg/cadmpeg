@@ -20,12 +20,21 @@ use crate::document::Design;
 use crate::features::{FeatureId, ParameterId};
 use crate::ids::ProductDefinitionId;
 
-/// One level of a member's place: the container, whether it is ordered, and
+/// What a container states of the order of its members (§5.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Order {
+    Ordered,
+    Unordered,
+    /// The container states none: one member may be before another.
+    Unstated,
+}
+
+/// One level of a member's place: the container, the order it states, and
 /// the member's index in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Step {
     pub(super) container: String,
-    pub(super) ordered: bool,
+    pub(super) order: Order,
     pub(super) index: usize,
 }
 
@@ -37,7 +46,8 @@ pub(super) struct History {
     /// The definition whose scope each root container belongs to.
     roots: BTreeMap<String, ProductDefinitionId>,
     /// The members of each container, in order where it is ordered.
-    members: BTreeMap<String, (bool, Vec<Member>)>,
+    members: BTreeMap<String, (Order, Vec<Member>)>,
+    /// The containers that state no rollback.
     unstated: BTreeSet<String>,
 }
 
@@ -52,15 +62,22 @@ impl History {
         let mut nested: BTreeMap<String, Step> = BTreeMap::new();
         for container in &design.containers {
             let id = container.id().as_str().to_owned();
-            let ordered = matches!(container, Container::Ordered { .. });
-            if matches!(container, Container::Ordered { rollback: None, .. }) {
+            let order = match container {
+                Container::Ordered { .. } => Order::Ordered,
+                Container::Unordered { .. } => Order::Unordered,
+                Container::Unstated { .. } => Order::Unstated,
+            };
+            if matches!(
+                container,
+                Container::Ordered { rollback: None, .. } | Container::Unstated { .. }
+            ) {
                 history.unstated.insert(id.clone());
             }
             let members: Vec<Member> = container_members(container).into_iter().cloned().collect();
             for (index, member) in members.iter().enumerate() {
                 let step = Step {
                     container: id.clone(),
-                    ordered,
+                    order,
                     index,
                 };
                 if let Member::Container(inner) = member {
@@ -70,7 +87,7 @@ impl History {
                 }
                 places.entry(member.clone()).or_insert(step);
             }
-            history.members.insert(id, (ordered, members));
+            history.members.insert(id, (order, members));
         }
         for scope in &design.scopes {
             for root in &scope.roots {
@@ -120,8 +137,8 @@ impl History {
         self.paths.get(member).map(Vec::as_slice)
     }
 
-    /// The members of a container, and whether it is ordered.
-    pub(super) fn members(&self, container: &str) -> Option<&(bool, Vec<Member>)> {
+    /// The members of a container, and the order it states of them.
+    pub(super) fn members(&self, container: &str) -> Option<&(Order, Vec<Member>)> {
         self.members.get(container)
     }
 
@@ -149,10 +166,10 @@ impl History {
                     .path(&Member::Container(container.clone()))
                     .map(<[Step]>::to_vec)
                     .unwrap_or_default();
-                let (ordered, members) = self.members.get(container.as_str())?;
+                let (order, members) = self.members.get(container.as_str())?;
                 steps.push(Step {
                     container: container.as_str().to_owned(),
-                    ordered: *ordered,
+                    order: *order,
                     index: members.len(),
                 });
                 Some((steps, false))
@@ -163,10 +180,10 @@ impl History {
                     .path(&Member::Container(container.clone()))
                     .map(<[Step]>::to_vec)
                     .unwrap_or_default();
-                let ordered = self.members.get(container.as_str())?.0;
+                let order = self.members.get(container.as_str())?.0;
                 steps.push(Step {
                     container: container.as_str().to_owned(),
-                    ordered,
+                    order,
                     index: 0,
                 });
                 Some((steps, false))
@@ -174,7 +191,8 @@ impl History {
         }
     }
 
-    /// Whether member `item` is at or before the state given by `steps`.
+    /// Whether member `item` is at or before the state given by `steps`, or
+    /// may be, where a container that holds both states no order.
     fn holds(&self, steps: &[Step], inclusive: bool, item: &Member) -> bool {
         let Some(own) = self.path(item) else {
             return false;
@@ -189,15 +207,18 @@ impl History {
             if mine.container != step.container {
                 return false;
             }
+            if mine.index != step.index && step.order == Order::Unstated {
+                return true;
+            }
             if level == last {
-                return if step.ordered {
-                    mine.index < step.index || (inclusive && mine.index == step.index)
-                } else {
-                    inclusive && mine.index == step.index
-                };
+                return (inclusive && mine.index == step.index)
+                    || (step.order == Order::Ordered && mine.index < step.index);
             }
             if mine.index != step.index {
-                return mine.index < step.index && steps[level..last].iter().all(|up| up.ordered);
+                return mine.index < step.index
+                    && steps[level..last]
+                        .iter()
+                        .all(|up| up.order != Order::Unordered);
             }
         }
         false
@@ -259,23 +280,24 @@ impl History {
     /// Every feature at or after a member's position in its container chain:
     /// the member and the later members of its container, and, through each
     /// ordered container above, the members after the container that holds
-    /// it.
+    /// it. Each member of a container that states no order may be after it.
     pub(super) fn features_from(&self, member: &Member) -> Vec<FeatureId> {
         let mut found = self.features_of(member);
         let Some(path) = self.path(member) else {
             return found;
         };
         for step in path.iter().rev() {
-            let Some((ordered, members)) = self.members.get(&step.container) else {
+            let Some((order, members)) = self.members.get(&step.container) else {
                 continue;
             };
-            if !ordered {
-                break;
-            }
-            let later = step
-                .index
-                .checked_add(1)
-                .and_then(|start| members.get(start..));
+            let later = match order {
+                Order::Ordered => step
+                    .index
+                    .checked_add(1)
+                    .and_then(|start| members.get(start..)),
+                Order::Unordered => break,
+                Order::Unstated => Some(members.as_slice()),
+            };
             for member in later.into_iter().flatten() {
                 found.extend(self.features_of(member));
             }

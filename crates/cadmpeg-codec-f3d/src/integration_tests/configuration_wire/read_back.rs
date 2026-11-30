@@ -275,6 +275,7 @@ fn authored_width(ir: &mut CadIr, rename: bool) -> cadmpeg_ir::features::Paramet
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     if rename {
         ir.design.parameters[0].name = Some(cadmpeg_core::nonblank_literal!("RenamedWidth"));

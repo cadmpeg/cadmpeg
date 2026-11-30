@@ -300,11 +300,11 @@ fn check_state_feature(
     }
     if let Some(record) = records.design.features.get(feature) {
         let configuration = state.configuration.as_ref().map(ConfigurationId::as_str);
+        let Some(definition) = records.design.definition_in(record, configuration, None) else {
+            return;
+        };
         let removal = matches!(
-            records
-                .design
-                .definition_in(record, configuration, None)
-                .operation,
+            &definition.operation,
             FeatureOperation::MaterialRemoval
                 | FeatureOperation::Unresolved {
                     family: OperationFamily::MaterialRemoval,

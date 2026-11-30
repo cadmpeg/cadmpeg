@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What a record with the mark `unstated` loses with a record it lists (§5.6).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{assert_no_dangling_reference, run, seed};
+use crate::topology::Unstated;
+use crate::CadIr;
+
+/// A scope that loses roots keeps its other roots in their order.
+#[test]
+fn a_scope_that_loses_a_root_keeps_its_other_roots() {
+    use crate::design::container::{Container, UnorderedKind};
+    use crate::design::scope::DesignScope;
+    use crate::validate::design::fixture::id;
+
+    let group = |key: &str| Container::Unordered {
+        id: id("container", key),
+        kind: UnorderedKind::Group,
+        members: BTreeSet::new(),
+    };
+    let mut ir = crate::validate::design::fixture::document();
+    let part: String = id("definition", "part");
+    let timeline: String = id("container", "timeline");
+    let shown: String = id("container", "shown");
+    let features = ir.design.features.clone();
+    ir.design.containers.push(group("shown"));
+    ir.design
+        .scopes
+        .iter_mut()
+        .find(|scope| scope.definition.as_str() == part)
+        .expect("the fixture's scope")
+        .roots
+        .push(id("container", "shown"));
+    ir.finalize();
+    assert_no_dangling_reference(&ir);
+
+    let (outcome, _) = run(&mut ir, seed("design", "containers", &shown));
+    assert!(outcome.dropped.is_empty(), "{outcome:?}");
+    assert_eq!(outcome.marked, BTreeSet::from([part.clone()]));
+    let scope = ir
+        .design
+        .scopes
+        .iter()
+        .find(|scope| scope.definition.as_str() == part)
+        .expect("the scope stays");
+    let roots: Vec<&str> = scope
+        .roots
+        .iter()
+        .map(crate::design::ids::ContainerId::as_str)
+        .collect();
+    assert_eq!(roots, [timeline.as_str()]);
+    assert_eq!(ir.design.features, features);
+    assert_no_dangling_reference(&ir);
+
+    let mut ir = crate::validate::design::fixture::document();
+    let other: String = id("definition", "other");
+    ir.design.containers.push(group("other"));
+    ir.design.scopes.push(DesignScope {
+        definition: id("definition", "other"),
+        roots: vec![id("container", "other")],
+        active_configuration: None,
+        active_arrangements: BTreeSet::new(),
+        occurrences: BTreeMap::new(),
+        current: Vec::new(),
+        unproduced: BTreeSet::new(),
+        unstated: None,
+    });
+    ir.finalize();
+    let (outcome, _) = run(
+        &mut ir,
+        seed("design", "containers", &id::<String>("container", "other")),
+    );
+    assert!(outcome.dropped.is_empty(), "{outcome:?}");
+    assert_eq!(outcome.marked, BTreeSet::from([other.clone()]));
+    assert!(ir
+        .design
+        .scopes
+        .iter()
+        .any(|scope| scope.definition.as_str() == other
+            && scope.roots.is_empty()
+            && scope.unstated == Some(Unstated::Members)));
+}
+
+/// The Error findings of `ir`.
+fn error_messages(ir: &CadIr) -> Vec<String> {
+    crate::validate::validate_neutral(ir, Vec::new())
+        .expect("validation runs")
+        .findings
+        .into_iter()
+        .filter(|finding| finding.severity >= crate::report::Severity::Error)
+        .map(|finding| finding.message)
+        .collect()
+}
+
+/// A scope and a configuration that lose a configuration keep the rest of
+/// what they state, and say that they do not state all of it.
+#[test]
+fn a_lost_configuration_marks_its_scope_and_the_configurations_it_is_the_parent_of() {
+    use crate::validate::design::fixture::{document, id};
+
+    let mut ir = document();
+    let before = ir.clone();
+    let base: String = id("configuration", "base");
+    let (outcome, _) = run(&mut ir, seed("design", "configurations", &base));
+    assert_eq!(
+        outcome.dropped,
+        BTreeSet::from([id("evaluation", "after-extrude")])
+    );
+    assert_eq!(
+        outcome.marked,
+        BTreeSet::from([id("definition", "part"), id("configuration", "large")])
+    );
+    let mut expected = before.design.clone();
+    expected.evaluations.remove(0);
+    expected.configurations.remove(0);
+    expected.configurations[0].parent = None;
+    expected.configurations[0].unstated = Some(Unstated::Members);
+    expected.scopes[0].active_configuration = None;
+    expected.scopes[0].unstated = Some(Unstated::Members);
+    assert_eq!(ir.design, expected);
+    assert_eq!(error_messages(&ir), Vec::<String>::new());
+}
+
+/// A definition that loses an occurrence keeps its other values, and the
+/// occurrence's prototype keeps all of its own.
+#[test]
+fn a_lost_occurrence_marks_the_definition_that_owns_it() {
+    use crate::validate::design::fixture::id;
+
+    let mut ir = crate::validate::design::fixture::document();
+    let placed: crate::ids::OccurrenceId = id("occurrence", "placed");
+    let owner = ir
+        .model
+        .product_definitions
+        .iter()
+        .position(crate::products::ProductDefinition::is_root)
+        .expect("the document's root");
+    ir.model.product_definitions[owner]
+        .occurrences
+        .push(placed.clone());
+    ir.model.occurrences.push(crate::products::Occurrence::new(
+        placed,
+        id("definition", "part"),
+        None,
+    ));
+    assert_eq!(error_messages(&ir), Vec::<String>::new());
+    let mut expected = ir.model.product_definitions.clone();
+    let lost = expected[owner].occurrences.remove(0);
+    expected[owner].unstated = Some(Unstated::Members);
+    let design = ir.design.clone();
+    let (outcome, _) = run(&mut ir, seed("model", "occurrences", lost.as_str()));
+    assert!(outcome.dropped.is_empty(), "{outcome:?}");
+    assert_eq!(
+        outcome.marked,
+        BTreeSet::from([expected[owner].id.as_str().to_owned()])
+    );
+    assert_eq!(ir.model.product_definitions, expected);
+    assert_eq!(ir.design, design);
+    assert_eq!(error_messages(&ir), Vec::<String>::new());
+}
+
+/// A lost body takes its topology, and its definition and its scope keep
+/// the rest and are marked: no feature, container or parameter goes.
+#[test]
+fn a_lost_body_marks_its_definition_and_its_scope() {
+    let mut ir = crate::validate::design::fixture::document();
+    let body = ir.geometry.bodies[0].id.as_str().to_owned();
+    let before = ir.design.clone();
+    run(&mut ir, seed("geometry", "bodies", &body));
+    assert!(ir.geometry.regions.is_empty() && ir.geometry.edges.is_empty());
+    assert!(ir.geometry.surfaces.is_empty() && ir.geometry.points.is_empty());
+    assert_eq!(ir.design.features, before.features);
+    assert_eq!(ir.design.containers, before.containers);
+    assert_eq!(ir.design.configurations, before.configurations);
+    let mut scope = before.scopes[0].clone();
+    scope.current[0].bodies.clear();
+    scope.unstated = Some(Unstated::Members);
+    assert_eq!(ir.design.scopes, [scope]);
+    assert!(ir
+        .model
+        .product_definitions
+        .iter()
+        .any(|definition| definition.unstated.is_some() && definition.bodies.is_empty()));
+    assert_eq!(error_messages(&ir), Vec::<String>::new());
+}

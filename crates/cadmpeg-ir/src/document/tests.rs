@@ -813,6 +813,7 @@ fn a_document_with_records_of_an_excluded_class_reads_and_names_each_arena() {
         occurrences: std::collections::BTreeMap::new(),
         current: Vec::new(),
         unproduced: std::collections::BTreeSet::new(),
+        unstated: None,
     });
     assert_eq!(
         ir.populated_arena(ArenaClass::Design)
