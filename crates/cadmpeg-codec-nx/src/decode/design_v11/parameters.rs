@@ -21,7 +21,6 @@ use cadmpeg_ir::design::expr::{
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::projection::fields::{ModelParameterField, ParameterField};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
@@ -31,6 +30,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
 use crate::loss::NxLossCode;
+use crate::native::operation::Operation;
 
 /// One expression the design states, with the parameter id its record mints.
 struct Row {
@@ -48,11 +48,12 @@ struct Row {
 /// them. The owner is the record the expression names, and only when that
 /// record is a history feature; every other expression is a user parameter
 /// of the scope.
-pub(super) fn project(
-    ir: &mut CadIr,
+pub(super) fn state(
+    ir: &CadIr,
+    operations: &[Operation],
     definition: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
-) -> Result<(), NativeConvertError> {
+) -> Result<Vec<DesignParameter>, NativeConvertError> {
     let places = match ir.native.namespace("nx") {
         Some(namespace) => crate::native::om::expression_places(namespace)?,
         None => BTreeMap::new(),
@@ -61,12 +62,9 @@ pub(super) fn project(
         Some(namespace) => crate::native::om::stated_expressions(namespace)?,
         None => Vec::new(),
     };
-    let history = ir
-        .model
-        .features
+    let history = operations
         .iter()
-        .filter(|feature| super::is_history(feature))
-        .map(|feature| feature.id.clone())
+        .map(|operation| &operation.id)
         .collect::<BTreeSet<_>>();
     let mut rows = Vec::with_capacity(expressions.len());
     for expression in expressions {
@@ -145,39 +143,7 @@ pub(super) fn project(
             native_ref: Some(native_ref),
         });
     }
-    ir.design.parameters.extend(parameters);
-    ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(())
-}
-
-/// The model parameter fields whose exactness the design field carries.
-/// Both records are filled from the same expression read: the declared unit
-/// is the header token, and the names a formula resolves are those of the
-/// expressions in its table, which is the equations owner on the model.
-#[deny(clippy::wildcard_enum_match_arm)]
-pub(super) fn inputs(field: ParameterField) -> &'static [ModelParameterField] {
-    match field {
-        ParameterField::Name => &[ModelParameterField::Name],
-        ParameterField::Owner => &[ModelParameterField::Owner],
-        ParameterField::Kind | ParameterField::Unit => &[ModelParameterField::Properties],
-        ParameterField::Definition => &[
-            ModelParameterField::ExpressionText,
-            ModelParameterField::Properties,
-            ModelParameterField::Owner,
-        ],
-        ParameterField::Value => &[
-            ModelParameterField::ExpressionText,
-            ModelParameterField::Properties,
-        ],
-        ParameterField::NativeRef | ParameterField::Position => &[ModelParameterField::NativeRef],
-        ParameterField::Scope
-        | ParameterField::Display
-        | ParameterField::Tolerance
-        | ParameterField::Decimals
-        | ParameterField::Comment
-        | ParameterField::NativeOptions
-        | ParameterField::SourceSettings => &[],
-    }
+    Ok(parameters)
 }
 
 /// A parameter's declared quantity and unit, from its expression header.

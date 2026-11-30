@@ -60,6 +60,37 @@ fn split(key: &str, ordinal: u64) -> LegacyFeature {
     feature(key, ordinal, operation)
 }
 
+/// The split these fixtures build, stated as the record the decoder notes.
+fn split_records(ir: &CadIr) -> BTreeMap<String, crate::feature::operation::Operation> {
+    use cadmpeg_ir::features::direct_edit::SplitBodyTool;
+    use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
+    let mut operations = BTreeMap::new();
+    for feature in &ir.model.features {
+        let FeatureDefinition::Operation(FeatureOperation::SplitBody {
+            targets: BodySelection::Native(target),
+            tool: SplitBodyTool::Faces(FaceSelection::Native(surface)),
+            extend_tool,
+        }) = feature.evaluation.definition()
+        else {
+            continue;
+        };
+        let Some(key) = feature.native_ref.clone() else {
+            continue;
+        };
+        operations.insert(
+            key,
+            crate::feature::operation::Operation::SplitBody {
+                targets: crate::feature::maps::BodyOperand::one(target.clone()),
+                tool: crate::feature::operation::SplitTool::Surface {
+                    native: surface.clone(),
+                },
+                extend: *extend_tool,
+            },
+        );
+    }
+    operations
+}
+
 fn sketch(key: &str, ordinal: u64) -> LegacyFeature {
     feature(
         key,
@@ -226,13 +257,18 @@ fn project_with_evidence(
     let (ctx, root) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let mut fidelity = cadmpeg_ir::SourceFidelity::for_root(root);
     let mut losses = Vec::new();
+    let operations = split_records(ir);
+    let reads = super::super::Reads {
+        operations: &operations,
+        ..super::super::Reads::EMPTY
+    };
     super::super::project(
         &ctx,
         ir,
         &crate::feature::FeatureInventory::default(),
         &no_sketches(),
         super::super::ParameterRecords::default(),
-        super::super::Reads::EMPTY,
+        reads,
         &mut losses,
     )
     .expect("projection");

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{NameKind, TopoName};
@@ -9,20 +9,20 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SymmetricMeasure};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
+use cadmpeg_ir::ids::EdgeId;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{
+    Angle, Length, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
+};
 use cadmpeg_ir::units::UnitVector3;
-use serde_json::Value;
 
 use super::*;
-
-fn legacy(kind: &str, value: Value) -> LegacyOperation {
-    let fields = serde_json::Map::from_iter([
-        ("kind".to_owned(), Value::String(kind.to_owned())),
-        ("value".to_owned(), value),
-    ]);
-    json::from_value(Value::Object(fields)).expect("synthetic operation")
-}
+use crate::decode::operation::{
+    Chamfer, Effect, Extrude, ExtrudeExtent, Faces, Helix, HelixAxis, Hole, HoleForm,
+    HolePlacement, Operand, PlaneFrame, Profile, RevolutionAxis, Revolve, Round, Thicken,
+    ThickenSide, Travel,
+};
 
 fn feature(key: u32) -> FeatureId {
     FeatureId::mint(format!("creo:model:feature#{key}")).expect("feature id")
@@ -80,41 +80,71 @@ fn sketch_feature() -> FeatureId {
     feature(40)
 }
 
-fn with_stated<T>(run: impl FnOnce(&Stated<'_>) -> T) -> T {
+fn project(operation: Operation) -> Projected {
     let names = names();
-    let sketch = sketch();
     let frame = frame();
+    let record = FeatureRecord {
+        native_ref: Some("creo:depdb:curve_expression#active-7-1".to_owned()),
+        ..FeatureRecord::new(feature(50), operation)
+    };
+    let sections = [crate::decode::section::test_support::section(
+        &sketch(),
+        Vec::new(),
+        Vec::new(),
+    )];
+    let scan = crate::test_support::empty_container_scan();
+    let owners = Owners::new(&scan, &[&record], &sections).expect("owners");
     let stated = Stated {
-        sketches: BTreeMap::from([(&sketch, Some(&frame))]),
+        frames: BTreeMap::from([(&sections[0].id, Some(&frame))]),
+        owners: &owners,
         names: &names,
     };
-    run(&stated)
-}
-
-fn project(operation: &LegacyOperation) -> Option<FeatureOperation> {
-    let projected = with_stated(|stated| typed(operation, &feature(50), stated))?;
-    let wire = json::to_value(&projected).expect("v11 wire");
+    let projected = super::operation(&record, &stated).expect("operation");
+    let wire = json::to_value(&projected.operation).expect("v11 wire");
     let read: FeatureOperation = json::from_value(wire).expect("v11 read");
-    assert_eq!(projected, read);
-    Some(projected)
+    assert_eq!(projected.operation, read);
+    projected
 }
 
-fn extrude(direction: &Value, extent: &Value) -> LegacyOperation {
-    legacy(
-        "extrude",
-        json!({
-            "profile": {"kind": "planar", "value": {"kind": "sketch", "value": "creo:model:sketch#40"}},
-            "direction": direction,
-            "start": {"kind": "profile_plane"},
-            "extent": extent,
-            "op": "join",
-            "solid": true,
-        }),
-    )
+fn extrude(direction: [f64; 3], extent: ExtrudeExtent) -> Operation {
+    Operation::Extrude(Extrude {
+        profile: Profile::Sketch(sketch()),
+        travel: Travel::new(direction),
+        extent: Some(extent),
+        effect: Effect::Join,
+        solid: Some(true),
+    })
 }
 
-fn blind(length: f64) -> Value {
-    json!({"termination": {"kind": "blind", "length": length}})
+fn depth(value: f64) -> NonZeroLength {
+    NonZeroLength::new(value).expect("depth")
+}
+
+fn positive(value: f64) -> PositiveLength {
+    PositiveLength::new(value).expect("length")
+}
+
+fn along(value: [f64; 3]) -> FeatureDirection3 {
+    FeatureDirection3::new(Vector3::from(value)).expect("direction")
+}
+
+/// The edge 9, or the face 7, in the result of feature 10.
+fn generated<I>(id: u32) -> Operand<I> {
+    Operand::Generated {
+        entities: vec![(feature(10), id)],
+        native: NonBlankString::new("creo:allfeatur:edgs_affected#50:9".to_owned())
+            .expect("record"),
+    }
+}
+
+fn from_feature_10(kind: NameKind) -> PickTarget {
+    PickTarget::Entity(TopoName::Generated {
+        kind,
+        feature: feature(10),
+        role: None,
+        generator: None,
+        index: None,
+    })
 }
 
 fn length(value: f64) -> Dimension<Length> {
@@ -123,11 +153,12 @@ fn length(value: f64) -> Dimension<Length> {
 
 #[test]
 fn an_extrude_travels_along_its_section_normal_from_the_section_plane() {
-    let operation = extrude(
-        &json!({"kind": "explicit", "vector": [0.0, 0.0, -1.0]}),
-        &json!({"kind": "one_sided", "side": blind(12.5)}),
-    );
-    let Some(FeatureOperation::Extrude(extrude)) = project(&operation) else {
+    let projected = project(extrude(
+        [0.0, 0.0, -1.0],
+        ExtrudeExtent::OneSided(depth(12.5)),
+    ));
+    assert!(!projected.partial);
+    let FeatureOperation::Extrude(extrude) = projected.operation else {
         panic!("extrude");
     };
     assert!(matches!(
@@ -163,10 +194,13 @@ fn an_extrude_travels_along_its_section_normal_from_the_section_plane() {
 #[test]
 fn a_second_side_is_measured_against_the_travel() {
     let operation = extrude(
-        &json!({"kind": "explicit", "vector": [0.0, 0.0, 2.0]}),
-        &json!({"kind": "two_sided", "first": blind(8.0), "second": blind(3.0)}),
+        [0.0, 0.0, 2.0],
+        ExtrudeExtent::TwoSided {
+            first: depth(8.0),
+            second: depth(3.0),
+        },
     );
-    let Some(FeatureOperation::Extrude(extrude)) = project(&operation) else {
+    let FeatureOperation::Extrude(extrude) = project(operation).operation else {
         panic!("extrude");
     };
     assert_eq!(
@@ -185,57 +219,9 @@ fn a_second_side_is_measured_against_the_travel() {
 }
 
 #[test]
-fn a_two_sided_revolve_measures_its_second_side_against_the_axis() {
-    let operation = legacy(
-        "revolve",
-        json!({
-            "construction": {
-                "kind": "resolved",
-                "value": {
-                    "profile": {"kind": "sketch", "value": "creo:model:sketch#40"},
-                    "axis": {"origin": [0.0, 0.0, 0.0], "direction": [0.0, 1.0, 0.0]},
-                    "extent": {
-                        "kind": "two_sided",
-                        "first": {"kind": "angle", "angle": 2.0},
-                        "second": {"kind": "angle", "angle": 1.0},
-                    },
-                    "solid": true,
-                },
-            },
-            "op": "new_body",
-        }),
-    );
-    let Some(FeatureOperation::Revolve(revolve)) = project(&operation) else {
-        panic!("revolve");
-    };
-    assert_eq!(
-        revolve.span,
-        Some(Span::Between {
-            start: Box::new(Limit::Amount(Dimension::Literal(
-                Angle::new(1.0).expect("angle")
-            ))),
-            end: Box::new(Limit::Amount(Dimension::Literal(
-                Angle::new(2.0).expect("angle")
-            ))),
-        })
-    );
-    assert!(
-        revolve
-            .axis
-            .as_ref()
-            .is_some_and(|axis| !axis.inputs.is_empty()),
-        "{:?}",
-        revolve.axis
-    );
-}
-
-#[test]
 fn a_symmetric_depth_is_the_total() {
-    let operation = extrude(
-        &json!({"kind": "explicit", "vector": [0.0, 0.0, 1.0]}),
-        &json!({"kind": "symmetric", "side": blind(6.0)}),
-    );
-    let Some(FeatureOperation::Extrude(extrude)) = project(&operation) else {
+    let operation = extrude([0.0, 0.0, 1.0], ExtrudeExtent::Symmetric(depth(6.0)));
+    let FeatureOperation::Extrude(extrude) = project(operation).operation else {
         panic!("extrude");
     };
     assert_eq!(
@@ -248,63 +234,70 @@ fn a_symmetric_depth_is_the_total() {
 }
 
 #[test]
-fn a_travel_off_the_section_normal_or_a_drafted_side_is_unstated() {
-    let operation = extrude(
-        &json!({"kind": "explicit", "vector": [0.0, 1.0, 1.0]}),
-        &json!({"kind": "one_sided", "side": {"termination": {"kind": "blind", "length": 4.0}, "draft": 0.1}}),
-    );
-    let Some(FeatureOperation::Extrude(extrude)) = project(&operation) else {
+fn a_travel_off_the_section_normal_is_unstated_and_marked() {
+    let projected = project(extrude(
+        [0.0, 1.0, 1.0],
+        ExtrudeExtent::OneSided(depth(4.0)),
+    ));
+    assert!(projected.partial);
+    let FeatureOperation::Extrude(extrude) = projected.operation else {
         panic!("extrude");
     };
     assert_eq!(extrude.direction, None);
-    assert_eq!(extrude.span, None);
-    assert_eq!(extrude.origin, None);
 }
 
 #[test]
-fn an_extrude_with_no_operand_read_stays_unresolved() {
-    let operation = legacy(
-        "extrude",
-        json!({
-            "profile": {"kind": "planar", "value": {"kind": "unresolved", "value": "creo:model:feature#50"}},
-            "direction": {"kind": "profile_normal"},
-            "start": {"kind": "profile_plane"},
-            "extent": {"kind": "one_sided", "side": {"termination": {"kind": "unresolved"}}},
-            "op": "unresolved",
-        }),
-    );
-    assert_eq!(project(&operation), None);
+fn an_extrude_with_no_operand_read_is_an_extrude_with_no_operand_stated() {
+    let projected = project(Operation::Extrude(Extrude {
+        profile: Profile::Unread,
+        travel: Travel::Unread,
+        extent: None,
+        effect: Effect::Unread,
+        solid: None,
+    }));
+    assert!(projected.partial);
+    let FeatureOperation::Extrude(extrude) = projected.operation else {
+        panic!("extrude");
+    };
+    assert!(matches!(extrude.profile.picks, Picks::Unread));
+    assert_eq!(extrude.direction, None);
+    assert_eq!(extrude.origin, None);
+    assert_eq!(extrude.span, None);
+    assert_eq!(extrude.output.body, None);
+    assert_eq!(extrude.output.boolean, None);
 }
 
 #[test]
 fn a_revolve_states_its_axis_and_angle() {
-    let operation = legacy(
-        "revolve",
-        json!({
-            "construction": {
-                "kind": "resolved",
-                "value": {
-                    "profile": {"kind": "sketch", "value": "creo:model:sketch#40"},
-                    "axis": {"origin": [0.0, 0.0, 0.0], "direction": [0.0, 1.0, 0.0]},
-                    "extent": {"kind": "one_sided", "termination": {"kind": "angle", "angle": 1.5}},
-                    "solid": true,
-                },
-            },
-            "op": "new_body",
-        }),
-    );
-    let Some(FeatureOperation::Revolve(revolve)) = project(&operation) else {
+    let revolve = |angle: Option<f64>| {
+        project(Operation::Revolve(Revolve {
+            profile: Profile::Sketch(sketch()),
+            axis: Some(RevolutionAxis {
+                origin: FinitePoint3::ZERO,
+                direction: along([0.0, 2.0, 0.0]),
+            }),
+            angle: angle.and_then(PositiveAngle::new),
+            effect: Effect::NewBody,
+            solid: Some(true),
+        }))
+    };
+    let projected = revolve(Some(1.5));
+    assert!(!projected.partial);
+    let FeatureOperation::Revolve(stated) = projected.operation else {
         panic!("revolve");
     };
+    let axis = stated.axis.expect("axis");
     assert_eq!(
-        revolve
-            .axis
-            .and_then(|axis| axis.resolved)
-            .map(|axis| axis.direction),
+        axis.resolved.map(|axis| axis.direction),
         Some(unit([0.0, 1.0, 0.0]))
     );
     assert_eq!(
-        revolve.span,
+        axis.inputs.len(),
+        1,
+        "the reference of the axis is not read"
+    );
+    assert_eq!(
+        stated.span,
         Some(Span::Between {
             start: Box::new(Limit::AtOrigin),
             end: Box::new(Limit::Amount(Dimension::Literal(
@@ -312,149 +305,119 @@ fn a_revolve_states_its_axis_and_angle() {
             ))),
         })
     );
-    assert_eq!(revolve.output.boolean, Some(Boolean::NewBody));
+    assert_eq!(stated.output.boolean, Some(Boolean::NewBody));
+    assert!(revolve(None).partial);
 }
 
 #[test]
 fn a_round_picks_its_edges_by_their_producing_feature() {
-    let operation = legacy(
-        "fillet",
-        json!({"groups": [{
-            "edges": {"kind": "resolved", "value": {"edges": ["creo:visibgeom:edge#9"], "native": "creo:allfeatur:edgs_affected#50:9"}},
-            "radius": {"kind": "constant", "radius": 2.0},
-        }]}),
-    );
-    let Some(FeatureOperation::Fillet(fillet)) = project(&operation) else {
-        panic!("fillet");
+    let current = Operand::Current {
+        entities: vec![EdgeId::mint("creo:visibgeom:edge#9").expect("edge id")],
+        native: "creo:allfeatur:edgs_affected#50:9".to_owned(),
     };
-    let FilletSet::Edges { edges, section, .. } = &fillet.sets[0] else {
-        panic!("edge set");
-    };
-    assert_eq!(
-        section.size,
-        Some(FilletSize::Radius(Dimension::Literal(
-            PositiveLength::new(2.0).expect("radius")
-        )))
-    );
-    let Picks::Named(picks) = &edges.picks else {
-        panic!("named edges");
-    };
-    let pick = &picks.as_slice()[0];
-    assert_eq!(
-        pick.target,
-        PickTarget::Entity(TopoName::Generated {
-            kind: NameKind::Edge,
-            feature: feature(10),
-            role: None,
-            generator: None,
-            index: None,
-        })
-    );
-    assert_eq!(pick.native, Some(super::super::names::native(9)));
-    assert!(edges.native.is_some());
-}
-
-#[test]
-fn a_round_picks_the_edges_a_preceding_feature_generates_by_name() {
-    let edges = cadmpeg_ir::features::selections::EdgeSelection::generated(
-        vec![cadmpeg_ir::features::selections::GeneratedEdgeRef::new(
-            feature(10),
-            "curve#9".to_owned(),
-        )
-        .expect("edge")],
-        "creo:allfeatur:edgs_affected#50:9".to_owned(),
-    )
-    .expect("generated edges");
-    let operation = legacy(
-        "fillet",
-        json!({"groups": [{
-            "edges": json::to_value(&edges).expect("edges"),
-            "radius": {"kind": "constant", "radius": 2.0},
-        }]}),
-    );
-    let Some(FeatureOperation::Fillet(fillet)) = project(&operation) else {
-        panic!("fillet");
-    };
-    let FilletSet::Edges { edges, .. } = &fillet.sets[0] else {
-        panic!("edge set");
-    };
-    let Picks::Named(picks) = &edges.picks else {
-        panic!("named edges");
-    };
-    assert_eq!(
-        picks.as_slice()[0].target,
-        PickTarget::Entity(TopoName::Generated {
-            kind: NameKind::Edge,
-            feature: feature(10),
-            role: None,
-            generator: None,
-            index: None,
-        })
-    );
-    assert!(edges.native.is_some());
-}
-
-#[test]
-fn a_merge_is_not_typed_while_its_role_codes_are_unread() {
-    let faces = cadmpeg_ir::features::selections::FaceSelection::generated(
-        vec![cadmpeg_ir::features::selections::GeneratedFaceRef::new(
-            feature(10),
-            "surface#7".to_owned(),
-        )
-        .expect("face")],
-        "creo:allfeatur:quilts#50:3".to_owned(),
-    )
-    .expect("generated faces");
-    for faces in [
-        faces,
-        cadmpeg_ir::features::selections::FaceSelection::Native(
-            "creo:allfeatur:quilts#50:3".to_owned(),
-        ),
-    ] {
-        let operation = LegacyOperation::KnitSurface {
-            faces,
-            merge_entities: Some(true),
-            create_solid: Some(false),
-            gap_tolerance: None,
+    for edges in [current, generated(9)] {
+        let projected = project(Operation::Round(Round {
+            edges,
+            radius: Some(positive(2.0)),
+        }));
+        assert!(!projected.partial);
+        let FeatureOperation::Fillet(fillet) = projected.operation else {
+            panic!("fillet");
         };
-        assert_eq!(project(&operation), None);
+        let FilletSet::Edges { edges, section, .. } = &fillet.sets[0] else {
+            panic!("edge set");
+        };
+        assert_eq!(
+            section.size,
+            Some(FilletSize::Radius(Dimension::Literal(positive(2.0))))
+        );
+        let Picks::Named(picks) = &edges.picks else {
+            panic!("named edges");
+        };
+        let pick = &picks.as_slice()[0];
+        assert_eq!(pick.target, from_feature_10(NameKind::Edge));
+        assert_eq!(pick.native, Some(super::super::names::native(9)));
+        assert!(edges.native.is_some());
     }
 }
 
 #[test]
-fn a_hole_starts_on_a_face_its_own_feature_makes_by_native_name() {
-    use cadmpeg_ir::features::holes;
-    let operation = LegacyOperation::Hole {
-        profile: None,
-        profile_filter: None,
-        face: Some(cadmpeg_ir::features::selections::FaceSelection::Native(
-            "creo:visibgeom:surface#8".to_owned(),
-        )),
-        direction: None,
-        placements: Some(vec![holes::HolePlacement::Directed {
-            position: FinitePoint3::ZERO,
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(
-                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-            )
-            .expect("direction"),
-        }]),
-        shape: holes::HoleShape::new(
-            holes::HoleConstruction::Form {
-                kind: holes::HoleKind::Simple,
-                specification: None,
-            },
-            None,
-            PositiveLength::new(5.0),
-        )
-        .expect("shape"),
-        extent: Some(cadmpeg_ir::features::extents::LinearTermination::Blind {
-            length: cadmpeg_ir::scalar::NonZeroLength::new(10.0).expect("depth"),
-        }),
-        bottom: Some(holes::HoleBottom::Flat),
-        taper_angle: None,
-        allow_multi_profile_faces: None,
+fn an_edge_treatment_whose_size_is_not_read_is_marked() {
+    let round = project(Operation::Round(Round {
+        edges: Operand::Unread,
+        radius: None,
+    }));
+    assert!(round.partial);
+    let FeatureOperation::Fillet(fillet) = round.operation else {
+        panic!("fillet");
     };
-    let Some(FeatureOperation::Hole(hole)) = project(&operation) else {
+    assert!(matches!(
+        &fillet.sets[..],
+        [FilletSet::Edges { edges, section, .. }]
+            if matches!(edges.picks, Picks::Unread) && section.size.is_none()
+    ));
+    let chamfer = |distance| {
+        project(Operation::Chamfer(Chamfer {
+            edges: generated(9),
+            distance,
+        }))
+        .partial
+    };
+    assert!(chamfer(None));
+    assert!(!chamfer(Some(positive(1.0))));
+}
+
+#[test]
+fn a_merge_is_not_typed_while_its_role_codes_are_unread() {
+    let merge = |faces: Faces| match project(Operation::Merge { faces }).operation {
+        FeatureOperation::Native {
+            kind,
+            native_options,
+            ..
+        } => {
+            assert_eq!(kind.as_str(), "creo:merge");
+            native_options
+        }
+        other => panic!("no native operation: {other:?}"),
+    };
+    for (faces, picks) in [
+        (generated(7), true),
+        (
+            Faces::Native("creo:allfeatur:quilts#50:3".to_owned()),
+            false,
+        ),
+    ] {
+        let options = merge(faces);
+        let [NativeOption::Selection(faces)] = options.values().collect::<Vec<_>>()[..] else {
+            panic!("one selection: {options:?}");
+        };
+        assert_eq!(matches!(faces.picks, Picks::Named(_)), picks);
+        assert!(faces.native.is_some());
+    }
+    assert!(merge(Faces::Unread).is_empty());
+}
+
+#[test]
+fn a_hole_starts_on_a_face_its_own_feature_makes_by_native_name() {
+    let projected = project(Operation::Hole(Hole {
+        entry: Some(Faces::Native("creo:visibgeom:surface#8".to_owned())),
+        placements: vec![
+            HolePlacement::Directed {
+                position: FinitePoint3::ZERO,
+                direction: along([0.0, 0.0, 1.0]),
+            },
+            HolePlacement::Axis {
+                origin: FinitePoint3::ZERO,
+                axis: along([0.0, 0.0, 1.0]),
+            },
+        ],
+        form: HoleForm::Simple,
+        diameter: Some(positive(5.0)),
+        depth: Some(depth(10.0)),
+        flat_bottom: true,
+    }));
+    assert!(projected.partial, "the drilling sense is not established");
+    let FeatureOperation::Hole(hole) = projected.operation else {
         panic!("hole");
     };
     let start = hole.start.as_ref().expect("start face");
@@ -465,7 +428,21 @@ fn a_hole_starts_on_a_face_its_own_feature_makes_by_native_name() {
         picks.as_slice()[0].target,
         PickTarget::Native { within: None }
     );
-    assert!(matches!(hole.positions, HolePositions::Placed(ref points) if points.len() == 1));
+    let HolePositions::Placed(points) = &hole.positions else {
+        panic!("placed points");
+    };
+    assert_eq!(
+        points
+            .iter()
+            .map(|point| point.resolved)
+            .collect::<Vec<_>>(),
+        [Some(FinitePoint3::ZERO), None],
+        "a point of the axis is not the position"
+    );
+    assert!(matches!(
+        hole.native_options.values().collect::<Vec<_>>()[..],
+        [NativeOption::List(axes)] if axes.len() == 2
+    ));
     assert_eq!(hole.direction, None);
     let HoleShape::Bore(bore) = &hole.shape else {
         panic!("bore");
@@ -476,16 +453,13 @@ fn a_hole_starts_on_a_face_its_own_feature_makes_by_native_name() {
 
 #[test]
 fn a_datum_plane_states_its_frame() {
-    use cadmpeg_ir::math::{Point3, Vector3};
-    let operation = LegacyOperation::DatumPlane {
-        frame: cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
-            Point3::new(0.0, 0.0, 5.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("frame"),
-    };
-    let Some(FeatureOperation::Datum(datum)) = project(&operation) else {
+    let projected = project(Operation::DatumPlane(PlaneFrame::new(
+        Point3::new(0.0, 0.0, 5.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )));
+    assert!(!projected.partial);
+    let FeatureOperation::Datum(datum) = projected.operation else {
         panic!("datum");
     };
     let cadmpeg_ir::design::ops::datum::DatumElement::Plane(plane) = &datum.element else {
@@ -501,4 +475,126 @@ fn a_datum_plane_states_its_frame() {
         plane.resolved.as_ref().map(|plane| plane.normal),
         Some(unit([0.0, 0.0, 1.0]))
     );
+}
+
+#[test]
+fn a_draft_states_its_neutral_face() {
+    let projected = project(Operation::Draft {
+        neutral: generated(7),
+    });
+    assert!(projected.partial);
+    let FeatureOperation::Draft(draft) = projected.operation else {
+        panic!("draft");
+    };
+    let neutral = draft.neutral.expect("neutral plane");
+    let [input] = neutral.inputs.as_slice() else {
+        panic!("one input");
+    };
+    let Some(cadmpeg_ir::design::construction::InputReference::Picks(face)) = &input.reference
+    else {
+        panic!("a picked face");
+    };
+    assert!(matches!(
+        &face.picks,
+        Picks::Named(picks) if picks.as_slice()[0].target == from_feature_10(NameKind::Face)
+    ));
+}
+
+#[test]
+fn a_thicken_goes_to_the_side_the_record_states() {
+    use cadmpeg_ir::design::options::{Thickness, WallSide};
+    for (stored, side) in [
+        (ThickenSide::Forward, WallSide::Outside),
+        (ThickenSide::Reverse, WallSide::Inside),
+    ] {
+        let projected = project(Operation::Thicken(Thicken {
+            faces: generated(7),
+            offset: Some((positive(3.0), stored)),
+        }));
+        assert!(projected.partial);
+        let FeatureOperation::Thicken(thicken) = projected.operation else {
+            panic!("thicken");
+        };
+        assert_eq!(
+            thicken.thickness,
+            Some(Thickness::OneSide {
+                value: Some(Dimension::Literal(positive(3.0))),
+                side: Some(side),
+            })
+        );
+    }
+}
+
+/// A helix of two turns: the side it turns to as it advances along its axis.
+#[test]
+fn a_helix_states_its_rise_and_its_hand() {
+    use cadmpeg_ir::design::ops::surface::CurveDefinition;
+    use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape};
+    use cadmpeg_ir::design::options::Hand;
+    for (pitch, clockwise, hand) in [
+        (5.0, false, Hand::Right),
+        (5.0, true, Hand::Left),
+        (-5.0, false, Hand::Left),
+        (-5.0, true, Hand::Right),
+    ] {
+        let projected = project(Operation::Helix(Helix {
+            axis: HelixAxis::Placed {
+                origin: FinitePoint3::ZERO,
+                direction: along([0.0, 0.0, 1.0]),
+                reference: along([1.0, 0.0, 0.0]),
+                radius: positive(4.0),
+                pitch: depth(pitch),
+            },
+            revolutions: PositiveReal::new(2.0).expect("turns"),
+            start_angle: Angle::ZERO,
+            clockwise,
+        }));
+        assert!(!projected.partial);
+        let FeatureOperation::Curve(curve) = projected.operation else {
+            panic!("curve");
+        };
+        let CurveDefinition::Helix(helix) = curve.definition else {
+            panic!("helix");
+        };
+        let frame = helix.placement.resolved.expect("frame");
+        assert_eq!(frame.z_axis, unit([0.0, 0.0, pitch.signum()]));
+        assert_eq!(frame.x_axis, unit([1.0, 0.0, 0.0]));
+        assert_eq!(helix.hand, Some(Dimension::Literal(hand)));
+        assert!(matches!(
+            helix.shape,
+            HelixShape::Helix {
+                law: Some(HelixLaw::HeightTurns { height: Some(Dimension::Literal(height)), .. }),
+                ..
+            } if height == positive(10.0)
+        ));
+    }
+}
+
+#[test]
+fn a_curve_equation_states_the_frame_of_its_coordinates() {
+    use cadmpeg_ir::design::ops::surface::{CurveDefinition, EquationCoordinates};
+    let frame = CoordinateFrame::new(
+        Point3::new(1.0, 2.0, 3.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+    )
+    .expect("frame");
+    let projected = project(Operation::CurveEquation {
+        frame: Some(frame),
+        entity_id: 7,
+        assignments: 2,
+    });
+    assert!(!projected.partial);
+    let FeatureOperation::Curve(curve) = projected.operation else {
+        panic!("curve");
+    };
+    let CurveDefinition::Equation { frame, coordinates } = curve.definition else {
+        panic!("equation");
+    };
+    assert_eq!(
+        frame.resolved.map(|frame| frame.origin),
+        FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+    );
+    assert!(matches!(coordinates, EquationCoordinates::Native(_)));
 }
