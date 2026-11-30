@@ -15,11 +15,12 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchConstraint, SketchEntity, SketchEntityId, SketchGeometry,
-};
+use cadmpeg_ir::sketches::{SketchConstraint, SketchId};
 use cadmpeg_ir::topology::{Body, Coedge, Edge, EdgeCarrier, Face, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
+
+use super::section::Section;
+use super::uniqueness::exactly_one;
 
 #[derive(Default)]
 pub(super) struct SourceUnitCarriers {
@@ -29,7 +30,7 @@ pub(super) struct SourceUnitCarriers {
     topology_bound_planes: BTreeSet<SurfaceId>,
     curves: BTreeMap<CurveId, CurveGeometry>,
     edge_parameter_ranges: BTreeMap<EdgeId, [f64; 2]>,
-    sketch_entities: BTreeMap<SketchEntityId, SketchGeometry>,
+    sections: Vec<Section>,
 }
 
 impl SourceUnitCarriers {
@@ -41,7 +42,7 @@ impl SourceUnitCarriers {
             topology_bound_planes: BTreeSet::new(),
             curves: BTreeMap::new(),
             edge_parameter_ranges: BTreeMap::new(),
-            sketch_entities: BTreeMap::new(),
+            sections: Vec::new(),
         }
     }
 
@@ -131,52 +132,30 @@ impl SourceUnitCarriers {
         }
     }
 
-    pub(super) fn admit_sketch(
-        &self,
-        ir: &mut CadIr,
-        mut sketch: Sketch,
-    ) -> Result<(), CodecError> {
-        if let (Some(scale), Some((origin, _, _))) =
-            (self.length_scale_mm, sketch.resolved_placement())
-        {
-            let origin = origin.scaled(scale).ok_or_else(|| {
-                CodecError::NotImplemented(
-                    "sketch origin cannot be represented in millimeters".into(),
-                )
-            })?;
-            sketch.placement = sketch.placement.with_origin(origin);
-        }
-        ir.model.sketches.push(sketch);
-        Ok(())
+    /// The file's length unit in millimetres, absent when it is the millimetre.
+    pub(super) fn length_scale_mm(&self) -> Option<PositiveReal> {
+        self.length_scale_mm
     }
 
-    pub(super) fn admit_sketch_entities(
+    pub(super) fn admit_section(
         &mut self,
         ir: &mut CadIr,
-        entities: Vec<SketchEntity>,
+        section: Section,
     ) -> Result<(), CodecError> {
-        for mut entity in entities {
-            let source_id = SketchEntityId::mint(entity.id().as_str().to_owned())
-                .map_err(CodecError::malformed)?;
-            let source_geometry = entity.geometry.clone();
-            let source_geometry = if let Some(scale) = self.length_scale_mm {
-                let unscaled = std::mem::replace(&mut entity.geometry, source_geometry);
-                let scaled = crate::decode::build::units::scale_sketch_geometry(unscaled, scale)
-                    .map_err(Self::unrepresentable_length)?;
-                std::mem::replace(&mut entity.geometry, scaled)
-            } else {
-                source_geometry
-            };
-            self.sketch_entities.insert(source_id, source_geometry);
-            ir.model.sketch_entities.push(entity);
-        }
+        ir.model.sketch_entities.extend(section.arena_entities()?);
+        ir.model.sketches.push(section.arena_sketch()?);
+        self.sections.push(section);
         Ok(())
     }
 
-    pub(super) fn sketch_geometry<'a>(&'a self, entity: &'a SketchEntity) -> &'a SketchGeometry {
-        self.sketch_entities
-            .get(entity.id())
-            .unwrap_or(&entity.geometry)
+    /// The sections of the file, in the order of their records.
+    pub(super) fn sections(&self) -> &[Section] {
+        &self.sections
+    }
+
+    /// The section with an id, when the file states one.
+    pub(super) fn section(&self, id: &SketchId) -> Option<&Section> {
+        exactly_one(self.sections.iter().filter(|section| section.id == *id))
     }
 
     pub(super) fn admit_sketch_constraints(
@@ -596,69 +575,13 @@ mod tests {
     use cadmpeg_ir::products::Occurrence;
     use cadmpeg_ir::scalar::PositiveReal;
     use cadmpeg_ir::sketches::{
-        Sketch, SketchConstraint, SketchConstraintDefinition, SketchConstraintDefinitionInput,
-        SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchLocus, SketchPlacement,
-        SketchProfiles,
+        SketchConstraint, SketchConstraintDefinition, SketchConstraintDefinitionInput, SketchLocus,
     };
     use cadmpeg_ir::topology::{
         Body, BodyKind, Coedge, CoedgeUseCurve, Edge, EdgeCarrier, Face, FaceLoops,
         ParameterInterval, Point, Sense, Vertex,
     };
     use cadmpeg_ir::transform::Transform;
-
-    #[test]
-    fn source_sketch_geometry_copies_nurbs() {
-        let geometry = SketchGeometry::nurbs(
-            cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                2,
-                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                vec![
-                    cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                    cadmpeg_ir::math::Point2::new(1.0, 1.0),
-                    cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                ],
-                None,
-                false,
-            )
-            .expect("source NURBS"),
-        );
-        let copy = { geometry.clone() };
-        assert_eq!(copy, geometry);
-    }
-
-    #[test]
-    fn source_sketch_geometry_copies_text_and_native() {
-        let text = SketchGeometry::try_from(SketchGeometryDefinition::Text {
-            text: cadmpeg_core::text::NonBlankString::new("cadmpeg").expect("text"),
-            font_family: cadmpeg_core::text::NonBlankString::new("sans").expect("font"),
-            font_weight: cadmpeg_ir::sketches::SketchFontWeight::Regular,
-            height: cadmpeg_ir::scalar::Length::new(4.0).expect("height"),
-            width_factor: None,
-            placement: None,
-            horizontal_alignment: None,
-            vertical_alignment: None,
-        })
-        .expect("source text");
-        let native = SketchGeometry::native(
-            cadmpeg_core::text::NonBlankString::new("native").expect("native kind"),
-        );
-        for geometry in [&text, &native] {
-            let copy = { geometry.clone() };
-            assert_eq!(&copy, geometry);
-        }
-    }
-
-    #[test]
-    fn source_sketch_geometry_copies_external_reference() {
-        let geometry = SketchGeometry::try_from(SketchGeometryDefinition::ExternalReference {
-            document: Some("doc".to_owned()),
-            object: cadmpeg_core::text::NonBlankString::new("part").expect("object"),
-            subelements: vec!["face".to_owned(), "edge".to_owned()],
-        })
-        .expect("external source geometry");
-        let copy = { geometry.clone() };
-        assert_eq!(copy, geometry);
-    }
 
     #[test]
     fn replacement_curve_records_source_geometry() {
@@ -894,37 +817,6 @@ mod tests {
         }
     }
 
-    fn source_sketch(origin: Point3) -> Sketch {
-        Sketch {
-            id: cadmpeg_ir::sketches::SketchId::mint("creo:test:sketch#1")
-                .expect("identity grammar"),
-            name: None,
-            configuration: None,
-            visible: None,
-            placement: SketchPlacement::try_resolved(
-                origin,
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("source placement"),
-            profiles: SketchProfiles::default(),
-            native_ref: None,
-        }
-    }
-
-    fn source_sketch_line(x: f64) -> SketchEntity {
-        SketchEntity::new(
-            cadmpeg_ir::sketches::SketchEntityId::mint("creo:test:sketch_entity#1")
-                .expect("identity grammar"),
-            cadmpeg_ir::sketches::SketchId::mint("creo:test:sketch#1").expect("identity grammar"),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: cadmpeg_ir::math::Point2::new(x, 0.0),
-                end: cadmpeg_ir::math::Point2::new(2.0, 0.0),
-            })
-            .expect("source line"),
-        )
-    }
-
     fn source_distance_constraint(value: f64) -> SketchConstraint {
         let entity = cadmpeg_ir::sketches::SketchEntityId::mint("creo:test:sketch_entity#1")
             .expect("identity grammar");
@@ -957,66 +849,18 @@ mod tests {
     }
 
     #[test]
-    fn planar_sketch_lengths_are_in_millimeters_at_admission() {
+    fn sketch_constraint_lengths_are_in_millimeters_at_admission() {
         let mut ir = CadIr::empty();
-        let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        { carriers.admit_sketch(&mut ir, source_sketch(Point3::new(1.0, 0.0, 0.0))) }
-            .expect("sketch admission");
+        let carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         carriers
-            .admit_sketch_entities(&mut ir, vec![source_sketch_line(1.0)])
-            .expect("entity admission");
-        { carriers.admit_sketch_constraints(&mut ir, vec![source_distance_constraint(2.0)]) }
+            .admit_sketch_constraints(&mut ir, vec![source_distance_constraint(2.0)])
             .expect("constraint admission");
-        assert_eq!(
-            ir.model.sketches[0]
-                .resolved_placement()
-                .expect("resolved placement")
-                .0
-                .get()
-                .x,
-            25.4
-        );
-        let SketchGeometryDefinition::Line { start, .. } =
-            ir.model.sketch_entities[0].geometry.definition()
-        else {
-            panic!("sketch line changed family");
-        };
-        assert_eq!(start.u, 25.4);
         let SketchConstraintDefinitionInput::DistanceLociValue { distance, .. } =
             ir.model.sketch_constraints[0].definition.kind()
         else {
             panic!("distance constraint changed family");
         };
         assert_eq!(distance.get(), 50.8);
-        let SketchGeometryDefinition::Line { start, .. } = carriers
-            .sketch_geometry(&ir.model.sketch_entities[0])
-            .definition()
-        else {
-            panic!("source sketch line changed family");
-        };
-        assert_eq!(start.u, 1.0);
-    }
-
-    #[test]
-    fn sketch_origin_overflow_refuses_before_admission() {
-        let mut ir = CadIr::empty();
-        let carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        let error =
-            { carriers.admit_sketch(&mut ir, source_sketch(Point3::new(f64::MAX, 0.0, 0.0))) }
-                .expect_err("millimeter placement cannot be represented");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-        assert!(ir.model.sketches.is_empty());
-    }
-
-    #[test]
-    fn sketch_entity_overflow_refuses_before_admission() {
-        let mut ir = CadIr::empty();
-        let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        let error = carriers
-            .admit_sketch_entities(&mut ir, vec![source_sketch_line(f64::MAX)])
-            .expect_err("millimeter line cannot be represented");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-        assert!(ir.model.sketch_entities.is_empty());
     }
 
     #[test]
@@ -1862,23 +1706,6 @@ mod tests {
             assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
             assert!(ir.geometry.pcurves.is_empty());
         });
-    }
-
-    #[test]
-    fn source_sketch_nurbs_copy_preserves_plain_and_rational_weights() {
-        for rational in [false, true] {
-            let geometry = SketchGeometry::nurbs(
-                cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                    1,
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    vec![cadmpeg_ir::math::Point2::new(0.0, 0.0); 2],
-                    rational.then(|| vec![1.0, 2.0]),
-                    false,
-                )
-                .expect("curve"),
-            );
-            assert_eq!((geometry.clone()), geometry);
-        }
     }
 
     mod pcurve_work;

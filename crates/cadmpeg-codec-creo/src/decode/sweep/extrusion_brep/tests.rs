@@ -4,13 +4,15 @@ use super::{
     cap_coedge_ids, copy_ring_coedges, generated_extrusion_identity, push_rejected_extrusion,
     refused_lane_message, sketch_profiles_cover_generated_extrusion_sides, JoinedLaneRecords,
 };
+use crate::decode::section::test_support::{carriers, entity, forward, section};
+use crate::decode::section::{Section, SectionGeometry};
 use crate::decode::tests::surface_row;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{Sketch, SketchEntityId, SketchEntityUse, SketchId, SketchPlacement};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::AnnotationBuilder;
 
 #[test]
@@ -22,10 +24,7 @@ fn extrusion_refused_lane_message_joins_records() {
     );
 }
 
-fn admitted_extrusion_fixture() -> (crate::container::ContainerScan<'static>, CadIr) {
-    use cadmpeg_ir::sketches::{
-        SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchProfiles,
-    };
+fn admitted_extrusion_fixture() -> (crate::container::ContainerScan<'static>, CadIr, Section) {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.rows.push(crate::feature::rows::FeatureRow {
         feature_id: 7,
@@ -141,6 +140,7 @@ fn admitted_extrusion_fixture() -> (crate::container::ContainerScan<'static>, Ca
         .surfaces
         .extend([plane(31, 0.0), plane(32, 2.0)]);
     let sketch_id = SketchId::mint("creo:model:sketch#7").expect("sketch identity");
+    let mut entities = Vec::new();
     let mut uses = Vec::new();
     for (index, (start, end)) in [
         ([0.0, 0.0], [1.0, 0.0]),
@@ -153,35 +153,20 @@ fn admitted_extrusion_fixture() -> (crate::container::ContainerScan<'static>, Ca
     {
         let id = SketchEntityId::mint(format!("creo:featdefs:sketch_entity#7:{}", index + 11))
             .expect("sketch entity identity");
-        ir.model.sketch_entities.push(SketchEntity::new(
-            id.clone(),
-            sketch_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start[0], start[1]),
-                end: Point2::new(end[0], end[1]),
-            })
-            .expect("line"),
+        entities.push(entity(
+            &id,
+            SectionGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))
+                .expect("line"),
         ));
-        uses.push(SketchEntityUse {
-            entity: id,
-            reversed: false,
-        });
+        uses.push(forward(&id));
     }
-    ir.model.sketches.push(Sketch {
-        id: sketch_id,
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: SketchProfiles::try_from(vec![uses]).expect("profile"),
-        native_ref: None,
-    });
-    (scan, ir)
+    (scan, ir, section(&sketch_id, entities, vec![uses]))
 }
 
 #[test]
 fn closed_extrusion_reaches_brep_admission() {
-    let (scan, mut ir) = admitted_extrusion_fixture();
+    let (scan, mut ir, section) = admitted_extrusion_fixture();
+    let mut carriers = carriers(section.clone());
     assert!(super::feature_allows_additive_linear_extrusion(&scan, 7));
     assert!(super::feature_is_first_material_operation(&scan, 7));
     let definition = &scan.features.definitions[0];
@@ -189,29 +174,16 @@ fn closed_extrusion_reaches_brep_admission() {
     let sketch_id = super::model_sketch_id(&scan, definition).expect("sketch ID admitted");
     crate::decode::with_service_context(|ctx| {
         assert!(super::resolved_feature_extrusion_span(
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            definition,
-            transform
+            &scan, &ir, &carriers, definition, transform
         )
         .expect("compute the resolved feature extrusion span")
         .is_some());
         assert!(super::sketch_profiles_cover_generated_extrusion_sides(
-            &scan,
-            definition,
-            7,
-            &ir.model.sketches[0]
+            &scan, definition, 7, &section
         ));
-        let profiles = super::resolved_sketch_profiles(
-            ctx,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            &sketch_id,
-            1,
-        )
-        .expect("resolve the sketch profiles")
-        .expect("profile geometry");
+        let profiles = super::resolved_sketch_profiles(ctx, &carriers, &sketch_id, 1)
+            .expect("resolve the sketch profiles")
+            .expect("profile geometry");
         assert!(super::ordered_extrusion_profiles(
             ctx,
             profiles,
@@ -228,7 +200,7 @@ fn closed_extrusion_reaches_brep_admission() {
             &mut ir,
             &mut AnnotationBuilder::new(),
             &mut diagnostics,
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+            &mut carriers,
         )
     })
     .expect("admitted transfer");
@@ -239,27 +211,19 @@ fn closed_extrusion_reaches_brep_admission() {
 
 #[test]
 fn extrusion_cap_of_an_arc_stored_with_extra_turns_traces_one_sweep() {
-    use cadmpeg_ir::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
     // A half turn plus 30_000 full turns sweeps the same half turn as the
     // profile area and the edge curves, so the cap stays within two
     // quarter-turn segments and the extrusion transfers.
-    let (scan, mut ir) = admitted_extrusion_fixture();
-    let entity = &ir.model.sketch_entities[2];
-    let arc = SketchEntity::new(
-        entity.id().clone(),
-        entity.sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(0.5, 1.0),
-            radius: cadmpeg_ir::scalar::Length::new(0.5).expect("radius"),
-            start_angle: cadmpeg_ir::scalar::Angle::new(0.0).expect("start angle"),
-            end_angle: cadmpeg_ir::scalar::Angle::new(
-                std::f64::consts::PI + 30_000.0 * std::f64::consts::TAU,
-            )
+    let (scan, mut ir, mut section) = admitted_extrusion_fixture();
+    section.curves[2].stored.geometry = SectionGeometry::arc(
+        Point2::new(0.5, 1.0),
+        cadmpeg_ir::scalar::Length::new(0.5).expect("radius"),
+        cadmpeg_ir::scalar::Angle::new(0.0).expect("start angle"),
+        cadmpeg_ir::scalar::Angle::new(std::f64::consts::PI + 30_000.0 * std::f64::consts::TAU)
             .expect("end angle"),
-        })
-        .expect("arc"),
-    );
-    ir.model.sketch_entities[2] = arc;
+    )
+    .expect("arc");
+    let mut carriers = carriers(section);
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("empty root admitted");
@@ -270,7 +234,7 @@ fn extrusion_cap_of_an_arc_stored_with_extra_turns_traces_one_sweep() {
         &mut ir,
         &mut AnnotationBuilder::new(),
         &mut diagnostics,
-        &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        &mut carriers,
     )
     .expect("admitted transfer");
     assert_eq!(count, 1);
@@ -398,23 +362,11 @@ fn generated_side_table() -> crate::feature::entity::FeatureEntityTable {
     .with_surface_ids([31])
 }
 
-fn sketch() -> Sketch {
+fn section_of_one_side() -> Section {
     let sketch_id = SketchId::mint("creo:model:sketch#7".to_string()).expect("valid test fixture");
     let entity = SketchEntityId::mint("creo:featdefs:sketch_entity#7:11".to_string())
         .expect("valid test fixture");
-    Sketch {
-        id: sketch_id,
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![vec![SketchEntityUse {
-            entity,
-            reversed: false,
-        }]])
-        .expect("valid test fixture"),
-        native_ref: None,
-    }
+    section(&sketch_id, Vec::new(), vec![vec![forward(&entity)]])
 }
 
 #[test]
@@ -426,21 +378,18 @@ fn generated_side_coverage_rejects_duplicate_surface_rows() {
         scan.surfaces
             .rows
             .push(surface_row(31, 7, crate::surface::SurfaceKind::Plane));
-        let sketch = sketch();
+        let section = section_of_one_side();
 
         assert!(sketch_profiles_cover_generated_extrusion_sides(
             &scan,
             &definition,
             7,
-            &sketch
+            &section
         ));
 
-        let mut duplicate_profile = sketch.clone();
+        let mut duplicate_profile = section.clone();
         let repeated_use = duplicate_profile.profiles[0][0].clone();
-        duplicate_profile
-            .profiles
-            .edit(|profiles| profiles[0].push(repeated_use))
-            .expect("valid test fixture");
+        duplicate_profile.profiles[0].push(repeated_use);
         assert!(!sketch_profiles_cover_generated_extrusion_sides(
             &scan,
             &definition,
@@ -454,7 +403,7 @@ fn generated_side_coverage_rejects_duplicate_surface_rows() {
             &scan,
             &definition,
             7,
-            &sketch
+            &section
         ));
     };
 }
@@ -497,23 +446,17 @@ fn generated_side_coverage_accepts_explicit_rowless_results() {
         scan.surfaces
             .rows
             .extend([surface_row(32, 7, crate::surface::SurfaceKind::Plane)]);
-        let mut sketch = sketch();
-        sketch
-            .profiles
-            .edit(|profiles| {
-                profiles[0].push(SketchEntityUse {
-                    entity: SketchEntityId::mint("creo:featdefs:sketch_entity#7:13".to_string())
-                        .expect("valid test fixture"),
-                    reversed: false,
-                });
-            })
-            .expect("valid test fixture");
+        let mut section = section_of_one_side();
+        section.profiles[0].push(forward(
+            &SketchEntityId::mint("creo:featdefs:sketch_entity#7:13".to_string())
+                .expect("valid test fixture"),
+        ));
 
         assert!(sketch_profiles_cover_generated_extrusion_sides(
             &scan,
             &definition,
             7,
-            &sketch
+            &section
         ));
     };
 }

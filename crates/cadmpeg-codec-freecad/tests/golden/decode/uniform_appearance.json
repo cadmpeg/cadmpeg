@@ -2021,11 +2021,8 @@
       "appearance_bindings": [
         {
           "appearance": "fcstd:appearance:edge#Box:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Box:1:Box:Shape:Box.Shape.brp:13%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2036,11 +2033,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Box:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Box:1:Box:Shape:Box.Shape.brp:15%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2051,11 +2045,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Box:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Box:1:Box:Shape:Box.Shape.brp:17%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2066,11 +2057,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Box:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Box:1:Box:Shape:Box.Shape.brp:18%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2081,11 +2069,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Box:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Box:1:Box:Shape:Box.Shape.brp:21%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2096,11 +2081,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Box:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Box:1:Box:Shape:Box.Shape.brp:22%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2111,11 +2093,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Box:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Box:1:Box:Shape:Box.Shape.brp:25%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2126,11 +2105,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Box:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Box:1:Box:Shape:Box.Shape.brp:26%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2141,11 +2117,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Box:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Box:1:Box:Shape:Box.Shape.brp:3%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2156,11 +2129,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Box:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Box:1:Box:Shape:Box.Shape.brp:5%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2171,11 +2141,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Box:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Box:1:Box:Shape:Box.Shape.brp:7%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2186,11 +2153,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Box:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Box:1:Box:Shape:Box.Shape.brp:8%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2203,7 +2167,6 @@
           "appearance": "fcstd:appearance:shape-material#Box:1",
           "channels": {},
           "id": "fcstd:appearance:binding#shape-material:Box:0",
-          "object_type": "ViewProvider ShapeAppearance",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2214,11 +2177,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#Box:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:Box:1:Box:Shape:Box.Shape.brp:1%40location1",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2229,11 +2189,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#Box:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:Box:1:Box:Shape:Box.Shape.brp:11%40location1",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2244,11 +2201,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#Box:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:Box:1:Box:Shape:Box.Shape.brp:12%40location1",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2259,11 +2213,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#Box:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:Box:1:Box:Shape:Box.Shape.brp:14%40location1",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2274,11 +2225,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#Box:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:Box:1:Box:Shape:Box.Shape.brp:16%40location1",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2289,11 +2237,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#Box:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:Box:1:Box:Shape:Box.Shape.brp:2%40location1",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2304,11 +2249,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#Box:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:Box:1:Box:Shape:Box.Shape.brp:4%40location1",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {
@@ -2319,11 +2261,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#Box:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:Box:1:Box:Shape:Box.Shape.brp:6%40location1",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#Box",
           "target": {
             "entity": {

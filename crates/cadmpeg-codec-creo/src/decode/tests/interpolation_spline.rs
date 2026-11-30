@@ -18,6 +18,8 @@ use crate::decode::feature_history::named::{
 use crate::decode::feature_history::outputs::{new_sheet_output_surface_id, sweep_output_kind};
 use crate::decode::holes::placement::ExtrusionSpan;
 use crate::decode::holes::sweep::extrusion_extent_and_direction;
+use crate::decode::section::test_support::{carriers, entity, forward, section};
+use crate::decode::section::SectionGeometry;
 use crate::decode::sketch_transfer::recipe::{
     current_additive_feature_recipe, current_feature_recipe, current_feature_recipe_parent,
 };
@@ -51,10 +53,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::BodyKind;
 use std::collections::BTreeMap;
 
@@ -77,8 +76,8 @@ fn interpolation_spline_remains_a_closed_extrusion_profile() {
         SketchEntityId::mint("creo:model:sketch_entity#first-line".to_string()).unwrap();
     let second_line_id =
         SketchEntityId::mint("creo:model:sketch_entity#second-line".to_string()).unwrap();
-    let spline = SketchGeometry::nurbs(
-        cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+    let spline = SectionGeometry::Nurbs {
+        curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
             3,
             vec![2.0, 2.0, 2.0, 2.0, 5.0, 5.0, 5.0, 5.0],
             vec![
@@ -91,59 +90,25 @@ fn interpolation_spline_remains_a_closed_extrusion_profile() {
             false,
         )
         .unwrap(),
-    );
-    let first_line = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: Point2::new(0.0, 1.0),
-        end: Point2::new(0.0, 0.0),
-    })
-    .unwrap();
-    let second_line = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: Point2::new(0.0, 0.0),
-        end: Point2::new(1.0, 0.0),
-    })
-    .unwrap();
-    let mut ir = CadIr::empty();
-    ir.model.sketches.push(Sketch {
-        id: sketch_id.clone(),
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![vec![
-            SketchEntityUse {
-                entity: spline_id.clone(),
-                reversed: false,
-            },
-            SketchEntityUse {
-                entity: first_line_id.clone(),
-                reversed: false,
-            },
-            SketchEntityUse {
-                entity: second_line_id.clone(),
-                reversed: false,
-            },
-        ]])
-        .unwrap(),
-        native_ref: None,
-    });
-    for (id, geometry) in [
-        (spline_id, spline.clone()),
-        (first_line_id, first_line.clone()),
-        (second_line_id, second_line.clone()),
-    ] {
-        ir.model
-            .sketch_entities
-            .push(SketchEntity::new(id, sketch_id.clone(), geometry));
-    }
+    };
+    let first_line = SectionGeometry::line(Point2::new(0.0, 1.0), Point2::new(0.0, 0.0)).unwrap();
+    let second_line = SectionGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap();
+    let carriers = carriers(section(
+        &sketch_id,
+        vec![
+            entity(&spline_id, spline.clone()),
+            entity(&first_line_id, first_line.clone()),
+            entity(&second_line_id, second_line.clone()),
+        ],
+        vec![vec![
+            forward(&spline_id),
+            forward(&first_line_id),
+            forward(&second_line_id),
+        ]],
+    ));
 
     let profiles = crate::decode::with_service_context(|ctx| {
-        resolved_sketch_profiles(
-            ctx,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            &sketch_id,
-            1,
-        )
+        resolved_sketch_profiles(ctx, &carriers, &sketch_id, 1)
     })
     .expect("resolve the sketch profiles")
     .expect("spline profile");
@@ -168,8 +133,8 @@ fn interpolation_spline_remains_a_closed_extrusion_profile() {
     assert!(!outside);
     let diagonal = ProfileEntity::new(
         &ctx,
-        SketchGeometry::nurbs(
-            cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+        SectionGeometry::Nurbs {
+            curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
                 vec![Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)],
@@ -177,18 +142,14 @@ fn interpolation_spline_remains_a_closed_extrusion_profile() {
                 false,
             )
             .unwrap(),
-        ),
+        },
         false,
     )
     .expect("construct the profile entity")
     .expect("valid profile entity");
     let crossing_line = ProfileEntity::new(
         &ctx,
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 1.0),
-            end: Point2::new(1.0, 0.0),
-        })
-        .unwrap(),
+        SectionGeometry::line(Point2::new(0.0, 1.0), Point2::new(1.0, 0.0)).unwrap(),
         false,
     )
     .expect("construct the profile entity")
@@ -325,10 +286,10 @@ fn extrusion_profiles_require_one_oppositely_oriented_hole() {
                 let end = points[(index + 1) % 4];
                 ProfileEntity::new(
                     &ctx,
-                    SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                        start: Point2::new(start[0], start[1]),
-                        end: Point2::new(end[0], end[1]),
-                    })
+                    SectionGeometry::line(
+                        Point2::new(start[0], start[1]),
+                        Point2::new(end[0], end[1]),
+                    )
                     .expect("valid test fixture"),
                     false,
                 )
@@ -385,12 +346,12 @@ fn extrusion_profiles_require_one_oppositely_oriented_hole() {
     .map(|(end_angle, start_angle, _, _)| {
         ProfileEntity::new(
             &ctx,
-            SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-                center: Point2::new(0.0, 0.0),
-                radius: Length::new(0.5).expect("finite length fixture"),
-                start_angle: Angle::new(start_angle).expect("finite angle fixture"),
-                end_angle: Angle::new(end_angle).expect("finite angle fixture"),
-            })
+            SectionGeometry::arc(
+                Point2::new(0.0, 0.0),
+                Length::new(0.5).expect("finite length fixture"),
+                Angle::new(start_angle).expect("finite angle fixture"),
+                Angle::new(end_angle).expect("finite angle fixture"),
+            )
             .expect("valid test fixture"),
             true,
         )
@@ -1127,7 +1088,7 @@ fn feature_profile_definition_uses_unique_transform_or_unique_owner() {
 
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.definitions.push(definition);
-    let mut ir = CadIr::empty();
+    let ir = CadIr::empty();
     for kind in ["Revolve", "Revolve 2"] {
         assert!(matches!(
             crate::decode::with_service_context(
@@ -1176,17 +1137,9 @@ fn feature_profile_definition_uses_unique_transform_or_unique_owner() {
     ));
 
     let sketch = SketchId::mint("creo:model:sketch#822".to_string()).expect("valid test fixture");
-    ir.model.sketches.push(Sketch {
-        id: sketch.clone(),
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
-        native_ref: Some("creo:featdefs:sketch#822".to_string()),
-    });
+    let carriers = carriers(section(&sketch, Vec::new(), Vec::new()));
     assert!(matches!(
-        filled_surface_feature_definition(&scan, &ir, 822),
+        filled_surface_feature_definition(&scan, &carriers, 822),
         IrFeatureDefinition::Operation(IrFeatureOperation::FilledSurface {
             boundary: SurfaceBoundary::Path(PathRef::Sketch(boundary)),
             ..
@@ -1197,7 +1150,7 @@ fn feature_profile_definition_uses_unique_transform_or_unique_owner() {
         .definitions
         .push(scan.features.definitions[0].clone());
     assert!(matches!(
-        filled_surface_feature_definition(&scan, &ir, 822),
+        filled_surface_feature_definition(&scan, &carriers, 822),
         IrFeatureDefinition::Operation(IrFeatureOperation::FilledSurface {
             boundary: SurfaceBoundary::Edges(EdgeSelection::Unresolved),
             ..

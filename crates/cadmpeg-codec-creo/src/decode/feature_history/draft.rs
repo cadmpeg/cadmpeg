@@ -327,7 +327,11 @@ pub(in super::super) fn schema_feature_definition(
     kind: &str,
 ) -> Result<IrFeatureDefinition, cadmpeg_core::CodecError> {
     if numbered_feature_name_has_family(kind, "Fill") {
-        return Ok(filled_surface_feature_definition(scan, ir, feature_id));
+        return Ok(filled_surface_feature_definition(
+            scan,
+            source_carriers,
+            feature_id,
+        ));
     }
     if numbered_feature_name_has_family(kind, "Thicken") {
         return thicken_feature_definition(scan, ir, feature_id);
@@ -357,10 +361,10 @@ pub(in super::super) fn schema_feature_definition(
         };
         let sketch = match definition {
             Some(definition) => model_sketch_id(scan, definition).filter(|sketch| {
-                ir.model
-                    .sketches
+                source_carriers
+                    .sections()
                     .iter()
-                    .any(|candidate| candidate.id == *sketch)
+                    .any(|section| section.id == *sketch)
             }),
             None => None,
         };
@@ -707,9 +711,10 @@ pub(in super::super) fn schema_feature_definition(
                     },
                 );
             let profile = match definition {
-                Some(definition) => {
-                    section_profile_ref(ir, feature_sketch_record_id_in_scan(scan, definition))
-                }
+                Some(definition) => section_profile_ref(
+                    source_carriers,
+                    feature_sketch_record_id_in_scan(scan, definition),
+                ),
                 None => unresolved_feature_profile_ref(feature_id),
             };
             let output_kind = sweep_output_kind(scan, ir, "extrusion", feature_id);
@@ -728,7 +733,7 @@ pub(in super::super) fn schema_feature_definition(
     }
     if recipe == Some(crate::feature::operations::FeatureRecipeKind::Revolve) {
         let extent = feature_revolution_extent(scan, feature_id);
-        let profile = unique_feature_profile_ref(scan, ir, feature_id);
+        let profile = unique_feature_profile_ref(scan, source_carriers, feature_id);
         let axis = feature_revolution_axis_for_transfer(
             ctx,
             scan,
@@ -815,7 +820,10 @@ pub(in super::super) fn schema_feature_definition(
             None => None,
         };
         let profile = definition.map(|definition| {
-            section_profile_ref(ir, feature_sketch_record_id_in_scan(scan, definition))
+            section_profile_ref(
+                source_carriers,
+                feature_sketch_record_id_in_scan(scan, definition),
+            )
         });
         let output_kind = sweep_output_kind(scan, ir, "extrusion", feature_id);
         let op = section_sweep_boolean_operation(

@@ -283,6 +283,7 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
             label: None,
             description: None,
             part_number: None,
+            title: None,
             bom_properties: std::collections::BTreeMap::new(),
             bodies: Vec::new(),
             native_ref: None,

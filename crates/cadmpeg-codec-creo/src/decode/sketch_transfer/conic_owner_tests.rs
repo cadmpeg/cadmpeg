@@ -2,12 +2,10 @@
 //! Independently authored owner/admission and incidence-fallback fixtures.
 
 use super::entities::{transfer_section_entities, SectionEntityTransfer};
+use crate::decode::section::{SectionEntity, SectionGeometry};
 use crate::feature::definitions::*;
 use crate::feature::segment_rows::SegmentRow;
-use cadmpeg_ir::sketches::{
-    SketchConstraint, SketchConstraintDefinitionInput, SketchEntity, SketchGeometryDefinition,
-    SketchId,
-};
+use cadmpeg_ir::sketches::{SketchConstraint, SketchConstraintDefinitionInput, SketchId};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn opaque_owner(id: u32, selector: u32, offset: usize) -> SegmentRow {
@@ -108,7 +106,7 @@ fn definition(circles: bool, selector: u32) -> FeatureDefinition {
     }
 }
 
-fn emit(definition: &FeatureDefinition) -> Vec<SketchEntity> {
+fn emit(definition: &FeatureDefinition) -> Vec<SectionEntity> {
     let scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("conic-owner", &[]));
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
@@ -160,8 +158,8 @@ fn emit(definition: &FeatureDefinition) -> Vec<SketchEntity> {
     entities
 }
 
-fn emitted_kind(entity: &SketchEntity) -> &str {
-    let SketchGeometryDefinition::Native { native_kind } = entity.geometry.definition() else {
+fn emitted_kind(entity: &SectionEntity) -> &str {
+    let SectionGeometry::Native { native_kind } = &entity.geometry else {
         panic!("no numerical carrier is established by this fixture");
     };
     native_kind.as_str()
@@ -176,7 +174,7 @@ pub(in crate::decode) fn authored_conic_incidence() -> Vec<SketchConstraint> {
         .all(|entity| emitted_kind(entity) == "conic"));
     let geometry = entities
         .into_iter()
-        .map(|entity| (entity.id().clone(), entity.geometry))
+        .map(|entity| (entity.id, entity.geometry))
         .collect();
     let sketch = SketchId::mint("creo:model:sketch#offset:731").expect("authored sketch");
     crate::decode::with_service_context(|ctx| {
@@ -248,7 +246,7 @@ fn explicit_circle_owner_still_allows_source_backed_concentric_constraint() {
         .all(|entity| emitted_kind(entity) == "circle"));
     let geometry = entities
         .into_iter()
-        .map(|entity| (entity.id().clone(), entity.geometry))
+        .map(|entity| (entity.id, entity.geometry))
         .collect();
     let sketch = SketchId::mint("creo:model:sketch#offset:731").expect("authored sketch");
     let constraints = crate::decode::with_service_context(|ctx| {

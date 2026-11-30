@@ -2769,6 +2769,7 @@ mod tests {
                 label: None,
                 description: None,
                 part_number: None,
+                title: None,
                 bom_properties: std::collections::BTreeMap::new(),
                 bodies: vec![body.clone()],
                 sketches: Vec::new(),
