@@ -3,12 +3,12 @@ use super::{
     RELATION_PARAMETER_ID_PROPERTY, RELATION_PARAMETER_ROLE_PROPERTY,
     RELATION_PARAMETER_ROLE_REFERENCE,
 };
+use crate::design_read::parameters::Parameter;
 use crate::records::relation_scalars::RelationScalars;
 use crate::records::{
     FeatureInputLane, FeatureInputName, FeatureInputRelationFamily, FeatureInputRelationInstance,
     FeatureInputScalar, FeatureInputScalarRole,
 };
-use cadmpeg_ir::features::parameters::DesignParameter;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use std::collections::{BTreeMap, HashMap};
 
@@ -159,8 +159,7 @@ fn indexed_relation_lookups_match_the_linear_scans() {
                         RELATION_PARAMETER_ROLE_REFERENCE.into(),
                     );
                 }
-                DesignParameter {
-                    product_definition: None,
+                Parameter {
                     id: ParameterId::mint(format!("synthetic:test:id#parameter-{}", next(20)))
                         .expect("identity grammar"),
                     owner: (next(5) != 0).then(|| {
@@ -175,11 +174,12 @@ fn indexed_relation_lookups_match_the_linear_scans() {
                     properties,
                     pmi: None,
                     native_ref: None,
-                    dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+                    dependencies: Vec::new(),
                 }
             })
             .collect::<Vec<_>>();
-        let indexed = RelationParameters::new(&features, &parameters);
+        let nodes = crate::test_support::design_read::nodes(&features);
+        let indexed = RelationParameters::new(&nodes, &parameters);
         for index in 0..6 {
             let relation = FeatureInputRelationInstance {
                 id: format!("relation-{index}"),
@@ -213,7 +213,7 @@ fn indexed_relation_lookups_match_the_linear_scans() {
             }
             let mut by_relation_id = parameters.iter().filter(|parameter| {
                 parameter.properties.get(RELATION_PARAMETER_ID_PROPERTY) == Some(&relation.id)
-                    && is_reference_relation_parameter(parameter)
+                    && is_reference_relation_parameter(&parameter.properties)
             });
             let linear = match (by_relation_id.next(), by_relation_id.next()) {
                 (Some(parameter), None) => Some(parameter),

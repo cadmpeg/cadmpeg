@@ -4,17 +4,18 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::design_read::nodes::{Node, Profile, Role};
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometryDefinition, SketchPlacement,
+};
+use crate::design_read::DesignRead;
 use cadmpeg_core::decode::WorkBudget;
-use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchGeometryDefinition, SketchId, SketchPlacement,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::{Edge, Point, Vertex};
 
 use super::sketch_projection::is_profile_stream_sketch;
@@ -340,25 +341,11 @@ impl SolidEdges {
 
 /// Whether a revolve takes sketch feature `feature`, bound to `stream`, as
 /// its profile.
-pub(super) fn is_revolve_profile(
-    features: &[Feature],
-    feature: &Feature,
-    stream: &SketchId,
-) -> bool {
-    features.iter().any(|candidate| {
-        let FeatureDefinition::Operation(FeatureOperation::Revolve { construction, .. }) =
-            candidate.evaluation.definition()
-        else {
-            return false;
-        };
-        match construction.profile() {
-            Some(PlanarProfileRef::Unresolved(owner) | PlanarProfileRef::Native(owner)) => {
-                feature.native_ref.as_ref() == Some(owner)
-            }
-            Some(PlanarProfileRef::Feature(id)) => *id == feature.id,
-            Some(PlanarProfileRef::Sketch(sketch)) => sketch == stream,
-            _ => false,
-        }
+pub(super) fn is_revolve_profile(nodes: &[Node], node: &Node, stream: &SketchId) -> bool {
+    nodes.iter().any(|candidate| match &candidate.role {
+        Role::Revolve(Profile::Record(record)) => *record == node.native_ref,
+        Role::Revolve(Profile::Sketch(sketch)) => sketch == stream,
+        _ => false,
     })
 }
 
@@ -369,22 +356,27 @@ pub(super) fn is_revolve_profile(
 /// sketch of its lane that a sketch feature binds and that no profile stream
 /// gives.
 pub(crate) fn note_stream_readings(
-    model: &Model,
+    stated: &DesignRead,
     unbound: &[UnboundMarkerReading],
     losses: &mut Vec<LossNote>,
 ) {
-    let definitions = model
-        .features
-        .iter()
-        .map(|feature| feature.evaluation.definition())
-        .chain(model.configurations.iter().flat_map(|configuration| {
-            configuration
-                .feature_states
-                .values()
-                .map(|state| &state.definition)
-        }))
-        .collect::<Vec<_>>();
-    let referenced = bound_sketches(&definitions);
+    let nodes = || {
+        stated
+            .nodes
+            .iter()
+            .chain(stated.configuration_nodes.values().flatten())
+    };
+    let referenced = nodes()
+        .filter_map(|node| match &node.role {
+            Role::Extrude(Profile::Sketch(sketch))
+            | Role::Revolve(Profile::Sketch(sketch))
+            | Role::Sweep {
+                profile: Profile::Sketch(sketch),
+                ..
+            } => Some(sketch),
+            _ => node.owned_sketch().map(|(sketch, _)| sketch),
+        })
+        .collect::<HashSet<_>>();
     for reading in unbound
         .iter()
         .filter(|reading| !referenced.contains(&reading.marker))
@@ -397,15 +389,11 @@ pub(crate) fn note_stream_readings(
             reading.reason.text()
         )));
     }
-    let mut feature_sketches = HashSet::new();
-    for definition in &definitions {
-        if let FeatureDefinition::Operation(FeatureOperation::Sketch { sketch }) = definition {
-            if let Some(id) = sketch.id().filter(|id| !is_profile_stream_sketch(id)) {
-                feature_sketches.insert(id);
-            }
-        }
-    }
-    let read = model
+    let feature_sketches = nodes()
+        .filter_map(Node::sketch)
+        .filter(|id| !is_profile_stream_sketch(id))
+        .collect::<HashSet<_>>();
+    let read = stated
         .sketches
         .iter()
         .filter(|sketch| feature_sketches.contains(&sketch.id))
@@ -413,8 +401,8 @@ pub(crate) fn note_stream_readings(
     if read.is_empty() {
         return;
     }
-    let entities = EntityIndex::new(&model.sketch_entities);
-    for stream in &model.sketches {
+    let entities = EntityIndex::new(&stated.sketch_entities);
+    for stream in &stated.sketches {
         if !is_profile_stream_sketch(&stream.id) || referenced.contains(&stream.id) {
             continue;
         }
@@ -429,37 +417,6 @@ pub(crate) fn note_stream_readings(
             stream.id, sketch.id
         )));
     }
-}
-
-fn bound_sketches<'a>(definitions: &[&'a FeatureDefinition]) -> HashSet<&'a SketchId> {
-    let mut bound = HashSet::new();
-    for definition in definitions {
-        let profile = match definition {
-            FeatureDefinition::Operation(FeatureOperation::Sketch { sketch }) => {
-                bound.extend(sketch.id());
-                continue;
-            }
-            FeatureDefinition::Operation(FeatureOperation::SketchBlockDefinition { sketch }) => {
-                bound.extend(sketch.as_ref());
-                continue;
-            }
-            FeatureDefinition::Operation(FeatureOperation::Extrude {
-                profile: ProfileRef::Planar(profile),
-                ..
-            }) => Some(profile),
-            FeatureDefinition::Operation(FeatureOperation::Revolve { construction, .. }) => {
-                construction.profile()
-            }
-            FeatureDefinition::Operation(FeatureOperation::Sweep { shape, .. }) => {
-                shape.referenced_profile()
-            }
-            _ => None,
-        };
-        if let Some(PlanarProfileRef::Sketch(sketch)) = profile {
-            bound.insert(sketch);
-        }
-    }
-    bound
 }
 
 fn is_one_circle(sketch: &Sketch, entities: &EntityIndex<'_>) -> bool {

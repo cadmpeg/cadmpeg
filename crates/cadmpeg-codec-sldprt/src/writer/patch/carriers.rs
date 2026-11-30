@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use crate::design_read::parameters::ParameterValue as HistoryValue;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
@@ -11,7 +12,6 @@ use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::parameters::ParameterValue as HistoryValue;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
@@ -225,7 +225,7 @@ impl Patcher<'_> {
             if let Some(Text::Literal(text) | Text::Source(text)) = text {
                 stated.expression = text;
             }
-            stated.value = value;
+            stated.value = value.as_ref().map(crate::arenas::parameters::value);
         }
         Ok(())
     }
@@ -256,11 +256,11 @@ impl Patcher<'_> {
     /// evaluation reads and the design's does not.
     pub(super) fn write_driven(&mut self, driven: &[&DesignParameter]) -> Result<(), CodecError> {
         let model = &mut self.written.model;
-        evaluate_parameters(self.ctx, &model.features, &mut model.parameters)?;
+        let mut read = crate::arenas::parameters::values_read(model);
+        evaluate_parameters(self.ctx, &model.features, &mut read.parameters)?;
+        crate::arenas::parameters::fill(model, &read);
         for parameter in driven {
-            let value = self
-                .written
-                .model
+            let value = read
                 .parameters
                 .iter()
                 .find(|stated| stated.id == parameter.id)

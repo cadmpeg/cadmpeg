@@ -20,7 +20,7 @@ use crate::resolved_features::holes::feature_input_sketch_frame;
 use crate::resolved_features::holes::hole_axis_key;
 use crate::resolved_features::holes::partition_seeded_hole_axes;
 use crate::resolved_features::holes::plane_owned_bore_placements;
-use crate::resolved_features::holes::project_generated_hole_axes;
+use crate::resolved_features::holes::{project_generated_hole_axes, IdentifiedFaces};
 
 fn plane_index(payload: &[u8]) -> CompactReferencePlaneIndex {
     CompactReferencePlaneIndex::new(payload)
@@ -308,9 +308,7 @@ fn generated_face_identities_resolve_primary_bore_axes() {
         std::slice::from_mut(&mut hole),
         &[native_history()],
         &[lane()],
-        &identities,
-        &faces,
-        &surfaces,
+        &IdentifiedFaces::new(&identities, &faces, &surfaces),
     );
     let updated_hole_evaluation = &mut hole.evaluation;
     let mut updated_hole_definition = updated_hole_evaluation.definition().clone();
@@ -331,9 +329,7 @@ fn generated_face_identities_resolve_primary_bore_axes() {
         std::slice::from_mut(&mut hole),
         &[native_history()],
         &[lane(), conflicting_lane],
-        &identities,
-        &faces,
-        &surfaces,
+        &IdentifiedFaces::new(&identities, &faces, &surfaces),
     );
     let FeatureDefinition::Operation(FeatureOperation::Hole { placements, .. }) =
         hole.evaluation.definition()

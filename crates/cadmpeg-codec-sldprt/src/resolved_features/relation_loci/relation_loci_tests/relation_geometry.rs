@@ -15,6 +15,9 @@ use super::super::unique_profile_point_line_pair;
 use super::super::unique_repaired_profile_line_angle_pair;
 use super::super::unique_repaired_profile_line_distance_pair;
 use super::super::unique_repaired_profile_point_line_pair;
+use crate::design_read::parameters::{Parameter, ParameterValue};
+use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::{SketchInputKind, SketchInputLink, SketchRelationKind};
 use crate::resolved_features::transforms::tests::marker;
 use crate::resolved_features::transforms::ProfileAxis;
@@ -23,14 +26,10 @@ use crate::resolved_features::typed_relations::binary_relation_matches_evaluated
 use crate::resolved_features::typed_relations::marker_relation_contradicts_geometry;
 use crate::resolved_features::typed_relations::typed_marker_relation_definition_in_sketch;
 use crate::resolved_features::typed_relations::unique_axis_aligned_linked_loci;
-use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchLocus,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[test]
@@ -509,8 +508,7 @@ fn distance_pair_fallback_requires_one_pair_in_the_complete_sketch() {
             .unwrap(),
         )
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
         ordinal: 0,
@@ -518,7 +516,7 @@ fn distance_pair_fallback_requires_one_pair_in_the_complete_sketch() {
         expression: "5mm".into(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
@@ -571,8 +569,7 @@ fn axis_distance_fallback_requires_one_pair_in_the_complete_sketch() {
     let first = point("synthetic:test:id#first", 0.0, 0.0);
     let second = point("synthetic:test:id#second", 5.0, 20.0);
     let unrelated = point("synthetic:test:id#unrelated", 100.0, 100.0);
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
         ordinal: 0,
@@ -580,7 +577,7 @@ fn axis_distance_fallback_requires_one_pair_in_the_complete_sketch() {
         expression: "5mm".into(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
@@ -640,8 +637,7 @@ fn line_distance_fallback_requires_one_parallel_pair_in_the_complete_sketch() {
         Point2::new(20.0, 20.0),
         Point2::new(21.0, 21.0),
     );
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
         ordinal: 0,
@@ -649,7 +645,7 @@ fn line_distance_fallback_requires_one_parallel_pair_in_the_complete_sketch() {
         expression: "5mm".into(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
@@ -767,8 +763,7 @@ fn line_angle_fallback_requires_one_pair_in_the_complete_sketch() {
         Point2::new(20.0, 20.0),
         Point2::new(21.0, 21.0),
     );
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#angle").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
         ordinal: 0,
@@ -778,7 +773,7 @@ fn line_angle_fallback_requires_one_pair_in_the_complete_sketch() {
         value: Some(ParameterValue::Angle(
             Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
         )),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
@@ -898,8 +893,7 @@ fn point_line_fallback_requires_one_pair_in_the_complete_sketch() {
         Point2::new(100.0, 20.0),
         Point2::new(100.0, 30.0),
     );
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
         ordinal: 0,
@@ -907,7 +901,7 @@ fn point_line_fallback_requires_one_pair_in_the_complete_sketch() {
         expression: "5mm".into(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,

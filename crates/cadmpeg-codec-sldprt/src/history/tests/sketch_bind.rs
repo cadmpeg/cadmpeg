@@ -452,27 +452,27 @@ fn decode_binds_unique_sketch_history_to_profile_consumers() {
 fn matching_numbered_sketch_alias_binds_the_base_geometry() {
     use std::collections::BTreeMap;
 
+    use crate::design_read::sketches::Sketch;
     use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
     use cadmpeg_ir::features::operation_settings::BooleanOp;
     use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::sketches::{Sketch, SketchId};
+    use cadmpeg_ir::sketches::SketchId;
 
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let sketch = Sketch {
         id: sketch_id.clone(),
         name: Some("Profile".into()),
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![vec![
-            cadmpeg_ir::sketches::SketchEntityUse {
+        profiles: crate::design_read::sketches::SketchProfiles::try_from(vec![vec![
+            crate::design_read::sketches::SketchEntityUse {
                 entity: cadmpeg_ir::sketches::SketchEntityId::mint(
                     "synthetic:test:id#sketch:entity",
                 )
@@ -578,7 +578,17 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
         ],
     };
 
-    crate::history::bind::bind_unique_sketch_feature(&mut features, &[sketch], &[history]);
+    let bindings = crate::test_support::design_read::on_nodes(&mut features, |nodes| {
+        let bindings =
+            crate::history::bind::bind_unique_sketch_feature(nodes, &[sketch], &[history]);
+        let repeats = nodes.iter().map(|node| node.repeats.as_ref());
+        assert_eq!(
+            repeats.collect::<Vec<_>>(),
+            [None, Some(&nodes[0].id), None, None]
+        );
+        bindings
+    });
+    crate::history::bind::bind_sketch_consumers(&mut features, &bindings);
 
     assert!(matches!(
         features[1].evaluation.definition(),
@@ -839,31 +849,31 @@ fn bound_sketch_and_consumer(
 
 fn sketch_with_profiles(
     id: &cadmpeg_ir::sketches::SketchId,
-    profiles: Vec<Vec<cadmpeg_ir::sketches::SketchEntityUse>>,
-) -> cadmpeg_ir::sketches::Sketch {
+    profiles: Vec<Vec<crate::design_read::sketches::SketchEntityUse>>,
+) -> crate::design_read::sketches::Sketch {
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    cadmpeg_ir::sketches::Sketch {
+    crate::design_read::sketches::Sketch {
         id: id.clone(),
         name: Some("Profile".into()),
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(profiles).unwrap(),
+        profiles: crate::design_read::sketches::SketchProfiles::try_from(profiles).unwrap(),
         native_ref: None,
     }
 }
 
 #[test]
 fn feature_profile_takes_the_profiled_sketch_of_its_bound_sketch_feature() {
+    use crate::design_read::sketches::SketchEntityUse;
     use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchEntityUse, SketchId};
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let sketch = sketch_with_profiles(

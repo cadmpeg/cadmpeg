@@ -38,14 +38,12 @@
 //!
 //! A block definition is a sketch with no plane, the operation of its
 //! feature. A sketch that no feature of the timeline restates is the
-//! operation of a member of the scope's root `Group` (§5.2): the v10 feature
-//! whose operation names it, else one minted for it.
+//! operation of a member of the scope's root `Group` (§5.2): the node that
+//! binds it, else one minted for it.
 
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::ResourceLimit;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, FrameValue, InputReference, InputRole, Relation,
     Subject,
@@ -61,33 +59,32 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{DesignParameter, DimensionDisplay};
-use cadmpeg_ir::design::projection::fields::{Field, ModelSketchConstraintField};
-use cadmpeg_ir::design::projection::restated::Restater;
-use cadmpeg_ir::design::projection::sketch::{
-    self as relation, curve_ends, driven_parameter, native_entity_kind, native_relation,
-    planar_curve, stored_frame, stored_quantity, stored_value, DimensionValue, Loci, LocusPoints,
-    StoredPoints,
-};
-use cadmpeg_ir::design::projection::spatial_sketch;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::document::Model;
-use cadmpeg_ir::features::{
-    FeatureDefinition, FeatureId, FeatureOperation as LegacyOperation, ParameterId,
-};
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::sketches::{
-    SketchConstraint as LegacyConstraint, SketchConstraintDefinitionInput as Kind,
-    SketchConstraintId, SketchEntityId, SketchGeometryDefinition as Geometry, SketchLocus,
-    SketchNativeOperand, SpatialSketchId,
-};
+use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId, SpatialSketchId};
 
 use super::parameters::Entries;
 use super::profile_check;
+
+mod curves;
+mod points;
+mod relations;
+pub(super) mod spatial;
+
+use curves::{ends, frame, planar_curve};
+use points::Points;
+use relations::{native_name, native_options, Relations};
+
 use crate::brep::graph::LINEAR_RESOLUTION_MM;
+use crate::design_read::nodes::Node;
+use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
+use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
+use crate::design_read::{spatial_sketches, DesignRead};
 use crate::resolved_features::transforms::Frame;
 use crate::resolved_features::RELATION_INSTANCE_ID_PREFIX;
 
@@ -106,8 +103,8 @@ pub(super) struct Sketches {
     pub(super) records: Vec<Sketch>,
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
-    /// The coincidences of one point, each restated by that point.
-    coincidences: Vec<Coincidence>,
+    /// The coincidences of one point, each with that point.
+    pub(super) coincidences: Vec<(SketchConstraintId, SketchEntityId)>,
     /// The `Driven` parameters minted for reference dimensions.
     pub(super) driven: Vec<DesignParameter>,
     /// The tree parameters a reference dimension binds.
@@ -147,57 +144,13 @@ pub(super) struct Sketches {
     /// What the decoder read of each planar sketch besides its records.
     pub(super) stored: HashMap<SketchId, Stored>,
     /// The spatial sketches, each the operation of its owner.
-    pub(super) spatial: Vec<spatial_sketch::Restated>,
+    pub(super) spatial: Vec<spatial::Restated>,
 }
 
-/// The frame and the profile loops of a planar sketch.
+/// The frame and the profile loops of a planar sketch, each loop by its curves.
 pub(super) struct Stored {
     pub(super) frame: Option<Frame>,
-    pub(super) loops: Vec<Vec<profile_check::LoopUse>>,
-}
-
-impl Sketches {
-    pub(super) fn restate_coincidences(&self, model: &mut Model) {
-        for coincidence in &self.coincidences {
-            model.restated_mut().record(
-                coincidence.constraint.as_str(),
-                Restater::Record(coincidence.point.as_str().to_owned()),
-                coincidence.cut.iter().copied(),
-            );
-        }
-    }
-}
-
-struct Coincidence {
-    constraint: SketchConstraintId,
-    point: SketchEntityId,
-    cut: Vec<&'static str>,
-}
-
-impl Coincidence {
-    fn restated_at(constraint: &LegacyConstraint, point: &SketchEntityId) -> Self {
-        use ModelSketchConstraintField as Key;
-        let cut = [
-            (Key::Name, constraint.name.is_some()),
-            (Key::Driving, constraint.driving.is_some()),
-            (Key::Active, constraint.active.is_some()),
-            (Key::VirtualSpace, constraint.virtual_space.is_some()),
-            (Key::Visible, constraint.visible.is_some()),
-            (Key::Orientation, constraint.orientation.is_some()),
-            (Key::LabelDistance, constraint.label_distance.is_some()),
-            (Key::LabelPosition, constraint.label_position.is_some()),
-            (Key::Metadata, constraint.metadata.is_some()),
-            (Key::NativeRef, constraint.native_ref.is_some()),
-        ]
-        .into_iter()
-        .filter_map(|(field, stated)| stated.then_some(field.key()))
-        .collect();
-        Self {
-            constraint: constraint.id.clone(),
-            point: point.clone(),
-            cut,
-        }
-    }
+    pub(super) loops: Vec<Vec<SketchEntityId>>,
 }
 
 /// A circle built from a dimension record that the design does not keep as
@@ -315,10 +268,10 @@ impl DimensionCircle {
     }
 }
 
-/// What the projection reads besides the v10 sketch records.
+/// What the projection reads besides the sketch records.
 pub(super) struct Context<'a> {
     pub(super) ctx: &'a cadmpeg_core::decode::DecodeContext<'a>,
-    pub(super) model: &'a cadmpeg_ir::document::Model,
+    pub(super) stated: &'a DesignRead,
     pub(super) entries: &'a Entries<'a>,
     pub(super) scope: &'a ProductDefinitionId,
     /// The datum feature of the built-in plane each sketch feature's profile
@@ -341,9 +294,9 @@ pub(super) fn project(
     let mut out = Sketches::default();
     let mut preceding = HashSet::new();
     for feature in features.iter_mut() {
-        match timeline_sketch(feature, context.model) {
+        match timeline_sketch(feature, context.stated) {
             TimelineSketch::Spatial(record) => {
-                spatial(&feature.id, record, context, &Anchor::Input, &mut out);
+                spatial::restate(&feature.id, record, context, &Anchor::Input, &mut out);
                 feature.definition.operation = FeatureOperation::SpatialSketch(record.id.clone());
             }
             TimelineSketch::Planar(record, block) => {
@@ -369,12 +322,9 @@ pub(super) fn project(
     Ok(out)
 }
 
-/// The legacy owners that become members of the root sketch group.
-pub(super) fn owners_outside(
-    model: &cadmpeg_ir::document::Model,
-    features: &[Feature],
-) -> HashSet<FeatureId> {
-    if model.sketches.is_empty() && model.spatial_sketches.is_empty() {
+/// The nodes that become members of the root sketch group.
+pub(super) fn owners_outside(stated: &DesignRead, features: &[Feature]) -> HashSet<FeatureId> {
+    if stated.sketches.is_empty() && stated.spatial_sketches.is_empty() {
         return HashSet::new();
     }
     let mut planar = HashSet::new();
@@ -382,7 +332,7 @@ pub(super) fn owners_outside(
     let mut timeline = HashSet::new();
     for feature in features {
         timeline.insert(&feature.id);
-        match timeline_sketch(feature, model) {
+        match timeline_sketch(feature, stated) {
             TimelineSketch::Planar(record, _) => {
                 planar.insert(&record.id);
             }
@@ -392,17 +342,17 @@ pub(super) fn owners_outside(
             TimelineSketch::Unread(_) | TimelineSketch::Other => {}
         }
     }
-    model
+    stated
         .sketches
         .iter()
         .filter(|record| !planar.contains(&record.id))
-        .filter_map(|record| first_planar_owner(model, &record.id).map(|(owner, _)| owner))
+        .filter_map(|record| first_planar_owner(stated, &record.id).map(|(owner, _)| owner))
         .chain(
-            model
+            stated
                 .spatial_sketches
                 .iter()
                 .filter(|record| !spatial.contains(&record.id))
-                .filter_map(|record| first_spatial_owner(model, &record.id)),
+                .filter_map(|record| first_spatial_owner(stated, &record.id)),
         )
         .filter(|owner| !timeline.contains(&owner.id))
         .map(|owner| owner.id.clone())
@@ -411,8 +361,8 @@ pub(super) fn owners_outside(
 
 /// The owners of the sketches of `context` that no feature of `features`
 /// restates, each sketch restated as its owner's operation. The owner is the
-/// v10 feature whose operation names the sketch, where no feature of
-/// `features` has its id, else a feature minted for the sketch.
+/// node that binds the sketch, where no feature of `features` has its id,
+/// else a feature minted for the sketch.
 fn outside(
     features: &[Feature],
     context: &Context<'_>,
@@ -424,14 +374,14 @@ fn outside(
         .map(|sketch| sketch.id.clone())
         .collect::<HashSet<_>>();
     let mut owners = Vec::new();
-    for record in &context.model.sketches {
+    for record in &context.stated.sketches {
         if restated.contains(&record.id) {
             continue;
         }
-        let (source, block) = first_planar_owner(context.model, &record.id)
+        let (source, block) = first_planar_owner(context.stated, &record.id)
             .map_or((None, false), |(owner, block)| (Some(owner), block));
         let id = source
-            .map(|feature| feature.id.clone())
+            .map(|node| node.id.clone())
             .filter(|id| features.iter().all(|feature| &feature.id != id))
             .unwrap_or_else(|| {
                 minted_owner(
@@ -448,11 +398,9 @@ fn outside(
         owners.push(Feature {
             unstated: None,
             name: source
-                .and_then(|feature| feature.name.clone())
+                .and_then(|node| node.name.clone())
                 .or_else(|| record.name.clone()),
-            suppressed: source
-                .and_then(|feature| feature.suppressed)
-                .map(Dimension::Literal),
+            suppressed: source.map(|node| Dimension::Literal(node.suppressed)),
             definition: DesignDefinition {
                 operation: FeatureOperation::Sketch(record.id.clone()),
                 assembly: None,
@@ -462,7 +410,7 @@ fn outside(
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: source.and_then(|feature| feature.native_ref.clone()),
+            native_ref: source.map(|node| node.native_ref.clone()),
             id,
         });
     }
@@ -471,13 +419,13 @@ fn outside(
         .iter()
         .map(|restated| restated.sketch.id.clone())
         .collect::<HashSet<_>>();
-    for record in &context.model.spatial_sketches {
+    for record in &context.stated.spatial_sketches {
         if restated.contains(&record.id) {
             continue;
         }
-        let source = first_spatial_owner(context.model, &record.id);
+        let source = first_spatial_owner(context.stated, &record.id);
         let id = source
-            .map(|feature| feature.id.clone())
+            .map(|node| node.id.clone())
             .filter(|id| features.iter().all(|feature| &feature.id != id))
             .unwrap_or_else(|| {
                 minted_owner(
@@ -485,15 +433,13 @@ fn outside(
                     record.id.as_str(),
                 )
             });
-        spatial(&id, record, context, &Anchor::Current, out);
+        spatial::restate(&id, record, context, &Anchor::Current, out);
         owners.push(Feature {
             unstated: None,
             name: source
-                .and_then(|feature| feature.name.clone())
+                .and_then(|node| node.name.clone())
                 .or_else(|| record.name.clone()),
-            suppressed: source
-                .and_then(|feature| feature.suppressed)
-                .map(Dimension::Literal),
+            suppressed: source.map(|node| Dimension::Literal(node.suppressed)),
             definition: DesignDefinition {
                 operation: FeatureOperation::SpatialSketch(record.id.clone()),
                 assembly: None,
@@ -503,56 +449,19 @@ fn outside(
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: source.and_then(|feature| feature.native_ref.clone()),
+            native_ref: source.map(|node| node.native_ref.clone()),
             id,
         });
     }
     Ok(owners)
 }
 
-/// Restate the spatial sketch `record` as the sketch of `owner`, a selection
-/// of its records anchored at `at`. Its dimensions bind the parameters of
-/// the tree.
-fn spatial(
-    owner: &FeatureId,
-    record: &cadmpeg_ir::sketches::SpatialSketch,
-    context: &Context<'_>,
-    at: &Anchor,
-    out: &mut Sketches,
-) {
-    let bound = RefCell::new(Vec::new());
-    let restated = spatial_sketch::restate(
-        &cadmpeg_core::nonblank_literal!("sldprt"),
-        owner,
-        record,
-        context.model,
-        at,
-        |parameter, quantity| {
-            let known = context.entries.contains(parameter);
-            if known {
-                bound.borrow_mut().push((parameter.clone(), quantity));
-            }
-            known
-        },
-    );
-    out.bound.extend(bound.into_inner());
-    out.spatial.push(restated);
-}
-
-/// The spatial sketch that the v10 feature `feature` owns.
-fn owned_spatial_sketch(feature: &cadmpeg_ir::features::Feature) -> Option<&SpatialSketchId> {
-    match feature.evaluation.definition() {
-        FeatureDefinition::Operation(LegacyOperation::SpatialSketch { sketch }) => sketch.as_ref(),
-        _ => None,
-    }
-}
-
-/// The spatial sketch record `id` of `model`.
+/// The spatial sketch record `id` of `stated`.
 fn spatial_record<'a>(
-    model: &'a cadmpeg_ir::document::Model,
+    stated: &'a DesignRead,
     id: &SpatialSketchId,
-) -> Option<&'a cadmpeg_ir::sketches::SpatialSketch> {
-    model
+) -> Option<&'a spatial_sketches::SpatialSketch> {
+    stated
         .spatial_sketches
         .iter()
         .find(|record| &record.id == id)
@@ -569,58 +478,50 @@ fn minted_owner(namespace: &cadmpeg_ir::ids::IdentityNamespace, sketch: &str) ->
 }
 
 enum TimelineSketch<'a> {
-    Planar(&'a cadmpeg_ir::sketches::Sketch, bool),
-    Spatial(&'a cadmpeg_ir::sketches::SpatialSketch),
+    Planar(&'a sketches::Sketch, bool),
+    Spatial(&'a spatial_sketches::SpatialSketch),
     Unread(&'static str),
     Other,
 }
 
-fn timeline_sketch<'a>(
-    feature: &Feature,
-    model: &'a cadmpeg_ir::document::Model,
-) -> TimelineSketch<'a> {
-    let legacy = match &feature.definition.operation {
+fn timeline_sketch<'a>(feature: &Feature, stated: &'a DesignRead) -> TimelineSketch<'a> {
+    let node = match &feature.definition.operation {
         FeatureOperation::Unresolved {
             family: OperationFamily::SpatialSketch,
             ..
         } => {
-            return source(model, &feature.id)
-                .and_then(owned_spatial_sketch)
-                .and_then(|id| spatial_record(model, id))
+            return node(stated, &feature.id)
+                .and_then(Node::spatial_sketch)
+                .and_then(|id| spatial_record(stated, id))
                 .map_or(TimelineSketch::Other, TimelineSketch::Spatial);
         }
         FeatureOperation::Unresolved {
             family: OperationFamily::Sketch,
             ..
         } => {
-            let Some(legacy) = source(model, &feature.id) else {
+            let Some(node) = node(stated, &feature.id) else {
                 return TimelineSketch::Unread("the sketch feature has no decoded record");
             };
-            legacy
+            node
         }
         FeatureOperation::Native { .. } => {
-            let Some(legacy) = source(model, &feature.id)
-                .filter(|legacy| owned_sketch(legacy).is_some_and(|(_, block)| block))
+            let Some(node) = node(stated, &feature.id)
+                .filter(|node| node.owned_sketch().is_some_and(|(_, block)| block))
             else {
                 return TimelineSketch::Other;
             };
-            legacy
+            node
         }
         _ => return TimelineSketch::Other,
     };
-    let Some((id, block)) = owned_sketch(legacy) else {
-        return TimelineSketch::Unread(
-            if matches!(
-                legacy.evaluation.definition(),
-                FeatureDefinition::Operation(LegacyOperation::Sketch { .. })
-            ) {
-                "the sketch feature names no planar sketch"
-            } else {
-                "the sketch feature has no decoded sketch"
-            },
-        );
+    let Some((id, block)) = node.owned_sketch() else {
+        return TimelineSketch::Unread(if node.is_unbound_sketch() {
+            "the sketch feature names no planar sketch"
+        } else {
+            "the sketch feature has no decoded sketch"
+        });
     };
-    model
+    stated
         .sketches
         .iter()
         .find(|record| &record.id == id)
@@ -630,46 +531,23 @@ fn timeline_sketch<'a>(
         )
 }
 
-fn first_planar_owner<'a>(
-    model: &'a cadmpeg_ir::document::Model,
-    id: &SketchId,
-) -> Option<(&'a cadmpeg_ir::features::Feature, bool)> {
-    model.features.iter().find_map(|feature| {
-        let (sketch, block) = owned_sketch(feature)?;
-        (sketch == id).then_some((feature, block))
+fn first_planar_owner<'a>(stated: &'a DesignRead, id: &SketchId) -> Option<(&'a Node, bool)> {
+    stated.nodes.iter().find_map(|node| {
+        let (sketch, block) = node.owned_sketch()?;
+        (sketch == id).then_some((node, block))
     })
 }
 
-fn first_spatial_owner<'a>(
-    model: &'a cadmpeg_ir::document::Model,
-    id: &SpatialSketchId,
-) -> Option<&'a cadmpeg_ir::features::Feature> {
-    model
-        .features
+fn first_spatial_owner<'a>(stated: &'a DesignRead, id: &SpatialSketchId) -> Option<&'a Node> {
+    stated
+        .nodes
         .iter()
-        .find(|feature| owned_spatial_sketch(feature) == Some(id))
+        .find(|node| node.spatial_sketch() == Some(id))
 }
 
-/// The v10 feature `id` of `model`.
-fn source<'a>(
-    model: &'a cadmpeg_ir::document::Model,
-    id: &FeatureId,
-) -> Option<&'a cadmpeg_ir::features::Feature> {
-    model.features.iter().find(|candidate| &candidate.id == id)
-}
-
-/// The planar sketch that the v10 feature `feature` owns, and whether it is
-/// a block definition.
-fn owned_sketch(feature: &cadmpeg_ir::features::Feature) -> Option<(&SketchId, bool)> {
-    match feature.evaluation.definition() {
-        FeatureDefinition::Operation(LegacyOperation::Sketch { sketch }) => {
-            Some((sketch.id()?, false))
-        }
-        FeatureDefinition::Operation(LegacyOperation::SketchBlockDefinition {
-            sketch: Some(sketch),
-        }) => Some((sketch, true)),
-        _ => None,
-    }
+/// The node `id` of `stated`.
+fn node<'a>(stated: &'a DesignRead, id: &FeatureId) -> Option<&'a Node> {
+    stated.nodes.iter().find(|node| &node.id == id)
 }
 
 /// The container member that owns a sketch: a feature of the timeline, with
@@ -687,13 +565,13 @@ enum Holder<'a> {
 /// places.
 fn restate(
     owner: &FeatureId,
-    record: &cadmpeg_ir::sketches::Sketch,
+    record: &sketches::Sketch,
     context: &Context<'_>,
     holder: Holder<'_>,
     out: &mut Sketches,
 ) -> Result<(), ResourceLimit> {
-    let model = context.model;
-    let entities = model
+    let entities = context
+        .stated
         .sketch_entities
         .iter()
         .filter(|entity| entity.sketch == record.id)
@@ -709,7 +587,13 @@ fn restate(
         let reading = reading(index, &entities, &readings, record, context.surfaces);
         readings.push(reading);
     }
-    let needed = needed_state_zero(&entities, &forms, &readings, context.outside_profile);
+    let needed = needed_state_zero(
+        &record.id,
+        &entities,
+        &forms,
+        &readings,
+        context.outside_profile,
+    );
     let stored = entities
         .iter()
         .zip(&readings)
@@ -721,20 +605,17 @@ fn restate(
         .into_iter()
         .chain(&endpoint_points)
         .collect::<Vec<_>>();
-    let points_of = StoredPoints::new(context.ctx, &stored, standing, |a, b| {
-        (a[0] - b[0]).portable_hypot(a[1] - b[1]) <= context.linear
-    })?;
-    out.ambiguous
-        .extend(points_of.ambiguous().map(|(curve, point, candidates)| {
-            format!(
-                "the {point} of {curve} ({})",
-                candidates
-                    .iter()
-                    .map(SketchEntityId::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        }));
+    let relations = context
+        .stated
+        .sketch_constraints
+        .iter()
+        .filter(|constraint| constraint.sketch == record.id)
+        .collect::<Vec<_>>();
+    let kinds = relations
+        .iter()
+        .map(|constraint| constraint.definition.kind());
+    let points = Points::new(context.ctx, &stored, kinds, context.linear)?;
+    out.ambiguous.extend(points.ambiguous());
     for ((entity, form), reading) in entities
         .iter()
         .zip(forms.iter().cloned())
@@ -745,10 +626,9 @@ fn restate(
             None => {
                 out.native_entities.push(entity.id().clone());
                 EntityDefinition::Defined {
-                    form: Box::new(EntityForm::Native(native_entity_kind(
-                        &cadmpeg_core::nonblank_literal!("sldprt"),
+                    form: Box::new(EntityForm::Native(native_name(entity_kind(
                         &entity.geometry,
-                    ))),
+                    )))),
                     solved: None,
                 }
             }
@@ -763,7 +643,7 @@ fn restate(
             id: entity.id().clone(),
             sketch: record.id.clone(),
             definition,
-            roles: points_of.roles(entity.id()),
+            roles: points.roles(entity.id()),
             construction: if entity.construction_read() {
                 Some(entity.construction)
             } else {
@@ -781,7 +661,7 @@ fn restate(
             id: point.id().clone(),
             sketch: record.id.clone(),
             definition: EntityDefinition::Free(planar_curve(&point.geometry)?),
-            roles: points_of.roles(point.id()),
+            roles: points.roles(point.id()),
             construction: None,
             centerline: None,
             native: None,
@@ -790,17 +670,7 @@ fn restate(
             native_ref: point.native_ref.clone(),
         })
     }));
-    let points = LocusPoints::new(
-        context.ctx,
-        model
-            .sketch_constraints
-            .iter()
-            .filter(|constraint| constraint.sketch == record.id)
-            .map(|constraint| constraint.definition.kind()),
-        &stored,
-        &points_of,
-    )?;
-    sketch_entities.extend(points.entities(&record.id));
+    sketch_entities.extend(points.minted(&record.id));
     let mut constraints = Vec::new();
     let mut coincidences = Vec::new();
     let mut driven = Vec::new();
@@ -810,19 +680,15 @@ fn restate(
         Holder::Ordered(_) => Anchor::Input,
         Holder::Unordered | Holder::Block => Anchor::Current,
     };
-    for constraint in model
-        .sketch_constraints
-        .iter()
-        .filter(|constraint| constraint.sketch == record.id)
-    {
-        let relations = Relations {
-            context,
-            owner,
-            points: &points,
-            entities: &entities,
-            at: &at,
-        };
-        let (relation, binding, unbound) = relations.relation(constraint, &driven);
+    let statement = Relations {
+        context,
+        owner,
+        points: &points,
+        entities: &entities,
+        at: &at,
+    };
+    for constraint in relations {
+        let (relation, binding, unbound) = statement.relation(constraint, &driven);
         if let SketchRelation::Coincident {
             a: Operand::Entity(a),
             b: Operand::Entity(b),
@@ -830,7 +696,7 @@ fn restate(
         {
             if a == b {
                 if matches!(constraint.definition.kind(), Kind::CoincidentLoci { .. }) {
-                    coincidences.push(Coincidence::restated_at(constraint, a));
+                    coincidences.push((constraint.id.clone(), a.clone()));
                 }
                 out.single_point.push(constraint.id.clone());
                 continue;
@@ -853,12 +719,9 @@ fn restate(
             id: constraint.id.clone(),
             sketch: record.id.clone(),
             relation,
-            name: constraint.name.clone(),
-            active: constraint.active.map(Dimension::Literal),
-            native_options: relation::native_options(
-                &cadmpeg_core::nonblank_literal!("sldprt"),
-                constraint.definition.kind(),
-            ),
+            name: None,
+            active: None,
+            native_options: native_options(constraint.definition.kind()),
             source_settings: NativeOptions::new(),
             native_ref: constraint.native_ref.clone(),
         });
@@ -898,11 +761,8 @@ fn restate(
                 .profiles
                 .iter()
                 .map(|uses| {
-                    let uses = uses.iter().map(|usage| profile_check::LoopUse {
-                        entity: usage.entity.clone(),
-                        reversed: usage.reversed,
-                    });
-                    uses.collect()
+                    let entities = uses.iter().map(|usage| usage.entity.clone());
+                    entities.collect()
                 })
                 .collect(),
         },
@@ -944,15 +804,26 @@ fn restate(
     Ok(())
 }
 
-type SketchId = cadmpeg_ir::sketches::SketchId;
+/// The native kind of `geometry`.
+fn entity_kind(geometry: &sketches::SketchGeometry) -> &str {
+    match geometry.definition() {
+        Geometry::Native { native_kind } => native_kind.as_str(),
+        Geometry::Point { .. } => "point",
+        Geometry::Line { .. } => "line",
+        Geometry::Circle { .. } => "circle",
+        Geometry::Arc { .. } => "arc",
+        Geometry::Ellipse { .. } => "ellipse",
+        Geometry::Nurbs { .. } => "nurbs",
+    }
+}
 
 /// The plane of a sketch whose stored placement is `placement`, on the
 /// support of `holder` where the stored frame lies in that plane.
 fn placement(
-    placement: cadmpeg_ir::sketches::SketchPlacement,
+    placement: sketches::SketchPlacement,
     holder: Holder<'_>,
 ) -> Construction<kinds::Frame> {
-    let resolved = stored_frame(placement);
+    let resolved = frame(placement);
     let (support, anchor) = match holder {
         Holder::Ordered(support) => (support, Anchor::Input),
         Holder::Unordered | Holder::Block => (None, Anchor::Current),
@@ -1042,41 +913,18 @@ pub(super) fn selection(picks: Vec<Picked>) -> Result<OrderedSelection, &'static
     })
 }
 
-/// The standing of `point` as the point `locus` names on `curve`: first for
-/// the native record the curve names as that end or as its center, and for
-/// any point at the center of a curve that names no center record.
-fn standing(
-    curve: &cadmpeg_ir::sketches::SketchEntity,
-    locus: &SketchLocus,
-    point: &cadmpeg_ir::sketches::SketchEntity,
-) -> Option<u8> {
-    if point.projection_instance() != curve.projection_instance() {
-        return None;
-    }
-    let named = match (locus, curve.endpoint_refs.as_slice(), &curve.center_ref) {
-        (SketchLocus::Start(_), [first, _], _) => first,
-        (SketchLocus::End(_), [_, second], _) => second,
-        (SketchLocus::Center(_), _, Some(center)) => center,
-        (SketchLocus::Center(_), _, None) => return Some(0),
-        _ => return None,
-    };
-    (point.native_ref.as_deref() == Some(named.as_str())).then_some(0)
-}
-
 /// A point for each endpoint record that a curve of `entities` names and
 /// that no point entity of them carries, at the first curve end that names
 /// the record.
-fn endpoint_points(
-    entities: &[&cadmpeg_ir::sketches::SketchEntity],
-) -> Vec<cadmpeg_ir::sketches::SketchEntity> {
+fn endpoint_points(entities: &[&sketches::SketchEntity]) -> Vec<sketches::SketchEntity> {
     let carried = entities
         .iter()
         .filter(|entity| matches!(entity.geometry.definition(), Geometry::Point { .. }))
         .filter_map(|entity| Some((entity.projection_instance(), entity.native_ref.as_deref()?)))
         .collect::<HashSet<_>>();
-    let mut points = Vec::<cadmpeg_ir::sketches::SketchEntity>::new();
+    let mut points = Vec::<sketches::SketchEntity>::new();
     for curve in entities {
-        let Some([start, end]) = curve_ends(&curve.geometry) else {
+        let Some([start, end]) = ends(&curve.geometry) else {
             continue;
         };
         let [first, second] = curve.endpoint_refs.as_slice() else {
@@ -1099,13 +947,13 @@ fn endpoint_points(
             {
                 continue;
             }
-            let Ok(geometry) = cadmpeg_ir::sketches::SketchGeometry::try_from(Geometry::Point {
+            let Ok(geometry) = sketches::SketchGeometry::try_from(Geometry::Point {
                 position: cadmpeg_ir::math::Point2::new(u, v),
             }) else {
                 continue;
             };
             points.push(
-                cadmpeg_ir::sketches::SketchEntity::new(id, curve.sketch.clone(), geometry)
+                sketches::SketchEntity::new(id, curve.sketch.clone(), geometry)
                     .with_projection_instance(curve.projection_instance().map(str::to_owned))
                     .with_native_ref(Some(native.clone())),
             );
@@ -1124,9 +972,9 @@ fn endpoint_points(
 /// where they share one carrier.
 fn reading(
     index: usize,
-    entities: &[&cadmpeg_ir::sketches::SketchEntity],
+    entities: &[&sketches::SketchEntity],
     earlier: &[Option<Reading>],
-    record: &cadmpeg_ir::sketches::Sketch,
+    record: &sketches::Sketch,
     surfaces: &[cadmpeg_ir::geometry::Surface],
 ) -> Option<Reading> {
     let circle = dimension_circle(entities.get(index)?)?;
@@ -1198,9 +1046,7 @@ fn reading(
 /// The first curve of `candidates`, each with its carrier, and how many
 /// there are, where all lie on one carrier; `None` where there are none or
 /// their carriers differ.
-fn one_carrier(
-    candidates: &[(&cadmpeg_ir::sketches::SketchEntity, ([f64; 2], f64))],
-) -> Option<Candidate> {
+fn one_carrier(candidates: &[(&sketches::SketchEntity, ([f64; 2], f64))]) -> Option<Candidate> {
     let (first, at) = candidates.first()?;
     candidates
         .iter()
@@ -1223,8 +1069,7 @@ fn near(a: [f64; 2], b: [f64; 2]) -> bool {
 }
 
 /// Whether `point` lies on the circle or arc `geometry`.
-fn passes_through(geometry: &cadmpeg_ir::sketches::SketchGeometry, point: [f64; 2]) -> bool {
-    use cadmpeg_ir::math::portable::Portable;
+fn passes_through(geometry: &sketches::SketchGeometry, point: [f64; 2]) -> bool {
     let Some((center, radius)) = carrier(geometry) else {
         return false;
     };
@@ -1240,7 +1085,7 @@ fn passes_through(geometry: &cadmpeg_ir::sketches::SketchGeometry, point: [f64; 
     else {
         return true;
     };
-    let at_end = curve_ends(geometry).is_some_and(|ends| ends.iter().any(|end| near(*end, point)));
+    let at_end = ends(geometry).is_some_and(|ends| ends.iter().any(|end| near(*end, point)));
     let tau = std::f64::consts::TAU;
     let turn = (offset[1].portable_atan2(offset[0]) - start_angle.get()).rem_euclid(tau);
     at_end || turn <= (end_angle.get() - start_angle.get()).rem_euclid(tau)
@@ -1251,7 +1096,7 @@ fn passes_through(geometry: &cadmpeg_ir::sketches::SketchGeometry, point: [f64; 
 /// dimensions that name a circle read on a stored curve name that curve
 /// instead, where every relation that names the circle `moves` there.
 fn settle(
-    entities: &[&cadmpeg_ir::sketches::SketchEntity],
+    entities: &[&sketches::SketchEntity],
     readings: Vec<Option<Reading>>,
     constraints: &mut [SketchConstraint<Planar>],
 ) -> Vec<(bool, DimensionCircle)> {
@@ -1393,7 +1238,7 @@ fn on_cylinder(
 
 /// Whether the decoder built `entity` from a relation record: its geometry
 /// carrier is the relation instance.
-fn built(entity: &cadmpeg_ir::sketches::SketchEntity) -> bool {
+fn built(entity: &sketches::SketchEntity) -> bool {
     entity
         .geometry_ref
         .as_deref()
@@ -1402,7 +1247,7 @@ fn built(entity: &cadmpeg_ir::sketches::SketchEntity) -> bool {
 
 /// The center and radius of a circle the decoder built from a dimension
 /// record.
-fn dimension_circle(entity: &cadmpeg_ir::sketches::SketchEntity) -> Option<([f64; 2], f64)> {
+fn dimension_circle(entity: &sketches::SketchEntity) -> Option<([f64; 2], f64)> {
     match entity.geometry.definition() {
         Geometry::Circle { center, radius } if built(entity) => {
             Some(([center.u, center.v], radius.get()))
@@ -1412,7 +1257,7 @@ fn dimension_circle(entity: &cadmpeg_ir::sketches::SketchEntity) -> Option<([f64
 }
 
 /// The center and radius of a circle or an arc.
-fn carrier(geometry: &cadmpeg_ir::sketches::SketchGeometry) -> Option<([f64; 2], f64)> {
+fn carrier(geometry: &sketches::SketchGeometry) -> Option<([f64; 2], f64)> {
     match geometry.definition() {
         Geometry::Circle { center, radius } | Geometry::Arc { center, radius, .. } => {
             Some(([center.u, center.v], radius.get()))
@@ -1427,7 +1272,8 @@ fn carrier(geometry: &cadmpeg_ir::sketches::SketchGeometry) -> Option<([f64; 2],
 /// the design leaves out or states construction (`reading`) is none of the
 /// other curves.
 fn needed_state_zero<'a>(
-    entities: &[&'a cadmpeg_ir::sketches::SketchEntity],
+    sketch: &SketchId,
+    entities: &[&'a sketches::SketchEntity],
     forms: &'a [Option<PlanarCurve>],
     readings: &[Option<Reading>],
     outside_profile: &HashSet<SketchEntityId>,
@@ -1450,237 +1296,15 @@ fn needed_state_zero<'a>(
             live.insert(entity.id(), form);
         }
     }
-    profile_check::needed(&live, &state_zero)
-}
-
-/// A parameter a dimension binds, its quantity, and the parameter minted
-/// for it where no tree node lists it.
-type Binding = (ParameterId, Quantity, Option<DesignParameter>);
-
-/// The relations of one sketch, and the anchor of a native operand that
-/// names no entity of it.
-struct Relations<'a> {
-    context: &'a Context<'a>,
-    owner: &'a FeatureId,
-    points: &'a LocusPoints,
-    entities: &'a [&'a cadmpeg_ir::sketches::SketchEntity],
-    at: &'a Anchor,
-}
-
-impl Relations<'_> {
-    /// The relation of `constraint`, the parameter its value binds, and
-    /// whether it is a dimension that binds no parameter of the design. Such
-    /// a dimension states the value its parameter record stores, where the
-    /// record stores one of the dimension's quantity.
-    fn relation(
-        &self,
-        constraint: &cadmpeg_ir::sketches::SketchConstraint,
-        minted: &[DesignParameter],
-    ) -> (SketchRelation<Planar>, Option<Binding>, bool) {
-        let kind = constraint.definition.kind();
-        let codec = cadmpeg_core::nonblank_literal!("sldprt");
-        if let Some(relation) = self
-            .shared_point(kind)
-            .or_else(|| relation::geometric(kind, self))
-        {
-            return (relation, None, false);
-        }
-        if !is_dimension(kind) {
-            return (
-                native_relation(&codec, kind, Vec::new(), self, self.at),
-                None,
-                false,
-            );
-        }
-        let Some((parameter, quantity)) = dimension_parameter(kind, &self.context.model.parameters)
-        else {
-            return (
-                native_relation(&codec, kind, Vec::new(), self, self.at),
-                None,
-                true,
-            );
-        };
-        let binding = self.binding(parameter, quantity, constraint.driving, minted);
-        let value = match &binding {
-            Some((bound, _, _)) => Some(DimensionValue::Parameter(bound.clone())),
-            None => stored_value(&self.context.model.parameters, parameter, quantity),
-        };
-        let relation = value
-            .as_ref()
-            .and_then(|value| relation::dimension(kind, value, self))
-            .unwrap_or_else(|| {
-                native_relation(
-                    &codec,
-                    kind,
-                    value
-                        .iter()
-                        .filter_map(|value| value.scalar(quantity))
-                        .collect(),
-                    self,
-                    self.at,
-                )
-            });
-        let unbound = binding.is_none();
-        (relation, binding, unbound)
-    }
-
-    /// The coincidence of three or more loci that name one point entity.
-    fn shared_point(&self, kind: &Kind) -> Option<SketchRelation<Planar>> {
-        let Kind::CoincidentLoci { loci } = kind else {
-            return None;
-        };
-        let [first, _, _, ..] = loci.as_slice() else {
-            return None;
-        };
-        let point = self
-            .operand(first)
-            .filter(|_| self.position(first).is_some())?;
-        loci.iter()
-            .all(|locus| self.operand(locus).as_ref() == Some(&point))
-            .then(|| SketchRelation::Coincident {
-                a: point.clone(),
-                b: point.clone(),
-            })
-    }
-
-    /// The parameter `parameter` as a dimension of `quantity` binds it: a
-    /// parameter of the tree or one already `minted`, or, for a reference
-    /// dimension, a `Driven` parameter minted for it. The minted parameter
-    /// has the name of its parameter record where no other parameter of the
-    /// sketch's feature has it, and the value the record stores where it is
-    /// one of `quantity`.
-    fn binding(
-        &self,
-        parameter: &ParameterId,
-        quantity: Quantity,
-        driving: Option<bool>,
-        minted: &[DesignParameter],
-    ) -> Option<Binding> {
-        if self.context.entries.contains(parameter)
-            || minted.iter().any(|known| &known.id == parameter)
-        {
-            return Some((parameter.clone(), quantity, None));
-        }
-        if driving != Some(false) {
-            return None;
-        }
-        let model = self.context.model;
-        let source = model
-            .parameters
-            .iter()
-            .find(|candidate| &candidate.id == parameter);
-        let name = source
-            .and_then(|source| NonBlankString::new(source.name.clone()))
-            .filter(|name| {
-                self.context
-                    .entries
-                    .owned(self.owner, name.as_str())
-                    .is_none()
-                    && minted.iter().all(|known| known.name.as_ref() != Some(name))
-            });
-        Some((
-            parameter.clone(),
-            quantity,
-            Some(driven_parameter(
-                &model.parameters,
-                parameter,
-                quantity,
-                self.context.scope,
-                self.owner,
-                name,
-            )),
-        ))
-    }
-}
-
-impl Loci for Relations<'_> {
-    /// The point entity or curve a locus names: the point record at a
-    /// curve's end or center, else the point minted there.
-    fn operand(&self, locus: &SketchLocus) -> Option<Operand<Planar>> {
-        match locus {
-            SketchLocus::Entity(id) => Some(Operand::Entity(id.clone())),
-            _ => self.points.operand(locus),
-        }
-    }
-
-    /// The position of a point locus.
-    fn position(&self, locus: &SketchLocus) -> Option<[f64; 2]> {
-        let SketchLocus::Entity(id) = locus else {
-            return self.points.position(locus);
-        };
-        let entity = self.entities.iter().find(|entity| entity.id() == id)?;
-        match entity.geometry.definition() {
-            Geometry::Point { position } => Some([position.u, position.v]),
-            _ => None,
-        }
-    }
-
-    /// The one entity that holds the marker a resolved operand names.
-    fn record(&self, operand: &SketchNativeOperand) -> Option<Operand<Planar>> {
-        if operand.native_kind.as_str().ends_with(":unresolved") {
-            return None;
-        }
-        let native = operand.native_ref.as_deref()?;
-        let mut named = self
-            .entities
-            .iter()
-            .filter(|entity| entity.native_ref.as_deref() == Some(native));
-        match (named.next(), named.next()) {
-            (Some(entity), None) => Some(Operand::Entity(entity.id().clone())),
-            _ => None,
-        }
-    }
-}
-
-/// The native relation families of a dimension whose quantity their class
-/// states: a distance or a circle's size is a length, an angle dimension an
-/// angle (`docs/formats/sldprt.md`).
-const NATIVE_LENGTH_DIMENSIONS: [&str; 6] = [
-    "sgPntPntDist",
-    "sgPntLineDist",
-    "sgLLDist",
-    "sgPntPntHorDist",
-    "sgPntPntVertDist",
-    "sgCircleDim",
-];
-const NATIVE_ANGLE_DIMENSIONS: [&str; 1] = ["sgAnglDim"];
-
-/// Whether `kind` is a dimension: a relation that states a value.
-fn is_dimension(kind: &Kind) -> bool {
-    match kind {
-        Kind::Native { native_kind, .. } if native_quantity(native_kind.as_str()).is_some() => true,
-        _ => relation::is_dimension(kind),
-    }
-}
-
-/// The parameter a dimension relation binds and the quantity it measures:
-/// the quantity its native class states, else that of the value its
-/// parameter record stores.
-fn dimension_parameter<'k>(
-    kind: &'k Kind,
-    parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
-) -> Option<(&'k ParameterId, Quantity)> {
-    relation::dimension_parameter(kind, |native_kind, parameter| {
-        native_quantity(native_kind).or_else(|| stored_quantity(parameters, parameter))
-    })
-}
-
-/// The quantity a native dimension class states.
-fn native_quantity(native_kind: &str) -> Option<Quantity> {
-    if NATIVE_LENGTH_DIMENSIONS.contains(&native_kind) {
-        Some(Quantity::LENGTH)
-    } else if NATIVE_ANGLE_DIMENSIONS.contains(&native_kind) {
-        Some(Quantity::ANGLE)
-    } else {
-        None
-    }
+    profile_check::needed(sketch, &live, &state_zero)
 }
 
 #[cfg(test)]
 mod tests {
     use super::endpoint_points;
+    use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId, SketchGeometryDefinition, SketchId};
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     #[test]
     fn coincident_block_instances_keep_separate_endpoint_points() {
