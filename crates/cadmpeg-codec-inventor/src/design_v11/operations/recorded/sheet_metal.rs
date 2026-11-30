@@ -223,3 +223,6 @@ fn attachment_edges(
     }
     selections::edges(value)
 }
+
+#[cfg(test)]
+mod tests;

@@ -14,8 +14,6 @@ use crate::loss::InventorLossCode;
 mod body;
 mod recorded;
 mod selections;
-#[cfg(test)]
-mod sheet_metal;
 mod swept;
 
 pub(super) use selections::edge_witness;
