@@ -4,7 +4,7 @@ use super::super::{
     profile_strictly_contains, ExtrusionProfile, ProfileEntity, ProfileValidationWork,
     ValidatedProfile, EPS_GEOMETRY_AGREEMENT, PROFILE_VALIDATION_WORK_FLOOR,
 };
-use super::{PcurveNurbs, Point2, SketchGeometry, SketchGeometryDefinition};
+use super::{PcurveNurbs, Point2, SectionGeometry};
 use crate::lane_refusal::LaneRefusals;
 use cadmpeg_core::decode::DecodeContext;
 
@@ -112,7 +112,7 @@ fn swept_ordered(
         })
 }
 
-fn entity(ctx: &DecodeContext<'_>, geometry: SketchGeometry) -> ProfileEntity {
+fn entity(ctx: &DecodeContext<'_>, geometry: SectionGeometry) -> ProfileEntity {
     ProfileEntity::new(ctx, geometry, false)
         .expect("construct the profile entity")
         .expect("finite endpoints")
@@ -121,23 +121,20 @@ fn entity(ctx: &DecodeContext<'_>, geometry: SketchGeometry) -> ProfileEntity {
 fn line(ctx: &DecodeContext<'_>, start: [f64; 2], end: [f64; 2]) -> ProfileEntity {
     entity(
         ctx,
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(start[0], start[1]),
-            end: Point2::new(end[0], end[1]),
-        })
-        .expect("line"),
+        SectionGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))
+            .expect("line"),
     )
 }
 
 fn arc(ctx: &DecodeContext<'_>, center: [f64; 2], radius: f64, angles: [f64; 2]) -> ProfileEntity {
     entity(
         ctx,
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(center[0], center[1]),
-            radius: cadmpeg_ir::scalar::Length::new(radius).expect("radius"),
-            start_angle: cadmpeg_ir::scalar::Angle::new(angles[0]).expect("angle"),
-            end_angle: cadmpeg_ir::scalar::Angle::new(angles[1]).expect("angle"),
-        })
+        SectionGeometry::arc(
+            Point2::new(center[0], center[1]),
+            cadmpeg_ir::scalar::Length::new(radius).expect("radius"),
+            cadmpeg_ir::scalar::Angle::new(angles[0]).expect("angle"),
+            cadmpeg_ir::scalar::Angle::new(angles[1]).expect("angle"),
+        )
         .expect("arc"),
     )
 }
@@ -157,7 +154,7 @@ fn polyline_nurbs(ctx: &DecodeContext<'_>, points: &[[f64; 2]]) -> ProfileEntity
         false,
     )
     .expect("curve");
-    entity(ctx, SketchGeometry::nurbs(curve))
+    entity(ctx, SectionGeometry::Nurbs { curve })
 }
 
 fn polygon(ctx: &DecodeContext<'_>, points: &[[f64; 2]]) -> ExtrusionProfile {

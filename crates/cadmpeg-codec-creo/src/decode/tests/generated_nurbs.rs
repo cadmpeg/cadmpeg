@@ -31,16 +31,14 @@ use crate::feature::definitions::ScalarLane;
 use crate::feature::rows::agreed_feature_affected_ids;
 use cadmpeg_ir::document::CadIr;
 
+use crate::decode::section::SectionGeometry;
 use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntityId, SketchGeometry, SketchGeometryDefinition,
-    SketchLocus,
-};
+use cadmpeg_ir::sketches::{SketchConstraintDefinitionInput, SketchEntityId, SketchLocus};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
@@ -1205,10 +1203,10 @@ fn section_line_requires_two_solved_points() {
     assert_eq!(
         section_line_geometry(&points, &segment),
         Some(
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: cadmpeg_ir::math::Point2::new(2.0, 3.0),
-                end: cadmpeg_ir::math::Point2::new(5.0, 8.0),
-            })
+            SectionGeometry::line(
+                cadmpeg_ir::math::Point2::new(2.0, 3.0),
+                cadmpeg_ir::math::Point2::new(5.0, 8.0)
+            )
             .expect("valid test fixture")
         )
     );
@@ -1338,10 +1336,8 @@ fn section_point_uses_its_single_solved_position() {
     assert_eq!(
         section_point_geometry(&points, &segment),
         Some(
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: cadmpeg_ir::math::Point2::new(2.0, 3.0),
-            })
-            .expect("valid test fixture")
+            SectionGeometry::point(cadmpeg_ir::math::Point2::new(2.0, 3.0))
+                .expect("valid test fixture")
         )
     );
 }
@@ -1403,10 +1399,10 @@ fn section_axis_line_carrier_uses_equal_decoded_ordinates() {
         assert_eq!(
             section_axis_line_carrier(&definition, &segment),
             Some(
-                SketchGeometry::try_from(SketchGeometryDefinition::ReferenceLine {
-                    origin: cadmpeg_ir::math::Point2::new(2.0, 0.0),
-                    direction: cadmpeg_ir::math::Point2::new(0.0, 1.0),
-                })
+                SectionGeometry::reference_line(
+                    cadmpeg_ir::math::Point2::new(2.0, 0.0),
+                    cadmpeg_ir::math::Point2::new(0.0, 1.0)
+                )
                 .expect("valid test fixture")
             )
         );
@@ -1421,10 +1417,10 @@ fn section_axis_line_carrier_uses_equal_decoded_ordinates() {
                 &segment,
             ),
             Some(
-                SketchGeometry::try_from(SketchGeometryDefinition::ReferenceLine {
-                    origin: cadmpeg_ir::math::Point2::new(2.0, 0.0),
-                    direction: cadmpeg_ir::math::Point2::new(0.0, 1.0),
-                })
+                SectionGeometry::reference_line(
+                    cadmpeg_ir::math::Point2::new(2.0, 0.0),
+                    cadmpeg_ir::math::Point2::new(0.0, 1.0)
+                )
                 .expect("valid test fixture")
             )
         );
@@ -1457,10 +1453,10 @@ fn section_axis_line_carrier_uses_equal_decoded_ordinates() {
                 &selector_segment,
             ),
             Some(
-                SketchGeometry::try_from(SketchGeometryDefinition::ReferenceLine {
-                    origin: cadmpeg_ir::math::Point2::new(2.0, 0.0),
-                    direction: cadmpeg_ir::math::Point2::new(0.0, 1.0),
-                })
+                SectionGeometry::reference_line(
+                    cadmpeg_ir::math::Point2::new(2.0, 0.0),
+                    cadmpeg_ir::math::Point2::new(0.0, 1.0)
+                )
                 .expect("valid test fixture")
             )
         );
@@ -1807,78 +1803,78 @@ fn unresolved_material_join_does_not_hide_exact_base_body_candidate() {
 
 #[test]
 fn intersects_evaluated_section_carriers() {
-    let horizontal = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: cadmpeg_ir::math::Point2::new(-2.0, 1.0),
-        end: cadmpeg_ir::math::Point2::new(2.0, 1.0),
-    })
+    let horizontal = SectionGeometry::line(
+        cadmpeg_ir::math::Point2::new(-2.0, 1.0),
+        cadmpeg_ir::math::Point2::new(2.0, 1.0),
+    )
     .expect("valid test fixture");
-    let vertical = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: cadmpeg_ir::math::Point2::new(0.5, -3.0),
-        end: cadmpeg_ir::math::Point2::new(0.5, 3.0),
-    })
+    let vertical = SectionGeometry::line(
+        cadmpeg_ir::math::Point2::new(0.5, -3.0),
+        cadmpeg_ir::math::Point2::new(0.5, 3.0),
+    )
     .expect("valid test fixture");
     assert_eq!(
         intersect_section_lines(&horizontal, &vertical),
         Some([0.5, 1.0])
     );
-    let vertical_reference = SketchGeometry::try_from(SketchGeometryDefinition::ReferenceLine {
-        origin: cadmpeg_ir::math::Point2::new(0.5, 0.0),
-        direction: cadmpeg_ir::math::Point2::new(0.0, 1.0),
-    })
+    let vertical_reference = SectionGeometry::reference_line(
+        cadmpeg_ir::math::Point2::new(0.5, 0.0),
+        cadmpeg_ir::math::Point2::new(0.0, 1.0),
+    )
     .expect("valid test fixture");
     assert_eq!(
         intersect_section_lines(&horizontal, &vertical_reference),
         Some([0.5, 1.0])
     );
 
-    let circle_half = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center: cadmpeg_ir::math::Point2::new(0.0, 0.0),
-        radius: Length::new(2.0).expect("finite length fixture"),
-        start_angle: Angle::new(0.0).expect("finite angle fixture"),
-        end_angle: Angle::new(std::f64::consts::PI).expect("finite angle fixture"),
-    })
+    let circle_half = SectionGeometry::arc(
+        cadmpeg_ir::math::Point2::new(0.0, 0.0),
+        Length::new(2.0).expect("finite length fixture"),
+        Angle::new(0.0).expect("finite angle fixture"),
+        Angle::new(std::f64::consts::PI).expect("finite angle fixture"),
+    )
     .expect("valid test fixture");
-    let endpoint_line = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: cadmpeg_ir::math::Point2::new(2.0, 0.0),
-        end: cadmpeg_ir::math::Point2::new(3.0, 1.0),
-    })
+    let endpoint_line = SectionGeometry::line(
+        cadmpeg_ir::math::Point2::new(2.0, 0.0),
+        cadmpeg_ir::math::Point2::new(3.0, 1.0),
+    )
     .expect("valid test fixture");
     let intersection = intersect_section_line_arc(&endpoint_line, &circle_half)
         .expect("line has one endpoint on the arc");
     assert!((intersection[0] - 2.0).abs() <= 1.0e-12);
     assert!(intersection[1].abs() <= 1.0e-12);
-    let one_crossing = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: cadmpeg_ir::math::Point2::new(0.0, 0.0),
-        end: cadmpeg_ir::math::Point2::new(3.0, 0.0),
-    })
+    let one_crossing = SectionGeometry::line(
+        cadmpeg_ir::math::Point2::new(0.0, 0.0),
+        cadmpeg_ir::math::Point2::new(3.0, 0.0),
+    )
     .expect("valid test fixture");
     assert_eq!(
         intersect_section_line_arc(&one_crossing, &circle_half),
         Some([2.0, 0.0])
     );
-    let two_crossings = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: cadmpeg_ir::math::Point2::new(-3.0, 0.0),
-        end: cadmpeg_ir::math::Point2::new(3.0, 0.0),
-    })
+    let two_crossings = SectionGeometry::line(
+        cadmpeg_ir::math::Point2::new(-3.0, 0.0),
+        cadmpeg_ir::math::Point2::new(3.0, 0.0),
+    )
     .expect("valid test fixture");
     assert_eq!(
         intersect_section_line_arc(&two_crossings, &circle_half),
         None
     );
-    let no_crossing = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: cadmpeg_ir::math::Point2::new(3.0, 0.0),
-        end: cadmpeg_ir::math::Point2::new(4.0, 0.0),
-    })
+    let no_crossing = SectionGeometry::line(
+        cadmpeg_ir::math::Point2::new(3.0, 0.0),
+        cadmpeg_ir::math::Point2::new(4.0, 0.0),
+    )
     .expect("valid test fixture");
     assert_eq!(intersect_section_line_arc(&no_crossing, &circle_half), None);
 
     let circle = |center, radius| {
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: cadmpeg_ir::math::Point2::new(center, 0.0),
-            radius: Length::new(radius).expect("finite length fixture"),
-            start_angle: Angle::new(0.0).expect("finite angle fixture"),
-            end_angle: Angle::new(std::f64::consts::TAU).expect("finite angle fixture"),
-        })
+        SectionGeometry::arc(
+            cadmpeg_ir::math::Point2::new(center, 0.0),
+            Length::new(radius).expect("finite length fixture"),
+            Angle::new(0.0).expect("finite angle fixture"),
+            Angle::new(std::f64::consts::TAU).expect("finite angle fixture"),
+        )
         .expect("valid test fixture")
     };
     assert_eq!(

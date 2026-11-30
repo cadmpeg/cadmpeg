@@ -445,7 +445,7 @@ fn profile_segment_ids_match_profile_entities() {
         body: Vec::new(),
         offset: 0,
     };
-    let profiles = [vec![cadmpeg_ir::sketches::SketchEntityUse {
+    let profiles = [vec![crate::decode::section::SectionUse {
         entity: cadmpeg_ir::sketches::SketchEntityId::mint(
             "creo:featdefs:sketch_entity#2:9".to_string(),
         )

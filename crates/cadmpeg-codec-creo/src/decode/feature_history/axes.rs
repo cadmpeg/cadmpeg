@@ -5,6 +5,7 @@ use super::super::sketch::coordinates::resolved_section_points;
 use super::super::sketch::intersect::section_point_in_model;
 use super::super::uniqueness::{exactly_one, unique_feature_profile_definition};
 use crate::container::ContainerScan;
+use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
@@ -416,23 +417,30 @@ pub(super) fn feature_revolution_axis_for_transfer(
     }
 }
 
-pub(in super::super) fn section_profile_ref(ir: &CadIr, native_ref: String) -> ProfileRef {
+pub(in super::super) fn section_profile_ref(
+    source_carriers: &SourceUnitCarriers,
+    native_ref: String,
+) -> ProfileRef {
     let native_scope = native_ref.strip_prefix("creo:featdefs:sketch#");
-    let Some(sketch) = exactly_one(
-        ir.model
-            .sketches
-            .iter()
-            .filter(|sketch| match native_scope {
-                Some(scope) => sketch.id.as_str().strip_prefix("creo:model:sketch#") == Some(scope),
-                None => sketch.id.as_str() == native_ref,
-            }),
-    ) else {
+    let Some(section) =
+        exactly_one(
+            source_carriers
+                .sections()
+                .iter()
+                .filter(|section| match native_scope {
+                    Some(scope) => {
+                        section.id.as_str().strip_prefix("creo:model:sketch#") == Some(scope)
+                    }
+                    None => section.id.as_str() == native_ref,
+                }),
+        )
+    else {
         return ProfileRef::Planar(PlanarProfileRef::Native(native_ref));
     };
-    if sketch.profiles.is_empty() {
+    if section.profiles.is_empty() {
         ProfileRef::Planar(PlanarProfileRef::Native(native_ref))
     } else {
-        ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()))
+        ProfileRef::Planar(PlanarProfileRef::Sketch(section.id.clone()))
     }
 }
 

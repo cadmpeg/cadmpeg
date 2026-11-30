@@ -28,6 +28,7 @@ use crate::decode::surfaces::intersection_resolve::{
     resolve_curve_candidates, select_unique_curve_candidate,
 };
 
+use crate::decode::section::SectionGeometry;
 use crate::decode::sweep::nurbs::{
     bspline_basis, bspline_basis_derivative, interpolation_spline_surface, placed_section_nurbs,
     saved_spline_nurbs, saved_spline_sketch_geometry,
@@ -50,7 +51,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, PointId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition, SketchId};
+use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::topology::{Body, BodyKind, Point};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -108,13 +109,12 @@ fn zero_orientation_arc_runs_clockwise_from_first_endpoint() {
         offset: 40,
     };
     let points = BTreeMap::from([(1, [0.0, -2.0]), (2, [0.0, 2.0]), (3, [0.0, 0.0])]);
-    let Some(SketchGeometryDefinition::Arc {
+    let Some(SectionGeometry::Arc {
         center,
         radius,
         start_angle,
         end_angle,
     }) = section_arc_geometry(&points, &segment)
-        .map(cadmpeg_ir::sketches::SketchGeometry::into_definition)
     else {
         panic!("complete arc");
     };
@@ -379,10 +379,10 @@ fn profile_chain_follows_trim_vertex_incidence() {
 #[test]
 fn multi_incident_trim_vertex_requires_one_agreeing_pairwise_intersection() {
     let line = |start: [f64; 2], end: [f64; 2]| {
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: cadmpeg_ir::math::Point2::new(start[0], start[1]),
-            end: cadmpeg_ir::math::Point2::new(end[0], end[1]),
-        })
+        SectionGeometry::line(
+            cadmpeg_ir::math::Point2::new(start[0], start[1]),
+            cadmpeg_ir::math::Point2::new(end[0], end[1]),
+        )
         .expect("valid test fixture")
     };
     let concurrent = [
@@ -1147,10 +1147,8 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
             |ctx| saved_spline_sketch_geometry(
                 ctx, &spline, &mut crate::lane_refusal::LaneRefusals::new()
             )
-        ) .expect("test spline allocation").map(
-            cadmpeg_ir::sketches::SketchGeometry::into_definition
-        ),
-        Some(SketchGeometryDefinition::Nurbs { curve }) if curve.degree() == 3
+        ) .expect("test spline allocation"),
+        Some(SectionGeometry::Nurbs { curve }) if curve.degree() == 3
     ));
     let definition = crate::feature::definitions::FeatureDefinition {
         identity: crate::feature::definitions::DefinitionIdentity::Parsed {
@@ -1541,8 +1539,8 @@ fn revolved_spline_profile_preserves_intrinsic_surface_domain_and_boundary_sense
         .unwrap(),
         reference: None,
     };
-    let spline = SketchGeometry::nurbs(
-        cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+    let spline = SectionGeometry::Nurbs {
+        curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
             2,
             vec![2.0, 2.0, 2.0, 3.0, 5.0, 5.0, 5.0],
             vec![
@@ -1555,7 +1553,7 @@ fn revolved_spline_profile_preserves_intrinsic_surface_domain_and_boundary_sense
             false,
         )
         .unwrap(),
-    );
+    };
     let segment = crate::decode::with_service_context(|ctx| {
         crate::decode::sweep::profiles::ProfileEntity::new(ctx, spline.clone(), false)
     })

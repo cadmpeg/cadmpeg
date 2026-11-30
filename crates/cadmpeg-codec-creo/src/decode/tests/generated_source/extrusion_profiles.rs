@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::decode::holes::placement::ExtrusionSpan;
+use crate::decode::section::test_support::{carriers, entity, forward, section};
+use crate::decode::section::SectionGeometry;
 use crate::decode::sweep::nurbs::extruded_nurbs_surface;
 use crate::decode::sweep::profiles::{
     circular_pcurve, extrusion_cap_pcurve, extrusion_profile_signed_area, extrusion_side_uvs,
     ordered_extrusion_profiles, oriented_arc_parameterization, oriented_full_turn_angles,
     point_on_profile_arc, profile_arc, resolved_sketch_profiles, ProfileEntity,
 };
-use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 #[test]
 fn spline_extrusion_preserves_directrix_basis_and_weights() {
@@ -126,18 +124,15 @@ fn extrusion_profile_area_includes_oriented_arc_sector() {
     let policy = cadmpeg_core::decode::DecodePolicy::service();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
         .expect("empty root admitted");
-    let arc = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center: Point2::new(0.0, 0.0),
-        radius: Length::new(1.0).expect("finite length fixture"),
-        start_angle: Angle::new(0.0).expect("finite angle fixture"),
-        end_angle: Angle::new(std::f64::consts::PI).expect("finite angle fixture"),
-    })
+    let arc = SectionGeometry::arc(
+        Point2::new(0.0, 0.0),
+        Length::new(1.0).expect("finite length fixture"),
+        Angle::new(0.0).expect("finite angle fixture"),
+        Angle::new(std::f64::consts::PI).expect("finite angle fixture"),
+    )
     .expect("valid test fixture");
-    let line = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: Point2::new(-1.0, 0.0),
-        end: Point2::new(1.0, 0.0),
-    })
-    .expect("valid test fixture");
+    let line = SectionGeometry::line(Point2::new(-1.0, 0.0), Point2::new(1.0, 0.0))
+        .expect("valid test fixture");
     let counterclockwise = vec![
         ProfileEntity::new(&ctx, arc.clone(), false)
             .expect("construct the profile entity")
@@ -182,12 +177,12 @@ fn full_turn_arc_remains_a_closed_extrusion_profile() {
         .expect("empty root admitted");
     let profile = vec![ProfileEntity::new(
         &ctx,
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(0.0, 0.0),
-            radius: Length::new(2.0).expect("finite length fixture"),
-            start_angle: Angle::new(0.0).expect("finite angle fixture"),
-            end_angle: Angle::new(std::f64::consts::TAU).expect("finite angle fixture"),
-        })
+        SectionGeometry::arc(
+            Point2::new(0.0, 0.0),
+            Length::new(2.0).expect("finite length fixture"),
+            Angle::new(0.0).expect("finite angle fixture"),
+            Angle::new(std::f64::consts::TAU).expect("finite angle fixture"),
+        )
         .expect("valid test fixture"),
         false,
     )
@@ -229,40 +224,20 @@ fn circle_remains_a_closed_extrusion_profile() {
         SketchId::mint("creo:model:sketch#circle".to_string()).expect("valid test fixture");
     let entity_id = SketchEntityId::mint("creo:model:sketch_entity#circle".to_string())
         .expect("valid test fixture");
-    let circle = SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-        center: Point2::new(1.0, -2.0),
-        radius: Length::new(3.0).expect("finite length fixture"),
-    })
+    let circle = SectionGeometry::circle(
+        Point2::new(1.0, -2.0),
+        Length::new(3.0).expect("finite length fixture"),
+    )
     .expect("valid test fixture");
     let seam = [4.0, -2.0];
-    let mut ir = CadIr::empty();
-    ir.model.sketches.push(Sketch {
-        id: sketch_id.clone(),
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![vec![SketchEntityUse {
-            entity: entity_id.clone(),
-            reversed: false,
-        }]])
-        .expect("valid test fixture"),
-        native_ref: None,
-    });
-    ir.model.sketch_entities.push(SketchEntity::new(
-        entity_id,
-        sketch_id.clone(),
-        circle.clone(),
+    let carriers = carriers(section(
+        &sketch_id,
+        vec![entity(&entity_id, circle.clone())],
+        vec![vec![forward(&entity_id)]],
     ));
 
     let profiles = crate::decode::with_service_context(|ctx| {
-        resolved_sketch_profiles(
-            ctx,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            &sketch_id,
-            1,
-        )
+        resolved_sketch_profiles(ctx, &carriers, &sketch_id, 1)
     })
     .expect("resolve the sketch profiles")
     .expect("one circle profile");
