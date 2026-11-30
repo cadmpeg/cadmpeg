@@ -519,8 +519,8 @@ pub(crate) enum SldprtLossCode {
     DesignFeatureUnresolved,
     /// A native operation value cannot be stated in the design layer.
     DesignNativeValueOmitted,
-    /// User datums whose decoded definition the design types no
-    /// construction for state their family without geometry.
+    /// User datums state neither what they follow nor their geometry: the
+    /// decoder reads neither from their records.
     DesignDatumUnresolved,
     /// A feature folder whose members regeneration order does not keep in
     /// one run is not stated.

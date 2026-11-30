@@ -77,6 +77,8 @@ pub(in crate::design_v11) fn project_from(
             configuration_samples: &ConfigurationSamples::new(),
             parameter_histories,
             lanes,
+            datums: &crate::resolved_features::datums::Datums::default(),
+            configuration_datums: &[],
             configuration_maps: &maps,
             bodies,
             persistent: super::super::Persistent {

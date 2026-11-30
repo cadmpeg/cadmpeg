@@ -25,7 +25,11 @@ fn feature_content_projection_keeps_repeated_text() {
     history.features[0]
         .content
         .push(FeatureContent::Text("source text".into()));
-    let projection = project_feature_model(&[history]).unwrap();
+    let projection = project_feature_model(
+        &[history],
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     assert_eq!(projection.features[0].source_content.len(), 2);
     assert_eq!(
         projection.features[0].source_content[0],

@@ -331,7 +331,11 @@ fn configuration_hole_inherits_the_dependencies_of_its_construction() {
             feature("native-hole", Some("88"), 3),
         ],
     }];
-    let mut base = project_features(&histories).unwrap();
+    let mut base = project_features(
+        &histories,
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     let ids = base
         .iter()
         .map(|feature| feature.id.clone())
