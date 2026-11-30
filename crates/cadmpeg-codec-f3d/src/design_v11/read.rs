@@ -16,15 +16,10 @@ use cadmpeg_ir::design::selection::{
     MemberOrder, Members, NativeOwner, OrderedSelection, PickContext, PickTarget, Picked, Picks,
     PrincipalEntity, RuleTerm, Selection, SelectionRule, Witness,
 };
-use cadmpeg_ir::document::Model;
-use cadmpeg_ir::features::evaluation::{
-    FeatureInputTopology, HistoricalFaceGeometry, HistoricalFaceSurface,
-};
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::ids::{
-    BodyId, FeatureInputTopologyId, IdentityKey, OccurrenceId, ProductDefinitionId, SubdId,
-};
+use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchId};
 use cadmpeg_ir::subd::SubdSurface;
@@ -36,14 +31,14 @@ use super::joint::Places;
 use super::records::Records;
 use super::{selections, sketch};
 use crate::design::decode::meta::{sole_origin, OriginEntity};
-use crate::design::swept_selections;
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
 use crate::records::feature::derived_base::{derived_base_groups, derived_base_owner};
+use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
-use crate::records::feature::swept_selection::DesignSelectedProfile;
+use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSelectedRegions};
 use crate::records::feature::thread::DesignThreadConstruction;
 use crate::records::mesh::DesignMeshBody;
 use crate::records::parameters::DesignParameterOwner;
@@ -71,10 +66,9 @@ type EdgeSlot = (Option<i64>, i64);
 /// The records of one design scope by the references that name them. A key
 /// that two records have names neither of them.
 pub(super) struct Read<'a> {
-    pub(super) model: &'a Model,
+    assets: &'a [Asset],
     pub(super) features: &'a BTreeSet<FeatureId>,
     pub(super) face_operands: &'a [DesignFaceOperand],
-    curve_records: &'a [SketchCurveIdentity],
     scopes: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>>,
     groups: HashMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
     faces: HashMap<OperandKey<'a>, Option<&'a DesignFaceOperand>>,
@@ -98,7 +92,6 @@ pub(super) struct Read<'a> {
     sketches: BTreeSet<&'a SketchId>,
     entity_ids: BTreeSet<&'a SketchEntityId>,
     spatial_sketches: BTreeSet<&'a SpatialSketchId>,
-    states: HashMap<&'a FeatureInputTopologyId, &'a FeatureInputTopology>,
     bodies: &'a [Body],
     cages: &'a [SubdSurface],
     bindings: HashMap<(&'a str, u64), Option<&'a BodyId>>,
@@ -140,7 +133,6 @@ impl<'a> Read<'a> {
         features: &'a BTreeSet<FeatureId>,
         scope: &Scope<'a>,
     ) -> Self {
-        let model = &ir.model;
         let mut groups = HashMap::<_, Vec<_>>::new();
         for group in &records.design_construction_operand_groups {
             if let Some(stream) = native_stream(&group.id) {
@@ -300,11 +292,10 @@ impl<'a> Read<'a> {
             groups.sort_by_key(|group| group.group_ordinal);
         }
         Self {
-            model,
+            assets: &ir.model.assets,
             features,
             threads,
             face_operands: &records.design_face_operands,
-            curve_records: &records.sketch_curve_identities,
             scopes: unique(records.design_parameter_scopes.iter().filter_map(|scope| {
                 Some(((native_stream(&scope.id)?, scope.record_index), scope))
             })),
@@ -417,11 +408,6 @@ impl<'a> Read<'a> {
                 .collect(),
             sketches: held_sketches,
             spatial_sketches: held_spatial,
-            states: model
-                .feature_input_topologies
-                .iter()
-                .map(|state| (&state.id, state))
-                .collect(),
             bodies: &ir.geometry.bodies,
             cages: &ir.geometry.subds,
             bindings,
@@ -454,14 +440,9 @@ impl<'a> Read<'a> {
         self.current(bodies)
     }
 
-    /// The current bodies that `feature` produces.
-    pub(super) fn outputs(&self, feature: &FeatureId) -> Option<Vec<BodyId>> {
-        let feature = self
-            .model
-            .features
-            .iter()
-            .find(|held| held.id == *feature)?;
-        self.current(feature.evaluation.outputs().clone())
+    /// The current bodies that the feature of `scope` produces.
+    pub(super) fn outputs(&self, scope: &DesignParameterScope) -> Option<Vec<BodyId>> {
+        self.current(scope.output_bodies.clone())
     }
 
     /// `bodies`, where each is a body of the current geometry and none is
@@ -508,7 +489,7 @@ impl<'a> Read<'a> {
     /// else the external image that stands for it.
     pub(super) fn image(&self, record: &str, name: &str) -> Option<&'a Asset> {
         let document = super::timeline::document_prefix(native_stream(record)?);
-        let mut embedded = self.model.assets.iter().filter(|asset| {
+        let mut embedded = self.assets.iter().filter(|asset| {
             asset
                 .native_ref
                 .as_deref()
@@ -525,7 +506,6 @@ impl<'a> Read<'a> {
         match (embedded.next(), embedded.next()) {
             (Some(image), None) => Some(image),
             _ => self
-                .model
                 .assets
                 .iter()
                 .find(|asset| asset.native_ref.as_deref() == Some(record)),
@@ -549,14 +529,9 @@ impl<'a> Read<'a> {
         .then_some(group)
     }
 
-    /// The form of every body that `feature` produces.
-    pub(super) fn form(&self, feature: &FeatureId) -> Option<BodyForm> {
-        let feature = self
-            .model
-            .features
-            .iter()
-            .find(|held| held.id == *feature)?;
-        let mut kinds = feature.evaluation.outputs().iter().map(|output| {
+    /// The form of every body that the feature of `scope` produces.
+    pub(super) fn form(&self, scope: &DesignParameterScope) -> Option<BodyForm> {
+        let mut kinds = scope.output_bodies.iter().map(|output| {
             self.bodies
                 .iter()
                 .find(|body| body.id == *output)
@@ -763,7 +738,7 @@ impl<'a> Read<'a> {
             Picks::Named(seeds) => seeds,
             _ => return None,
         };
-        let together = Members::new(self.together(scope, group))
+        let together = Members::new(Self::together(scope, group))
             .ok()
             .filter(|together| !together.as_slice().is_empty());
         let picks = match together {
@@ -788,7 +763,6 @@ impl<'a> Read<'a> {
     /// The entities that the members of `group` select together, where they are
     /// more than the entities that its members select each.
     fn together(
-        &self,
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
     ) -> Vec<Picked> {
@@ -800,19 +774,13 @@ impl<'a> Read<'a> {
         if own.collect::<BTreeSet<_>>() == together.into_iter().map(Some).collect() {
             return Vec::new();
         }
-        let state = selected.state_id;
         selected
             .slots
             .iter()
             .map(|slot| {
-                let witness = match selected.entity {
-                    DesignGroupEntity::Edge => self.edge_witness(scope, Some(state), *slot),
-                    DesignGroupEntity::Face => self
-                        .face_geometry(scope, state, *slot)
-                        .map(selections::face_witness),
-                };
+                let held = Self::input(scope, selected.state_id, selected.entity, *slot)?;
                 Some(Picked {
-                    witness: Some(witness?),
+                    witness: Some(held.witness.clone()),
                     ..selections::picked(PickTarget::Native { within: None })
                 })
             })
@@ -1043,28 +1011,14 @@ impl<'a> Read<'a> {
             .face(scope, record)
             .map(|operand| operand.resolved_face_slots.as_slice())
         {
-            return self
-                .face_geometry(scope, scope.previous_history_state_id()?, *slot)
-                .map(selections::face_witness);
+            let state = scope.previous_history_state_id()?;
+            return Self::input(scope, state, DesignGroupEntity::Face, *slot)
+                .map(|face| face.witness.clone());
         }
         let key = (native_stream(&scope.id)?, scope.record_index, record);
         let (recipe, slot) = (*self.edges.get(&key)?)?;
-        self.edge_witness(scope, recipe, slot)
-    }
-
-    /// The geometry of the face `slot` in `state`.
-    fn face_geometry(
-        &self,
-        scope: &DesignParameterScope,
-        state: i64,
-        slot: i64,
-    ) -> Option<&'a HistoricalFaceGeometry> {
-        let (state, prefix) = self.state(scope, state)?;
-        let face = crate::ids::history_input_face_id(&prefix, slot);
-        state
-            .face_geometry
-            .iter()
-            .find(|sample| sample.face == face)
+        let state = recipe.or(scope.previous_history_state_id())?;
+        Self::input(scope, state, DesignGroupEntity::Edge, slot).map(|edge| edge.witness.clone())
     }
 
     /// The outward normal of the one plane face that `group` selects.
@@ -1079,8 +1033,9 @@ impl<'a> Read<'a> {
         let [slot] = self.face(scope, member.value)?.resolved_face_slots[..] else {
             return None;
         };
-        let face = self.face_geometry(scope, scope.previous_history_state_id()?, slot)?;
-        let HistoricalFaceSurface::Plane(plane) = &face.surface else {
+        let state = scope.previous_history_state_id()?;
+        let face = Self::input(scope, state, DesignGroupEntity::Face, slot)?;
+        let Some(InlineSurface::Plane(plane)) = &face.witness.surface else {
             return None;
         };
         let normal = Vector3::from(*plane.frame().axis());
@@ -1091,35 +1046,20 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The geometry of the edge `slot` in `state`, else in the state before the
-    /// feature.
-    fn edge_witness(
-        &self,
-        scope: &DesignParameterScope,
-        state: Option<i64>,
+    /// The geometry of the entity `slot` of `state`.
+    fn input(
+        scope: &'a DesignParameterScope,
+        state: i64,
+        entity: DesignGroupEntity,
         slot: i64,
-    ) -> Option<Witness> {
-        let (state, prefix) = self.state(scope, state.or(scope.previous_history_state_id())?)?;
-        let edge = crate::ids::history_input_edge_id(&prefix, slot);
-        state
-            .edge_geometry
+    ) -> Option<&'a DesignInputEntity> {
+        scope
+            .input_states
             .iter()
-            .find(|sample| sample.edge == edge)
-            .map(selections::edge_witness)
-    }
-
-    /// The history state `id` that `scope` reads, and the key of its entities.
-    fn state(
-        &self,
-        scope: &DesignParameterScope,
-        id: i64,
-    ) -> Option<(&'a FeatureInputTopology, IdentityKey)> {
-        let feature = crate::ids::neutral_feature_id(scope);
-        let prefix = crate::ids::feature_input_prefix(&feature, id);
-        let state = self
-            .states
-            .get(&crate::ids::history_input_state_id(&prefix))?;
-        Some((*state, prefix))
+            .find(|held| held.state_id == state)?
+            .entities
+            .iter()
+            .find(|held| held.entity == entity && held.slot == slot)
     }
 
     /// The profile of an extrusion or a revolution: what its records and the
@@ -1174,35 +1114,43 @@ impl<'a> Read<'a> {
     }
 
     fn selected_profile(&self, profile: &DesignSelectedProfile) -> Option<OrderedSelection> {
-        let entity = |entity: &SketchEntityId| self.entity_ids.contains(entity);
         let picks = match profile {
             DesignSelectedProfile::Sketch(sketch) => {
+                let whole = PickTarget::Sketch(sketch.clone());
                 vec![self
                     .sketches
                     .contains(sketch)
-                    .then(|| PickTarget::Sketch(sketch.clone()))]
+                    .then(|| selections::picked(whole))?]
             }
-            DesignSelectedProfile::Regions { sketch, regions } => regions
-                .iter()
-                .map(|region| {
-                    let mut uses = region.outer.iter().chain(region.holes.iter().flatten());
-                    (self.sketches.contains(sketch) && uses.all(|usage| entity(&usage.entity)))
-                        .then(|| PickTarget::SketchRegion {
-                            sketch: sketch.clone(),
-                            region: region.clone(),
-                        })
-                })
-                .collect(),
+            DesignSelectedProfile::Regions(regions) => self.selected_regions(regions)?,
             DesignSelectedProfile::Entities(entities) => entities
                 .iter()
-                .map(|id| entity(id).then(|| PickTarget::SketchEntity(id.clone())))
-                .collect(),
+                .map(|id| {
+                    let pick = || selections::picked(PickTarget::SketchEntity(id.clone()));
+                    self.entity_ids.contains(id).then(pick)
+                })
+                .collect::<Option<_>>()?,
         };
-        let picks = picks
-            .into_iter()
-            .map(|target| target.map(selections::picked))
-            .collect::<Option<Vec<_>>>()?;
         selections::selection(picks).ok()
+    }
+
+    /// A pick of each region of `selected`.
+    fn selected_regions(&self, selected: &DesignSelectedRegions) -> Option<Vec<Picked>> {
+        let DesignSelectedRegions { sketch, regions } = selected;
+        regions
+            .iter()
+            .map(|region| {
+                let mut uses = region.outer.iter().chain(region.holes.iter().flatten());
+                (self.sketches.contains(sketch)
+                    && uses.all(|usage| self.entity_ids.contains(&usage.entity)))
+                .then(|| {
+                    selections::picked(PickTarget::SketchRegion {
+                        sketch: sketch.clone(),
+                        region: region.clone(),
+                    })
+                })
+            })
+            .collect()
     }
 
     /// The unit normal of the sketch that holds the profile of `scope`.
@@ -1260,38 +1208,17 @@ impl<'a> Read<'a> {
             let whole = PickTarget::Sketch(sketch.clone());
             return selections::selection(vec![named(whole, profile.record_index)]).ok();
         }
-        self.regions(stream, profile, sketch).or_else(|| {
-            let part = PickTarget::Native {
-                within: Some(within.clone()),
-            };
-            selections::selection(vec![named(part, profile.record_index)]).ok()
-        })
-    }
-
-    fn regions(
-        &self,
-        stream: &str,
-        profile: &DesignSketchProfileOperand,
-        sketch: &SketchId,
-    ) -> Option<OrderedSelection> {
-        let held = self.model.sketches.iter().find(|held| held.id == *sketch)?;
-        let regions = crate::design::profile_select::resolved_sketch_profile_regions(
-            stream,
-            profile,
-            held,
-            self.curve_records,
-            &self.model.sketch_entities,
-            false,
-        )?;
-        let picks = swept_selections::regions(held, &self.model.sketch_entities, &regions)?
-            .into_iter()
-            .map(|region| {
-                selections::picked(PickTarget::SketchRegion {
-                    sketch: sketch.clone(),
-                    region,
-                })
-            })
-            .collect();
+        let picks = scope
+            .profile_regions
+            .iter()
+            .find(|held| held.record_index == profile.record_index)
+            .and_then(|held| self.selected_regions(&held.selected))
+            .unwrap_or_else(|| {
+                let part = PickTarget::Native {
+                    within: Some(within.clone()),
+                };
+                vec![named(part, profile.record_index)]
+            });
         selections::selection(picks).ok()
     }
 }

@@ -30,27 +30,6 @@ use cadmpeg_ir::ids::{NativeId, SubdId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
 
-/// State the cages of each form of `scopes` whose every cage is read.
-pub(crate) fn bind_cages(scopes: &mut [DesignParameterScope], features: &[Feature]) {
-    for feature in features {
-        let FeatureDefinition::Operation(FeatureOperation::Form(construction)) =
-            feature.evaluation.definition()
-        else {
-            continue;
-        };
-        let FormMembership::Complete { members, .. } = construction.membership() else {
-            continue;
-        };
-        let cages = construction.committed_cages().cloned().collect::<Vec<_>>();
-        let scope = scopes
-            .iter_mut()
-            .find(|scope| Some(scope.id.as_str()) == feature.native_ref.as_deref());
-        if let Some(scope) = scope.filter(|_| cages.len() == members.len()) {
-            scope.form_cages = cages;
-        }
-    }
-}
-
 pub(super) fn unresolved(
     scope: &DesignParameterScope,
     parameters: &[(u32, &crate::records::parameters::DesignParameter)],
@@ -398,6 +377,8 @@ pub(crate) struct FormProjection<'scan> {
     scan: &'scan ContainerScan<'scan>,
     groups: ReferenceGroups,
     published: HashMap<String, HashSet<Vec<u8>>>,
+    /// The cages of each form whose every cage is read, by scope.
+    pub(crate) cages: HashMap<String, Vec<SubdId>>,
 }
 
 impl<'scan> FormProjection<'scan> {
@@ -406,6 +387,7 @@ impl<'scan> FormProjection<'scan> {
             scan,
             groups: ReferenceGroups::default(),
             published: HashMap::new(),
+            cages: HashMap::new(),
         }
     }
 
@@ -508,6 +490,9 @@ impl<'scan> FormProjection<'scan> {
                 let construction =
                     FormConstruction::try_new(facts.inputs, facts.observations, membership)
                         .map_err(CodecError::malformed)?;
+                if let Some(cages) = every_cage(&construction) {
+                    self.cages.insert(scope.id.clone(), cages);
+                }
                 retained = retain_knowledge(ctx, &retained, &construction, &self.groups, witness)?;
                 if membership_evidence_conflicts(retained.inputs()) {
                     note(
@@ -567,6 +552,16 @@ impl<'scan> FormProjection<'scan> {
         }
         Ok(())
     }
+}
+
+/// The cages of a form in the order of its body records, where every one is
+/// read.
+fn every_cage(construction: &FormConstruction) -> Option<Vec<SubdId>> {
+    let FormMembership::Complete { members, .. } = construction.membership() else {
+        return None;
+    };
+    let cages = construction.committed_cages().cloned().collect::<Vec<_>>();
+    (cages.len() == members.len()).then_some(cages)
 }
 
 fn retain_knowledge(

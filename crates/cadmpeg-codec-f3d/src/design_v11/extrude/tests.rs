@@ -1,19 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ops::shared::Limit;
+use cadmpeg_ir::design::ops::sketch::{
+    EntityDefinition, EntityForm, Sketch, SketchEntity, SketchPlane, SketchSolve,
+};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp};
-use cadmpeg_ir::design::selection::SetSelection;
-use cadmpeg_ir::features::evaluation::{HistoricalFaceGeometry, HistoricalFaceSurface};
+use cadmpeg_ir::design::selection::{PickTarget, SetSelection, Witness};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::sketches::SketchEntityId;
 
 use super::*;
 use crate::design_v11::body::tests::{
-    datum, entity, group, names, reference, scope, state, work_plane, Document, Stated, SCOPE,
-    STREAM,
+    datum, entity, group, names, picks, reference, scope, state, work_plane, Document, Stated,
+    SCOPE, STREAM,
 };
+use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSweptSelection};
 use crate::records::sketch_placement::{
@@ -234,20 +240,18 @@ fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
             display_name: None,
         });
     document.records.design_face_operands.push(face(121, 7));
-    let feature = document.id();
-    let prefix = crate::ids::feature_input_prefix(&feature, 4);
-    let id = crate::ids::history_input_face_id(&prefix, 7);
-    let mut input = state(&feature, 4, Vec::new());
-    input.faces = vec![id.clone()].try_into().unwrap();
     let across = Vector3::new(0.0, 1.0, 0.0);
-    input.face_geometry = vec![HistoricalFaceGeometry {
-        face: id,
-        surface: HistoricalFaceSurface::Plane(
-            PlaneSurface::try_new(Point3::new(0.0, 0.0, 8.0), normal, across).unwrap(),
-        ),
+    let plane = PlaneSurface::try_new(Point3::new(0.0, 0.0, 8.0), normal, across).unwrap();
+    let face = DesignInputEntity {
+        entity: DesignGroupEntity::Face,
+        slot: 7,
+        witness: Witness {
+            surface: Some(InlineSurface::Plane(plane)),
+            ..Witness::default()
+        },
         reversed,
-    }];
-    document.ir.model.feature_input_topologies.push(input);
+    };
+    document.records.design_parameter_scopes[0].input_states = vec![state(4, vec![face])];
     document
 }
 
@@ -722,12 +726,7 @@ fn the_first_join_makes_a_new_body() {
         ..DISTANCE
     };
     let mut document = length(document(join), "AlongDistance", 8.0);
-    let feature = document.id();
-    document
-        .ir
-        .model
-        .feature_input_topologies
-        .push(state(&feature, 4, Vec::new()));
+    document.records.design_parameter_scopes[0].input_states = vec![state(4, Vec::new())];
     let stated = document.stated();
     let extrude = extrude(&stated);
     assert_eq!(extrude.output.boolean, Some(Boolean::NewBody));
@@ -761,4 +760,67 @@ fn a_profile_of_a_sketch_that_the_scope_does_not_hold_is_its_operands() {
     });
     let stated = with(extrusion).stated();
     assert_eq!(names(&extrude(&stated).profile), [101]);
+}
+
+/// A sketch profile operand that selects regions names each of them.
+#[test]
+fn a_profile_names_the_regions_that_its_operand_selects() {
+    let mut document = over_face(DISTANCE, UP, false);
+    let placement = &document.records.design_sketch_placements[0];
+    let sketch = crate::ids::neutral_sketch_id(placement);
+    let region = cadmpeg_core::json!({
+        "outer": [{"entity": "f3d:model:sketch-entity#rim"}], "holes": []
+    });
+    let selection = cadmpeg_core::json!({
+        "record_index": 11, "byte_offset": 0, "class_tag": "301", "region_count_offset": 0,
+        "regions": [], "companion_class_tag": "302", "companion_byte_offset": 0
+    });
+    document.sketches.records = vec![Sketch {
+        id: sketch.clone(),
+        owner: document.id(),
+        name: None,
+        plane: SketchPlane::Block,
+        solve: SketchSolve {
+            state: None,
+            status: EvaluationStatus::Current,
+        },
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: None,
+    }];
+    document.sketches.entities = vec![SketchEntity {
+        id: SketchEntityId::mint("f3d:model:sketch-entity#rim").unwrap(),
+        sketch: sketch.clone(),
+        definition: EntityDefinition::Defined {
+            form: Box::new(EntityForm::Native(cadmpeg_core::nonblank_literal!(
+                "f3d:rim"
+            ))),
+            solved: None,
+        },
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: None,
+    }];
+    let scope = &mut document.records.design_parameter_scopes[0];
+    let operand = scope.extrude_mut().unwrap().extrude_profile.as_mut();
+    operand.unwrap().region_selection = Some(json::from_value(selection).unwrap());
+    scope.profile_regions = json::from_value(cadmpeg_core::json!([{
+        "record_index": 101, "selected": {"sketch": sketch, "regions": [region]}
+    }]))
+    .unwrap();
+    let stated = document.stated();
+    let target = &picks(&extrude(&stated).profile)[0].target;
+    let PickTarget::SketchRegion {
+        sketch: held,
+        region: stated,
+    } = target
+    else {
+        panic!("expected a region, got {target:?}")
+    };
+    assert_eq!(*held, sketch);
+    assert_eq!(*stated, json::from_value(region).unwrap());
 }

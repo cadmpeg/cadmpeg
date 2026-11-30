@@ -44,7 +44,7 @@ pub(super) fn base(
         .or_else(|| {
             source
                 .read
-                .outputs(source.feature)
+                .outputs(source.scope)
                 .filter(|outputs| outputs.len() == count)
         })
         .map(bodies)
@@ -53,7 +53,7 @@ pub(super) fn base(
 fn outputs(source: &Source<'_>) -> Option<FeatureOperation> {
     source
         .read
-        .outputs(source.feature)
+        .outputs(source.scope)
         .filter(|outputs| !outputs.is_empty())
         .map(bodies)
 }

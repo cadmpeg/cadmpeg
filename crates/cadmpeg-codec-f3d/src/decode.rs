@@ -3363,7 +3363,7 @@ fn store_bodyless_design(
 pub(crate) fn attach_design(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
-    native: &F3dNative,
+    native: &mut F3dNative,
     ir: &mut CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
@@ -4266,7 +4266,7 @@ impl<'a> F3dDecodeSession<'a> {
                     attach_design(
                         ctx,
                         scan,
-                        &self.native,
+                        &mut self.native,
                         &mut self.ir,
                         &mut self.report.losses,
                     )?;

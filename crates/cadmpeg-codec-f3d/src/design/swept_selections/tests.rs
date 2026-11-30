@@ -214,13 +214,13 @@ fn the_selected_loops_are_the_rings_of_a_region() {
         regions: vec![region].try_into().unwrap(),
     };
     let bound = bound(profile, sketch(2), &[]);
-    let expected = DesignSelectedProfile::Regions {
+    let expected = DesignSelectedProfile::Regions(DesignSelectedRegions {
         sketch: sketch(1).id,
         regions: vec![SketchRegion {
             outer: boundary(&[1]),
             holes: vec![boundary(&[0])],
         }],
-    };
+    });
     assert_eq!(bound.profile, Some(expected));
 }
 
@@ -237,13 +237,13 @@ fn a_selected_loop_is_a_region_where_the_sketch_has_no_further_curve() {
     };
     let mut construction = circle(1);
     construction.construction = true;
-    let expected = DesignSelectedProfile::Regions {
+    let expected = DesignSelectedProfile::Regions(DesignSelectedRegions {
         sketch: sketch(1).id,
         regions: vec![SketchRegion {
             outer: boundary(&[0]),
             holes: Vec::new(),
         }],
-    };
+    });
     let sole = selected(sketch(1), &[circle(0), construction]);
     assert_eq!(sole, Some(expected));
     assert_eq!(selected(sketch(1), &[circle(0), circle(1)]), None);

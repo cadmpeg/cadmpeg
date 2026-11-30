@@ -2,12 +2,8 @@
 //! Selections of the operands of projected features.
 
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection, Witness,
+    Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
-use cadmpeg_ir::features::evaluation::{
-    HistoricalEdgeGeometry, HistoricalFaceGeometry, HistoricalFaceSurface,
-};
-use cadmpeg_ir::geometry::InlineSurface;
 
 pub(super) type Projected<T> = Result<T, &'static str>;
 
@@ -35,34 +31,5 @@ pub(super) fn unread<O: MemberOrder>() -> Selection<O> {
         at: Anchor::Input,
         picks: Picks::Unread,
         native: None,
-    }
-}
-
-/// The geometry that an input state holds for an edge.
-pub(super) fn edge_witness(sample: &HistoricalEdgeGeometry) -> Witness {
-    Witness {
-        point: Some(sample.interior),
-        direction: sample.tangent,
-        endpoints: sample
-            .start
-            .zip(sample.end)
-            .map(|(start, end)| [start, end]),
-        ..Witness::default()
-    }
-}
-
-/// The geometry that an input state holds for a face.
-pub(super) fn face_witness(sample: &HistoricalFaceGeometry) -> Witness {
-    let surface = match &sample.surface {
-        HistoricalFaceSurface::Plane(value) => InlineSurface::Plane(*value),
-        HistoricalFaceSurface::Cylinder(value) => InlineSurface::Cylinder(*value),
-        HistoricalFaceSurface::Cone(value) => InlineSurface::Cone(*value),
-        HistoricalFaceSurface::Sphere(value) => InlineSurface::Sphere(*value),
-        HistoricalFaceSurface::Torus(value) => InlineSurface::Torus(*value),
-        HistoricalFaceSurface::Nurbs(value) => InlineSurface::Nurbs(value.clone()),
-    };
-    Witness {
-        surface: Some(surface),
-        ..Witness::default()
     }
 }

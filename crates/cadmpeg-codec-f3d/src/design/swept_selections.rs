@@ -17,14 +17,20 @@ use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalFaceId};
 use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchGeometryDefinition, SketchId};
 use cadmpeg_ir::units::UnitVector3;
 
+use crate::design::profile_select::resolved_sketch_profile_regions;
 use crate::history_records::AsmHistory;
 use crate::ids::native_stream;
 use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSweptSelection};
+use crate::records::feature::swept_selection::{
+    DesignProfileRegions, DesignSelectedProfile, DesignSelectedRegions, DesignSweptSelection,
+};
+use crate::records::sketch_geometry::SketchCurveIdentity;
+use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection,
 };
 use crate::records::topology::face::DesignFaceOperand;
+use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 
 /// The sketches and the states that show what a scope selects.
 pub(crate) struct Sources<'a> {
@@ -109,6 +115,85 @@ pub(crate) fn bind(
                 inferred: false,
             });
         }
+    }
+}
+
+/// The sketches that operands name regions of.
+pub(crate) struct OperandSources<'a> {
+    pub(crate) groups: &'a [DesignConstructionOperandGroup],
+    pub(crate) placements: &'a [DesignSketchPlacement],
+    pub(crate) curves: &'a [SketchCurveIdentity],
+    pub(crate) sketches: &'a [Sketch],
+    pub(crate) entities: &'a [SketchEntity],
+}
+
+impl OperandSources<'_> {
+    /// The regions that `operand` of `stream` stores, where the sketch holds
+    /// the curves of every one.
+    fn regions(
+        &self,
+        stream: &str,
+        operand: &DesignSketchProfileOperand,
+    ) -> Option<DesignProfileRegions> {
+        let mut placements = self.placements.iter().filter(|placement| {
+            native_stream(&placement.id) == Some(stream)
+                && placement.entity_id.suffix() == operand.entity_id.suffix()
+        });
+        let id = crate::ids::neutral_sketch_id(placements.next()?);
+        if placements.next().is_some() {
+            return None;
+        }
+        let sketch = self.sketches.iter().find(|sketch| sketch.id == id)?;
+        let loops = resolved_sketch_profile_regions(
+            stream,
+            operand,
+            sketch,
+            self.curves,
+            self.entities,
+            false,
+        )?;
+        Some(DesignProfileRegions {
+            record_index: operand.record_index,
+            selected: DesignSelectedRegions {
+                regions: regions(sketch, self.entities, &loops)?,
+                sketch: id,
+            },
+        })
+    }
+}
+
+/// State the regions that the sketch profile operands of each scope select.
+pub(crate) fn bind_operand_regions(
+    scopes: &mut [DesignParameterScope],
+    sources: &OperandSources<'_>,
+) {
+    let mut grouped = HashMap::<_, Vec<_>>::new();
+    for group in sources.groups {
+        if let Some(operand) = &group.sketch_profile {
+            grouped
+                .entry((native_stream(&group.id), group.scope_record_index))
+                .or_default()
+                .push(operand);
+        }
+    }
+    for scope in scopes {
+        let stream = native_stream(&scope.id);
+        let grouped = grouped.get(&(stream, scope.record_index));
+        let operands = scope
+            .extrude_profile()
+            .into_iter()
+            .chain(grouped.into_iter().flatten().copied());
+        let mut bound = Vec::<DesignProfileRegions>::new();
+        for operand in operands {
+            if bound
+                .iter()
+                .any(|held| held.record_index == operand.record_index)
+            {
+                continue;
+            }
+            bound.extend(stream.and_then(|stream| sources.regions(stream, operand)));
+        }
+        scope.profile_regions = bound;
     }
 }
 
@@ -211,15 +296,15 @@ fn profile(profile: &PlanarProfileRef, sources: &Sources<'_>) -> Option<DesignSe
         PlanarProfileRef::SketchRegions {
             sketch,
             regions: selected,
-        } => Some(DesignSelectedProfile::Regions {
+        } => Some(DesignSelectedProfile::Regions(DesignSelectedRegions {
             sketch: sketch.clone(),
             regions: regions(held(sketch)?, sources.entities, selected.iter())?,
-        }),
+        })),
         PlanarProfileRef::SketchProfiles { sketch, profiles } => {
-            Some(DesignSelectedProfile::Regions {
+            Some(DesignSelectedProfile::Regions(DesignSelectedRegions {
                 sketch: sketch.clone(),
                 regions: vec![sole_region(held(sketch)?, sources.entities, profiles)?],
-            })
+            }))
         }
         PlanarProfileRef::SketchEntities { entities, .. } => Some(DesignSelectedProfile::Entities(
             entities.iter().cloned().collect(),
@@ -229,7 +314,7 @@ fn profile(profile: &PlanarProfileRef, sources: &Sources<'_>) -> Option<DesignSe
 }
 
 /// The regions of `sketch` that `selected` bounds.
-pub(crate) fn regions<'a>(
+fn regions<'a>(
     sketch: &Sketch,
     entities: &[SketchEntity],
     selected: impl IntoIterator<Item = &'a SketchProfileRegion>,

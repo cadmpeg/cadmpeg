@@ -93,9 +93,18 @@ impl Serialize for DesignParameterScope {
             self.occurrence_transfer_intent.as_ref()
         );
         emit_opt!("placed_occurrences", self.placed_occurrences.as_ref());
-        if !self.form_cages.is_empty() {
-            emit!("form_cages", &self.form_cages);
+        emit_opt!("swept_selection", self.swept_selection.as_ref());
+        macro_rules! emit_some {
+            ($key:literal, $values:expr) => {
+                if !$values.is_empty() {
+                    emit!($key, &$values);
+                }
+            };
         }
+        emit_some!("form_cages", self.form_cages);
+        emit_some!("input_states", self.input_states);
+        emit_some!("output_bodies", self.output_bodies);
+        emit_some!("profile_regions", self.profile_regions);
         emit!("id", &self.id);
         emit!("byte_offset", self.byte_offset);
         emit!("class_tag", self.class_tag.as_str());

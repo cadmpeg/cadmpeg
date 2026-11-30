@@ -887,17 +887,17 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut losses,
     )?;
 
-    crate::design::feature_project::form_cages::FormProjection::new(scan).project(
+    let mut forms = crate::design::feature_project::form_cages::FormProjection::new(scan);
+    forms.project(
         ctx,
         &design.design_parameter_scopes,
         &mut model.features,
         geometry.subds,
         &mut losses,
     )?;
-    crate::design::feature_project::form_cages::bind_cages(
-        &mut design.design_parameter_scopes,
-        &model.features,
-    );
+    for scope in &mut design.design_parameter_scopes {
+        scope.form_cages = forms.cages.remove(&scope.id).unwrap_or_default();
+    }
     let canvas_assets = crate::design::decode::canvas::project_canvas_images(
         ctx,
         scan,
@@ -992,7 +992,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &scope_histories,
             &chamfer_senses,
         );
-    let bound_outputs = crate::history::feature_outputs::bind_feature_outputs(
+    let mut bound_outputs = crate::history::feature_outputs::bind_feature_outputs(
         &mut model.features,
         &design.design_parameter_scopes,
         &mut design.asm_histories,
@@ -1001,6 +1001,9 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         geometry.primary_brep,
     )?;
     losses.extend(bound_outputs.losses);
+    for scope in &mut design.design_parameter_scopes {
+        scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
+    }
     let feature_ids = model
         .features
         .iter()
@@ -1522,9 +1525,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &bound_outputs.placements,
         geometry.primary_brep,
     );
-    if matches!(geometry.path, DesignPath::Geometry) {
-        crate::history::discard_projection_caches(&mut design.asm_histories);
-    }
     let mut extrude_face_resolution = crate::design::face_resolve::ExtrudeFaceResolution {
         faces: geometry.faces,
         surfaces: geometry.surfaces,
@@ -1631,6 +1631,31 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             histories: &design.asm_histories,
         },
     );
+    crate::design::swept_selections::bind_operand_regions(
+        &mut design.design_parameter_scopes,
+        &crate::design::swept_selections::OperandSources {
+            groups: &design.design_construction_operand_groups,
+            placements: &design.design_sketch_placements,
+            curves: &design.sketch_curve_identities,
+            sketches: &model.sketches,
+            entities: &model.sketch_entities,
+        },
+    );
+    crate::history::input_states::bind(
+        &mut design.design_parameter_scopes,
+        &crate::history::input_states::Sources {
+            groups: &design.design_construction_operand_groups,
+            faces: &design.design_face_operands,
+            edges: &design.design_edge_operands,
+            identities: &design.design_edge_identity_operands,
+            entities: &design.design_entity_selection_operands,
+        },
+        &mut design.asm_histories,
+        &scope_histories,
+    );
+    if matches!(geometry.path, DesignPath::Geometry) {
+        crate::history::discard_projection_caches(&mut design.asm_histories);
+    }
     let occurrence_paths = crate::design::components::paths::LocalOccurrencePaths::new(
         &prereqs.design_component_occurrences,
         prereqs

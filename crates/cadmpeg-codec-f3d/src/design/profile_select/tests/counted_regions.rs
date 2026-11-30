@@ -2,6 +2,9 @@
 //! The regions of a counted profile-region selection.
 
 use super::*;
+use crate::records::feature::scope::{
+    DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
+};
 
 #[test]
 fn planar_profile_regions_resolve_by_persistent_curve_members() {
@@ -114,6 +117,44 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
             SketchProfileRegion::loops(1, vec![]).unwrap(),
             SketchProfileRegion::loops(0, vec![]).unwrap(),
         ])
+    );
+
+    let scope = DesignParameterScope::empty(
+        "stream:scope",
+        DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+            extrude_profile: Some(operand.clone()),
+            ..DesignExtrudeScope::default()
+        })),
+        7,
+    );
+    let placements = [super::placement()];
+    let mut scopes = [scope];
+    crate::design::swept_selections::bind_operand_regions(
+        &mut scopes,
+        &crate::design::swept_selections::OperandSources {
+            groups: &[],
+            placements: &placements,
+            curves: &curves,
+            sketches: std::slice::from_ref(&source),
+            entities: &sketch_entities,
+        },
+    );
+    let [bound] = scopes[0].profile_regions.as_slice() else {
+        panic!("expected the regions of one operand")
+    };
+    assert_eq!(bound.record_index, 10);
+    assert_eq!(bound.selected.sketch, sketch);
+    let outer = |region: &cadmpeg_ir::design::selection::SketchRegion| {
+        assert!(region.holes.is_empty());
+        region
+            .outer
+            .iter()
+            .map(|usage| usage.entity.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        bound.selected.regions.iter().map(outer).collect::<Vec<_>>(),
+        [[second_entity.clone()], [first_entity.clone()]]
     );
 
     let one_region = |holes: [bool; 2]| {

@@ -3,7 +3,7 @@
 //! a Fusion timeline in the v11 design layer (§6.2 to §6.5), read from the
 //! scope records and their operand records.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -152,7 +152,7 @@ impl<'a> Source<'a> {
     pub(super) fn form(&mut self, operation: DesignExtrudeOperation) -> Option<BodyForm> {
         let form = self
             .read
-            .form(self.feature)
+            .form(self.scope)
             .or_else(|| (operation != DesignExtrudeOperation::NewBody).then_some(BodyForm::Solid));
         if form.is_none() {
             self.unstated("the body form");
@@ -297,7 +297,6 @@ pub(super) fn project(
             .and_modify(|entry| *entry = None)
             .or_insert(Some(scope));
     }
-    let first = first_features(read.model);
     for feature in features {
         if !matches!(
             feature.definition.operation,
@@ -354,7 +353,9 @@ pub(super) fn project(
             }
             _ => None,
         };
-        if let Some((output, settings)) = solid.filter(|_| first.contains(&feature.id)) {
+        if let Some((output, settings)) =
+            solid.filter(|_| scope.input_states.iter().any(|state| state.empty))
+        {
             first_solid(output, settings);
         }
         if marked {
@@ -363,26 +364,6 @@ pub(super) fn project(
         feature.definition.operation = operation;
     }
     Ok(())
-}
-
-/// The features whose one input state the source holds and is empty.
-fn first_features(model: &cadmpeg_ir::document::Model) -> BTreeSet<&FeatureId> {
-    let mut empty_inputs = BTreeMap::new();
-    for input in &model.feature_input_topologies {
-        let empty = input.native_ref.is_some()
-            && input.bodies.is_empty()
-            && input.faces.is_empty()
-            && input.edges.is_empty()
-            && input.vertices.is_empty();
-        empty_inputs
-            .entry(&input.input_of)
-            .and_modify(|value| *value = false)
-            .or_insert(empty);
-    }
-    empty_inputs
-        .into_iter()
-        .filter_map(|(feature, empty)| empty.then_some(feature))
-        .collect()
 }
 
 /// A join of a solid with the empty state makes a new body.

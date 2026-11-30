@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    group, names, picks, referring, scope, state, Document, Stated, STREAM,
+    edge_at, group, names, picks, referring, scope, state, Document, Stated, STREAM,
 };
 use crate::records::feature::fixed_parameters::{
     DesignFixedChamferDistance, DesignFixedChamferParameters,
@@ -15,9 +15,7 @@ use crate::records::topology::fillet::DesignFilletRadiusLaw;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, Picks, Propagation};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::features::evaluation::HistoricalEdgeGeometry;
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde_json::Value;
@@ -371,21 +369,13 @@ fn the_picks_of_a_group_carry_their_edges_and_the_edges_that_it_selects_together
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let feature = crate::ids::neutral_feature_id(&scope);
-    let prefix = crate::ids::feature_input_prefix(&feature, 4);
     let interior = |slot: i64| {
         FinitePoint3::new(Point3::new(if slot == 7 { 7.0 } else { 8.0 }, 0.0, 0.0)).unwrap()
     };
-    let sample = |slot| HistoricalEdgeGeometry {
-        edge: crate::ids::history_input_edge_id(&prefix, slot),
-        interior: interior(slot),
-        tangent: None,
-        start: None,
-        end: None,
-        faces: DistinctMembers::default(),
-        carrier: None,
-        supports: Vec::new(),
-    };
+    scope.input_states = vec![state(
+        4,
+        vec![edge_at(7, interior(7)), edge_at(8, interior(8))],
+    )];
     let stated = |slots: Vec<i64>| {
         let mut edges = group(0, 100, &[101], EDGES);
         edges.selected = Some(DesignGroupSelection {
@@ -395,13 +385,7 @@ fn the_picks_of_a_group_carry_their_edges_and_the_edges_that_it_selects_together
             slots,
             inferred: false,
         });
-        let mut document = Document::new([scope.clone()]).groups([edges]);
-        document.ir.model.feature_input_topologies.push(state(
-            &feature,
-            4,
-            vec![sample(7), sample(8)],
-        ));
-        document.stated()
+        Document::new([scope.clone()]).groups([edges]).stated()
     };
     let alone = stated(vec![7]);
     let (edges, _) = section(&fillet(&alone).sets[0]);

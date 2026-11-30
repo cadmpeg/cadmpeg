@@ -7,12 +7,13 @@ use super::super::read::Scope;
 use super::super::records::Records;
 use super::*;
 use crate::design::assembly::operand_keys::OperandKeys;
+use crate::records::feature::input_state::{DesignInputEntity, DesignInputState};
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::identity::{Located, ReferenceRun};
 use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 use crate::records::topology::construction::{
     DesignConstructionOperandGroupDraft, DesignConstructionOperandGroupFrame,
-    DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole,
+    DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole, DesignGroupEntity,
 };
 use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
@@ -25,10 +26,8 @@ use cadmpeg_ir::design::ops::shared::{InstanceOrientation, PatternLayout, RunSid
 use cadmpeg_ir::design::ops::swept::{PathExtent, SectionShape, SweepOrientation, SweepSection};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, Thickness, WallSide};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalEdgeGeometry};
+use cadmpeg_ir::design::selection::{PickTarget, Picks, Witness};
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
@@ -183,6 +182,7 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) parameters: Vec<DesignParameter>,
     pub(in crate::design_v11) places: HashMap<String, OwnerPlace>,
     pub(in crate::design_v11) ir: cadmpeg_ir::CadIr,
+    pub(in crate::design_v11) sketches: super::super::sketch::Sketches,
     definitions: Vec<ProductDefinition>,
     occurrences: Vec<Occurrence>,
 }
@@ -203,6 +203,7 @@ impl Document {
             parameters: Vec::new(),
             places: HashMap::new(),
             ir: cadmpeg_ir::CadIr::empty(),
+            sketches: super::super::sketch::Sketches::default(),
             definitions: Vec::new(),
             occurrences: Vec::new(),
         }
@@ -318,7 +319,6 @@ impl Document {
             .iter()
             .map(crate::ids::neutral_feature_id)
             .collect::<BTreeSet<_>>();
-        let sketches = super::super::sketch::Sketches::default();
         let root = crate::tree::file_root_id();
         let definitions = BTreeMap::from([(String::new(), root.clone())]);
         let spanned = BTreeSet::from([root.clone()]);
@@ -333,7 +333,7 @@ impl Document {
             definitions: &definitions,
             places: &places,
         };
-        let read = Read::new(&self.records, &self.ir, &sketches, &ids, &scope);
+        let read = Read::new(&self.records, &self.ir, &self.sketches, &ids, &scope);
         let mut features = [Feature {
             unstated: None,
             id: self.id(),
@@ -993,40 +993,42 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
         assert_eq!(joined.output.body, Some(BodyForm::Solid));
         assert!(matches!(joined.output.boolean, Some(Boolean::Apply { .. })));
 
-        document
-            .ir
-            .model
-            .feature_input_topologies
-            .push(state(&document.id(), 1, Vec::new()));
+        document.records.design_parameter_scopes[0]
+            .input_states
+            .push(state(1, Vec::new()));
         let first = sweep(document.stated());
         assert_eq!(first.output.boolean, Some(Boolean::NewBody));
+
+        let sheet: cadmpeg_ir::topology::Body =
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "id": "f3d:model:body#one", "kind": "sheet"
+            }))
+            .unwrap();
+        document.records.design_parameter_scopes[0].output_bodies = vec![sheet.id.clone()];
+        document.ir.geometry.bodies.push(sheet);
+        assert_eq!(sweep(document.stated()).output.body, Some(BodyForm::Sheet));
     }
 }
 
-/// The state `id` before `feature`, with `edges`.
-pub(in crate::design_v11) fn state(
-    feature: &FeatureId,
-    id: i64,
-    edges: Vec<HistoricalEdgeGeometry>,
-) -> FeatureInputTopology {
-    let prefix = crate::ids::feature_input_prefix(feature, id);
-    FeatureInputTopology {
-        id: crate::ids::history_input_state_id(&prefix),
-        input_of: feature.clone(),
-        bodies: DistinctMembers::default(),
-        faces: DistinctMembers::default(),
-        edges: edges
-            .iter()
-            .map(|edge| edge.edge.clone())
-            .collect::<Vec<_>>()
-            .try_into()
-            .unwrap(),
-        vertices: DistinctMembers::default(),
-        edge_geometry: edges,
-        face_owners: Vec::new(),
-        face_geometry: Vec::new(),
-        body_writers: Vec::new(),
-        native_ref: Some(format!("{STREAM}:history-state#{id}")),
+/// The state `id` before a feature, with the entities that its operands select.
+pub(in crate::design_v11) fn state(id: i64, entities: Vec<DesignInputEntity>) -> DesignInputState {
+    DesignInputState {
+        state_id: id,
+        empty: entities.is_empty(),
+        entities,
+    }
+}
+
+/// The edge `slot` of a state, with the middle `interior`.
+pub(in crate::design_v11) fn edge_at(slot: i64, interior: FinitePoint3) -> DesignInputEntity {
+    DesignInputEntity {
+        entity: DesignGroupEntity::Edge,
+        slot,
+        witness: Witness {
+            point: Some(interior),
+            ..Witness::default()
+        },
+        reversed: false,
     }
 }
 
@@ -1158,26 +1160,11 @@ fn a_pick_carries_the_geometry_of_the_edge_that_its_record_resolves_to() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let feature = crate::ids::neutral_feature_id(&scope);
     let interior = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
-    let mut document = Document::new([scope])
+    scope.input_states = vec![state(4, vec![edge_at(7, interior)])];
+    let document = Document::new([scope])
         .groups([group(0, 100, &[101], DesignOperandRole::ROLE_0X10)])
         .entities([entity(101, 900, Some(7))]);
-    let prefix = crate::ids::feature_input_prefix(&feature, 4);
-    document.ir.model.feature_input_topologies.push(state(
-        &feature,
-        4,
-        vec![HistoricalEdgeGeometry {
-            edge: crate::ids::history_input_edge_id(&prefix, 7),
-            interior,
-            tangent: None,
-            start: None,
-            end: None,
-            faces: DistinctMembers::default(),
-            carrier: None,
-            supports: Vec::new(),
-        }],
-    ));
     let FeatureOperation::DeleteFaces(delete) = document.stated().operation else {
         panic!("expected a face deletion")
     };
