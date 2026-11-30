@@ -359,7 +359,7 @@ impl crate::schema::EntitySchema for Region {
     }
 }
 
-/// The child kind a record does not state in full (§5.6, Unstated children).
+/// What a record does not state in full.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName, cadmpeg_derive::StructuralOrd,
 )]
@@ -367,7 +367,7 @@ impl crate::schema::EntitySchema for Region {
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 pub enum Unstated {
-    /// A shell's face, wire edge, free vertex, or cage, or a body's region.
+    /// A record or value the source states and this record does not.
     Members,
 }
 
@@ -1424,6 +1424,21 @@ pub struct Coedge {
         deserialize_with = "deserialize_native_ref"
     )]
     pub native_ref: Option<String>,
+}
+
+/// Closes radial rings past the removed coedges whose successors were read.
+pub(crate) fn close_radial_rings(
+    coedges: &mut [Coedge],
+    removed: &std::collections::BTreeMap<String, CoedgeId>,
+) {
+    for coedge in coedges {
+        for _ in 0..removed.len() {
+            let Some(next) = removed.get(coedge.radial_next.as_str()) else {
+                break;
+            };
+            coedge.radial_next = next.clone();
+        }
+    }
 }
 
 /// Next and previous coedge ids from the owning loop ring.

@@ -808,7 +808,7 @@ fn nx_cyclic_formula_table_retains_independent_acyclic_dependencies() {
 }
 
 #[test]
-fn nx_parameter_uses_group_binding_witnesses_and_project_consumers() {
+fn nx_parameter_uses_group_binding_witnesses_and_record_the_use() {
     use crate::native::features::{feature_parameter_uses, FeatureParameterBinding};
 
     let binding = |id: &str, operation: &str, slot: u8, offset: u64| FeatureParameterBinding {
@@ -874,13 +874,17 @@ fn nx_parameter_uses_group_binding_witnesses_and_project_consumers() {
     })
     .expect("valid exactness fields");
     assert_eq!(
-        ir.model.parameters[0].properties["consumer.0"],
-        "nx:feature-history:feature#1-2"
+        ir.model.parameters[0].properties["parameter_use.0"],
+        "nx:feature-history:parameter-use#1-2-20"
     );
     assert_eq!(
-        ir.model.parameters[0].properties["consumer.1"],
-        "nx:feature-history:feature#1-3"
+        ir.model.parameters[0].properties["parameter_use.1"],
+        "nx:feature-history:parameter-use#1-3-20"
     );
+    assert!(ir.model.parameters[0]
+        .properties
+        .keys()
+        .all(|key| !key.as_str().starts_with("consumer.")));
 }
 
 #[test]

@@ -5382,6 +5382,23 @@ fn mesh_texture_assignments(
     Ok(assignments)
 }
 
+/// The channel's codec-qualified kind: the registry role and element code.
+///
+/// The element code is the layout of the bytes, not a flag word, so it is
+/// part of the kind.
+fn mesh_attribute_kind(
+    attribute: &crate::paramesh::MeshAttribute,
+) -> Option<cadmpeg_ir::design::names::CodecName> {
+    cadmpeg_ir::design::names::CodecName::new(
+        &cadmpeg_ir::codec_id!("f3d"),
+        &format!(
+            "role-{}-element-{}",
+            attribute.role,
+            attribute.element_code()
+        ),
+    )
+}
+
 /// Project channels with a settled element layout and count unresolved channels
 /// by domain.
 ///
@@ -5399,6 +5416,10 @@ fn mesh_attribute_channels(
 
     let mut channels = Vec::new();
     for attribute in attributes {
+        let Some(kind) = mesh_attribute_kind(attribute) else {
+            *unresolved.entry(attribute.addressing.domain()).or_default() += 1;
+            continue;
+        };
         match (
             attribute.addressing.domain(),
             attribute.item_size(),
@@ -5408,8 +5429,8 @@ fn mesh_attribute_channels(
                 match cadmpeg_ir::tessellation::TessellationChannel::new(
                     cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
                     item_size,
-                    attribute.role,
-                    attribute.element_code(),
+                    kind.clone(),
+                    None,
                     attribute.values().to_vec(),
                 ) {
                     Ok(channel) => {
@@ -5426,8 +5447,8 @@ fn mesh_attribute_channels(
                 match cadmpeg_ir::tessellation::TessellationChannel::new(
                     cadmpeg_ir::tessellation::ChannelAddressing::Corner { indices: selectors },
                     item_size,
-                    attribute.role,
-                    attribute.element_code(),
+                    kind.clone(),
+                    None,
                     attribute.values().to_vec(),
                 ) {
                     Ok(channel) => {
@@ -5454,8 +5475,8 @@ fn mesh_attribute_channels(
                 match cadmpeg_ir::tessellation::TessellationChannel::new(
                     cadmpeg_ir::tessellation::ChannelAddressing::Triangle { indices },
                     item_size,
-                    attribute.role,
-                    attribute.element_code(),
+                    kind.clone(),
+                    None,
                     attribute.values().to_vec(),
                 ) {
                     Ok(channel) => {

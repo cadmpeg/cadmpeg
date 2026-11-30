@@ -97,7 +97,8 @@
                     "kind": "text",
                     "value": "d42+1[deg]"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -139,7 +140,8 @@
                     "kind": "text",
                     "value": "1"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -182,7 +184,8 @@
                     "kind": "text",
                     "value": "1"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -974,6 +977,18 @@
           }
         },
         "message": "1 history feature definition(s) retain only source-native semantics.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "geometry.length-unit-assumed",
+            "kind": "decode_diagnostic",
+            "namespace": "creo"
+          }
+        },
+        "message": "The model length unit is unread; length values are interpreted as millimetres",
         "severity": "warning"
       }
     ],

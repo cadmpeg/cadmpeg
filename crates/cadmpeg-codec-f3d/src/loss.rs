@@ -862,6 +862,8 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeOpaqueDistanceWordAssumed,
     FeatureExtrudeStartFaceAbsentAssumed,
     FeatureExtrudeStartFaceUnresolved,
+    /// An Extrude assumes the travel reading of its stored start-face offset.
+    FeatureExtrudeStartOffsetDirectionAssumed,
     FeatureExtrudeZeroSideTaperIgnored,
     /// An Extrude face profile's inferred face set lists unresolved members in face-slot order.
     FeatureExtrudeProfileFaceOrderAssumed,
@@ -1426,8 +1428,6 @@ pub(crate) enum F3dLossCode {
     WriterSubdOmitted,
     /// A document asset was not written.
     WriterAssetOmitted,
-    /// An assembly joint was not written.
-    WriterJointOmitted,
     /// A parameter was not written.
     WriterParameterOmitted,
     /// A parameter's tolerance was not written.
@@ -2246,6 +2246,9 @@ impl F3dLossCode {
                 "feature.extrude-start-face-absent-assumed"
             }
             Self::FeatureExtrudeStartFaceUnresolved => "feature.extrude-start-face-unresolved",
+            Self::FeatureExtrudeStartOffsetDirectionAssumed => {
+                "feature.extrude-start-offset-direction-assumed"
+            }
             Self::FeatureExtrudeZeroSideTaperIgnored => "feature.extrude-zero-side-taper-ignored",
             Self::FeatureExtrudeProfileFaceOrderAssumed => {
                 "feature.extrude-profile-face-order-assumed"
@@ -2732,7 +2735,6 @@ impl F3dLossCode {
             Self::WriterPcurveOmitted => "writer.pcurve-omitted",
             Self::WriterSubdOmitted => "writer.subd-omitted",
             Self::WriterAssetOmitted => "writer.asset-omitted",
-            Self::WriterJointOmitted => "writer.joint-omitted",
             Self::WriterParameterOmitted => "writer.parameter-omitted",
             Self::WriterParameterToleranceOmitted => "writer.parameter-tolerance-omitted",
             Self::WriterSketchContentOmitted => "writer.sketch-content-omitted",
@@ -2848,7 +2850,6 @@ impl F3dLossCode {
             Self::WriterPcurveOmitted => Severity::Info,
             Self::WriterSubdOmitted => Severity::Warning,
             Self::WriterAssetOmitted => Severity::Warning,
-            Self::WriterJointOmitted => Severity::Warning,
             Self::WriterParameterOmitted => Severity::Warning,
             Self::WriterParameterToleranceOmitted => Severity::Warning,
             Self::WriterSketchContentOmitted => Severity::Warning,
@@ -3326,6 +3327,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartFaceUnresolved
+            | Self::FeatureExtrudeStartOffsetDirectionAssumed
             | Self::FeatureExtrudeZeroSideTaperIgnored
             | Self::FeatureExtrudeProfileFaceOrderAssumed
             | Self::FeatureExtrudeProfileFaceSearchCapped
@@ -3711,7 +3713,6 @@ impl F3dLossCode {
             Self::WriterPcurveOmitted => LossTaxonomy::PcurveOmitted,
             Self::WriterSubdOmitted => LossTaxonomy::SubdOmitted,
             Self::WriterAssetOmitted => LossTaxonomy::AssetNotTransferred,
-            Self::WriterJointOmitted => LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::WriterParameterOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterParameterToleranceOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterSketchContentOmitted => LossTaxonomy::ParametricRecordOmitted,
@@ -4128,6 +4129,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartFaceUnresolved
+            | Self::FeatureExtrudeStartOffsetDirectionAssumed
             | Self::FeatureExtrudeZeroSideTaperIgnored
             | Self::FeatureExtrudeProfileFaceOrderAssumed
             | Self::FeatureExtrudeProfileFaceSearchCapped
@@ -5073,6 +5075,7 @@ mod tests {
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",
                 "feature.extrude-start-face-unresolved",
+                "feature.extrude-start-offset-direction-assumed",
                 "feature.extrude-zero-side-taper-ignored",
                 "feature.extrude-profile-face-order-assumed",
                 "feature.extrude-profile-face-search-capped",
@@ -5390,7 +5393,6 @@ mod tests {
                 "writer.pcurve-omitted",
                 "writer.subd-omitted",
                 "writer.asset-omitted",
-                "writer.joint-omitted",
                 "writer.parameter-omitted",
                 "writer.parameter-tolerance-omitted",
                 "writer.sketch-content-omitted",

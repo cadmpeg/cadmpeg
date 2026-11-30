@@ -5,6 +5,7 @@ use super::*;
 
 fn marked_feature(name: &str, suppressed: bool) -> cadmpeg_ir::design::feature::Feature {
     cadmpeg_ir::design::feature::Feature {
+        unstated: None,
         id: crate::history::project::neutral_feature_id(name).unwrap(),
         name: Some(name.to_owned()),
         suppressed: Some(Dimension::Literal(suppressed)),
@@ -196,7 +197,7 @@ fn part_with_marks(keywords: &[u8], class: &str, record_mark: u32) -> Marked {
     partition.extend(test_pmarks::complete(test_pmarks::prefix(1)));
     let mut source = outer_header();
     source.extend(make_block(0x20, "Contents/Config-0-Partition", &partition));
-    source.extend(make_block(0x42, "Contents/Keywords", keywords));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source.extend(make_block(
         0x20,
         "Contents/Config-0",
@@ -428,7 +429,7 @@ fn earlier_sphere_fixture(tip_kind: SphereTip) -> Vec<u8> {
     };
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         format!(
             r#"<Keywords Name="Marked">{rows}
             <Extrusion Name="Later" Type="BossExtrude" id="9"/>
@@ -677,7 +678,7 @@ fn an_unclaimed_empty_bookkeeping_mark_is_not_a_missing_feature_state() {
     );
     let mut source = outer_header();
     source.extend(make_block(0x20, "Contents/Config-0-Partition", &partition));
-    source.extend(make_block(0x42, "Contents/Keywords", MARKED_KEYWORDS));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", MARKED_KEYWORDS));
     let result = SldprtCodec
         .decode(
             &mut Cursor::new(native_envelope_fixture(&source)),

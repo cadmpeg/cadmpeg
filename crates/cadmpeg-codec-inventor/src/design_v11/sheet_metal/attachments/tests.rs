@@ -205,6 +205,7 @@ fn native_validation_rejects_an_altered_attachment_pick() {
         &inventory,
         &sketches,
         crate::design_v11::ParameterRecords::default(),
+        crate::design_v11::Reads::EMPTY,
         &mut Vec::new(),
     )
     .expect("projection");
@@ -345,6 +346,7 @@ fn attached_plate(parent: Flange) -> CadIr {
         &inventory,
         &sketches,
         crate::design_v11::ParameterRecords::default(),
+        crate::design_v11::Reads::EMPTY,
         &mut Vec::new(),
     )
     .expect("projection");
@@ -393,7 +395,7 @@ fn input_cut(ir: &CadIr) -> Vec<&'static str> {
 fn attachment_picks_witness_their_input_edges() {
     let (parent, _, _) = fixture();
     let ir = attached_plate(parent);
-    let witness = Witness::edge_sample;
+    let witness = crate::design_v11::topologies::edge_witness;
     assert_eq!(
         witnesses(&ir),
         [Some(witness(&sample(903))), Some(witness(&sample(901)))]
@@ -413,7 +415,10 @@ fn an_input_sample_that_no_pick_witnesses_is_stated_in_part() {
     let ir = attached_plate(parent);
     assert_eq!(
         witnesses(&ir),
-        [Some(Witness::edge_sample(&sample(903))), None]
+        [
+            Some(crate::design_v11::topologies::edge_witness(&sample(903))),
+            None
+        ]
     );
     assert_eq!(input_cut(&ir), ["edge_geometry", "edges"]);
 }

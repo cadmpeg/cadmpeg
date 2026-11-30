@@ -560,6 +560,7 @@ fn decode_transfers_an_input_bound_legacy_string_formula() {
                 tokens: vec![cadmpeg_ir::design::expr::ExpressionToken::Text(
                     "#1_ + \"-\" + #2_".into()
                 )],
+                unplaced: Vec::new(),
             }
         )
     );

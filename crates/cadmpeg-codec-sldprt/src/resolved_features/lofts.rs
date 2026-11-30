@@ -408,49 +408,5 @@ pub(crate) fn bind_guides(
     }
 }
 
-/// How a loft's guide curves relate to the native references its record
-/// retains.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RetainedGuides {
-    /// The guides hold no retained native reference.
-    Absent,
-    /// The guides are the references the record retains.
-    Unchanged,
-    /// The guides hold retained native references the record does not give.
-    Changed,
-}
-
-/// How `guides` relate to the references the loft record `existing` retains.
-pub(crate) fn retained_guide_state(
-    existing: Option<&Feature>,
-    guides: &[PathRef],
-) -> RetainedGuides {
-    if !guides.iter().any(|path| {
-        matches!(path, PathRef::Native(reference) if reference.starts_with(LOFT_GUIDE_PREFIX))
-    }) {
-        return RetainedGuides::Absent;
-    }
-    let retained = existing
-        .filter(|record| is_loft(record) && !record.properties.contains_key("Guides"))
-        .and_then(Feature::source_value)
-        .map(|source| retained_guides(source, guides.len()));
-    if retained.as_deref() == Some(guides) {
-        RetainedGuides::Unchanged
-    } else {
-        RetainedGuides::Changed
-    }
-}
-
-/// Whether the `Profiles` value `written` restates the decoded sections of
-/// the loft record `existing`, whose properties state none.
-pub(crate) fn restates_record_sections(
-    existing: Option<&Feature>,
-    stated: Option<&str>,
-    written: &str,
-) -> bool {
-    existing.is_some_and(|record| is_loft(record) && !record.properties.contains_key("Profiles"))
-        && stated == Some(written)
-}
-
 #[cfg(test)]
 mod tests;

@@ -765,6 +765,7 @@ impl Projection<'_> {
                     tokens: vec![cadmpeg_ir::design::expr::ExpressionToken::Text(
                         parameter.value.to_string(),
                     )],
+                    unplaced: Vec::new(),
                 },
             },
         };
@@ -932,6 +933,7 @@ pub(crate) fn project(
             sketch_constraints.extend(constraints);
         }
         features.push(Feature {
+            unstated: None,
             id: projection.features[at].clone(),
             name: Some(feature.name.clone()),
             suppressed: None,

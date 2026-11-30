@@ -130,7 +130,7 @@ fn a_configuration_state_is_not_after_its_suppressed_feature() {
         .design
         .configurations
         .iter_mut()
-        .find(|config| config.name == "Long")
+        .find(|config| config.name.as_ref().is_some_and(|name| name == "Long"))
         .unwrap();
     configuration.overrides.features.insert(
         feature.clone(),

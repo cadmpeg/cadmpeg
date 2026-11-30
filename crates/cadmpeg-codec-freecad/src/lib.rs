@@ -142,8 +142,6 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
         arena!(namespace.arena_as_for_decode::<brep::ShapePayloadRecord>(ctx, "shape_payloads"));
     let carrier_census =
         arena!(namespace.arena_as_for_decode::<native::CarrierCensusRecord>(ctx, "carrier_census"));
-    let design_census =
-        arena!(namespace.arena_as_for_decode::<native::DesignCensusRecord>(ctx, "design_census"));
 
     let mut findings = Vec::new();
     if carrier_census != brep::carrier_census(ctx, &shape_payloads)? {
@@ -152,38 +150,6 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
             "FCStd carrier census does not match parsed shape payloads",
             None,
         ));
-    }
-    let derived_census = (ir.scope().design && ir.model.omitted_arenas_held())
-        .then(|| design::census(&objects, &ir.model.features));
-    match derived_census {
-        None => {}
-        Some(Ok(expected)) if design_census == expected => {}
-        Some(Ok(expected)) => {
-            let detail = design_census
-                .iter()
-                .zip(&expected)
-                .find(|(stored, derived)| stored != derived)
-                .map_or_else(
-                    || {
-                        format!(
-                            "stored {} records and derived {} records",
-                            design_census.len(),
-                            expected.len()
-                        )
-                    },
-                    |(stored, derived)| format!("stored {stored:?} but derived {derived:?}"),
-                );
-            findings.push(finding(
-                Check::ReferentialIntegrity,
-                format!("FCStd design census does not match projected feature semantics: {detail}"),
-                None,
-            ));
-        }
-        Some(Err(error)) => findings.push(finding(
-            Check::ReferentialIntegrity,
-            error.to_string(),
-            None,
-        )),
     }
     let object_ids = objects
         .iter()
@@ -1080,8 +1046,12 @@ impl CodecBackend for FcstdCodec {
             )?;
             let intermediate =
                 design::intermediate_payloads(&graph.objects, &graph.properties, &shape_payloads);
+            let mut read = design::FileParameters {
+                parameters: Vec::new(),
+                spreadsheets: Vec::new(),
+            };
             if ctx.depth() >= DecodeDepth::Design {
-                let (cycle_affected, design_losses, sketches) = design::transfer(
+                let (cycle_affected, design_losses, sketches, stated) = design::transfer(
                     ctx,
                     &mut ir,
                     design::DesignObjects {
@@ -1096,6 +1066,7 @@ impl CodecBackend for FcstdCodec {
                 )?;
                 cycle_affected_design_objects = cycle_affected;
                 stored_sketches = sketches;
+                read = stated;
                 transfer_losses.extend(design_losses);
                 design::resolve_operation_selections(
                     ctx,
@@ -1178,19 +1149,11 @@ impl CodecBackend for FcstdCodec {
                 &mut transfer_losses,
                 &mut admitted_entities,
             )?;
-            ir.model.assembly_joints =
-                joint::transfer_neutral(&joint_records, &ir.model.occurrences)?;
             ctx.admit_entities(
                 cadmpeg_core::decode::u64_from_index(ir.entity_count()),
                 &mut admitted_entities,
                 "admit FCStd entities",
             )?;
-            if ctx.depth() >= DecodeDepth::Design {
-                let design_census = design::census(&graph.objects, &ir.model.features)?;
-                ir.native
-                    .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
-                    .set_arena(ctx, "design_census", &design_census)?;
-            }
             let mut gui_graph = if let Some(gui_view) = scan.data.get("GuiDocument.xml") {
                 gui::transfer(
                     ctx,
@@ -1212,9 +1175,8 @@ impl CodecBackend for FcstdCodec {
             };
             visibility::project(&mut ir, &gui_graph, &products.parents);
             design::hide_intermediate_bodies(&mut ir, &intermediate);
-            if ctx.depth() < DecodeDepth::Design && !ir.model.assembly_joints.is_empty() {
+            if ctx.depth() < DecodeDepth::Design && !joint_records.is_empty() {
                 joints_beyond_depth = true;
-                ir.model.assembly_joints.clear();
             }
             if ctx.depth() >= DecodeDepth::Design {
                 design::v11::project(
@@ -1224,6 +1186,7 @@ impl CodecBackend for FcstdCodec {
                     &design::v11::Document {
                         graph: &graph,
                         entries: &entry_records,
+                        read: &read,
                     },
                     &design::v11::Assembly {
                         nodes: &product_layer,

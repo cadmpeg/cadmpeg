@@ -31,7 +31,9 @@
               "operation": {
                 "kind": "unresolved",
                 "value": {
-                  "family": "primitive"
+                  "family": "primitive",
+                  "native_options": {},
+                  "source_settings": {}
                 }
               }
             },

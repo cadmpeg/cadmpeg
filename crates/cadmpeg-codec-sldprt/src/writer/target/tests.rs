@@ -14,11 +14,10 @@ use crate::test_support::parasolid::triangle_body;
 use crate::writer::SourceInput;
 use crate::SldprtCodec;
 
-/// The losses of a part written as stored name the same records whether
-/// they compare the document with the source the write held or with the
-/// source decoded again, and a decode the session refuses refuses the write.
+/// The losses of a part written as stored name the records that differ from
+/// the source, and a decode the session refuses refuses the write.
 #[test]
-fn stored_losses_read_the_held_source_as_a_full_decode_does() {
+fn stored_losses_name_the_records_that_differ_from_the_source() {
     let image = sldprt_with_body(&triangle_body());
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(&image), &DecodeOptions::default())
@@ -34,31 +33,10 @@ fn stored_losses_read_the_held_source_as_a_full_decode_does() {
         limits: ResourceLimits::desktop(),
     };
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
-    let input = SourceInput::new(&image);
-    input.baseline(&ctx).unwrap();
-    let Err(CodecError::ResourceLimit(count)) =
-        ctx.charge_entities(u64::MAX, "measure source baseline")
-    else {
-        panic!("the measurement charge must exceed the entity ceiling")
-    };
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
-            max_entities: count.used,
-            max_input_bytes: cadmpeg_core::decode::u64_from_index(image.len()),
-            ..ResourceLimits::desktop()
-        },
-    };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
-    let input = SourceInput::new(&image);
-    let held = input.baseline(&ctx).unwrap();
-    let losses = stored_losses(&ctx, &edited, &input, None, "the test").unwrap();
+    let losses = stored_losses(&ctx, &edited, &SourceInput::new(&image), "the test").unwrap();
     assert!(
         losses.iter().any(|loss| loss.message.contains(&moved)),
         "{losses:?}"
-    );
-    assert_eq!(
-        stored_losses(&ctx, &edited, &input, Some(held), "the test").unwrap(),
-        losses
     );
 
     let policy = DecodePolicy {
@@ -69,7 +47,7 @@ fn stored_losses_read_the_held_source_as_a_full_decode_does() {
     };
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
     assert!(matches!(
-        stored_losses(&ctx, &edited, &SourceInput::new(&image), None, "the test"),
+        stored_losses(&ctx, &edited, &SourceInput::new(&image), "the test"),
         Err(CodecError::ResourceLimit(_))
     ));
 }

@@ -12,15 +12,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::construction::FrameAxis as DesignAxis;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::shared::{AxisLimits, Joint, JointKind, JointMotion};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ops::shared::{
+    AxisLimits, Coupling, DriveAxis, DriveMode, Joint, JointKind, JointMotion,
+};
+use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, PhysicalMaterialId, PhysicsSceneId};
 use cadmpeg_ir::physics::solver::SolverTarget;
 use cadmpeg_ir::physics::{ColliderShape, MassProperties, PhysicsTarget};
-use cadmpeg_ir::products::{
-    AssemblyJoint, DriveAxis, DriveMode, FrameAxis, JointConnector, JointLimits, JointOperands,
-    OperandContainer, PairedJointKind,
-};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -81,11 +80,7 @@ pub(super) struct Plan {
     /// Material names in the `Physics` scope.
     materials: BTreeMap<PhysicalMaterialId, String>,
     /// The joints to write, each with the name of its prim.
-    pub(super) joints: Vec<(AssemblyJoint, Option<String>, Option<Joint>)>,
-    /// Design joint features with no assembly-joint form.
-    pub(super) unwritten_joints: usize,
-    /// Values of design joint features with no assembly-joint field.
-    pub(super) unwritten_joint_properties: usize,
+    pub(super) joints: Vec<Feature>,
     /// The solver settings of each joint, by the id of its design joint
     /// feature, and of each physical material and scene.
     joint_settings: BTreeMap<String, PrimPhysics>,
@@ -196,55 +191,7 @@ fn mass_lines(mass: &MassProperties, length: f64) -> Vec<String> {
     lines
 }
 
-type WrittenJoint = (AssemblyJoint, Option<String>, Option<Joint>);
 type GenericAxisBounds = (&'static str, [Option<f64>; 2]);
-
-/// The joints the writer writes, each with the name of its prim: the
-/// model's assembly joints, each in the form of the design joint feature
-/// that restates it, then the design joint features that restate no
-/// assembly joint. Also the count of joint features with no assembly-joint
-/// form and the count of joint values with no assembly-joint field.
-fn joint_list(ir: &CadIr) -> (Vec<WrittenJoint>, usize, usize) {
-    let mut unconverted = 0;
-    let mut dropped = 0;
-    let mut restated = BTreeSet::new();
-    let mut converted = BTreeMap::new();
-    for feature in &ir.design.features {
-        let FeatureOperation::Joint(joint) = &feature.definition.operation else {
-            continue;
-        };
-        restated.insert(feature.id.as_str());
-        let Some(assembly) = crate::joint::assembly(&feature.id, joint) else {
-            unconverted += 1;
-            continue;
-        };
-        let mut written = assembly.joint;
-        dropped += assembly.dropped;
-        written.suppressed = match &feature.suppressed {
-            None => false,
-            Some(Dimension::Literal(suppressed)) => *suppressed,
-            Some(_) => {
-                dropped += 1;
-                false
-            }
-        };
-        written.native_ref.clone_from(&feature.native_ref);
-        converted.insert(
-            feature.id.as_str(),
-            (written, feature.name.clone(), Some((**joint).clone())),
-        );
-    }
-    let mut joints = Vec::new();
-    for joint in &ir.model.assembly_joints {
-        if let Some(written) = converted.remove(joint.id.as_str()) {
-            joints.push(written);
-        } else if !restated.contains(joint.id.as_str()) {
-            joints.push((joint.clone(), None, None));
-        }
-    }
-    joints.extend(converted.into_values());
-    (joints, unconverted, dropped)
-}
 
 impl Plan {
     /// Whether the layer has a `Physics` scope or physics schemas.
@@ -305,7 +252,17 @@ impl Plan {
             entry.0.push(schemas(&[schema]));
             entry.1.extend(lines);
         };
-        let (joints, unwritten_joints, unwritten_joint_properties) = joint_list(ir);
+        let mut joints: Vec<_> = ir
+            .design
+            .features
+            .iter()
+            .filter(|feature| {
+                feature.unstated.is_none()
+                    && matches!(feature.definition.operation, FeatureOperation::Joint(_))
+            })
+            .cloned()
+            .collect();
+        joints.sort_by(|a, b| a.id.cmp(&b.id));
         let mut rigid: BTreeSet<OccurrenceId> = BTreeSet::new();
         for body in &model.rigid_bodies {
             if let PhysicsTarget::Occurrence { occurrence } = &body.target.entity {
@@ -352,20 +309,29 @@ impl Plan {
             }
             add(&body.target.entity, "PhysicsRigidBodyAPI", lines);
         }
-        for (joint, _, _) in &joints {
-            for connector in joint.connectors() {
-                if let OperandContainer::Occurrence { occurrence, .. } =
-                    &connector.operand.container
-                {
-                    if rigid.insert(occurrence.clone()) {
-                        add(
-                            &PhysicsTarget::Occurrence {
-                                occurrence: occurrence.clone(),
-                            },
-                            "PhysicsRigidBodyAPI",
-                            Vec::new(),
-                        );
-                    }
+        for feature in &joints {
+            let FeatureOperation::Joint(joint) = &feature.definition.operation else {
+                continue;
+            };
+            if joint_type(joint).is_none() {
+                continue;
+            }
+            let (Ok(first), Ok(second)) = (
+                crate::joint::side(&joint.connectors[0]),
+                crate::joint::side(&joint.connectors[1]),
+            ) else {
+                continue;
+            };
+            if first.0.is_none() && second.0.is_none() {
+                continue;
+            }
+            for occurrence in [first.0, second.0].into_iter().flatten() {
+                if rigid.insert(occurrence.clone()) {
+                    add(
+                        &PhysicsTarget::Occurrence { occurrence },
+                        "PhysicsRigidBodyAPI",
+                        Vec::new(),
+                    );
                 }
             }
         }
@@ -477,8 +443,6 @@ impl Plan {
             colliders,
             materials,
             joints,
-            unwritten_joints,
-            unwritten_joint_properties,
             joint_settings,
             material_settings,
             scene_settings,
@@ -537,29 +501,55 @@ impl Plan {
     }
 }
 
-/// The USD joint type of a joint, or `None` when `UsdPhysics` has no joint
-/// for its family.
-fn joint_type(joint: &AssemblyJoint) -> Option<&'static str> {
-    Some(match joint.operands() {
-        JointOperands::Grounded { .. } => "PhysicsFixedJoint",
-        JointOperands::Pair { kind, .. } => match kind {
-            PairedJointKind::Fixed { .. } => "PhysicsFixedJoint",
-            PairedJointKind::Revolute { .. } => "PhysicsRevoluteJoint",
-            PairedJointKind::Slider { .. } => "PhysicsPrismaticJoint",
-            PairedJointKind::Ball {} => "PhysicsSphericalJoint",
-            PairedJointKind::Distance { .. } => "PhysicsDistanceJoint",
-            PairedJointKind::Cylindrical { .. } | PairedJointKind::PlaneCoincidence { .. } => {
-                "PhysicsJoint"
-            }
-            PairedJointKind::Native { name, .. } if name == "PhysicsJoint" => "PhysicsJoint",
-            PairedJointKind::Gears { coupled_joints, .. } if coupled_joints.len() == 2 => {
-                "PhysxPhysicsGearJoint"
-            }
-            PairedJointKind::RackPinion { coupled_joints, .. } if coupled_joints.len() == 2 => {
-                "PhysxPhysicsRackAndPinionJoint"
-            }
+/// The USD joint type of a design joint.
+fn joint_type(joint: &Joint) -> Option<&'static str> {
+    let generic = match &joint.kind {
+        JointKind::Motion { motion, limits, .. } => {
+            matches!(joint.native_options.get("usd:jointType"),
+                Some(cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(name))) if name.as_str() == "PhysicsJoint")
+                || matches!(
+                    motion,
+                    JointMotion::Planar { .. } | JointMotion::PinSlot { .. }
+                )
+                || matches!(motion, JointMotion::Native(name) if matches!(name.as_str(), "usd:PhysicsJoint" | "PhysicsJoint"))
+                || matches!(motion, JointMotion::Ball) && !limits.is_empty()
+        }
+        _ => false,
+    };
+    Some(match &joint.kind {
+        JointKind::Motion { axes: Some(_), .. } => return None,
+        JointKind::Motion { .. } if generic => "PhysicsJoint",
+        JointKind::Motion { motion, .. } => match motion {
+            JointMotion::Rigid => "PhysicsFixedJoint",
+            JointMotion::Revolute { .. } => "PhysicsRevoluteJoint",
+            JointMotion::Slider { .. } => "PhysicsPrismaticJoint",
+            JointMotion::Cylindrical { .. } => "PhysicsJoint",
+            JointMotion::Ball => "PhysicsSphericalJoint",
             _ => return None,
         },
+        JointKind::Distance { .. } => "PhysicsDistanceJoint",
+        JointKind::Coupling {
+            coupling,
+            joints: Some(selection),
+        } => {
+            let Picks::Named(members) = &selection.picks else {
+                return None;
+            };
+            if members.as_slice().len() != 2
+                || !members
+                    .as_slice()
+                    .iter()
+                    .all(|pick| matches!(pick.target, PickTarget::Feature(_)))
+            {
+                return None;
+            }
+            match coupling {
+                Coupling::Gear { .. } => "PhysxPhysicsGearJoint",
+                Coupling::RackPinion { .. } => "PhysxPhysicsRackAndPinionJoint",
+                _ => return None,
+            }
+        }
+        _ => return None,
     })
 }
 
@@ -636,210 +626,254 @@ fn generic_limits(joint: &Joint, scale: f64) -> Option<Vec<GenericAxisBounds>> {
     Some(result)
 }
 
-fn axis_letter(axis: FrameAxis) -> &'static str {
+fn axis_letter(axis: DesignAxis) -> &'static str {
     match axis {
-        FrameAxis::X => "X",
-        FrameAxis::Y => "Y",
-        FrameAxis::Z => "Z",
+        DesignAxis::X => "X",
+        DesignAxis::Y => "Y",
+        DesignAxis::Z => "Z",
     }
 }
 
+fn joint_float(value: f64) -> String {
+    float(super::canonical_zero(value))
+}
+
 impl Writer<'_> {
-    /// The prim path of a connector's body, or `None` for the world. `Err`
-    /// when the body is not a written prim.
-    fn connector_body(&self, connector: &JointConnector) -> Result<Option<String>, ()> {
-        match &connector.operand.container {
-            OperandContainer::Root {} => Ok(None),
-            OperandContainer::Occurrence {
-                occurrence,
-                occurrence_path,
-            } if occurrence_path.is_empty() => {
-                self.paths.get(occurrence).cloned().map(Some).ok_or(())
-            }
-            _ => Err(()),
-        }
-    }
-
-    /// The model-space placement of an occurrence.
-    fn world(&self, occurrence: &OccurrenceId) -> Option<Transform> {
-        if self.unknown_world.contains(occurrence) {
-            return None;
-        }
-        let model = &self.ir.model;
-        let mut current = model
-            .occurrences
-            .iter()
-            .find(|candidate| &candidate.id == occurrence)?;
-        let mut transform = current.transform?;
-        for _ in 0..model.occurrences.len() {
-            let Some(owner) = cadmpeg_ir::products::owner(&model.product_definitions, &current.id)
-            else {
-                return Some(transform);
-            };
-            if owner.is_root() {
-                return Some(transform);
-            }
-            current = cadmpeg_ir::products::sole_placement(&model.occurrences, &owner.id)?;
-            transform = current.transform?.compose(transform).ok()?;
-        }
-        None
-    }
-
     fn frame_lines(&mut self, side: usize, frame: &Transform) {
         let [r0, r1, r2] = frame.affine_rows();
         self.out.line(&format!(
             "point3f physics:localPos{side} = {}",
-            floats(&[r0[3], r1[3], r2[3]].map(|value| value / self.millimetres_per_unit))
+            floats(
+                &[r0[3], r1[3], r2[3]]
+                    .map(|value| super::canonical_zero(value / self.millimetres_per_unit))
+            )
         ));
         self.out.line(&format!(
             "quatf physics:localRot{side} = {}",
-            floats(&quaternion(frame))
+            floats(&quaternion(frame).map(super::canonical_zero))
         ));
     }
 
     /// Writes one joint prim, or returns `false` when it has no `UsdPhysics`
     /// form.
-    pub(super) fn joint(
-        &mut self,
-        joint: &AssemblyJoint,
-        names: &mut Names,
-        name: Option<&str>,
-        design: Option<&Joint>,
-    ) -> bool {
+    pub(super) fn joint(&mut self, feature: &Feature, names: &mut Names) -> bool {
+        let FeatureOperation::Joint(joint) = &feature.definition.operation else {
+            return false;
+        };
         let Some(joint_type) = joint_type(joint) else {
             return false;
         };
-        let connectors: Vec<&JointConnector> = joint.connectors().collect();
-        let mut bodies = Vec::new();
-        for connector in &connectors {
-            match self.connector_body(connector) {
-                Ok(body) => bodies.push(body),
-                Err(()) => return false,
-            }
-        }
-        // A grounded joint fixes its one connector to the world at the
-        // connector's model-space frame, or at its offset frame.
-        let sides: Vec<(Option<String>, Transform)> = match joint.operands() {
-            JointOperands::Grounded {
-                connector,
-                offset_frame,
-            } => {
-                let world = offset_frame.or_else(|| match &connector.operand.container {
-                    OperandContainer::Occurrence { occurrence, .. } => self
-                        .world(occurrence)
-                        .and_then(|placement| placement.compose(connector.frame).ok()),
-                    _ => Some(connector.frame),
-                });
-                let Some(world) = world else {
-                    return false;
-                };
-                vec![(None, world), (bodies[0].clone(), connector.frame)]
-            }
-            JointOperands::Pair { .. } => {
-                // Opposed connector frames meet with the second frame turned
-                // by a half turn about its x axis.
-                let opposed = joint.frame_sense().or_else(|| joint.kind_sense())
-                    == Some(cadmpeg_ir::products::PlaneSense::Opposed);
-                let half_turn = Transform::affine([
-                    [1.0, 0.0, 0.0, 0.0],
-                    [0.0, -1.0, 0.0, 0.0],
-                    [0.0, 0.0, -1.0, 0.0],
-                ]);
-                let mut sides = Vec::new();
-                for (side, (connector, body)) in connectors.iter().zip(bodies).enumerate() {
-                    let frame = match (side, opposed, half_turn) {
-                        (1, true, Some(turn)) => match connector.frame.compose(turn) {
-                            Ok(frame) => frame,
-                            Err(_) => return false,
-                        },
-                        _ => connector.frame,
-                    };
-                    sides.push((body, frame));
+        let generic = joint_type == "PhysicsJoint"
+            && !matches!(
+                &joint.kind,
+                JointKind::Motion {
+                    motion: JointMotion::Cylindrical { .. },
+                    ..
                 }
-                sides
-            }
+            )
+            || matches!(joint.native_options.get("usd:jointType"),
+            Some(cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(name))) if name.as_str() == "PhysicsJoint");
+        let axis = match &joint.kind {
+            JointKind::Motion {
+                motion:
+                    JointMotion::Revolute { axis }
+                    | JointMotion::Slider { axis }
+                    | JointMotion::Cylindrical { axis },
+                ..
+            } if !generic => *axis,
+            _ => DesignAxis::Z,
         };
-        let name = names.unique(name.unwrap_or_else(|| {
-            joint
+        let Some(turn) = Transform::affine(crate::joint::alignment(axis)) else {
+            return false;
+        };
+        let mut sides = Vec::new();
+        for connector in &joint.connectors {
+            let Ok((body, frame)) = crate::joint::side(connector) else {
+                return false;
+            };
+            let Ok(frame) = frame.compose(turn) else {
+                return false;
+            };
+            let body = match body {
+                Some(id) => match self.paths.get(&id) {
+                    Some(path) => Some(path.clone()),
+                    None => return false,
+                },
+                None => None,
+            };
+            sides.push((body, frame));
+        }
+        if sides.iter().all(|(body, _)| body.is_none()) {
+            return false;
+        }
+        if joint_type == "PhysicsFixedJoint" && sides[1].0.is_none() {
+            sides.swap(0, 1);
+        }
+        let name = names.unique(feature.name.as_deref().unwrap_or_else(|| {
+            feature
                 .native_ref
                 .as_deref()
                 .and_then(|path| path.rsplit('/').next())
                 .unwrap_or("Joint")
         }));
+        self.unwritten.joint_properties +=
+            usize::from(joint.alignment.is_some()) + joint.source_settings.len();
         let mut applied = Vec::new();
         let mut drives = Vec::new();
-        for drive in &joint.drives {
-            let instance = match (joint_type, drive.axis) {
-                ("PhysicsRevoluteJoint", DriveAxis::Rotation { axis: FrameAxis::Z }) => {
-                    "angular".to_owned()
-                }
-                ("PhysicsPrismaticJoint", DriveAxis::Translation { axis: FrameAxis::Z }) => {
-                    "linear".to_owned()
-                }
-                ("PhysicsJoint", DriveAxis::Rotation { axis }) => {
-                    format!("rot{}", axis_letter(axis))
-                }
-                ("PhysicsJoint", DriveAxis::Translation { axis }) => {
-                    format!("trans{}", axis_letter(axis))
-                }
-                _ => {
-                    self.unwritten.joint_drives += 1;
-                    continue;
-                }
-            };
-            applied.push(format!("PhysicsDriveAPI:{instance}"));
-            drives.push((instance, drive.clone()));
-        }
-        let generic_limits = if matches!(joint.operands(), JointOperands::Pair { kind: PairedJointKind::Native { name, .. }, .. } if name == "PhysicsJoint")
+        let mut angular = [None, None];
+        let mut linear = [None, None];
+        if let JointKind::Motion {
+            offset,
+            limits,
+            drives: stated,
+            ..
+        } = &joint.kind
         {
-            design.and_then(|joint| generic_limits(joint, self.millimetres_per_unit))
-        } else {
-            None
-        };
-        let limit_axes: &[&str] = match joint.operands() {
-            JointOperands::Pair {
-                kind: PairedJointKind::Cylindrical { .. },
-                ..
-            } => &["transX", "transY", "rotX", "rotY"],
-            JointOperands::Pair {
-                kind: PairedJointKind::PlaneCoincidence { .. },
-                ..
-            } => &["transZ", "rotX", "rotY"],
-            _ => &[],
-        };
-        let limit =
-            |limits: &Option<JointLimits>, convert: &dyn Fn(f64) -> f64| -> [Option<f64>; 2] {
-                match limits {
-                    None => [None, None],
-                    Some(JointLimits::Minimum { minimum }) => [Some(convert(minimum.get())), None],
-                    Some(JointLimits::Maximum { maximum }) => [None, Some(convert(maximum.get()))],
-                    Some(JointLimits::Range(range)) => [
-                        Some(convert(range.minimum().get())),
-                        Some(convert(range.maximum().get())),
-                    ],
-                }
-            };
-        let degrees = |value: f64| value * (180.0 / std::f64::consts::PI);
-        let millimetres_per_unit = self.millimetres_per_unit;
-        let length = |value: f64| value / millimetres_per_unit;
-        // The limits of the degrees of freedom a generic joint leaves free.
-        let free_limits: Vec<(&str, [Option<f64>; 2])> = match joint.operands() {
-            JointOperands::Pair {
-                kind:
-                    PairedJointKind::Cylindrical {
-                        angular_limits,
-                        linear_limits,
-                        ..
-                    },
-                ..
-            } => [
-                ("rotZ", limit(angular_limits, &degrees)),
-                ("transZ", limit(linear_limits, &length)),
+            self.unwritten.joint_properties += [
+                offset.x.is_some(),
+                offset.y.is_some(),
+                offset.z.is_some(),
+                offset.angle.is_some(),
             ]
             .into_iter()
-            .filter(|(_, bounds)| bounds.iter().any(Option::is_some))
-            .collect(),
-            _ => Vec::new(),
+            .filter(|value| *value)
+            .count();
+            let mut seen_angular = false;
+            let mut seen_linear = false;
+            for limit in limits {
+                match limit {
+                    AxisLimits::Rotation {
+                        axis: limited,
+                        limits: bounds,
+                        rest,
+                    } => {
+                        if generic
+                            || (matches!(joint_type, "PhysicsRevoluteJoint" | "PhysicsJoint")
+                                && *limited == axis
+                                && !seen_angular)
+                        {
+                            self.unwritten.joint_properties += usize::from(rest.is_some());
+                            if let Some(bounds) = bounds {
+                                let mut values = [None, None];
+                                for (slot, bound) in
+                                    values.iter_mut().zip([&bounds.min, &bounds.max])
+                                {
+                                    match bound {
+                                        Some(Dimension::Literal(value)) => {
+                                            *slot = Some(value.get().to_degrees());
+                                        }
+                                        Some(_) => self.unwritten.joint_properties += 1,
+                                        None => {}
+                                    }
+                                }
+                                if !generic {
+                                    if matches!(values, [Some(min), Some(max)] if min > max) {
+                                        self.unwritten.joint_properties += 1;
+                                        values = [None, None];
+                                    }
+                                    angular = values;
+                                    seen_angular = values.iter().any(Option::is_some);
+                                }
+                            }
+                        } else {
+                            self.unwritten.joint_properties += 1;
+                        }
+                    }
+                    AxisLimits::Translation {
+                        axis: limited,
+                        limits: bounds,
+                        rest,
+                    } => {
+                        if generic
+                            || (matches!(joint_type, "PhysicsPrismaticJoint" | "PhysicsJoint")
+                                && *limited == axis
+                                && !seen_linear)
+                        {
+                            self.unwritten.joint_properties += usize::from(rest.is_some());
+                            if let Some(bounds) = bounds {
+                                let mut values = [None, None];
+                                for (slot, bound) in
+                                    values.iter_mut().zip([&bounds.min, &bounds.max])
+                                {
+                                    match bound {
+                                        Some(Dimension::Literal(value)) => {
+                                            *slot = Some(value.get() / self.millimetres_per_unit);
+                                        }
+                                        Some(_) => self.unwritten.joint_properties += 1,
+                                        None => {}
+                                    }
+                                }
+                                if !generic {
+                                    if matches!(values, [Some(min), Some(max)] if min > max) {
+                                        self.unwritten.joint_properties += 1;
+                                        values = [None, None];
+                                    }
+                                    linear = values;
+                                    seen_linear = values.iter().any(Option::is_some);
+                                }
+                            }
+                        } else {
+                            self.unwritten.joint_properties += 1;
+                        }
+                    }
+                }
+            }
+            let index = |axis| match axis {
+                DesignAxis::X => 0,
+                DesignAxis::Y => 1,
+                DesignAxis::Z => 2,
+            };
+            let turned = |source| {
+                [DesignAxis::X, DesignAxis::Y, DesignAxis::Z][(index(source) + 5 - index(axis)) % 3]
+            };
+            for drive in stated {
+                let instance = match (joint_type, &drive.axis) {
+                    ("PhysicsRevoluteJoint", DriveAxis::Rotation { axis: source })
+                        if turned(*source) == DesignAxis::Z =>
+                    {
+                        "angular".to_owned()
+                    }
+                    ("PhysicsPrismaticJoint", DriveAxis::Translation { axis: source })
+                        if turned(*source) == DesignAxis::Z =>
+                    {
+                        "linear".to_owned()
+                    }
+                    ("PhysicsJoint", DriveAxis::Rotation { axis: source }) => {
+                        format!("rot{}", axis_letter(turned(*source)))
+                    }
+                    ("PhysicsJoint", DriveAxis::Translation { axis: source }) => {
+                        format!("trans{}", axis_letter(turned(*source)))
+                    }
+                    _ => {
+                        self.unwritten.joint_drives += 1;
+                        continue;
+                    }
+                };
+                applied.push(format!("PhysicsDriveAPI:{instance}"));
+                drives.push((instance, drive.clone()));
+            }
+        }
+        if let Some(value) = &feature.suppressed {
+            if !matches!(value, Dimension::Literal(_)) {
+                self.unwritten.joint_properties += 1;
+            }
+        }
+        let generic_limits = generic
+            .then(|| generic_limits(joint, self.millimetres_per_unit))
+            .flatten();
+        let limit_axes: &[&str] = if joint_type == "PhysicsJoint" && !generic {
+            &["transX", "transY", "rotX", "rotY"]
+        } else {
+            &[]
+        };
+        let free_limits: Vec<(&str, [Option<f64>; 2])> = if !generic && joint_type == "PhysicsJoint"
+        {
+            [("rotZ", angular), ("transZ", linear)]
+                .into_iter()
+                .filter(|(_, bounds)| bounds.iter().any(Option::is_some))
+                .collect()
+        } else {
+            Vec::new()
         };
         for axis in limit_axes
             .iter()
@@ -852,7 +886,7 @@ impl Writer<'_> {
         let (settings_schemas, settings_lines) = self
             .physics
             .joint_settings
-            .get(joint.id.as_str())
+            .get(feature.id.as_str())
             .cloned()
             .unwrap_or_default();
         let mut metadata = if applied.is_empty() {
@@ -871,7 +905,7 @@ impl Writer<'_> {
         self.prim_head(&format!("def {joint_type}"), &name, &metadata);
         self.out.open();
         self.target_paths.insert(
-            super::physx::joint_placeholder(joint.id.as_str()),
+            super::physx::joint_placeholder(feature.id.as_str()),
             self.out.path(),
         );
         for line in &settings_lines {
@@ -883,12 +917,12 @@ impl Writer<'_> {
             }
             self.frame_lines(side, frame);
         }
-        if joint.suppressed {
+        if matches!(feature.suppressed, Some(Dimension::Literal(true))) {
             self.out.line("bool physics:jointEnabled = 0");
         }
-        if let Some(design) = design {
+        {
             use cadmpeg_ir::design::options::NativeOption;
-            for (key, value) in &design.native_options {
+            for (key, value) in &joint.native_options {
                 if key.as_str() == "usd:jointType" && joint_type == "PhysicsJoint" {
                     continue;
                 }
@@ -896,13 +930,13 @@ impl Writer<'_> {
                     ("usd:physics:breakForce", NativeOption::Real(Dimension::Literal(value))) => {
                         Some(format!(
                             "float physics:breakForce = {}",
-                            float(value.get() / self.millimetres_per_unit)
+                            joint_float(value.get() / self.millimetres_per_unit)
                         ))
                     }
                     ("usd:physics:breakTorque", NativeOption::Real(Dimension::Literal(value))) => {
                         Some(format!(
                             "float physics:breakTorque = {}",
-                            float(value.get() / self.millimetres_per_unit.powi(2))
+                            joint_float(value.get() / self.millimetres_per_unit.powi(2))
                         ))
                     }
                     ("usd:physics:axis", NativeOption::Text(Dimension::Literal(value)))
@@ -920,7 +954,7 @@ impl Writer<'_> {
                     ) if joint_type == "PhysicsSphericalJoint" => Some(format!(
                         "float {} = {}",
                         &key.as_str()[4..],
-                        float(value.get().to_degrees())
+                        joint_float(value.get().to_degrees())
                     )),
                     (
                         "usd:physics:collisionEnabled" | "usd:physics:excludeFromArticulation",
@@ -940,36 +974,64 @@ impl Writer<'_> {
             }
         }
         self.coupling_lines(joint);
-        let (axis_limits, distance) = match joint.operands() {
-            JointOperands::Pair { kind, .. } => match kind {
-                PairedJointKind::Revolute { angular_limits, .. } => {
-                    (limit(angular_limits, &degrees), None)
+        let axis_limits = if joint_type == "PhysicsRevoluteJoint" {
+            angular
+        } else {
+            linear
+        };
+        let distance = match &joint.kind {
+            JointKind::Distance { distance, limits } => match distance {
+                Some(Dimension::Literal(value)) if value.get() >= 0.0 => {
+                    self.unwritten.joint_properties += usize::from(limits.is_some());
+                    [Some(value.get()), Some(value.get())]
                 }
-                PairedJointKind::Slider { linear_limits, .. } => {
-                    (limit(linear_limits, &length), None)
+                Some(_) => {
+                    self.unwritten.joint_properties += 1 + usize::from(limits.is_some());
+                    [None, None]
                 }
-                PairedJointKind::Distance { distance } => ([None, None], *distance),
-                _ => ([None, None], None),
+                None => {
+                    let mut values = [None, None];
+                    if let Some(bounds) = limits {
+                        for (slot, bound) in values.iter_mut().zip([&bounds.min, &bounds.max]) {
+                            match bound {
+                                Some(Dimension::Literal(value)) if value.get() >= 0.0 => {
+                                    *slot = Some(value.get());
+                                }
+                                Some(_) => self.unwritten.joint_properties += 1,
+                                None => {}
+                            }
+                        }
+                    }
+                    values
+                }
             },
-            JointOperands::Grounded { .. } => ([None, None], None),
+            _ => [None, None],
         };
         if matches!(joint_type, "PhysicsRevoluteJoint" | "PhysicsPrismaticJoint") {
             self.out.line("uniform token physics:axis = \"Z\"");
             if let Some(lower) = axis_limits[0] {
-                self.out
-                    .line(&format!("float physics:lowerLimit = {}", float(lower)));
+                self.out.line(&format!(
+                    "float physics:lowerLimit = {}",
+                    joint_float(lower)
+                ));
             }
             if let Some(upper) = axis_limits[1] {
-                self.out
-                    .line(&format!("float physics:upperLimit = {}", float(upper)));
+                self.out.line(&format!(
+                    "float physics:upperLimit = {}",
+                    joint_float(upper)
+                ));
             }
         }
-        if let Some(distance) = distance {
-            let value = float(distance.get() / self.millimetres_per_unit);
-            self.out
-                .line(&format!("float physics:minDistance = {value}"));
-            self.out
-                .line(&format!("float physics:maxDistance = {value}"));
+        for (name, value) in ["physics:minDistance", "physics:maxDistance"]
+            .into_iter()
+            .zip(distance)
+        {
+            if let Some(value) = value {
+                self.out.line(&format!(
+                    "float {name} = {}",
+                    joint_float(value / self.millimetres_per_unit)
+                ));
+            }
         }
         for axis in limit_axes {
             // A low limit above the high limit locks the degree of freedom.
@@ -980,13 +1042,15 @@ impl Writer<'_> {
         }
         for (axis, [low, high]) in free_limits.iter().chain(generic_limits.iter().flatten()) {
             if let Some(low) = low {
-                self.out
-                    .line(&format!("float limit:{axis}:physics:low = {}", float(*low)));
+                self.out.line(&format!(
+                    "float limit:{axis}:physics:low = {}",
+                    joint_float(*low)
+                ));
             }
             if let Some(high) = high {
                 self.out.line(&format!(
                     "float limit:{axis}:physics:high = {}",
-                    float(*high)
+                    joint_float(*high)
                 ));
             }
         }
@@ -1002,7 +1066,7 @@ impl Writer<'_> {
                     1.0 / (millimetres * millimetres),
                 )
             } else {
-                (1.0, 1.0, 1.0 / millimetres)
+                (1.0 / millimetres, 1.0, 1.0 / millimetres)
             };
             let name = |field: &str| format!("drive:{instance}:physics:{field}");
             if drive.mode == DriveMode::Acceleration {
@@ -1048,7 +1112,7 @@ impl Writer<'_> {
                     self.out.line(&format!(
                         "float {} = {}",
                         name(field),
-                        float(value * factor)
+                        joint_float(value * factor)
                     ));
                 }
             }
@@ -1059,48 +1123,87 @@ impl Writer<'_> {
 
     /// Writes the ratio and the coupled joints of a gear or rack-and-pinion
     /// joint. A gear stated by its pitch radii has the ratio of the radii.
-    fn coupling_lines(&mut self, joint: &AssemblyJoint) {
-        let JointOperands::Pair { kind, .. } = joint.operands() else {
+    fn coupling_lines(&mut self, joint: &Joint) {
+        let JointKind::Coupling {
+            coupling,
+            joints: Some(selection),
+        } = &joint.kind
+        else {
             return;
         };
-        let (ratio, coupled, names) = match kind {
-            PairedJointKind::Gears {
-                distance,
-                distance2,
+        let Picks::Named(coupled) = &selection.picks else {
+            return;
+        };
+        let mut literal_ratio =
+            |value: &Option<Dimension<cadmpeg_ir::scalar::FiniteReal>>| match value {
+                Some(Dimension::Literal(value)) => Some(value.get()),
+                None => None,
+                Some(_) => {
+                    self.unwritten.joint_properties += 1;
+                    None
+                }
+            };
+        let (ratio, names) = match coupling {
+            Coupling::Gear { ratio, radii } => {
+                let ratio = literal_ratio(ratio);
+                let mut radius = |value: &Option<Dimension<cadmpeg_ir::scalar::Length>>| match value
+                {
+                    Some(Dimension::Literal(value)) => Some(value.get()),
+                    Some(_) => {
+                        self.unwritten.joint_properties += 1;
+                        None
+                    }
+                    None => None,
+                };
+                let first = radius(&radii[0]);
+                let second = radius(&radii[1]);
+                let ratio = ratio
+                    .map(|value| if value == 0.0 { 0.0 } else { -value })
+                    .or_else(|| {
+                        let (first, second) = (first?, second?);
+                        (second != 0.0).then(|| (first / second).abs())
+                    });
+                (
+                    ratio,
+                    ["physics:gearRatio", "physics:hinge0", "physics:hinge1"],
+                )
+            }
+            Coupling::RackPinion {
                 ratio,
-                coupled_joints,
-            } => (
-                // PhysX turns the second hinge the other way for a positive
-                // ratio.
-                ratio.map(|ratio| -ratio.get()).or_else(|| {
-                    let (first, second) = ((*distance)?.get(), (*distance2)?.get());
-                    (second != 0.0).then(|| (first / second).abs())
-                }),
-                coupled_joints,
-                ["physics:gearRatio", "physics:hinge0", "physics:hinge1"],
-            ),
-            PairedJointKind::RackPinion {
-                ratio,
-                coupled_joints,
-                ..
-            } => (
-                ratio.map(|ratio| (ratio.get() * self.millimetres_per_unit).to_degrees()),
-                coupled_joints,
-                ["physics:ratio", "physics:hinge", "physics:prismatic"],
-            ),
+                pitch_radius,
+            } => {
+                let ratio = literal_ratio(ratio).map(|value| {
+                    if value == 0.0 {
+                        0.0
+                    } else {
+                        (value * self.millimetres_per_unit).to_degrees()
+                    }
+                });
+                if pitch_radius
+                    .as_ref()
+                    .is_some_and(|value| !matches!(value, Dimension::Literal(_)))
+                {
+                    self.unwritten.joint_properties += 1;
+                }
+                (
+                    ratio,
+                    ["physics:ratio", "physics:hinge", "physics:prismatic"],
+                )
+            }
             _ => return,
         };
-        // A coupling between joints of an articulation runs outside it.
         self.out.line("bool physics:excludeFromArticulation = 1");
         match ratio {
             Some(ratio) => self
                 .out
-                .line(&format!("float {} = {}", names[0], float(ratio))),
+                .line(&format!("float {} = {}", names[0], joint_float(ratio))),
             None => self.unwritten.joint_properties += 1,
         }
-        for (name, coupled) in names[1..].iter().zip(coupled) {
-            let key = super::physx::joint_placeholder(coupled.as_str());
-            self.out.line(&format!("rel {name} = <{key}>"));
+        for (name, pick) in names[1..].iter().zip(coupled.as_slice()) {
+            if let PickTarget::Feature(feature) = &pick.target {
+                let key = super::physx::joint_placeholder(feature.as_str());
+                self.out.line(&format!("rel {name} = <{key}>"));
+            }
         }
     }
 
@@ -1202,8 +1305,8 @@ impl Writer<'_> {
             }
             self.out.close();
         }
-        for (joint, name, design) in std::mem::take(&mut self.physics.joints) {
-            if !self.joint(&joint, &mut children, name.as_deref(), design.as_ref()) {
+        for feature in std::mem::take(&mut self.physics.joints) {
+            if !self.joint(&feature, &mut children) {
                 self.unwritten.joints += 1;
             }
         }

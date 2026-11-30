@@ -1,9 +1,6 @@
 //! Loft section and guide operands of `moBlend_c` records.
 
-use super::{
-    bind_guides, enrich_history_loft_inputs, restates_record_sections, retained_guide_state,
-    retained_guides, RetainedGuides,
-};
+use super::{bind_guides, enrich_history_loft_inputs, retained_guides};
 use crate::loss::SldprtLossCode;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
@@ -628,57 +625,4 @@ fn a_stated_feature_with_the_same_definition_carries_the_loss() {
         bind_guides(&mut features, &[other], &histories, &lanes, &mut losses);
         assert_eq!(losses, document_losses);
     }
-}
-
-#[test]
-fn the_encoder_keeps_only_unchanged_retained_guides() {
-    let histories = [history()];
-    let record = &histories[0].features[5];
-    let retained = retained_guides(LOFT, 2);
-    assert_eq!(
-        retained_guide_state(Some(record), &[]),
-        RetainedGuides::Absent
-    );
-    assert_eq!(
-        retained_guide_state(Some(record), &retained),
-        RetainedGuides::Unchanged
-    );
-    for changed in [
-        retained[..1].to_vec(),
-        retained_guides(LOFT + 1, 2),
-        vec![retained[1].clone(), retained[0].clone()],
-        vec![retained[0].clone(), PathRef::Native("other".into())],
-    ] {
-        assert_eq!(
-            retained_guide_state(Some(record), &changed),
-            RetainedGuides::Changed
-        );
-    }
-    assert_eq!(
-        retained_guide_state(None, &retained),
-        RetainedGuides::Changed
-    );
-}
-
-#[test]
-fn the_encoder_writes_only_changed_sections() {
-    let mut histories = [history()];
-    assert!(restates_record_sections(
-        Some(&histories[0].features[5]),
-        Some("11,12"),
-        "11,12"
-    ));
-    assert!(!restates_record_sections(
-        Some(&histories[0].features[5]),
-        Some("11,12"),
-        "12,11"
-    ));
-    histories[0].features[5]
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Profiles"), "11,12".into());
-    assert!(!restates_record_sections(
-        Some(&histories[0].features[5]),
-        Some("11,12"),
-        "11,12"
-    ));
 }
