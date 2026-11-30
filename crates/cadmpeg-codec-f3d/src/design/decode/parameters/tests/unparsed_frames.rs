@@ -115,7 +115,7 @@ fn decode_reports_the_third_and_fourth_compact_owned_trailer_flags() {
     let owners: Vec<_> = decoded
         .parameters
         .iter()
-        .map(|parameter| parameter.owner_record_index())
+        .map(crate::records::parameters::DesignParameter::owner_record_index)
         .collect();
     assert_eq!(owners, [Some(31), Some(34), Some(37)]);
     let [flagged] = decoded.trailer_flags.as_slice() else {

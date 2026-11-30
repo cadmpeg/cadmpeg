@@ -142,6 +142,15 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
         assert_eq!(frame.governing_owner_record_index, OWNER);
         assert_eq!(frame.governing_companion_record_index, 72);
 
+        let mut ownerless = parameter(Some(OWNER + 1), "Linear Dimension-2", 0);
+        ownerless.record_index = 5;
+        let frames = decode(&[ownerless, dimension.clone()]);
+        let [frame] = frames.as_slice() else {
+            panic!("expected the frame after the parameter without an owner frame");
+        };
+        assert_eq!(frame.byte_offset(), frame_offset);
+        assert_eq!(frame.governing_owner_record_index, OWNER);
+
         let mut owned = parameter(Some(OWNER), "Linear Dimension-2", 0);
         owned.record_index = 5;
         assert!(decode(&[owned, dimension.clone()]).is_empty());
