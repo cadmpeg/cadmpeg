@@ -4,7 +4,7 @@
 #![allow(clippy::default_trait_access)]
 
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_test_support::{edit, EditableDecodeResult};
+use cadmpeg_test_support::EditableDecodeResult;
 
 const EPS_PMI_NUMERIC: f64 = 1.0e-12;
 
@@ -115,7 +115,7 @@ pub(crate) fn decode_transfers_ap242_semantic_pmi() {
         tolerance.definition,
         PmiDefinition::GeometricTolerance {
             tolerance: GeometricToleranceKind::Flatness,
-            magnitude,
+            magnitude: Some(magnitude),
             datum_system: None,
             ..
         } if magnitude.get().value.get() == 0.05 && magnitude.get().quantity == PmiQuantity::Length
@@ -493,7 +493,7 @@ fn complex_geometric_tolerance_reads_its_inherited_magnitude() {
         tolerance.definition,
         PmiDefinition::GeometricTolerance {
             tolerance: GeometricToleranceKind::Flatness,
-            magnitude,
+            magnitude: Some(magnitude),
             ..
         } if magnitude.get().value.get() == 0.05 && magnitude.get().quantity == PmiQuantity::Length
     ));
@@ -530,33 +530,47 @@ fn complex_geometric_tolerance_reads_its_inherited_magnitude() {
 }
 
 #[test]
-fn a_measure_of_another_partial_is_not_the_magnitude_of_a_tolerance() {
-    for mixin in [
-        "GEOMETRIC_TOLERANCE_WITH_DEFINED_UNIT(#11)",
-        "UNEQUALLY_DISPOSED_GEOMETRIC_TOLERANCE(#11)",
-    ] {
+fn a_tolerance_without_a_read_magnitude_keeps_the_rest() {
+    let cases = [
+        ("$", "GEOMETRIC_TOLERANCE_WITH_DEFINED_UNIT(#11)", false),
+        ("$", "UNEQUALLY_DISPOSED_GEOMETRIC_TOLERANCE(#11)", false),
+        (
+            "LENGTH_MEASURE(-0.05)",
+            "GEOMETRIC_TOLERANCE_WITH_DEFINED_UNIT(#11)",
+            true,
+        ),
+        ("#6", "GEOMETRIC_TOLERANCE_WITH_DEFINED_UNIT(#11)", true),
+    ];
+    for (magnitude, mixin, unread) in cases {
         let source = include_str!("../../../tests/fixtures/ap242_semantic_pmi.p21").replace(
             "#12=FLATNESS_TOLERANCE('surface flatness','',#11,#6,#8);",
             &format!(
-                "#12=(FLATNESS_TOLERANCE() GEOMETRIC_TOLERANCE('surface flatness','',$,#6) {mixin});"
+                "#12=(FLATNESS_TOLERANCE() GEOMETRIC_TOLERANCE('surface flatness','',{magnitude},#6) {mixin});"
             ),
         );
         let result = StepCodec::default()
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
             .expect("decode a tolerance with no magnitude");
         let mut annotations = result.ir().model.pmi.iter();
+        let tolerance = annotations
+            .find(|annotation| annotation.name.as_deref() == Some("surface flatness"))
+            .expect("the tolerance is kept");
         assert!(
-            !annotations.any(|annotation| annotation.name.as_deref() == Some("surface flatness")),
-            "{mixin}"
+            matches!(
+                &tolerance.definition,
+                cadmpeg_ir::pmi::PmiDefinition::GeometricTolerance {
+                    magnitude: None,
+                    ..
+                }
+            ),
+            "{magnitude} {mixin}"
         );
-        assert!(
-            result
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.message.contains("#12 has no numeric magnitude")),
-            "{mixin}"
-        );
+        assert!(!tolerance.targets.is_empty(), "{magnitude} {mixin}");
+        let reported = result.report().losses.iter().any(|loss| {
+            loss.code == StepLossCode::PmiToleranceMagnitudeUnread.kind()
+                && loss.message.contains("#12")
+        });
+        assert_eq!(reported, unread, "{magnitude} {mixin}");
     }
 }
 
@@ -617,7 +631,7 @@ fn geometric_tolerance_kind_uses_exact_leaf_and_retains_abstract_base_opaque() {
             .expect("complex flatness tolerance");
         let PmiDefinition::GeometricTolerance {
             tolerance: kind,
-            magnitude,
+            magnitude: Some(magnitude),
             modifiers,
             ..
         } = &tolerance.definition
@@ -1292,8 +1306,7 @@ pub(crate) fn ap242_dimension_kinds_emit_concrete_schema_entities() {
         tolerance: GeometricToleranceKind::Other(nonblank_literal!("vendor_tolerance")),
         magnitude: cadmpeg_ir::pmi::PmiMagnitude::new(
             cadmpeg_ir::PmiValue::new(0.1, cadmpeg_ir::PmiQuantity::Length).expect("finite value"),
-        )
-        .expect("nonnegative magnitude"),
+        ),
         datum_system: None,
         defined_unit: None,
         defined_area_unit: None,
@@ -1381,24 +1394,18 @@ pub(crate) fn common_datum_compartment_round_trips_as_one_precedence() {
         unreachable!()
     };
     let modifiers = references.as_slice()[0].modifiers.clone();
-    let replacement = vec![
+    *references = vec![
         DatumReference {
             datum: datum_a.id,
             precedence: std::num::NonZeroU32::MIN,
-            common_group: Some(7),
             modifiers: modifiers.clone(),
         },
         DatumReference {
             datum: datum_b.id,
             precedence: std::num::NonZeroU32::MIN,
-            common_group: Some(7),
             modifiers: vec!["least_material_requirement".into()],
         },
     ];
-    edit::replace(references, |_| {
-        cadmpeg_ir::pmi::DatumReferences::try_from(replacement)
-    })
-    .expect("valid common datum compartment");
     let validation =
         cadmpeg_ir::validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
@@ -1423,7 +1430,6 @@ pub(crate) fn common_datum_compartment_round_trips_as_one_precedence() {
                 .as_slice()
                 .iter()
                 .all(|reference| reference.precedence.get() == 1)
-                && references.as_slice().iter().all(|reference| reference.common_group == Some(1))
                 && references.as_slice()[0].modifiers != references.as_slice()[1].modifiers
     )));
 }
@@ -1458,7 +1464,6 @@ fn invalid_datum_system_records_a_loss_and_preserves_good_annotations() {
             PmiDefinition::DatumSystem { references }
                 if references.as_slice().len() == 1
                     && references.as_slice()[0].datum.as_str() == format!("step:presentation:pmi#{datum}")
-                    && references.as_slice()[0].common_group.is_none()
         ));
     }
     for identification in ["A", "B"] {
@@ -1481,7 +1486,7 @@ fn invalid_datum_system_records_a_loss_and_preserves_good_annotations() {
         .collect::<Vec<_>>();
     assert_eq!(losses.len(), 1);
     assert!(losses[0].message.contains("DATUM_SYSTEM #8"));
-    assert!(losses[0].message.contains("common_group"));
+    assert!(losses[0].message.contains("common datum #24"));
 }
 
 #[test]

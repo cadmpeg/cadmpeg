@@ -213,11 +213,12 @@ pub(super) fn decode(
         let mut datum_records = HashSet::new();
         let mut measurements = measure_context(geometry, id, &mut losses);
         let mut datum_references = Vec::new();
+        let mut incomplete = None;
         for (index, constituent) in constituents.iter().enumerate() {
             let Some(precedence) = u32::try_from(index + 1).ok().and_then(NonZeroU32::new) else {
                 continue;
             };
-            for reference in datum_references_for_compartment(
+            match datum_references_for_compartment(
                 constituent,
                 precedence,
                 exchange,
@@ -226,20 +227,20 @@ pub(super) fn decode(
                 &mut measurements,
                 ctx,
             )? {
-                datum_references.push(reference);
+                Ok(references) => datum_references.extend(references),
+                Err(why) => {
+                    incomplete.get_or_insert(why);
+                }
             }
         }
-        let datum_references = match datum_references.try_into() {
-            Ok(references) => references,
-            Err(error) => {
-                exchange.lost().give_up(
-                    id,
-                    Cause::Undecoded,
-                    format!("DATUM_SYSTEM #{id} omitted: {error}"),
-                );
-                continue;
-            }
-        };
+        if let Some(why) = incomplete {
+            exchange.lost().give_up(
+                id,
+                Cause::Undecoded,
+                format!("DATUM_SYSTEM #{id} omitted: {why}"),
+            );
+            continue;
+        }
         annotations.push(
             ir,
             id,
@@ -694,7 +695,11 @@ pub(super) fn decode(
         let refs = collect_pmi_references(reference_values, ctx)?;
         let mut measurements = measure_context(geometry, id, &mut losses);
         let magnitude = first_measure(reference_values, exchange, &mut measurements, ctx)?;
-        let Some(magnitude) = magnitude.and_then(cadmpeg_ir::pmi::PmiMagnitude::new) else {
+        let magnitude = magnitude.and_then(cadmpeg_ir::pmi::PmiMagnitude::new);
+        let stated = reference_values
+            .get(2)
+            .is_some_and(|value| !matches!(value, Value::Omitted));
+        if magnitude.is_none() && stated {
             let display_name = record
                 .partials
                 .iter()
@@ -702,14 +707,12 @@ pub(super) fn decode(
                 .map(std::string::ToString::to_string)
                 .collect::<Vec<_>>()
                 .join("+");
-            let message = format!("{display_name} #{id} has no numeric magnitude");
-            exchange.lost().give_up_for(
-                id,
-                Cause::Undecoded,
-                &StepLossCode::DecodeWarning.note(message),
-            );
-            continue;
-        };
+            measurements
+                .losses
+                .push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
+                    "{display_name} #{id}: its magnitude is not a measure of at least 0 and is not transferred"
+                )));
+        }
         let defined_unit = record
             .partials
             .iter()
@@ -1379,6 +1382,8 @@ fn attach_segments(
     }
 }
 
+/// The references of one compartment, or why they are not all of those that
+/// it states as one datum.
 fn datum_references_for_compartment(
     value: &Value,
     precedence: NonZeroU32,
@@ -1387,17 +1392,17 @@ fn datum_references_for_compartment(
     typed: &mut HashSet<u64>,
     measurements: &mut MeasureContext<'_>,
     ctx: &DecodeContext<'_>,
-) -> Result<Vec<DatumReference>, CodecError> {
+) -> Result<Result<Vec<DatumReference>, String>, CodecError> {
     let Some(compartment_id) = value.reference() else {
-        return Ok(Vec::new());
+        return Ok(Ok(Vec::new()));
     };
     let Some(compartment) = exchange.records().get(&compartment_id) else {
-        return Ok(Vec::new());
+        return Ok(Ok(Vec::new()));
     };
     if compartment.partial("DATUM_REFERENCE_COMPARTMENT").is_none()
         && compartment.partial("DATUM_REFERENCE_ELEMENT").is_none()
     {
-        return Ok(Vec::new());
+        return Ok(Ok(Vec::new()));
     }
     typed.insert(compartment_id);
     let mut compartment_modifiers = Vec::new();
@@ -1414,11 +1419,9 @@ fn datum_references_for_compartment(
     let mut output = Vec::new();
     if is_common_datum_list(base) {
         let Some(Value::Typed(_, members)) = base else {
-            return Ok(output);
+            return Ok(Ok(output));
         };
         let members = members.list().unwrap_or_default();
-        let common_group = (members.iter().filter_map(ValueExt::reference).count() >= 2)
-            .then_some(precedence.get());
         for element_id in members.iter().filter_map(ValueExt::reference) {
             let Some(element) = exchange.records().get(&element_id) else {
                 continue;
@@ -1449,11 +1452,15 @@ fn datum_references_for_compartment(
             output.push(DatumReference {
                 datum: pmi_id(datum),
                 precedence,
-                common_group,
                 modifiers,
             });
         }
-        return Ok(output);
+        if members.len() >= 2 && output.len() != members.len() {
+            return Ok(Err(format!(
+                "a member of the common datum #{compartment_id} is not transferred"
+            )));
+        }
+        return Ok(Ok(output));
     }
     if let Some(base) = base {
         visit_datum_ids(base, ctx, &mut |datum| {
@@ -1464,13 +1471,17 @@ fn datum_references_for_compartment(
             output.push(DatumReference {
                 datum: pmi_id(datum),
                 precedence,
-                common_group: None,
                 modifiers: compartment_modifiers.clone(),
             });
             Ok(())
         })?;
     }
-    Ok(output)
+    if output.len() > 1 {
+        return Ok(Err(format!(
+            "#{compartment_id} names several datums that are not a common datum"
+        )));
+    }
+    Ok(Ok(output))
 }
 
 fn datum_base(record: &RawRecord) -> Option<&Value> {

@@ -2886,8 +2886,9 @@ of those characteristic subtypes for each geometric tolerance. A Part 21
 complex instance uses the `GEOMETRIC_TOLERANCE` partial for inherited `name`,
 `description`, `magnitude`, and `toleranced_shape_aspect`; its exact
 characteristic leaf partial supplies the kind. `magnitude` is optional, and no
-measure of another partial stands for it: a tolerance with none is not
-transferred and is reported. CAx-IF AP242 PMI Recommended
+measure of another partial stands for it: a tolerance with none transfers
+without a magnitude. A magnitude that is stated and is not a measure of at least
+0 does not transfer, and `pmi.tolerance-magnitude-unread` reports it. CAx-IF AP242 PMI Recommended
 Practices 4.1 §6.9.3 shows the same complex form with
 `GEOMETRIC_TOLERANCE_WITH_MODIFIERS` and `POSITION_TOLERANCE` partials.
 `GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE` supplies the datum-system link and

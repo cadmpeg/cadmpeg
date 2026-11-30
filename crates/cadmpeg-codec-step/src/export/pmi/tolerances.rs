@@ -3,7 +3,8 @@
 
 use cadmpeg_ir::pmi::zones::{ToleranceProjection, ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::{
-    GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiQuantity, PmiTarget, PmiValue,
+    GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiMagnitude, PmiQuantity, PmiTarget,
+    PmiValue,
 };
 
 use super::{measures, Writer};
@@ -58,7 +59,7 @@ impl<'a> Writer<'_, 'a> {
         let Some(target) = self.tolerance_target(annotation, modifiers) else {
             return;
         };
-        let measure = self.b.emit_pmi_measure(magnitude.get());
+        let measure = self.optional_measure(magnitude.map(PmiMagnitude::get));
         let name = string(Self::name(annotation));
         let stated = format!("{name},'',{measure},{target}");
         let mut parts = Vec::new();

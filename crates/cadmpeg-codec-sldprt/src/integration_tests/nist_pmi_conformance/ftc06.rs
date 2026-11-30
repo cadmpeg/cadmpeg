@@ -16,7 +16,7 @@ fn named_position<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a cadmpeg_ir::
         .unwrap_or_else(|| panic!("missing {name} PMI"));
     let PmiDefinition::GeometricTolerance {
         tolerance,
-        magnitude,
+        magnitude: Some(magnitude),
         datum_system,
         modifiers,
         ..
@@ -217,7 +217,7 @@ fn ftc_06_positions_target_typed_cylinders_only() {
             .unwrap_or_else(|| panic!("missing {name} PMI"));
         let PmiDefinition::GeometricTolerance {
             tolerance,
-            magnitude,
+            magnitude: Some(magnitude),
             datum_system,
             ..
         } = &annotation.definition

@@ -441,6 +441,8 @@ pub(crate) enum StepLossCode {
     PmiProductTargetUnresolved,
     /// A dimension's type qualifier has no member of the dimension to fill.
     PmiTypeQualifierUnread,
+    /// The magnitude of a geometric tolerance is not a measure of at least 0.
+    PmiToleranceMagnitudeUnread,
     /// A geometric tolerance tolerances a dimension, which is no target.
     PmiToleranceOnDimension,
     /// A parameter or the datum of a datum target is not read.
@@ -668,6 +670,7 @@ impl StepLossCode {
             Self::PmiDrawingFrameUnstated => "pmi.drawing-frame-unstated",
             Self::PmiProductTargetUnresolved => "pmi.product-target-unresolved",
             Self::PmiTypeQualifierUnread => "pmi.type-qualifier-unread",
+            Self::PmiToleranceMagnitudeUnread => "pmi.tolerance-magnitude-unread",
             Self::PmiToleranceOnDimension => "pmi.tolerance-on-dimension",
             Self::PmiDatumTargetParameterUnread => "pmi.datum-target-parameter-unread",
             Self::PmiDimensionPathOmitted => "pmi.dimension-path-omitted",
@@ -926,6 +929,7 @@ impl StepLossCode {
             | Self::PmiDrawingFrameUnstated
             | Self::PmiProductTargetUnresolved
             | Self::PmiTypeQualifierUnread
+            | Self::PmiToleranceMagnitudeUnread
             | Self::PmiToleranceOnDimension
             | Self::PmiDatumTargetParameterUnread
             | Self::PmiDimensionPathOmitted
@@ -1184,6 +1188,7 @@ mod tests {
                 "pmi.drawing-frame-unstated",
                 "pmi.product-target-unresolved",
                 "pmi.type-qualifier-unread",
+                "pmi.tolerance-magnitude-unread",
                 "pmi.tolerance-on-dimension",
                 "pmi.datum-target-parameter-unread",
                 "pmi.dimension-path-omitted",
