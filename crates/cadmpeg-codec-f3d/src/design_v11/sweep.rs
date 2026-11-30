@@ -11,11 +11,11 @@ use cadmpeg_ir::design::options::{
     BodyForm, NativeOption, NativeOptions, SolidOutput, Thickness, ThinWall, WallSide,
 };
 use cadmpeg_ir::design::selection::OrderedSelection;
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, PositiveLength};
 
-use super::body::Source;
+use super::body::{Source, MM_PER_CM};
 use super::swept;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::{
@@ -176,57 +176,57 @@ pub(super) fn sweep(
 
 pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> FeatureOperation {
     let [along, against, size, thickness] = stored.record_indexes;
-    let value = |record, quantity: Quantity, source: &Source<'_>| {
-        source
-            .owner(record, &ValueKind::Quantity(quantity))
-            .map(|parameter| parameter.id.clone())
-    };
     let mut native_options = NativeOptions::new();
-    let size = value(size, Quantity::LENGTH, source);
+    let length = |record, source: &Source<'_>| {
+        source.scalar(record, Quantity::LENGTH, |value| {
+            PositiveLength::new(value * MM_PER_CM)
+        })
+    };
+    let size = length(size, source);
     if size.is_none() {
         source.unstated("the section size");
     }
-    let length = size.clone().map(Dimension::Parameter);
     let shape = match stored.section.and_then(DesignPipeSection::shape) {
         Some(DesignPipeSectionShape::Circular) => SectionShape::Circle {
-            diameter: length,
+            diameter: size,
             inner_diameter: None,
         },
-        Some(DesignPipeSectionShape::Square) => SectionShape::Square { size: length },
-        Some(DesignPipeSectionShape::Triangular) => SectionShape::Triangle {
-            size: length,
-            apex: None,
-        },
+        Some(DesignPipeSectionShape::Square) => SectionShape::Square { size },
+        Some(DesignPipeSectionShape::Triangular) => SectionShape::Triangle { size, apex: None },
         None => {
             if let Some(size) = size {
                 native_options.insert(
                     cadmpeg_ir::codec_name!("f3d:section_size"),
-                    NativeOption::Length(Dimension::Parameter(size)),
+                    NativeOption::Length(match size {
+                        Dimension::Literal(size) => Dimension::Literal(size.into()),
+                        Dimension::Parameter(id) => Dimension::Parameter(id),
+                        Dimension::Negated(id) => Dimension::Negated(id),
+                    }),
                 );
             }
             SectionShape::Native(cadmpeg_core::nonblank_literal!("f3d:pipe-section"))
         }
     };
     let wall = stored.is_hollow.then(|| {
-        let thickness = value(thickness, Quantity::LENGTH, source);
+        let thickness = length(thickness, source);
         if thickness.is_none() {
             source.unstated("the section thickness");
         }
         BodyForm::Thin(ThinWall {
             thickness: Thickness::OneSide {
-                value: thickness.map(Dimension::Parameter),
+                value: thickness,
                 side: Some(WallSide::Inside),
             },
             ends: None,
             corner_round: None,
         })
     });
-    let [along, against] = [along, against].map(|record| value(record, Quantity::REAL, source));
+    let [along, against] =
+        [along, against].map(|record| source.scalar(record, Quantity::REAL, Fraction::new));
     if along.is_none() || against.is_none() {
         source.unstated("a fraction of the path");
     }
     let [path, _] = paths(source);
-    source.unstated("the orientation");
     FeatureOperation::Sweep(Box::new(Sweep {
         section: SweepSection::Generated { shape, turn: None },
         path: match path {
@@ -239,10 +239,7 @@ pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> 
             scaling: None,
         },
         guides: Vec::new(),
-        extent: Some(PathExtent {
-            along: along.map(Dimension::Parameter),
-            against: against.map(Dimension::Parameter),
-        }),
+        extent: Some(PathExtent { along, against }),
         placement: None,
         limits: SpineLimits {
             start: None,

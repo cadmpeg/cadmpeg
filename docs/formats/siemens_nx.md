@@ -2318,7 +2318,7 @@ Each expression table is one equations feature; equations features follow their 
 
 A source-native feature definition retains every resolved parameter use as `parameter_name -> exact_expression_text` when all referenced expression records exist and their names are unique within the operation. A missing expression record or duplicate parameter name rejects the definition-level parameter map atomically without rejecting the exact parameter-use relations. Typed neutral feature definitions retain their operation-specific parameter fields instead of this source-native map.
 
-A version 11 native operation uses `nx:<parameter use id>`, the id without its leading `nx:`, for each representable parameter use, bound to the expression parameter in its Rule N(a) native options.
+A version 11 operation binds an operand to the expression parameter where the operand's role is read. Each other representable parameter use is a Rule N(a) native option `nx:<parameter use id>`, the id without its leading `nx:`, bound to the expression parameter. The uses of a `SKETCH` operation are options of its sketch.
 
 The `Container` label identifies an object-model grouping record, not a modeling operation. Its bounded native record and payload remain retained, and it does not create a neutral feature. Later feature ordinals retain their physical label positions.
 
@@ -2577,7 +2577,8 @@ competing readings, including zero atoms inside a binary64 encoding, leave the
 witness unassigned. The native record retains the class selector, exact atoms,
 ordered reference tokens, sentinel presence, and complete witness span. Its
 point in millimetres is the coordinate tuple multiplied by 250. The reference
-lane has no assigned authored face or axial extent role.
+lane has no assigned authored face or axial extent role. No byte of the record
+has an assigned start, hand, or length role.
 
 For an admitted witness, the second complete type-`03` text frame supplies the
 nominal diameter when it is `M<diameter>_x_<pitch>` (also uppercase `X`), or
@@ -2586,6 +2587,9 @@ positive and finite; fraction components and threads are positive integers.
 Metric diameter is in millimetres; fractional-inch diameter is multiplied by
 25.4. This is the nominal thread diameter, independent of the cylindrical BRep
 diameter.
+The thread pitch is the metric `<pitch>` in millimetres, or 25.4 divided by
+`<threads>`. The first frame is the name of the thread profile, and the pair of
+frames is the thread's standard size.
 
 The point selects a cylindrical face group only when exactly one candidate
 has its axis within 1e-6 mm of the point, includes the point in its boundary

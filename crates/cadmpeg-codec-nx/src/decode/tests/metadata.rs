@@ -41,10 +41,13 @@ fn decoded_unknown_limit_error(
         match super::super::decoded(
             ctx,
             cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]),
-            ir,
-            body,
-            cadmpeg_ir::Annotations::default(),
-            vec![unknown],
+            super::super::Read {
+                ir,
+                body,
+                annotations: cadmpeg_ir::Annotations::default(),
+                unknowns: vec![unknown],
+                history: crate::native::operation::History::default(),
+            },
             &mut 0,
         ) {
             Err(error) => error,

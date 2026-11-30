@@ -139,8 +139,8 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
     use crate::native::features::holes::SimpleHoleExtent;
     use crate::native::features::holes::SimpleHoleFamily;
     use crate::native::features::holes::SimpleHoleForm;
+    use crate::native::operation::{ChamferSize, HolePosition};
     use cadmpeg_ir::document::{CadIr, Topology};
-    use cadmpeg_ir::features::holes::HolePlacement;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, Surface};
     use cadmpeg_ir::ids::{
         BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId, VertexId,
@@ -362,7 +362,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 ),
                 std::collections::BTreeMap::from([(
                     operations[1].clone(),
-                    HolePlacement::Axis {
+                    HolePosition::Axis {
                         origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
                             1.0, 0.0, 0.0
                         ))
@@ -400,7 +400,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 ),
                 std::collections::BTreeMap::from([(
                     operations[1].clone(),
-                    HolePlacement::Axis {
+                    HolePosition::Axis {
                         origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
                             1.0, 0.0, 0.0
                         ))
@@ -462,7 +462,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 ),
                 std::collections::BTreeMap::from([(
                     operations[1].clone(),
-                    HolePlacement::Axis {
+                    HolePosition::Axis {
                         origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
                             1.0, 0.0, 0.0
                         ))
@@ -882,7 +882,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 std::collections::BTreeMap::from([
                     (
                         "hole-a".into(),
-                        cadmpeg_ir::features::holes::HoleKind::Chamfer {
+                        ChamferSize {
                             diameter: cadmpeg_ir::scalar::PositiveLength::new(7.1).unwrap(),
                             angle: cadmpeg_ir::scalar::InteriorAngle::new(
                                 std::f64::consts::FRAC_PI_2
@@ -892,7 +892,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     ),
                     (
                         "hole-b".into(),
-                        cadmpeg_ir::features::holes::HoleKind::Chamfer {
+                        ChamferSize {
                             diameter: cadmpeg_ir::scalar::PositiveLength::new(7.1).unwrap(),
                             angle: cadmpeg_ir::scalar::InteriorAngle::new(
                                 std::f64::consts::FRAC_PI_2

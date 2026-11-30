@@ -28,23 +28,67 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "fillet",
               "value": {
-                "family": "fillet",
+                "controls": {
+                  "corners": [],
+                  "limits": [],
+                  "transitions": []
+                },
                 "native_options": {},
+                "sets": [
+                  {
+                    "edges": {
+                      "at": {
+                        "kind": "input"
+                      },
+                      "picks": {
+                        "kind": "unread"
+                      }
+                    },
+                    "hold": [
+                      null,
+                      null
+                    ],
+                    "kind": "edges",
+                    "section": {}
+                  }
+                ],
                 "source_settings": {}
               }
             }
           },
           "id": "creo:model:feature#3",
-          "name": "Round id 3"
+          "name": "Round id 3",
+          "unstated": "members"
         },
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "datum",
               "value": {
-                "family": "datum",
+                "element": {
+                  "kind": "plane",
+                  "value": {
+                    "after": [],
+                    "inputs": [
+                      {
+                        "reference": {
+                          "kind": "picks",
+                          "value": {
+                            "at": {
+                              "kind": "input"
+                            },
+                            "picks": {
+                              "kind": "unread"
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "resolved_in": {}
+                  }
+                },
                 "native_options": {},
                 "source_settings": {}
               }

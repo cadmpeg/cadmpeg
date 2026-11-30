@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_core::{decode::DecodeContext, text::NonBlankString, CodecError};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::dressup::{HoleShape, StandardSize, Thread, ThreadLength, ThreadSpec};
@@ -20,11 +20,7 @@ use crate::records::feature::thread::DesignThreadConstruction;
 
 const MILLIMETRES_PER_CENTIMETRE: f64 = 10.0;
 
-pub(super) fn project(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+pub(super) fn project(ir: &mut CadIr, scopes: &[DesignParameterScope], losses: &mut Vec<LossNote>) {
     let legacy = ir
         .model
         .features
@@ -38,13 +34,8 @@ pub(super) fn project(
         .map(|feature| (&feature.id, feature))
         .collect::<HashMap<_, _>>();
     if legacy.is_empty() {
-        return Ok(());
+        return;
     }
-    let Some(namespace) = ir.native.namespace("f3d") else {
-        return Ok(());
-    };
-    let scopes =
-        namespace.arena_as_for_decode::<DesignParameterScope>(ctx, "design_parameter_scopes")?;
     let scopes = scopes
         .iter()
         .map(|scope| (scope.id.as_str(), scope))
@@ -126,7 +117,6 @@ pub(super) fn project(
             source_settings: BTreeMap::new(),
         }));
     }
-    Ok(())
 }
 
 /// State `thread` on `hole`. The bore of a hole without a stored diameter is

@@ -113,6 +113,41 @@ fn a_saved_design_writes_an_edited_dimension_as_its_decode_does() {
     );
 }
 
+/// The unread operand of a marked feature is a loss of the written file. A
+/// Pipe whose records are all read has none.
+#[test]
+fn a_complete_pipe_is_written_without_an_unread_operand() {
+    use crate::test_support::pipe::{Config, Fixture, Layout, SectionFrame};
+    for (thickness, complete) in [(0.15, true), (-0.15, false)] {
+        let source = Fixture::new(Config {
+            hollow: true,
+            values: [1.0, 1.0, 0.6, thickness],
+            section: Some(SectionFrame::of(0)),
+            layout: Layout {
+                timeline: Some(2),
+                ..Layout::default()
+            },
+            ..Config::default()
+        })
+        .archive();
+        let decoded = decode(&source);
+        let [feature] = decoded.ir().design.features.as_slice() else {
+            panic!("one design feature")
+        };
+        assert_eq!(feature.unstated.is_none(), complete);
+        let (written, report) = write(decoded.ir(), &decoded);
+        assert_eq!(
+            !report
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains(feature.id.as_str())),
+            complete
+        );
+        let again = decode(&written);
+        assert_eq!(again.ir().design.features, decoded.ir().design.features);
+    }
+}
+
 #[test]
 fn a_saved_design_patches_an_edited_point() {
     let source = f3d_with_smbh_and_manifest_version(&synthetic_geometry_smbh(), "3-3-0-0");

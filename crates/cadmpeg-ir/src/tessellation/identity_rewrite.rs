@@ -16,7 +16,7 @@ rewrite_enum!(Meshed, []; {
     Body {body, faces},
     Display {definition},
     Definition {definition, name, color, visible},
-    Pmi {pmi},
+    Presentation {presentation},
     Unresolved,
 });
 rewrite_record!(ShadedTriangle<N>, [N]; {corners, normals});
