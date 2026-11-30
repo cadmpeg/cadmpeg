@@ -669,6 +669,7 @@ fn follow_body_histories(
             tags: &native.persistent_subentity_tags,
         },
         &native.asm_histories,
+        &native.design_feature_timelines,
         &mut Vec::new(),
     );
     let mut by_history = BTreeMap::<(&str, &str), Vec<(i64, usize)>>::new();
