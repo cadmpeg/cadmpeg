@@ -2,6 +2,7 @@
 
 use super::super::{declared_solver_rows, section_skamp_constraints, synchronize_skamp_count};
 use super::fixtures::base_definition;
+use crate::decode::section::SectionGeometry;
 use crate::decode::sketch::coordinates::resolved_section_points;
 use crate::decode::sketch::geometry::{
     resolved_section_reference_line_geometry, section_centered_line_geometry,
@@ -23,8 +24,7 @@ use crate::feature::definitions::test_support::append_points;
 use crate::feature::definitions::FeatureSkampItem;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntityId, SketchGeometry, SketchGeometryDefinition,
-    SketchId, SketchLocus,
+    SketchConstraintDefinitionInput, SketchEntityId, SketchId, SketchLocus,
 };
 use std::collections::BTreeMap;
 
@@ -378,12 +378,7 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
                 .cloned()
                 .collect::<Vec<_>>()[0],
         ),
-        Some(
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(0.0, 2.0),
-            })
-            .expect("valid test fixture")
-        )
+        Some(SectionGeometry::point(Point2::new(0.0, 2.0)).expect("valid test fixture"))
     );
     assert!(section_skamp_is_point(&opaque_point, &opaque_point_item));
     assert!(matches!(
@@ -413,11 +408,10 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
             Some(&BTreeMap::from([(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:99".to_string())
                     .expect("valid test fixture"),
-                SketchGeometry::try_from(SketchGeometryDefinition::Native {
+                SectionGeometry::Native {
                     native_kind: cadmpeg_core::text::NonBlankString::new("point")
                         .expect("nonempty source identity"),
-                })
-                .expect("valid test fixture"),
+                },
             )])),
         ),
         None
@@ -433,11 +427,8 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
             &centered_line,
         ),
         Some(
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(3.0, -1.0),
-                end: Point2::new(3.0, 5.0),
-            })
-            .expect("valid test fixture")
+            SectionGeometry::line(Point2::new(3.0, -1.0), Point2::new(3.0, 5.0))
+                .expect("valid test fixture")
         )
     );
     assert_eq!(
@@ -463,11 +454,8 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
             &reference_line,
         ),
         Some(
-            SketchGeometry::try_from(SketchGeometryDefinition::ReferenceLine {
-                origin: Point2::new(-4.0, 2.0),
-                direction: Point2::new(10.0, 0.0),
-            })
-            .expect("valid test fixture")
+            SectionGeometry::reference_line(Point2::new(-4.0, 2.0), Point2::new(10.0, 0.0))
+                .expect("valid test fixture")
         )
     );
     assert_eq!(
@@ -508,11 +496,8 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
             &axis_reference_line,
         ),
         Some(
-            SketchGeometry::try_from(SketchGeometryDefinition::ReferenceLine {
-                origin: Point2::new(0.0, 2.0),
-                direction: Point2::new(1.0, 0.0),
-            })
-            .expect("valid test fixture")
+            SectionGeometry::reference_line(Point2::new(0.0, 2.0), Point2::new(1.0, 0.0))
+                .expect("valid test fixture")
         )
     );
     assert_eq!(
@@ -816,11 +801,10 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
             Some(&BTreeMap::from([(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:101".to_string())
                     .expect("valid test fixture"),
-                SketchGeometry::try_from(SketchGeometryDefinition::Native {
+                SectionGeometry::Native {
                     native_kind: cadmpeg_core::text::NonBlankString::new("line")
                         .expect("nonempty source identity"),
-                })
-                .expect("valid test fixture"),
+                },
             )])),
         ))
         .expect("test section solve")[0]
@@ -838,20 +822,16 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
                 (
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:100".to_string())
                         .expect("valid test fixture"),
-                    SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                        start: Point2::new(3.0, -1.0),
-                        end: Point2::new(3.0, 5.0),
-                    })
-                    .expect("valid test fixture"),
+                    SectionGeometry::line(Point2::new(3.0, -1.0), Point2::new(3.0, 5.0))
+                        .expect("valid test fixture"),
                 ),
                 (
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:101".to_string())
                         .expect("valid test fixture"),
-                    SketchGeometry::try_from(SketchGeometryDefinition::Native {
+                    SectionGeometry::Native {
                         native_kind: cadmpeg_core::text::NonBlankString::new("line")
                             .expect("nonempty source identity"),
-                    })
-                    .expect("valid test fixture"),
+                    },
                 ),
             ])),
         ))
@@ -870,20 +850,18 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
                 (
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:100".to_string())
                         .expect("valid test fixture"),
-                    SketchGeometry::try_from(SketchGeometryDefinition::Native {
+                    SectionGeometry::Native {
                         native_kind: cadmpeg_core::text::NonBlankString::new("line")
                             .expect("source centered-line identity"),
-                    })
-                    .expect("valid test fixture"),
+                    },
                 ),
                 (
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:101".to_string())
                         .expect("valid test fixture"),
-                    SketchGeometry::try_from(SketchGeometryDefinition::Native {
+                    SectionGeometry::Native {
                         native_kind: cadmpeg_core::text::NonBlankString::new("line")
                             .expect("nonempty source identity"),
-                    })
-                    .expect("valid test fixture"),
+                    },
                 ),
             ])),
         ))

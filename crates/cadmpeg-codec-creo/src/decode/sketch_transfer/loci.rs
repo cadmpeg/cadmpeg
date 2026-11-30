@@ -9,6 +9,7 @@ use super::super::sketch::skamp::{
     unique_decoded_section_segment, SectionPointSource,
 };
 use super::super::sketch_ids::sketch_entity_id;
+use crate::decode::section::SectionGeometry;
 use crate::decode::sketch_transfer::identity::{
     saved_section_entity_fallback_allowed, semantic_saved_section_entities,
 };
@@ -19,10 +20,7 @@ use crate::decode::sketch_transfer::profiles::{
 };
 use crate::feature::definitions::FeatureRelationTable;
 use crate::feature::segment_rows::SegmentRow;
-use cadmpeg_ir::sketches::{
-    SketchCoordinateAxis, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-    SketchLocus,
-};
+use cadmpeg_ir::sketches::{SketchCoordinateAxis, SketchEntityId, SketchId, SketchLocus};
 use cadmpeg_ir::units::FiniteVector;
 use std::collections::BTreeMap;
 
@@ -412,7 +410,7 @@ pub(super) fn section_skamp_tangent_loci(
         &crate::feature::definitions::FeatureSkampItem,
     ),
     active: bool,
-    geometry: Option<&BTreeMap<SketchEntityId, SketchGeometry>>,
+    geometry: Option<&BTreeMap<SketchEntityId, SectionGeometry>>,
 ) -> Option<[SketchLocus; 2]> {
     let (first, second) = items;
 
@@ -463,16 +461,13 @@ pub(in super::super) fn section_skamp_incidence_locus(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
     item: &crate::feature::definitions::FeatureSkampItem,
-    geometry: Option<&BTreeMap<SketchEntityId, SketchGeometry>>,
+    geometry: Option<&BTreeMap<SketchEntityId, SectionGeometry>>,
 ) -> Option<SketchLocus> {
     section_skamp_point_locus(definition, sketch, item).or_else(|| {
         let entity = sketch_entity_id(sketch, item.entity_id)?;
-        let native = geometry?.get(&entity).is_some_and(|geometry| {
-            matches!(
-                geometry.definition(),
-                SketchGeometryDefinition::Native { .. }
-            )
-        });
+        let native = geometry?
+            .get(&entity)
+            .is_some_and(|geometry| matches!(geometry, SectionGeometry::Native { .. }));
         if !native {
             return None;
         }
@@ -507,7 +502,7 @@ pub(super) fn section_skamp_oriented_line(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
     item: &crate::feature::definitions::FeatureSkampItem,
-    geometry: Option<&BTreeMap<SketchEntityId, SketchGeometry>>,
+    geometry: Option<&BTreeMap<SketchEntityId, SectionGeometry>>,
 ) -> Option<SketchEntityId> {
     (item.sense == 0).then_some(())?;
     let entity = sketch_entity_id(sketch, item.entity_id)?;
@@ -544,12 +539,9 @@ pub(super) fn section_skamp_oriented_line(
         }
     });
     (line_role_evidence
-        && geometry?.get(&entity).is_some_and(|geometry| {
-            matches!(
-                geometry.definition(),
-                SketchGeometryDefinition::Native { .. }
-            )
-        }))
+        && geometry?
+            .get(&entity)
+            .is_some_and(|geometry| matches!(geometry, SectionGeometry::Native { .. })))
     .then_some(entity)
 }
 
@@ -796,7 +788,7 @@ pub(in super::super) fn section_skamp_midpoint(
     sketch: &SketchId,
     first: &crate::feature::definitions::FeatureSkampItem,
     second: &crate::feature::definitions::FeatureSkampItem,
-    geometry: Option<&BTreeMap<SketchEntityId, SketchGeometry>>,
+    geometry: Option<&BTreeMap<SketchEntityId, SectionGeometry>>,
 ) -> Option<(SketchLocus, SketchEntityId)> {
     let target = |item: &crate::feature::definitions::FeatureSkampItem| {
         (item.sense == 0).then_some(())?;

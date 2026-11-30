@@ -3500,25 +3500,13 @@ type CollectedDisplaySections<'s> = Vec<(
 fn collect_display_sections<'s>(
     ctx: &DecodeContext<'_>,
     scan: &'s ContainerScan<'s>,
-) -> Result<(CollectedDisplaySections<'s>, crate::tessellation::Summary), CodecError> {
+) -> Result<CollectedDisplaySections<'s>, CodecError> {
     let mut display_sections = Vec::new();
-    let mut display_summary = crate::tessellation::Summary::default();
     for section in scan.sections() {
         let faces = crate::tessellation::section_display_faces(ctx, section)?;
-        let summary = crate::tessellation::summary_for_faces(section.payload(), &faces);
-        display_summary.vertices += summary.vertices;
-        display_summary.triangles += summary.triangles;
-        for (total, count) in display_summary
-            .extended_forms
-            .iter_mut()
-            .zip(summary.extended_forms)
-        {
-            *total += count;
-        }
-        display_summary.opaque_extended_tables += summary.opaque_extended_tables;
         display_sections.push((section, faces));
     }
-    Ok((display_sections, display_summary))
+    Ok(display_sections)
 }
 
 fn display_binding_channels(
@@ -3590,7 +3578,6 @@ fn retain_unresolved_appearance(
         appearance: appearance_id,
         precedence: None,
         source_entity_id: Some(unresolved.identity.clone()),
-        object_type: Some(unresolved.owner_class.clone()),
         visible: None,
         channels: unresolved_binding_channels(unresolved),
         native_ref: None,
@@ -3776,7 +3763,6 @@ fn push_display_meshes(
                     appearance,
                     precedence: None,
                     source_entity_id: Some(source_entity_id),
-                    object_type: Some("DisplayFace".into()),
                     visible: None,
                     channels: display_binding_channels(definition),
                     native_ref: None,
@@ -3931,14 +3917,9 @@ fn build_ir(
             retention.record(id.as_str(), cadmpeg_core::decode::ArenaClass::Model);
         }
     }
-    let (display_sections, display_summary) = collect_display_sections(ctx, scan)?;
+    let display_sections = collect_display_sections(ctx, scan)?;
     let mut ir = CadIr::decoded(if solid {
-        source_meta(
-            scan,
-            classification,
-            metadata_header.as_ref(),
-            display_summary,
-        )?
+        source_meta(scan, classification, metadata_header.as_ref())?
     } else {
         unprojected_source_meta(
             ctx,
@@ -4614,7 +4595,6 @@ fn build_ir(
                     appearance: id,
                     precedence: None,
                     source_entity_id: Some(face_color.face_attr.to_string()),
-                    object_type: Some("Face".into()),
                     visible: None,
                     channels: BTreeMap::new(),
                     native_ref: None,
@@ -4805,7 +4785,6 @@ fn build_ir(
                 definition.source_name.as_str(),
                 definition.record_offset
             )),
-            object_type: Some("Native scoped face".into()),
             visible: None,
             channels: display_binding_channels(definition),
             native_ref: None,
@@ -5187,23 +5166,12 @@ fn source_meta(
     scan: &ContainerScan,
     classification: &crate::dialect::LayerClassification,
     header: Option<&StreamHeader>,
-    display: crate::tessellation::Summary,
 ) -> Result<SourceMeta, CodecError> {
     let mut attributes = BTreeMap::new();
     attributes.insert(
         cadmpeg_core::nonblank_literal!("outer_version"),
         format!("0x{:08x}", scan.version),
     );
-    if display.vertices > 0 {
-        attributes.insert(
-            cadmpeg_core::nonblank_literal!("displaylist_vertices"),
-            display.vertices.to_string(),
-        );
-        attributes.insert(
-            cadmpeg_core::nonblank_literal!("displaylist_triangles"),
-            display.triangles.to_string(),
-        );
-    }
     if let Some(site) = container::select_active_parasolid_site(scan) {
         attributes.insert(
             cadmpeg_core::nonblank_literal!("active_parasolid_block"),
@@ -6571,7 +6539,6 @@ mod digest_tests {
             appearance: AppearanceId::mint(appearance).unwrap(),
             precedence: None,
             source_entity_id: None,
-            object_type: None,
             visible: None,
             channels: BTreeMap::new(),
             native_ref: None,

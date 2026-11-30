@@ -4,6 +4,7 @@ use crate::decode::coverage::{
     constraint_kind_breakdown, curve_transfer_coverage, design_constraint_transfer_coverage,
     surface_transfer_coverage,
 };
+use crate::decode::section::SectionGeometry;
 use crate::decode::sketch_transfer::profiles::{
     normalize_section_incidence_curve_family_evidence, IncidenceEvidence,
     SectionEntityIncidenceFamily,
@@ -18,7 +19,7 @@ use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::sketches::{
     SketchConstraint, SketchConstraintDefinitionInput, SketchConstraintId, SketchEntityId,
-    SketchGeometry, SketchId, SketchLocus,
+    SketchId, SketchLocus,
 };
 use cadmpeg_ir::SourceObjectAssociation;
 use std::collections::BTreeMap;
@@ -279,36 +280,38 @@ fn native_curve_families_accept_only_their_defined_loci() {
     let geometry = BTreeMap::from([
         (
             point.clone(),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("point").expect("nonempty source identity"),
-            ),
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("point")
+                    .expect("nonempty source identity"),
+            },
         ),
         (
             bounded.clone(),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("bounded_curve")
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("bounded_curve")
                     .expect("nonempty source identity"),
-            ),
+            },
         ),
         (
             line.clone(),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("line").expect("nonempty source identity"),
-            ),
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("line")
+                    .expect("nonempty source identity"),
+            },
         ),
         (
             reference_line.clone(),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("reference_line")
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("reference_line")
                     .expect("nonempty source identity"),
-            ),
+            },
         ),
         (
             circle.clone(),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("circle")
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("circle")
                     .expect("nonempty source identity"),
-            ),
+            },
         ),
     ]);
     let compatible = SketchConstraintDefinitionInput::CoincidentLoci {
