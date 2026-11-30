@@ -5396,19 +5396,15 @@
       "type": "object",
       "properties": {
         "width": {
-          "description": "The chamfer's width.",
+          "description": "The chamfer's width. Absent only on the operation or preset marked\n`unstated`.",
           "$ref": "#/$defs/Dimension_Length_ParamRef"
         },
         "tip_offset": {
-          "description": "The further depth of the tool's tip.",
+          "description": "The further depth of the tool's tip. Absent only on the operation or\npreset marked `unstated`.",
           "$ref": "#/$defs/Dimension_Length_ParamRef"
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "width",
-        "tip_offset"
-      ]
+      "additionalProperties": false
     },
     "ChamferMeasure": {
       "description": "What a chamfer's distances measure.",
@@ -16577,12 +16573,20 @@
                   "items": {
                     "$ref": "#/$defs/ExpressionToken_ParamRef"
                   }
+                },
+                "unplaced": {
+                  "description": "The other references of the text, whose place in it is not read.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/ParamRef"
+                  }
                 }
               },
               "additionalProperties": false,
               "required": [
                 "dialect",
-                "tokens"
+                "tokens",
+                "unplaced"
               ]
             }
           },
@@ -19258,19 +19262,15 @@
       "type": "object",
       "properties": {
         "count": {
-          "description": "The number of finishing steps.",
+          "description": "The number of finishing steps. Absent only on the operation or preset\nmarked `unstated`.",
           "$ref": "#/$defs/Dimension_Count_ParamRef"
         },
         "step": {
-          "description": "The distance between finishing steps.",
+          "description": "The distance between finishing steps. Absent only on the operation or\npreset marked `unstated`.",
           "$ref": "#/$defs/Dimension_Length_ParamRef"
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "count",
-        "step"
-      ]
+      "additionalProperties": false
     },
     "FiniteCoordinates2": {
       "type": "array",
@@ -28115,7 +28115,7 @@
               "const": "angle"
             },
             "angle": {
-              "description": "The angle to the reference line: 0° along it and 90° square to\nit.",
+              "description": "The angle to the reference line: 0° along it and 90° square to\nit. Absent only on the operation marked `unstated`.",
               "$ref": "#/$defs/Dimension_Angle_ParamRef"
             },
             "from": {
@@ -28129,8 +28129,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "angle"
+            "kind"
           ]
         }
       ]
@@ -33564,6 +33563,10 @@
         "optional": {
           "description": "The source's optional-operation flag.",
           "$ref": "#/$defs/Dimension_Boolean_ParamRef"
+        },
+        "unstated": {
+          "description": "The source states operands of this operation that this record does not\nstate.",
+          "$ref": "#/$defs/Unstated"
         },
         "native_ref": {
           "description": "The source's own reference to its record.",
@@ -41578,6 +41581,10 @@
         "technology": {
           "description": "The preset's technology.",
           "$ref": "#/$defs/Technology"
+        },
+        "unstated": {
+          "description": "The source states operands of this preset that this record does not\nstate. A preset holds the same technology as an operation.",
+          "$ref": "#/$defs/Unstated"
         },
         "native_ref": {
           "description": "The source's own reference to its record.",
@@ -51235,6 +51242,10 @@
           "description": "The machine the setup runs on.",
           "$ref": "#/$defs/MachineId"
         },
+        "unstated": {
+          "description": "The source states operands of this setup that this record does not state.",
+          "$ref": "#/$defs/Unstated"
+        },
         "native_ref": {
           "description": "The source's own reference to its record.",
           "type": "string"
@@ -58166,10 +58177,17 @@
               "const": "box"
             },
             "size": {
-              "description": "The box's size along x, y, and z.",
+              "description": "The box's size along x, y, and z. An unread size is `None`, and\nonly on a setup marked `unstated`.",
               "type": "array",
               "items": {
-                "$ref": "#/$defs/Dimension_Length_ParamRef"
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Dimension_Length_ParamRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "minItems": 3,
               "maxItems": 3
@@ -58190,19 +58208,17 @@
               "const": "cylinder"
             },
             "diameter": {
-              "description": "The cylinder's diameter.",
+              "description": "The cylinder's diameter. Absent only on a setup marked `unstated`.",
               "$ref": "#/$defs/Dimension_Length_ParamRef"
             },
             "length": {
-              "description": "The cylinder's length.",
+              "description": "The cylinder's length. Absent only on a setup marked `unstated`.",
               "$ref": "#/$defs/Dimension_Length_ParamRef"
             }
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "diameter",
-            "length"
+            "kind"
           ]
         },
         {
@@ -58214,24 +58230,21 @@
               "const": "tube"
             },
             "outer": {
-              "description": "The tube's outer diameter.",
+              "description": "The tube's outer diameter. Absent only on a setup marked `unstated`.",
               "$ref": "#/$defs/Dimension_Length_ParamRef"
             },
             "inner": {
-              "description": "The tube's inner diameter.",
+              "description": "The tube's inner diameter. Absent only on a setup marked `unstated`.",
               "$ref": "#/$defs/Dimension_Length_ParamRef"
             },
             "length": {
-              "description": "The tube's length.",
+              "description": "The tube's length. Absent only on a setup marked `unstated`.",
               "$ref": "#/$defs/Dimension_Length_ParamRef"
             }
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "outer",
-            "inner",
-            "length"
+            "kind"
           ]
         }
       ]
@@ -60743,11 +60756,11 @@
       "type": "object",
       "properties": {
         "height": {
-          "description": "The height above the floor of the lowest level to which the tool\nrises over each tab.",
+          "description": "The height above the floor of the lowest level to which the tool\nrises over each tab. Absent only on the operation or preset marked\n`unstated`.",
           "$ref": "#/$defs/Dimension_Length_ParamRef"
         },
         "width": {
-          "description": "The tab's width.",
+          "description": "The tab's width. Absent only on the operation or preset marked\n`unstated`.",
           "$ref": "#/$defs/Dimension_Length_ParamRef"
         },
         "shape": {
@@ -60761,8 +60774,6 @@
       },
       "additionalProperties": false,
       "required": [
-        "height",
-        "width",
         "shape",
         "placement"
       ]
@@ -62881,6 +62892,10 @@
         "catalog": {
           "description": "The tool's vendor and the vendor's product id.",
           "$ref": "#/$defs/ToolCatalog"
+        },
+        "unstated": {
+          "description": "The source states operands of this tool that this record does not state.",
+          "$ref": "#/$defs/Unstated"
         },
         "native_ref": {
           "description": "The source's own reference to its record.",
