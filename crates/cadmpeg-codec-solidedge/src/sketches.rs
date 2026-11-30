@@ -65,6 +65,13 @@ pub(crate) const LOFT_FUNCTION: &str = "JMLoftedProtrusionFunction";
 /// Bytes between the section profile identifiers of a lofted protrusion
 /// (§5.3). The first section is at [`PROFILE_AFTER_NAME`].
 pub(crate) const LOFT_SECTION_STRIDE: usize = 20;
+/// Bytes from the end of a function name to the guide count of a lofted
+/// protrusion with no section: the count is stored
+/// `LOFT_GUIDE_COUNT_BASE + LOFT_SECTION_STRIDE * n` bytes after the name for
+/// `n` sections (§5.3).
+pub(crate) const LOFT_GUIDE_COUNT_BASE: usize = 440;
+/// Bytes from the guide count to the first guide profile identifier.
+const LOFT_GUIDE_FIRST: usize = 8;
 
 /// Millimetres per metre.
 const MM_PER_M: f64 = 1000.0;
@@ -377,6 +384,51 @@ pub(crate) fn loft_section_words(
     words
 }
 
+/// The guide profile identifiers of a lofted feature with `sections`
+/// sections whose function name ends at `end` (§5.3). A block that is too
+/// short to hold the guide count stores no guide. An error stands for a
+/// guide slot that the block cannot hold or that names no profile object.
+pub(crate) fn loft_guide_words(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    sections: usize,
+) -> Vec<Result<u32, ()>> {
+    let count_at = sections
+        .checked_mul(LOFT_SECTION_STRIDE)
+        .and_then(|span| span.checked_add(LOFT_GUIDE_COUNT_BASE))
+        .and_then(|after| end.checked_add(after));
+    let Some(count) = count_at.and_then(|at| View::u32_le_at(object.bytes, at)) else {
+        return Vec::new();
+    };
+    let mut words = Vec::new();
+    let mut index = 0_usize;
+    while u32::try_from(index).is_ok_and(|done| done < count) {
+        let word = count_at
+            .and_then(|at| at.checked_add(LOFT_GUIDE_FIRST))
+            .and_then(|first| {
+                index
+                    .checked_mul(LOFT_SECTION_STRIDE)
+                    .and_then(|step| first.checked_add(step))
+            })
+            .and_then(|at| View::u32_le_at(object.bytes, at))
+            .filter(|id| {
+                cluster.object(*id).is_some_and(|target| {
+                    types.class_name(target.form, target.flags) == Some(PROFILE_CLASS)
+                })
+            })
+            .ok_or(());
+        let stop = word.is_err();
+        words.push(word);
+        if stop {
+            break;
+        }
+        index += 1;
+    }
+    words
+}
+
 /// The profile identifiers a feature object stores, in offset order. An
 /// error stands for a stored block that is too short to hold one. Empty where
 /// the object's function stores no profile.
@@ -389,7 +441,12 @@ fn profile_words(
         return Vec::new();
     };
     if function == LOFT_FUNCTION {
-        return loft_section_words(cluster, types, object, end);
+        let mut words = loft_section_words(cluster, types, object, end);
+        let sections = words.iter().filter(|word| word.is_ok()).count();
+        if sections >= 2 {
+            words.extend(loft_guide_words(cluster, types, object, end, sections));
+        }
+        return words;
     }
     profile_offsets(&function)
         .iter()

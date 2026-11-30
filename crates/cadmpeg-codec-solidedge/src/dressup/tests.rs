@@ -10,7 +10,7 @@ use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::dressup::ShellFeature;
 use cadmpeg_ir::design::ops::dressup::{
     CenterSource, Chamfer, ChamferSize, Fillet, FilletSet, FilletSize, Hole, HoleHead,
-    HolePositions, HoleShape, StationAt,
+    HolePositions, HoleShape, StationAt, ThreadLength,
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
@@ -77,6 +77,7 @@ fn props(kind: u32, diameter: f64) -> HoleProps {
         head_depth: 0.0,
         sink_degrees: 0.0,
         depth: 0.0,
+        thread_depth: 0.0,
         thread: None,
     }
 }
@@ -590,6 +591,18 @@ fn two_distance_chamfer() {
 }
 
 #[test]
+fn two_distance_chamfer_keeps_slot_order_when_values_exchange() {
+    let result = chamfer_with(43.0, Slot::Dim(0.005), Slot::Dim(0.003));
+    match chamfer(&result).sets[0].size.as_ref().unwrap() {
+        ChamferSize::Distances { first, second } => {
+            assert!(near(length(first), 5.0));
+            assert!(near(length(second), 3.0));
+        }
+        other => panic!("expected two distances, found {other:?}"),
+    }
+}
+
+#[test]
 fn distance_and_angle_chamfer() {
     let result = chamfer_with(42.0, Slot::Dim(0.003), Slot::Dim(FRAC_PI_4));
     let set = &chamfer(&result).sets[0];
@@ -626,6 +639,45 @@ fn tapped_hole_states_its_thread() {
     assert!(near(mm(thread.minor_diameter.as_ref()), 4.917));
     assert!(near(mm(thread.major_diameter.as_ref()), 6.0));
     assert!(!codes(&result).contains(&"feature.thread-unread".to_owned()));
+}
+
+#[test]
+fn thread_depth_is_a_blind_thread_length_in_millimetres() {
+    for depth in [7.5, 12.0] {
+        let mut stored = props(3, 0.005);
+        stored.thread = Some((6.647, 8.0, "M8x1.25"));
+        stored.thread_depth = depth;
+        let result = hole_with(stored, 16.0, 1.0, &[[0.0, 0.0]], &[]);
+        let thread = hole(&result).thread.as_ref().unwrap();
+        match &thread.length {
+            Some(ThreadLength::Blind(length)) => assert!(near(mm(Some(length)), depth)),
+            other => panic!("expected a blind thread length, found {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn zero_thread_depth_states_no_thread_length() {
+    let result = threaded(3);
+    assert_eq!(hole(&result).thread.as_ref().unwrap().length, None);
+}
+
+#[test]
+fn counterbore_values_of_a_simple_hole_do_not_apply() {
+    let mut stored = props(0, 0.005);
+    stored.head_diameter = 0.012;
+    stored.head_depth = 0.004;
+    stored.thread_depth = 9.5;
+    let result = hole_with(
+        stored,
+        13.0,
+        1.0,
+        &[[0.0, 0.0]],
+        &[(264, Dress::Value(Slot::Dim(0.015)))],
+    );
+    let hole = hole(&result);
+    assert_eq!(bore(hole).head, Some(HoleHead::Plain));
+    assert_eq!(hole.thread, None);
 }
 
 #[test]
