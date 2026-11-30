@@ -88,7 +88,7 @@ fn opaque(result: &DecodeResult, id: u64) -> bool {
 
 fn origin(placement: &Placement) -> ([f64; 3], Option<[f64; 2]>) {
     match placement {
-        Placement::Plane { plane, at } => (
+        Placement::Plane { plane, at, .. } => (
             plane.affine_rows().map(|row| row[3]),
             at.map(|at| *at.as_raw()),
         ),
@@ -175,6 +175,25 @@ fn an_annotation_plane_with_other_axes_does_not_place_its_text() {
         origin(note.placement.as_ref().expect("placement")),
         ([13., 24., 35.], None)
     );
+}
+
+#[test]
+fn a_text_that_is_turned_in_its_annotation_plane_states_the_rotation() {
+    let result = decode(
+        "#50=DIRECTION('',(0.,1.,0.));
+#51=AXIS2_PLACEMENT_3D('',#12,#5,#50);
+#52=PLANE('',#51);
+#53=ANNOTATION_PLANE('',(),#52,(#24));
+#54=DRAUGHTING_MODEL('',(#24,#53),#2);",
+    );
+    let placement = presentation(&result, 24).placement.as_ref();
+    let placement = placement.expect("placement");
+    assert_eq!(origin(placement), ([10., 20., 35.], Some([4., -3.])));
+    let Placement::Plane { rotation, .. } = placement else {
+        panic!("{placement:?}");
+    };
+    let rotation = rotation.expect("rotation").get();
+    assert!((rotation + std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
 }
 
 #[test]
@@ -321,6 +340,9 @@ fn a_two_dimensional_text_is_placed_on_the_one_sheet_that_lists_it() {
         rotation.map(cadmpeg_ir::scalar::Angle::get),
         Some(std::f64::consts::FRAC_PI_2)
     );
+    // The sheet's items state the text by its presentation.
+    assert!(!charged(&placed, StepLossCode::DrawingFactUnstated));
+    assert_eq!(placed.ir().model.drawings[0].unstated, None);
     // A size of one usage of the sheet gives the sheet the same corner.
     let used = decode(&format!(
         "{}#60=DRAWING_SHEET_REVISION('sheet',(#54),#55,'A');

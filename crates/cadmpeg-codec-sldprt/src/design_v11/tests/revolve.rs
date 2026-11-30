@@ -464,7 +464,7 @@ fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
         &definition,
         &super::super::parameters::Readings {
             decoded: super::super::parameters::Decoded::new(
-                &ir.model.parameters,
+                &super::read_of(&ir).parameters,
                 &[],
                 &crate::resolved_features::assembly::ConfigurationMaps::new(),
             ),

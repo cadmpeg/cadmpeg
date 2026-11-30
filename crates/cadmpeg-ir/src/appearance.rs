@@ -383,7 +383,8 @@ pub struct AppearanceBinding {
         deserialize_with = "deserialize_precedence"
     )]
     pub precedence: Option<AppearancePrecedence>,
-    /// Fusion design-entity id, such as `0_985`.
+    /// The source's own identity of the object the appearance is assigned to.
+    /// It is not the id of a native record.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

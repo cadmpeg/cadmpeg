@@ -788,6 +788,12 @@ fn a_dimension_states_where_and_how_it_measures() {
     assert_eq!(wire["angle_selection"], "large");
     assert_eq!(wire["first_side"], 1);
     assert_eq!(round_trip(&MeasuredIn::Model), json!({"kind": "model"}));
+    assert_eq!(
+        round_trip(&MeasuredIn::Sheet(
+            crate::drawings::DrawingId::mint("test:model:drawing#sheet").expect("valid identity"),
+        )),
+        json!({"kind": "sheet", "value": "test:model:drawing#sheet"})
+    );
     assert!(json::from_value::<MeasuredIn>(json!({"kind": "model", "value": null})).is_err());
     assert_eq!(
         round_trip(&MeasuredAlong::SheetX),
@@ -809,6 +815,7 @@ fn placement_and_view_elements_round_trip() {
         Placement::Plane {
             plane: crate::transform::Transform::identity(),
             at: Some(point),
+            rotation: Some(rotation),
         },
         Placement::Drawing {
             on: drawing.clone(),
@@ -884,7 +891,7 @@ fn a_presentation_round_trips_its_form_and_keeps_empty_collections() {
     presentation.curves =
         vec![crate::ids::CurveId::mint("test:geometry:curve#0").expect("valid identity")];
     presentation.assets =
-        vec![crate::ids::Identity::new("test:model:asset#mark").expect("valid identity")];
+        vec![crate::assets::AssetId::mint("test:model:asset#mark").expect("valid identity")];
     let wire = round_trip(&presentation);
     assert_eq!(wire["text_style"]["height"], 2.5);
     assert_eq!(wire["curves"][0], "test:geometry:curve#0");
@@ -897,7 +904,7 @@ fn a_presentation_round_trips_its_form_and_keeps_empty_collections() {
         PresentationForm::Dimension(DimensionDisplay {
             number_format: None,
             negated: Some(false),
-            line_directions: Some(crate::semantic_annotations::LineDirections {
+            line_directions: Some(crate::pmi::display::LineDirections {
                 dimension_line: crate::scalar::Angle::new(0.0).expect("finite angle"),
                 extension_lines: crate::scalar::Angle::new(1.0).expect("finite angle"),
             }),

@@ -10,6 +10,7 @@ use schemars::JsonSchema;
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 
+use crate::assets::AssetId;
 use crate::design::dimension::Dimension;
 use crate::design::names::NativeName;
 use crate::design::options::NativeOptions;
@@ -18,19 +19,20 @@ use crate::drawings::DrawingId;
 use crate::features::geometry::FinitePoint3;
 use crate::features::FeatureId;
 use crate::ids::{
-    BodyId, CurveId, EdgeId, FaceId, Identity, OccurrenceId, PmiId, PointId, ProductDefinitionId,
-    SubdId, SurfaceId, VertexId,
+    BodyId, CurveId, EdgeId, FaceId, OccurrenceId, PmiId, PointId, ProductDefinitionId, SubdId,
+    SurfaceId, VertexId,
 };
 use crate::references::InstanceTarget;
 use crate::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
-use crate::semantic_annotations::{LineDirections, NumberFormat};
 use crate::tessellation::TessellationId;
 use crate::transform::Transform;
 use crate::units::{FiniteVector, NonzeroVector};
 
+pub mod display;
 pub mod modifiers;
 pub mod zones;
 
+use display::{LineDirections, NumberFormat};
 use modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use zones::ToleranceZone;
 
@@ -334,6 +336,8 @@ pub enum MeasuredIn {
     Model,
     /// Geometry projected in this view.
     View(crate::drawings::DrawingId),
+    /// Lengths on this sheet.
+    Sheet(crate::drawings::DrawingId),
 }
 
 /// The direction along which a dimension measures.
@@ -683,7 +687,7 @@ pub struct PmiDimension {
     #[serde(serialize_with = "cadmpeg_core::distinct_keys::set::serialize")]
     #[cfg_attr(feature = "schema", schemars(with = "BTreeSet<DimensionModifier>"))]
     pub modifiers: BTreeSet<DimensionModifier>,
-    /// The model or view in which the dimension measures.
+    /// The model, view, or sheet in which the dimension measures.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -801,7 +805,7 @@ pub struct Presentation {
     /// Drawn strokes, in model space.
     pub curves: Vec<CurveId>,
     /// Images and other assets the presentation shows.
-    pub assets: Vec<Identity>,
+    pub assets: Vec<AssetId>,
 }
 
 impl Presentation {
@@ -935,6 +939,14 @@ pub enum Placement {
             deserialize_with = "deserialize_at"
         )]
         at: Option<FiniteVector<2>>,
+        /// The rotation from the plane's x axis, counterclockwise about its z
+        /// axis.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_rotation"
+        )]
+        rotation: Option<Angle>,
     },
     /// A point on a sheet, view, group, or clip.
     Drawing {
@@ -977,10 +989,14 @@ pub enum Placement {
 }
 
 impl Placement {
-    /// A plane placement with no point in the plane.
+    /// A plane placement with no point in the plane and no rotation.
     #[must_use]
     pub fn plane(plane: Transform) -> Self {
-        Self::Plane { plane, at: None }
+        Self::Plane {
+            plane,
+            at: None,
+            rotation: None,
+        }
     }
 }
 

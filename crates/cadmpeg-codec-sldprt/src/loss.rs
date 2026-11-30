@@ -100,6 +100,8 @@ pub(crate) enum SldprtLossCode {
     PmiSwiftFeatureWalkCapped,
     /// A SWIFT diameter has an omitted nominal and no resolved implicit value.
     PmiSwiftImplicitNominalUnresolved,
+    /// A SWIFT geometric tolerance has no magnitude of at least 0.
+    PmiSwiftToleranceMagnitudeUnread,
     /// A SWIFT position retains a source `ShapeAspect` when its target is unresolved.
     PmiSwiftPositionTargetUnresolved,
     /// Counted spherical-diameter text selects a second sphere by equal radius.
@@ -551,9 +553,9 @@ pub(crate) enum SldprtLossCode {
     /// own: the decoder reads one suppression per feature, from the feature
     /// tree, which every configuration shares (DI-110).
     DesignConfigurationSuppressionUnread,
-    /// Features whose definition in a configuration that is not active
-    /// differs from the active configuration's state no definition override:
-    /// a dimension alone also makes the decoded definitions differ.
+    /// Features whose definition or sketch the lane of a configuration that
+    /// is not active states otherwise state no definition override. A part
+    /// whose only lane is of such a configuration states its definitions.
     DesignConfigurationDefinitionUnstated,
     /// A configuration parameter sample lacks a stated expression or identity.
     DesignConfigurationParameterUnread,
@@ -659,9 +661,6 @@ pub(crate) enum SldprtLossCode {
     /// u-axis of their angular frame; offset planes on them can store
     /// another u-axis for it (open item DI-82).
     DesignDatumPlaneAxisAngled,
-    /// Typed datums whose geometry decodes differently in a configuration:
-    /// the datum states the active configuration's geometry.
-    DesignDatumConfigurationDropped,
     /// Circular patterns whose angle is no full turn: it is read as the angle
     /// between neighbours.
     DesignPatternAngleAssumed,
@@ -697,6 +696,7 @@ impl SldprtLossCode {
             Self::PmiSwiftAnnotationUnsupported => "pmi.swift-annotation-unsupported",
             Self::PmiSwiftFeatureWalkCapped => "pmi.swift-feature-walk-capped",
             Self::PmiSwiftImplicitNominalUnresolved => "pmi.swift-implicit-nominal-unresolved",
+            Self::PmiSwiftToleranceMagnitudeUnread => "pmi.swift-tolerance-magnitude-unread",
             Self::PmiSwiftPositionTargetUnresolved => "pmi.swift-position-target-unresolved",
             Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed => {
                 "pmi.swift-spherical-diameter-count-text-equal-radius-assumed"
@@ -933,7 +933,6 @@ impl SldprtLossCode {
             Self::DesignRevolveSenseAssumed => "design.revolve-sense-assumed",
             Self::DesignDatumPlaneAxisConstructed => "design.datum-plane-axis-constructed",
             Self::DesignDatumPlaneAxisAngled => "design.datum-plane-axis-angled",
-            Self::DesignDatumConfigurationDropped => "design.datum-configuration-dropped",
             Self::DesignPatternAngleAssumed => "design.pattern-angle-assumed",
             Self::DesignSketchDimensionCircle => "design.sketch-dimension-circle",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
@@ -1017,6 +1016,7 @@ impl SldprtLossCode {
             | Self::PmiSwiftAnnotationUnsupported
             | Self::PmiSwiftFeatureWalkCapped
             | Self::PmiSwiftImplicitNominalUnresolved
+            | Self::PmiSwiftToleranceMagnitudeUnread
             | Self::PmiSwiftPositionTargetUnresolved
             | Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed
             | Self::PmiSwiftSphericalDiameterTargetUnresolved
@@ -1167,7 +1167,6 @@ impl SldprtLossCode {
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
-            | Self::DesignDatumConfigurationDropped
             | Self::DesignPatternAngleAssumed => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
             Self::AssemblyPlacementUnresolved => Severity::Error,
@@ -1302,7 +1301,6 @@ impl SldprtLossCode {
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
-            | Self::DesignDatumConfigurationDropped
             | Self::DesignPatternAngleAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyBodyHierarchyDerived => LossTaxonomy::TopologyGaugeSubstituted,
             Self::TopologyOwnershipWithheld
@@ -1346,6 +1344,7 @@ impl SldprtLossCode {
             | Self::TessellationDisplayWithoutGeometry => LossTaxonomy::ReferenceGraphNotClosed,
             Self::MaterialMetadataNotTransferred => LossTaxonomy::MaterialNotTransferred,
             Self::PmiSwiftImplicitNominalUnresolved
+            | Self::PmiSwiftToleranceMagnitudeUnread
             | Self::PmiSwiftPositionTargetUnresolved
             | Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed
             | Self::PmiSwiftSphericalDiameterTargetUnresolved
@@ -1645,6 +1644,7 @@ mod tests {
                 "pmi.swift-annotation-unsupported",
                 "pmi.swift-feature-walk-capped",
                 "pmi.swift-implicit-nominal-unresolved",
+                "pmi.swift-tolerance-magnitude-unread",
                 "pmi.swift-position-target-unresolved",
                 "pmi.swift-spherical-diameter-count-text-equal-radius-assumed",
                 "pmi.swift-spherical-diameter-target-unresolved",
@@ -1848,7 +1848,6 @@ mod tests {
                 "design.revolve-sense-assumed",
                 "design.datum-plane-axis-constructed",
                 "design.datum-plane-axis-angled",
-                "design.datum-configuration-dropped",
                 "design.pattern-angle-assumed",
             ]
         );

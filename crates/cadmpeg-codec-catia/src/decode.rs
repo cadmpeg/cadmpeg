@@ -3743,11 +3743,7 @@ fn finish_decode(
         } else {
             let mut stated =
                 cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
-            crate::design_v11::mark_parameter_exactness(
-                &ir,
-                &formula_transfer.parameters,
-                &mut stated,
-            )?;
+            crate::design_v11::mark_parameter_exactness(&ir, &mut stated)?;
             crate::design_v11::mark_inferred_booleans(&ir, &mut stated)?;
             annotations = stated.build();
         }

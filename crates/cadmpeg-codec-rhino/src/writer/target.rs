@@ -293,7 +293,6 @@ const COVERAGE: ArenaDispositions = {
         occurrences: Omitted,
         assembly_joints: Omitted,
         drawings: Omitted,
-        semantic_annotations: Omitted,
         tessellations: Reported,
         point_clouds: Omitted,
         history_bodies: Ignored,

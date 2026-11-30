@@ -361,10 +361,10 @@ fn native_scalar_matches_discrete_parameter(
     value: f64,
 ) -> bool {
     match crate::history::parameters::parse_native_parameter_literal(feature, name, expression) {
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Integer(expected)) => {
+        Some(crate::design_read::parameters::ParameterValue::Integer(expected)) => {
             crate::history::parameters::eval::exact_integer_f64(expected) == Some(value)
         }
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Boolean(expected)) => {
+        Some(crate::design_read::parameters::ParameterValue::Boolean(expected)) => {
             value == if expected { 1.0 } else { 0.0 }
         }
         _ => true,

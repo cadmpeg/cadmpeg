@@ -81,10 +81,7 @@ fn a_patch_reuses_the_deflated_members_read_by_its_baseline() {
     let (ir, fidelity) = renamed_link(decode_within(&source, limits).unwrap());
 
     let plan = F3dCodec
-        .plan(EncodeInput {
-            limits,
-            ..EncodeInput::new(&ir, Some(&fidelity))
-        })
+        .plan(EncodeInput::new(&ir, Some(&fidelity)).with_limits(limits))
         .unwrap();
 
     assert!(matches!(
@@ -201,10 +198,7 @@ fn a_member_past_the_per_expansion_allowance_declines_the_patch() {
     let (ir, fidelity) = renamed_link(decode_within(&source, limits).unwrap());
 
     let plan = F3dCodec
-        .plan(EncodeInput {
-            limits,
-            ..EncodeInput::new(&ir, Some(&fidelity))
-        })
+        .plan(EncodeInput::new(&ir, Some(&fidelity)).with_limits(limits))
         .unwrap();
 
     let Some(cadmpeg_ir::report::export::SynthesisCause::PatchDeclined { reason }) =
@@ -231,10 +225,7 @@ fn an_unreadable_zip_directory_payload_declines_the_patch() {
     };
     let (ir, fidelity) = renamed_link(decode_within(&source, limits).unwrap());
     let plan = F3dCodec
-        .plan(EncodeInput {
-            limits,
-            ..EncodeInput::new(&ir, Some(&fidelity))
-        })
+        .plan(EncodeInput::new(&ir, Some(&fidelity)).with_limits(limits))
         .unwrap();
     let Some(cadmpeg_ir::report::export::SynthesisCause::PatchDeclined { reason }) =
         plan.report().synthesis_cause()

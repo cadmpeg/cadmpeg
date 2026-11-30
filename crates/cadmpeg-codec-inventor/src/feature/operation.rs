@@ -33,7 +33,7 @@ use cadmpeg_ir::features::sheet_metal::{
 use cadmpeg_ir::features::sheet_metal_forms::SheetMetalCornerEffect;
 use cadmpeg_ir::features::sweeps::{SolidSweepOperation, SweepSection, SweepShape};
 use cadmpeg_ir::features::{
-    CombineOperands, Feature, FeatureDefinition, FeatureId, FeatureOperation, SewBodySelection,
+    CombineOperands, FeatureDefinition, FeatureId, FeatureOperation, SewBodySelection,
     TrimBodyOperands,
 };
 use cadmpeg_ir::ids::BodyId;
@@ -699,12 +699,6 @@ impl Operation {
         self.arena()
             .map(FeatureDefinition::Operation)
             .ok_or_else(|| CodecError::malformed("an Inventor operation record has no copy"))
-    }
-
-    /// Writes the v10 copy of this record to its feature.
-    pub(crate) fn copy_to(&self, feature: &mut Feature) -> Result<(), CodecError> {
-        feature.evaluation.set_definition(self.definition()?);
-        Ok(())
     }
 
     /// The edge operands of the record, in record order.

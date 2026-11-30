@@ -4,7 +4,10 @@ use crate::feature::PmDcFeaturePropertyKind as Kind;
 use crate::record_identity::RecordTypeId;
 use crate::test_support::sheet_metal::{feature, list, property};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::features::evaluation::FeatureEvaluation;
+use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::selections::FaceSelection;
+use cadmpeg_ir::features::{Feature, FeatureContent};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 /// An admitted fold record and its properties, with invented indexes.
@@ -292,7 +295,7 @@ fn fold_feature(kind: FoldKind, name: &str, ordinal: u64) -> Feature {
         suppressed: None,
         dependencies: DistinctMembers::default(),
         source_properties: BTreeMap::new(),
-        source_tag: Some(kind.source_tag().into()),
+        source_tag: None,
         source_text: None,
         source_content: FeatureContent::default(),
         evaluation: FeatureEvaluation::from_definition(

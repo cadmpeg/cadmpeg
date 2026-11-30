@@ -186,8 +186,6 @@ fn every_golden_document_has_one_spelling() {
 /// says so.
 fn hand_written_documents() -> Vec<(&'static str, Value)> {
     use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
-    use cadmpeg_ir::references::{ReferenceSelection, ReferenceTarget};
-    use cadmpeg_ir::semantic_annotations::{SemanticAnnotation, SemanticAnnotationKind};
 
     let named = |value: &str| {
         BTreeMap::from([(
@@ -222,39 +220,10 @@ fn hand_written_documents() -> Vec<(&'static str, Value)> {
         active: None,
     });
 
-    let mut annotations = CadIr::empty();
-    annotations
-        .model
-        .semantic_annotations
-        .push(SemanticAnnotation {
-            text: Vec::new(),
-            references: BTreeMap::from([(
-                cadmpeg_core::nonblank_literal!("zz_source_role"),
-                vec![ReferenceSelection::new(ReferenceTarget::Null)],
-            )]),
-            value: None,
-            format: None,
-            position: None,
-            parameters: named("parameter"),
-            assets: Vec::new(),
-            ..SemanticAnnotation::new(
-                "test:model:semantic-annotation#0"
-                    .try_into()
-                    .expect("valid identity"),
-                "zz:test:object#0".try_into().expect("valid identity"),
-                SemanticAnnotationKind::Text,
-                Some("zz:runtime".to_string()),
-                Some("zz:native-ref".to_string()),
-            )
-        });
-
-    [
-        ("product definition", products),
-        ("semantic annotation", annotations),
-    ]
-    .into_iter()
-    .map(|(name, ir)| (name, json::to_value(&ir).expect("a CadIr serializes")))
-    .collect()
+    vec![(
+        "product definition",
+        json::to_value(&products).expect("a CadIr serializes"),
+    )]
 }
 
 /// Whether `shape` is the one free-form map the document admits.

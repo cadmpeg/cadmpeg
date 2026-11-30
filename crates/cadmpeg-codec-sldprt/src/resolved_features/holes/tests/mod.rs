@@ -2,13 +2,12 @@
 
 use std::collections::BTreeMap;
 
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use cadmpeg_ir::features::{holes::HoleKind, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -260,7 +259,7 @@ fn project_marker_sketches(
     features: &mut [cadmpeg_ir::features::Feature],
     history: &FeatureHistory,
     lanes: &[FeatureInputLane],
-) -> (Vec<cadmpeg_ir::sketches::Sketch>, Vec<SketchEntity>) {
+) -> (Vec<crate::design_read::sketches::Sketch>, Vec<SketchEntity>) {
     use crate::resolved_features::profiles::{
         project_marker_backed_sketches, HeldMarkerGeometry, MarkerSketchEntities, MarkerSources,
     };
@@ -273,21 +272,23 @@ fn project_marker_sketches(
     .expect("fixture fits service policy");
     let mut sketches = Vec::new();
     let mut entities = Vec::new();
-    project_marker_backed_sketches(
-        &ctx,
-        features,
-        &mut sketches,
-        MarkerSketchEntities {
-            projected: &mut entities,
-            held: &mut HeldMarkerGeometry::default(),
-        },
-        MarkerSources {
-            histories: std::slice::from_ref(history),
-            lanes,
-            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-        },
-        &mut Vec::new(),
-    )
+    crate::test_support::design_read::on_nodes(features, |read_nodes| {
+        project_marker_backed_sketches(
+            &ctx,
+            read_nodes,
+            &mut sketches,
+            MarkerSketchEntities {
+                projected: &mut entities,
+                held: &mut HeldMarkerGeometry::default(),
+            },
+            MarkerSources {
+                histories: std::slice::from_ref(history),
+                lanes,
+                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+            },
+            &mut Vec::new(),
+        )
+    })
     .expect("marker projection fits service policy");
     (sketches, entities)
 }

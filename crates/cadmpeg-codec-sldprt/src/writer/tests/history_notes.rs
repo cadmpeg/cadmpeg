@@ -95,7 +95,6 @@ fn assert_names(charges: &[(String, String)], code: &str, named: &str, unnamed: 
 #[test]
 fn a_history_note_is_a_presentation_without_a_placement() {
     let decoded = decoded(&note_and_swift_fixture());
-    assert!(decoded.ir().model.semantic_annotations.is_empty());
     let [note, dimension] = &decoded.ir().model.pmi[..] else {
         panic!("a note and a dimension");
     };

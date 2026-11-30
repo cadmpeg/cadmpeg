@@ -109,6 +109,7 @@ rewrite_enum!(ViewElementRef, []; {
 rewrite_enum!(MeasuredIn, []; {
     Model,
     View(field0),
+    Sheet(field0),
 });
 rewrite_enum!(MeasuredAlong, []; {
     SheetX,
@@ -129,7 +130,7 @@ rewrite_enum!(PresentationForm, []; {
 rewrite_record!(DimensionDisplay, []; {number_format, negated, line_directions, anchors, line_at});
 rewrite_enum!(Placement, []; {
     Point(field0),
-    Plane {plane, at},
+    Plane {plane, at, rotation},
     Drawing {on, at, rotation},
     Annotation {on, at, rotation},
 });

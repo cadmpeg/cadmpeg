@@ -1471,11 +1471,11 @@ fn gates(
                         "documents={required_document_variants:?}, constructs={required_presentation_constructs:?}, appearances"
                     ),),
                 assertion("drawing_annotation_matrix", count("drawings") > 0
-                        && count("semantic_annotations") > 0
+                        && count("pmi") > 0
                         && required_drawing_types.is_subset(&drawing_types), &format!(
-                        "drawings={}, semantic_annotations={}, types={drawing_types:?}",
+                        "drawings={}, pmi={}, types={drawing_types:?}",
                         count("drawings"),
-                        count("semantic_annotations")
+                        count("pmi")
                     ), &format!("types={required_drawing_types:?}, drawings and annotations"),),
                 assertion("application_retention", observed.native_arenas.contains("applications")
                         && required_application_types.is_subset(&application_types)

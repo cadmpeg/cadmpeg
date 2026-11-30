@@ -122,7 +122,7 @@ impl<'a> Places<'a> {
     /// The path from `owner` to `occurrence`: the chain of parents from the
     /// first occurrence `owner` lists. `None` where no occurrence of the
     /// chain is one that `owner` lists.
-    fn path(
+    pub(super) fn path(
         &self,
         occurrence: &OccurrenceId,
         owner: &ProductDefinitionId,

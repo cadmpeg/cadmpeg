@@ -1238,7 +1238,6 @@ fn a_solver_setting_of_a_joint_reads_the_design() {
             }
             .into(),
             values: std::collections::BTreeMap::new(),
-            native_ref: None,
         });
     assert_eq!(
         ir.scope_violations(),

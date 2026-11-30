@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What an extrusion or a revolution selects, by the sketches and the states
+//! of the design.
+
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::AxisValue;
+use cadmpeg_ir::design::selection::SketchRegion;
+use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use serde::{Deserialize, Serialize};
+
+cadmpeg_core::named_optional_field!(deserialize_axis, AxisValue, "axis");
+cadmpeg_core::named_optional_field!(deserialize_profile, DesignSelectedProfile, "profile");
+
+/// The profile and the axis of a scope.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignSweptSelection {
+    /// The profile, where it is part of a sketch.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_profile"
+    )]
+    pub(crate) profile: Option<DesignSelectedProfile>,
+    /// The axis of a revolution, whose direction turns the profile to its
+    /// stored side.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_axis"
+    )]
+    pub(crate) axis: Option<AxisValue>,
+    /// Whether the history shows the profile under an assumption.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) inferred: bool,
+}
+
+/// The part of a sketch that a profile selects.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub(crate) enum DesignSelectedProfile {
+    /// The whole sketch.
+    Sketch(SketchId),
+    Regions(DesignSelectedRegions),
+    /// Curves of a sketch.
+    Entities(Vec<SketchEntityId>),
+}
+
+/// Regions of a sketch.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignSelectedRegions {
+    pub(crate) sketch: SketchId,
+    pub(crate) regions: Vec<SketchRegion>,
+}
+
+/// The regions that a sketch profile operand selects.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignProfileRegions {
+    /// The record of the operand.
+    pub(crate) record_index: u32,
+    pub(crate) selected: DesignSelectedRegions,
+}
+
+rewrite_native_record!(DesignSweptSelection, []; {profile, axis});
+rewrite_native_enum!(DesignSelectedProfile, []; {
+    Sketch(sketch),
+    Regions(regions),
+    Entities(entities),
+}; native selected_profile);
+rewrite_native_record!(DesignSelectedRegions, []; {sketch, regions});
+rewrite_native_record!(DesignProfileRegions, []; {selected});
+
+fn selected_profile(
+    ctx: &DecodeContext<'_>,
+    value: &mut serde_json::Value,
+    map: &mut IdentityMap<'_>,
+) -> Result<(), CodecError> {
+    let kind = value["kind"].as_str().map(str::to_owned);
+    let Some(held) = value.get_mut("value") else {
+        return Ok(());
+    };
+    match kind.as_deref() {
+        Some("sketch") => SketchId::rewrite_native_value(ctx, held, map),
+        Some("regions") => DesignSelectedRegions::rewrite_native_value(ctx, held, map),
+        Some("entities") => Vec::<SketchEntityId>::rewrite_native_value(ctx, held, map),
+        _ => Ok(()),
+    }
+}

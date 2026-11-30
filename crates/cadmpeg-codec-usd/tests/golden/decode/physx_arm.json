@@ -836,7 +836,6 @@
           }
         }
       ],
-      "semantic_annotations": [],
       "solver_settings": [
         {
           "id": "usd:stage:solver-settings#/Arm.PhysxArticulationAPI",

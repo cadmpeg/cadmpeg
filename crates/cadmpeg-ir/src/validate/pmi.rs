@@ -3,7 +3,7 @@
 
 mod context;
 
-pub use context::{datum_target_contexts, general_tolerance_contexts};
+pub use context::PmiContexts;
 mod nominals;
 mod tolerances;
 
@@ -436,6 +436,32 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                         );
                     }
                 }
+                if let Some(MeasuredIn::Sheet(sheet)) = &dimension.measured {
+                    if !drawings
+                        .get(sheet.as_str())
+                        .copied()
+                        .is_some_and(crate::drawings::Drawing::accepts_sheet)
+                    {
+                        error(
+                            findings,
+                            id,
+                            crate::rule!(
+                                "pmi.measured-in-names-no-sheet",
+                                "measured sheet names no sheet"
+                            ),
+                        );
+                    }
+                    if matches!(dimension.along, Some(MeasuredAlong::Direction(_))) {
+                        error(
+                            findings,
+                            id,
+                            crate::rule!(
+                                "pmi.model-direction-on-sheet",
+                                "model direction is stated and the dimension measures a sheet"
+                            ),
+                        );
+                    }
+                }
                 if let Some(side) = dimension.first_side {
                     if !dimension.dimension.admits_first_side() {
                         error(
@@ -466,14 +492,17 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                         dimension.along,
                         Some(MeasuredAlong::SheetX | MeasuredAlong::SheetY)
                     )
-                    && !matches!(dimension.measured, Some(MeasuredIn::View(_)))
+                    && !matches!(
+                        dimension.measured,
+                        Some(MeasuredIn::View(_) | MeasuredIn::Sheet(_))
+                    )
                 {
                     error(
                         findings,
                         id,
                         crate::rule!(
-                            "pmi.sheet-axis-without-view",
-                            "sheet axis is stated and the dimension measures no view"
+                            "pmi.sheet-axis-without-view-or-sheet",
+                            "sheet axis is stated and the dimension measures no view or sheet"
                         ),
                     );
                 }
@@ -622,9 +651,10 @@ fn states_coordinates(placement: Option<&Transform>, movable: Option<&Movable>) 
 
 fn states_two_dimensional(presentation: &crate::pmi::Presentation) -> bool {
     let placed = match &presentation.placement {
-        Some(Placement::Plane { at, .. }) => at.is_some(),
         Some(
-            Placement::Drawing { at, rotation, .. } | Placement::Annotation { at, rotation, .. },
+            Placement::Plane { at, rotation, .. }
+            | Placement::Drawing { at, rotation, .. }
+            | Placement::Annotation { at, rotation, .. },
         ) => at.is_some() || rotation.is_some(),
         Some(Placement::Point(_)) | None => false,
     };

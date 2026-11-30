@@ -35,10 +35,18 @@ fn a_configuration_solid_holds_the_vertices_of_its_own_bodies_only() {
         .id
         .clone();
     let own = cube_with_configuration(Some(std::iter::once(cube).collect()));
-    assert!(configuration_solid(&own, 0).marks(corner));
+    assert!(configuration_solid(&own, own.model.configurations[0].bodies.as_deref()).marks(corner));
     let other = cube_with_configuration(Some(DistinctMembers::default()));
-    assert!(!configuration_solid(&other, 0).marks(corner));
-    assert!(configuration_solid(&other, 0).is_empty());
+    assert!(
+        !configuration_solid(&other, other.model.configurations[0].bodies.as_deref()).marks(corner)
+    );
+    assert!(
+        configuration_solid(&other, other.model.configurations[0].bodies.as_deref()).is_empty()
+    );
     let unresolved = cube_with_configuration(None);
-    assert!(configuration_solid(&unresolved, 0).marks(corner));
+    assert!(configuration_solid(
+        &unresolved,
+        unresolved.model.configurations[0].bodies.as_deref()
+    )
+    .marks(corner));
 }

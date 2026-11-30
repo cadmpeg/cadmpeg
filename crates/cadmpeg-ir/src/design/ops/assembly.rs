@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use super::body::ScaleFactors;
 use super::shared::{Joint, PatternLayout};
 use crate::design::construction::{kinds, Construction};
+use crate::design::feature::FeatureOperation;
 use crate::design::names::InstanceIndex;
 use crate::design::options::NativeOptions;
 use crate::design::selection::{OccurrencePath, OrderedSelection, SetSelection};
@@ -30,6 +31,47 @@ use crate::ids::OccurrenceId;
 
 #[cfg(test)]
 mod tests;
+
+/// How a feature names an occurrence, in the order that decides which of the
+/// features that name it creates it (§6.7, Existence).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Namer {
+    /// A `Combine`'s `new_component`.
+    Combine,
+    /// A `Place` or a `PlaceSet`.
+    Placement,
+    /// A component pattern or mirror.
+    Creator,
+}
+
+/// The occurrences an operation names, with how it names them.
+pub(crate) fn named_occurrences(
+    operation: &FeatureOperation,
+) -> Option<(Namer, Vec<&OccurrenceId>)> {
+    match operation {
+        FeatureOperation::Combine(combine) => {
+            let new = combine.new_component.as_ref()?;
+            Some((Namer::Combine, vec![&new.occurrence]))
+        }
+        FeatureOperation::Place(place) => Some((Namer::Placement, vec![&place.occurrence])),
+        FeatureOperation::PlaceSet(set) => {
+            Some((Namer::Placement, set.occurrences.iter().collect()))
+        }
+        FeatureOperation::ComponentPattern(pattern) => {
+            let instances = pattern.instances.iter();
+            let occurrences = instances.flat_map(|instance| &instance.occurrences);
+            Some((Namer::Creator, occurrences.collect()))
+        }
+        FeatureOperation::MirrorComponents(mirror) => {
+            let results = mirror.results.iter();
+            Some((
+                Namer::Creator,
+                results.map(|result| &result.occurrence).collect(),
+            ))
+        }
+        _ => None,
+    }
+}
 
 /// The placement of one occurrence, where the source orders a component's
 /// placement with its features: a Creo component feature, a Fusion new

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{unique_feature_match, ProjectInputs};
 use crate::design::decode::scopes::chamfer_set as set_layout;
-use crate::design::edge_resolve::resolved_edge_treatment_group_with_corners;
+use crate::design::edge_resolve::arena::resolved_edge_treatment_group_with_corners;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::feature::chamfer_set::{DesignChamferSet, DesignChamferSetSpec};

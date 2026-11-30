@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design_v11::body::tests::{entity, group, names, reference, scope_at, Document};
+use crate::design_v11::body::tests::{
+    entity, group, names, occurrence, reference, scope_at, Document,
+};
 use crate::records::feature::patterns::{
     DesignRectangularPatternConstruction, DesignRectangularPatternConstructionWire,
     DesignRectangularPatternDirection,
@@ -166,7 +168,7 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
         &mut parameters,
         &places,
     );
-    assert_eq!(parameters[0].kind, ValueKind::Integer);
+    assert_eq!(parameters[0].kind, Some(ValueKind::Integer));
     assert_eq!(parameters[0].value, Some(ParameterValue::Integer(3)));
     document.parameters.clone_from(&parameters);
     document.places = places;
@@ -295,7 +297,7 @@ fn circular_pattern_count_keeps_its_integer_kind() {
         &mut parameters,
         &places,
     );
-    assert_eq!(parameters[0].kind, ValueKind::Integer);
+    assert_eq!(parameters[0].kind, Some(ValueKind::Integer));
     assert_eq!(parameters[0].value, Some(ParameterValue::Integer(3)));
 }
 
@@ -505,5 +507,132 @@ fn face_and_body_seed_groups_name_their_operand_records() {
             }
             PatternSeeds::Features { .. } => panic!("geometric seeds"),
         }
+    }
+}
+
+/// Three component instances on the x axis.
+fn component_instances(offsets: [f64; 3]) -> DesignRectangularPatternInstances {
+    let x = |offset: f64| {
+        cadmpeg_core::json!([
+            [1.0, 0.0, 0.0, offset],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0]
+        ])
+    };
+    json::from_value(cadmpeg_core::json!({
+        "record_indices": [41, 42, 43],
+        "transforms": offsets.map(x),
+        "transform_offsets": [0, 128, 256],
+        "component_occurrences": {
+            "component_guid": "11111111-2222-4333-8444-555555555555",
+            "seed_occurrence_guid": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee0",
+            "generated_occurrence_guids": [
+                "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1",
+                "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee2"
+            ]
+        }
+    }))
+    .unwrap()
+}
+
+#[test]
+fn the_frames_of_a_component_pattern_show_the_sides_of_its_run() {
+    for (last, sided, second) in [
+        (1.0, RunSides::One, 2),
+        (
+            -0.5,
+            RunSides::Symmetric {
+                count: Some(SymmetricMeasure::Total),
+                extent: Some(SymmetricMeasure::PerSide),
+            },
+            -1,
+        ),
+    ] {
+        let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
+        let construction = stored(&mut scope);
+        construction.set_distribution(None);
+        construction
+            .try_set_instances(Some(component_instances([0.0, 0.5, last])))
+            .unwrap();
+        scope.placed_occurrences = Some(
+            crate::records::feature::assembly_features::DesignPlacedOccurrences {
+                occurrences: ["seed", "a", "b"].map(occurrence).to_vec(),
+                unjoined: Vec::new(),
+            },
+        );
+        let stated = document(scope).occurrences(&["seed", "a", "b"]).stated();
+        let FeatureOperation::ComponentPattern(pattern) = stated.operation else {
+            panic!("component pattern");
+        };
+        assert_eq!(
+            pattern
+                .instances
+                .iter()
+                .map(|instance| instance.index.0.clone())
+                .collect::<Vec<_>>(),
+            [vec![1, 0], vec![second, 0]]
+        );
+        let PatternLayout::Linear(layout) = &pattern.layout else {
+            panic!("linear layout");
+        };
+        assert_eq!(layout.first.run.sides, Some(sided));
+        assert_eq!(
+            layout.first.direction.resolved,
+            UnitVector3::new(Vector3::new(1.0, 0.0, 0.0))
+        );
+    }
+}
+
+#[test]
+fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
+    use super::super::body::tests::picks;
+    use cadmpeg_ir::design::selection::{PickContext, PickTarget, StepRef};
+    for symmetric in [false, true] {
+        let mut scope = scope([3, 1], [1.0, 0.0], 8, symmetric);
+        stored(&mut scope)
+            .try_set_instances(Some(component_instances([0.0, 0.5, 1.0])))
+            .unwrap();
+        scope.placed_occurrences = Some(
+            crate::records::feature::assembly_features::DesignPlacedOccurrences {
+                occurrences: ["seed", "a", "b"].map(occurrence).to_vec(),
+                unjoined: Vec::new(),
+            },
+        );
+        let stated = document(scope.clone())
+            .occurrences(&["seed", "a", "b"])
+            .stated();
+        // The second direction has count one and stores no record.
+        assert!(!stated.marked && stated.lost("not state a direction."));
+        let FeatureOperation::ComponentPattern(pattern) = stated.operation else {
+            panic!("component pattern");
+        };
+        let [seed] = picks(&pattern.seeds) else {
+            panic!("one seed");
+        };
+        assert_eq!(seed.target, PickTarget::Component);
+        let Some(PickContext::Occurrence(path)) = &seed.context else {
+            panic!("an occurrence path");
+        };
+        assert_eq!(
+            path.0[0].occurrence,
+            StepRef::Occurrence(occurrence("seed"))
+        );
+        // The second position of a symmetric run lies against the direction.
+        let second = if symmetric { -1 } else { 2 };
+        assert_eq!(
+            pattern
+                .instances
+                .iter()
+                .map(|instance| (instance.index.0.clone(), instance.occurrences.clone()))
+                .collect::<Vec<_>>(),
+            [
+                (vec![1, 0], vec![occurrence("a")]),
+                (vec![second, 0], vec![occurrence("b")])
+            ]
+        );
+        scope.placed_occurrences = None;
+        let stated = document(scope).stated();
+        assert!(stated.marked && stated.lost("the seed component, an instance of the pattern"));
     }
 }
