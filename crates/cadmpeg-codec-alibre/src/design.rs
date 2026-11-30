@@ -948,6 +948,7 @@ pub(crate) fn project(
             },
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: None,
         });
     }

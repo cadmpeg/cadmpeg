@@ -687,6 +687,7 @@ mod tests {
             },
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: None,
         }];
         (features, model)

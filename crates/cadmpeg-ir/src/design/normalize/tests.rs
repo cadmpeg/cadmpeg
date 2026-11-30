@@ -263,6 +263,7 @@ fn datum(key: &str, element: DatumElement) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }
