@@ -92,7 +92,7 @@ fn sheet_metal_style_states_literal_thickness_radius_and_k() {
     assert_eq!(
         rule.bend.radius,
         Some(Dimension::Literal(
-            PositiveLength::new(1.25).expect("radius")
+            NonNegativeLength::new(1.25).expect("radius")
         ))
     );
     assert_eq!(
