@@ -17,7 +17,12 @@ Keep the decode sidecar beside its `.cadir.json`. Writers use its retained sourc
 ## What a saved document holds
 
 - `Color` values are sRGB-encoded. USD color values change when decoded from linear RGB.
-- Texture and bump controls and sector coefficients may be absent.
+- Texture and bump controls and sector coefficients may be absent. So may a texture mapping's `u_offset`, `v_offset`, `u_scale`, `v_scale`, `rotation`, `repeat_u`, and `repeat_v`: an absent member is one that the source does not state. `rotation` is the counterclockwise rotation of the coordinates.
+- A geometric tolerance's `magnitude` may be absent, with its other members stated.
+- A datum reference has no `common_group`. References with one `precedence` form one compartment, a common datum where there are several.
+- A joint drive's `max_force` may be 0.
+- A sheet-metal bend radius and the gap of a flat hem may be 0.
+- A `Combine` has no `union_trim` operation. A CATIA union trim is `Native` with the name `catia:union_trim`.
 - A composite segment's `transition` describes the joint to the next segment.
 - SOLIDWORKS-only PMI modifier text has the `sldprt:` prefix.
 

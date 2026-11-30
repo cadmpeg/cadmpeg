@@ -447,7 +447,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 .and_then(|value| NonNegativeReal::new(value * response)),
             max_force: drive
                 .max_force
-                .and_then(|value| PositiveReal::new(value * limit)),
+                .and_then(|value| NonNegativeReal::new(value * limit)),
         })
     }
 
@@ -548,7 +548,14 @@ impl super::Builder<'_, '_, '_, '_> {
             let mut drives = Vec::new();
             for drive in &data.drives {
                 match self.drive(&data, drive) {
-                    Some(drive) => drives.push(drive),
+                    Some(stated) => {
+                        if drive.max_force.is_some() && stated.max_force.is_none() {
+                            self.tallies
+                                .joint_properties
+                                .push(format!("{path}: drive:{}:physics:maxForce", drive.instance));
+                        }
+                        drives.push(stated);
+                    }
                     None => self
                         .tallies
                         .joint_properties

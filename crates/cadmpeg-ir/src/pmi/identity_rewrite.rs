@@ -2,14 +2,13 @@
 //! Rewrite the identities owned by these fields.
 
 use super::{
-    DatumReference, DatumReferences, DatumTargetForm, DimensionDisplay, DimensionModifier,
-    FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn,
-    Movable, Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude,
-    PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
+    DatumReference, DatumTargetForm, DimensionDisplay, DimensionModifier, FitStandard, FitZone,
+    GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn, Movable, Placement,
+    PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude, PmiQuantity,
+    PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
 };
 
-rewrite_record!(DatumReference, []; {datum, precedence, common_group, modifiers});
-rewrite_record!(DatumReferences, []; (field0));
+rewrite_record!(DatumReference, []; {datum, precedence, modifiers});
 rewrite_enum!(DatumTargetForm, []; {
     Point,
     Line {length},

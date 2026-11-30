@@ -15,7 +15,7 @@ use crate::design::selection::OccurrencePath;
 use crate::design::units::UnitSystem;
 use crate::document::SourceMeta;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::scalar::{FiniteReal, NonNegativeReal, NonZeroReal, PositiveReal};
+use crate::scalar::{FiniteReal, NonNegativeReal, NonZeroReal};
 use crate::sketches::SketchId;
 use crate::transform::Transform;
 
@@ -1522,13 +1522,14 @@ pub struct JointDrive {
         deserialize_with = "deserialize_damping"
     )]
     pub damping: Option<NonNegativeReal>,
-    /// Largest force or torque. Absent means unlimited.
+    /// Largest force or torque. Zero is a drive that applies none; absent
+    /// means unlimited.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_max_force"
     )]
-    pub max_force: Option<PositiveReal>,
+    pub max_force: Option<NonNegativeReal>,
 }
 
 impl AssemblyJoint {
@@ -1692,7 +1693,7 @@ cadmpeg_core::named_optional_field!(deserialize_target_position, FiniteReal, "ta
 cadmpeg_core::named_optional_field!(deserialize_target_velocity, FiniteReal, "target_velocity");
 cadmpeg_core::named_optional_field!(deserialize_stiffness, NonNegativeReal, "stiffness");
 cadmpeg_core::named_optional_field!(deserialize_damping, NonNegativeReal, "damping");
-cadmpeg_core::named_optional_field!(deserialize_max_force, PositiveReal, "max_force");
+cadmpeg_core::named_optional_field!(deserialize_max_force, NonNegativeReal, "max_force");
 cadmpeg_core::named_optional_field!(
     deserialize_driving_parameter,
     crate::features::ParameterId,

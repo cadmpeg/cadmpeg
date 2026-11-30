@@ -131,7 +131,7 @@ fn combines() -> Vec<Combine> {
         Combine {
             target: Some(faces(36)),
             tools: ordered(37),
-            op: Some(BooleanOp::UnionTrim),
+            op: Some(BooleanOp::Native(text("catia:union_trim"))),
             tools_after: Some(ToolDisposition::Absorbed),
             new_component: new_components().pop(),
             native_options: options(),
