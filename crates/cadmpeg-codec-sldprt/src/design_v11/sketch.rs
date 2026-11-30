@@ -1539,6 +1539,7 @@ mod tests {
         let block = owner.id.clone();
         model.features.push(owner.clone());
         model.sketch_entities.clear();
+        let mut read_entities = Vec::<SketchEntity>::new();
         let mut out = super::Sketches::default();
         let mut stated = ir.design.sketches[0].clone();
         stated.id = host.clone();
@@ -1564,7 +1565,7 @@ mod tests {
                 id: source.id().clone(),
                 sketch: definition.clone(),
                 definition: EntityDefinition::Free(
-                    cadmpeg_ir::design::projection::sketch::planar_curve(&source.geometry).unwrap(),
+                    super::planar_curve(&source.geometry).unwrap(),
                 ),
                 roles: Vec::new(),
                 construction: None,
@@ -1575,7 +1576,7 @@ mod tests {
                 native_ref: None,
             };
             out.entities.push(entity);
-            model.sketch_entities.push(source);
+            read_entities.push(source);
         }
         for (key, rows) in [
             (
@@ -1624,7 +1625,7 @@ mod tests {
                     },
                 ));
             for index in 0..4 {
-                let source = &model.sketch_entities[index];
+                let source = &read_entities[index];
                 let SketchGeometryDefinition::Line { start, end } = source.geometry.definition()
                 else {
                     panic!()
@@ -1655,10 +1656,10 @@ mod tests {
                 stated.id = entity.id().clone();
                 stated.sketch = host.clone();
                 stated.definition = EntityDefinition::Free(
-                    cadmpeg_ir::design::projection::sketch::planar_curve(&entity.geometry).unwrap(),
+                    super::planar_curve(&entity.geometry).unwrap(),
                 );
                 out.entities.push(stated);
-                model.sketch_entities.push(entity);
+                read_entities.push(entity);
             }
             if key != "missing" {
                 feature.source_properties.insert(
@@ -1668,7 +1669,8 @@ mod tests {
             }
             model.features.push(feature);
         }
-        let stated = crate::test_support::design_read::read(&model);
+        let mut stated = crate::test_support::design_read::read(&model);
+        stated.sketch_entities = read_entities;
         super::project_blocks(&stated, &mut out);
         assert_eq!(out.block_instances.len(), 2);
         for (key, start, end) in [
