@@ -183,7 +183,7 @@ fn an_id_restated_with_one_value_is_read_once() {
 fn an_id_restated_with_different_values_keeps_no_copy() {
     let (ir, mut value) = wire();
     let mut copy = points(&mut value)[0].clone();
-    copy["native_ref"] = json!("another record");
+    copy["position"] = points(&mut value)[1]["position"].clone();
     points(&mut value).insert(1, copy);
     let read = read(value.to_string().as_bytes());
     assert_eq!(
