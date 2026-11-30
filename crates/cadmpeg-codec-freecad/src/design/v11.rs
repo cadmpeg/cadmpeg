@@ -916,6 +916,8 @@ fn operation(read: &ReadFeature) -> FeatureOperation {
                 bodies: Some(read.outputs.clone()),
                 tessellations: Vec::new(),
                 origin: StoredOrigin::Base {},
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
             }
         }
         ReadOperation::Native(_) | ReadOperation::Spreadsheet | ReadOperation::Body(_) => {

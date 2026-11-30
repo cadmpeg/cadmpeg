@@ -289,6 +289,8 @@ fn stored(feature: &ReadFeature, origin: StoredOrigin) -> FeatureOperation {
         bodies: Some(feature.outputs.clone()),
         tessellations: Vec::new(),
         origin,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
     }
 }
 

@@ -7433,9 +7433,11 @@
                 "bodies": [
                   "fcstd:model:body#ChamferBase:Shape:ChamferBase.Shape.brp:34%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -7783,9 +7785,11 @@
                 "bodies": [
                   "fcstd:model:body#DraftBase:Shape:DraftBase.Shape.brp:34%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -7806,9 +7810,11 @@
                 "bodies": [
                   "fcstd:model:body#DressupBase:Shape:DressupBase.Shape.brp:34%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -7825,9 +7831,11 @@
                 "bodies": [
                   "fcstd:model:body#ExtrusionProfile:Shape:ExtrusionProfile.Shape.brp:9%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -7981,9 +7989,11 @@
                 "bodies": [
                   "fcstd:model:body#HoleBase:Shape:HoleBase.Shape.brp:34%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -8201,9 +8211,11 @@
                 "bodies": [
                   "fcstd:model:body#LoftSectionA:Shape:LoftSectionA.Shape.brp:3%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -8220,9 +8232,11 @@
                 "bodies": [
                   "fcstd:model:body#LoftSectionB:Shape:LoftSectionB.Shape.brp:3%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -8313,9 +8327,11 @@
                 "bodies": [
                   "fcstd:model:body#MirrorBase:Shape:MirrorBase.Shape.brp:13%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -8724,9 +8740,11 @@
                 "bodies": [
                   "fcstd:model:body#SweepSection:Shape:SweepSection.Shape.brp:3%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -8743,9 +8761,11 @@
                 "bodies": [
                   "fcstd:model:body#SweepSpine:Shape:SweepSpine.Shape.brp:6%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -8936,9 +8956,11 @@
                 "bodies": [
                   "fcstd:model:body#ThicknessBase:Shape:ThicknessBase.Shape.brp:34%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }

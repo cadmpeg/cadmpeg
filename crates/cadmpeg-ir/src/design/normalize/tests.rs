@@ -40,9 +40,10 @@ use crate::design::dimension::Dimension;
 use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
-use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
 use crate::design::names::NameKind;
 use crate::design::ops::datum::{Datum, DatumElement};
+use crate::design::options::NativeOption;
 use crate::design::parameter::{DesignParameter, ParameterDefinition, Tolerance};
 use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::design::scope::DesignScope;
@@ -595,6 +596,42 @@ fn other_texts_take_their_arms() {
             &ToleranceZoneForm::Spherical,
             &ToleranceZoneForm::Other("square".to_owned()),
         ]
+    );
+}
+
+/// A selection that either map of a stored feature's options holds takes the
+/// spelling of every other selection.
+#[test]
+fn a_selection_in_a_stored_features_options_is_normalized() {
+    let spelled = |picks| {
+        BTreeMap::from([(
+            crate::codec_name!("fcstd:Context"),
+            NativeOption::List(vec![NativeOption::OrderedSelection(Selection {
+                at: Anchor::Input,
+                picks,
+                native: None,
+            })]),
+        )])
+    };
+    let one_term = || spelled(rule(vec![explicit(vec![xy_plane()])]));
+    let mut ir = document();
+    ir.design.features[1].definition.operation = FeatureOperation::Stored {
+        bodies: None,
+        tessellations: Vec::new(),
+        origin: StoredOrigin::Base {},
+        native_options: one_term(),
+        source_settings: one_term(),
+    };
+    normalize(&mut ir).unwrap();
+    assert_eq!(
+        ir.design.features[1].definition.operation,
+        FeatureOperation::Stored {
+            bodies: None,
+            tessellations: Vec::new(),
+            origin: StoredOrigin::Base {},
+            native_options: spelled(named(vec![xy_plane()])),
+            source_settings: spelled(named(vec![xy_plane()])),
+        }
     );
 }
 
