@@ -959,8 +959,7 @@ pub(in crate::families) fn try_decode_zero_entity(
                     (
                         ProceduralCurveDefinition::SurfaceCurve {
                             family: SurfaceCurveFamily::Parametric {
-                                context: IntcurveSupportContext::try_new(
-                                    [
+                                context: IntcurveSupportContext::without_discontinuities([
                                         IntcurveSupportSide {
                                             surface: Some(surface.clone()),
                                             pcurve: Some(pcurve.into()),
@@ -969,10 +968,7 @@ pub(in crate::families) fn try_decode_zero_entity(
                                             surface: None,
                                             pcurve: None,
                                         },
-                                    ],
-                                    parameter_range,
-                                    std::array::from_fn(|_| Vec::new()),
-                                )
+                                    ], parameter_range)
                                 .ok()?,
                                 tail: None,
                             },

@@ -3560,7 +3560,9 @@ fn emit_carrier_curve(
                                 embedded.parameter_range,
                                 embedded.discontinuities,
                             )?,
-                            discontinuity_flag,
+                            asm: Some(cadmpeg_ir::geometry::procedural_curves::IntersectionAsm {
+                                discontinuity_flag,
+                            }),
                             cache: None,
                         }
                     }

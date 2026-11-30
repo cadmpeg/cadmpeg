@@ -917,7 +917,7 @@ fn assert_completed_intersection_support_lane(present_fin: bool) {
                             [Vec::new(), Vec::new(), Vec::new()],
                         )
                         .unwrap(),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
@@ -1082,7 +1082,7 @@ fn ext11_uv_completion_runs_after_support_incidence_resolution() {
                     let mut sides = previous.sides().clone();
                     let range = previous.parameter_range().endpoints();
                     let discontinuities =
-                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities().expect("stated discontinuities"));
                     {
                         let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                             &mut sides;
@@ -1156,7 +1156,7 @@ fn analytic_uv_completion_fills_missing_intersection_support_lanes() {
                     let mut sides = previous.sides().clone();
                     let range = previous.parameter_range().endpoints();
                     let discontinuities =
-                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities().expect("stated discontinuities"));
                     {
                         let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                             &mut sides;
@@ -1290,7 +1290,7 @@ fn support_uv_completion_uses_a_finite_serialized_lane_as_a_nurbs_seed() {
                             [Vec::new(), Vec::new(), Vec::new()],
                         )
                         .unwrap(),
-                        discontinuity_flag: false,
+                        asm: None,
                         cache: None,
                     },
                 ),
@@ -1474,7 +1474,7 @@ fn coupled_uv_completion_fills_both_missing_procedural_lanes_from_the_chart() {
                         [Vec::new(), Vec::new(), Vec::new()],
                     )
                     .unwrap(),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
@@ -1678,7 +1678,7 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
                 let mut sides = previous.sides().clone();
                 let range = previous.parameter_range().endpoints();
                 let discontinuities =
-                    cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+                    cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities().expect("stated discontinuities"));
                 {
                     let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                         &mut sides;
@@ -1703,7 +1703,7 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
                     let mut sides = previous.sides().clone();
                     let range = previous.parameter_range().endpoints();
                     let discontinuities =
-                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities().expect("stated discontinuities"));
                     {
                         let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                             &mut sides;
@@ -1794,7 +1794,7 @@ fn support_uv_completion_fills_a_lane_beside_a_failed_lane() {
                     let mut sides = previous.sides().clone();
                     let range = previous.parameter_range().endpoints();
                     let discontinuities =
-                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities().expect("stated discontinuities"));
                     {
                         let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                             &mut sides;

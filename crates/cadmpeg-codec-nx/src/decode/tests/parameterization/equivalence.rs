@@ -115,7 +115,7 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
                         [Vec::new(), Vec::new(), Vec::new()],
                     )
                     .unwrap(),
-                discontinuity_flag: false,
+                asm: None,
                 cache: None,
             },
         ),

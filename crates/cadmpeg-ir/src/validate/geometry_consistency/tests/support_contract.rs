@@ -263,7 +263,7 @@ fn reversed_curve_on_a_symmetric_interval_meets_its_contract() {
     .unwrap();
     ir.geometry.procedural_curves[0].replace_definition(ProceduralCurveDefinition::Intersection {
         context,
-        discontinuity_flag: false,
+        asm: None,
         cache: None,
     });
     using_edge(&mut ir, [-1.0, 1.0]);
@@ -326,7 +326,7 @@ fn curve_fit_above_the_support_fit_sets_the_allowance() {
     let context = family.context().clone();
     ir.geometry.procedural_curves[0].replace_definition(ProceduralCurveDefinition::Intersection {
         context,
-        discontinuity_flag: false,
+        asm: None,
         cache: None,
     });
     ir.geometry.procedural_curves[0]

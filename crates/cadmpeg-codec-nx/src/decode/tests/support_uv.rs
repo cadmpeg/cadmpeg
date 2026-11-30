@@ -72,7 +72,7 @@ fn invalidation_preserves_lanes_with_a_prior_validation_proof() {
                         let mut sides = previous.sides().clone();
                         let range = previous.parameter_range().endpoints();
                         let discontinuities =
-                            cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+                            cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities().expect("stated discontinuities"));
                         {
                             let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                                 &mut sides;
@@ -463,7 +463,7 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
                         [Vec::new(), Vec::new(), Vec::new()],
                     )
                     .unwrap(),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),

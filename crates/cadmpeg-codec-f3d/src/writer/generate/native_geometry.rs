@@ -5429,7 +5429,7 @@ pub(crate) fn native_procedural_curve(
     }
     if let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
         context,
-        discontinuity_flag,
+        asm,
         ..
     } = procedural.definition()
     {
@@ -5437,7 +5437,8 @@ pub(crate) fn native_procedural_curve(
         bytes.push(0x0f);
         native_ident(bytes, "int_int_cur")?;
         native_intcurve_support_context(bytes, target, context)?;
-        bytes.push(native_bool(*discontinuity_flag));
+        // The Fusion record always carries the boolean. An unstated ASM form is that record with false.
+        bytes.push(native_bool(asm.is_some_and(|form| form.discontinuity_flag)));
         native_nurbs_curve(bytes, solved_cache)?;
         write_cache_fit_tolerance(bytes);
         bytes.push(0x10);
@@ -6405,17 +6406,7 @@ fn native_intcurve_support_context(
     for value in context.parameter_range().endpoints() {
         native_f64(bytes, value);
     }
-    for discontinuities in context.discontinuities() {
-        native_i64(
-            bytes,
-            i64::try_from(discontinuities.len()).map_err(|_| {
-                CodecError::NotImplemented("discontinuity count exceeds i64".into())
-            })?,
-        );
-        for value in discontinuities {
-            native_f64(bytes, value.get());
-        }
-    }
+    write_intcurve_discontinuities(bytes, context.discontinuities())?;
     Ok(())
 }
 
@@ -6480,7 +6471,18 @@ fn native_law_version_context(
     for bound in parameter_range {
         native_optional_f64(bytes, bound.map(cadmpeg_ir::scalar::FiniteReal::get));
     }
-    for discontinuities in context.discontinuities() {
+    write_intcurve_discontinuities(bytes, context.discontinuities())?;
+    Ok(())
+}
+
+/// The Fusion intcurve record always carries three discontinuity arrays.
+/// An unstated list is that record with three empty arrays.
+fn write_intcurve_discontinuities(
+    bytes: &mut Vec<u8>,
+    lanes: Option<&[Vec<cadmpeg_ir::scalar::FiniteReal>; 3]>,
+) -> Result<(), CodecError> {
+    let empty = [Vec::new(), Vec::new(), Vec::new()];
+    for discontinuities in lanes.unwrap_or(&empty) {
         native_i64(
             bytes,
             i64::try_from(discontinuities.len()).map_err(|_| {
@@ -6893,17 +6895,7 @@ fn native_cache_first_curve_context(
     for value in form.solved_range {
         native_optional_f64(bytes, value);
     }
-    for discontinuities in context.discontinuities() {
-        native_i64(
-            bytes,
-            i64::try_from(discontinuities.len()).map_err(|_| {
-                CodecError::NotImplemented("discontinuity count exceeds i64".into())
-            })?,
-        );
-        for value in discontinuities {
-            native_f64(bytes, value.get());
-        }
-    }
+    write_intcurve_discontinuities(bytes, context.discontinuities())?;
     native_i64(bytes, form.extension);
     Ok(())
 }

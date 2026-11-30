@@ -1953,7 +1953,7 @@ fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
         .expect("valid support context");
         let definition = ProceduralCurveDefinition::Intersection {
             context,
-            discontinuity_flag: false,
+            asm: None,
             cache: None,
         };
         edits

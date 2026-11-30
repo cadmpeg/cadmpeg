@@ -110,10 +110,9 @@ impl IntcurveSupportContext {
             reversed_side(&self.sides[0])?,
             reversed_side(&self.sides[1])?,
         ];
-        let discontinuities = self
-            .discontinuities
-            .clone()
-            .map(|values| values.into_iter().rev().map(FiniteReal::negated).collect());
+        let discontinuities = self.discontinuities.clone().map(|lanes| {
+            lanes.map(|values| values.into_iter().rev().map(FiniteReal::negated).collect())
+        });
         Some(Self {
             sides,
             parameter_range,

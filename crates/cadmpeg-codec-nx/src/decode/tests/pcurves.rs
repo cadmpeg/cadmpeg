@@ -1649,7 +1649,7 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
                     [Vec::new(), Vec::new(), Vec::new()],
                 )
                 .unwrap(),
-                discontinuity_flag: false,
+                asm: None,
                 cache: Some(
                     cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(2.0)
                         .expect("fit tolerance"),

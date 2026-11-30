@@ -4707,7 +4707,7 @@ mod tests {
                 ProceduralCurve::new(
                     procedural_id,
                     ProceduralCurveDefinition::Intersection {
-                        context: IntcurveSupportContext::try_new(
+                        context: IntcurveSupportContext::without_discontinuities(
                             [
                                 IntcurveSupportSide {
                                     surface: Some(known_surface),
@@ -4719,10 +4719,9 @@ mod tests {
                                 },
                             ],
                             [0.0, 1.0],
-                            [Vec::new(), Vec::new(), Vec::new()],
                         )
                         .unwrap(),
-                        discontinuity_flag: false,
+                        asm: None,
                         cache: None,
                     },
                 ),

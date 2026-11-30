@@ -1309,7 +1309,7 @@ fn add_procedural_curve(
         construction.clone(),
         ProceduralCurveDefinition::Intersection {
             context,
-            discontinuity_flag: false,
+            asm: None,
             cache: None,
         },
     ));

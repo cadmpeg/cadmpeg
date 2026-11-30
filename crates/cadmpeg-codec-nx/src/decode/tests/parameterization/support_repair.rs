@@ -35,7 +35,7 @@ fn a_support_lane_whose_solved_value_equals_the_null_value_is_complete() {
                     let mut sides = previous.sides().clone();
                     let range = previous.parameter_range().endpoints();
                     let discontinuities =
-                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities().expect("stated discontinuities"));
                     {
                         let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                             &mut sides;
@@ -128,7 +128,7 @@ fn analytic_uv_completion_replaces_a_finite_mismatched_support_lane() {
                     let mut sides = previous.sides().clone();
                     let range = previous.parameter_range().endpoints();
                     let discontinuities =
-                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities().expect("stated discontinuities"));
                     {
                         let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                             &mut sides;

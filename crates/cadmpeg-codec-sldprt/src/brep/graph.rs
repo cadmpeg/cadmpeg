@@ -2154,7 +2154,7 @@ fn attach_surface_curve(
         return Ok(());
     }
     let context = surface.and_then(|surface| {
-        IntcurveSupportContext::try_new(
+        IntcurveSupportContext::without_discontinuities(
             [
                 IntcurveSupportSide {
                     surface: Some(surface),
@@ -2166,7 +2166,6 @@ fn attach_surface_curve(
                 },
             ],
             parameter_range,
-            [Vec::new(), Vec::new(), Vec::new()],
         )
         .ok()
     });

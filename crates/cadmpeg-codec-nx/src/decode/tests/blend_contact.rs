@@ -1306,7 +1306,7 @@ fn reverse_blend_contact_transfers_a_boundary_sample_to_its_support() {
                         [Vec::new(), Vec::new(), Vec::new()],
                     )
                     .unwrap(),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),

@@ -208,7 +208,7 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     [Vec::new(), Vec::new(), Vec::new()],
                 )
                 .unwrap(),
-                discontinuity_flag: false,
+                asm: None,
                 cache: Some(
                     cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(0.75)
                         .expect("fit tolerance"),
@@ -349,7 +349,7 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     let mut sides = previous.sides().clone();
                     let range = previous.parameter_range().endpoints();
                     let discontinuities =
-                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities().expect("stated discontinuities"));
                     {
                         let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                             &mut sides;
@@ -509,7 +509,7 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                         [Vec::new(), Vec::new(), Vec::new()],
                     )
                     .unwrap(),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),

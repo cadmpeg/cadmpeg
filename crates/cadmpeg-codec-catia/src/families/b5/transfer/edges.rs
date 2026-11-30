@@ -128,12 +128,7 @@ pub(super) fn b5_edge_support_definition(
         let (geometry, _, _) = pcurves.get(pcurve)?;
         side.pcurve = Some(SupportPcurve::new(geometry.clone(), mapped_range));
     }
-    let context = IntcurveSupportContext::try_new(
-        sides,
-        parameter_range,
-        std::array::from_fn(|_| Vec::new()),
-    )
-    .ok();
+    let context = IntcurveSupportContext::without_discontinuities(sides, parameter_range).ok();
     let context = context?;
     if supports.len() == 2 && supports[0].0 != supports[1].0 {
         Some((
@@ -141,7 +136,7 @@ pub(super) fn b5_edge_support_definition(
             "two_surface_pcurve_intersection",
             ProceduralCurveDefinition::Intersection {
                 context,
-                discontinuity_flag: false,
+                asm: None,
                 cache: None,
             },
         ))

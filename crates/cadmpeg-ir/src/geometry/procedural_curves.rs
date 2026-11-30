@@ -541,6 +541,20 @@ pub enum DeformableCurveSource {
     },
 }
 
+/// ASM intersection record: the boolean that follows the discontinuity arrays.
+///
+/// `None` on [`ProceduralCurveDefinition::Intersection`] means the source did
+/// not state that record. A stated `false` stays `false`.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
+)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct IntersectionAsm {
+    /// Native boolean following the discontinuity arrays.
+    pub discontinuity_flag: bool,
+}
+
 /// Neutral semantics for a procedural curve.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -579,8 +593,9 @@ pub enum ProceduralCurveDefinition {
     Intersection {
         /// Shared surfaces, UV curves, interval, and discontinuity metadata.
         context: IntcurveSupportContext,
-        /// Native boolean following the discontinuity arrays.
-        discontinuity_flag: bool,
+        /// ASM intersection record. `None` means the source did not state one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asm: Option<IntersectionAsm>,
         /// Solved-cache fit contract this construction states itself.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cache: Option<LegacyCache>,
@@ -696,7 +711,12 @@ pub(super) enum ProceduralCurveDefinitionWire {
     Helix(HelixCurveConstruction),
     Intersection {
         context: IntcurveSupportContext,
-        discontinuity_flag: bool,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_asm"
+        )]
+        asm: Option<IntersectionAsm>,
         /// Solved-cache fit contract this construction states itself.
         #[serde(
             default,
@@ -883,6 +903,7 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(deserialize_blend_surface, SurfaceId, "blend_surface");
 cadmpeg_core::named_optional_field!(deserialize_fit_tolerance, FitTolerance, "fit_tolerance");
+cadmpeg_core::named_optional_field!(deserialize_asm, IntersectionAsm, "asm");
 
 /// A surface curve states its fit tolerance once: the scalar, or the
 /// cache-first tail, not both.

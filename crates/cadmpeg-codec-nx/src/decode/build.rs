@@ -1388,13 +1388,12 @@ pub(super) fn try_decode_geometry(
                         .map(|uv| (uv, parameters.as_slice())),
                 )?;
                 ProceduralCurveDefinition::Intersection {
-                    context: IntcurveSupportContext::try_new(
+                    context: IntcurveSupportContext::without_discontinuities(
                         [first, second],
                         charted.samples.parameter_range(),
-                        [Vec::new(), Vec::new(), Vec::new()],
                     )
                     .map_err(cadmpeg_core::CodecError::malformed)?,
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 }
             } else if let Some(construction) = uncharted {

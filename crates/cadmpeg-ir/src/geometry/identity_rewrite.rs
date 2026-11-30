@@ -38,7 +38,8 @@ use super::lofts::{
 };
 use super::procedural_curves::{
     CompoundComponent, CompoundCurveConstruction, DeformableCurveData, DeformableCurveSource,
-    DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve, VectorOffsetRoles,
+    DirectedParameterRange, IntersectionAsm, ProceduralCurveDefinition, SupportPcurve,
+    VectorOffsetRoles,
 };
 use super::procedural_surfaces::{
     ExactSpline, ProceduralSurfaceDefinition, SplineSurfaceParameters, TaperSurfaceKind,
@@ -185,6 +186,7 @@ rewrite_enum!(InlineSurface, []; {
     Transformed {basis, transform},
 });
 rewrite_record!(InlineTSplineSubtransform, []; {program, separator, values});
+rewrite_record!(IntersectionAsm, []; {discontinuity_flag});
 rewrite_record!(IntcurveSupportContext, []; {sides, parameter_range, discontinuities});
 rewrite_record!(IntcurveSupportSide, []; {surface, pcurve});
 rewrite_record!(LawCurveVersionForm, []; {stamp, post_enum, parameter_range});
@@ -256,7 +258,7 @@ rewrite_enum!(ProceduralCurveDefinition, []; {
     Law {context, version, extension, primary, additional, cache},
     Compound(field0),
     Helix(field0),
-    Intersection {context, discontinuity_flag, cache},
+    Intersection {context, asm, cache},
     TolerantIntersection {construction, parameterization, cache},
     ThreeSurfaceIntersection(field0),
     SurfaceCurve {family, fit_tolerance},

@@ -90,6 +90,12 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
     (
         "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
         "ProceduralCurveDefinition",
+        "asm",
+        "ProceduralCurveDefinitionWire::Intersection",
+    ),
+    (
+        "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
+        "ProceduralCurveDefinition",
         "cache",
         "ProceduralCurveDefinitionWire::Intersection",
     ),

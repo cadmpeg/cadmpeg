@@ -1230,7 +1230,7 @@ fn conic_extrusion_unbound_support_has_one_loss_per_native_pcurve() {
                 ProceduralCurveId::mint("test:model:construction#0").unwrap(),
                 ProceduralCurveDefinition::Intersection {
                     context,
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ));

@@ -3386,7 +3386,7 @@ fn append_resolved_consolidated_surface_curves(
         let definition = if exact_side_count == 2 {
             ProceduralCurveDefinition::Intersection {
                 context,
-                discontinuity_flag: false,
+                asm: None,
                 cache: None,
             }
         } else {
@@ -4879,16 +4879,15 @@ mod tests {
                 )
                 .expect("identity grammar"),
                 ProceduralCurveDefinition::Intersection {
-                    context: IntcurveSupportContext::try_new(
+                    context: IntcurveSupportContext::without_discontinuities(
                         std::array::from_fn(|side| IntcurveSupportSide {
                             surface: Some(support_ids[side].clone()),
                             pcurve: None,
                         }),
                         [0.0, 1.0],
-                        std::array::from_fn(|_| Vec::new()),
                     )
                     .expect("valid IntcurveSupportContext fixture"),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
@@ -5209,16 +5208,15 @@ mod tests {
                 )
                 .expect("identity grammar"),
                 ProceduralCurveDefinition::Intersection {
-                    context: IntcurveSupportContext::try_new(
+                    context: IntcurveSupportContext::without_discontinuities(
                         std::array::from_fn(|side| IntcurveSupportSide {
                             surface: Some(support_ids[side].clone()),
                             pcurve: None,
                         }),
                         [0.0, 1.0],
-                        std::array::from_fn(|_| Vec::new()),
                     )
                     .expect("valid IntcurveSupportContext fixture"),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
@@ -5336,16 +5334,15 @@ mod tests {
                 )
                 .expect("identity grammar"),
                 ProceduralCurveDefinition::Intersection {
-                    context: IntcurveSupportContext::try_new(
+                    context: IntcurveSupportContext::without_discontinuities(
                         std::array::from_fn(|side| IntcurveSupportSide {
                             surface: Some(support_ids[side].clone()),
                             pcurve: None,
                         }),
                         [0.0, 1.0],
-                        std::array::from_fn(|_| Vec::new()),
                     )
                     .expect("valid IntcurveSupportContext fixture"),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
