@@ -701,7 +701,7 @@ impl Reader<'_, '_> {
                     for id in held {
                         self.charge(
                             id,
-                            "has other axes than the annotation on it, whose plane the presentation states",
+                            "has another normal than the annotation on it, whose plane the presentation states",
                         );
                     }
                 }

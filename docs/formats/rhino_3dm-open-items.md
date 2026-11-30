@@ -850,8 +850,8 @@ appearance from?
 (§18.1.1 and §20.3.1 of `rhino_3dm.md`). A dimension states its style
 reference as an option, and `dimension.style-unresolved` charges a modern
 style reference. A modern text states no text height or font, which its style
-gives. The rotation of a text in its plane, its horizontal direction, and its
-alignment stay in the native record.
+gives. The horizontal direction of a text and its alignment stay in the native
+record.
 
 **Need.** Close dimension-style references against every versioned
 dimension-style table grammar, and state the text height, font, and number
@@ -872,10 +872,10 @@ ratio of the detail it measures, in a file whose two units differ.
 
 ### AN-03. Annotations with no neutral shape
 
-**Question.** What neutral shape holds a page-space dimension that measures the
-page, a V2 annotation arrow, and an annotation of an instance definition?
+**Question.** What neutral shape holds the direction of a page-space dimension
+that measures its sheet along neither sheet axis, a V2 annotation arrow, and an annotation of an instance definition?
 
-**Known.** `measured` names the model or a view. A leader path needs a plane,
+**Known.** `along` names a sheet axis or a model direction. A leader path needs a plane,
 and an arrow is two points in space. An annotation that is a member of an
 instance definition is retained.
 

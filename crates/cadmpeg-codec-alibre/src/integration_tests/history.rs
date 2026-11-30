@@ -725,6 +725,32 @@ mod synthetic {
     }
 
     #[test]
+    fn a_global_bend_radius_of_zero_is_a_sharp_bend_and_a_negative_one_is_charged() {
+        for (value, stated) in [(0.0, true), (-0.5, false)] {
+            let mut history = sheet_metal_history(1.0);
+            let radius = history
+                .parameters
+                .iter_mut()
+                .find(|parameter| parameter.name == "AD_GlobalBendRadius")
+                .expect("radius");
+            radius.equation = None;
+            radius.value = value;
+            let (ir, losses) = project_of(&history);
+            let [rule] = ir.design.sheet_metal_rules.as_slice() else {
+                panic!("one rule");
+            };
+            assert_eq!(rule.bend.radius.is_some(), stated, "{value}");
+            assert_eq!(
+                losses.iter().any(|loss| loss.code
+                    == AlibreLossCode::HistorySheetMetalSettingsUnmapped.kind()
+                    && loss.message.contains("AD_GlobalBendRadius")),
+                !stated,
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
     fn an_equation_that_is_not_translated_is_charged_and_keeps_its_value() {
         let mut history = sheet_metal_history(1.0);
         history.parameters[3].equation = Some("AD_Thickness+1".to_owned());
