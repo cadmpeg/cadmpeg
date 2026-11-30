@@ -584,7 +584,7 @@ fn cylinder_plane_transfer_fixture(
                 [Vec::new(), Vec::new(), Vec::new()],
             )
             .unwrap(),
-            discontinuity_flag: false,
+            asm: None,
             cache: None,
         },
     ));
@@ -730,7 +730,7 @@ fn blend_contact_transfer_fixture(
                     [Vec::new(), Vec::new(), Vec::new()],
                 )
                 .unwrap(),
-                discontinuity_flag: false,
+                asm: None,
                 cache: None,
             },
         ),
@@ -753,7 +753,7 @@ fn blend_contact_transfer_fixture(
                 Some(spine),
                 BlendRadiusLaw::constant(2.0).unwrap(),
                 BlendCrossSection::Circular,
-                cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                None,
             )
             .unwrap(),
         ),
@@ -799,7 +799,7 @@ fn blend_contact_transfer_fixture(
                     [Vec::new(), Vec::new(), Vec::new()],
                 )
                 .unwrap(),
-                discontinuity_flag: false,
+                asm: None,
                 cache: Some(
                     cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(tolerance)
                         .expect("fit tolerance"),
@@ -897,7 +897,7 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
                     Some(spine),
                     BlendRadiusLaw::constant(2.0).unwrap(),
                     BlendCrossSection::Circular,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .unwrap(),
             ),
@@ -951,7 +951,7 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
                         [Vec::new(), Vec::new(), Vec::new()],
                     )
                     .unwrap(),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
@@ -1370,7 +1370,7 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
                     [Vec::new(), Vec::new(), Vec::new()],
                 )
                 .unwrap(),
-                discontinuity_flag: false,
+                asm: None,
                 cache: Some(
                     cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(0.25)
                         .expect("fit tolerance"),

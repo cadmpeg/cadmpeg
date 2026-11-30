@@ -337,16 +337,15 @@ mod tests {
                     ProceduralCurveId::mint("test:model:entity#report-intersection")
                         .expect("identity grammar"),
                     ProceduralCurveDefinition::Intersection {
-                        context: IntcurveSupportContext::try_new(
+                        context: IntcurveSupportContext::without_discontinuities(
                             [None, None].map(|surface| IntcurveSupportSide {
                                 surface,
                                 pcurve: None,
                             }),
                             [0.0, 1.0],
-                            [Vec::new(), Vec::new(), Vec::new()],
                         )
                         .expect("support context"),
-                        discontinuity_flag: false,
+                        asm: None,
                         cache: None,
                     },
                 ),

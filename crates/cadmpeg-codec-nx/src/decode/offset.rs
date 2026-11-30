@@ -961,7 +961,7 @@ fn offset_support_control_hull_excludes_point(
                 else {
                     return false;
                 };
-                if definition.linear_support_extension() {
+                if definition.linear_support_extension() == Some(true) {
                     return false;
                 }
                 allowance += definition.distance().get().abs();
@@ -1000,7 +1000,7 @@ pub(super) fn offset_surface_parameters_with_tolerance_with_index_and_budget(
     };
     let support = definition_payload.support();
     let distance = definition_payload.distance().get();
-    let linear_extension = definition_payload.linear_support_extension();
+    let linear_extension = definition_payload.linear_support_extension() == Some(true);
     let domain = surface_parameter_domain_with_index(index, support, geometry_budget.ctx)?;
     let derivative_domain = (!linear_extension).then_some(domain).flatten();
     // The target lies on the offset carrier, so its distance from the base
@@ -1203,7 +1203,7 @@ pub(super) fn refine_offset_surface_parameters_with_index_and_budget(
     let ProceduralSurfaceDefinition::Offset(definition_payload) = procedural.definition() else {
         return Ok(None);
     };
-    let linear_extension = definition_payload.linear_support_extension();
+    let linear_extension = definition_payload.linear_support_extension() == Some(true);
     let domain = surface_parameter_domain_with_index(index, surface, geometry_budget.ctx)?;
     let derivative_domain = (!linear_extension).then_some(domain).flatten();
     let mut parameters = seed;
@@ -2944,18 +2944,11 @@ mod tests {
                 .push(cadmpeg_ir::geometry::ProceduralSurface::new(
                     construction,
                     ProceduralSurfaceDefinition::Offset(
-                        cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
+                        cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                             support,
-                            1.0,
-                            None,
-                            None,
-                            true,
-                            cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                                flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                                cache: None,
-                            },
+                            cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite distance"),
                         )
-                        .unwrap(),
+                        .with_linear_support_extension(true),
                     ),
                     None,
                 ));
@@ -3214,18 +3207,11 @@ mod tests {
             .push(cadmpeg_ir::geometry::ProceduralSurface::new(
                 construction,
                 ProceduralSurfaceDefinition::Offset(
-                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
+                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                         support,
-                        distance,
-                        None,
-                        None,
-                        true,
-                        cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                            cache: None,
-                        },
+                        cadmpeg_ir::scalar::FiniteReal::new(distance).expect("finite distance"),
                     )
-                    .expect("valid offset construction"),
+                    .with_linear_support_extension(true),
                 ),
                 None,
             ));

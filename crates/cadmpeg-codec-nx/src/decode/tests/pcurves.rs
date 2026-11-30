@@ -1586,10 +1586,9 @@ fn saved_offset_cache_retains_its_procedural_lineage() {
             cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                 support.clone(),
                 4.0,
-                Some(0),
-                Some(0),
-                false,
-                cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                    u_sense: 0,
+                    v_sense: 0,
                     flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                     cache: Some(
                         cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(0.0)
@@ -1647,7 +1646,7 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
                     [Vec::new(), Vec::new(), Vec::new()],
                 )
                 .unwrap(),
-                discontinuity_flag: false,
+                asm: None,
                 cache: Some(
                     cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(2.0)
                         .expect("fit tolerance"),
@@ -1735,10 +1734,9 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     support,
                     1.0,
-                    Some(0),
-                    Some(0),
-                    false,
-                    cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense: 0,
+                        v_sense: 0,
                         flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                         cache: None,
                     },

@@ -105,11 +105,6 @@
           "curve": "catia:consolidated:curve#1",
           "definition": {
             "context": {
-              "discontinuities": [
-                [],
-                [],
-                []
-              ],
               "parameter_range": [
                 0.0,
                 1.0
@@ -223,7 +218,6 @@
                 }
               ]
             },
-            "discontinuity_flag": false,
             "kind": "intersection"
           },
           "id": "catia:consolidated:construction#0"

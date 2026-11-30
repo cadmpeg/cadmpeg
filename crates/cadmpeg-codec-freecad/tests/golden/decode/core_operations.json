@@ -32664,9 +32664,6 @@
         },
         {
           "definition": {
-            "cache": {
-              "kind": "legacy"
-            },
             "direction": {
               "x": 0.7071067811865475,
               "y": 0.0,
