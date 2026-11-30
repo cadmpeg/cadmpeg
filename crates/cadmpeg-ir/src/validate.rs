@@ -176,7 +176,7 @@ fn validate_model_with_index<'ir>(
     point_clouds::check_point_clouds(ir, &mut findings);
     check_presentation(ids, &mut findings);
     appearance_attributes::check_appearance_attributes_with(ir, ids, &doc_records, &mut findings);
-    drawings::check_drawings_with(ir, ids, &doc_records, &mut findings);
+    drawings::check_drawings(ir, ids, &mut findings);
     semantic_annotations::check_semantic_annotations_with(ir, ids, &doc_records, &mut findings);
     referential_integrity::check_typed_references_with(
         ctx,

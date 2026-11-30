@@ -40,6 +40,8 @@ pub(crate) enum FreecadLossCode {
     DrawingStyleNotTransferred,
     /// Caption text has no normalized page position.
     CaptionNotTransferred,
+    /// A stored drawing fact has no member of the drawing record.
+    DrawingFactUnstated,
     /// Persisted drawing content remains native.
     DrawingSheetNotTransferred,
     /// Persisted drawing content remains native.
@@ -214,6 +216,7 @@ impl FreecadLossCode {
             Self::DimensionAnchorsNotTransferred => "annotation.dimension-anchors-not-transferred",
             Self::DrawingStyleNotTransferred => "drawing.style-not-transferred",
             Self::CaptionNotTransferred => "drawing.caption-not-transferred",
+            Self::DrawingFactUnstated => "drawing.fact-unstated",
             Self::DrawingSheetNotTransferred => "drawing.sheet-not-transferred",
             Self::DrawingTitleBlockNotTransferred => "drawing.title-block-not-transferred",
             Self::DrawingCosmeticEdgeNotTransferred => "drawing.cosmetic-edge-not-transferred",
@@ -317,6 +320,7 @@ impl FreecadLossCode {
             | Self::DimensionAnchorsNotTransferred
             | Self::DrawingStyleNotTransferred
             | Self::CaptionNotTransferred
+            | Self::DrawingFactUnstated
             | Self::DrawingSheetNotTransferred
             | Self::DrawingTitleBlockNotTransferred
             | Self::DrawingCosmeticEdgeNotTransferred
@@ -385,6 +389,7 @@ impl FreecadLossCode {
             | Self::DimensionAnchorsNotTransferred
             | Self::DrawingStyleNotTransferred
             | Self::CaptionNotTransferred
+            | Self::DrawingFactUnstated
             | Self::DrawingSheetNotTransferred
             | Self::DrawingTitleBlockNotTransferred
             | Self::DrawingCosmeticEdgeNotTransferred
@@ -505,6 +510,7 @@ mod tests {
                 "annotation.dimension-anchors-not-transferred",
                 "drawing.style-not-transferred",
                 "drawing.caption-not-transferred",
+                "drawing.fact-unstated",
                 "drawing.sheet-not-transferred",
                 "drawing.title-block-not-transferred",
                 "drawing.cosmetic-edge-not-transferred",

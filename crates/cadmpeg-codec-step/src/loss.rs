@@ -140,18 +140,8 @@ pub(crate) enum StepLossCode {
     SurfaceTransparencyConflict,
     /// A surface side style lists a transparency outside a rendering.
     SurfaceTransparencyMisplaced,
-    /// A drawing relationship references a source-typed record without identity.
-    DrawingRelationshipUntypedTarget,
-    /// A drawing relationship references a source record with multiple identities.
-    DrawingRelationshipTargetAmbiguous,
-    /// A drawing sheet usage has no resolvable drawing revision.
-    DrawingSheetRevisionUnresolved,
-    /// A drawing revision usage has no resolvable sheet revision.
-    DrawingRevisionSheetUnresolved,
-    /// A draughting model association references a typed semantic definition without identity.
-    DraughtingSemanticDefinitionUntyped,
-    /// A draughting model association references a source-typed item without identity.
-    DraughtingAssociatedItemUntyped,
+    /// A drawing record does not state everything its source record lists.
+    DrawingFactUnstated,
     /// A body-representation tessellation item does not bind to exactly one decoded body.
     TessellationItemBodyUnresolved,
     /// A tessellation item lacks an exact body-container or tessellated-representation declaration.
@@ -531,14 +521,7 @@ impl StepLossCode {
             Self::SurfaceSideInvalid => "presentation.surface-side-invalid",
             Self::SurfaceTransparencyConflict => "presentation.surface-transparency-conflict",
             Self::SurfaceTransparencyMisplaced => "presentation.surface-transparency-misplaced",
-            Self::DrawingRelationshipUntypedTarget => "drawing.relationship-untyped-target",
-            Self::DrawingRelationshipTargetAmbiguous => "drawing.relationship-target-ambiguous",
-            Self::DrawingSheetRevisionUnresolved => "drawing.sheet-revision-unresolved",
-            Self::DrawingRevisionSheetUnresolved => "drawing.revision-sheet-unresolved",
-            Self::DraughtingSemanticDefinitionUntyped => {
-                "drawing.draughting-semantic-definition-untyped"
-            }
-            Self::DraughtingAssociatedItemUntyped => "drawing.draughting-associated-item-untyped",
+            Self::DrawingFactUnstated => "drawing.fact-unstated",
             Self::TessellationItemBodyUnresolved => "tessellation.item-body-unresolved",
             Self::TessellationItemUndeclared => "tessellation.item-undeclared",
             Self::TessellationPlacementUnresolved => "tessellation.placement-unresolved",
@@ -782,9 +765,7 @@ impl StepLossCode {
             | Self::SurfaceSideInvalid
             | Self::SurfaceTransparencyConflict
             | Self::SurfaceTransparencyMisplaced
-            | Self::DrawingRelationshipUntypedTarget
-            | Self::DraughtingSemanticDefinitionUntyped
-            | Self::DraughtingAssociatedItemUntyped
+            | Self::DrawingFactUnstated
             | Self::ProductNonPartKind
             | Self::ProductBomPropertyOmitted
             | Self::OccurrenceNoWritableProduct
@@ -868,9 +849,6 @@ impl StepLossCode {
             | Self::EdgeNoSurfaceOrCurveForPcurve
             | Self::PcurveAssociationAmbiguous
             | Self::PcurveCandidatesCarrierUnresolved
-            | Self::DrawingRelationshipTargetAmbiguous
-            | Self::DrawingSheetRevisionUnresolved
-            | Self::DrawingRevisionSheetUnresolved
             | Self::TessellationItemBodyUnresolved
             | Self::TessellationItemUndeclared
             | Self::TessellationPlacementUnresolved
@@ -1065,12 +1043,7 @@ mod tests {
                 "presentation.surface-side-invalid",
                 "presentation.surface-transparency-conflict",
                 "presentation.surface-transparency-misplaced",
-                "drawing.relationship-untyped-target",
-                "drawing.relationship-target-ambiguous",
-                "drawing.sheet-revision-unresolved",
-                "drawing.revision-sheet-unresolved",
-                "drawing.draughting-semantic-definition-untyped",
-                "drawing.draughting-associated-item-untyped",
+                "drawing.fact-unstated",
                 "tessellation.item-body-unresolved",
                 "tessellation.item-undeclared",
                 "tessellation.placement-unresolved",

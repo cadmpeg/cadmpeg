@@ -4,6 +4,8 @@
 //! Helpers hand-build `.prt` byte images. They construct raw bytes only;
 //! decode and owner tests own the assertions.
 
+pub(crate) mod general_tolerance;
+
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::Exactness;
 

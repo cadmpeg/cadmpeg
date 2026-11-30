@@ -3,12 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::drawings::Drawing;
 use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::{CurveId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Edge, Face, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::NonzeroVector;
 
 use crate::brep::TextCurve;
 
@@ -61,12 +61,17 @@ impl<'a> Sources<'a> {
     }
 
     /// Project the edges of the objects `owners` names into `view`.
-    pub(super) fn project(&self, view: &Drawing, owners: &[&str]) -> Option<Projection> {
+    pub(super) fn project(
+        &self,
+        direction: &NonzeroVector<3>,
+        x_direction: &NonzeroVector<3>,
+        owners: &[&str],
+    ) -> Option<Projection> {
         if !self.complete || owners.is_empty() {
             return None;
         }
-        let normal = Vector3::from(*view.direction?.as_raw()).unit()?;
-        let horizontal = Vector3::from(*view.x_direction?.as_raw());
+        let normal = Vector3::from(*direction.as_raw()).unit()?;
+        let horizontal = Vector3::from(*x_direction.as_raw());
         let horizontal = (horizontal - normal.scale(normal.dot(horizontal))).unit()?;
         let vertical = normal.cross(horizontal);
         for surface in &self.surfaces {
