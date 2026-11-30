@@ -171,7 +171,7 @@ fn loss(report: &mut Report, subject: &str, reason: &str, has_step: bool, code: 
 pub(super) fn part_studio_bodies(model: &mut Model) {
     use cadmpeg_ir::products::owner;
     let rows = &model.ir.model;
-    if rows.occurrences.len() < 2 || !rows.assembly_joints.is_empty() {
+    if rows.occurrences.len() < 2 {
         return;
     }
     let owner = rows

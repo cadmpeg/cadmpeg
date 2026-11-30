@@ -1641,11 +1641,7 @@ pub(crate) fn append_design_losses(
                         })
                         || target_transform.is_none()
                 }
-                FeatureOperation::AssemblyJoint { joint } => !ir
-                    .model
-                    .assembly_joints
-                    .iter()
-                    .any(|candidate| candidate.id == *joint),
+                FeatureOperation::AssemblyJoint {} => false,
                 FeatureOperation::ReferenceImage { asset, .. }
                 | FeatureOperation::Decal { asset, .. } => !ir
                     .model

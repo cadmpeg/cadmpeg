@@ -41,10 +41,11 @@ fn assert_compact_slider(
     };
     use crate::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointMotion};
     use crate::records::feature::scope::DesignScopePayloadMut;
+    use crate::records::feature::scope_joint::{JointForm, OperandContainer};
     use crate::records::identity::Located;
     use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
     use cadmpeg_ir::ids::ProductDefinitionId;
-    use cadmpeg_ir::products::{JointOperands, Occurrence, OperandContainer, PairedJointKind};
+    use cadmpeg_ir::products::Occurrence;
     use cadmpeg_ir::transform::Transform;
 
     let mut bytes = Vec::new();
@@ -325,28 +326,19 @@ fn assert_compact_slider(
     let [joint] = projected.joints.as_slice() else {
         panic!("one As-built joint");
     };
-    let JointOperands::Pair {
-        kind:
-            PairedJointKind::Slider {
-                translation_offset: Some(offset),
-                ..
-            },
-        connectors,
-        ..
-    } = joint.operands()
-    else {
+    let JointForm::Slider { offset } = &joint.form else {
         panic!("qualified slider");
     };
     assert!(offset
         .iter()
         .zip([10.0, 20.0, 30.0])
         .all(|(actual, expected)| (actual.get() - expected).abs() < f64::EPSILON));
-    assert!(connectors.iter().zip(&occurrences).all(|(connector, expected)| {
+    assert!(joint.connectors.iter().zip(&occurrences).all(|(connector, expected)| {
         matches!(&connector.operand.container, OperandContainer::Occurrence { occurrence, .. }
             if occurrence == &crate::ids::neutral_component_occurrence_id(&expected.occurrence_guid))
     }));
     let expected_x = if ordinary_locator { 25.0 } else { 0.0 };
-    assert!((connectors[0].frame.rows()[0][3] - expected_x).abs() < f64::EPSILON);
+    assert!((joint.connectors[0].frame.rows()[0][3] - expected_x).abs() < f64::EPSILON);
     assert_eq!(
         crate::test_support::loss_codes(&projected.losses),
         [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()],
