@@ -8,14 +8,14 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::check::Check;
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::{Body, BodyKind};
 
 use super::*;
 use crate::native::features::FeatureBooleanKind;
 use crate::native::operation::{
     ArrangementRecord, BodyOperand, DatumKind, Extrude, ExtrudeForm, Operation, ParameterUse,
-    SketchRecord, WaveSource,
+    SketchEntityKind, SketchEntityRecord, SketchRecord, WaveSource,
 };
 
 /// The operation `key` of a feature history.
@@ -30,13 +30,23 @@ pub(super) fn operation(key: &str, label: &str, definition: Definition) -> Opera
     }
 }
 
-fn sketch(key: &str) -> Operation {
+pub(super) fn sketch(key: &str) -> Operation {
     let record = SketchRecord {
         id: SketchId::mint(format!("nx:feature-history:sketch#{key}")).expect("id"),
         native_ref: format!("nx:feature-history:operation-label#{key}"),
         entities: Vec::new(),
     };
     operation(key, "SKETCH", Definition::Sketch(record))
+}
+
+/// A native entity of a sketch.
+pub(super) fn entity(key: &str) -> SketchEntityRecord {
+    SketchEntityRecord {
+        id: SketchEntityId::mint(format!("nx:feature-history:sketch-entity#{key}")).expect("id"),
+        kind: SketchEntityKind::CoordinatePair,
+        native_ref: format!("nx:feature-history:point#{key}"),
+        source_offset: 0,
+    }
 }
 
 fn native(key: &str, label: &str) -> Operation {
@@ -95,7 +105,7 @@ fn stated(operation: Operation) -> CadIr {
     ir
 }
 
-fn arrangement(ordinal: u32, name: &str, active: bool) -> ArrangementRecord {
+pub(super) fn arrangement(ordinal: u32, name: &str, active: bool) -> ArrangementRecord {
     ArrangementRecord {
         id: ArrangementId::mint(format!("nx:arrangements:arrangement#{ordinal}")).expect("id"),
         name: name.to_owned(),
@@ -534,10 +544,16 @@ fn an_unnamed_record_charges_a_loss_naming_it() {
         .collect::<Vec<_>>();
     assert_eq!(
         charged,
-        [(
-            NxLossCode::ParameterUnnamed.kind(),
-            "NX expression nx:om-entry-0:parameter#p2 stores a blank name and has no design record."
-        )]
+        [
+            (
+                NxLossCode::ParameterUnnamed.kind(),
+                "NX expression nx:om-entry-0:parameter#p2 stores a blank name and has no design record."
+            ),
+            (
+                NxLossCode::ConfigurationStateUnresolved.kind(),
+                "The decoder reads no component suppression and no positioning of the 3 NX arrangement(s)."
+            ),
+        ]
     );
     assert_eq!(design_findings(&ir), Vec::<String>::new());
 }
@@ -603,7 +619,8 @@ fn arrangements_are_positional_and_the_active_one_is_in_force() {
         .arrangements
         .iter()
         .all(|arrangement| arrangement.kind.is_none()
-            && arrangement.overrides == Overrides::default()));
+            && arrangement.overrides == Overrides::default()
+            && arrangement.unstated == Some(Unstated::Members)));
     assert_eq!(
         ir.design.scopes[0]
             .active_arrangements

@@ -12,7 +12,7 @@ use cadmpeg_ir::design::options::{BooleanOp, NativeOptions};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection, SetSelection};
 
-use super::{pick, selected, sheet_output, unread, Stated};
+use super::{pick, selected, sheet_output, unread, Operands, Stated};
 use crate::native::features::FeatureBooleanKind;
 use crate::native::operation::BodyOperand;
 
@@ -42,6 +42,13 @@ pub(super) fn combine(
     tools: &BodyOperand,
 ) -> Stated {
     let current = matches!(tools, BodyOperand::Resolved { .. });
+    let operands = if current {
+        Operands::PartlyRead
+    } else if target.known().is_none() || tools.known().is_none() {
+        Operands::InputUnread
+    } else {
+        Operands::Read
+    };
     Stated::new(
         FeatureOperation::Combine(Box::new(Combine {
             target: Some(selection(target)),
@@ -56,7 +63,7 @@ pub(super) fn combine(
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         })),
-        current,
+        operands,
     )
 }
 
@@ -74,6 +81,15 @@ pub(super) fn split(targets: SetSelection, tools: SetSelection) -> FeatureOperat
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
+}
+
+/// `operation`, whose one operand is `operand`.
+pub(super) fn of(operand: &BodyOperand, operation: FeatureOperation) -> Stated {
+    if operand.known().is_none() {
+        Stated::input_unread(operation)
+    } else {
+        Stated::read(operation)
+    }
 }
 
 pub(super) fn delete(bodies: &BodyOperand) -> FeatureOperation {

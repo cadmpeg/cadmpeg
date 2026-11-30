@@ -88,7 +88,6 @@ mod canonical_uuid;
 mod container;
 mod decode;
 mod dialect;
-mod evaluation;
 mod framing;
 mod geometry;
 mod grouping;
@@ -113,11 +112,6 @@ const RETAINED_PARASOLID_STREAM_ID_PREFIX: &str = "nx:container:parasolid#";
 
 #[doc(hidden)]
 pub mod fuzz;
-
-#[doc(hidden)]
-pub use evaluation::{
-    saved_body_census_evidence, BodyCensusEvaluation, FeatureBoundary, UnsupportedBodyCensusReason,
-};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;

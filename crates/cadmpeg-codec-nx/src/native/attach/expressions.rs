@@ -130,7 +130,7 @@ pub(in crate::native) fn attach_expression_parameters(
             id: feature_id.clone(),
             ordinal,
             name: Some("NX expressions".to_string()),
-            suppressed: Some(false),
+            suppressed: None,
             dependencies: DistinctMembers::default(),
             source_properties: BTreeMap::new(),
             source_tag: Some("hostglobalvariables".to_string()),

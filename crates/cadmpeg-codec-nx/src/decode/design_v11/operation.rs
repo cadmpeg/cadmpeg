@@ -53,31 +53,43 @@ use crate::native::operation::{
 mod body;
 mod hole;
 
+/// How much of an operation the decoder reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Operands {
+    Read,
+    /// An input is a selection or a construction that states itself unread.
+    InputUnread,
+    /// The operation holds operands that the design operation leaves out.
+    PartlyRead,
+}
+
 /// The design operation of one NX operation.
 pub(super) struct Stated {
     pub(super) operation: FeatureOperation,
-    /// Whether the operation holds operands that the design operation leaves
-    /// out.
-    pub(super) unstated: bool,
+    pub(super) operands: Operands,
     /// The uses that an operand of the design operation states.
     pub(super) bound: BTreeSet<String>,
 }
 
 impl Stated {
-    const fn new(operation: FeatureOperation, unstated: bool) -> Self {
+    const fn new(operation: FeatureOperation, operands: Operands) -> Self {
         Self {
             operation,
-            unstated,
+            operands,
             bound: BTreeSet::new(),
         }
     }
 
     const fn read(operation: FeatureOperation) -> Self {
-        Self::new(operation, false)
+        Self::new(operation, Operands::Read)
+    }
+
+    const fn input_unread(operation: FeatureOperation) -> Self {
+        Self::new(operation, Operands::InputUnread)
     }
 
     const fn partly_read(operation: FeatureOperation) -> Self {
-        Self::new(operation, true)
+        Self::new(operation, Operands::PartlyRead)
     }
 }
 
@@ -123,9 +135,13 @@ pub(super) fn state(
             Stated::partly_read(body::split(body::selection(target), body::selection(tools)))
         }
         Definition::TrimSheet => Stated::partly_read(body::split(unread(), unread())),
-        Definition::DeleteBody { bodies } => Stated::read(body::delete(bodies)),
-        Definition::ExtractBody { source } => Stated::read(body::extract(body::selection(source))),
-        Definition::ExtractFace | Definition::CopyFace => Stated::read(body::extract(unread())),
+        Definition::DeleteBody { bodies } => body::of(bodies, body::delete(bodies)),
+        Definition::ExtractBody { source } => {
+            body::of(source, body::extract(body::selection(source)))
+        }
+        Definition::ExtractFace | Definition::CopyFace => {
+            Stated::input_unread(body::extract(unread()))
+        }
         Definition::LinkedFace(source) => linked_face(source.as_ref(), operation),
         Definition::Sew { bodies } => Stated::partly_read(body::knit(bodies)),
         Definition::Extrude(value) => Stated::partly_read(extrude(value)),
@@ -193,7 +209,7 @@ pub(super) fn state(
             near: None,
             trim: None,
         }),
-        Definition::Datum(kind) => Stated::read(FeatureOperation::Datum(Box::new(Datum {
+        Definition::Datum(kind) => Stated::input_unread(FeatureOperation::Datum(Box::new(Datum {
             element: match kind {
                 DatumKind::Plane => DatumElement::Plane(unread_construction()),
                 DatumKind::Axis => DatumElement::Axis(unread_construction()),
@@ -225,10 +241,12 @@ pub(super) fn state(
                 nearest: None,
             }))
         }
-        Definition::IntersectionCurve => Stated::read(curve(CurveDefinition::Intersection {
-            first: unread(),
-            second: unread(),
-        })),
+        Definition::IntersectionCurve => {
+            Stated::input_unread(curve(CurveDefinition::Intersection {
+                first: unread(),
+                second: unread(),
+            }))
+        }
         Definition::Loft | Definition::CurveMesh | Definition::FreeformSurface => {
             unresolved(OperationFamily::Loft)
         }
@@ -270,16 +288,18 @@ pub(super) fn state(
                 source_settings: NativeOptions::new(),
             })))
         }
-        Definition::MirrorFace => Stated::read(FeatureOperation::Pattern(Box::new(Pattern {
-            seeds: PatternSeeds::Faces(unread()),
-            layout: PatternLayout::Mirror(MirrorLayout {
-                plane: unread_construction(),
-                stitch_tolerance: None,
-            }),
-            instances: PatternInstances::Implicit(Vec::new()),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }))),
+        Definition::MirrorFace => {
+            Stated::input_unread(FeatureOperation::Pattern(Box::new(Pattern {
+                seeds: PatternSeeds::Faces(unread()),
+                layout: PatternLayout::Mirror(MirrorLayout {
+                    plane: unread_construction(),
+                    stitch_tolerance: None,
+                }),
+                instances: PatternInstances::Implicit(Vec::new()),
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            })))
+        }
         Definition::Subdivision => unresolved(OperationFamily::Form),
         Definition::Rib => Stated::partly_read(FeatureOperation::Rib(Box::new(Rib {
             profile: unread(),
@@ -512,7 +532,11 @@ fn block(value: &Block, operation: &Operation, lengths: &BTreeSet<&ParameterId>)
         .placement
         .and_then(frame)
         .map(|frame| resolved_construction(Some(frame)));
-    let unstated = value.size.is_none() || placement.is_none() || !value.new_body;
+    let operands = if value.size.is_none() || placement.is_none() || !value.new_body {
+        Operands::PartlyRead
+    } else {
+        Operands::Read
+    };
     Stated {
         operation: FeatureOperation::Primitive(Box::new(Primitive {
             shape: PrimitiveShape::Box { size },
@@ -524,7 +548,7 @@ fn block(value: &Block, operation: &Operation, lengths: &BTreeSet<&ParameterId>)
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         })),
-        unstated,
+        operands,
         bound,
     }
 }
@@ -640,14 +664,18 @@ fn symbolic_thread(value: &SymbolicThread) -> FeatureOperation {
 /// decoder relates none to it.
 fn stored(operation: &Operation, origin: StoredOrigin) -> Stated {
     let bodies = (!operation.outputs.is_empty()).then(|| operation.outputs.clone());
-    let unstated = bodies.is_none();
+    let operands = if bodies.is_none() {
+        Operands::PartlyRead
+    } else {
+        Operands::Read
+    };
     Stated::new(
         FeatureOperation::Stored {
             bodies,
             tessellations: Vec::new(),
             origin,
         },
-        unstated,
+        operands,
     )
 }
 
