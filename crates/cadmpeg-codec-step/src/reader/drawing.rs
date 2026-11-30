@@ -12,6 +12,7 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{Drawing, DrawingId, DrawingKind};
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId, UnknownId};
+use cadmpeg_ir::pmi::PmiDefinition;
 use cadmpeg_ir::references::{InstanceTarget, ReferenceEntity};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::Cause;
@@ -142,6 +143,7 @@ pub(super) fn decode(
     ir: &mut CadIr,
     known_typed: &dyn SourceClaims,
     product_definition_ids_by_shape: &BTreeMap<u64, ProductDefinitionId>,
+    callouts: &BTreeMap<u64, u64>,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<()>, CodecError> {
     let mut losses = Vec::new();
@@ -202,6 +204,17 @@ pub(super) fn decode(
     }
 
     let mut target_identities = record_targets(ir, |record_id| known_typed.contains(record_id));
+    // An occurrence is part of the presentation of its callout, or a
+    // presentation of its own.
+    let presentations = ir.model.pmi.iter().filter_map(|annotation| {
+        matches!(annotation.definition, PmiDefinition::Presentation(_))
+            .then(|| super::source_record_id(annotation.id.as_str()))?
+    });
+    let of_callouts = callouts.iter().map(|(&member, &callout)| (member, callout));
+    for (record, shown) in presentations.map(|id| (id, id)).chain(of_callouts) {
+        let presentation = ids::presentation(kind!("pmi"), shown);
+        target_identities.insert(record, BTreeSet::from([presentation.as_str().to_owned()]));
+    }
     for candidate in &candidates {
         // A callout is also a presentation; the drawing relationships name its
         // drawing record.

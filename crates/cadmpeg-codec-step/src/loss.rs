@@ -430,6 +430,9 @@ pub(crate) enum StepLossCode {
     CalloutTextApart,
     /// A shape aspect that PMI names has no geometric item, so it stays unresolved.
     PmiAspectUnresolved,
+    /// A shape aspect has no part in the direction that its relationships state,
+    /// so it takes those of the other direction.
+    PmiAspectDirectionAssumed,
     /// A geometric tolerance relationship does not join two segments of one kind.
     PmiToleranceRelationshipUnmapped,
     /// A leader curve's points cannot be stated in the presentation's plane.
@@ -668,6 +671,7 @@ impl StepLossCode {
             Self::TorusSheetUnresolved => "geometry.torus-sheet-unresolved",
             Self::CalloutTextApart => "pmi.callout-text-apart",
             Self::PmiAspectUnresolved => "pmi.aspect-unresolved",
+            Self::PmiAspectDirectionAssumed => "pmi.aspect-direction-assumed",
             Self::PmiToleranceRelationshipUnmapped => "pmi.tolerance-relationship-unmapped",
             Self::PmiLeaderPathUnplaced => "pmi.leader-path-unplaced",
             Self::PmiValueFormatDisagreed => "pmi.value-format-disagreed",
@@ -928,6 +932,7 @@ impl StepLossCode {
             | Self::DimensionalLimitsOmitted
             | Self::CalloutTextApart
             | Self::PmiAspectUnresolved
+            | Self::PmiAspectDirectionAssumed
             | Self::PmiToleranceRelationshipUnmapped
             | Self::PmiLeaderPathUnplaced
             | Self::PmiValueFormatDisagreed
@@ -1188,6 +1193,7 @@ mod tests {
                 "geometry.torus-sheet-unresolved",
                 "pmi.callout-text-apart",
                 "pmi.aspect-unresolved",
+                "pmi.aspect-direction-assumed",
                 "pmi.tolerance-relationship-unmapped",
                 "pmi.leader-path-unplaced",
                 "pmi.value-format-disagreed",

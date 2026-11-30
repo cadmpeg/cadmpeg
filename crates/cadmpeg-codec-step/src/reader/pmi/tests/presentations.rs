@@ -3,6 +3,7 @@
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_inline;
 use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::pmi::{
     Placement, PmiAnnotation, PmiDefinition, PmiTarget, Presentation, PresentationForm,
 };
@@ -353,4 +354,142 @@ fn a_plane_turned_from_the_text_is_not_read() {
         ([13., 24., 30.], None)
     );
     assert!(opaque(&result, 53));
+}
+
+fn losses_of(result: &DecodeResult, code: StepLossCode) -> Vec<&str> {
+    let losses = result.report().losses.iter();
+    losses
+        .filter(|loss| loss.code == code.kind())
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
+#[test]
+fn the_strokes_of_a_tessellated_occurrence_are_placed_curves_of_its_presentation() {
+    let result = decode(
+        "#50=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(2.,0.,0.)));
+#51=TESSELLATED_CURVE_SET('',#50,((1,2),(2,3)));
+#52=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#16) REPRESENTATION_ITEM('') TESSELLATED_GEOMETRIC_SET((#51)) TESSELLATED_ITEM());
+#53=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#52);
+#54=DRAUGHTING_CALLOUT('n',(#53));",
+    );
+    let curves = &presentation(&result, 54).curves;
+    assert_eq!(curves.len(), 2);
+    let starts = curves.iter().map(|id| {
+        let mut rows = result.ir().geometry.curves.iter();
+        let curve = rows.find(|curve| curve.id == *id).expect("curve");
+        match &curve.geometry {
+            CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)) => {
+                let point = polyline.points().next().expect("point").get();
+                [point.x, point.y, point.z]
+            }
+            other => panic!("{other:?}"),
+        }
+    });
+    assert_eq!(
+        starts.collect::<Vec<_>>(),
+        [[10., 20., 30.], [11., 20., 30.]]
+    );
+    assert!(!opaque(&result, 53));
+    assert!(losses_of(&result, StepLossCode::PmiPresentationElementOmitted).is_empty());
+}
+
+#[test]
+fn strokes_at_two_placements_belong_to_no_presentation() {
+    let result = decode(
+        "#50=COORDINATES_LIST('',2,((0.,0.,0.),(1.,0.,0.)));
+#51=TESSELLATED_CURVE_SET('',#50,((1,2)));
+#52=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#16) REPRESENTATION_ITEM('') TESSELLATED_GEOMETRIC_SET((#51)) TESSELLATED_ITEM());
+#53=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#17) REPRESENTATION_ITEM('') TESSELLATED_GEOMETRIC_SET((#51)) TESSELLATED_ITEM());
+#54=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#52);
+#55=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#53);",
+    );
+    assert!(presentation(&result, 54).curves.is_empty());
+    assert!(presentation(&result, 55).curves.is_empty());
+    assert!(charged(
+        &result,
+        StepLossCode::TessellationPlacementAmbiguous
+    ));
+    assert!(opaque(&result, 54));
+}
+
+#[test]
+fn a_drawing_names_the_presentation_of_the_occurrences_of_a_callout() {
+    let result = decode(
+        "#50=DRAUGHTING_CALLOUT('size',(#21,#42));
+#51=DRAUGHTING_MODEL('',(#50,#42),#2);",
+    );
+    let mut drawings = result.ir().model.drawings.iter();
+    let callout = drawings
+        .find(|drawing| drawing.id.as_str().ends_with("#50"))
+        .expect("callout");
+    let wire = serde_json::to_string(&callout.relationships).expect("json");
+    assert!(wire.contains("step:presentation:pmi#50"), "{wire}");
+    assert!(!wire.contains("unresolved"), "{wire}");
+}
+
+#[test]
+fn a_terminator_does_not_place_the_presentation_of_its_curve() {
+    let result = decode(
+        "#50=LEADER_CURVE('',(),#40);
+#51=SYMBOL_TARGET('',#16,1.,1.);
+#52=PRE_DEFINED_TERMINATOR_SYMBOL('filled arrow');
+#53=DEFINED_SYMBOL('',#52,#51);
+#54=LEADER_TERMINATOR('',(),#53,#50);
+#55=LEADER_DIRECTED_CALLOUT('',(#50,#54,#42));",
+    );
+    assert_eq!(presentation(&result, 55).placement, None);
+}
+
+#[test]
+fn a_placeholder_does_not_show_a_hidden_callout() {
+    let result = decode(
+        "#50=GEOMETRIC_SET('',(#16));
+#51=ANNOTATION_PLACEHOLDER_OCCURRENCE('',(),#50,.ANNOTATION_TEXT.,1.);
+#52=DRAUGHTING_CALLOUT('',(#42,#51));
+#53=INVISIBILITY((#42));",
+    );
+    assert_eq!(annotation(&result, 52).visible, Some(false));
+    assert!(!charged(&result, StepLossCode::CalloutVisibilityMixed));
+}
+
+#[test]
+fn each_record_with_a_statement_that_no_member_holds_is_charged() {
+    let result = decode(
+        "#50=GEOMETRIC_CURVE_SET('linear dimension',(#40));
+#51=ANNOTATION_CURVE_OCCURRENCE('occurrence',(),#50);
+#52=DRAUGHTING_CALLOUT('callout',(#51));
+#53=ANNOTATION_FILL_AREA('',(#40));
+#54=ANNOTATION_FILL_AREA_OCCURRENCE('',(),#53,#13);
+#55=AXIS2_PLACEMENT_3D('',#12,#6,#5);
+#56=PLANE('',#55);
+#57=ANNOTATION_PLANE('',(),#56,(#21));",
+    );
+    assert_eq!(presentation(&result, 54).curves.len(), 1);
+    let losses = losses_of(&result, StepLossCode::PmiPresentationElementOmitted);
+    for id in ["#50", "#51", "#54", "#57"] {
+        assert!(
+            losses.iter().any(|loss| loss.contains(&format!(" {id} "))),
+            "{id}: {losses:#?}"
+        );
+    }
+    assert_eq!(losses.len(), 4, "{losses:#?}");
+}
+
+#[test]
+fn the_text_of_a_symbol_is_the_text_of_its_presentation() {
+    let result = decode(
+        "#50=SYMBOL_REPRESENTATION('',(#20,#16),#2);
+#51=SYMBOL_REPRESENTATION_MAP(#16,#50);
+#52=SYMBOL_TARGET('',#18,1.,1.);
+#53=ANNOTATION_SYMBOL('',#51,#52);
+#54=ANNOTATION_SYMBOL_OCCURRENCE('',(),#53);",
+    );
+    let symbol = presentation(&result, 54);
+    assert_eq!(symbol.text.as_deref(), Some("dia 5"));
+    assert_eq!(symbol.form, Some(PresentationForm::Symbol));
+    assert_eq!(
+        origin(symbol.placement.as_ref().expect("placement")),
+        ([13., 24., 35.], None)
+    );
 }

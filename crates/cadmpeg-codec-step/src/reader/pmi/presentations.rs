@@ -100,6 +100,8 @@ impl Unit {
 struct Drawn {
     curves: Vec<CurveId>,
     leaders: Vec<(u64, Vec<CurveId>)>,
+    /// The occurrences that draw something else also.
+    partly: BTreeSet<u64>,
 }
 
 struct Reader<'a, 'b> {
@@ -112,6 +114,7 @@ struct Reader<'a, 'b> {
     curves: &'b BTreeMap<u64, Vec<CurveId>>,
     typed: &'b mut HashSet<u64>,
     losses: &'b mut Vec<LossNote>,
+    charged: BTreeSet<u64>,
     outcome: Outcome,
 }
 
@@ -165,6 +168,7 @@ pub(super) fn read(
         curves: &aspects.carriers.curves,
         typed,
         losses,
+        charged: BTreeSet::new(),
         outcome: Outcome::default(),
     };
     for unit in &units {
@@ -192,9 +196,15 @@ impl Reader<'_, '_> {
         }
         let mut carriers = Vec::new();
         for &member in &unit.members {
-            let Some(item) = self.record(member).and_then(occurrence_item) else {
+            let Some(occurrence) = self.record(member) else {
                 continue;
             };
+            let Some(item) = occurrence_item(occurrence) else {
+                continue;
+            };
+            if unit.members.len() > 1 && is_terminator(occurrence) {
+                continue;
+            }
             let mut visited = BTreeSet::new();
             let mut own = Vec::new();
             self.carriers(item, None, &mut visited, &mut own, ctx)?;
@@ -253,7 +263,8 @@ impl Reader<'_, '_> {
         self.push(&remaining, name.as_deref(), &planes, &carriers, &links, ctx)?;
         if is_callout(record) {
             for &member in &remaining.members {
-                if self.annotations.get(member).is_none() {
+                let occurrence = self.record(member).is_some_and(is_occurrence);
+                if occurrence && self.annotations.get(member).is_none() {
                     self.outcome.folded.entry(member).or_insert(unit.id);
                 }
             }
@@ -312,7 +323,11 @@ impl Reader<'_, '_> {
             }
         }
         presentation.placement = self.placement(unit, name, planes, carriers);
-        let Drawn { curves, leaders } = self.curves(unit, ctx)?;
+        let Drawn {
+            curves,
+            leaders,
+            partly,
+        } = self.curves(unit, name, ctx)?;
         presentation.curves = curves;
         presentation.form = self.form(unit, &leaders, &mut presentation);
         let visible = self.visible(unit);
@@ -331,16 +346,32 @@ impl Reader<'_, '_> {
         }
         self.typed.insert(unit.id);
         for &member in &unit.members {
-            self.mesh(member, unit.id);
             let own = self.name(member);
             let named = own.is_none() || own.as_deref() == name;
-            if named && self.record(member).is_some_and(is_read) {
+            if let Some(own) = own.filter(|_| !named) {
+                self.charge(
+                    member,
+                    &format!("is named {own:?}, and its presentation has another name"),
+                );
+            }
+            if named && !partly.contains(&member) && self.record(member).is_some_and(is_read) {
                 self.typed.insert(member);
             } else if member == unit.id {
                 self.typed.remove(&member);
             }
         }
         Ok(())
+    }
+
+    /// Charges, once for each record, what no member of a presentation holds.
+    fn charge(&mut self, id: u64, what: &str) {
+        if self.charged.insert(id) {
+            let name = self.record(id).and_then(RawRecord::simple_name);
+            let name = name.unwrap_or("record").to_owned();
+            self.losses.push(
+                StepLossCode::PmiPresentationElementOmitted.note(format!("{name} #{id} {what}")),
+            );
+        }
     }
 
     fn name(&mut self, id: u64) -> Option<String> {
@@ -374,11 +405,19 @@ impl Reader<'_, '_> {
     }
 
     /// The visibility of a callout is that of the callout itself or of all its
-    /// occurrences.
+    /// occurrences that draw something. A placeholder draws nothing.
     fn visible(&mut self, unit: &Unit) -> Option<bool> {
         let hidden = self.source.hidden;
-        let count = unit.members.iter().filter(|id| hidden.contains(id)).count();
-        if hidden.contains(&unit.id) || count > 0 && count == unit.members.len() {
+        let drawing = unit
+            .members
+            .iter()
+            .filter(|id| !self.record(**id).is_some_and(is_placeholder));
+        let mut drawing = drawing.copied().collect::<Vec<_>>();
+        if drawing.is_empty() {
+            drawing.clone_from(&unit.members);
+        }
+        let count = drawing.iter().filter(|id| hidden.contains(id)).count();
+        if hidden.contains(&unit.id) || count > 0 && count == drawing.len() {
             return Some(false);
         }
         if count > 0 {
@@ -386,7 +425,7 @@ impl Reader<'_, '_> {
                 .push(StepLossCode::CalloutVisibilityMixed.note(format!(
                 "callout #{} has {count} of {} occurrences hidden; its visibility is not stated",
                 unit.id,
-                unit.members.len()
+                drawing.len()
             )));
         }
         None
@@ -438,28 +477,40 @@ impl Reader<'_, '_> {
             let Some((origin, mapped)) = origin else {
                 return Ok(());
             };
-            let before = carriers.len();
-            if record
-                .partials
-                .iter()
-                .any(|partial| partial.name.starts_with("ANNOTATION_TEXT"))
-            {
-                let placement = mapped_within(target, self.located(origin));
-                let items = exchange
+            let placement = mapped_within(target, self.located(origin));
+            let items = exchange
+                .records()
+                .get(&mapped)
+                .and_then(representation::items);
+            let mut inside = Vec::new();
+            for inner in items.into_iter().flatten() {
+                let draws = exchange
                     .records()
-                    .get(&mapped)
-                    .and_then(representation::items);
-                for inner in items.into_iter().flatten() {
-                    self.carriers(inner, placement.or(within), visited, carriers, ctx)?;
+                    .get(&inner)
+                    .is_some_and(|record| record.partial("GEOMETRIC_CURVE_SET").is_some());
+                if draws || self.curves.contains_key(&inner) {
+                    self.charge(
+                        item,
+                        "draws curves through a representation map, and its presentation does not hold them",
+                    );
+                }
+                self.carriers(inner, placement.or(within), visited, &mut inside, ctx)?;
+            }
+            // A symbol lies at its own target. Its text does not move it.
+            let symbol = record.partial("ANNOTATION_SYMBOL").is_some();
+            if symbol {
+                for carrier in &mut inside {
+                    carrier.placement = None;
                 }
             }
-            if carriers.len() == before {
-                carriers.push(Carrier {
+            if symbol || inside.is_empty() {
+                inside.push(Carrier {
                     id: item,
                     text: None,
                     placement: placed_within(within, target),
                 });
             }
+            carriers.append(&mut inside);
         } else if let Some(placement) = glyph_placement(exchange, record) {
             carriers.push(Carrier {
                 id: item,
@@ -565,12 +616,23 @@ impl Reader<'_, '_> {
             .filter(|plane| plane.name.is_none() || plane.name.as_deref() == name)
             .map(|plane| plane.id)
             .collect::<Vec<_>>();
+        let outside = planes
+            .iter()
+            .filter(|plane| !held.contains(&plane.id))
+            .map(|plane| (plane.id, plane.name.clone().unwrap_or_default()))
+            .collect::<Vec<_>>();
+        let count = planes.len();
+        for (id, name) in outside {
+            self.charge(
+                id,
+                &format!("is named {name:?}, and a presentation on it has another name"),
+            );
+        }
         if plane.is_none() && first.is_some() {
             self.losses.push(
                 StepLossCode::PresentationAnnotationPlacementAmbiguous.note(format!(
                     "presentation annotation #{} is in {} annotation planes that differ",
-                    unit.id,
-                    planes.len()
+                    unit.id, count
                 )),
             );
         }
@@ -617,6 +679,13 @@ impl Reader<'_, '_> {
                 let placement = frames::in_plane(plane, carrier.transform);
                 if placement.is_some() {
                     self.typed.extend(held);
+                } else {
+                    for id in held {
+                        self.charge(
+                            id,
+                            "has other axes than the annotation on it, whose plane the presentation states",
+                        );
+                    }
                 }
                 placement.or_else(|| Some(Placement::plane(carrier.transform)))
             }
@@ -624,9 +693,15 @@ impl Reader<'_, '_> {
         }
     }
 
-    fn curves(&mut self, unit: &Unit, ctx: &DecodeContext<'_>) -> Result<Drawn, CodecError> {
+    fn curves(
+        &mut self,
+        unit: &Unit,
+        name: Option<&str>,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Drawn, CodecError> {
         let mut curves = Vec::new();
         let mut leaders = Vec::new();
+        let mut partly = BTreeSet::new();
         for &member in &unit.members {
             let Some(record) = self.source.exchange.records().get(&member) else {
                 continue;
@@ -634,7 +709,25 @@ impl Reader<'_, '_> {
             let Some(item) = drawn_item(record) else {
                 continue;
             };
-            let drawn = self.drawn(item, ctx)?;
+            let (drawn, complete) = if record
+                .partial("TESSELLATED_ANNOTATION_OCCURRENCE")
+                .is_some()
+            {
+                let mut drawn = Vec::new();
+                let complete = self.tessellated(item, (unit.id, name), &mut drawn, ctx)?;
+                (drawn, complete)
+            } else {
+                self.drawn(item, name, ctx)?
+            };
+            if !complete {
+                partly.insert(member);
+            }
+            if record.partial("ANNOTATION_FILL_AREA_OCCURRENCE").is_some() {
+                self.charge(
+                    member,
+                    "fills an area; its presentation holds the curves around the area and no fill",
+                );
+            }
             if record.partial("LEADER_CURVE").is_some() {
                 leaders.push((member, drawn.clone()));
             }
@@ -644,24 +737,39 @@ impl Reader<'_, '_> {
                 }
             }
         }
-        Ok(Drawn { curves, leaders })
+        Ok(Drawn {
+            curves,
+            leaders,
+            partly,
+        })
     }
 
-    fn drawn(&mut self, item: u64, ctx: &DecodeContext<'_>) -> Result<Vec<CurveId>, CodecError> {
+    /// The curves that `item` draws, and whether they are all that it draws.
+    fn drawn(
+        &mut self,
+        item: u64,
+        name: Option<&str>,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<(Vec<CurveId>, bool), CodecError> {
         if let Some(curves) = self.curves.get(&item) {
-            return Ok(curves.clone());
+            return Ok((curves.clone(), true));
         }
         let Some(record) = self.source.exchange.records().get(&item) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), true));
         };
-        let elements = ["GEOMETRIC_CURVE_SET", "GEOMETRIC_SET"]
-            .into_iter()
-            .filter_map(|name| record.partial(name))
-            .find_map(|partial| partial.parameters.last());
+        let elements = [
+            "GEOMETRIC_CURVE_SET",
+            "GEOMETRIC_SET",
+            "ANNOTATION_FILL_AREA",
+        ]
+        .into_iter()
+        .filter_map(|name| record.partial(name))
+        .find_map(|partial| partial.parameters.last());
         let mut curves = Vec::new();
         let Some(elements) = elements else {
-            return Ok(curves);
+            return Ok((curves, true));
         };
+        let named = self.holds_set_name(item, name);
         let mut complete = true;
         for element in references(elements, ctx) {
             let element = element?;
@@ -675,56 +783,124 @@ impl Reader<'_, '_> {
             };
             curves.extend(drawn.iter().cloned());
         }
-        if complete {
+        if complete && named {
             self.typed.insert(item);
         }
-        Ok(curves)
+        Ok((curves, complete))
     }
 
-    /// Gives the meshes that a tessellated occurrence draws to its
-    /// presentation.
-    fn mesh(&mut self, member: u64, unit: u64) {
-        let Some(record) = self.source.exchange.records().get(&member) else {
-            return;
-        };
-        if record
-            .partial("TESSELLATED_ANNOTATION_OCCURRENCE")
-            .is_none()
-        {
-            return;
+    /// Whether the presentation holds the name of a set that it draws, which is
+    /// charged where it does not. The practices give a set the type of the
+    /// presented PMI as its name, for which a presentation has no member.
+    fn holds_set_name(&mut self, set: u64, presentation: Option<&str>) -> bool {
+        let exchange = self.source.exchange;
+        let name = exchange
+            .records()
+            .get(&set)
+            .and_then(|record| match record.simple_name() {
+                Some(_) => record.parameter(0),
+                None => named_parameter(record, "REPRESENTATION_ITEM", 0),
+            });
+        let name = name.and_then(|value| {
+            decode_text(
+                exchange,
+                value,
+                self.losses,
+                set,
+                "presented geometry name",
+                StepLossCode::MetadataStringInvalid,
+            )
+        });
+        match name.filter(|name| !name.is_empty() && presentation != Some(name.as_str())) {
+            Some(name) => {
+                self.charge(set, &format!("is named {name:?}, which no member holds"));
+                false
+            }
+            None => true,
         }
-        let set = occurrence_item(record).and_then(|id| self.source.exchange.records().get(&id));
-        let children = set
+    }
+
+    /// Adds the curves that the tessellated `item` draws, and gives its meshes
+    /// to the presentation of `unit`. Returns whether they are all that it draws.
+    fn tessellated(
+        &mut self,
+        item: u64,
+        unit: (u64, Option<&str>),
+        curves: &mut Vec<CurveId>,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<bool, CodecError> {
+        let _depth = ctx.enter_nested("step_pmi_tessellated_walk")?;
+        if let Some(drawn) = self.curves.get(&item) {
+            if self.source.geometry.unplaced_curve_sets.contains(&item) {
+                self.charge(
+                    item,
+                    "has no one placement, so no presentation holds its curves",
+                );
+                return Ok(false);
+            }
+            curves.extend(drawn.iter().cloned());
+            return Ok(true);
+        }
+        let exchange = self.source.exchange;
+        let children = exchange
+            .records()
+            .get(&item)
             .and_then(|set| set.partial("TESSELLATED_GEOMETRIC_SET"))
             .and_then(|partial| partial.parameters.last())
             .and_then(ValueExt::list);
-        for child in children.unwrap_or_default() {
-            let Some(child) = child.reference() else {
-                continue;
-            };
-            let id = TessellationId::from(ids::tessellation(kind!("mesh"), child));
-            let Some(&index) = self.meshes.get(&id) else {
-                continue;
-            };
-            let mesh = &mut self.ir.model.tessellations[index];
-            match &mesh.of {
-                Meshed::Unresolved | Meshed::Display { .. } => {
-                    *mesh = mesh.clone().with_of(Meshed::Presentation {
-                        presentation: pmi_id(unit),
-                    });
-                }
-                Meshed::Presentation { presentation } => {
-                    if *presentation != pmi_id(unit) {
-                        self.losses.push(StepLossCode::PmiPresentationElementOmitted.note(format!(
-                            "mesh #{child} is drawn by #{unit} and by another presentation, which holds it"
-                        )));
-                    }
-                }
-                Meshed::Body { .. } | Meshed::Definition { .. } => {
-                    self.losses.push(StepLossCode::PmiPresentationElementOmitted.note(format!(
-                        "mesh #{child} is drawn by presentation #{unit} and is geometry of the model"
-                    )));
-                }
+        if let Some(children) = children {
+            let mut read = self.holds_set_name(item, unit.1);
+            let placement = exchange.records()[&item]
+                .partial("REPOSITIONED_TESSELLATED_ITEM")
+                .map(|partial| partial.parameters.last().and_then(ValueExt::reference));
+            if let Some(placement) = placement {
+                read &=
+                    placement.is_some_and(|id| self.source.geometry.placements.contains_key(&id));
+            }
+            let mut complete = true;
+            for child in children.iter().filter_map(ValueExt::reference) {
+                complete &= self.tessellated(child, unit, curves, ctx)?;
+            }
+            if complete && read {
+                self.typed.insert(item);
+            }
+            return Ok(complete);
+        }
+        let id = TessellationId::from(ids::tessellation(kind!("mesh"), item));
+        let Some(&index) = self.meshes.get(&id) else {
+            self.charge(
+                item,
+                "is drawn by a presentation and decodes as no curve or mesh",
+            );
+            return Ok(false);
+        };
+        Ok(self.mesh(item, index, unit.0))
+    }
+
+    /// Gives a mesh to the presentation of `unit`, where nothing else has it.
+    fn mesh(&mut self, item: u64, index: usize, unit: u64) -> bool {
+        let mesh = &mut self.ir.model.tessellations[index];
+        match &mesh.of {
+            Meshed::Unresolved | Meshed::Display { .. } => {
+                *mesh = mesh.clone().with_of(Meshed::Presentation {
+                    presentation: pmi_id(unit),
+                });
+                true
+            }
+            Meshed::Presentation { presentation } if *presentation == pmi_id(unit) => true,
+            Meshed::Presentation { .. } => {
+                self.losses
+                    .push(StepLossCode::PmiPresentationElementOmitted.note(format!(
+                    "mesh #{item} is drawn by #{unit} and by another presentation, which holds it"
+                )));
+                false
+            }
+            Meshed::Body { .. } | Meshed::Definition { .. } => {
+                self.losses
+                    .push(StepLossCode::PmiPresentationElementOmitted.note(format!(
+                    "mesh #{item} is drawn by presentation #{unit} and is geometry of the model"
+                )));
+                false
             }
         }
     }
@@ -1008,12 +1184,44 @@ fn is_read(record: &RawRecord) -> bool {
         && record.partial("ANNOTATION_FILL_AREA_OCCURRENCE").is_none()
 }
 
+fn is_occurrence(record: &RawRecord) -> bool {
+    let mut partials = record.partials.iter();
+    partials.any(|partial| is_presentation_annotation(&partial.name))
+        || is_terminator(record)
+        || drawn_item(record).is_some()
+}
+
+fn is_placeholder(record: &RawRecord) -> bool {
+    let mut partials = record.partials.iter();
+    partials.any(|partial| {
+        partial
+            .name
+            .starts_with("ANNOTATION_PLACEHOLDER_OCCURRENCE")
+    })
+}
+
+/// A symbol at an end of the curve that it annotates.
+fn is_terminator(record: &RawRecord) -> bool {
+    let mut partials = record.partials.iter();
+    partials.any(|partial| {
+        matches!(
+            partial.name.as_str(),
+            "TERMINATOR_SYMBOL" | "LEADER_TERMINATOR" | "DIMENSION_CURVE_TERMINATOR"
+        )
+    })
+}
+
 /// The item of an annotation occurrence that curves draw.
 pub(in crate::reader) fn drawn_item(record: &RawRecord) -> Option<u64> {
     let by_curves = record.partials.iter().any(|partial| {
         matches!(
             partial.name.as_str(),
-            "ANNOTATION_CURVE_OCCURRENCE" | "LEADER_CURVE" | "DIMENSION_CURVE" | "PROJECTION_CURVE"
+            "ANNOTATION_CURVE_OCCURRENCE"
+                | "ANNOTATION_FILL_AREA_OCCURRENCE"
+                | "TESSELLATED_ANNOTATION_OCCURRENCE"
+                | "LEADER_CURVE"
+                | "DIMENSION_CURVE"
+                | "PROJECTION_CURVE"
         )
     }) || matches!(
         record.simple_name(),

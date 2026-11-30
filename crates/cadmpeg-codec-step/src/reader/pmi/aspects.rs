@@ -78,6 +78,7 @@ pub(super) struct Aspects<'a> {
     target_features: BTreeMap<u64, Link>,
     claims: HashSet<u64>,
     charged: BTreeSet<u64>,
+    assumed: BTreeSet<u64>,
     losses: Vec<LossNote>,
 }
 
@@ -133,6 +134,7 @@ impl<'a> Aspects<'a> {
             target_features: datum_target_features(exchange),
             claims: HashSet::new(),
             charged: BTreeSet::new(),
+            assumed: BTreeSet::new(),
             losses: Vec::new(),
         })
     }
@@ -162,9 +164,7 @@ impl<'a> Aspects<'a> {
     /// The items that usages of `aspect` identify, without those of its parts.
     pub(super) fn region(&mut self, aspect: u64) -> Vec<InstanceTarget<PmiTarget>> {
         let mut found = Found::default();
-        for usage in self.usages.remove(&aspect).unwrap_or_default() {
-            self.usage(&usage, None, &mut found);
-        }
+        self.own_items(aspect, None, &mut found);
         found.targets
     }
 
@@ -208,8 +208,12 @@ impl<'a> Aspects<'a> {
             .is_some_and(|record| record.partials.iter().any(|part| matches(&part.name)))
     }
 
+    /// Charges an aspect with no item. A usage that identifies no decoded item
+    /// is charged by its own record.
     fn charge(&mut self, id: u64) {
-        if !self.charged.insert(id) {
+        let usages = self.usages.get(&id).into_iter().flatten();
+        let mut charged = usages.filter(|usage| self.charged.contains(&usage.id));
+        if charged.next().is_some() || !self.charged.insert(id) {
             return;
         }
         let name = match self.exchange.records().get(&id) {
@@ -255,15 +259,19 @@ impl<'a> Aspects<'a> {
             return self.collect(link.aspect, path, found, ctx);
         }
         let stated = found.targets.len() + found.unresolved.len();
-        let usages = self.usages.remove(&aspect).unwrap_or_default();
-        for usage in &usages {
-            self.usage(usage, path, found);
+        self.own_items(aspect, path, found);
+        let mut parts = self.parts(aspect);
+        if parts.is_empty() && !self.usages.contains_key(&aspect) {
+            parts = self.assumed_parts(aspect);
+            if !parts.is_empty() && self.assumed.insert(aspect) {
+                self.losses
+                    .push(StepLossCode::PmiAspectDirectionAssumed.note(format!(
+                    "shape aspect #{aspect} has no part in the direction that its relationships state; it takes the items of the {} aspects that relate to it the other way",
+                    parts.len()
+                )));
+            }
         }
-        let own = !usages.is_empty();
-        if own {
-            self.usages.insert(aspect, usages);
-        }
-        for link in self.parts(aspect, own) {
+        for link in parts {
             self.collect(link.aspect, path, found, ctx)?;
             self.claims.insert(link.id);
         }
@@ -275,17 +283,32 @@ impl<'a> Aspects<'a> {
         Ok(())
     }
 
+    /// Adds the items that usages of `aspect` identify.
+    fn own_items(&mut self, aspect: u64, path: Option<&OccurrencePath>, found: &mut Found) {
+        let usages = self.usages.remove(&aspect).unwrap_or_default();
+        for usage in &usages {
+            self.usage(usage, path, found);
+        }
+        if !usages.is_empty() {
+            self.usages.insert(aspect, usages);
+        }
+    }
+
     fn usage(&mut self, usage: &Usage, path: Option<&OccurrencePath>, found: &mut Found) {
         let mut complete = !usage.items.is_empty();
+        let first = !self.charged.contains(&usage.id);
         for &item in &usage.items {
             let entities = self.item_targets(item);
             complete &= !entities.is_empty();
             if entities.is_empty() {
-                self.losses
-                    .push(StepLossCode::PmiAspectUnresolved.note(format!(
-                    "item usage #{} identifies #{item}, which decodes as no topology or carrier",
-                    usage.id
-                )));
+                self.charged.insert(usage.id);
+                if first {
+                    self.losses
+                        .push(StepLossCode::PmiAspectUnresolved.note(format!(
+                        "item usage #{} identifies #{item}, which decodes as no topology or carrier",
+                        usage.id
+                    )));
+                }
             } else if found.items.insert(item) {
                 found
                     .targets
@@ -304,9 +327,9 @@ impl<'a> Aspects<'a> {
     /// The aspects that `aspect` consists of: the members of a composite, the
     /// feature of a datum, or the targets of a datum with no feature. A plain
     /// aspect with no item of its own is read as the aspects it relates to.
-    fn parts(&self, aspect: u64, own: bool) -> Vec<Link> {
+    fn parts(&self, aspect: u64) -> Vec<Link> {
         let related = self.related.get(&aspect).map_or(&[][..], Vec::as_slice);
-        if self.has_partial(aspect, is_composite_name) {
+        if self.has_partial(aspect, |name| name == "COMMON_DATUM") {
             return related.to_vec();
         }
         if self.has_partial(aspect, |name| name == "DATUM") {
@@ -326,13 +349,38 @@ impl<'a> Aspects<'a> {
             }
             return Vec::new();
         }
-        if own || self.has_partial(aspect, is_derived_name) {
+        let composite = self.has_partial(aspect, is_composite_name);
+        if !composite
+            && (self.usages.contains_key(&aspect) || self.has_partial(aspect, is_derived_name))
+        {
             return Vec::new();
         }
         related
             .iter()
             .copied()
             .filter(|link| !self.has_partial(link.aspect, |name| name == "DATUM"))
+            .collect()
+    }
+
+    /// The parts of `aspect` by relationships that name it in the other
+    /// direction: aspects that identify items of their own.
+    fn assumed_parts(&self, aspect: u64) -> Vec<Link> {
+        if self.has_partial(aspect, |name| {
+            is_derived_name(name) || name == "COMMON_DATUM"
+        }) {
+            return Vec::new();
+        }
+        let datum = self.has_partial(aspect, |name| name == "DATUM");
+        let links = self.relating.get(&aspect).into_iter().flatten();
+        links
+            .copied()
+            .filter(|link| {
+                self.usages.contains_key(&link.aspect)
+                    && !self.has_partial(link.aspect, |name| {
+                        name.starts_with("DATUM") && name != "DATUM_FEATURE"
+                    })
+                    && (datum || !self.has_partial(link.aspect, is_composite_name))
+            })
             .collect()
     }
 
