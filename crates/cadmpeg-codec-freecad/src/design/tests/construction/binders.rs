@@ -133,12 +133,13 @@ fn distinguishes_absent_and_malformed_shape_binder_carriers() {
             ),
             "{name} expected native {kind}, got {actual:?}"
         );
-        crate::test_support::assert_native_feature_losses(
-            result,
-            &[name],
-            "feature.native-kind-retained",
-            true,
-        );
+        let losses = result.report().losses.iter();
+        let native = losses
+            .filter(|loss| loss.code.local_code() == "feature.native-kind-retained")
+            .map(|loss| loss.provenance.as_ref().and_then(|at| at.tag.clone()))
+            .collect::<Vec<_>>();
+        let object = crate::native::native_id("object", name);
+        assert_eq!(native, [Some(object)]);
     }
 
     let shape_absent = decode(&document(Some(("ShapeBind", "TraceSupport", ""))));
@@ -151,7 +152,16 @@ fn distinguishes_absent_and_malformed_shape_binder_carriers() {
             ..
         })
     ));
-    assert!(non_placement_losses(shape_absent.report()).is_empty());
+    // The design link has no place for what a binder does to the shapes.
+    let of_binder = |loss: &cadmpeg_ir::report::loss::LossNote, name: &str| {
+        loss.code.local_code() == "feature.native-value-omitted"
+            && loss
+                .message
+                .starts_with(&format!("feature fcstd:design:feature#{name}:"))
+    };
+    assert!(non_placement_losses(shape_absent.report())
+        .iter()
+        .all(|loss| of_binder(loss, "SubBind")));
 
     for name in [
         "Fuse",
@@ -234,7 +244,12 @@ fn distinguishes_absent_and_malformed_shape_binder_carriers() {
             assert_eq!(offset.open_result, name != "OffsetOpenResult");
             assert_eq!(offset.intersection, name != "OffsetIntersection");
         }
-        assert!(non_placement_losses(result.report()).is_empty(), "{name}");
+        assert!(
+            non_placement_losses(result.report())
+                .iter()
+                .all(|loss| of_binder(loss, "SubBind") || of_binder(loss, "ShapeBind")),
+            "{name}"
+        );
     }
 
     let malformed_bools = [

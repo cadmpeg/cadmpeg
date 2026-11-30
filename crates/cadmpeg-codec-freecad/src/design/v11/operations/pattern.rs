@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::design::construction::{InputRole, PlaneValue, PostStep, Relation, Subject};
+use cadmpeg_ir::design::construction::{
+    AnyConstruction, InputRole, PlaneValue, PostStep, Relation, ScalarDimension, Subject,
+};
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
     CircularLayout, CompositeStage, InstanceOrientation, LinearLayout, LinearRun, Locus,
@@ -13,16 +15,15 @@ use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::OrderedSelection;
 
 use crate::design::pattern::{
-    ReadLayout, ReadLinear, ReadLocations, ReadPattern, ReadPolar, ReadReference, ReadStage,
+    ReadLayout, ReadLinear, ReadPattern, ReadPolar, ReadReference, ReadSeeds, ReadSpacing,
+    ReadStage,
 };
 
 use super::{
     across, kinds, pick, unread, Angle, AxisValue, Construction, ConstructionInput,
-    DesignParameter, Dimension, FeatureOperation, FreecadLossCode, InputReference, Length,
-    LossNote, Members, PickTarget, Picks, Selection, Stating,
+    DesignParameter, Dimension, FeatureId, FeatureOperation, FinitePoint3, FreecadLossCode,
+    InputReference, Length, LossNote, Members, PickTarget, Picks, Selection, Stating,
 };
-
-const OFFSET_MATCH_TOLERANCE: f64 = f64::EPSILON * 8.0;
 
 /// The design pattern of `read`, and whether a stored operand is not in it.
 /// `None` where its seeds or its layout have no statement.
@@ -31,9 +32,75 @@ pub(super) fn state(
     stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Option<(FeatureOperation, bool)> {
+    let mut dropped = Vec::new();
+    let (seeds, center) = match &read.seeds {
+        ReadSeeds::Features(seeds) => {
+            let (features, first) = features(seeds, stating, losses)?;
+            let seeds = PatternSeeds::Features {
+                features,
+                method: None,
+            };
+            (seeds, Center::Centroid(first))
+        }
+        ReadSeeds::WholeShape { base, .. } => {
+            let held = base.as_ref().and_then(|base| stating.result(base));
+            if held.is_none() {
+                dropped.push("pattern seed");
+            }
+            let mut bodies = unread(None, &stating.anchor);
+            if let Some(target) = held {
+                bodies.picks = Picks::Named(Members::new(vec![pick(target, None)]).ok()?);
+            }
+            let seeds = PatternSeeds::Bodies {
+                bodies,
+                join: Some(true),
+            };
+            (seeds, Center::Placement(base.clone()))
+        }
+    };
+    let mut layout = Layout {
+        stating,
+        bind: !matches!(read.layout, ReadLayout::Stages(_)),
+        center,
+        dropped: &mut dropped,
+    };
+    let layout = match &read.layout {
+        ReadLayout::Single(stage) => widened(layout.stage(stage)?),
+        ReadLayout::Stages(stages) => {
+            layout
+                .dropped
+                .push("composite stage parameter relationships");
+            let mut stages = stages
+                .iter()
+                .map(|stage| layout.stage(stage))
+                .collect::<Option<Vec<_>>>()?;
+            match stages.len() {
+                1 => widened(stages.remove(0)),
+                _ => PatternLayout::Composite(stages),
+            }
+        }
+    };
+    stating.note(&dropped, losses);
+    let operation = FeatureOperation::Pattern(Box::new(Pattern {
+        seeds,
+        layout,
+        instances: PatternInstances::Implicit(Vec::new()),
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }));
+    Some((operation, false))
+}
+
+/// The picks of the seed features `seeds`, and of the first. `None` where a seed
+/// has no statement.
+fn features(
+    seeds: &[FeatureId],
+    stating: &Stating<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Option<(OrderedSelection, OrderedSelection)> {
     let mut seen = BTreeSet::new();
     let mut picks = Vec::new();
-    for seed in &read.seeds {
+    for seed in seeds {
         if !stating.context.stated_features.contains(seed) || !seen.insert(seed) {
             stating.note(&["pattern seed"], losses);
             return None;
@@ -54,46 +121,7 @@ pub(super) fn state(
             native: None,
         })
     };
-    let mut dropped = Vec::new();
-    let features = selection(picks)?;
-    let mut layout = Layout {
-        stating,
-        bind: !matches!(read.layout, ReadLayout::Stages(_)),
-        first: selection(vec![first])?,
-        dropped: &mut dropped,
-    };
-    let layout = match &read.layout {
-        ReadLayout::Single(stage) => widened(layout.stage(stage)?),
-        ReadLayout::Grid(grid) => PatternLayout::Composite(vec![
-            CompositeStage::Linear(layout.linear(&grid[0], "")?),
-            CompositeStage::Linear(layout.linear(&grid[1], "2")?),
-        ]),
-        ReadLayout::Stages(stages) => {
-            layout
-                .dropped
-                .push("composite stage parameter relationships");
-            let mut stages = stages
-                .iter()
-                .map(|stage| layout.stage(stage))
-                .collect::<Option<Vec<_>>>()?;
-            match stages.len() {
-                1 => widened(stages.remove(0)),
-                _ => PatternLayout::Composite(stages),
-            }
-        }
-    };
-    stating.note(&dropped, losses);
-    let operation = FeatureOperation::Pattern(Box::new(Pattern {
-        seeds: PatternSeeds::Features {
-            features,
-            method: None,
-        },
-        layout,
-        instances: PatternInstances::Implicit(Vec::new()),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }));
-    Some((operation, false))
+    Some((selection(picks)?, selection(vec![first])?))
 }
 
 fn widened(stage: CompositeStage) -> PatternLayout {
@@ -115,21 +143,32 @@ fn run<Q>(spacing: Spacing<Q>) -> PatternRun<Q> {
     }
 }
 
+/// What a scale leaves in place.
+enum Center {
+    /// The centroid of the first seed.
+    Centroid(OrderedSelection),
+    /// The placement of the feature whose whole shape the pattern repeats.
+    Placement(Option<FeatureId>),
+}
+
 /// A layout, and what its statement drops.
 struct Layout<'a> {
     stating: &'a Stating<'a>,
     /// Its values are properties of the pattern. Those of a multi-transform
     /// are properties of its stages, which are no features.
     bind: bool,
-    /// The first seed.
-    first: OrderedSelection,
+    center: Center,
     dropped: &'a mut Vec<&'static str>,
 }
 
 impl Layout<'_> {
     fn stage(&mut self, stage: &ReadStage) -> Option<CompositeStage> {
         Some(match stage {
-            ReadStage::Linear(read) => CompositeStage::Linear(self.linear(read, "")?),
+            ReadStage::Linear(read) => CompositeStage::Linear(self.linear(read, None)?),
+            ReadStage::Grid(grid) => {
+                let [first, second] = &**grid;
+                CompositeStage::Linear(self.linear(first, Some(second))?)
+            }
             ReadStage::Polar(read) => CompositeStage::Circular(self.polar(read)?),
             ReadStage::Mirror { reference, plane } => {
                 let resolved = plane.and_then(|(origin, normal)| {
@@ -157,90 +196,104 @@ impl Layout<'_> {
             ReadStage::Scale { factor, count } => CompositeStage::Scale(ScaleLayout {
                 factor: Some(self.dimension("Factor", *factor, factor.get())),
                 count: Some(self.dimension("Occurrences", *count, f64::from(*count))),
-                center: Locus::Point(Box::new(Construction::<kinds::Point> {
-                    inputs: vec![ConstructionInput {
-                        role: Some(InputRole {
-                            subject: Subject::Whole,
-                            relation: Relation::Centroid,
-                        }),
-                        reference: Some(InputReference::Picks(self.first.clone())),
-                        value: None,
-                        reversed: None,
-                    }],
-                    after: Vec::new(),
-                    solution: None,
-                    mode: None,
-                    resolved: None,
-                    resolved_in: BTreeMap::new(),
-                })),
+                center: Locus::Point(Box::new(self.scale_center())),
             }),
         })
     }
 
+    fn scale_center(&mut self) -> Construction<kinds::Point> {
+        let point = |inputs, resolved| Construction {
+            inputs,
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved,
+            resolved_in: BTreeMap::new(),
+        };
+        let input = |relation, reference, value| ConstructionInput {
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation,
+            }),
+            reference: Some(reference),
+            value,
+            reversed: None,
+        };
+        let base = match &self.center {
+            Center::Centroid(first) => {
+                let first = InputReference::Picks(first.clone());
+                return point(vec![input(Relation::Centroid, first, None)], None);
+            }
+            Center::Placement(base) => base.as_ref().and_then(|base| {
+                let read = self.stating.context.features.get(base)?;
+                let source = self.stating.context.source;
+                let readable = source
+                    .property(&read.object, "Placement")
+                    .is_none_or(|stored| {
+                        crate::placement::placement_matrix_unreported(stored).is_some()
+                    });
+                readable.then(|| source.placement(&read.object))
+            }),
+        };
+        let Some(frame) = base else {
+            self.dropped.push("pattern scale center");
+            return point(Vec::new(), None);
+        };
+        let Some(frame) = frame else {
+            return point(Vec::new(), Some(FinitePoint3::ZERO));
+        };
+        let resolved = frame.resolved.as_ref().map(|frame| frame.origin);
+        let frame = InputReference::Built(Box::new(AnyConstruction::Frame(*frame)));
+        let zero = || Dimension::Literal(Length::ZERO);
+        let origin = ScalarDimension::Position {
+            x: zero(),
+            y: zero(),
+            z: zero(),
+        };
+        point(
+            vec![input(Relation::Coordinates, frame, Some(origin))],
+            resolved,
+        )
+    }
+
+    /// The layout of one run, or of one in each of two directions.
+    fn linear(&mut self, first: &ReadLinear, second: Option<&ReadLinear>) -> Option<LinearLayout> {
+        Some(LinearLayout {
+            first: self.linear_run(first, "")?,
+            second: match second {
+                Some(second) => Some(self.linear_run(second, "2")?),
+                None => None,
+            },
+            seed_only: second.map(|_| Dimension::Literal(false)),
+        })
+    }
+
     /// The properties of `read` end with `suffix`.
-    fn linear(&mut self, read: &ReadLinear, suffix: &str) -> Option<LinearLayout> {
+    fn linear_run(&mut self, read: &ReadLinear, suffix: &str) -> Option<LinearRun> {
         if read.direction.is_none() {
             self.dropped.push("pattern direction");
         }
-        let count = self.dimension(
-            &format!("Occurrences{suffix}"),
-            read.count,
-            f64::from(read.count),
-        );
-        let spacing = match read.offsets.step() {
-            Some(step) => {
-                let pitch = Length::from_assigned_real(step);
-                let total = Length::new(pitch.get() * f64::from(read.count.checked_sub(1)?))?;
-                self.spacing(&read.offsets, count, (total, "Length"), pitch, suffix)
-            }
-            None => self.list(&read.offsets, suffix, Length::new)?,
-        };
-        let direction = Construction::<kinds::Direction> {
-            inputs: self.reference(&read.reference),
-            after: self.after(read.reversed, suffix),
-            solution: None,
-            mode: None,
-            resolved: read.direction,
-            resolved_in: BTreeMap::new(),
-        };
-        Some(LinearLayout {
-            first: LinearRun {
-                direction,
-                run: run(spacing),
+        Some(LinearRun {
+            direction: Construction {
+                inputs: self.reference(&read.reference),
+                after: self.after(read.reversed, suffix),
+                solution: None,
+                mode: None,
+                resolved: read.direction,
+                resolved_in: BTreeMap::new(),
             },
-            second: None,
-            seed_only: None,
+            run: run(self.spacing(
+                read.spacing.as_ref(),
+                read.count,
+                ("Length", suffix),
+                Length::new,
+            )?),
         })
     }
 
     fn polar(&mut self, read: &ReadPolar) -> Option<CircularLayout> {
-        let spacing = match read.angles.step() {
-            Some(_) => {
-                let total = Angle::from(read.angles.turn(read.count)?);
-                let pitch = Angle::new(total.get() / f64::from(read.count.checked_sub(1)?))?;
-                let count = self.dimension("Occurrences", read.count, f64::from(read.count));
-                let offset_run = self.bind && read.angles.by_offset;
-                if offset_run && read.angles.varied {
-                    self.drop_relationship(pitch.get(), "");
-                }
-                if offset_run && !read.angles.varied {
-                    Spacing::Pitch {
-                        count: Some(count),
-                        pitch: Some(self.held("Offset", pitch)),
-                    }
-                } else {
-                    Spacing::Span {
-                        count: Some(count),
-                        span: Some(if read.angles.by_offset {
-                            Dimension::Literal(total)
-                        } else {
-                            self.held("Angle", total)
-                        }),
-                    }
-                }
-            }
-            None => self.list(&read.angles, "", |degrees| Angle::new(degrees.to_radians()))?,
-        };
+        let angle = |degrees: f64| Angle::new(degrees.to_radians());
+        let spacing = self.spacing(read.spacing.as_ref(), read.count, ("Angle", ""), angle)?;
         Some(CircularLayout {
             axis: Construction {
                 inputs: self.reference(&read.reference),
@@ -259,82 +312,43 @@ impl Layout<'_> {
         })
     }
 
-    /// The spacing of evenly spaced locations.
-    fn spacing(
-        &mut self,
-        read: &ReadLocations,
-        count: Dimension<u32>,
-        (total, extent): (Length, &str),
-        pitch: Length,
-        suffix: &str,
-    ) -> Spacing<Length> {
-        if self.bind && !read.by_offset {
-            return Spacing::Span {
-                count: Some(count),
-                span: Some(self.held(&format!("{extent}{suffix}"), total)),
-            };
-        }
-        let bound = self.bind && !read.varied;
-        if self.bind && read.varied {
-            self.drop_relationship(pitch.get(), suffix);
-        }
-        Spacing::Pitch {
-            count: Some(count),
-            pitch: Some(if bound {
-                self.held(&format!("Offset{suffix}"), pitch)
-            } else {
-                Dimension::Literal(pitch)
-            }),
-        }
-    }
-
-    /// The intervals of locations with no one spacing.
-    fn list<Q: Copy>(
-        &mut self,
-        read: &ReadLocations,
-        suffix: &str,
+    /// The spacing of a run whose properties end with `suffix`. `extent` names
+    /// the one that holds the whole extent.
+    fn spacing<Q>(
+        &self,
+        read: Option<&ReadSpacing>,
+        count: u32,
+        (extent, suffix): (&str, &str),
         value: impl Fn(f64) -> Option<Q>,
-    ) -> Option<Spacing<Q>>
-    where
-        f64: From<Q>,
-    {
-        let intervals = read
-            .values
-            .windows(2)
-            .map(|pair| value(pair[1].get() - pair[0].get()))
-            .collect::<Option<Vec<_>>>()?;
-        if self.bind
-            && intervals
-                .iter()
-                .any(|interval| self.uses_offset(f64::from(*interval), suffix))
-        {
-            self.dropped.push("pattern spacing parameter relationship");
-        }
-        Some(Spacing::List(
-            intervals
-                .into_iter()
-                .map(|interval| Some(Dimension::Literal(interval)))
-                .collect(),
-        ))
-    }
-
-    fn drop_relationship(&mut self, pitch: f64, suffix: &str) {
-        if self.uses_offset(pitch, suffix) {
-            self.dropped.push("pattern spacing parameter relationship");
-        }
-    }
-
-    /// Whether the parameter `Offset` holds the spacing `number`.
-    fn uses_offset(&self, number: f64, suffix: &str) -> bool {
-        let offset =
-            self.parameter(&format!("Offset{suffix}"))
-                .and_then(|parameter| match parameter.value {
-                    Some(ParameterValue::Number(value)) => Some(value.get()),
-                    _ => None,
-                });
-        offset.is_some_and(|offset| {
-            (offset - number).abs()
-                <= OFFSET_MATCH_TOLERANCE * offset.abs().max(number.abs()).max(1.0)
+    ) -> Option<Spacing<Q>> {
+        let stated = || {
+            let name = format!("Occurrences{suffix}");
+            Some(self.dimension(&name, count, f64::from(count)))
+        };
+        let gap = |stored: f64| Some(self.held(&format!("Offset{suffix}"), value(stored)?));
+        Some(match read {
+            None => Spacing::Span {
+                count: stated(),
+                span: None,
+            },
+            Some(ReadSpacing::Extent(stored)) => Spacing::Span {
+                count: stated(),
+                span: Some(self.held(&format!("{extent}{suffix}"), value(stored.get())?)),
+            },
+            Some(ReadSpacing::Gaps(gaps)) if gaps.is_even() => Spacing::Pitch {
+                count: stated(),
+                pitch: Some(gap(gaps.offset.get())?),
+            },
+            Some(ReadSpacing::Gaps(gaps)) => Spacing::List(
+                (0..usize::try_from(count).ok()?.checked_sub(1)?)
+                    .map(|index| {
+                        Some(Some(match gaps.stored(index) {
+                            Some(stored) => Dimension::Literal(value(stored.get())?),
+                            None => gap(gaps.offset.get())?,
+                        }))
+                    })
+                    .collect::<Option<Vec<_>>>()?,
+            ),
         })
     }
 
@@ -348,6 +362,7 @@ impl Layout<'_> {
     /// The value the parameter `name` holds, and `value` where there is none.
     fn held<Q>(&self, name: &str, value: Q) -> Dimension<Q> {
         self.parameter(name)
+            .filter(|_| self.bind)
             .map_or(Dimension::Literal(value), |parameter| {
                 Dimension::Parameter(parameter.id.clone())
             })

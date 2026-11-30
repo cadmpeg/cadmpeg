@@ -4,6 +4,8 @@
 
 use std::collections::HashMap;
 
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
@@ -13,6 +15,7 @@ use cadmpeg_ir::sketches::SketchId;
 
 use super::shape_copy::ReadMirror;
 use super::PropertyRecord;
+use crate::native::LinkTarget;
 
 /// The profile link, resolved to the sketch or feature it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +25,11 @@ pub(super) enum ReadProfile {
     /// The link property, where the target is not a sketch or a feature.
     Native(String),
     Unresolved(String),
+    /// Sub-elements of `whole` that `property` names.
+    Elements {
+        whole: Box<ReadProfile>,
+        property: String,
+    },
 }
 
 impl ReadProfile {
@@ -32,6 +40,27 @@ impl ReadProfile {
             Self::Feature(id) => PlanarProfileRef::Feature(id.clone()),
             Self::Native(name) => PlanarProfileRef::Native(name.clone()),
             Self::Unresolved(owner) => PlanarProfileRef::Unresolved(owner.clone()),
+            Self::Elements { whole, .. } => whole.planar(),
+        }
+    }
+
+    /// The profile whose sub-elements the link names, else the profile.
+    pub(super) fn whole(&self) -> &Self {
+        match self {
+            Self::Elements { whole, .. } => whole,
+            whole => whole,
+        }
+    }
+
+    /// The profile that `link` of `property` names, where its object is `whole`.
+    fn linked(whole: Self, property: &PropertyRecord, link: &LinkTarget) -> Self {
+        let named = super::link_selectors(link).next().is_some();
+        match whole {
+            Self::Sketch(_) | Self::Feature(_) if named => Self::Elements {
+                whole: Box::new(whole),
+                property: property.id.clone(),
+            },
+            whole => whole,
         }
     }
 
@@ -163,15 +192,15 @@ impl ReadFaces {
 /// A path property, and the edges of the current model its sub-elements name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ReadPath {
-    pub(super) property: String,
+    pub(super) selection: ReadSelection,
     /// Empty where a sub-element names no edge of the current model.
     pub(super) resolved: Vec<EdgeId>,
 }
 
 impl ReadPath {
-    pub(super) fn unresolved(property: String) -> Self {
+    pub(super) fn unresolved(selection: ReadSelection) -> Self {
         Self {
-            property,
+            selection,
             resolved: Vec::new(),
         }
     }
@@ -179,7 +208,7 @@ impl ReadPath {
     /// The feature-arena copy.
     pub(super) fn arena(&self) -> PathRef {
         if self.resolved.is_empty() {
-            PathRef::Native(self.property.clone())
+            PathRef::Native(self.selection.property.clone())
         } else {
             PathRef::Edges(self.resolved.clone())
         }
@@ -248,12 +277,16 @@ impl Links<'_> {
         let Some((property, target)) = super::profile_target(properties) else {
             return ReadProfile::Unresolved(owner.to_owned());
         };
-        if let Some(sketch) = self.sketch_ids.get(target) {
+        let whole = if let Some(sketch) = self.sketch_ids.get(target) {
             ReadProfile::Sketch(sketch.clone())
         } else if let Some(feature) = self.dependencies.get(&(owner, target)) {
             ReadProfile::Feature(feature.clone())
         } else {
             ReadProfile::Native(property.id.clone())
+        };
+        match super::scalar_link(property) {
+            Some(link) => ReadProfile::linked(whole, property, link),
+            None => whole,
         }
     }
 
@@ -310,20 +343,66 @@ impl Links<'_> {
                 let Some(object) = link.object() else {
                     continue;
                 };
-                profiles.push(
-                    match (
-                        self.sketch_ids.get(object),
-                        self.dependencies.get(&(owner, object)),
-                    ) {
-                        (Some(sketch), _) => ReadProfile::Sketch(sketch.clone()),
-                        (None, Some(feature)) => ReadProfile::Feature(feature.clone()),
-                        (None, None) => ReadProfile::Native(object.to_owned()),
-                    },
-                );
+                let whole = match (
+                    self.sketch_ids.get(object),
+                    self.dependencies.get(&(owner, object)),
+                ) {
+                    (Some(sketch), _) => ReadProfile::Sketch(sketch.clone()),
+                    (None, Some(feature)) => ReadProfile::Feature(feature.clone()),
+                    (None, None) => ReadProfile::Native(object.to_owned()),
+                };
+                profiles.push(ReadProfile::linked(whole, property, link));
             }
         }
         profiles
     }
+}
+
+/// `AllowMultiFace`, whether the faces of a profile may overlap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReadMultiFace {
+    /// A Part object has no such property.
+    None,
+    /// The file does not store it.
+    Absent,
+    Stored(bool),
+}
+
+impl ReadMultiFace {
+    pub(super) fn stored(self) -> Option<bool> {
+        match self {
+            Self::None | Self::Absent => None,
+            Self::Stored(allow) => Some(allow),
+        }
+    }
+
+    /// The feature-arena copy.
+    pub(super) fn arena(self) -> Option<bool> {
+        match self {
+            Self::None => None,
+            Self::Absent => Some(false),
+            Self::Stored(allow) => Some(allow),
+        }
+    }
+}
+
+/// The `AllowMultiFace` of an object of class `kind`. `None` where it holds no
+/// value.
+pub(super) fn allow_multi(
+    ctx: &DecodeContext<'_>,
+    kind: &str,
+    properties: &[&PropertyRecord],
+) -> Result<Option<ReadMultiFace>, CodecError> {
+    let name = "AllowMultiFace";
+    Ok(Some(if !kind.starts_with("PartDesign::") {
+        ReadMultiFace::None
+    } else if super::property(properties, name).is_none() {
+        ReadMultiFace::Absent
+    } else {
+        ReadMultiFace::Stored(required!(super::bool_selector(
+            ctx, properties, name, false
+        )?))
+    }))
 }
 
 /// The value `FaceMakerMode` stores for the face-maker class `class`.

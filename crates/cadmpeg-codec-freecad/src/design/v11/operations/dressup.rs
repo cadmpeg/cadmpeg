@@ -21,9 +21,9 @@ use crate::design::dressup::{
 use crate::design::operand::{ReadEdges, ReadFaces, ReadSelection};
 
 use super::{
-    kinds, named_pick, pick, unread, Construction, ConstructionInput, Dimension, FeatureOperation,
-    InputReference, LossNote, MemberOrder, Members, NameKind, NativeOption, PickTarget, Picked,
-    Picks, RuleTerm, Selection, SelectionRule, Stating,
+    kinds, named_pick, pick, unread, Construction, ConstructionInput, Dimension, EntityRef,
+    FeatureOperation, InputReference, LossNote, MemberOrder, Members, NameKind, NativeOption,
+    Picked, Picks, RuleTerm, Selection, SelectionRule, Stating,
 };
 
 /// The design fillet of `read`, and whether a stored operand is not in it.
@@ -132,7 +132,7 @@ pub(super) fn thickness(
         }),
         faces: Vec::new(),
         join: Some(offset_join(read.join)),
-        face_meeting: Some(face_meeting(read.intersection)),
+        face_meeting: read.intersection.map(face_meeting),
         native_options: BTreeMap::new(),
         source_settings: offset_settings(read.mode, read.self_intersection, stating),
     }));
@@ -159,25 +159,28 @@ pub(super) fn face_meeting(intersection: bool) -> FaceMeeting {
 
 /// The settings of an offset that its modeler stores and never reads.
 pub(super) fn offset_settings(
-    mode: ReadOffsetMode,
-    self_intersection: bool,
+    mode: Option<ReadOffsetMode>,
+    self_intersection: Option<bool>,
     stating: &Stating<'_>,
 ) -> NativeOptions {
-    let mode = match mode {
-        ReadOffsetMode::Skin => 0,
-        ReadOffsetMode::Pipe => 1,
-        ReadOffsetMode::RectoVerso => 2,
-    };
-    BTreeMap::from([
+    let mode = mode.map(|mode| {
+        let mode = match mode {
+            ReadOffsetMode::Skin => 0,
+            ReadOffsetMode::Pipe => 1,
+            ReadOffsetMode::RectoVerso => 2,
+        };
         (
             cadmpeg_ir::codec_name!("fcstd:Mode"),
             NativeOption::Integer(Dimension::Literal(mode)),
-        ),
+        )
+    });
+    let self_intersection = self_intersection.map(|allowed| {
         (
             cadmpeg_ir::codec_name!("fcstd:SelfIntersection"),
-            NativeOption::Bool(stating.flag("SelfIntersection", self_intersection)),
-        ),
-    ])
+            NativeOption::Bool(stating.flag("SelfIntersection", allowed)),
+        )
+    });
+    mode.into_iter().chain(self_intersection).collect()
 }
 
 /// The design draft of `read`, and whether a stored operand is not in it.
@@ -228,15 +231,12 @@ pub(super) fn draft(
         }),
         resolved_in: BTreeMap::new(),
     };
-    if !read.faces.resolved.is_empty() {
-        stating.note(&["draft references"], losses);
-    }
+    let mut dropped = Vec::new();
+    let faces = faces(&read.faces, stating, &mut dropped);
+    stating.note(&dropped, losses);
     let operation = FeatureOperation::Draft(Box::new(Draft {
         sets: vec![DraftSet {
-            faces: Some(unread(
-                Some(&read.faces.selection.property),
-                &stating.anchor,
-            )),
+            faces: Some(faces),
             fixed: None,
             angle: Some(DraftAngle::One(stating.dimension(
                 "Angle",
@@ -279,7 +279,11 @@ fn faces(read: &ReadFaces, stating: &Stating<'_>, dropped: &mut Vec<&'static str
     let picks = if whole {
         None
     } else {
-        stating.picks(selection)
+        stating.named(selection).and_then(|mut picks| {
+            let faces = read.resolved.iter().cloned().map(EntityRef::Face);
+            stating.resolve(&mut picks, faces.collect());
+            Members::new(picks).ok()
+        })
     };
     if picks.is_none() {
         dropped.push("selected faces");
@@ -311,11 +315,16 @@ fn edges<O: MemberOrder>(
         } => {
             let numbers = numbers.as_ref();
             let picks = named_edges(base, numbers.map(|(_, numbers)| &numbers[..]), stating);
-            let Some(picks) = picks else {
+            let entities = resolved.iter().cloned().map(EntityRef::Edge).collect();
+            let held = picks.and_then(|mut picks| {
+                let held = stating.resolve(&mut picks, entities);
+                Some((Members::new(picks).ok()?, held))
+            });
+            let Some((picks, held)) = held else {
                 dropped.push("selected edges");
                 return unread(Some(&base.property), &stating.anchor);
             };
-            if !resolved.is_empty() {
+            if !held && !resolved.is_empty() {
                 dropped.push("resolved edge identities");
             }
             let mut names = vec![base.property.clone()];
@@ -334,11 +343,7 @@ fn all_edges<O: MemberOrder>(base: &ReadSelection, stating: &Stating<'_>) -> Opt
     let [Some(link)] = base.links.as_slice() else {
         return None;
     };
-    let target = link.target.as_ref()?.feature();
-    if !stating.context.stated_features.contains(target) {
-        return None;
-    }
-    let seed = pick(PickTarget::FeatureResult(target.clone()), None);
+    let seed = pick(stating.result(link.target.as_ref()?.feature())?, None);
     Some(Picks::Rule {
         terms: vec![RuleTerm {
             rule: SelectionRule::Of {
@@ -354,18 +359,15 @@ fn all_edges<O: MemberOrder>(base: &ReadSelection, stating: &Stating<'_>) -> Opt
 
 /// The edges that the sub-elements of `base` name, or that `numbers` counts
 /// on the object it links.
-fn named_edges<O: MemberOrder>(
+fn named_edges(
     base: &ReadSelection,
     numbers: Option<&[i32]>,
     stating: &Stating<'_>,
-) -> Option<Members<Picked, O>> {
+) -> Option<Vec<Picked>> {
     let mut picks = Vec::new();
     for link in &base.links {
         let link = link.as_ref()?;
-        let owner = link.target.as_ref()?.feature();
-        if !stating.context.stated_features.contains(owner) {
-            return None;
-        }
+        let owner = stating.owner(link)?;
         match numbers {
             Some(numbers) => {
                 if !link.subelements.is_empty() {
@@ -375,18 +377,15 @@ fn named_edges<O: MemberOrder>(
                     if *number <= 0 {
                         return None;
                     }
-                    picks.push(named_pick(owner, &format!("Edge{number}"))?);
+                    picks.push(named_pick(owner.clone(), &format!("Edge{number}"))?);
                 }
             }
             None => {
                 for name in &link.subelements {
-                    picks.push(named_pick(owner, name)?);
+                    picks.push(named_pick(owner.clone(), name)?);
                 }
             }
         }
     }
-    if picks.is_empty() {
-        return None;
-    }
-    Members::new(picks).ok()
+    (!picks.is_empty()).then_some(picks)
 }

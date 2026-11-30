@@ -26,6 +26,15 @@ pub(super) enum ReadFuzzy {
     Explicit(PositiveLength),
 }
 
+/// What the feature arena keeps of an object in place of its operation: of an
+/// object in a cycle, and of an operation it refuses.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct ReadArenaCopy {
+    pub(super) operation: ReadOperation,
+    /// Whether it keeps the shape-cleanup controls.
+    pub(super) cleanup: bool,
+}
+
 /// One design object.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadFeature {
@@ -42,6 +51,7 @@ pub(crate) struct ReadFeature {
     /// `FuzzyTolerance`, where it is stored.
     pub(super) fuzzy: Option<ReadFuzzy>,
     pub(super) operation: ReadOperation,
+    pub(super) arena_copy: Option<ReadArenaCopy>,
     /// The scalar state properties, by name.
     pub(super) state: BTreeMap<NonBlankString, String>,
     /// The bodies of the object's shape.
@@ -52,11 +62,14 @@ pub(crate) struct ReadFeature {
 impl ReadFeature {
     /// The feature-arena copy.
     pub(super) fn arena(&self) -> Result<Feature, CodecError> {
-        let operation = self
-            .operation
+        let (operation, cleanup) = match &self.arena_copy {
+            Some(copy) => (&copy.operation, copy.cleanup),
+            None => (&self.operation, true),
+        };
+        let operation = operation
             .arena(&self.kind)
             .ok_or_else(|| CodecError::malformed("feature arena refuses a read operation"))?;
-        let definition = if self.refine.is_none() && self.fuzzy.is_none() {
+        let definition = if !cleanup || (self.refine.is_none() && self.fuzzy.is_none()) {
             FeatureDefinition::Operation(operation)
         } else {
             FeatureDefinition::PostProcess {
@@ -90,15 +103,15 @@ impl ReadFeature {
         })
     }
 
-    /// The loss of a feature kept native.
+    /// The loss of a feature kept native, or whose dependencies are.
     pub(super) fn native_loss(&self, cyclic: bool) -> Option<LossNote> {
-        if !matches!(self.operation, ReadOperation::Native(_)) {
+        if !cyclic && !matches!(self.operation, ReadOperation::Native(_)) {
             return None;
         }
         let (code, suffix) = if cyclic {
             (
                 FreecadLossCode::FeatureCyclicHistory,
-                " is retained natively because neutral dependency ordering is cycle-affected",
+                " keeps its dependencies natively because neutral dependency ordering is cycle-affected",
             )
         } else if super::is_revolution(&self.kind) {
             (

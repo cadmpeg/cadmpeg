@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::selection::OrderedSelection;
 
 use crate::design::combine::{ReadCombine, ReadCombineOp, ReadOperands};
-use crate::design::operand::{ReadSelection, ReadTarget};
+use crate::design::operand::ReadSelection;
 
 use super::{
     pick, unread, Anchor, BooleanOp, FeatureOperation, FreecadLossCode, LossNote, MemberOrder,
@@ -124,10 +124,9 @@ impl<'a> Reading<'a> {
             let held = link
                 .target
                 .as_ref()
-                .map(ReadTarget::feature)
-                .filter(|feature| self.stating.context.stated_features.contains(*feature));
-            if let Some(feature) = held {
-                picks.push(pick(PickTarget::FeatureResult(feature.clone()), None));
+                .and_then(|target| self.stating.result(target.feature()));
+            if let Some(target) = held {
+                picks.push(pick(target, None));
             } else if let Some(name) = NonBlankString::new(link.object.clone()) {
                 self.dropped = true;
                 picks.push(pick(

@@ -20,22 +20,63 @@ use crate::design::curve::{
 };
 
 use super::{
-    datum, kinds, Angle, Construction, ConstructionInput, Dimension, FeatureOperation,
-    FinitePoint3, FrameValue, InputReference, Length, LossNote, NativeOption, Stating, UnitVector3,
-    Vector3,
+    datum, kinds, sloped, unresolved, Angle, Construction, ConstructionInput, Dimension,
+    FeatureOperation, FinitePoint3, FrameValue, InputReference, Length, LossNote, NativeOption,
+    OperationFamily, Stating, UnitVector3, Vector3,
 };
 
 const FULL_TURN_TOLERANCE: f64 = 1e-9;
 
-/// The design curve of `read`, and whether a stored operand is not in it.
-/// `None` for a curve that no definition holds.
+/// The design curve of `read`, and whether a stored operand is not in it. A
+/// curve that no definition holds has its operands as options.
 pub(super) fn state(
     read: &ReadCurve,
     stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
-) -> Option<(FeatureOperation, bool)> {
+) -> (FeatureOperation, bool) {
     let definition = match read {
-        ReadCurve::Ellipse { .. } | ReadCurve::Polyline { .. } => return None,
+        ReadCurve::Ellipse { radii, angles } => {
+            let radius = |name: &str, radius: PositiveLength| {
+                let radius = Length::from(radius);
+                NativeOption::Length(stating.dimension(name, radius, radius.get()))
+            };
+            let angle = |name: &str, angle: Angle| {
+                NativeOption::Angle(stating.dimension(name, angle, angle.get()))
+            };
+            let options = NativeOptions::from([
+                (
+                    cadmpeg_ir::codec_name!("fcstd:MajorRadius"),
+                    radius("MajorRadius", radii[0]),
+                ),
+                (
+                    cadmpeg_ir::codec_name!("fcstd:MinorRadius"),
+                    radius("MinorRadius", radii[1]),
+                ),
+                (
+                    cadmpeg_ir::codec_name!("fcstd:Angle1"),
+                    angle("Angle1", angles[0]),
+                ),
+                (
+                    cadmpeg_ir::codec_name!("fcstd:Angle2"),
+                    angle("Angle2", angles[1]),
+                ),
+            ]);
+            return (unresolved(OperationFamily::Curve, options), false);
+        }
+        ReadCurve::Polyline { points, closed } => {
+            let points = points.iter().copied().map(NativeOption::Point).collect();
+            let options = NativeOptions::from([
+                (
+                    cadmpeg_ir::codec_name!("fcstd:Nodes"),
+                    NativeOption::List(points),
+                ),
+                (
+                    cadmpeg_ir::codec_name!("fcstd:Close"),
+                    NativeOption::Bool(stating.flag("Close", *closed)),
+                ),
+            ]);
+            return (unresolved(OperationFamily::Curve, options), false);
+        }
         ReadCurve::Vertex(position) => CurveDefinition::Point(point(
             stating,
             stating.frame(losses).as_ref(),
@@ -80,7 +121,7 @@ pub(super) fn state(
             )),
         },
     };
-    Some((curve(definition, NativeOptions::new()), false))
+    (curve(definition, NativeOptions::new()), false)
 }
 
 /// The arc about the z axis of the object's frame. A whole turn is a circle.
@@ -262,17 +303,20 @@ pub(super) fn helix(
             left_handed,
             corrected,
         } => {
-            native_options.insert(
-                cadmpeg_ir::codec_name!("fcstd:Style"),
-                NativeOption::Integer(Dimension::Literal(i64::from(corrected))),
-            );
+            if let Some(corrected) = corrected {
+                native_options.insert(
+                    cadmpeg_ir::codec_name!("fcstd:Style"),
+                    NativeOption::Integer(Dimension::Literal(i64::from(corrected))),
+                );
+            }
             let shape = HelixShape::Helix {
                 law: Some(HelixLaw::PitchHeight {
                     pitch: length("Pitch", pitch),
                     height: length("Height", height),
                 }),
-                taper: angle
-                    .map(|angle| HelixTaper::Angle(stating.dimension("Angle", angle, angle.get()))),
+                taper: angle.and_then(|angle| {
+                    sloped(stating, "Angle", angle, angle.get(), HelixTaper::Angle)
+                }),
             };
             (shape, if left_handed { Hand::Left } else { Hand::Right })
         }
@@ -338,10 +382,13 @@ pub(super) fn section(
         second: operand(&read.tool, "section tool"),
     };
     stating.note(&dropped, losses);
-    let native_options = BTreeMap::from([(
-        cadmpeg_ir::codec_name!("fcstd:Approximation"),
-        NativeOption::Bool(stating.flag("Approximation", read.approximate)),
-    )]);
+    let mut native_options = NativeOptions::new();
+    if let Some(approximate) = read.approximate {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:Approximation"),
+            NativeOption::Bool(stating.flag("Approximation", approximate)),
+        );
+    }
     (curve(definition, native_options), false)
 }
 
@@ -372,24 +419,31 @@ pub(super) fn projection(
         })),
     };
     stating.note(&dropped, losses);
-    let height = Length::from(read.height);
-    let native_options = BTreeMap::from([
-        (
+    let length = |name: &str, length: Length| {
+        NativeOption::Length(stating.dimension(name, length, length.get()))
+    };
+    let mut native_options = NativeOptions::new();
+    if let Some(mode) = read.mode {
+        native_options.insert(
             cadmpeg_ir::codec_name!("fcstd:Mode"),
-            NativeOption::Integer(Dimension::Literal(match read.mode {
+            NativeOption::Integer(Dimension::Literal(match mode {
                 ReadProjectionMode::All => 0,
                 ReadProjectionMode::Faces => 1,
                 ReadProjectionMode::Edges => 2,
             })),
-        ),
-        (
+        );
+    }
+    if let Some(height) = read.height {
+        native_options.insert(
             cadmpeg_ir::codec_name!("fcstd:Height"),
-            NativeOption::Length(stating.dimension("Height", height, height.get())),
-        ),
-        (
+            length("Height", height.into()),
+        );
+    }
+    if let Some(offset) = read.offset {
+        native_options.insert(
             cadmpeg_ir::codec_name!("fcstd:Offset"),
-            NativeOption::Length(stating.dimension("Offset", read.offset, read.offset.get())),
-        ),
-    ]);
+            length("Offset", offset),
+        );
+    }
     (curve(definition, native_options), false)
 }

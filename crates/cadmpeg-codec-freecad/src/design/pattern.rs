@@ -22,35 +22,87 @@ use cadmpeg_ir::units::UnitVector3;
 use super::{PropertyRecord, MAX_SKETCH_RECORDS};
 use crate::native::{EntryRecord, LinkTarget, ObjectRecord};
 
-/// The instance locations along one run: millimetres or degrees from the
-/// seed, which is the first, in strictly ascending order.
+/// The spacing of the instances of one run, in millimetres or degrees.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct ReadLocations {
-    pub(super) values: Vec<FiniteReal>,
-    /// `Mode` is `Offset`: the spacing is stored and not the extent.
-    pub(super) by_offset: bool,
-    /// `Spacings` or `SpacingPattern` is stored.
-    pub(super) varied: bool,
+pub(super) enum ReadSpacing {
+    /// Mode 0: from the first instance to the last. A whole turn is from the
+    /// first instance to itself.
+    Extent(FiniteReal),
+    /// Mode 1: from each instance to the next.
+    Gaps(ReadGaps),
 }
 
-impl ReadLocations {
-    /// The step, where the locations are evenly spaced.
-    pub(super) fn step(&self) -> Option<FiniteReal> {
-        let step = *self.values.get(1)?;
-        self.values
-            .windows(2)
-            .all(|pair| {
-                (pair[1].get() - pair[0].get() - step.get()).abs()
-                    <= f64::EPSILON * step.get().abs()
-            })
-            .then_some(step)
+/// The gaps between the instances of one run.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct ReadGaps {
+    /// `Offset`.
+    pub(super) offset: FiniteReal,
+    /// `Spacings`, where it holds a value per gap. `None` is the value -1.
+    spacings: Vec<Option<FiniteReal>>,
+    /// `SpacingPattern`, repeated over the gaps. Empty where it holds less
+    /// than two values.
+    pattern: Vec<FiniteReal>,
+}
+
+impl ReadGaps {
+    /// The gap that its own value or the pattern states. `None` where it is
+    /// `Offset`.
+    pub(super) fn stored(&self, index: usize) -> Option<FiniteReal> {
+        self.spacings.get(index).copied().flatten().or_else(|| {
+            let index = index.checked_rem(self.pattern.len())?;
+            self.pattern.get(index).copied()
+        })
     }
 
-    /// The whole angle of the run, where the locations are evenly spaced
-    /// angles.
-    pub(super) fn turn(&self, count: u32) -> Option<PositiveAngle> {
-        PositiveAngle::new((self.step()?.get() * f64::from(count - 1)).to_radians())
+    /// Whether each gap is `Offset`.
+    pub(super) fn is_even(&self) -> bool {
+        self.pattern.is_empty() && self.spacings.iter().all(Option::is_none)
     }
+}
+
+impl ReadSpacing {
+    /// The instance locations of the feature-arena copy. `None` where an
+    /// interval is not positive, or where there is no interval.
+    fn locations(&self, count: u32) -> Option<Locations> {
+        let intervals = usize::try_from(count).ok()?.checked_sub(1)?;
+        let after = |location: FiniteReal, index: usize| {
+            let interval = match self {
+                Self::Extent(extent) => {
+                    FiniteReal::new(extent.get() / f64::from(count.checked_sub(1)?))?
+                }
+                Self::Gaps(gaps) => gaps.stored(index).unwrap_or(gaps.offset),
+            };
+            let interval = PositiveReal::from_finite(interval)?;
+            FiniteReal::new(location.get() + interval.get())
+        };
+        let step = after(FiniteReal::ZERO, 0).filter(|_| intervals > 0)?;
+        let mut even = true;
+        let mut location = FiniteReal::ZERO;
+        for index in 0..intervals {
+            let next = after(location, index)?;
+            even &=
+                (next.get() - location.get() - step.get()).abs() <= f64::EPSILON * step.get().abs();
+            location = next;
+        }
+        if even {
+            return Some(Locations::Even(step));
+        }
+        let mut values = vec![FiniteReal::ZERO];
+        let mut location = FiniteReal::ZERO;
+        for index in 0..intervals {
+            location = after(location, index)?;
+            values.push(location);
+        }
+        Some(Locations::Each(values))
+    }
+}
+
+/// The instance locations of the feature-arena copy of a run.
+enum Locations {
+    /// The step of evenly spaced locations.
+    Even(FiniteReal),
+    /// The seed, which is the first, and each other instance.
+    Each(Vec<FiniteReal>),
 }
 
 /// The reference of a run: a link property, which the design states as a
@@ -69,7 +121,8 @@ pub(super) struct ReadLinear {
     pub(super) reference: ReadReference,
     pub(super) reversed: bool,
     pub(super) count: u32,
-    pub(super) offsets: ReadLocations,
+    /// `None` only where `count` is 1.
+    pub(super) spacing: Option<ReadSpacing>,
 }
 
 /// A run about an axis.
@@ -81,13 +134,16 @@ pub(super) struct ReadPolar {
     pub(super) reference: ReadReference,
     pub(super) reversed: bool,
     pub(super) count: u32,
-    pub(super) angles: ReadLocations,
+    /// `None` only where `count` is 1.
+    pub(super) spacing: Option<ReadSpacing>,
 }
 
 /// One transformation of a pattern.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadStage {
     Linear(ReadLinear),
+    /// A linear pattern with a second direction.
+    Grid(Box<[ReadLinear; 2]>),
     Polar(ReadPolar),
     Mirror {
         /// The `MirrorPlane` property.
@@ -95,7 +151,8 @@ pub(super) enum ReadStage {
         /// The origin and normal of the plane, where the reference is read.
         plane: Option<(FinitePoint3, UnitVector3)>,
     },
-    /// About the centroid of the first seed.
+    /// About the centroid of the first seed, or, for a whole shape, about its
+    /// placement.
     Scale {
         factor: PositiveReal,
         count: u32,
@@ -106,17 +163,28 @@ pub(super) enum ReadStage {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadLayout {
     Single(ReadStage),
-    /// A linear pattern with a second direction.
-    Grid(Box<[ReadLinear; 2]>),
     /// A multi-transform.
     Stages(Vec<ReadStage>),
+}
+
+/// What a pattern repeats, which `TransformMode` selects.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ReadSeeds {
+    /// At least one.
+    Features(Vec<FeatureId>),
+    /// The shape of the feature before the pattern.
+    WholeShape {
+        /// `None` where the feature is not read.
+        base: Option<FeatureId>,
+        /// The seeds that the feature arena states.
+        arena: Vec<FeatureId>,
+    },
 }
 
 /// One pattern.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadPattern {
-    /// At least one.
-    pub(super) seeds: Vec<FeatureId>,
+    pub(super) seeds: ReadSeeds,
     pub(super) layout: ReadLayout,
 }
 
@@ -124,19 +192,24 @@ impl ReadPattern {
     /// The feature-arena copy. `None` where the arena refuses the layout.
     pub(super) fn arena(&self) -> Option<FeatureOperation> {
         let pattern = match &self.layout {
+            ReadLayout::Single(ReadStage::Grid(grid)) => {
+                composite(grid.iter().map(ReadLinear::arena))?
+            }
             ReadLayout::Single(single) => single.arena()?.widen(),
-            ReadLayout::Grid(grid) => composite(grid.iter().map(ReadLinear::arena))?,
             ReadLayout::Stages(stages) => composite(stages.iter().map(ReadStage::arena))?,
         };
-        Some(FeatureOperation::Pattern {
-            seeds: self
-                .seeds
-                .iter()
-                .cloned()
-                .map(PatternSeed::Feature)
-                .collect(),
+        let seeds = self.arena_seeds().iter().cloned();
+        (!self.arena_seeds().is_empty()).then(|| FeatureOperation::Pattern {
+            seeds: seeds.map(PatternSeed::Feature).collect(),
             pattern,
         })
+    }
+
+    /// The seeds of the feature-arena copy.
+    pub(super) fn arena_seeds(&self) -> &[FeatureId] {
+        match &self.seeds {
+            ReadSeeds::Features(seeds) | ReadSeeds::WholeShape { arena: seeds, .. } => seeds,
+        }
     }
 }
 
@@ -158,28 +231,9 @@ impl ReadStage {
     fn arena(&self) -> Option<StagePatternKind> {
         match self {
             Self::Linear(read) => read.arena(),
-            Self::Polar(read) => {
-                let transform = if read.angles.step().is_some() {
-                    PatternTransform::Circular {
-                        axis_origin: read.origin,
-                        axis_dir: FeatureDirection3::from(read.direction),
-                        angle: read.angles.turn(read.count)?,
-                        count: read.count,
-                    }
-                } else {
-                    PatternTransform::CircularAngles {
-                        axis_origin: read.origin,
-                        axis_dir: read.direction,
-                        angles: read
-                            .angles
-                            .values
-                            .iter()
-                            .map(|angle| Angle::new(angle.get().to_radians()))
-                            .collect::<Option<Vec<_>>>()?,
-                    }
-                };
-                PatternKind::new(transform).ok()
-            }
+            // The arena has no one stage for two directions.
+            Self::Grid(_) => None,
+            Self::Polar(read) => read.arena(),
             Self::Mirror { reference, plane } => PatternKind::new(match plane {
                 Some((origin, normal)) => PatternTransform::Mirror {
                     plane_origin: *origin,
@@ -200,11 +254,35 @@ impl ReadStage {
     }
 }
 
+impl ReadPolar {
+    fn arena(&self) -> Option<StagePatternKind> {
+        let transform = match self.spacing.as_ref()?.locations(self.count)? {
+            Locations::Even(step) => PatternTransform::Circular {
+                axis_origin: self.origin,
+                axis_dir: FeatureDirection3::from(self.direction),
+                angle: PositiveAngle::new(
+                    (step.get() * f64::from(self.count.checked_sub(1)?)).to_radians(),
+                )?,
+                count: self.count,
+            },
+            Locations::Each(angles) => PatternTransform::CircularAngles {
+                axis_origin: self.origin,
+                axis_dir: self.direction,
+                angles: angles
+                    .iter()
+                    .map(|angle| Angle::new(angle.get().to_radians()))
+                    .collect::<Option<Vec<_>>>()?,
+            },
+        };
+        PatternKind::new(transform).ok()
+    }
+}
+
 impl ReadLinear {
     fn arena(&self) -> Option<StagePatternKind> {
         let direction = self.direction.map(FeatureDirection3::from);
-        PatternKind::new(match self.offsets.step() {
-            Some(step) => PatternTransform::Linear {
+        let transform = match self.spacing.as_ref()?.locations(self.count)? {
+            Locations::Even(step) => PatternTransform::Linear {
                 direction,
                 spacing: PositiveLength::from_assigned_real(step)?,
                 count: self.count,
@@ -212,17 +290,15 @@ impl ReadLinear {
                 omitted_instances: Vec::new(),
                 symmetric: false,
             },
-            None => PatternTransform::LinearOffsets {
+            Locations::Each(offsets) => PatternTransform::LinearOffsets {
                 direction,
-                offsets: self
-                    .offsets
-                    .values
-                    .iter()
-                    .map(|offset| Length::from_assigned_real(*offset))
+                offsets: offsets
+                    .into_iter()
+                    .map(Length::from_assigned_real)
                     .collect(),
             },
-        })
-        .ok()
+        };
+        PatternKind::new(transform).ok()
     }
 }
 
@@ -242,7 +318,20 @@ pub(super) fn read(
     properties: &[&PropertyRecord],
     sources: Sources<'_, '_>,
 ) -> Result<Option<ReadPattern>, CodecError> {
-    let seeds = required!(seeds(owner, properties, sources));
+    let originals = seeds(owner, properties, sources);
+    let seeds = match required!(super::enumeration_selector(
+        ctx,
+        properties,
+        "TransformMode",
+        0
+    )?) {
+        0 => ReadSeeds::Features(required!(originals)),
+        1 => ReadSeeds::WholeShape {
+            base: base(owner, properties, sources),
+            arena: originals.unwrap_or_default(),
+        },
+        _ => return Ok(None),
+    };
     let layout = if kind.ends_with("MultiTransform") {
         let transformations = required!(super::property(properties, "Transformations"));
         if transformations.links().is_empty() {
@@ -258,15 +347,32 @@ pub(super) fn read(
             let owned = required!(sources.properties_by_owner.get(target));
             match required!(read_layout(ctx, &object.type_name, owned, sources)?) {
                 ReadLayout::Single(stage) => stages.push(stage),
-                ReadLayout::Grid(_) | ReadLayout::Stages(_) => return Ok(None),
+                ReadLayout::Stages(_) => return Ok(None),
             }
         }
         ReadLayout::Stages(stages)
     } else {
         required!(read_layout(ctx, kind, properties, sources)?)
     };
-    let read = ReadPattern { seeds, layout };
-    Ok(read.arena().is_some().then_some(read))
+    Ok(Some(ReadPattern { seeds, layout }))
+}
+
+/// The feature whose shape a pattern repeats whole: its `BaseFeature`, or the
+/// member before it in its Body.
+fn base(
+    owner: &str,
+    properties: &[&PropertyRecord],
+    sources: Sources<'_, '_>,
+) -> Option<FeatureId> {
+    let Some(property) = super::property(properties, "BaseFeature") else {
+        return implicit_predecessor(owner, sources).cloned();
+    };
+    let object = property
+        .links()
+        .iter()
+        .flatten()
+        .find_map(LinkTarget::object)?;
+    sources.features.get(object).cloned()
 }
 
 /// The features a pattern repeats: its `Originals`, its `BaseFeature`, those
@@ -417,7 +523,9 @@ fn read_layout(
         }
         let mode2 = required!(super::enumeration_selector(ctx, properties, "Mode2", 0)?);
         let second = required!(read_linear(ctx, properties, "2", count2, mode2, sources)?);
-        return Ok(Some(ReadLayout::Grid(Box::new([first, second]))));
+        return Ok(Some(ReadLayout::Single(ReadStage::Grid(Box::new([
+            first, second,
+        ])))));
     }
     if kind.ends_with("PolarPattern") {
         let (origin, direction) = required!(super::axis_reference(
@@ -429,15 +537,10 @@ fn read_layout(
         )?);
         let reversed = required!(super::bool_selector(ctx, properties, "Reversed", false)?);
         let origin = required!(FinitePoint3::new(origin));
-        let angles = required!(read_locations(
-            ctx,
-            properties,
-            "",
-            count,
-            mode,
-            "Angle",
-            sources.entries
-        )?);
+        let spacing = read_spacing(ctx, properties, ("Angle", ""), count, mode, sources.entries)?;
+        if spacing.is_none() && count > 1 {
+            return Ok(None);
+        }
         return Ok(Some(ReadLayout::Single(ReadStage::Polar(ReadPolar {
             origin,
             direction: if reversed {
@@ -448,7 +551,7 @@ fn read_layout(
             reference: reference(properties, "Axis"),
             reversed,
             count,
-            angles,
+            spacing,
         }))));
     }
     Ok(None)
@@ -491,15 +594,17 @@ fn read_linear(
         &name("Reversed"),
         false
     )?);
-    let offsets = required!(read_locations(
+    let spacing = read_spacing(
         ctx,
         properties,
-        suffix,
+        ("Length", suffix),
         count,
         mode,
-        "Length",
-        sources.entries
-    )?);
+        sources.entries,
+    )?;
+    if spacing.is_none() && count > 1 {
+        return Ok(None);
+    }
     Ok(Some(ReadLinear {
         direction: if reversed {
             direction.map(UnitVector3::reversed)
@@ -509,21 +614,20 @@ fn read_linear(
         reference: reference(properties, &name("Direction")),
         reversed,
         count,
-        offsets,
+        spacing,
     }))
 }
 
-/// The locations of `count` instances. `extent` names the property that holds
-/// the whole extent in mode 0. Mode 1 stores the spacing in `Offset`.
-pub(super) fn read_locations(
+/// The spacing of a run whose properties end with `suffix`. `extent` names the
+/// one that holds the whole extent.
+pub(super) fn read_spacing(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
-    suffix: &str,
+    (extent, suffix): (&str, &str),
     count: u32,
     mode: u64,
-    extent: &str,
     entries: &[EntryRecord],
-) -> Result<Option<ReadLocations>, CodecError> {
+) -> Result<Option<ReadSpacing>, CodecError> {
     let name = |base: &str| format!("{base}{suffix}");
     let list = |name: &str| match super::property(properties, name) {
         Some(property) => super::numeric_list(ctx, property, entries),
@@ -532,52 +636,80 @@ pub(super) fn read_locations(
     let intervals = usize::try_from(count)
         .map_err(|_| CodecError::malformed(format_args!("FreeCAD count {count} exceeds usize")))?
         - 1;
-    let spacing = if count == 1 {
-        Vec::new()
-    } else {
-        match mode {
-            0 => {
-                let extent = required!(super::scalar_named(ctx, properties, &name(extent))?);
-                let interval = required!(FiniteReal::new(extent.get() / f64::from(count - 1)));
-                ctx.alloc_filled(intervals, interval, "freecad pattern intervals")?
+    let spacing = match mode {
+        0 => {
+            let extent = required!(super::scalar_named(ctx, properties, &name(extent))?);
+            if count > 1 && extent.get() <= 0.0 {
+                return Ok(None);
             }
-            1 => {
-                let fallback = required!(super::scalar_named(ctx, properties, &name("Offset"))?);
-                let spacings = required!(list(&name("Spacings"))?);
-                let pattern = required!(list(&name("SpacingPattern"))?);
-                if !spacings.is_empty() && spacings.len() != intervals {
-                    return Ok(None);
-                }
-                let mut values = Vec::new();
-                for index in 0..intervals {
-                    let explicit = spacings
-                        .get(index)
-                        .copied()
-                        .filter(|value| value.get() != -1.0);
-                    values.push(if let Some(explicit) = explicit {
-                        explicit
-                    } else if pattern.len() > 1 {
-                        pattern[index % pattern.len()]
-                    } else {
-                        fallback
-                    });
-                }
-                values
-            }
-            _ => return Ok(None),
+            ReadSpacing::Extent(extent)
         }
+        1 => {
+            let offset = required!(super::scalar_named(ctx, properties, &name("Offset"))?);
+            let (mut spacings, mut pattern) = (Vec::new(), Vec::new());
+            if count > 1 {
+                spacings = required!(list(&name("Spacings"))?);
+                pattern = required!(list(&name("SpacingPattern"))?);
+            }
+            if !spacings.is_empty() && spacings.len() != intervals {
+                return Ok(None);
+            }
+            if pattern.len() < 2 {
+                pattern.clear();
+            }
+            pattern.truncate(intervals);
+            ReadSpacing::Gaps(ReadGaps {
+                offset,
+                spacings: spacings
+                    .into_iter()
+                    .map(|value| (value.get() != -1.0).then_some(value))
+                    .collect(),
+                pattern,
+            })
+        }
+        _ => return Ok(None),
     };
-    let mut values = vec![FiniteReal::ZERO];
-    let mut location = FiniteReal::ZERO;
-    for interval in spacing {
-        let interval = required!(PositiveReal::from_finite(interval));
-        location = required!(FiniteReal::new(location.get() + interval.get()));
-        values.push(location);
+    // A spacing that varies is stated per instance.
+    if matches!(&spacing, ReadSpacing::Gaps(gaps) if !gaps.is_even())
+        || matches!(spacing.locations(count), Some(Locations::Each(_)))
+    {
+        ctx.charge_entities(u64::from(count), "freecad pattern locations")?;
     }
-    let stores = |base: &str| super::property(properties, &name(base)).is_some();
-    Ok(Some(ReadLocations {
-        values,
-        by_offset: mode == 1,
-        varied: stores("Spacings") || stores("SpacingPattern"),
-    }))
+    Ok(Some(spacing))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Locations, ReadGaps, ReadSpacing};
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    fn finite(value: f64) -> FiniteReal {
+        FiniteReal::new(value).unwrap()
+    }
+
+    fn step(spacing: &ReadSpacing, count: u32) -> Option<f64> {
+        match spacing.locations(count).unwrap() {
+            Locations::Even(step) => Some(step.get()),
+            Locations::Each(_) => None,
+        }
+    }
+
+    #[test]
+    fn audit_regression_distinct_tiny_pattern_steps_stay_explicit() {
+        let gaps = |values: [f64; 2]| {
+            ReadSpacing::Gaps(ReadGaps {
+                offset: finite(1.0),
+                spacings: values.map(|value| Some(finite(value))).to_vec(),
+                pattern: Vec::new(),
+            })
+        };
+        assert_eq!(step(&gaps([1e-16, 2e-16]), 3), None);
+        assert_eq!(step(&gaps([1e-16, 1e-16]), 3), Some(1e-16));
+    }
+
+    #[test]
+    fn an_even_run_has_one_step_and_no_locations() {
+        let extent = ReadSpacing::Extent(finite(999_999.0));
+        assert_eq!(step(&extent, 1_000_000), Some(1.0));
+    }
 }

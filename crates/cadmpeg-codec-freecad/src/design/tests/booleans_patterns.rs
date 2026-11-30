@@ -34,17 +34,18 @@ fn pattern_scalar(name: &str, value: f64) -> PropertyRecord {
 }
 
 #[test]
-fn uniform_pattern_intervals_yield_one_location_per_occurrence() {
+fn an_extent_is_held_as_it_is_stored() {
     let length = pattern_scalar("Length", 12.0);
     let properties = [&length];
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy).expect("context");
-    let admitted =
-        crate::design::pattern::read_locations(&ctx, &properties, "", 4, 0, "Length", &[])
-            .expect("compute the pattern locations")
-            .expect("uniform locations");
-    assert_eq!(admitted.values.len(), 4);
+    let spacing =
+        crate::design::pattern::read_spacing(&ctx, &properties, ("Length", ""), 4, 0, &[])
+            .expect("read the pattern spacing")
+            .expect("uniform spacing");
+    let extent = cadmpeg_ir::scalar::FiniteReal::new(12.0).unwrap();
+    assert_eq!(spacing, crate::design::pattern::ReadSpacing::Extent(extent));
 }
 
 #[test]
@@ -1334,21 +1335,6 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
         losses[0].code.local_code(),
         "feature.operand-not-transferred"
     );
-}
-
-#[test]
-fn audit_regression_distinct_tiny_pattern_steps_stay_explicit() {
-    let finite = |value| cadmpeg_ir::scalar::FiniteReal::new(value).unwrap();
-    let step = |values: [f64; 3]| {
-        crate::design::pattern::ReadLocations {
-            values: values.map(finite).to_vec(),
-            by_offset: false,
-            varied: false,
-        }
-        .step()
-    };
-    assert_eq!(step([0., 1e-16, 3e-16]), None);
-    assert_eq!(step([0., 1e-16, 2e-16]), Some(finite(1e-16)));
 }
 
 const EPS_ORIGIN_AXIS: f64 = 1.0e-12;

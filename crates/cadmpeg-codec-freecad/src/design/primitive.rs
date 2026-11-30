@@ -60,6 +60,56 @@ pub(super) enum ReadSolid {
     },
 }
 
+impl ReadSolid {
+    /// Whether the dimensions enclose a volume.
+    fn encloses(&self) -> bool {
+        let positive = |values: &[Length]| values.iter().all(|value| value.get() > 0.0);
+        match self {
+            Self::Box {
+                length,
+                width,
+                height,
+            } => positive(&[*length, *width, *height]),
+            Self::Cylinder { radius, height, .. } => positive(&[*radius, *height]),
+            Self::Cone {
+                radius1,
+                radius2,
+                height,
+                ..
+            } => {
+                let radii = [radius1.get(), radius2.get()];
+                positive(&[*height])
+                    && radii.iter().all(|radius| *radius >= 0.0)
+                    && radii.iter().any(|radius| *radius > 0.0)
+            }
+            Self::Sphere { radius, angles } => positive(&[*radius]) && angles[0] < angles[1],
+            Self::Ellipsoid {
+                radius1,
+                radius2,
+                radius3,
+                angles,
+            } => positive(&[*radius1, *radius2]) && radius3.get() >= 0.0 && angles[0] < angles[1],
+            Self::Torus {
+                radius1,
+                radius2,
+                angles,
+            } => positive(&[*radius1, *radius2]) && angles[0] < angles[1],
+            Self::Prism {
+                sides,
+                circumradius,
+                height,
+            } => *sides >= 3 && positive(&[*circumradius, *height]),
+            Self::Wedge { y, base, top } => {
+                y[0] < y[1]
+                    && base[0] < base[1]
+                    && base[2] < base[3]
+                    && top[0] <= top[1]
+                    && top[2] <= top[3]
+            }
+        }
+    }
+}
+
 /// One primitive solid.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadPrimitive {
@@ -286,12 +336,11 @@ pub(super) fn read(
             None => ReadBoolean::NewBody,
         }
     };
-    let read = ReadPrimitive {
+    Ok(solid.encloses().then_some(ReadPrimitive {
         solid,
         boolean,
         frame: None,
-    };
-    Ok(read.arena().is_some().then_some(read))
+    }))
 }
 
 pub(super) fn read_plane(

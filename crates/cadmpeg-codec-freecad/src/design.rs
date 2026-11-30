@@ -32,7 +32,7 @@ use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
 use sketch_curve::{ReadEntity, ReadGeometry, SketchCurve};
 
-use feature::ReadFeature;
+use feature::{ReadArenaCopy, ReadFeature};
 use operand::Links;
 use operation::ReadOperation;
 
@@ -359,16 +359,24 @@ pub(crate) fn transfer(
         };
         let cyclic = cycle_affected.contains(object.id().as_str());
         let cleanup = feature::read_cleanup(ctx, &owned)?;
-        // A control with no value, and an operation the arena refuses, keep
-        // the object native.
-        let operation = match read
-            .filter(|read| !cyclic && cleanup.is_some() && read.arena(&object.type_name).is_some())
-        {
+        let stored = keeps_stored_shape(object, &owned);
+        // A control with no value keeps the object native.
+        let operation = match read.filter(|_| cleanup.is_some()) {
             Some(read) => read,
-            None if !cyclic && cleanup.is_some() && keeps_stored_shape(object, &owned) => {
-                ReadOperation::Stored
-            }
+            None if cleanup.is_some() && stored => ReadOperation::Stored,
             None => ReadOperation::Native(native_parameters(ctx, &owned)?),
+        };
+        let arena_copy = if cyclic || operation.arena(&object.type_name).is_none() {
+            Some(ReadArenaCopy {
+                operation: if stored && !cyclic {
+                    ReadOperation::Stored
+                } else {
+                    ReadOperation::Native(native_parameters(ctx, &owned)?)
+                },
+                cleanup: true,
+            })
+        } else {
+            None
         };
         let cleanup = cleanup.unwrap_or_default();
         append_operation_parameters(ctx, &mut ir.model.parameters, &mut reads, object, &owned)?;
@@ -426,7 +434,7 @@ pub(crate) fn transfer(
                 }
             }
             let seeds = match &operation {
-                ReadOperation::Pattern(read) => read.seeds.as_slice(),
+                ReadOperation::Pattern(read) if arena_copy.is_none() => read.arena_seeds(),
                 _ => &[],
             };
             for dependency in seeds {
@@ -450,6 +458,7 @@ pub(crate) fn transfer(
             refine: cleanup.refine,
             fuzzy: cleanup.fuzzy,
             operation,
+            arena_copy,
             state: feature_state(ctx, object.id(), &owned)?,
             outputs,
             dependencies,
@@ -503,15 +512,16 @@ pub(crate) fn transfer(
             .iter_mut()
             .find(|feature| feature.object == *object.id())
         {
-            feature.operation = ReadOperation::Native(native_parameters(
-                ctx,
-                properties_by_owner
-                    .get(object.id().as_str())
-                    .map(Vec::as_slice)
-                    .unwrap_or_default(),
-            )?);
-            feature.refine = None;
-            feature.fuzzy = None;
+            feature.arena_copy = Some(ReadArenaCopy {
+                operation: ReadOperation::Native(native_parameters(
+                    ctx,
+                    properties_by_owner
+                        .get(object.id().as_str())
+                        .map(Vec::as_slice)
+                        .unwrap_or_default(),
+                )?),
+                cleanup: false,
+            });
             feature.dependencies.clear();
         }
     }

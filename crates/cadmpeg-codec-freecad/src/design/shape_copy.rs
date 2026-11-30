@@ -142,26 +142,30 @@ pub(super) enum ReadOffsetExtent {
 pub(crate) struct ReadOffset {
     pub(super) source: ReadSelection,
     pub(super) distance: NonZeroLength,
-    pub(super) mode: ReadOffsetMode,
+    pub(super) mode: Option<ReadOffsetMode>,
     pub(super) join: ReadOffsetJoin,
-    pub(super) intersection: bool,
-    pub(super) self_intersection: bool,
+    pub(super) intersection: Option<bool>,
+    pub(super) self_intersection: Option<bool>,
     /// The gap between the source and its offset is filled.
-    pub(super) fill: bool,
+    pub(super) fill: Option<bool>,
     pub(super) extent: ReadOffsetExtent,
 }
 
 impl ReadOffset {
     /// The feature-arena copy.
     pub(super) fn arena(&self) -> FeatureOperation {
+        let absent = match self.extent {
+            ReadOffsetExtent::Spatial => ReadOffsetMode::Skin,
+            ReadOffsetExtent::Planar => ReadOffsetMode::Pipe,
+        };
         FeatureOperation::OffsetShape {
             source: BodySelection::Native(self.source.property.clone()),
             distance: self.distance,
-            mode: self.mode.arena(),
+            mode: self.mode.unwrap_or(absent).arena(),
             join: self.join.arena(),
-            resolve_intersections: self.intersection,
-            allow_self_intersections: self.self_intersection,
-            fill: self.fill,
+            resolve_intersections: self.intersection.unwrap_or(false),
+            allow_self_intersections: self.self_intersection.unwrap_or(false),
+            fill: self.fill.unwrap_or(false),
             planar: self.extent == ReadOffsetExtent::Planar,
         }
     }
@@ -177,11 +181,14 @@ pub(super) fn read_offset(
     let distance =
         required!(super::scalar_named(ctx, properties, "Value")?
             .and_then(NonZeroLength::from_assigned_real));
-    let mode = required!(super::dressup::offset_mode(ctx, kind, properties)?);
-    let join = required!(super::dressup::offset_join(ctx, kind, properties)?);
-    let flag = |name: &str| -> Result<_, CodecError> {
-        Ok(super::bool_property(ctx, properties, name)?.unwrap_or(false))
+    let mode = match super::property(properties, "Mode") {
+        Some(_) => Some(required!(super::dressup::offset_mode(
+            ctx, kind, properties
+        )?)),
+        None => None,
     };
+    let join = required!(super::dressup::offset_join(ctx, kind, properties)?);
+    let flag = |name: &str| super::bool_property(ctx, properties, name);
     Ok(Some(ReadOffset {
         source: links.selection(source),
         distance,

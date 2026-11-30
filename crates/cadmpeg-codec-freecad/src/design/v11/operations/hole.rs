@@ -102,10 +102,12 @@ pub(super) fn state(
         None => (None, None),
         Some(read) => thread(read, stating, &mut native_options),
     };
-    native_options.insert(
-        cadmpeg_ir::codec_name!("fcstd:AllowMultiFace"),
-        NativeOption::Bool(stating.flag("AllowMultiFace", read.allow_multi)),
-    );
+    if let Some(allow) = read.allow_multi.stored() {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:AllowMultiFace"),
+            NativeOption::Bool(stating.flag("AllowMultiFace", allow)),
+        );
+    }
     let extent = match read.depth {
         Some(depth) => {
             let depth = Length::from(depth);

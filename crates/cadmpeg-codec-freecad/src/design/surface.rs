@@ -46,7 +46,7 @@ pub(super) fn read_face(
     }
     Ok(Some(ReadFace {
         sources: links.selection(sources),
-        face_maker: required!(class),
+        face_maker: required!(super::operand::face_maker_class(class)),
     }))
 }
 

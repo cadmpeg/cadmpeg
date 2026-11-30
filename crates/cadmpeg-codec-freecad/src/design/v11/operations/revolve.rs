@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::design::revolve::{ReadAngular, ReadRevolve, ReadRevolveExtent};
+use crate::design::operand::ReadMultiFace;
+use crate::design::revolve::{ReadAngular, ReadFuseOrder, ReadRevolve, ReadRevolveExtent};
 
 use super::{
     face_maker_loops, kinds, stated_boolean, unread, Angle, AxisValue, BodyForm, Construction,
@@ -72,7 +73,6 @@ pub(super) fn state(
     let loops = if let Some(class) = &read.face_maker {
         let mapped = face_maker_loops(class);
         if mapped.is_none() {
-            dropped.push("face maker");
             if let Some(name) = cadmpeg_core::text::NonBlankString::new(class.clone()) {
                 native_options.insert(
                     cadmpeg_ir::codec_name!("fcstd:FaceMakerClass"),
@@ -82,16 +82,22 @@ pub(super) fn state(
         }
         mapped
     } else {
-        Some(match read.allow_multi {
-            Some(true) => LoopNesting::Alternate,
-            Some(false) | None => LoopNesting::OneLevel,
-        })
+        match read.allow_multi {
+            ReadMultiFace::Stored(true) => Some(LoopNesting::Alternate),
+            ReadMultiFace::Stored(false) | ReadMultiFace::None => Some(LoopNesting::OneLevel),
+            ReadMultiFace::Absent => None,
+        }
     };
-    if read.fuse_order.is_some() {
-        dropped.push("revolution fuse order");
+    if let Some(order) = read.fuse_order {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:FuseOrder"),
+            NativeOption::Integer(Dimension::Literal(match order {
+                ReadFuseOrder::BaseFirst => 0,
+                ReadFuseOrder::FeatureFirst => 1,
+            })),
+        );
     }
     stating.note(&dropped, losses);
-    let unstated = dropped.iter().any(|operand| *operand != "profile");
     let operation = FeatureOperation::Revolve(Box::new(Revolve {
         profile,
         loops,
@@ -109,7 +115,7 @@ pub(super) fn state(
         native_options,
         source_settings: BTreeMap::new(),
     }));
-    (operation, unstated)
+    (operation, false)
 }
 
 /// Where one side of the revolution ends.

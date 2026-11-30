@@ -1368,7 +1368,7 @@ fn selection(at: &Anchor, picked: Vec<Picked>) -> Option<OrderedSelection> {
     })
 }
 
-fn pick(target: PickTarget, native: Option<NativeName>) -> Picked {
+pub(super) fn pick(target: PickTarget, native: Option<NativeName>) -> Picked {
     Picked {
         target,
         context: None,

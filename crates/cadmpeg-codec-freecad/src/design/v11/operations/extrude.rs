@@ -85,7 +85,6 @@ pub(super) fn state(
     let mapped = class.and_then(face_maker_loops);
     let mut native_options = BTreeMap::new();
     if class.is_some() && mapped.is_none() {
-        dropped.push("face maker");
         if let Some(name) =
             class.and_then(|class| cadmpeg_core::text::NonBlankString::new(class.to_owned()))
         {
@@ -167,7 +166,7 @@ fn stated_direction(
             vector,
             source: ReadDirectionSource::ProfileNormal,
         } => {
-            let normal = match &read.profile {
+            let normal = match read.profile.whole() {
                 ReadProfile::Sketch(id) => stating
                     .context
                     .sketches

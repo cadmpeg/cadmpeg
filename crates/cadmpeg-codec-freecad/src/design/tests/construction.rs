@@ -1371,12 +1371,19 @@ fn transfers_shape_and_subshape_binder_construction() {
         cadmpeg_ir::features::binders::BinderTarget::Feature { .. }
     ));
     let losses = non_placement_losses(result.report());
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert_eq!(losses[0].code.local_code(), "feature.native-value-omitted");
-    assert!(
-        losses[0].message.contains("fcstd:design:feature#SubBind")
-            && losses[0].message.contains("binder support")
-    );
+    assert_eq!(losses.len(), 2, "{losses:?}");
+    for (loss, name, values) in [
+        (&losses[0], "ShapeBind", "TraceSupport"),
+        (
+            &losses[1],
+            "SubBind",
+            "Fuse, Offset, binder context, binder support",
+        ),
+    ] {
+        assert_eq!(loss.code.local_code(), "feature.native-value-omitted");
+        let feature = format!("fcstd:design:feature#{name}");
+        assert!(loss.message.contains(&feature) && loss.message.contains(values));
+    }
 }
 
 #[test]

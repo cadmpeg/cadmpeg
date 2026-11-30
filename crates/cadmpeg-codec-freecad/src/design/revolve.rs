@@ -19,7 +19,9 @@ use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::scalar::PositiveAngle;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::operand::{face_maker_class, Links, ReadBoolean, ReadProfile};
+use super::operand::{
+    allow_multi, face_maker_class, Links, ReadBoolean, ReadMultiFace, ReadProfile,
+};
 use super::PropertyRecord;
 
 /// How far one side of the revolution travels.
@@ -87,7 +89,7 @@ pub(crate) struct ReadRevolve {
     /// Face-maker class, where a part revolution states one.
     pub(super) face_maker: Option<String>,
     pub(super) fuse_order: Option<ReadFuseOrder>,
-    pub(super) allow_multi: Option<bool>,
+    pub(super) allow_multi: ReadMultiFace,
     pub(super) boolean: ReadBoolean,
 }
 
@@ -112,7 +114,7 @@ impl ReadRevolve {
             ReadFuseOrder::FeatureFirst => RevolutionFuseOrder::FeatureFirst,
         });
         let solid = Some(self.solid);
-        let allow_multi_profile_faces = self.allow_multi;
+        let allow_multi_profile_faces = self.allow_multi.arena();
         let construction = match &self.profile {
             Some(profile) => RevolveConstruction::Resolved {
                 profile: profile.planar(),
@@ -271,16 +273,7 @@ pub(super) fn read(
     } else {
         true
     };
-    let allow_multi = if kind.starts_with("PartDesign::") {
-        Some(required!(super::bool_selector(
-            ctx,
-            properties,
-            "AllowMultiFace",
-            false
-        )?))
-    } else {
-        None
-    };
+    let allow_multi = required!(allow_multi(ctx, kind, properties)?);
     let boolean = ReadBoolean::of(kind, links.starts());
     Ok(Some(ReadRevolve {
         profile,

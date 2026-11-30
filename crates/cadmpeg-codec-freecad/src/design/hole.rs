@@ -17,7 +17,7 @@ use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::UnitVector3;
 
-use super::operand::{Links, ReadProfile};
+use super::operand::{allow_multi, Links, ReadMultiFace, ReadProfile};
 use super::{
     axis_reference, bool_selector, enumeration_label, enumeration_selector, integer_selector,
     property, scalar_named, DesignReferenceGraph, PropertyRecord,
@@ -119,7 +119,7 @@ pub(crate) struct ReadHole {
     /// along it where reversed.
     pub(super) direction: Option<UnitVector3>,
     pub(super) reversed: bool,
-    pub(super) allow_multi: bool,
+    pub(super) allow_multi: ReadMultiFace,
 }
 
 impl ReadHole {
@@ -178,7 +178,7 @@ impl ReadHole {
                 },
             }),
             taper_angle: self.taper,
-            allow_multi_profile_faces: Some(self.allow_multi),
+            allow_multi_profile_faces: self.allow_multi.arena(),
         })
     }
 }
@@ -297,7 +297,7 @@ pub(super) fn read(
         references.properties_by_owner,
     )?
     .map(|(_, normal)| if reversed { normal } else { normal.reversed() });
-    let allow_multi = required!(bool_selector(ctx, properties, "AllowMultiFace", false)?);
+    let allow_multi = required!(allow_multi(ctx, "PartDesign::Hole", properties)?);
     if !cut.exceeds(diameter) {
         return Ok(None);
     }

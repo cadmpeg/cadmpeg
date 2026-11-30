@@ -14,7 +14,7 @@ use cadmpeg_ir::features::sweeps::{
 use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::operand::{Links, ReadBoolean, ReadPath, ReadProfile};
+use super::operand::{allow_multi, Links, ReadBoolean, ReadMultiFace, ReadPath, ReadProfile};
 use super::PropertyRecord;
 
 /// How the section is held to the path.
@@ -81,7 +81,7 @@ pub(crate) struct ReadPipe {
     pub(super) transformation: ReadTransformation,
     /// `None` where `Linearize` is not stored.
     pub(super) linearize: Option<bool>,
-    pub(super) allow_multi: Option<bool>,
+    pub(super) allow_multi: ReadMultiFace,
     /// `None` for a sheet sweep, which has no boolean.
     pub(super) boolean: Option<ReadBoolean>,
     family: PipeFamily,
@@ -90,6 +90,14 @@ pub(crate) struct ReadPipe {
 impl ReadPipe {
     /// The feature-arena copy.
     pub(super) fn arena(&self) -> FeatureOperation {
+        // The arena takes no sub-elements, so it holds one section for
+        // neighbours that are elements of one object.
+        let mut sections = self
+            .sections
+            .iter()
+            .map(ReadProfile::planar)
+            .collect::<Vec<_>>();
+        sections.dedup();
         let shape = if let Some(boolean) = self.boolean {
             SweepShape::Solid {
                 op: match boolean {
@@ -98,13 +106,13 @@ impl ReadPipe {
                     ReadBoolean::Cut => SolidSweepOperation::Cut,
                     ReadBoolean::Intersect => SolidSweepOperation::Intersect,
                 },
-                section: solid_section(&self.sections[0]),
-                sections: self.sections[1..].iter().map(solid_section).collect(),
+                section: SweepSection::Profile(sections.remove(0)),
+                sections: sections.into_iter().map(SweepSection::Profile).collect(),
             }
         } else {
             SweepShape::Surface {
-                section: sheet_section(&self.sections[0]),
-                sections: self.sections[1..].iter().map(sheet_section).collect(),
+                section: SweepSection::Profile(sections.remove(0)),
+                sections: sections.into_iter().map(SweepSection::Profile).collect(),
             }
         };
         let orientation = self.orientation.clone().unwrap_or(match self.family {
@@ -152,17 +160,9 @@ impl ReadPipe {
             guide_rail: None,
             taper: None,
             scale: None,
-            allow_multi_profile_faces: self.allow_multi,
+            allow_multi_profile_faces: self.allow_multi.arena(),
         }
     }
-}
-
-fn solid_section(profile: &ReadProfile) -> SweepSection {
-    SweepSection::Profile(profile.planar())
-}
-
-fn sheet_section(profile: &ReadProfile) -> cadmpeg_ir::features::sweeps::SheetSweepSection {
-    SweepSection::Profile(profile.planar())
 }
 
 pub(super) fn read(
@@ -256,7 +256,7 @@ pub(super) fn read(
                     let auxiliary =
                         required!(super::singular_operand(properties, "AuxiliarySpine"));
                     ReadOrientation::Auxiliary {
-                        path: ReadPath::unresolved(auxiliary.id.clone()),
+                        path: ReadPath::unresolved(links.selection(auxiliary)),
                         tangent: auxiliary_spine_tangent,
                         curvilinear: auxiliary_curvilinear,
                     }
@@ -293,16 +293,7 @@ pub(super) fn read(
     } else {
         None
     };
-    let allow_multi = if part_design {
-        Some(required!(super::bool_selector(
-            ctx,
-            properties,
-            "AllowMultiFace",
-            false
-        )?))
-    } else {
-        None
-    };
+    let allow_multi = required!(allow_multi(ctx, kind, properties)?);
     let boolean = solid.then(|| ReadBoolean::of(kind, links.starts()));
     let unused_sections =
         (part_design && transformation != ReadTransformation::MultiSection && sections.len() > 1)
@@ -312,7 +303,7 @@ pub(super) fn read(
     Ok(Some(ReadPipe {
         sections,
         unused_sections,
-        path: ReadPath::unresolved(path.id.clone()),
+        path: ReadPath::unresolved(links.selection(path)),
         solid,
         path_tangent,
         orientation,

@@ -11,7 +11,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::profiles::LoftSection;
 use cadmpeg_ir::features::FeatureOperation;
 
-use super::operand::{Links, ReadBoolean, ReadProfile};
+use super::operand::{allow_multi, Links, ReadBoolean, ReadMultiFace, ReadProfile};
 use super::PropertyRecord;
 
 /// Closed, ruled, and linearized, as the loft properties store them.
@@ -30,7 +30,7 @@ pub(crate) struct ReadLoft {
     pub(super) curve: LoftCurve,
     pub(super) solid: bool,
     pub(super) max_degree: Option<NonZeroU32>,
-    pub(super) allow_multi: Option<bool>,
+    pub(super) allow_multi: ReadMultiFace,
     pub(super) boolean: ReadBoolean,
 }
 
@@ -51,7 +51,7 @@ impl ReadLoft {
             ruled: self.curve.ruled,
             linearize: self.curve.linearize.unwrap_or(false),
             max_degree: self.max_degree,
-            allow_multi_profile_faces: self.allow_multi,
+            allow_multi_profile_faces: self.allow_multi.arena(),
         }
     }
 }
@@ -96,16 +96,7 @@ pub(super) fn read(
     } else {
         None
     };
-    let allow_multi = if part_design {
-        Some(required!(super::bool_selector(
-            ctx,
-            properties,
-            "AllowMultiFace",
-            false
-        )?))
-    } else {
-        None
-    };
+    let allow_multi = required!(allow_multi(ctx, kind, properties)?);
     let boolean = ReadBoolean::of(kind, links.starts());
     Ok(Some(ReadLoft {
         sections,

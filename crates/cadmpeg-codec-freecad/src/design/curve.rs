@@ -18,7 +18,8 @@ use cadmpeg_ir::features::{FeatureOperation, SectionOperands};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
-    Angle, FiniteReal, Length, NonNegativeLength, PositiveLength, PositiveReal, SlopeAngle,
+    Angle, FiniteReal, Length, NonNegativeLength, NonNegativeReal, PositiveLength, PositiveReal,
+    SlopeAngle,
 };
 use cadmpeg_ir::units::UnitVector3;
 
@@ -37,7 +38,8 @@ pub(crate) enum ReadCurve {
         start: FinitePoint3,
         end: FinitePoint3,
     },
-    /// An arc about the z axis from the first angle to the second.
+    /// An arc about the z axis from the first angle to the second, which
+    /// differ.
     Circle {
         radius: PositiveLength,
         angles: [Angle; 2],
@@ -120,7 +122,7 @@ pub(super) fn read(
     let radius = |name: &str| -> Result<Option<PositiveLength>, CodecError> {
         Ok(scalar(name)?.and_then(PositiveLength::from_assigned_real))
     };
-    Ok(Some(match kind {
+    let read = match kind {
         "Part::Vertex" => ReadCurve::Vertex(required!(point(["X", "Y", "Z"])?)),
         "Part::Line" => ReadCurve::Line {
             start: required!(point(["X1", "Y1", "Z1"])?),
@@ -159,7 +161,14 @@ pub(super) fn read(
             circumradius: required!(radius("Circumradius")?),
         },
         _ => return Ok(None),
-    }))
+    };
+    let is_curve = match &read {
+        ReadCurve::Line { start, end } => start != end,
+        ReadCurve::Circle { angles, .. } => angles[0] != angles[1],
+        ReadCurve::RegularPolygon { sides, .. } => *sides >= 3,
+        ReadCurve::Vertex(_) | ReadCurve::Ellipse { .. } | ReadCurve::Polyline { .. } => true,
+    };
+    Ok(is_curve.then_some(read))
 }
 
 /// The rise of a helix object.
@@ -171,8 +180,8 @@ pub(super) enum ReadRise {
         /// The cone angle, where it is stored.
         angle: Option<Angle>,
         left_handed: bool,
-        /// `Style` is 1.
-        corrected: bool,
+        /// `Style` is 1. `None` where it is not stored.
+        corrected: Option<bool>,
     },
     Spiral {
         growth: NonNegativeLength,
@@ -185,8 +194,9 @@ pub(super) enum ReadRise {
 pub(crate) struct ReadHelix {
     pub(super) radius: PositiveLength,
     pub(super) rise: ReadRise,
-    /// The turns of each segment. `None` is one segment for the whole curve.
-    pub(super) segment: Option<PositiveReal>,
+    /// The turns of each segment. Zero is one segment for the whole curve, and
+    /// `None` where `SegmentLength` is not stored.
+    pub(super) segment: Option<NonNegativeReal>,
 }
 
 impl ReadHelix {
@@ -211,7 +221,7 @@ impl ReadHelix {
                 },
                 PositiveReal::new(height.get() / pitch.get())?,
                 left_handed,
-                Some(if corrected {
+                Some(if corrected.unwrap_or(false) {
                     HelixConstructionStyle::Corrected
                 } else {
                     HelixConstructionStyle::Legacy
@@ -226,6 +236,11 @@ impl ReadHelix {
                 None,
             ),
         };
+        let segment = match (self.segment, self.rise) {
+            (Some(stored), _) => stored.get(),
+            (None, ReadRise::Spiral { .. }) => DEFAULT_PART_SPIRAL_SEGMENT_TURNS,
+            (None, ReadRise::Helix { .. }) => 0.0,
+        };
         Some(FeatureOperation::Helix {
             axis_origin: FinitePoint3::ZERO,
             axis_direction: FeatureDirection3::Z_AXIS,
@@ -234,7 +249,7 @@ impl ReadHelix {
             revolutions,
             start_angle: Angle::ZERO,
             clockwise,
-            segment_turns: self.segment,
+            segment_turns: PositiveReal::new(segment),
             construction_style,
         })
     }
@@ -250,22 +265,17 @@ pub(super) fn read_helix(
         Ok(scalar(name)?.and_then(PositiveLength::from_assigned_real))
     };
     let radius = required!(length("Radius")?);
-    let segment_default = if kind == "Part::Spiral" {
-        DEFAULT_PART_SPIRAL_SEGMENT_TURNS
-    } else {
-        0.0
+    let segment = match super::property(properties, "SegmentLength") {
+        Some(_) => Some(required!(super::finite_float_selector(
+            ctx,
+            properties,
+            "SegmentLength",
+            "App::PropertyQuantityConstraint",
+            FiniteReal::ZERO,
+        )?
+        .and_then(|turns| NonNegativeReal::new(turns.get())))),
+        None => None,
     };
-    let segment = required!(super::finite_float_selector(
-        ctx,
-        properties,
-        "SegmentLength",
-        "App::PropertyQuantityConstraint",
-        required!(FiniteReal::new(segment_default)),
-    )?);
-    if segment.get() < 0.0 {
-        return Ok(None);
-    }
-    let segment = PositiveReal::try_from(segment).ok();
     let rise = if kind == "Part::Helix" {
         let pitch = required!(length("Pitch")?);
         let height = required!(length("Height")?);
@@ -288,8 +298,9 @@ pub(super) fn read_helix(
             _ => return Ok(None),
         };
         let corrected = match required!(super::enumeration_selector(ctx, properties, "Style", 0)?) {
-            0 => false,
-            1 => true,
+            _ if super::property(properties, "Style").is_none() => None,
+            0 => Some(false),
+            1 => Some(true),
             _ => return Ok(None),
         };
         ReadRise::Helix {
@@ -319,7 +330,8 @@ pub(super) fn read_helix(
 pub(crate) struct ReadSection {
     pub(super) base: ReadSelection,
     pub(super) tool: ReadSelection,
-    pub(super) approximate: bool,
+    /// `None` where `Approximation` is not stored.
+    pub(super) approximate: Option<bool>,
 }
 
 impl ReadSection {
@@ -331,7 +343,7 @@ impl ReadSection {
                 BodySelection::Native(self.tool.property.clone()),
             )
             .ok()?,
-            approximate: Some(self.approximate),
+            approximate: Some(self.approximate.unwrap_or(false)),
         })
     }
 }
@@ -349,7 +361,7 @@ pub(super) fn read_section(
     Ok(Some(ReadSection {
         base: required!(operand("Base")),
         tool: required!(operand("Tool")),
-        approximate: super::bool_property(ctx, properties, "Approximation")?.unwrap_or(false),
+        approximate: super::bool_property(ctx, properties, "Approximation")?,
     }))
 }
 
@@ -367,9 +379,9 @@ pub(crate) struct ReadProjection {
     pub(super) sources: ReadSelection,
     pub(super) support: ReadSelection,
     pub(super) direction: UnitVector3,
-    pub(super) mode: ReadProjectionMode,
-    pub(super) height: NonNegativeLength,
-    pub(super) offset: Length,
+    pub(super) mode: Option<ReadProjectionMode>,
+    pub(super) height: Option<NonNegativeLength>,
+    pub(super) offset: Option<Length>,
 }
 
 impl ReadProjection {
@@ -379,13 +391,13 @@ impl ReadProjection {
             sources: PathRef::Native(self.sources.property.clone()),
             support_face: FaceSelection::Native(self.support.property.clone()),
             direction: self.direction,
-            mode: match self.mode {
+            mode: match self.mode.unwrap_or(ReadProjectionMode::All) {
                 ReadProjectionMode::All => SurfaceProjectionMode::All,
                 ReadProjectionMode::Faces => SurfaceProjectionMode::Faces,
                 ReadProjectionMode::Edges => SurfaceProjectionMode::Edges,
             },
-            height: self.height,
-            offset: self.offset,
+            height: self.height.unwrap_or(NonNegativeLength::ZERO),
+            offset: self.offset.unwrap_or(Length::ZERO),
         }
     }
 }
@@ -404,21 +416,22 @@ pub(super) fn read_projection(
         return Ok(None);
     }
     let mode = match required!(super::enumeration_selector(ctx, properties, "Mode", 0)?) {
-        0 => ReadProjectionMode::All,
-        1 => ReadProjectionMode::Faces,
-        2 => ReadProjectionMode::Edges,
+        _ if super::property(properties, "Mode").is_none() => None,
+        0 => Some(ReadProjectionMode::All),
+        1 => Some(ReadProjectionMode::Faces),
+        2 => Some(ReadProjectionMode::Edges),
         _ => return Ok(None),
     };
     let height = match super::property(properties, "Height") {
-        Some(_) => required!(super::scalar_named(ctx, properties, "Height")?
-            .and_then(NonNegativeLength::from_finite_assigned_real)),
-        None => NonNegativeLength::ZERO,
+        Some(_) => Some(required!(super::scalar_named(ctx, properties, "Height")?
+            .and_then(NonNegativeLength::from_finite_assigned_real))),
+        None => None,
     };
     let offset = match super::property(properties, "Offset") {
-        Some(_) => {
-            Length::from_assigned_real(required!(super::scalar_named(ctx, properties, "Offset")?))
-        }
-        None => Length::ZERO,
+        Some(_) => Some(Length::from_assigned_real(required!(super::scalar_named(
+            ctx, properties, "Offset"
+        )?))),
+        None => None,
     };
     let direction = required!(super::vector_property(ctx, properties, "Direction")?
         .and_then(|value| UnitVector3::normalized(value.get())));

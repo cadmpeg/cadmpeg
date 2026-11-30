@@ -12,7 +12,7 @@ use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveReal};
 use cadmpeg_ir::units::UnitVector3;
 
-use super::operand::{Links, ReadBoolean, ReadProfile};
+use super::operand::{allow_multi, Links, ReadBoolean, ReadMultiFace, ReadProfile};
 use super::{DesignReferenceGraph, PropertyRecord};
 
 const DEFAULT_TOLERANCE: f64 = 0.1;
@@ -45,8 +45,9 @@ pub(crate) struct ReadHelicalSweep {
     pub(super) angle: Angle,
     pub(super) left_handed: bool,
     pub(super) reversed: bool,
-    pub(super) tolerance: PositiveReal,
-    pub(super) allow_multi: bool,
+    /// `None` where `Tolerance` is not stored.
+    pub(super) tolerance: Option<PositiveReal>,
+    pub(super) allow_multi: ReadMultiFace,
     pub(super) boolean: ReadBoolean,
 }
 
@@ -70,8 +71,11 @@ impl ReadHelicalSweep {
                 cone_angle: self.angle,
                 left_handed: self.left_handed,
                 reversed: self.reversed,
-                tolerance: Some(self.tolerance),
-                allow_multi_profile_faces: Some(self.allow_multi),
+                tolerance: Some(match self.tolerance {
+                    Some(tolerance) => tolerance,
+                    None => PositiveReal::new(DEFAULT_TOLERANCE)?,
+                }),
+                allow_multi_profile_faces: self.allow_multi.arena(),
             },
             op: self.boolean.arena(),
         })
@@ -126,16 +130,23 @@ pub(super) fn read(
     let angle = required!(Angle::new(required!(scalar("Angle")?).get().to_radians()));
     let left_handed = required!(flag("LeftHanded")?);
     let reversed = required!(flag("Reversed")?);
-    let tolerance = required!(PositiveReal::from_finite(required!(
-        super::finite_float_selector(
-            ctx,
-            properties,
-            "Tolerance",
-            "App::PropertyFloatConstraint",
-            required!(FiniteReal::new(DEFAULT_TOLERANCE)),
-        )?
-    )));
-    let allow_multi = required!(flag("AllowMultiFace")?);
+    // A helix with no rise and no growth is no curve.
+    if height.get() == 0.0 && growth.get() == 0.0 {
+        return Ok(None);
+    }
+    let tolerance = match super::property(properties, "Tolerance") {
+        Some(_) => Some(required!(PositiveReal::from_finite(required!(
+            super::finite_float_selector(
+                ctx,
+                properties,
+                "Tolerance",
+                "App::PropertyFloatConstraint",
+                FiniteReal::ZERO,
+            )?
+        )))),
+        None => None,
+    };
+    let allow_multi = required!(allow_multi(ctx, kind, properties)?);
     let boolean = if kind.ends_with("SubtractiveHelix") && required!(flag("Outside")?) {
         ReadBoolean::Intersect
     } else {

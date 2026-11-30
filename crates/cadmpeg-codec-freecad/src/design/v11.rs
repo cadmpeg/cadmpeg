@@ -43,6 +43,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::design::body::ReadBody;
+use crate::design::curve::ReadCurve;
 use crate::design::feature::{ReadFeature, ReadFuzzy};
 use crate::design::operation::ReadOperation;
 use crate::loss::FreecadLossCode;
@@ -230,6 +231,7 @@ pub(crate) fn project(
         source: &source,
         features: &history.features,
         stated_features: &stated_features,
+        bodies: &body_containers,
         scope: &scope,
         targets: &sketches.targets,
     };
@@ -252,7 +254,6 @@ pub(crate) fn project(
     native_values::project(
         &mut features,
         &history.features,
-        &sketches.targets,
         &parameters,
         &document.read.parameters,
         &source,
@@ -748,7 +749,10 @@ impl BodyHistory<'_> {
     /// state.
     fn cut(&self) -> Vec<&'static str> {
         let mut cut = Vec::new();
-        if self.tree.children != self.members || self.tree.tip != self.tip {
+        if self.read.arena_copy.is_some()
+            || self.tree.children != self.members
+            || self.tree.tip != self.tip
+        {
             cut.push("definition");
             if !self.read.dependencies.is_empty() {
                 cut.push("dependencies");
@@ -837,8 +841,16 @@ fn feature(
                 | ReadOperation::Plane(_)
                 | ReadOperation::Datum(_)
                 | ReadOperation::Sketch(_)
-                | ReadOperation::Curve(_)
+                | ReadOperation::Curve(
+                    ReadCurve::Vertex(_)
+                        | ReadCurve::Line { .. }
+                        | ReadCurve::Circle { .. }
+                        | ReadCurve::RegularPolygon { .. }
+                )
                 | ReadOperation::Helix(_)
+                | ReadOperation::Import(_)
+                | ReadOperation::Refine(_)
+                | ReadOperation::Reverse(_)
         );
     Feature {
         unstated: None,
@@ -848,7 +860,10 @@ fn feature(
         definition: FeatureDefinition {
             operation,
             assembly: None,
-            refine: read.refine,
+            refine: match read.operation {
+                ReadOperation::Refine(_) => Some(true),
+                _ => read.refine,
+            },
             fuzzy_tolerance: read.fuzzy.map(|fuzzy| match fuzzy {
                 ReadFuzzy::KernelDefault => FuzzyTolerance::KernelDefault,
                 ReadFuzzy::Automatic => FuzzyTolerance::Automatic,
@@ -878,21 +893,19 @@ fn native(kind: &str) -> FeatureOperation {
 /// the operation is read, and the source's kind where it is not.
 fn operation(read: &ReadFeature) -> FeatureOperation {
     let family = match &read.operation {
-        ReadOperation::Stored => {
+        ReadOperation::Stored | ReadOperation::Import(_) | ReadOperation::Binder(_) => {
             return FeatureOperation::Stored {
                 bodies: Some(read.outputs.clone()),
                 tessellations: Vec::new(),
                 origin: StoredOrigin::Base {},
             }
         }
-        ReadOperation::Native(_)
-        | ReadOperation::Spreadsheet
-        | ReadOperation::Body(_)
-        | ReadOperation::FeatureBase(_)
-        | ReadOperation::Import(_)
-        | ReadOperation::Refine(_)
-        | ReadOperation::Reverse(_)
-        | ReadOperation::Binder(_) => return native(&read.kind),
+        ReadOperation::Native(_) | ReadOperation::Spreadsheet | ReadOperation::Body(_) => {
+            return native(&read.kind)
+        }
+        ReadOperation::FeatureBase(_) | ReadOperation::Refine(_) | ReadOperation::Reverse(_) => {
+            OperationFamily::Extract
+        }
         ReadOperation::Sketch(_) => OperationFamily::Sketch,
         ReadOperation::Datum(_) => OperationFamily::Datum,
         ReadOperation::Extrude(_) => OperationFamily::Extrude,

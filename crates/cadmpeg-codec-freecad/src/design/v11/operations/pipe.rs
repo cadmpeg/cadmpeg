@@ -2,8 +2,8 @@
 //! A pipe or sweep stated from the record its properties stored.
 //!
 //! One section is a sweep. Several sections are a loft with the path as its
-//! spine. A mode the sweep and the loft cannot hold stays a native option,
-//! and the feature is marked.
+//! spine. A mode the sweep and the loft cannot hold stays a native option, and
+//! one the modeler ignores is a source setting.
 
 use std::collections::BTreeMap;
 
@@ -43,15 +43,13 @@ pub(super) fn state(
         .map(|stored| orientation(stored, stating));
     let mut native_options = BTreeMap::new();
     let mut source_settings = BTreeMap::new();
-    let mut unstated = false;
     if read.path_tangent {
         native_options.insert(
             cadmpeg_ir::codec_name!("fcstd:SpineTangent"),
             NativeOption::Bool(Dimension::Literal(true)),
         );
-        unstated = true;
     }
-    if let Some(allow) = read.allow_multi {
+    if let Some(allow) = read.allow_multi.stored() {
         native_options.insert(
             cadmpeg_ir::codec_name!("fcstd:AllowMultiFace"),
             NativeOption::Bool(stating.flag("AllowMultiFace", allow)),
@@ -70,11 +68,10 @@ pub(super) fn state(
         ReadTransformation::Interpolation => Some(4),
     };
     if let Some(scaling) = scaling {
-        native_options.insert(
+        source_settings.insert(
             cadmpeg_ir::codec_name!("fcstd:Transformation"),
             NativeOption::Integer(Dimension::Literal(scaling)),
         );
-        unstated = true;
     }
     if let Some(property) = &read.unused_sections {
         source_settings.insert(
@@ -98,9 +95,8 @@ pub(super) fn state(
                 cadmpeg_ir::codec_name!("fcstd:Transition"),
                 NativeOption::Integer(Dimension::Literal(transition_value(transition))),
             );
-            unstated = true;
         }
-        let path = unread(Some(read.path.property.as_str()), &stating.anchor);
+        let path = stating.path(&read.path);
         FeatureOperation::Loft(Box::new(Loft {
             start: None,
             sections: sections
@@ -147,7 +143,7 @@ pub(super) fn state(
             .unwrap_or_else(|| unread(None, &stating.anchor));
         FeatureOperation::Sweep(Box::new(Sweep {
             section: SweepSection::Profile(section),
-            path: unread(Some(read.path.property.as_str()), &stating.anchor),
+            path: stating.path(&read.path),
             controls: SweepControls {
                 orientation,
                 twist: None,
@@ -170,7 +166,7 @@ pub(super) fn state(
             source_settings,
         }))
     };
-    (operation, unstated)
+    (operation, false)
 }
 
 fn orientation(stored: &ReadOrientation, stating: &Stating<'_>) -> SweepOrientation {
@@ -193,7 +189,7 @@ fn orientation(stored: &ReadOrientation, stating: &Stating<'_>) -> SweepOrientat
             tangent,
             curvilinear,
         } => SweepOrientation::Curve {
-            path: unread(Some(path.property.as_str()), &stating.anchor),
+            path: stating.path(path),
             tangent: Some(stating.flag("AuxiliarySpineTangent", *tangent)),
             curvilinear: Some(stating.flag("AuxiliaryCurvilinear", *curvilinear)),
         },

@@ -12,14 +12,16 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet};
 use cadmpeg_ir::design::ops::shared::{Locus, MirrorLayout, PatternLayout};
 use cadmpeg_ir::design::options::SheetOutput;
-use cadmpeg_ir::scalar::NonZeroReal;
+use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 
+use crate::design::dressup::ReadOffsetJoin;
 use crate::design::shape_copy::{ReadFactors, ReadMirror, ReadOffset, ReadOffsetExtent, ReadScale};
 
 use super::dressup::{face_meeting, offset_join, offset_settings};
 use super::{
-    across, kinds, unread, Boolean, Construction, ConstructionInput, Dimension, FeatureOperation,
-    FinitePoint3, InputReference, Length, LossNote, NativeOption, Stating,
+    across, kinds, unread, unresolved, Anchor, Boolean, Construction, ConstructionInput, Dimension,
+    EntityRef, FeatureOperation, FinitePoint3, InputReference, Length, LossNote, Members,
+    NativeOption, OperationFamily, Stating,
 };
 
 /// The design mirror of `read`, and whether a stored operand is not in it.
@@ -28,7 +30,15 @@ pub(super) fn mirror(
     stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
 ) -> (FeatureOperation, bool) {
-    let picks = stating.picks(&read.source);
+    let picks = stating.named(&read.source).and_then(|mut picks| {
+        if let ([pick], Anchor::Current, false) =
+            (&mut picks[..], &stating.anchor, read.resolved.is_empty())
+        {
+            let bodies = read.resolved.iter().cloned();
+            pick.resolved = Some(bodies.map(EntityRef::Body).collect());
+        }
+        Members::new(picks).ok()
+    });
     let mut dropped = Vec::new();
     if picks.is_none() {
         dropped.push("mirror source");
@@ -78,13 +88,19 @@ pub(super) fn mirror(
     (operation, false)
 }
 
-/// The design scale of `read`, and whether a stored operand is not in it.
-/// `None` for a reflection, which is no scale.
+/// The design scale of `read`, and whether a stored operand is not in it. A
+/// reflection is no scale, so its operands are the options of an unresolved
+/// transformation.
 pub(super) fn scale(
     read: &ReadScale,
     stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
-) -> Option<(FeatureOperation, bool)> {
+) -> (FeatureOperation, bool) {
+    let picks = stating.picks(&read.base);
+    if picks.is_none() {
+        stating.note(&["scale base"], losses);
+    }
+    let bodies = stating.selection(picks, &read.base.property);
     let factors = match read.factors {
         ReadFactors::Uniform(factor) => {
             ScaleFactors::Uniform(stating.dimension("UniformScale", factor, factor.get()))
@@ -95,7 +111,20 @@ pub(super) fn scale(
                 && signs.iter().filter(|factor| **factor < 0.0).count() == 1
             {
                 stating.note(&["scale"], losses);
-                return None;
+                let [x, y, z] = factors.map(FiniteReal::from);
+                let option = |name, factor: FiniteReal| {
+                    NativeOption::Real(stating.dimension(name, factor, factor.get()))
+                };
+                let options = BTreeMap::from([
+                    (
+                        cadmpeg_ir::codec_name!("fcstd:Base"),
+                        NativeOption::Selection(bodies),
+                    ),
+                    (cadmpeg_ir::codec_name!("fcstd:XScale"), option("XScale", x)),
+                    (cadmpeg_ir::codec_name!("fcstd:YScale"), option("YScale", y)),
+                    (cadmpeg_ir::codec_name!("fcstd:ZScale"), option("ZScale", z)),
+                ]);
+                return (unresolved(OperationFamily::TransformBodies, options), false);
             }
             let [x, y, z] = factors;
             ScaleFactors::PerAxis {
@@ -108,10 +137,6 @@ pub(super) fn scale(
             }
         }
     };
-    let picks = stating.picks(&read.base);
-    if picks.is_none() {
-        stating.note(&["scale base"], losses);
-    }
     let center = Construction::<kinds::Point> {
         inputs: Vec::new(),
         after: Vec::new(),
@@ -121,7 +146,7 @@ pub(super) fn scale(
         resolved_in: BTreeMap::new(),
     };
     let operation = FeatureOperation::TransformBodies(Box::new(TransformBodies {
-        bodies: stating.selection(picks, &read.base.property),
+        bodies,
         transformation: Transformation {
             steps: vec![TransformStep::Scale {
                 center: Some(Locus::Point(Box::new(center))),
@@ -136,27 +161,60 @@ pub(super) fn scale(
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }));
-    Some((operation, false))
+    (operation, false)
 }
 
-/// The design offset of `read`, and whether a stored operand is not in it.
-/// `None` for the offset of a wire in its plane, which moves no face.
+/// The design offset of `read`, and whether a stored operand is not in it. The
+/// offset of a wire in its plane moves no face, so its operands are the options
+/// of an unresolved offset.
 pub(super) fn offset(
     read: &ReadOffset,
     stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
-) -> Option<(FeatureOperation, bool)> {
-    if read.extent == ReadOffsetExtent::Planar {
-        return None;
-    }
+) -> (FeatureOperation, bool) {
     let picks = stating.picks(&read.source);
     if picks.is_none() {
         stating.note(&["offset source"], losses);
     }
+    let source = stating.selection(picks, &read.source.property);
     let distance = Length::from(read.distance);
+    let mut native_options = BTreeMap::new();
+    if let Some(fill) = read.fill {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:Fill"),
+            NativeOption::Bool(stating.flag("Fill", fill)),
+        );
+    }
+    let settings = offset_settings(read.mode, read.self_intersection, stating);
+    if read.extent == ReadOffsetExtent::Planar {
+        native_options.extend(settings);
+        native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:Source"),
+            NativeOption::Selection(source),
+        );
+        native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:Value"),
+            NativeOption::Length(stating.dimension("Value", distance, distance.get())),
+        );
+        native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:Join"),
+            NativeOption::Integer(Dimension::Literal(match read.join {
+                ReadOffsetJoin::Arc => 0,
+                ReadOffsetJoin::Tangent => 1,
+                ReadOffsetJoin::Intersection => 2,
+            })),
+        );
+        if let Some(intersection) = read.intersection {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("fcstd:Intersection"),
+                NativeOption::Bool(stating.flag("Intersection", intersection)),
+            );
+        }
+        return (unresolved(OperationFamily::Offset, native_options), false);
+    }
     let operation = FeatureOperation::Offset(Box::new(Offset {
         sets: vec![OffsetSet {
-            faces: stating.selection(picks, &read.source.property),
+            faces: source,
             distance: Some(stating.dimension("Value", distance, distance.get())),
         }],
         result: OffsetResult::Copy(SheetOutput {
@@ -164,12 +222,9 @@ pub(super) fn offset(
             boolean: Some(Boolean::NewBody),
         }),
         join: Some(offset_join(read.join)),
-        face_meeting: Some(face_meeting(read.intersection)),
-        native_options: BTreeMap::from([(
-            cadmpeg_ir::codec_name!("fcstd:Fill"),
-            NativeOption::Bool(stating.flag("Fill", read.fill)),
-        )]),
-        source_settings: offset_settings(read.mode, read.self_intersection, stating),
+        face_meeting: read.intersection.map(face_meeting),
+        native_options,
+        source_settings: settings,
     }));
-    Some((operation, false))
+    (operation, false)
 }

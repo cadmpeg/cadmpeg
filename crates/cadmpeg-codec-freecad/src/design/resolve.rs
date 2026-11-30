@@ -108,7 +108,7 @@ pub(crate) fn resolve_operation_selections(
         for selection in feature.operation.selections() {
             resolved |= resolver.resolve(selection);
         }
-        if resolved {
+        if resolved && feature.arena_copy.is_none() {
             changed.insert(&feature.id, feature.operation.arena(&feature.kind));
         }
     }
@@ -148,7 +148,7 @@ impl Resolver<'_> {
                 read.resolved = faces;
             }
             Resolvable::Path(read) => {
-                let Some(edges) = self.named(&read.property, "Edge", &self.edges) else {
+                let Some(edges) = self.named(&read.selection.property, "Edge", &self.edges) else {
                     return false;
                 };
                 read.resolved = edges;

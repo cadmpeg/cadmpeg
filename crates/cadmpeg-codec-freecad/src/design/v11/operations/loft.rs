@@ -40,7 +40,7 @@ pub(super) fn state(
         );
     }
     let mut native_options = BTreeMap::new();
-    if let Some(allow) = read.allow_multi {
+    if let Some(allow) = read.allow_multi.stored() {
         native_options.insert(
             cadmpeg_ir::codec_name!("fcstd:AllowMultiFace"),
             NativeOption::Bool(stating.flag("AllowMultiFace", allow)),

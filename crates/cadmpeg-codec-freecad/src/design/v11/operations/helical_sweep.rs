@@ -13,7 +13,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonZeroLength, PositiveLength};
 use crate::design::helical_sweep::{ReadHelicalSweep, ReadHelixMode};
 
 use super::{
-    axis_frame, kinds, stated_boolean, unread, BodyForm, Construction, ConstructionInput,
+    axis_frame, kinds, sloped, stated_boolean, unread, BodyForm, Construction, ConstructionInput,
     Dimension, FeatureOperation, InputReference, LossNote, NativeOption, SolidOutput, Stating,
 };
 
@@ -38,11 +38,8 @@ pub(super) fn state(
         length("Height", read.height.get()),
     );
     let angle = || {
-        Some(HelixTaper::Angle(stating.dimension(
-            "Angle",
-            read.angle,
-            read.angle.get(),
-        )))
+        let angle = read.angle;
+        sloped(stating, "Angle", angle, angle.get(), HelixTaper::Angle)
     };
     let (shape, complete) = match read.mode {
         ReadHelixMode::PitchHeightAngle => {
@@ -82,8 +79,9 @@ pub(super) fn state(
                 height,
                 turns: turns(),
             };
-            let growth = stating.dimension("Growth", read.growth, read.growth.get());
-            (helix(law, Some(HelixTaper::Growth(growth))), complete)
+            let growth = read.growth;
+            let taper = sloped(stating, "Growth", growth, growth.get(), HelixTaper::Growth);
+            (helix(law, taper), complete)
         }
     };
     if !complete {
@@ -125,18 +123,21 @@ pub(super) fn state(
         resolved_in: BTreeMap::new(),
     };
     stating.note(&dropped, losses);
-    let native_options = BTreeMap::from([(
-        cadmpeg_ir::codec_name!("fcstd:AllowMultiFace"),
-        NativeOption::Bool(stating.flag("AllowMultiFace", read.allow_multi)),
-    )]);
-    let source_settings = BTreeMap::from([(
-        cadmpeg_ir::codec_name!("fcstd:Tolerance"),
-        NativeOption::Real(stating.dimension(
-            "Tolerance",
-            FiniteReal::from(read.tolerance),
-            read.tolerance.get(),
-        )),
-    )]);
+    let mut native_options = BTreeMap::new();
+    if let Some(allow) = read.allow_multi.stored() {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:AllowMultiFace"),
+            NativeOption::Bool(stating.flag("AllowMultiFace", allow)),
+        );
+    }
+    let mut source_settings = BTreeMap::new();
+    if let Some(tolerance) = read.tolerance {
+        let value = FiniteReal::from(tolerance);
+        source_settings.insert(
+            cadmpeg_ir::codec_name!("fcstd:Tolerance"),
+            NativeOption::Real(stating.dimension("Tolerance", value, value.get())),
+        );
+    }
     let operation = FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
         section: HelicalSection::Profile(profile),
         helix: Helix {

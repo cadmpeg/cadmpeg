@@ -470,9 +470,11 @@ fn pad(
             source: ReadDirectionSource::Edge(reference_axis.id.clone()),
         }
     } else {
-        let normal = match &profile {
+        let normal = match profile.whole() {
             ReadProfile::Sketch(_) | ReadProfile::Native(_) => *profile_normal,
-            ReadProfile::Feature(_) | ReadProfile::Unresolved(_) => return Ok(None),
+            ReadProfile::Feature(_) | ReadProfile::Unresolved(_) | ReadProfile::Elements { .. } => {
+                return Ok(None)
+            }
         }
         .and_then(UnitVector3::normalized);
         match normal {

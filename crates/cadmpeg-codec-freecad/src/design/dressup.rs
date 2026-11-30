@@ -143,10 +143,10 @@ pub(crate) struct ReadThickness {
     pub(super) faces: ReadFaces,
     /// The stored value, with its sign.
     pub(super) value: NonZeroLength,
-    pub(super) mode: ReadOffsetMode,
+    pub(super) mode: Option<ReadOffsetMode>,
     pub(super) join: ReadOffsetJoin,
-    pub(super) intersection: bool,
-    pub(super) self_intersection: bool,
+    pub(super) intersection: Option<bool>,
+    pub(super) self_intersection: Option<bool>,
 }
 
 impl ReadThickness {
@@ -175,10 +175,10 @@ impl ReadThickness {
                 ThicknessClass::PartDesign { reversed } => !reversed,
                 ThicknessClass::Part => self.value.get() > 0.0,
             }),
-            mode: Some(self.mode.arena()),
+            mode: Some(self.mode.unwrap_or(ReadOffsetMode::Skin).arena()),
             join: Some(self.join.arena()),
-            resolve_intersections: Some(self.intersection),
-            allow_self_intersections: Some(self.self_intersection),
+            resolve_intersections: Some(self.intersection.unwrap_or(false)),
+            allow_self_intersections: Some(self.self_intersection.unwrap_or(false)),
         }
     }
 }
@@ -395,6 +395,10 @@ pub(super) fn read_thickness(
     if selection.links().is_empty() {
         return Ok(None);
     }
+    let mode = match property(properties, "Mode") {
+        Some(_) => Some(required!(offset_mode(ctx, kind, properties)?)),
+        None => None,
+    };
     Ok(Some(ReadThickness {
         class: if part {
             ThicknessClass::Part
@@ -405,10 +409,10 @@ pub(super) fn read_thickness(
         },
         faces: ReadFaces::unresolved(links.selection(selection)),
         value,
-        mode: required!(offset_mode(ctx, kind, properties)?),
+        mode,
         join: required!(offset_join(ctx, kind, properties)?),
-        intersection: bool_property(ctx, properties, "Intersection")?.unwrap_or(false),
-        self_intersection: bool_property(ctx, properties, "SelfIntersection")?.unwrap_or(false),
+        intersection: bool_property(ctx, properties, "Intersection")?,
+        self_intersection: bool_property(ctx, properties, "SelfIntersection")?,
     }))
 }
 
@@ -417,14 +421,8 @@ pub(super) fn offset_mode(
     kind: &str,
     properties: &[&PropertyRecord],
 ) -> Result<Option<ReadOffsetMode>, CodecError> {
-    let absent_default = u64::from(kind == "Part::Offset2D");
     Ok(
-        match required!(enumeration_selector(
-            ctx,
-            properties,
-            "Mode",
-            absent_default
-        )?) {
+        match required!(enumeration_selector(ctx, properties, "Mode", 0)?) {
             0 => Some(ReadOffsetMode::Skin),
             1 => Some(ReadOffsetMode::Pipe),
             2 if kind != "Part::Offset2D" => Some(ReadOffsetMode::RectoVerso),

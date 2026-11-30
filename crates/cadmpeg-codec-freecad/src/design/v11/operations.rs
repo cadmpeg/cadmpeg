@@ -2,6 +2,7 @@
 //! Typed design operations projected from decoded `FreeCAD` features.
 
 mod combine;
+mod copy;
 mod curve;
 mod datum;
 mod dressup;
@@ -23,18 +24,23 @@ use cadmpeg_ir::design::construction::{
     kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference,
 };
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
+use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane};
 use cadmpeg_ir::design::ops::swept::{
-    Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HoleDraft, Revolve,
+    Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HelixTaper, HoleDraft, Revolve,
 };
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LimitOffset, LoopNesting, NativeOption, NativeOptions,
     SolidOutput, SymmetricMeasure, Targets,
 };
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
+use cadmpeg_ir::design::parameter::{
+    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+};
+use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
     RuleTerm, Selection, SelectionRule,
@@ -47,10 +53,12 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::sketches::{attachment, is_attached, leading_offset, Attached};
+use super::sketches::{attachment, is_attached, leading_offset, pick, Attached};
 use crate::design::datum::ReadElement;
 use crate::design::feature::ReadFeature;
-use crate::design::operand::{ReadBoolean, ReadLink, ReadProfile, ReadSelection, ReadTarget};
+use crate::design::operand::{
+    ReadBoolean, ReadLink, ReadPath, ReadProfile, ReadSelection, ReadTarget,
+};
 use crate::design::operation::ReadOperation;
 use crate::loss::FreecadLossCode;
 
@@ -93,22 +101,11 @@ fn unread<O: MemberOrder>(native: Option<&str>, anchor: &Anchor) -> Selection<O>
     }
 }
 
-fn pick(target: PickTarget, native: Option<NativeName>) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native,
-        domain: None,
-        witness: None,
-        resolved: None,
-    }
-}
-
-/// The sub-element `name` of the shape of `feature`.
-fn named_pick(feature: &FeatureId, name: &str) -> Option<Picked> {
+/// The sub-element `name` of the shape of `owner`.
+fn named_pick(owner: NativeOwner, name: &str) -> Option<Picked> {
     Some(pick(
         PickTarget::Native {
-            within: Some(NativeOwner::Feature(feature.clone())),
+            within: Some(owner),
         },
         Some(NativeName {
             codec: cadmpeg_ir::codec_id!("fcstd"),
@@ -123,17 +120,7 @@ fn picked(
 ) -> Selection<cadmpeg_ir::design::selection::Ordered> {
     Selection {
         at: anchor.clone(),
-        picks: Picks::Named(
-            Members::new(vec![Picked {
-                target,
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-            }])
-            .unwrap_or_default(),
-        ),
+        picks: Picks::Named(Members::new(vec![pick(target, None)]).unwrap_or_default()),
         native: None,
     }
 }
@@ -185,6 +172,8 @@ pub(super) struct Context<'a> {
     /// The objects of the design features, by feature.
     pub(super) features: &'a BTreeMap<&'a FeatureId, &'a ReadFeature>,
     pub(super) stated_features: &'a BTreeSet<FeatureId>,
+    /// The container of each Body.
+    pub(super) bodies: &'a BTreeMap<FeatureId, ContainerId>,
     pub(super) scope: &'a super::sketches::Scope<'a>,
     pub(super) targets: &'a super::sketches::Targets,
 }
@@ -224,12 +213,12 @@ pub(super) fn project(
         | ReadOperation::Sketch(_)
         | ReadOperation::Spreadsheet
         | ReadOperation::Body(_)
-        | ReadOperation::Stored
-        | ReadOperation::FeatureBase(_)
-        | ReadOperation::Import(_)
-        | ReadOperation::Refine(_)
-        | ReadOperation::Reverse(_)
-        | ReadOperation::Binder(_) => return None,
+        | ReadOperation::Stored => return None,
+        ReadOperation::FeatureBase(source) => copy::base(source, stating, losses),
+        ReadOperation::Import(_) => copy::import(feature, stating, losses),
+        ReadOperation::Refine(source) => copy::refine(source, stating, losses),
+        ReadOperation::Reverse(source) => copy::reverse(source, stating, losses),
+        ReadOperation::Binder(read) => copy::binder(read, feature, stating, losses),
         ReadOperation::Datum(read) => datum::state(read, stating, losses),
         ReadOperation::Extrude(read) => extrude::state(read, stating, losses),
         ReadOperation::Revolve(read) => revolve::state(read, stating, losses),
@@ -247,11 +236,11 @@ pub(super) fn project(
         ReadOperation::Compound(read) => combine::compound(read, stating, losses),
         ReadOperation::Pattern(read) => pattern::state(read, stating, losses)?,
         ReadOperation::Mirror(read) => shape_copy::mirror(read, stating, losses),
-        ReadOperation::Scale(read) => shape_copy::scale(read, stating, losses)?,
-        ReadOperation::Offset(read) => shape_copy::offset(read, stating, losses)?,
+        ReadOperation::Scale(read) => shape_copy::scale(read, stating, losses),
+        ReadOperation::Offset(read) => shape_copy::offset(read, stating, losses),
         ReadOperation::Face(read) => surface::face(read, stating, losses),
         ReadOperation::Ruled(read) => surface::ruled(read, stating, losses),
-        ReadOperation::Curve(read) => curve::state(read, stating, losses)?,
+        ReadOperation::Curve(read) => curve::state(read, stating, losses),
         ReadOperation::Helix(read) => curve::helix(read, stating, losses),
         ReadOperation::Section(read) => curve::section(read, stating, losses),
         ReadOperation::Projection(read) => curve::projection(read, stating, losses),
@@ -340,16 +329,23 @@ impl Stating<'_> {
                 picked(PickTarget::FeatureResult(id.clone()), &self.anchor),
                 false,
             ),
-            ReadProfile::Native(name) => (unread(Some(name), &self.anchor), false),
+            ReadProfile::Native(name) | ReadProfile::Elements { property: name, .. } => {
+                (unread(Some(name), &self.anchor), false)
+            }
             ReadProfile::Unresolved(_) => (unread(None, &self.anchor), false),
             ReadProfile::Sketch(_) => (unread(None, &self.anchor), true),
         }
     }
 
+    /// The picks of [`Stating::named`].
+    fn picks<O: MemberOrder>(&self, selection: &ReadSelection) -> Option<Members<Picked, O>> {
+        Members::new(self.named(selection)?).ok()
+    }
+
     /// A pick per sub-element of each link, and one of the whole object where
     /// a link states none. `None` where a link names no object the design
     /// holds, or where there is nothing to pick.
-    fn picks<O: MemberOrder>(&self, selection: &ReadSelection) -> Option<Members<Picked, O>> {
+    fn named(&self, selection: &ReadSelection) -> Option<Vec<Picked>> {
         let mut picks = Vec::new();
         for link in &selection.links {
             let link = link.as_ref()?;
@@ -357,23 +353,60 @@ impl Stating<'_> {
             if link.subelements.is_empty() {
                 picks.push(pick(target, None));
             }
-            let owner = link.target.as_ref()?.feature();
             for name in &link.subelements {
-                picks.push(named_pick(owner, name)?);
+                picks.push(named_pick(self.owner(link)?, name)?);
             }
         }
-        if picks.is_empty() {
-            return None;
+        (!picks.is_empty()).then_some(picks)
+    }
+
+    /// Gives each pick its entity of `resolved`, which are entities of the
+    /// current model. Whether the picks hold them: only the current state is
+    /// that model.
+    fn resolve(&self, picks: &mut [Picked], resolved: Vec<EntityRef>) -> bool {
+        if self.anchor != Anchor::Current || picks.len() != resolved.len() {
+            return false;
         }
-        Members::new(picks).ok()
+        for (pick, entity) in picks.iter_mut().zip(resolved) {
+            pick.resolved = Some(vec![entity]);
+        }
+        true
+    }
+
+    /// The path that `read` names.
+    fn path(&self, read: &ReadPath) -> OrderedSelection {
+        let picks = self.named(&read.selection).and_then(|mut picks| {
+            let edges = read.resolved.iter().cloned().map(EntityRef::Edge);
+            self.resolve(&mut picks, edges.collect());
+            Members::new(picks).ok()
+        });
+        self.selection(picks, &read.selection.property)
+    }
+
+    /// The whole result of `feature`, where the design holds it.
+    fn result(&self, feature: &FeatureId) -> Option<PickTarget> {
+        if let Some(body) = self.context.bodies.get(feature) {
+            return Some(PickTarget::ContainerResult(body.clone()));
+        }
+        self.context
+            .stated_features
+            .contains(feature)
+            .then(|| PickTarget::FeatureResult(feature.clone()))
+    }
+
+    /// What the sub-elements of a link lie in, where the design holds it.
+    fn owner(&self, link: &ReadLink) -> Option<NativeOwner> {
+        let feature = link.target.as_ref()?.feature();
+        Some(match self.result(feature)? {
+            PickTarget::ContainerResult(body) => NativeOwner::Container(body),
+            _ => NativeOwner::Feature(feature.clone()),
+        })
     }
 
     /// The whole object a link names, where the design holds it.
     fn target(&self, link: &ReadLink) -> Option<PickTarget> {
         let target = link.target.as_ref()?;
-        if !self.context.stated_features.contains(target.feature()) {
-            return None;
-        }
+        let result = self.result(target.feature())?;
         Some(match target {
             ReadTarget::Sketch { sketch, .. } => {
                 let held = |held: &Sketch| held.id == *sketch;
@@ -386,7 +419,7 @@ impl Stating<'_> {
                 feature: feature.clone(),
                 part: None,
             },
-            ReadTarget::Feature(feature) => PickTarget::FeatureResult(feature.clone()),
+            ReadTarget::Feature(_) => result,
         })
     }
 
@@ -411,6 +444,33 @@ impl Stating<'_> {
                 self.feature
             )));
         }
+    }
+}
+
+/// The taper of slope `value`, which the property `name` stores. `None` at
+/// zero, which is off (§2.4), where no expression drives the property.
+fn sloped<Q>(
+    stating: &Stating<'_>,
+    name: &str,
+    value: Q,
+    number: f64,
+    taper: impl Fn(Dimension<Q>) -> HelixTaper,
+) -> Option<HelixTaper> {
+    let driven = stating.parameter(name).is_some_and(|parameter| {
+        !matches!(
+            parameter.definition,
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Number { .. })))
+        )
+    });
+    (number != 0.0 || driven).then(|| taper(stating.dimension(name, value, number)))
+}
+
+/// An operation of `family` whose operands are its options.
+fn unresolved(family: OperationFamily, native_options: NativeOptions) -> FeatureOperation {
+    FeatureOperation::Unresolved {
+        family,
+        native_options,
+        source_settings: NativeOptions::new(),
     }
 }
 
