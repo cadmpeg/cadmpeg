@@ -12,7 +12,7 @@ use super::{
     PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
 };
 use crate::design::dimension::Dimension;
-use crate::design::names::{NativeName, NativeNameValue};
+use crate::design::names::NativeName;
 use crate::design::parameter::{Deviations, FitDeviations, LimitSide, Tolerance};
 use crate::document::CadIr;
 use crate::features::ParameterId;
@@ -22,12 +22,10 @@ use crate::scalar::{FiniteReal, Length, PositiveLength};
 use crate::validate::validate_neutral;
 
 fn named(text: &str) -> NativeName {
-    NativeName {
-        codec: crate::codec_id!("test"),
-        value: NativeNameValue::Text(
-            cadmpeg_core::text::NonBlankString::new(text).expect("a name"),
-        ),
-    }
+    NativeName::text(
+        crate::codec_id!("test"),
+        cadmpeg_core::text::NonBlankString::new(text).expect("a name"),
+    )
 }
 
 fn length(value: f64) -> PmiValue {
@@ -160,7 +158,6 @@ fn dimension_modifiers_and_fit_standards_refuse_a_value_on_a_unit_arm() {
         assert!(json::from_value::<FitStandard>(json!({"kind": name})).is_ok());
         assert!(json::from_value::<FitStandard>(json!({"kind": name, "value": null})).is_err());
     }
-    assert!(json::from_value::<FitStandard>(json!({"kind": "native", "value": " "})).is_err());
 }
 
 #[test]
@@ -561,6 +558,10 @@ fn a_name_without_an_arm_states_its_codec_and_a_nonblank_text() {
     );
     assert_eq!(round_trip(&ToleranceModifier::Native(name.clone())), wire);
     assert_eq!(round_trip(&DatumModifier::Native(name.clone())), wire);
+    assert_eq!(
+        round_trip(&FitStandard::Native(Box::new(name.clone()))),
+        wire
+    );
     assert_eq!(round_trip(&DefinedAreaUnit::Native(name)), wire);
     for wire in [
         json!({"kind": "native", "value": "square"}),
@@ -569,6 +570,7 @@ fn a_name_without_an_arm_states_its_codec_and_a_nonblank_text() {
     ] {
         assert!(json::from_value::<PmiDimensionKind>(wire.clone()).is_err());
         assert!(json::from_value::<ToleranceModifier>(wire.clone()).is_err());
+        assert!(json::from_value::<FitStandard>(wire.clone()).is_err());
         assert!(json::from_value::<DatumModifier>(wire).is_err());
     }
 }

@@ -155,10 +155,7 @@ impl PmiTarget {
         name: cadmpeg_core::text::NonBlankString,
     ) -> Self {
         Self::Unresolved {
-            native: NativeName {
-                codec,
-                value: crate::design::names::NativeNameValue::Text(name),
-            },
+            native: NativeName::text(codec, name),
         }
     }
 
@@ -638,21 +635,16 @@ pub enum FitZone {
 /// The standard whose table defines a limits-and-fits designation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FitStandard {
     /// ISO 286.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
     Iso286,
     /// ANSI B4.1.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
     AnsiB41,
-    /// Any other standard's name, as the source spells it.
-    Native(cadmpeg_core::text::NonBlankString),
+    /// The source's own name of another standard.
+    Native(Box<NativeName>),
 }
 
 /// A semantic dimension: its kind, its nominal, its tolerance, the key a
@@ -750,8 +742,8 @@ impl PmiDimension {
         }
     }
 
-    /// The dimension's quantity: its kind's, or for `Other` its literal
-    /// nominal's.
+    /// The dimension's quantity: its kind's, or for `Native` its
+    /// literal nominal's.
     #[must_use]
     pub fn quantity(&self) -> Option<PmiQuantity> {
         self.dimension
@@ -760,7 +752,7 @@ impl PmiDimension {
     }
 
     /// Whether a literal nominal's quantity disagrees with the kind.
-    /// `Other` takes its nominal's quantity.
+    /// `Native` takes its nominal's quantity.
     #[must_use]
     pub fn nominal_disagrees_with_kind(&self) -> bool {
         match (self.dimension.quantity(), self.literal_nominal()) {

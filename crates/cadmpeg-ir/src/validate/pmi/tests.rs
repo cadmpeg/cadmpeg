@@ -6,7 +6,7 @@ use std::num::NonZeroU32;
 use cadmpeg_core::text::NonBlankString;
 
 use crate::design::dimension::Dimension;
-use crate::design::names::{NativeName, NativeNameValue};
+use crate::design::names::NativeName;
 use crate::design::parameter::{
     DesignParameter, Deviations, FitDeviations, LimitSide, ParameterDefinition, Tolerance,
 };
@@ -33,10 +33,10 @@ use crate::units::FiniteVector;
 use crate::validate::validate_neutral;
 
 fn named(text: &str) -> NativeName {
-    NativeName {
-        codec: crate::codec_id!("test"),
-        value: NativeNameValue::Text(NonBlankString::new(text).expect("a name")),
-    }
+    NativeName::text(
+        crate::codec_id!("test"),
+        NonBlankString::new(text).expect("a name"),
+    )
 }
 
 fn parameter_id(key: &str) -> ParameterId {

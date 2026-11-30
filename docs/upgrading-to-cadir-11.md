@@ -26,7 +26,7 @@ Keep the decode sidecar beside its `.cadir.json`. Writers use its retained sourc
 - A composite segment's `transition` describes the joint to the next segment.
 - The `modifiers` of a geometric tolerance and of a datum reference are lists of typed modifiers: `{"kind": "maximum_material_requirement"}`. A value is typed: `{"kind": "projected", "length": 12.0}`.
 - A geometric tolerance's `defined_area_unit` is an enum: `{"kind": "circular"}`.
-- The `other` arm of a PMI dimension kind, a dimension modifier, a datum target form, a geometric tolerance kind, and a tolerance zone form is `native`, and holds the codec and the name. The same holds for a modifier and a `defined_area_unit` with no arm. The members of an arm stand beside `kind`: `{"kind": "line", "length": 5.0}`, `{"kind": "native", "codec": "step", "value": {"kind": "text", "value": "average"}}`.
+- The `other` arm of a PMI dimension kind, a dimension modifier, a datum target form, a geometric tolerance kind, and a tolerance zone form is `native`, and holds the codec and the name. The same holds for a modifier, a `defined_area_unit`, and the `source` of a fit that have no arm. The members of an arm stand beside `kind`: `{"kind": "line", "length": 5.0}`, `{"kind": "native", "codec": "step", "value": {"kind": "text", "value": "average"}}`.
 - A theoretically exact dimension that also states a tolerance has the modifier `theoretically_exact`.
 
 A saved `.cadir.json` holds the neutral layers `geometry`, `model`, and `design`, and the `native` records of the source format.

@@ -20393,22 +20393,28 @@
           "additionalProperties": false
         },
         {
-          "description": "Any other standard's name, as the source spells it.",
+          "description": "The source's own name of another standard.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
               "const": "native"
             },
+            "codec": {
+              "description": "The codec whose source states the name.",
+              "$ref": "#/$defs/CodecId"
+            },
             "value": {
-              "$ref": "#/$defs/NonBlankString"
+              "description": "The name as the source stores it.",
+              "$ref": "#/$defs/NativeNameValue"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
+            "codec",
             "value"
-          ],
-          "additionalProperties": false
+          ]
         }
       ]
     },
