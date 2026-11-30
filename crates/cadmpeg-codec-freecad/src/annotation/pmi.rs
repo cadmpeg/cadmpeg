@@ -20,6 +20,7 @@ use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
 use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, ScaleFrom};
 use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::ids::{Identity, PmiId};
+use cadmpeg_ir::pmi::display::LineDirections;
 use cadmpeg_ir::pmi::{
     AngleSelection, DimensionDisplay, MeasuredAlong, MeasuredIn, Placement, PmiAnnotation,
     PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue, Presentation,
@@ -28,7 +29,6 @@ use cadmpeg_ir::pmi::{
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveReal};
-use cadmpeg_ir::semantic_annotations::LineDirections;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::{AnnotationBuilder, Annotations, CadIr};

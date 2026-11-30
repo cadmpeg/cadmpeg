@@ -31,7 +31,7 @@ use crate::physics::solver::SolverValue;
 use crate::pmi::{PmiDefinition, PmiDimensionKind, PmiTarget};
 use crate::presentation::{PresentationItem, PresentationLayer};
 use crate::process::state::ProcessBase;
-use crate::references::{InstanceTarget, ReferenceTarget};
+use crate::references::InstanceTarget;
 
 /// What the position and target rules read of the design, gathered before
 /// any record changes.
@@ -52,11 +52,11 @@ pub(crate) struct States {
 
 /// Visits every instance target of the model-class records (§8): the
 /// targets of appearance bindings, attributes, PMI, presentation layers,
-/// physics and solver records, what a view or a projection group shows, and
-/// the `Entity` arm of semantic annotation references. `$visit` takes the id of the record that holds
-/// the target and the target, borrowed with `$mutability`;
-/// `$definition_targets` lists the targets of a PMI definition, and
-/// `$layer_items` visits the items of a layer, with the same borrow.
+/// physics and solver records, and what a view or a projection group shows.
+/// `$visit` takes the id of the record that holds the target and the target,
+/// borrowed with `$mutability`; `$definition_targets` lists the targets of a
+/// PMI definition, and `$layer_items` visits the items of a layer, with the
+/// same borrow.
 macro_rules! instance_targets {
     ($model:expr, $visit:ident, $definition_targets:ident, $layer_items:ident $(, $mutability:tt)?) => {{
         let model = $model;
@@ -115,16 +115,6 @@ macro_rules! instance_targets {
                     }
                 }
                 _ => {}
-            }
-        }
-        for annotation in & $($mutability)? model.semantic_annotations {
-            let owner = annotation.id.as_str();
-            for (_, selections) in & $($mutability)? annotation.references {
-                for selection in selections {
-                    if let ReferenceTarget::Entity(target) = & $($mutability)? selection.target {
-                        $visit.visit(owner, target);
-                    }
-                }
             }
         }
     }};

@@ -134,7 +134,6 @@ fn decode_with(
         )
         .expect("annotations");
     assert_valid_document(result.ir());
-    assert!(result.ir().model.semantic_annotations.is_empty());
     result
 }
 
