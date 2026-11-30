@@ -29,7 +29,8 @@ fn angle(
     role: &str,
     parameters: &[&DesignParameter],
     legacy: &[&LegacyParameter],
-) -> Result<Dimension<Angle>, &'static str> {
+    omitted: &mut Vec<&'static str>,
+) -> Option<Dimension<Angle>> {
     const EPS_ANGLE_MATCH: f64 = 1e-12;
     let mut matches = parameters.iter().filter_map(|parameter| {
         if parameter.kind
@@ -70,18 +71,19 @@ fn angle(
             .iter()
             .any(|(name, value)| name.as_str() == "source_kind" && value == role)
     });
-    match (sources.next(), sources.next(), bound) {
-        (Some(source), None, Some(bound @ (Dimension::Parameter(_) | Dimension::Negated(_)))) => {
-            if matches!(&bound, Dimension::Parameter(id) | Dimension::Negated(id) if id == &source.id)
-            {
-                Ok(bound)
-            } else {
-                Err("the angle parameter binding")
-            }
+    let held = match (sources.next(), sources.next(), &bound) {
+        (None, ..) => true,
+        (Some(source), None, Some(Dimension::Parameter(id) | Dimension::Negated(id))) => {
+            *id == source.id
         }
-        (None, None, _) => Ok(Dimension::Literal(Angle::new(value).ok_or("the angle")?)),
-        _ => Err("the angle parameter binding"),
+        _ => false,
+    };
+    if !held {
+        omitted.push("the angle parameter binding");
     }
+    bound
+        .filter(|_| held)
+        .or_else(|| Some(Dimension::Literal(Angle::new(value)?)))
 }
 
 fn limit(
@@ -92,10 +94,12 @@ fn limit(
     faces: &mut impl FnMut(
         &cadmpeg_ir::features::selections::FaceSelection,
     ) -> cadmpeg_ir::design::selection::SetSelection,
-) -> Result<Limit<Angle>, &'static str> {
-    Ok(match value {
+    omitted: &mut Vec<&'static str>,
+) -> Limit<Angle> {
+    match value {
         AngularTermination::Angle { angle: value } => {
-            Limit::Amount(angle(value.get(), role, parameters, legacy)?)
+            angle(value.get(), role, parameters, legacy, omitted)
+                .map_or(Limit::Unread, Limit::Amount)
         }
         AngularTermination::ThroughAll {} => Limit::ThroughAll,
         AngularTermination::ToFirst {} => Limit::Next,
@@ -120,12 +124,14 @@ fn limit(
             plane,
             native,
             source,
-        } => Limit::ToPlane(
-            swept::plane_construction(*plane, native.as_str(), *source)
-                .ok_or("the target plane")?,
-        ),
-        _ => return Err("the angular termination"),
-    })
+        } => swept::plane_construction(*plane, native.as_str(), *source)
+            .map_or(Limit::Unread, Limit::ToPlane),
+        AngularTermination::Unresolved {}
+        | AngularTermination::ThroughNext {}
+        | AngularTermination::ToFace { .. }
+        | AngularTermination::ToVertex { .. }
+        | AngularTermination::OffsetFromFace { .. } => Limit::Unread,
+    }
 }
 
 fn span(
@@ -136,33 +142,39 @@ fn span(
     faces: &mut impl FnMut(
         &cadmpeg_ir::features::selections::FaceSelection,
     ) -> cadmpeg_ir::design::selection::SetSelection,
-) -> Result<Span<Angle>, &'static str> {
-    Ok(match value {
+    omitted: &mut Vec<&'static str>,
+) -> Span<Angle> {
+    let mut limit = |value, role| Box::new(limit(value, role, parameters, legacy, faces, omitted));
+    match value {
         RevolveExtent::OneSided { termination } => Span::Between {
             start: Box::new(Limit::AtOrigin),
-            end: Box::new(limit(termination, "AlongAngle", parameters, legacy, faces)?),
+            end: limit(termination, "AlongAngle"),
         },
         RevolveExtent::TwoSided { first, second } => Span::Between {
-            start: Box::new(limit(second, "AgainstAngle", parameters, legacy, faces)?),
-            end: Box::new(limit(first, "AlongAngle", parameters, legacy, faces)?),
+            start: limit(second, "AgainstAngle"),
+            end: limit(first, "AlongAngle"),
         },
         RevolveExtent::Symmetric { .. } => {
-            let DesignScopePayload::Revolve(Some(source)) =
-                scope.ok_or("the symmetric source angle")?.payload()
-            else {
-                return Err("the symmetric source angle");
+            let amount = match scope.map(DesignParameterScope::payload) {
+                Some(DesignScopePayload::Revolve(Some(source))) => match source.travel {
+                    crate::records::feature::path_features::DesignRevolveTravel::Angle(value) => {
+                        angle(value.get(), "AlongAngle", parameters, legacy, omitted)
+                    }
+                    crate::records::feature::path_features::DesignRevolveTravel::ToTargets(_) => {
+                        None
+                    }
+                },
+                _ => None,
             };
-            let crate::records::feature::path_features::DesignRevolveTravel::Angle(value) =
-                source.travel
-            else {
-                return Err("the symmetric source angle");
-            };
+            if amount.is_none() {
+                omitted.push("the symmetric source angle");
+            }
             Span::Symmetric {
-                amount: Some(angle(value.get(), "AlongAngle", parameters, legacy)?),
+                amount,
                 measure: None,
             }
         }
-    })
+    }
 }
 
 fn path(value: &PathRef) -> Result<OrderedSelection, &'static str> {
@@ -185,14 +197,14 @@ fn axis(
     value: &RevolutionAxis,
     sketches: &sketch::Sketches,
     features: &BTreeSet<FeatureId>,
-    omitted: &mut Vec<&'static str>,
+    unread: &mut Vec<&'static str>,
 ) -> Option<Construction<kinds::Axis>> {
     let input = value.reference.as_ref().map(|reference| {
         let selection = path(reference)
             .ok()
             .filter(|selection| selections::stated(selection, sketches, features))
             .unwrap_or_else(|| {
-                omitted.push("the axis selection");
+                unread.push("the axis selection");
                 selections::unread_empty()
             });
         ConstructionInput {
@@ -298,53 +310,71 @@ pub(super) fn project(
         ),
     };
     let mut omitted = Vec::new();
-    let mut face_losses = Vec::new();
+    let mut unread = Vec::new();
     let profile = match profile {
-        None => selections::unread(None).ok()?,
+        None => {
+            unread.push(swept::PROFILE);
+            selections::unread_empty()
+        }
         Some(value) => {
-            let historical = selections::historical_profile(value, model, feature);
-            if let Some((selection, lost)) = historical {
-                if lost {
-                    omitted.push("the resolved profile faces");
+            let selection = match selections::historical_profile(value, model, feature) {
+                Some((selection, lost)) => {
+                    if lost {
+                        unread.push(swept::PROFILE);
+                    }
+                    selection
                 }
+                None => match selections::planar(value, &model.sketches, &model.sketch_entities) {
+                    Ok(selection) => selection,
+                    Err(_) => {
+                        unread.push("the regions of the profile selection");
+                        selections::native_profile(value, scope)
+                            .unwrap_or_else(|_| selections::unread_empty())
+                    }
+                },
+            };
+            if selections::stated(&selection, sketches, features) {
                 selection
             } else {
-                let selection =
-                    match selections::planar(value, &model.sketches, &model.sketch_entities) {
-                        Ok(selection) => selection,
-                        Err(_) => {
-                            omitted.push("the regions of the profile selection");
-                            selections::native_profile(value, scope).ok()?
-                        }
-                    };
-                if selections::stated(&selection, sketches, features) {
-                    selection
-                } else {
-                    omitted.push("the profile selection");
-                    selections::unread(None).ok()?
-                }
+                unread.push(swept::PROFILE);
+                selections::unread_empty()
             }
         }
     };
-    let axis = line.and_then(|line| axis(line, sketches, features, &mut omitted));
+    let axis = line.and_then(|line| axis(line, sketches, features, &mut unread));
     if line.is_some() && axis.is_none() {
         omitted.push("the axis frame");
     }
-    let span = extent.and_then(|extent| {
-        match span(extent, scope, parameters, legacy, &mut |face| {
-            let (selection, lost) = selections::faces(face, model, feature, features);
-            if lost {
-                face_losses.push("the target faces");
-            }
-            selection
-        }) {
-            Ok(value) => Some(value),
-            Err(reason) => {
-                omitted.push(reason);
-                None
-            }
-        }
+    if line.is_none() {
+        omitted.push("the axis");
+    }
+    let span = extent.map(|extent| {
+        span(
+            extent,
+            scope,
+            parameters,
+            legacy,
+            &mut |face| {
+                let (selection, lost) = selections::faces(face, model, feature, features);
+                if lost {
+                    unread.push("the target faces");
+                }
+                selection
+            },
+            &mut omitted,
+        )
     });
+    match &span {
+        None => omitted.push("the extent"),
+        Some(Span::Between { start, end })
+            if [start, end]
+                .iter()
+                .any(|limit| matches!(***limit, Limit::Unread)) =>
+        {
+            unread.push("a limit of the extent");
+        }
+        Some(_) => {}
+    }
     if face_maker.is_some() {
         omitted.push("the face maker");
     }
@@ -366,7 +396,7 @@ pub(super) fn project(
             source_settings: BTreeMap::new(),
         },
         omitted,
-        face_losses,
+        unread,
     ))
 }
 
@@ -387,11 +417,18 @@ mod tests {
             },
         };
         assert_eq!(
-            span(&extent, None, &[], &[], &mut |_| unreachable!()),
-            Ok(Span::Between {
+            span(
+                &extent,
+                None,
+                &[],
+                &[],
+                &mut |_| unreachable!(),
+                &mut Vec::new()
+            ),
+            Span::Between {
                 start: Box::new(Limit::Amount(Dimension::Literal(Angle::new(0.4).unwrap()))),
                 end: Box::new(Limit::Amount(Dimension::Literal(Angle::new(1.2).unwrap()))),
-            })
+            }
         );
     }
 
