@@ -64,7 +64,7 @@ pub(in crate::validate) fn configuration(key: &str, parent: Option<&str>) -> Des
     DesignConfiguration {
         id: id("configuration", key),
         scope: id("definition", "part"),
-        name: key.to_owned(),
+        name: NonBlankString::new(key.to_owned()),
         position: None,
         parent: parent.map(|parent| id("configuration", parent)),
         comment: None,
@@ -115,8 +115,8 @@ pub(in crate::validate) fn arrangement(key: &str, kind: ArrangementKind) -> Arra
     Arrangement {
         id: id("arrangement", key),
         scope: id("definition", "part"),
-        name: NonBlankString::new(key).unwrap(),
-        kind,
+        name: NonBlankString::new(key.to_owned()),
+        kind: Some(kind),
         configuration: None,
         overrides: Overrides::default(),
         appearances: Vec::new(),

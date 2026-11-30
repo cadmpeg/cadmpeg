@@ -401,7 +401,6 @@ pub(super) fn project(
     }
     let sketch_failures = sketched.failures;
     let definition = owner(ctx, ir)?;
-    let derived_parameters = std::cell::RefCell::new(Vec::new());
     let stated_sketches: BTreeSet<&str> = ir
         .design
         .sketches
@@ -431,7 +430,7 @@ pub(super) fn project(
             ))
         })
         .collect();
-    let (mut parameters, texts) = parameters::project(&ir.model.parameters, &definition, sources);
+    let (parameters, texts) = parameters::project(&ir.model.parameters, &definition, sources);
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let mut designed = Vec::with_capacity(ir.model.features.len());
     let mut preceding = BTreeSet::new();
@@ -450,8 +449,6 @@ pub(super) fn project(
             arrangements: &arrangements,
             topology: inputs,
             model: &ir.model,
-            scope: &definition,
-            derived_parameters: &derived_parameters,
         };
         let thin = source.and_then(|source| Some((source.thin.as_ref()?, source)));
         let typed = match (thin, sketch_failures.get(&model.id)) {
@@ -546,7 +543,6 @@ pub(super) fn project(
         });
     }
     ir.design.features.extend(designed);
-    parameters.extend(derived_parameters.into_inner());
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(parameters.len()),
         "Onshape design parameters",

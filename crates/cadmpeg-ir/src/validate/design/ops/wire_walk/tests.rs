@@ -379,7 +379,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
     ir.design.configurations.push(DesignConfiguration {
         id: id::<ConfigurationId>("cfg1"),
         scope: def_id.clone(),
-        name: "C".to_owned(),
+        name: NonBlankString::new("C".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -427,8 +427,8 @@ fn wire_walk_matches_legacy_json_walk_identically() {
     ir.design.arrangements.push(Arrangement {
         id: id::<ArrangementId>("arr1"),
         scope: def_id.clone(),
-        name: NonBlankString::new("A").unwrap(),
-        kind: ArrangementKind::Positional,
+        name: NonBlankString::new("A".to_owned()),
+        kind: Some(ArrangementKind::Positional),
         configuration: None,
         overrides: Overrides {
             parameters: BTreeMap::new(),

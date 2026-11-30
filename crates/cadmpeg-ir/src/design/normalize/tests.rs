@@ -944,7 +944,7 @@ fn placed() -> CadIr {
         ir.design.configurations.push(DesignConfiguration {
             id: id("configuration", key),
             scope: id("definition", "part"),
-            name: key.to_owned(),
+            name: NonBlankString::new(key.to_owned()),
             position: None,
             parent: None,
             comment: None,
@@ -1035,7 +1035,7 @@ fn root_configured(
     ir.design.configurations.push(DesignConfiguration {
         id: id("configuration", key),
         scope: id("definition", "root"),
-        name: key.to_owned(),
+        name: NonBlankString::new(key.to_owned()),
         position: None,
         parent: parent.map(|parent| id("configuration", parent)),
         comment: None,
@@ -1248,7 +1248,7 @@ fn a_base_selection_of_the_replaced_prototype_keeps_the_state() {
     ir.design.configurations.push(DesignConfiguration {
         id: id("configuration", "alt"),
         scope: id("definition", "other"),
-        name: "alt".to_owned(),
+        name: NonBlankString::new("alt".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -1543,8 +1543,8 @@ fn arrangement(key: &str, scope: &str, overrides: Overrides) -> Arrangement {
     Arrangement {
         id: id("arrangement", key),
         scope: id("definition", scope),
-        name: NonBlankString::new(key).unwrap(),
-        kind: ArrangementKind::Positional,
+        name: NonBlankString::new(key.to_owned()),
+        kind: Some(ArrangementKind::Positional),
         configuration: None,
         overrides,
         appearances: Vec::new(),

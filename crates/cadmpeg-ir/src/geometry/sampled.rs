@@ -41,6 +41,13 @@ fn admit_chordal_deflection(
         .ok_or_else(|| geometry_layout_error("chordal_deflection must be finite and non-negative"))
 }
 
+/// Admit a stated chordal deviation. `None` is a source that records none.
+fn admit_stated_deflection(
+    value: Option<f64>,
+) -> Result<Option<NonNegativeReal>, GeometryLayoutError> {
+    value.map(admit_chordal_deflection).transpose()
+}
+
 fn layout_error(message: &'static str) -> GeometryLayoutError {
     GeometryLayoutError::Layout(message.into())
 }
@@ -56,15 +63,19 @@ fn admit_finite_vertices(vertices: Vec<Point3>) -> Result<Vec<FinitePoint3>, Geo
         .collect::<Result<Vec<_>, _>>()
 }
 
-/// Source-native polygonal surface with an explicit chordal error bound.
+/// Source-native polygonal surface. `chordal_deflection` is the source's
+/// chordal error bound, absent when the source states none.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct PolygonalSurface {
     #[cfg_attr(feature = "schema", schemars(with = "Vec<Point3>"))]
     vertices: Vec<FinitePoint3>,
     triangles: Vec<[u32; 3]>,
-    #[cfg_attr(feature = "schema", schemars(with = "f64"))]
-    chordal_deflection: NonNegativeReal,
+    /// Maximum chordal deviation recorded by the source. Absent when the
+    /// source states none.
+    #[cfg_attr(feature = "schema", schemars(with = "Option<f64>"))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chordal_deflection: Option<NonNegativeReal>,
 }
 
 impl PolygonalSurface {
@@ -85,7 +96,7 @@ impl PolygonalSurface {
         chordal_deflection: f64,
     ) -> Result<Self, GeometryLayoutError> {
         Self::build(vertices, triangles, admit_finite_vertices, || {
-            NonNegativeReal::new(chordal_deflection)
+            Ok(Some(admit_chordal_deflection(chordal_deflection)?))
         })
     }
 
@@ -97,7 +108,7 @@ impl PolygonalSurface {
         scale: PositiveReal,
     ) -> Result<Self, GeometryLayoutError> {
         Self::build(vertices, triangles, admit_finite_vertices, || {
-            chordal_deflection.scaled(scale)
+            recorded_scaled_deflection(chordal_deflection, scale)
         })
     }
 
@@ -109,22 +120,20 @@ impl PolygonalSurface {
         chordal_deflection: NonNegativeReal,
         scale: PositiveReal,
     ) -> Result<Self, GeometryLayoutError> {
-        Self::build(vertices, triangles, Ok, || chordal_deflection.scaled(scale))
+        Self::build(vertices, triangles, Ok, || {
+            recorded_scaled_deflection(chordal_deflection, scale)
+        })
     }
 
     fn build<P>(
         vertices: Vec<P>,
         triangles: Vec<[u32; 3]>,
         convert: impl FnOnce(Vec<P>) -> Result<Vec<FinitePoint3>, GeometryLayoutError>,
-        deflection: impl FnOnce() -> Option<NonNegativeReal>,
+        deflection: impl FnOnce() -> Result<Option<NonNegativeReal>, GeometryLayoutError>,
     ) -> Result<Self, GeometryLayoutError> {
         Self::check_layout(vertices.len(), &triangles)?;
         let vertices = convert(vertices)?;
-        let Some(chordal_deflection) = deflection() else {
-            return Err(layout_error(
-                "chordal_deflection must be finite and non-negative",
-            ));
-        };
+        let chordal_deflection = deflection()?;
         Ok(Self {
             vertices,
             triangles,
@@ -171,9 +180,10 @@ impl PolygonalSurface {
         Ok(())
     }
 
-    /// Maximum chordal deviation recorded by the source.
+    /// Maximum chordal deviation recorded by the source. Absent when the
+    /// source states none.
     #[must_use]
-    pub const fn chordal_deflection(&self) -> NonNegativeReal {
+    pub const fn chordal_deflection(&self) -> Option<NonNegativeReal> {
         self.chordal_deflection
     }
 
@@ -182,9 +192,19 @@ impl PolygonalSurface {
         &mut self,
         chordal_deflection: f64,
     ) -> Result<(), GeometryLayoutError> {
-        self.chordal_deflection = admit_chordal_deflection(chordal_deflection)?;
+        self.chordal_deflection = Some(admit_chordal_deflection(chordal_deflection)?);
         Ok(())
     }
+}
+
+/// The read form of a polygonal surface, before its layout is checked.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PolygonalSurfaceWire {
+    vertices: Vec<Point3>,
+    triangles: Vec<[u32; 3]>,
+    #[serde(default, deserialize_with = "deserialize_chordal_deflection")]
+    chordal_deflection: Option<f64>,
 }
 
 impl<'de> Deserialize<'de> for PolygonalSurface {
@@ -192,17 +212,9 @@ impl<'de> Deserialize<'de> for PolygonalSurface {
     where
         D: serde::Deserializer<'de>,
     {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Wire {
-            vertices: Vec<Point3>,
-            triangles: Vec<[u32; 3]>,
-            chordal_deflection: f64,
-        }
-
-        let wire = Wire::deserialize(deserializer)?;
+        let wire = PolygonalSurfaceWire::deserialize(deserializer)?;
         Self::build(wire.vertices, wire.triangles, admit_finite_vertices, || {
-            NonNegativeReal::new(wire.chordal_deflection)
+            admit_stated_deflection(wire.chordal_deflection)
         })
         .map_err(serde::de::Error::custom)
     }
@@ -251,14 +263,15 @@ pub enum PolylineSamples<R = f64, P = Point3> {
     },
 }
 
-/// Source-native polyline with an explicit chordal error bound.
+/// Source-native polyline. `chordal_deflection` is the source's chordal
+/// error bound, absent when the source states none.
 #[derive(Debug, Clone, PartialEq, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "PolylineCurveWire"))]
 #[serde(try_from = "PolylineCurveWire")]
 pub struct PolylineCurve {
     samples: PolylineSamples<FiniteReal, FinitePoint3>,
-    chordal_deflection: NonNegativeReal,
+    chordal_deflection: Option<NonNegativeReal>,
 }
 
 #[derive(Deserialize)]
@@ -267,15 +280,22 @@ pub struct PolylineCurve {
 struct PolylineCurveWire {
     /// The polyline's sample rows.
     samples: PolylineSamples,
-    /// Maximum chordal deviation recorded by the source.
-    chordal_deflection: f64,
+    /// Maximum chordal deviation recorded by the source. Absent when the
+    /// source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_chordal_deflection"
+    )]
+    chordal_deflection: Option<f64>,
 }
 
 /// The written form of a polyline, borrowing its admitted samples.
 #[derive(Serialize)]
 struct PolylineCurveWriteWire<'a> {
     samples: &'a PolylineSamples<FiniteReal, FinitePoint3>,
-    chordal_deflection: NonNegativeReal,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chordal_deflection: Option<NonNegativeReal>,
 }
 
 impl Serialize for PolylineCurve {
@@ -293,7 +313,7 @@ impl TryFrom<PolylineCurveWire> for PolylineCurve {
 
     fn try_from(wire: PolylineCurveWire) -> Result<Self, Self::Error> {
         Self::build(wire.samples, || {
-            NonNegativeReal::new(wire.chordal_deflection)
+            admit_stated_deflection(wire.chordal_deflection)
         })
     }
 }
@@ -436,17 +456,17 @@ impl PolylineCurve {
     /// sample count, computed deviation, and parameter order.
     pub fn from_checked_samples(
         samples: PolylineSamples<FiniteReal, FinitePoint3>,
-        chordal_deflection: f64,
+        chordal_deflection: Option<f64>,
     ) -> Result<Self, GeometryLayoutError> {
-        Self::build_checked_samples(samples, || NonNegativeReal::new(chordal_deflection))
+        Self::build_checked_samples(samples, || admit_stated_deflection(chordal_deflection))
     }
 
     fn build_checked_samples(
         samples: PolylineSamples<FiniteReal, FinitePoint3>,
-        deflection: impl FnOnce() -> Option<NonNegativeReal>,
+        deflection: impl FnOnce() -> Result<Option<NonNegativeReal>, GeometryLayoutError>,
     ) -> Result<Self, GeometryLayoutError> {
         Self::require_sample_count(samples.count())?;
-        let chordal_deflection = Self::admit_deflection(deflection())?;
+        let chordal_deflection = deflection()?;
         if !samples.has_strictly_monotonic_parameters() {
             return Err(layout_error(
                 "parameters must be finite and strictly monotonic",
@@ -466,7 +486,9 @@ impl PolylineCurve {
         samples: PolylineSamples,
         chordal_deflection: f64,
     ) -> Result<Self, GeometryLayoutError> {
-        Self::build(samples, || NonNegativeReal::new(chordal_deflection))
+        Self::build(samples, || {
+            Ok(Some(admit_chordal_deflection(chordal_deflection)?))
+        })
     }
 
     /// Build from admitted source deflection and placement scale.
@@ -475,15 +497,17 @@ impl PolylineCurve {
         chordal_deflection: NonNegativeReal,
         scale: PositiveReal,
     ) -> Result<Self, GeometryLayoutError> {
-        Self::build_checked_samples(samples, || chordal_deflection.scaled(scale))
+        Self::build_checked_samples(samples, || {
+            recorded_scaled_deflection(chordal_deflection, scale)
+        })
     }
 
     fn build(
         samples: PolylineSamples,
-        deflection: impl FnOnce() -> Option<NonNegativeReal>,
+        deflection: impl FnOnce() -> Result<Option<NonNegativeReal>, GeometryLayoutError>,
     ) -> Result<Self, GeometryLayoutError> {
         Self::admit_sample_points(&samples)?;
-        let chordal_deflection = Self::admit_deflection(deflection())?;
+        let chordal_deflection = deflection()?;
         let samples = Self::admit_sample_parameters(samples)?;
         Ok(Self {
             samples,
@@ -496,17 +520,6 @@ impl PolylineCurve {
             return Err(layout_error("polyline must contain at least two points"));
         }
         Ok(())
-    }
-
-    fn admit_deflection(
-        value: Option<NonNegativeReal>,
-    ) -> Result<NonNegativeReal, GeometryLayoutError> {
-        match value {
-            Some(value) => Ok(value),
-            None => Err(layout_error(
-                "chordal_deflection must be finite and non-negative",
-            )),
-        }
     }
 
     /// Check point finiteness before deflection and parameter admission.
@@ -628,9 +641,10 @@ impl PolylineCurve {
         Ok(())
     }
 
-    /// Maximum chordal deviation recorded by the source.
+    /// Maximum chordal deviation recorded by the source. Absent when the
+    /// source states none.
     #[must_use]
-    pub const fn chordal_deflection(&self) -> NonNegativeReal {
+    pub const fn chordal_deflection(&self) -> Option<NonNegativeReal> {
         self.chordal_deflection
     }
 
@@ -639,7 +653,7 @@ impl PolylineCurve {
         &mut self,
         chordal_deflection: f64,
     ) -> Result<(), GeometryLayoutError> {
-        self.chordal_deflection = admit_chordal_deflection(chordal_deflection)?;
+        self.chordal_deflection = Some(admit_chordal_deflection(chordal_deflection)?);
         Ok(())
     }
 }
@@ -657,13 +671,26 @@ fn scale_admitted_points<'a>(
     Ok(())
 }
 
+fn recorded_scaled_deflection(
+    deflection: NonNegativeReal,
+    scale: PositiveReal,
+) -> Result<Option<NonNegativeReal>, GeometryLayoutError> {
+    deflection
+        .scaled(scale)
+        .map(Some)
+        .ok_or_else(|| layout_error("chordal_deflection must be finite and non-negative"))
+}
+
 fn scale_admitted_deflection(
-    deflection: &mut NonNegativeReal,
+    deflection: &mut Option<NonNegativeReal>,
     scale: PositiveReal,
 ) -> Result<(), GeometryLayoutError> {
-    *deflection = deflection.scaled(scale).ok_or_else(|| {
+    let Some(value) = *deflection else {
+        return Ok(());
+    };
+    *deflection = Some(value.scaled(scale).ok_or_else(|| {
         GeometryLayoutError::Layout("chordal_deflection must be finite and non-negative".to_owned())
-    })?;
+    })?);
     Ok(())
 }
 
@@ -689,6 +716,8 @@ impl PolylineCurve {
         scale_admitted_deflection(&mut self.chordal_deflection, scale)
     }
 }
+
+cadmpeg_core::named_optional_field!(deserialize_chordal_deflection, f64, "chordal_deflection");
 
 #[cfg(test)]
 mod tests;
