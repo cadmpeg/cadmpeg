@@ -126,7 +126,10 @@ pub(super) fn fillet(
             } else {
                 (radius, other)
             };
-            FilletSize::Offsets { first, second }
+            FilletSize::Offsets {
+                first: Some(first),
+                second: Some(second),
+            }
         } else {
             source.usage.account(&["otherRadius", "flipAsymmetric"]);
             FilletSize::Radius(radius)
@@ -183,18 +186,18 @@ pub(super) fn chamfer(
         Some("TWO_OFFSETS") => {
             source.usage.account(&["width", "angle"]);
             ChamferSize::Distances {
-                first: length("width1", "FirstDistance")?,
-                second: length("width2", "SecondDistance")?,
+                first: Some(length("width1", "FirstDistance")?),
+                second: Some(length("width2", "SecondDistance")?),
             }
         }
         Some("OFFSET_ANGLE" | "DISTANCE_ANGLE") => {
             source.usage.account(&["width1", "width2"]);
             ChamferSize::DistanceAngle {
-                distance: length("width", "Distance")?,
-                angle: bound(
+                distance: Some(length("width", "Distance")?),
+                angle: Some(bound(
                     context.owned(model, &["Angle"]),
                     source.quantity("angle", InteriorAngle::new)?,
-                ),
+                )),
             }
         }
         _ => {
@@ -313,7 +316,7 @@ pub(super) fn shell(
         bodies,
         removed,
         thickness: Some(Thickness::OneSide {
-            value,
+            value: Some(value),
             side: Some(side),
         }),
         faces: Vec::new(),

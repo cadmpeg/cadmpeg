@@ -1967,9 +1967,11 @@ fn placed_solved_surface(
             let stretch = linear
                 .similarity
                 .unwrap_or_else(|| linear.largest_stretch());
-            polygonal
-                .set_chordal_deflection(polygonal.chordal_deflection().get() * stretch)
-                .map_err(failure)?;
+            if let Some(deflection) = polygonal.chordal_deflection() {
+                polygonal
+                    .set_chordal_deflection(deflection.get() * stretch)
+                    .map_err(failure)?;
+            }
             Ok((SolvedSurfaceGeometry::Polygonal(polygonal), UvMap::IDENTITY))
         }
         SolvedSurfaceGeometry::Unknown { .. } => {

@@ -414,10 +414,12 @@ pub(crate) fn expression(
         Ok(token) => Expression::Source {
             dialect: ExpressionDialect::Fusion,
             tokens: token.into(),
+            unplaced: Vec::new(),
         },
         Err(tokens) => Expression::Source {
             dialect: ExpressionDialect::Fusion,
             tokens,
+            unplaced: Vec::new(),
         },
     }
 }

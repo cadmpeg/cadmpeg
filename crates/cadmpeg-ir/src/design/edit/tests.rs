@@ -113,6 +113,7 @@ fn number(text: &str) -> (f64, Quantity) {
 
 fn operation(key: u32, operation: FeatureOperation) -> Feature {
     Feature {
+        unstated: None,
         id: feature(key),
         name: None,
         suppressed: None,
@@ -129,12 +130,7 @@ fn operation(key: u32, operation: FeatureOperation) -> Feature {
 }
 
 fn unresolved(key: u32) -> Feature {
-    operation(
-        key,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Extrude,
-        },
-    )
+    operation(key, FeatureOperation::unresolved(OperationFamily::Extrude))
 }
 
 /// A native operation bound to a parameter.
@@ -397,7 +393,7 @@ fn with_base(document: &mut CadIr) {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(9),
         scope: definition(),
-        name: "Base".to_owned(),
+        name: NonBlankString::new("Base".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -537,7 +533,7 @@ fn a_dimension_resolves_through_the_active_configuration() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Long".to_owned(),
+        name: NonBlankString::new("Long".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -572,7 +568,7 @@ fn a_dimension_inherits_the_nearest_configured_cache() {
     let base = DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "parent".to_owned(),
+        name: NonBlankString::new("parent".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -653,7 +649,7 @@ fn stateless_features_follow_their_configuration() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Lean".to_owned(),
+        name: NonBlankString::new("Lean".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -695,7 +691,7 @@ fn unresolved_stateless_families_do_not_produce_a_state() {
         (OperationFamily::Extrude, false),
         (OperationFamily::Pattern, false),
     ] {
-        document.design.features[0] = operation(1, FeatureOperation::Unresolved { family });
+        document.design.features[0] = operation(1, FeatureOperation::unresolved(family));
         assert_eq!(document.is_stateless(&feature(1), None), Ok(expected));
     }
 }
@@ -895,7 +891,7 @@ fn a_resolver_reports_a_configuration_that_is_its_own_ancestor() {
         document.design.configurations.push(DesignConfiguration {
             id: configuration(key),
             scope: definition(),
-            name: format!("C{key}"),
+            name: NonBlankString::new(format!("C{key}")),
             position: None,
             parent: Some(configuration(parent)),
             comment: None,
@@ -941,7 +937,7 @@ fn set_dimension_marks_dependents_and_recomputes_caches() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Other".to_owned(),
+        name: NonBlankString::new("Other".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -1043,6 +1039,13 @@ fn set_dimension_marks_dependents_and_recomputes_caches() {
 #[test]
 fn set_feature_definition_marks_the_states_after_the_feature() {
     let mut document = timeline();
+    document
+        .design
+        .features
+        .iter_mut()
+        .find(|record| record.id == feature(2))
+        .unwrap()
+        .unstated = Some(crate::topology::Unstated::Members);
     for evaluation in &mut document.design.evaluations {
         evaluation.status = EvaluationStatus::Current;
         evaluation.content.get_or_insert_with(|| with_bodies(&[]));
@@ -1052,6 +1055,14 @@ fn set_feature_definition_marks_the_states_after_the_feature() {
         .unwrap()
         .set_feature_definition(&feature(2), unresolved(2).definition)
         .unwrap();
+    assert!(document
+        .design
+        .features
+        .iter()
+        .find(|record| record.id == feature(2))
+        .unwrap()
+        .unstated
+        .is_none());
     assert_eq!(status(&document, 1), EvaluationStatus::Current);
     assert_eq!(status(&document, 2), EvaluationStatus::Stale);
     assert_eq!(status(&document, 3), EvaluationStatus::Stale);
@@ -1081,8 +1092,8 @@ fn arrangement(key: u32, parameters: BTreeMap<ParameterId, ParameterOverride>) -
     Arrangement {
         id: id("arrangement", key),
         scope: definition(),
-        name: NonBlankString::new(format!("A{key}")).unwrap(),
-        kind: ArrangementKind::Positional,
+        name: NonBlankString::new(format!("A{key}")),
+        kind: Some(ArrangementKind::Positional),
         configuration: None,
         overrides: Overrides {
             parameters,
@@ -1116,7 +1127,7 @@ fn an_occurrence_value_resolves_through_the_arrangement_in_force() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Seven".to_owned(),
+        name: NonBlankString::new("Seven".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -1252,6 +1263,7 @@ fn set_parameter_expression_refuses_a_neutral_reference_to_a_native_kind() {
     let source = |tokens| Expression::Source {
         dialect: ExpressionDialect::Nx,
         tokens,
+        unplaced: Vec::new(),
     };
     let mut document = timeline();
     document.design.parameters.push(parameter(
@@ -1433,7 +1445,7 @@ fn removing_a_member_rebases_and_retargets() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Only".to_owned(),
+        name: NonBlankString::new("Only".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -1818,7 +1830,7 @@ fn configured() -> CadIr {
         document.design.configurations.push(DesignConfiguration {
             id: configuration(key),
             scope: definition(),
-            name: format!("C{key}"),
+            name: NonBlankString::new(format!("C{key}")),
             position: None,
             parent: None,
             comment: None,

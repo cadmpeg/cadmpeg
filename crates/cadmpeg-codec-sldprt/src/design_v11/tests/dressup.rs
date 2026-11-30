@@ -104,9 +104,9 @@ fn a_variable_fillet_binds_each_explicit_station() {
         let position = entries
             .owned(&feature.id, &format!("Position{index}"))
             .unwrap();
-        assert_eq!(point.value, Dimension::Parameter(radius.clone()));
+        assert_eq!(point.value, Some(Dimension::Parameter(radius.clone())));
         assert!(
-            matches!(&point.at, cadmpeg_ir::design::ops::dressup::StationAt::Parameter { fraction: Dimension::Parameter(id), .. } if id == position)
+            matches!(&point.at, cadmpeg_ir::design::ops::dressup::StationAt::Parameter { fraction: Some(Dimension::Parameter(id)), .. } if id == position)
         );
         assert_eq!(
             typed.bound.get(radius),
@@ -173,7 +173,7 @@ fn a_variable_fillet_binds_unique_control_radii() {
     };
     for (point, name) in stations.points.iter().zip(["D0", "D1"]) {
         let id = entries.owned(&feature.id, name).unwrap();
-        assert_eq!(point.value, Dimension::Parameter(id.clone()));
+        assert_eq!(point.value, Some(Dimension::Parameter(id.clone())));
         assert_eq!(
             typed.bound.get(id),
             Some(&cadmpeg_ir::design::units::Quantity::LENGTH)
@@ -214,7 +214,8 @@ fn a_variable_fillet_binds_unique_control_radii() {
     assert!(matches!(
         timeline_feature(&timeline, "Fillet1").definition.operation,
         FeatureOperation::Unresolved {
-            family: cadmpeg_ir::design::feature::OperationFamily::Fillet
+            family: cadmpeg_ir::design::feature::OperationFamily::Fillet,
+            ..
         }
     ));
 }

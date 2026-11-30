@@ -259,8 +259,8 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
             };
             let spacing = if bind && mode == 0 && *count > 1 {
                 Spacing::Span {
-                    count: count_value,
-                    span: total,
+                    count: Some(count_value),
+                    span: Some(total),
                 }
             } else {
                 let pitch: Length = (*spacing).into();
@@ -276,16 +276,18 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
                     dropped.push("pattern spacing parameter relationship");
                 }
                 Spacing::Pitch {
-                    count: count_value,
-                    pitch: if bind
-                        && mode == 1
-                        && property("Spacings").is_none()
-                        && property("SpacingPattern").is_none()
-                    {
-                        offset
-                    } else {
-                        Dimension::Literal(pitch)
-                    },
+                    count: Some(count_value),
+                    pitch: Some(
+                        if bind
+                            && mode == 1
+                            && property("Spacings").is_none()
+                            && property("SpacingPattern").is_none()
+                        {
+                            offset
+                        } else {
+                            Dimension::Literal(pitch)
+                        },
+                    ),
                 }
             };
             let first = LinearRun {
@@ -307,9 +309,12 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
             }
             let intervals = offsets
                 .windows(2)
-                .map(|pair| Length::new(pair[1].get() - pair[0].get()).map(Dimension::Literal))
+                .map(|pair| {
+                    Length::new(pair[1].get() - pair[0].get())
+                        .map(|interval| Some(Dimension::Literal(interval)))
+                })
                 .collect::<Option<Vec<_>>>()?;
-            if bind && intervals.iter().any(|interval| matches!(interval, Dimension::Literal(value) if uses_offset(value.get()))) {
+            if bind && intervals.iter().any(|interval| matches!(interval, Some(Dimension::Literal(value)) if uses_offset(value.get()))) {
                 dropped.push("pattern spacing parameter relationship");
             }
             Some(PatternLayout::Linear(LinearLayout {
@@ -348,11 +353,13 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
                 {
                     let pitch = Angle::new(angle.get() / f64::from(count.checked_sub(1)?))?;
                     Spacing::Pitch {
-                        count: count_value,
-                        pitch: stored_parameter(&format!("Offset{suffix}"))
-                            .map_or(Dimension::Literal(pitch), |p| {
-                                Dimension::Parameter(p.id.clone())
-                            }),
+                        count: Some(count_value),
+                        pitch: Some(
+                            stored_parameter(&format!("Offset{suffix}"))
+                                .map_or(Dimension::Literal(pitch), |p| {
+                                    Dimension::Parameter(p.id.clone())
+                                }),
+                        ),
                     }
                 } else {
                     if bind
@@ -363,14 +370,14 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
                         dropped.push("pattern spacing parameter relationship");
                     }
                     Spacing::Span {
-                        count: count_value,
-                        span: if bind && mode == 0 {
+                        count: Some(count_value),
+                        span: Some(if bind && mode == 0 {
                             stored_parameter(&format!("Angle{suffix}"))
                                 .map(|p| Dimension::Parameter(p.id.clone()))
                                 .unwrap_or(Dimension::Literal(Angle::from(*angle)))
                         } else {
                             Dimension::Literal(Angle::from(*angle))
-                        },
+                        }),
                     }
                 }
             }),
@@ -384,9 +391,12 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
         } => {
             let intervals = angles
                 .windows(2)
-                .map(|pair| Angle::new(pair[1].get() - pair[0].get()).map(Dimension::Literal))
+                .map(|pair| {
+                    Angle::new(pair[1].get() - pair[0].get())
+                        .map(|interval| Some(Dimension::Literal(interval)))
+                })
                 .collect::<Option<Vec<_>>>()?;
-            if bind && intervals.iter().any(|interval| matches!(interval, Dimension::Literal(value) if uses_offset(value.get()))) {
+            if bind && intervals.iter().any(|interval| matches!(interval, Some(Dimension::Literal(value)) if uses_offset(value.get()))) {
                 dropped.push("pattern spacing parameter relationship");
             }
             Some(PatternLayout::Circular(CircularLayout {
@@ -490,26 +500,26 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
             };
             Some(PatternLayout::Scale(ScaleLayout {
                 factor: if bind {
-                    dimension(
+                    Some(dimension(
                         feature,
                         context.parameters,
                         "Factor",
                         *final_factor,
                         final_factor.get(),
-                    )
+                    ))
                 } else {
-                    Dimension::Literal(*final_factor)
+                    Some(Dimension::Literal(*final_factor))
                 },
                 count: if bind {
-                    dimension(
+                    Some(dimension(
                         feature,
                         context.parameters,
                         "Occurrences",
                         *count,
                         f64::from(*count),
-                    )
+                    ))
                 } else {
-                    Dimension::Literal(*count)
+                    Some(Dimension::Literal(*count))
                 },
                 center,
             }))

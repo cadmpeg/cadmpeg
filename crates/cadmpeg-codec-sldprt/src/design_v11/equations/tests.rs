@@ -734,6 +734,7 @@ fn valued(name: &str, kind: ValueKind, value: ParameterValue) -> DesignParameter
         definition: ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::SolidWorks,
             tokens: Vec::new(),
+            unplaced: Vec::new(),
         }),
         value: Some(value),
         ..global(name, kind)

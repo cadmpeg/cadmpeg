@@ -229,6 +229,7 @@ fn the_patch_keeps_the_archive_and_charges_unwritable_parameters_by_id() {
     parameter.definition = ParameterDefinition::Expression(Expression::Source {
         dialect: ExpressionDialect::Inventor,
         tokens: vec![ExpressionToken::Text("sqrt(81 mm^2)".into())],
+        unplaced: Vec::new(),
     });
     let added_id = added.id.clone();
     ir.design.parameters.push(added);
@@ -386,6 +387,7 @@ fn a_fusion_expression_with_an_unstated_cache_still_reads_back() {
     let expression = Expression::Source {
         dialect: ExpressionDialect::Fusion,
         tokens: vec![ExpressionToken::Text("2 mm + 3 mm".into())],
+        unplaced: Vec::new(),
     };
     let parameter = ir
         .design

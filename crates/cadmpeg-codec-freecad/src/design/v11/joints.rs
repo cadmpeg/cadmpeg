@@ -268,6 +268,7 @@ pub(super) fn project(
                     }
                 }
                 joints.features.push(Feature {
+                    unstated: None,
                     id,
                     name: products
                         .names

@@ -27,7 +27,7 @@ fn configuration_with(
     DesignConfiguration {
         id: configuration(key),
         scope: definition(),
-        name: format!("C{key}"),
+        name: cadmpeg_core::text::NonBlankString::new(format!("C{key}")),
         position: None,
         parent: None,
         comment: None,
@@ -192,6 +192,7 @@ fn an_own_value_holds_where_nothing_it_rests_on_differs() {
     let source = Expression::Source {
         dialect: ExpressionDialect::Creo,
         tokens: vec![ExpressionToken::Text("5".into())],
+        unplaced: Vec::new(),
     };
     document.design.parameters.extend([
         length(3, source, Some(5.0)),

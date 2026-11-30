@@ -102,7 +102,10 @@
           "schema": "UsdPreviewSurface",
           "textures": [
             {
-              "asset_guid": "usd:stage:asset#./wood.png",
+              "asset_guid": {
+                "kind": "asset",
+                "value": "usd:stage:asset#./wood.png"
+              },
               "mapping": {
                 "repeat_u": true,
                 "repeat_v": true,

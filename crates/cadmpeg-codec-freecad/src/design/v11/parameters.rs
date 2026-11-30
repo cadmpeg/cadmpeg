@@ -1051,6 +1051,7 @@ fn empty_expression(
         || Expression::Source {
             dialect: ExpressionDialect::FreeCad,
             tokens: Vec::new(),
+            unplaced: Vec::new(),
         },
         |literal| Expression::Neutral(Neutral(literal)),
     )
@@ -1338,6 +1339,7 @@ fn source(text: &str, mut tokens: Vec<ExpressionToken<ParameterRef>>) -> Express
     Expression::Source {
         dialect: ExpressionDialect::FreeCad,
         tokens,
+        unplaced: Vec::new(),
     }
 }
 

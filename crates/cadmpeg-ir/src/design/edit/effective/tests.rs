@@ -81,7 +81,7 @@ fn configuration_of(key: u32, scope: u32) -> DesignConfiguration {
     DesignConfiguration {
         id: configuration(key),
         scope: definition(scope),
-        name: format!("c{key}"),
+        name: cadmpeg_core::text::NonBlankString::new(format!("c{key}")),
         position: None,
         parent: None,
         comment: None,
@@ -695,7 +695,7 @@ fn colour_from_a_display_arrangement_precedes_the_occurrence_binding() {
     bound.precedence = Some(AppearancePrecedence::Outer);
     document.model.appearance_bindings.push(bound);
     let mut display = arrangement(1, 1, Overrides::default());
-    display.kind = ArrangementKind::Display;
+    display.kind = Some(ArrangementKind::Display);
     display.appearances.push(ArrangementAppearance {
         path: path(&[1]),
         appearance: Some(InstanceAppearance {
@@ -746,7 +746,7 @@ fn colour_arrangement_paths_start_at_the_scope_definition() {
         .appearances
         .push(appearance(1, Some(color(0.2))));
     let mut display = arrangement(1, 1, Overrides::default());
-    display.kind = ArrangementKind::Display;
+    display.kind = Some(ArrangementKind::Display);
     display.appearances.push(ArrangementAppearance {
         path: path(&[2]),
         appearance: Some(InstanceAppearance {
@@ -1192,8 +1192,8 @@ fn arrangement(key: u32, scope: u32, overrides: Overrides) -> Arrangement {
     Arrangement {
         id: id("arrangement", key),
         scope: definition(scope),
-        name: NonBlankString::new(format!("a{key}")).unwrap(),
-        kind: ArrangementKind::Positional,
+        name: NonBlankString::new(format!("a{key}")),
+        kind: Some(ArrangementKind::Positional),
         configuration: None,
         overrides,
         appearances: Vec::new(),

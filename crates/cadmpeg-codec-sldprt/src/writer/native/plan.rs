@@ -129,6 +129,9 @@ impl<'a> Plan<'a> {
         if let Some(barred) = barred {
             return Err((*barred).to_owned());
         }
+        if feature.unstated.is_some() {
+            return Err("it has unread operands".into());
+        }
         if resolve(ir, feature.suppressed.as_ref())?.unwrap_or(false) {
             return Err("it is suppressed".into());
         }
@@ -319,9 +322,10 @@ fn active_configuration<'a>(ir: &'a CadIr, scope: &DesignScope) -> Option<&'a De
 pub(in crate::writer) fn configuration_name(ir: &CadIr) -> String {
     root_scope(ir)
         .and_then(|scope| active_configuration(ir, scope))
+        .and_then(|configuration| configuration.name.as_ref())
         .map_or_else(
             || DEFAULT_CONFIGURATION.to_owned(),
-            |configuration| configuration.name.clone(),
+            |name| name.as_str().to_owned(),
         )
 }
 

@@ -520,6 +520,7 @@ fn places(
             continue;
         };
         features.push(Feature {
+            unstated: None,
             id,
             name: names
                 .get(link.object.as_str())
@@ -552,6 +553,7 @@ fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) ->
             continue;
         };
         features.push(Feature {
+            unstated: None,
             id,
             name: objects
                 .iter()
@@ -559,9 +561,7 @@ fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) ->
                 .map(|object| object.name().to_owned()),
             suppressed: None,
             definition: FeatureDefinition {
-                operation: FeatureOperation::Unresolved {
-                    family: OperationFamily::Place,
-                },
+                operation: FeatureOperation::unresolved(OperationFamily::Place),
                 assembly: None,
                 refine: None,
                 fuzzy_tolerance: None,
@@ -642,7 +642,7 @@ fn scale_factors(factors: [f64; 3]) -> Option<ScaleFactors> {
         ScaleFactors::Uniform(Dimension::Literal(x))
     } else {
         ScaleFactors::PerAxis {
-            factors: [x, y, z].map(Dimension::Literal),
+            factors: [x, y, z].map(|factor| Some(Dimension::Literal(factor))),
             frame: None,
         }
     })
@@ -915,11 +915,13 @@ fn feature(
                     | OperationFamily::Datum
                     | OperationFamily::Sketch
                     | OperationFamily::SpatialSketch,
+                ..
             } => false,
             // A section (a `Part::Boolean`) and a projection on a surface
             // place their result; the other curves place their local frame.
             FeatureOperation::Unresolved {
                 family: OperationFamily::Curve,
+                ..
             } => matches!(kind, Some("Part::Section" | "Part::ProjectOnSurface")),
             _ => true,
         };
@@ -929,6 +931,7 @@ fn feature(
         .filter(|_| placed)
         .and_then(|object| source.placement(object));
     Feature {
+        unstated: None,
         id: legacy.id.clone(),
         name: legacy.name.clone(),
         suppressed: legacy.suppressed.map(Dimension::Literal),
@@ -1047,7 +1050,7 @@ fn operation(legacy: &LegacyFeature, operation: &LegacyOperation) -> FeatureOper
         }
         _ => return native(kind),
     };
-    FeatureOperation::Unresolved { family }
+    FeatureOperation::unresolved(family)
 }
 
 #[cfg(test)]

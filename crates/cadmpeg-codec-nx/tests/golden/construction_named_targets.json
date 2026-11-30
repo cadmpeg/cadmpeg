@@ -57,7 +57,9 @@
               "operation": {
                 "kind": "unresolved",
                 "value": {
-                  "family": "pattern"
+                  "family": "pattern",
+                  "native_options": {},
+                  "source_settings": {}
                 }
               }
             },

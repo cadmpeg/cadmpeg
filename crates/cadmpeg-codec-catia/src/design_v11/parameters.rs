@@ -475,6 +475,7 @@ fn formula(
     Expression::Source {
         dialect: ExpressionDialect::Catia,
         tokens,
+        unplaced: Vec::new(),
     }
 }
 
@@ -504,6 +505,7 @@ fn whole_reference(
     Expression::Source {
         dialect: ExpressionDialect::Catia,
         tokens: vec![ExpressionToken::Text(text.to_owned())],
+        unplaced: Vec::new(),
     }
 }
 

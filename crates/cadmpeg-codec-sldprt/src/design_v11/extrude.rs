@@ -393,7 +393,7 @@ fn span(
         ExtrudeExtent::Symmetric { side } => {
             match limit(&side.termination, depths.first_or_sole(), bound)? {
                 Limit::Amount(amount) => Span::Symmetric {
-                    amount,
+                    amount: Some(amount),
                     measure: Some(SymmetricMeasure::Total),
                 },
                 Limit::ThroughAll => Span::Between {

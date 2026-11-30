@@ -131,6 +131,8 @@ pub enum FeatureField {
     Placement,
     /// `component`
     Component,
+    /// `unstated`
+    Unstated,
     /// `native_ref`
     NativeRef,
 }
@@ -142,6 +144,7 @@ design_fields! {
         definition => Definition,
         placement => Placement,
         component => Component,
+        unstated => Unstated,
         native_ref => NativeRef,
     }
 }

@@ -53,7 +53,8 @@
                     "kind": "text",
                     "value": "rel_model_name()"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },

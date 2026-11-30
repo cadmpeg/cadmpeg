@@ -157,7 +157,7 @@ fn feature_tree_is_one_timeline_of_the_root_definition() {
     );
 
     let family = |name: &str| match &feature_named(&ir, name).definition.operation {
-        FeatureOperation::Unresolved { family } => Some(*family),
+        FeatureOperation::Unresolved { family, .. } => Some(*family),
         _ => None,
     };
     assert!(matches!(
@@ -257,14 +257,24 @@ fn configurations_mark_the_active_one() {
         .design
         .configurations
         .iter()
-        .map(|configuration| configuration.name.as_str())
+        .map(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+        })
         .collect::<Vec<_>>();
-    assert_eq!(names, ["Default", "Long"]);
+    assert_eq!(names, [Some("Default"), Some("Long")]);
     let active = ir
         .design
         .configurations
         .iter()
-        .find(|configuration| configuration.name == "Default")
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| name == "Default")
+        })
         .unwrap();
     assert_eq!(scope.active_configuration.as_ref(), Some(&active.id));
     assert!(active.materials.is_empty());
@@ -282,7 +292,12 @@ fn configurations_mark_the_active_one() {
         .design
         .configurations
         .iter()
-        .find(|configuration| configuration.name == "Long")
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| name == "Long")
+        })
         .unwrap();
     assert!(matches!(
         long.materials.as_slice(),
@@ -307,10 +322,21 @@ fn a_configuration_is_placed_by_its_history_list() {
         .design
         .configurations
         .iter()
-        .map(|configuration| (configuration.name.as_str(), configuration.position))
+        .map(|configuration| {
+            (
+                configuration
+                    .name
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str),
+                configuration.position,
+            )
+        })
         .collect::<Vec<_>>();
     positions.sort_unstable();
-    assert_eq!(positions, [("Default", Some(1)), ("Long", Some(0))]);
+    assert_eq!(
+        positions,
+        [(Some("Default"), Some(1)), (Some("Long"), Some(0))]
+    );
     assert_no_design_findings(&ir);
 }
 
@@ -347,7 +373,7 @@ fn a_lone_configuration_without_source_index_is_the_active_one() {
         let [design] = ir.design.configurations.as_slice() else {
             panic!("one design configuration: {:#?}", ir.design.configurations);
         };
-        assert_eq!(design.name, "Default");
+        assert!(design.name.as_ref().is_some_and(|name| name == "Default"));
         assert_eq!(scope.active_configuration.as_ref(), Some(&design.id));
         assert_no_design_findings(&ir);
     }
@@ -576,7 +602,12 @@ fn a_configuration_that_is_not_active_has_its_stored_state() {
         ir.design
             .configurations
             .iter()
-            .find(|configuration| configuration.name == name)
+            .find(|configuration| {
+                configuration
+                    .name
+                    .as_ref()
+                    .is_some_and(|stored| stored == name)
+            })
             .unwrap()
             .id
             .clone()
@@ -641,7 +672,12 @@ fn a_configuration_flagged_for_rebuild_without_a_partition_is_stale() {
         .design
         .configurations
         .iter()
-        .find(|configuration| configuration.name == "Long")
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| name == "Long")
+        })
         .unwrap();
     assert_eq!(evaluation.configuration.as_ref(), Some(&long.id));
     assert_eq!(evaluation.status, EvaluationStatus::Stale);
@@ -1833,7 +1869,12 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
         .design
         .configurations
         .iter()
-        .find(|configuration| configuration.name == "First")
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| name == "First")
+        })
         .unwrap();
     let [note] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");

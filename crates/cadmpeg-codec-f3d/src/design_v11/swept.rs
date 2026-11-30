@@ -350,7 +350,7 @@ fn span(
                         _ => amount,
                     };
                     Some(Span::Symmetric {
-                        amount,
+                        amount: Some(amount),
                         measure: None,
                     })
                 }
@@ -369,7 +369,7 @@ fn span_binds(span: &Span<Length>, id: &cadmpeg_ir::features::ParameterId) -> bo
     let limit = |limit: &Limit<Length>| matches!(limit, Limit::Amount(value) if dimension(value));
     match span {
         Span::Between { start, end } => limit(start) || limit(end),
-        Span::Symmetric { amount, .. } => dimension(amount),
+        Span::Symmetric { amount, .. } => amount.as_ref().is_some_and(dimension),
     }
 }
 
@@ -399,7 +399,7 @@ fn fixed_symmetric_span(
         return None;
     }
     Some(Span::Symmetric {
-        amount: Dimension::Literal(Length::new(source)?),
+        amount: Some(Dimension::Literal(Length::new(source)?)),
         measure: None,
     })
 }
@@ -1018,13 +1018,12 @@ mod tests {
                 native_ref: Some(scope_id.into()),
             }];
             let mut features = vec![Feature {
+                unstated: None,
                 id: id.clone(),
                 name: None,
                 suppressed: None,
                 definition: FeatureDefinition {
-                    operation: FeatureOperation::Unresolved {
-                        family: OperationFamily::Extrude,
-                    },
+                    operation: FeatureOperation::unresolved(OperationFamily::Extrude),
                     assembly: None,
                     refine: None,
                     fuzzy_tolerance: None,
@@ -1164,7 +1163,7 @@ mod tests {
         assert_eq!(
             span(&extent, &feature, &[&parameter], &mut test_faces),
             Some(Span::Symmetric {
-                amount: Dimension::Parameter(parameter.id),
+                amount: Some(Dimension::Parameter(parameter.id)),
                 measure: None,
             })
         );
@@ -1233,13 +1232,12 @@ mod tests {
         let mut model = cadmpeg_ir::document::Model::default();
         model.features.push(source);
         let mut features = vec![Feature {
+            unstated: None,
             id,
             name: None,
             suppressed: None,
             definition: FeatureDefinition {
-                operation: FeatureOperation::Unresolved {
-                    family: OperationFamily::Extrude,
-                },
+                operation: FeatureOperation::unresolved(OperationFamily::Extrude),
                 assembly: None,
                 refine: None,
                 fuzzy_tolerance: None,

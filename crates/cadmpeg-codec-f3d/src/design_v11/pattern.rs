@@ -146,14 +146,14 @@ pub(super) fn bind(
             _ => continue,
         };
         if let Some(id) = &ids[axis] {
-            *count = Dimension::Parameter(id.clone());
+            *count = Some(Dimension::Parameter(id.clone()));
         }
         if let Some(id) = &ids[axis + 2] {
-            *distance = if extents[axis] < 0.0 {
+            *distance = Some(if extents[axis] < 0.0 {
                 Dimension::Negated(id.clone())
             } else {
                 Dimension::Parameter(id.clone())
-            };
+            });
         }
     }
 }
@@ -507,13 +507,13 @@ fn run(
         run: PatternRun {
             spacing: if adjacent {
                 Spacing::Pitch {
-                    count,
-                    pitch: distance,
+                    count: Some(count),
+                    pitch: Some(distance),
                 }
             } else {
                 Spacing::Span {
-                    count,
-                    span: distance,
+                    count: Some(count),
+                    span: Some(distance),
                 }
             },
             sides: distribution.map(|_| {
