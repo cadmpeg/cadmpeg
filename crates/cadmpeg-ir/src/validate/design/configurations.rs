@@ -864,7 +864,8 @@ fn check_definition_override(
         || value.label.is_some()
         || value.description.is_some()
         || value.part_number.is_some()
-        || value.title.is_some();
+        || value.title.is_some()
+        || !value.bom_properties.is_empty();
     if !states_field {
         super::error(
             findings,

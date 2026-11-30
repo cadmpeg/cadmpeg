@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::design::configuration::{
     ArrangementKind, DefinitionOverride, FeatureStateOverride, OccurrenceOverride,
@@ -245,6 +245,37 @@ fn fusion() -> CadIr {
     ir.design.features[1].component = Some(id("definition", "bracket"));
     override_definition(&mut ir, "bracket");
     ir
+}
+
+#[test]
+fn a_definition_override_may_state_only_bom_properties() {
+    let mut ir = fusion();
+    place(&mut ir, "part", "bracket", "bracket");
+    let bracket = id("definition", "bracket");
+    {
+        let stated = ir.design.configurations[0]
+            .overrides
+            .definitions
+            .get_mut(&bracket)
+            .unwrap();
+        *stated = DefinitionOverride::default();
+    }
+    assert_finding(&ir, "definition override of");
+    {
+        let stated = ir.design.configurations[0]
+            .overrides
+            .definitions
+            .get_mut(&bracket)
+            .unwrap();
+        *stated = DefinitionOverride {
+            bom_properties: BTreeMap::from([(
+                cadmpeg_core::nonblank_literal!("Category"),
+                "Part".to_owned(),
+            )]),
+            ..DefinitionOverride::default()
+        };
+    }
+    assert_no_design_finding(&ir);
 }
 
 #[test]

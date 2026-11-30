@@ -203,8 +203,9 @@ pub struct Overrides {
     pub definitions: BTreeMap<ProductDefinitionId, DefinitionOverride>,
 }
 
-/// A configuration's own values of a definition's identity fields; `None`
-/// leaves the resolved value.
+/// A configuration's own values of a definition's identity fields. A `None`
+/// field leaves the resolved value, and an absent `bom_properties` key leaves
+/// that property's resolved value.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -245,6 +246,10 @@ pub struct DefinitionOverride {
         deserialize_with = "deserialize_title"
     )]
     pub title: Option<String>,
+    /// The definition's source-defined bill-of-materials fields; an absent key
+    /// leaves the resolved value.
+    #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+    pub bom_properties: BTreeMap<NonBlankString, String>,
 }
 
 /// A configuration's part number: a text of its own, or a rule evaluated at

@@ -689,6 +689,8 @@ fn resolved(chain: &[&DesignConfiguration]) -> Overrides {
             if definition.title.is_some() {
                 held.title.clone_from(&definition.title);
             }
+            held.bom_properties
+                .extend(definition.bom_properties.clone());
         }
     }
     out
@@ -1112,7 +1114,11 @@ fn identities(
         None => DefinitionOverride::default(),
     };
     let field = path(&format!("overrides.definitions[{scope}]"));
-    if stated.source_name.is_some() || stated.label.is_some() || stated.title.is_some() {
+    if stated.source_name.is_some()
+        || stated.label.is_some()
+        || stated.title.is_some()
+        || !stated.bom_properties.is_empty()
+    {
         unstated.push(format!(
             "{field}: a row's property cells set only the part number and the description"
         ));
