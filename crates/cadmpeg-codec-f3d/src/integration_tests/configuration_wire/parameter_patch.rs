@@ -427,14 +427,19 @@ fn a_held_active_cell_edit_writes_the_same_design_record() {
         fixture.width.clone(),
         LegacyValue::Length(cadmpeg_ir::scalar::Length::new(9.0).unwrap()),
     );
+    let (stored, _) = written_with_losses(decoded.ir(), decoded.source_fidelity());
     let (written, losses) = written_with_losses(&ir, decoded.source_fidelity());
-    assert_eq!(own(written.ir(), &fixture.width), ("9 mm".to_owned(), 9.0));
-    let (expression, cache) = parameter_cell(written.ir(), &fixture.entry, "a", &fixture.width);
-    assert_eq!(expression, "9 mm");
-    assert!((cache - 0.9).abs() < 1e-9);
+    assert_eq!(
+        own(written.ir(), &fixture.width),
+        own(stored.ir(), &fixture.width)
+    );
+    assert_eq!(
+        parameter_cell(written.ir(), &fixture.entry, "a", &fixture.width),
+        parameter_cell(stored.ir(), &fixture.entry, "a", &fixture.width)
+    );
     assert_eq!(
         test_row(written.ir(), &fixture.entry, "W")["Expression"],
-        "9 mm"
+        test_row(stored.ir(), &fixture.entry, "W")["Expression"]
     );
     assert!(
         unwritten_parameter(&losses, &fixture.width).is_empty(),

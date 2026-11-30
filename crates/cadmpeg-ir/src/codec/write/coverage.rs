@@ -333,8 +333,9 @@ macro_rules! declare_arena_dispositions {
             fn charged_omissions<'ir>(&self, ir: &'ir CadIr) -> Vec<Charge<'ir>> {
                 // While the document holds a v10 design record, the v11 design
                 // arenas with a v10 counterpart restate content the v10 path
-                // writes.
-                let restated = ir.arenas().holds(ArenaClass::Design, ArenaHome::Model);
+                // writes. A payload that reads no v10 arena writes none of it.
+                let restated = ir.arenas().holds(ArenaClass::Design, ArenaHome::Model)
+                    && !ignores_wire_omitted(self);
                 let written_design = self.written_design(ir);
                 let mut charged = Vec::new();
                 $(
@@ -371,6 +372,18 @@ macro_rules! declare_arena_dispositions {
 }
 
 crate::document::every_arena_registry!(declare_arena_dispositions);
+
+/// Whether the payload reads no arena the CADIR wire omits.
+fn ignores_wire_omitted(dispositions: &ArenaDispositions) -> bool {
+    macro_rules! all_ignored {
+        ($($field:ident: $ty:ty, $class:ident, $home:ident;)*) => {
+            |dispositions: &ArenaDispositions| {
+                true $(&& dispositions.$field == ArenaDisposition::Ignored)*
+            }
+        };
+    }
+    (crate::document::wire_omitted_arenas!(all_ignored))(dispositions)
+}
 
 /// What a CADIR write does with each arena: it writes every arena but those
 /// the wire omits ([`crate::document::ArenaName::WIRE_OMITTED`]), which the
