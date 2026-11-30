@@ -362,7 +362,7 @@ fn project_blocks(stated: &DesignRead, out: &mut Sketches) {
         else {
             continue;
         };
-        let Some(definition) = node(stated, block)
+        let Some(definition) = stated.nodes.iter().find(|node| &node.id == block)
             .and_then(Node::owned_sketch)
             .filter(|(_, block)| *block)
             .map(|(id, _)| id)
