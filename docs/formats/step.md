@@ -2494,10 +2494,12 @@ required `AXIS2_PLACEMENT_3D` and defines that placement as the origin and axis
 system for the referenced point coordinates. A valid repositioned item applies
 that placement, including nested repositioning, to a detached leaf. Detached
 annotation leaves do not require an exact body owner and do not produce a
-body-association loss. Unsupported annotation wrappers and unsupported
+body-association loss. The placement applies in the same way to the line strips
+of a `TESSELLATED_CURVE_SET`. Unsupported annotation wrappers and unsupported
 descendants remain native records. If one detached leaf is reached through
 multiple distinct placement transforms, no transform is selected, source
-coordinates remain, and `tessellation.placement-ambiguous` is recorded.
+coordinates remain, and `tessellation.placement-ambiguous` is recorded. A curve
+set in that state belongs to no presentation.
 
 CADIR placement admission requires the location reference to resolve to an
 `AXIS2_PLACEMENT_3D` whose location is a valid three-dimensional point. A
@@ -2663,6 +2665,10 @@ not consist of them. A `COMPONENT_PATH_SHAPE_ASPECT` is its
 CADIR decision: the targets of an annotation are the items of the aspect that
 its attribute names, in the order of the usage records, each once. The items of
 a plain aspect with no usage of its own are those of the aspects it relates to.
+Where the direction of the relationships gives an aspect no part, its parts are
+the aspects with usages of their own that relate to it, and
+`pmi.aspect-direction-assumed` reports it. A datum is not a part of the feature
+that establishes it.
 An aspect, or a part of one, that identifies no decoded item is one unresolved
 target that names it and reports `pmi.aspect-unresolved`. An item that does not
 decode as topology or as a carrier reports the same code, and its usage remains
@@ -2755,8 +2761,11 @@ the number: `NR2 x.y` is `x` digits before the decimal mark and `y` after it.
 The name of the `SHAPE_DIMENSION_REPRESENTATION` is `independency` or
 `envelope requirement` where it states a tolerance principle.
 
-CADIR decision: `maximum` and `minimum` are single limits of a dimension with a
-nominal and no other tolerance. Any other type qualifier and a tolerance
+CADIR decision: the qualifiers of the nominal are those of the dimension. A
+`maximum` of the upper limit or a `minimum` of the lower limit restates the
+limit, and any other qualifier of a limit remains a named opaque record.
+`maximum` and `minimum` are single limits of a dimension with a
+nominal and no other tolerance, also none of a `PLUS_MINUS_TOLERANCE`. Any other type qualifier and a tolerance
 principle are modifiers of the dimension. The format of the nominal is the
 number format of the one dimension presentation that depicts the dimension, and
 `step:value_format` of the dimension where there is none or several. `NR2..x.y`
@@ -2876,7 +2885,8 @@ in a simple instance and occupy their declaring partials in a complex one.
 circular` and `spherical`. `PROJECTED_ZONE_DEFINITION` adds a boundary set,
 projection-end shape aspect, and positive projected length to a zone.
 `PROJECTED_ZONE_DEFINITION_WITH_OFFSET` adds a signed offset. A zone can have
-more than one projected definition. Zone references supply ownership;
+more than one projected definition. CADIR decision: an end that is not exactly
+one item is unresolved, and `pmi.zone-unresolved` reports it. Zone references supply ownership;
 aggregate order does not. All length values use their explicit measure units.
 ISO 10303-47 `tolerance_zone_target` admits a geometric tolerance, a
 dimensional location, a dimensional size, and a general datum reference as a
@@ -2935,7 +2945,9 @@ the `MAPPED_ITEM` partial carries the map and the target.
 `ANNOTATION_SYMBOL.mapping_target` and `DEFINED_SYMBOL.target` supply a
 `SYMBOL_TARGET`, whose `placement` (§5.4.34) places the symbol. §5.4.18 gives
 composite text no placement. A placement on an associated curve or another
-geometric item locates that item and not the annotation.
+geometric item locates that item and not the annotation. A `TERMINATOR_SYMBOL`
+locates the end of its curve. The text in the map of a symbol is a text of the
+occurrence, and the symbol places it.
 
 The item of an `ANNOTATION_PLANE` is a `PLANE` or a `PLANAR_BOX`, and its
 `elements` are the callouts and occurrences it lists. The annotation lies
@@ -2946,12 +2958,13 @@ carrier in an occurrence with several carriers has no order, so the text stays
 absent, `pmi.presentation-annotation-text-unordered` reports it, and the
 carriers remain named opaque data. A callout whose occurrences hold several
 texts is one presentation for each text and one for the rest, reported as
-`pmi.callout-text-apart`. A presentation in one annotation plane lies in that
+`pmi.callout-text-apart`. A drawing that lists an occurrence of a callout lists
+the presentation. A presentation in one annotation plane lies in that
 plane, moved along its normal to the text, and the text is a point of it. A
-text whose axes are not those of the plane lies in the plane of its own
-placement, and the annotation plane remains opaque. The name of an annotation
-plane has no CADIR field: a plane with a name that is not the name of a
-presentation it lists remains a named opaque record. Planes or placements that
+text or placeholder whose axes are not those of the plane lies in the plane of
+its own placement. The name of an annotation plane has no CADIR field. A plane
+with other axes, or with a name that is not the name of a presentation it lists,
+remains a named opaque record and reports `pmi.presentation-element-omitted`. Planes or placements that
 differ state no placement and report
 `pmi.presentation-annotation-placement-ambiguous`. A two-dimensional text is
 placed on the one sheet or view that lists its presentation, from the corner of
@@ -2962,21 +2975,28 @@ alignment other than baseline left, or a path other than `RIGHT`, reports
 
 The curves of a presentation are those that an `ANNOTATION_CURVE_OCCURRENCE`,
 a `LEADER_CURVE`, a `DIMENSION_CURVE` or a `PROJECTION_CURVE` draws, itself or
-as elements of a `GEOMETRIC_CURVE_SET`. The meshes are the faceted children of
-the `TESSELLATED_GEOMETRIC_SET` that a `TESSELLATED_ANNOTATION_OCCURRENCE`
-draws. CADIR decision: a `LEADER_DIRECTED_CALLOUT`, or a callout with a
-`LEADER_CURVE`, has the leader form. One leader that is a polyline of the plane
-of the presentation is its path, from the end at which a terminator of it
-stands. Any other leader remains a drawn curve and reports
-`pmi.leader-path-unplaced`. A dimension callout has the dimension form. An
-element of a curve set that is not a curve, a fill area, a terminator symbol,
-and the name of an occurrence within a callout have no CADIR field: the element
-is reported, and the records remain named opaque data.
+as elements of a `GEOMETRIC_CURVE_SET`, the boundaries of the
+`ANNOTATION_FILL_AREA` of an `ANNOTATION_FILL_AREA_OCCURRENCE`, and the line
+strips of a `TESSELLATED_CURVE_SET` that a `TESSELLATED_ANNOTATION_OCCURRENCE`
+draws through its `TESSELLATED_GEOMETRIC_SET` and
+`REPOSITIONED_TESSELLATED_ITEM`. The meshes are the faceted items of that
+occurrence. The practices (CAx-IF AP242 PMI Recommended Practices 4.1 §8.4) give
+a geometric set the type of the presented PMI as its name. CADIR decision: a
+`LEADER_DIRECTED_CALLOUT`, or a callout with a `LEADER_CURVE`, has the leader
+form. One leader that is a polyline of the plane of the presentation is its
+path, from the end at which a terminator of it stands. Any other leader remains
+a drawn curve and reports `pmi.leader-path-unplaced`. A dimension callout has
+the dimension form. These have no CADIR field and remain named opaque data, each
+reported by `pmi.presentation-element-omitted`: an element of a curve set that
+is not a curve, the fill of a fill area, a terminator symbol, a curve in a
+representation map, the name of a set, and the name of an occurrence that is not
+the name of its presentation.
 
 `INVISIBILITY` of a callout, or of all its contents, hides the presentation; it
 does not change visibility on a shared geometry or tessellation carrier. Where
 it hides some of the contents, `pmi.callout-visibility-mixed` reports it.
-Annotation placeholder occurrences are occurrences of the same model.
+Annotation placeholder occurrences are occurrences of the same model. They draw
+nothing: the visibility of a callout is that of its other contents.
 
 `PLUS_MINUS_TOLERANCE` carries
 numeric lower and upper

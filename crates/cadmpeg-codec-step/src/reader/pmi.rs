@@ -428,7 +428,7 @@ pub(super) fn decode(
             ),
         }
         if let Some(statements) = statements.get(&id) {
-            statements.apply(id, &mut definition, &mut losses);
+            statements.apply_direction(id, &mut definition, &mut losses);
         }
         let index = annotations.push(
             ir,
@@ -614,6 +614,14 @@ pub(super) fn decode(
                     "PLUS_MINUS_TOLERANCE #{id} has no resolvable dimension and limits"
                 )),
             );
+        }
+    }
+
+    for (&id, statements) in &statements {
+        let index = annotations.get(id);
+        let definition = index.map(|index| &mut ir.model.pmi[index.get()].definition);
+        if let Some(PmiDefinition::Dimension(dimension)) = definition {
+            statements.apply_qualifiers(id, dimension, &mut losses);
         }
     }
 
@@ -827,6 +835,12 @@ pub(super) fn decode(
     typed.extend(claims);
     losses.extend(aspect_losses);
     mark_characteristic_representations(exchange, &annotations, &mut typed, ctx)?;
+    // Two passes can read one string.
+    let mut strings = BTreeSet::new();
+    losses.retain(|loss| {
+        loss.code != StepLossCode::MetadataStringInvalid.kind()
+            || strings.insert(loss.message.clone())
+    });
     Ok(StageOutcome {
         value: presentations,
         claims: typed,
@@ -1211,9 +1225,11 @@ fn tolerance_targets(
         named.is_some_and(|record| record.partials.iter().any(|partial| matches(&partial.name)))
     };
     if is(is_dimension_name) {
-        losses.push(StepLossCode::PmiToleranceOnDimension.note(format!(
-            "geometric tolerance #{id} tolerances dimension #{target}; it keeps the targets of the dimension"
-        )));
+        if !is(is_shape_aspect_name) {
+            losses.push(StepLossCode::PmiToleranceOnDimension.note(format!(
+                "geometric tolerance #{id} tolerances dimension #{target}; it keeps the targets of the dimension"
+            )));
+        }
         return Ok(match named {
             Some(dimension) => dimension_targets(target, dimension, aspects, ctx)?.targets,
             None => Vec::new(),

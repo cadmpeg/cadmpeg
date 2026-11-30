@@ -399,7 +399,13 @@ fn projection(
             boundaries,
             end: match <[_; 1]>::try_from(aspects.resolve(end, ctx)?) {
                 Ok([end]) => end,
-                Err(_) => InstanceTarget::new(unresolved(end)),
+                Err(items) => {
+                    losses.push(StepLossCode::PmiZoneUnresolved.note(format!(
+                        "projected zone #{id} ends at shape aspect #{end}, which identifies {} items; the end stays unresolved",
+                        items.len()
+                    )));
+                    InstanceTarget::new(unresolved(end))
+                }
             },
             length,
             offset: offset.flatten(),

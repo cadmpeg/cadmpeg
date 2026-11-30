@@ -87,8 +87,13 @@ pub(super) struct Statements {
 }
 
 impl Statements {
-    /// States them on `dimension`, and charges what it cannot hold.
-    pub(super) fn apply(&self, id: u64, dimension: &mut PmiDimension, losses: &mut Vec<LossNote>) {
+    /// States the direction on `dimension`, and charges directions that disagree.
+    pub(super) fn apply_direction(
+        &self,
+        id: u64,
+        dimension: &mut PmiDimension,
+        losses: &mut Vec<LossNote>,
+    ) {
         let mut directions = self.directions.values();
         if let Some(direction) = directions.next() {
             if directions.all(|other| other == direction) {
@@ -100,6 +105,16 @@ impl Statements {
                 )));
             }
         }
+    }
+
+    /// States the qualifiers on `dimension`, which holds its other tolerances,
+    /// and charges what it cannot hold.
+    pub(super) fn apply_qualifiers(
+        &self,
+        id: u64,
+        dimension: &mut PmiDimension,
+        losses: &mut Vec<LossNote>,
+    ) {
         for qualifier in &self.qualifiers {
             let side = match qualifier.to_ascii_lowercase().as_str() {
                 "maximum" => Some(LimitSide::Maximum),
@@ -277,16 +292,17 @@ impl StatementReader<'_, '_> {
             if record.partial("AXIS2_PLACEMENT_3D").is_some() {
                 self.orientation(item, target);
             } else if let Some(qualified) = record.partial("QUALIFIED_REPRESENTATION_ITEM") {
-                let nominal = !matches!(
-                    super::measure_item_name(item, record, exchange, self.losses)
-                        .map(|name| name.to_ascii_lowercase())
-                        .as_deref(),
-                    Some("lower limit" | "upper limit")
-                );
+                let name = super::measure_item_name(item, record, exchange, self.losses)
+                    .map(|name| name.trim().to_ascii_lowercase());
+                let limit = match name.as_deref() {
+                    Some("lower limit") => Some("minimum"),
+                    Some("upper limit") => Some("maximum"),
+                    _ => None,
+                };
                 let qualifiers = qualified.parameters.last();
                 for qualifier in qualifiers.and_then(ValueExt::list).unwrap_or_default() {
                     if let Some(qualifier) = qualifier.reference() {
-                        self.qualifier(qualifier, nominal, target);
+                        self.qualifier(qualifier, limit, target);
                     }
                 }
             }
@@ -318,7 +334,9 @@ impl StatementReader<'_, '_> {
         }
     }
 
-    fn qualifier(&mut self, id: u64, nominal: bool, target: &mut Statements) {
+    /// Reads a qualifier of the nominal, or of the limit item that the type
+    /// qualifier `limit` restates.
+    fn qualifier(&mut self, id: u64, limit: Option<&str>, target: &mut Statements) {
         let exchange = self.exchange;
         let Some(record) = exchange.records().get(&id) else {
             return;
@@ -327,13 +345,17 @@ impl StatementReader<'_, '_> {
             Some("TYPE_QUALIFIER") => {
                 if let Some(name) = self.text(id, record.parameter(0), "type qualifier") {
                     let name = name.trim();
-                    if !name.is_empty() {
+                    if let Some(limit) = limit {
+                        if name.eq_ignore_ascii_case(limit) {
+                            self.typed.insert(id);
+                        }
+                    } else if !name.is_empty() {
                         target.qualifiers.insert(name.to_owned());
                         self.typed.insert(id);
                     }
                 }
             }
-            Some("VALUE_FORMAT_TYPE_QUALIFIER") if nominal => {
+            Some("VALUE_FORMAT_TYPE_QUALIFIER") if limit.is_none() => {
                 let Some(text) = self.text(id, record.parameter(0), "value format") else {
                     return;
                 };

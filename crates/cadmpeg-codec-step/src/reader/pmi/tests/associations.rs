@@ -433,3 +433,162 @@ fn a_path_of_a_dimension_that_is_no_length_is_charged() {
         "#13"
     ));
 }
+
+/// The losses of one code.
+fn count(result: &DecodeResult, code: StepLossCode) -> usize {
+    let losses = result.report().losses.iter();
+    losses.filter(|loss| loss.code == code.kind()).count()
+}
+
+#[test]
+fn the_datum_of_a_composite_feature_is_no_part_of_the_feature() {
+    let result = decode(
+        "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#70=(COMPOSITE_SHAPE_ASPECT() DATUM_FEATURE() SHAPE_ASPECT('','',#3,.T.));
+#71=SHAPE_ASPECT_RELATIONSHIP('','',#70,#11);
+#72=SHAPE_ASPECT_RELATIONSHIP('','',#70,#12);
+#73=DATUM('','',#3,.F.,'A');
+#74=SHAPE_ASPECT_RELATIONSHIP('','',#70,#73);
+#75=FLATNESS_TOLERANCE('','',#50,#70);
+#76=DIMENSIONAL_LOCATION('','',#70,#13);",
+    );
+    assert_eq!(targets(&result, 75), [21, 22]);
+    assert_eq!(targets(&result, 76), [21, 22, 23]);
+    assert_eq!(dimension(&result, 76).first_side, NonZeroU32::new(2));
+    assert_eq!(targets(&result, 73), [21, 22]);
+    assert_eq!(count(&result, StepLossCode::PmiAspectUnresolved), 0);
+}
+
+#[test]
+fn a_tolerance_of_a_datum_target_takes_its_region() {
+    let result = decode(
+        "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#70=PLACED_DATUM_TARGET_FEATURE('','point',#3,.T.,'1');
+#71=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#70,#4,#21);
+#73=FLATNESS_TOLERANCE('','',#50,#70);",
+    );
+    assert_eq!(targets(&result, 73), [21]);
+    assert_eq!(count(&result, StepLossCode::PmiAspectUnresolved), 0);
+}
+
+#[test]
+fn deviations_hold_where_a_qualifier_restates_a_limit() {
+    let result = decode(
+        "#50=TYPE_QUALIFIER('maximum');
+#51=TYPE_QUALIFIER('minimum');
+#52=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(5.),#1) QUALIFIED_REPRESENTATION_ITEM((#50)) REPRESENTATION_ITEM('nominal value'));
+#53=SHAPE_DIMENSION_REPRESENTATION('',(#52),#2);
+#54=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(-0.1),#1);
+#55=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.2),#1);
+#56=TOLERANCE_VALUE(#54,#55);
+#57=PLUS_MINUS_TOLERANCE(#56,#60);
+#60=DIMENSIONAL_SIZE(#11,'diameter');
+#61=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#60,#53);
+#70=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(5.),#1) REPRESENTATION_ITEM('nominal value'));
+#71=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(5.5),#1) QUALIFIED_REPRESENTATION_ITEM((#50)) REPRESENTATION_ITEM('upper limit'));
+#72=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(4.5),#1) QUALIFIED_REPRESENTATION_ITEM((#51)) REPRESENTATION_ITEM('lower limit'));
+#73=SHAPE_DIMENSION_REPRESENTATION('',(#70,#71,#72),#2);
+#74=DIMENSIONAL_SIZE(#12,'diameter');
+#75=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#74,#73);",
+    );
+    for (id, lower, upper) in [(60, -0.1, 0.2), (74, -0.5, 0.5)] {
+        let Some(Tolerance::Deviations(deviations)) = &dimension(&result, id).tolerance else {
+            panic!("{:?}", dimension(&result, id).tolerance)
+        };
+        assert!((deviations.lower.get() - lower).abs() < 1.0e-12);
+        assert!((deviations.upper.get() - upper).abs() < 1.0e-12);
+    }
+    assert!(dimension(&result, 74).modifiers.is_empty());
+    assert!(charged(
+        &result,
+        StepLossCode::PmiTypeQualifierUnread,
+        "#60"
+    ));
+    assert_eq!(count(&result, StepLossCode::PmiTypeQualifierUnread), 1);
+    assert!(!opaque(&result, 51));
+}
+
+#[test]
+fn a_usage_of_no_decoded_item_is_charged_once() {
+    let result = decode(
+        "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#51=SHAPE_ASPECT('','',#3,.T.);
+#52=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#51,#4,#9);
+#60=FLATNESS_TOLERANCE('','',#50,#51);
+#61=FLATNESS_TOLERANCE('','',#50,#51);",
+    );
+    assert_eq!(targets(&result, 60), [51]);
+    assert_eq!(targets(&result, 61), [51]);
+    assert_eq!(count(&result, StepLossCode::PmiAspectUnresolved), 1);
+    assert!(charged(&result, StepLossCode::PmiAspectUnresolved, "#52"));
+}
+
+#[test]
+fn a_projection_end_with_several_items_is_charged() {
+    let result = decode(
+        "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#70=COMPOSITE_SHAPE_ASPECT('','',#3,.T.);
+#71=SHAPE_ASPECT_RELATIONSHIP('','',#70,#11);
+#72=SHAPE_ASPECT_RELATIONSHIP('','',#70,#12);
+#73=POSITION_TOLERANCE('','',#50,#13);
+#74=TOLERANCE_ZONE_FORM('cylindrical or circular');
+#75=TOLERANCE_ZONE('','',#3,.F.,(#73),#74);
+#76=PROJECTED_ZONE_DEFINITION(#75,(#14),#70,#50);",
+    );
+    assert!(charged(&result, StepLossCode::PmiZoneUnresolved, "#70"));
+}
+
+#[test]
+fn an_aspect_takes_the_parts_that_relate_to_it_the_other_way() {
+    let result = decode(
+        "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#60=COMPOSITE_SHAPE_ASPECT('','',#3,.T.);
+#61=SHAPE_ASPECT_RELATIONSHIP('','',#11,#60);
+#62=SHAPE_ASPECT_RELATIONSHIP('','',#12,#60);
+#63=FLATNESS_TOLERANCE('','',#50,#60);
+#70=SHAPE_ASPECT('','',#3,.T.);
+#71=SHAPE_ASPECT_RELATIONSHIP('','',#13,#70);
+#72=SHAPE_ASPECT_RELATIONSHIP('','',#14,#70);
+#73=FLATNESS_TOLERANCE('','',#50,#70);
+#80=DATUM('','',#3,.F.,'A');
+#81=SHAPE_ASPECT_RELATIONSHIP('','',#11,#80);",
+    );
+    assert_eq!(targets(&result, 63), [21, 22]);
+    assert_eq!(targets(&result, 73), [23, 24]);
+    assert_eq!(targets(&result, 80), [21]);
+    for aspect in ["#60", "#70", "#80"] {
+        assert!(charged(
+            &result,
+            StepLossCode::PmiAspectDirectionAssumed,
+            aspect
+        ));
+    }
+    assert_eq!(count(&result, StepLossCode::PmiAspectDirectionAssumed), 3);
+}
+
+#[test]
+fn a_part_with_no_item_does_not_take_the_items_of_the_whole() {
+    let result = decode(
+        "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#60=COMPOSITE_SHAPE_ASPECT('','',#3,.T.);
+#61=SHAPE_ASPECT('','',#3,.T.);
+#62=SHAPE_ASPECT_RELATIONSHIP('','',#60,#11);
+#63=SHAPE_ASPECT_RELATIONSHIP('','',#60,#61);
+#64=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#60,#4,#22);
+#65=FLATNESS_TOLERANCE('','',#50,#61);",
+    );
+    assert_eq!(targets(&result, 65), [61]);
+    assert_eq!(count(&result, StepLossCode::PmiAspectDirectionAssumed), 0);
+}
+
+#[test]
+fn a_tolerance_of_a_dimension_that_is_the_feature_loses_nothing() {
+    let result = decode(
+        "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#70=DIMENSIONAL_SIZE_WITH_DATUM_FEATURE('','',#3,.T.,#70,'diameter');
+#71=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#70,#4,#21);
+#74=FLATNESS_TOLERANCE('','',#50,#70);",
+    );
+    assert_eq!(targets(&result, 74), [21]);
+    assert_eq!(count(&result, StepLossCode::PmiToleranceOnDimension), 0);
+}

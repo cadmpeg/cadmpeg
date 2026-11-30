@@ -535,6 +535,7 @@ fn decode_exchange_mode(
         &mut session.ir,
         &session.typed_records,
         &product.value.product_definition_ids_by_shape,
+        &pmi.value.folded,
         session.ctx,
     )?;
     session.absorb(&mut drawing);
