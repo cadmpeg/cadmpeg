@@ -55,14 +55,32 @@ fn compose_feature_id(feature_id: u32) -> Result<IrFeatureId, cadmpeg_core::Code
 
 /// Set each regeneration parent the model admits, and return each refused
 /// edge with the model's reason.
+/// States the parents of `edges`, pairs of a feature and its recipe parent,
+/// on the records of the features. A parent that does not precede its child is
+/// refused, and comes back with the reason.
 pub(in crate::decode) fn commit_regeneration_edges(
-    ir: &mut CadIr,
+    features: &mut [FeatureRecord],
     edges: Vec<(IrFeatureId, IrFeatureId)>,
 ) -> Vec<(IrFeatureId, IrFeatureId, String)> {
+    let ordinals = features
+        .iter()
+        .rev()
+        .map(|feature| (feature.id.clone(), feature.copy.ordinal))
+        .collect::<BTreeMap<_, _>>();
     let mut refused = Vec::new();
     for (child, parent) in edges {
-        if let Err(error) = ir.model.set_feature_regeneration_parent(&child, &parent) {
-            refused.push((child, parent, error.to_string()));
+        let precedes = ordinals
+            .get(&parent)
+            .zip(ordinals.get(&child))
+            .is_some_and(|(parent, child)| parent < child);
+        if precedes {
+            for feature in features.iter_mut().filter(|feature| feature.id == child) {
+                feature.copy.regeneration_parent = Some(parent.clone());
+            }
+        } else {
+            let reason = format!("parent feature `{parent}` does not precede child `{child}`");
+            let reason = cadmpeg_core::CodecError::malformed(reason).to_string();
+            refused.push((child, parent, reason));
         }
     }
     refused
@@ -520,9 +538,9 @@ pub(super) fn finish_feature_transfers(
         &prototype_feature_dependencies,
         losses,
     )?;
-    transfer_feature_results(ctx, scan, ir, source_carriers)?;
+    transfer_feature_results(ctx, scan, source_carriers)?;
     let (transferred_feature_dimension_count, dimension_parameters) =
-        transfer_feature_dimensions(ctx, scan, ir, annotations, source_carriers)?;
+        transfer_feature_dimensions(ctx, scan, annotations, source_carriers)?;
     let transferred_curve_expression_parameter_count = transfer_curve_expression_features(
         ctx,
         scan,
@@ -755,7 +773,8 @@ pub(super) fn finish_feature_transfers(
                 })?,
         );
     }
-    source_carriers.admit_relations(ir)
+    source_carriers.admit_relations();
+    Ok(())
 }
 
 #[cfg(test)]

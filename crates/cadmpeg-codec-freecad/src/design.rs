@@ -12,8 +12,6 @@ use cadmpeg_ir::design::ops::sketch::DefiningRole;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::spreadsheet::Spreadsheet as DesignSpreadsheet;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
-use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::nurbs::KnotVector;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -25,8 +23,7 @@ use cadmpeg_ir::sketches::{
     SketchNativeOperand, SketchPlacement,
 };
 use cadmpeg_ir::spreadsheets::{
-    CellAddress, Spreadsheet, SpreadsheetCell, SpreadsheetDimension, SpreadsheetId,
-    SpreadsheetRange,
+    CellAddress, SpreadsheetCell, SpreadsheetDimension, SpreadsheetId, SpreadsheetRange,
 };
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
@@ -52,6 +49,7 @@ macro_rules! required {
     };
 }
 
+pub(crate) mod arenas;
 mod binder;
 mod body;
 pub(crate) mod cell_content;
@@ -117,47 +115,7 @@ struct DesignReferenceGraph<'a> {
     properties_by_owner: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
 }
 
-/// The parameter arena record of `stored`. The arena is what the writers that
-/// still read it see; the design builder reads `stored`.
-fn arena_parameter(stored: &StoredParameter) -> DesignParameter {
-    DesignParameter {
-        product_definition: None,
-        id: stored.id.clone(),
-        owner: stored.owner.clone(),
-        ordinal: stored.position,
-        name: stored.name.clone(),
-        expression: stored.expression.clone(),
-        display: None,
-        value: stored.value.as_ref().map(arena_value),
-        dependencies: DistinctMembers::default(),
-        properties: stored.properties.clone(),
-        pmi: None,
-        native_ref: stored.native_ref.clone(),
-    }
-}
-
-fn arena_value(value: &StoredValue) -> ParameterValue {
-    match value {
-        StoredValue::Length(value) => ParameterValue::Length(*value),
-        StoredValue::Angle(value) => ParameterValue::Angle(*value),
-        StoredValue::Real(value) => ParameterValue::Real(*value),
-        StoredValue::Integer(value) => ParameterValue::Integer(*value),
-        StoredValue::String(value) => ParameterValue::String(value.clone()),
-    }
-}
-
-/// Pushes `stored` onto the parameter arena and keeps it for the design
-/// builder. The arena copy is the one `bind_parameter_dependencies` rewrites.
-fn admit_parameter(
-    parameters: &mut Vec<DesignParameter>,
-    reads: &mut Vec<StoredParameter>,
-    stored: StoredParameter,
-) {
-    parameters.push(arena_parameter(&stored));
-    reads.push(stored);
-}
-
-/// What [`transfer`] read: the arena side effects are on `ir`.
+/// What [`transfer`] read.
 pub(crate) struct Transfer {
     pub(crate) cycle_affected: BTreeSet<String>,
     pub(crate) losses: Vec<LossNote>,
@@ -167,11 +125,12 @@ pub(crate) struct Transfer {
     /// The losses of the features, the sketch elements, and the sketch
     /// constraints that are kept native, in that order.
     pub(crate) native_losses: Vec<LossNote>,
+    pub(crate) copies: arenas::Copies,
 }
 
 pub(crate) fn transfer(
     ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
+    ir: &CadIr,
     graph: DesignObjects<'_>,
     properties: &[PropertyRecord],
     payloads: &[ShapePayloadRecord],
@@ -181,6 +140,7 @@ pub(crate) fn transfer(
     let mut stored_sketches = StoredSketches::default();
     let mut reads = Vec::new();
     let mut sheets = Vec::new();
+    let mut copies = arenas::Copies::default();
     let DesignObjects {
         objects,
         extensions,
@@ -323,14 +283,7 @@ pub(crate) fn transfer(
             starts_body: starts_body.get(object.id().as_str()).copied(),
         };
         let mut read = if is_spreadsheet(&object.type_name) {
-            ir.model.spreadsheets.push(append_spreadsheet(
-                ctx,
-                &mut ir.model.parameters,
-                &mut reads,
-                &mut sheets,
-                object,
-                &owned,
-            )?);
+            append_spreadsheet(ctx, &mut reads, &mut sheets, object, &owned)?;
             Some(ReadOperation::Spreadsheet)
         } else if is_sketch(&object.type_name) {
             let profile_work = WorkBudget::new(MAX_PROFILE_ENDPOINT_CANDIDATES);
@@ -346,12 +299,10 @@ pub(crate) fn transfer(
             let sketch_id = sketch.id.clone();
             sketch_ids.insert(object.id().as_str(), sketch_id.clone());
 
-            ir.model.sketches.push(sketch);
-            ir.model.sketch_entities.extend(decoded.entities);
-            ir.model.sketch_constraints.extend(decoded.constraints);
-            for parameter in decoded.parameters {
-                admit_parameter(&mut ir.model.parameters, &mut reads, parameter);
-            }
+            copies.sketches.push(sketch);
+            copies.entities.extend(decoded.entities);
+            copies.constraints.extend(decoded.constraints);
+            reads.extend(decoded.parameters);
             stored_sketches.sketches.push(decoded.stored);
             stored_sketches.externals.extend(decoded.externals);
             Some(ReadOperation::Sketch(sketch_id))
@@ -394,7 +345,7 @@ pub(crate) fn transfer(
             None
         };
         let cleanup = cleanup.unwrap_or_default();
-        append_operation_parameters(ctx, &mut ir.model.parameters, &mut reads, object, &owned)?;
+        append_operation_parameters(ctx, &mut reads, object, &owned)?;
         let mut shape_payloads = owned
             .iter()
             .filter(|property| property.name == "Shape")
@@ -496,28 +447,19 @@ pub(crate) fn transfer(
     {
         initial_cycle_affected_features.insert(feature_id(object)?);
     }
-    append_placement_expression_parameters(
-        &mut ir.model.parameters,
-        &mut reads,
-        objects,
-        &properties_by_owner,
-    )?;
-    offset_parameters::append(
-        &mut ir.model.parameters,
-        &mut reads,
-        objects,
-        &properties_by_owner,
-    )?;
+    append_placement_expression_parameters(&mut reads, objects, &properties_by_owner)?;
+    offset_parameters::append(&mut reads, objects, &properties_by_owner)?;
     let read = FileParameters {
         parameters: reads,
         sheets,
     };
-    let parameter_cycle_features = bind_parameter_dependencies(
-        &mut ir.model.parameters,
+    let (parameter_copies, parameter_cycle_features) = bind_parameter_dependencies(
+        &read.parameters,
         objects,
         properties,
         &initial_cycle_affected_features,
     )?;
+    copies.parameters = parameter_copies;
     let mut in_parameter_cycle = BTreeSet::new();
     for object in objects {
         if !parameter_cycle_features.contains(&feature_id(object)?) {
@@ -551,9 +493,6 @@ pub(crate) fn transfer(
         .collect::<Vec<_>>();
     native_losses.extend(sketch_losses.entities);
     native_losses.extend(sketch_losses.constraints);
-    for feature in &features {
-        ir.model.features.push(feature.arena()?);
-    }
     Ok(Transfer {
         cycle_affected,
         losses,
@@ -561,6 +500,7 @@ pub(crate) fn transfer(
         parameters: read,
         features,
         native_losses,
+        copies,
     })
 }
 
@@ -1136,12 +1076,11 @@ fn spreadsheet_cell_value(content: &str) -> Option<StoredValue> {
 
 fn append_spreadsheet(
     ctx: &DecodeContext<'_>,
-    parameters: &mut Vec<DesignParameter>,
     reads: &mut Vec<StoredParameter>,
     sheets: &mut Vec<StoredSheet>,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
-) -> Result<Spreadsheet, CodecError> {
+) -> Result<(), CodecError> {
     let property = crate::native::unique_property(properties.iter().copied(), |property| {
         property.name == "cells" && property.type_name == "Spreadsheet::PropertySheet"
     })
@@ -1236,22 +1175,18 @@ fn append_spreadsheet(
                 merged_ranges.push(range);
             }
         }
-        admit_parameter(
-            parameters,
-            reads,
-            StoredParameter {
-                id,
-                owner: Some(feature_id(object)?),
-                position: u32::try_from(index).map_err(|_| {
-                    CodecError::malformed(format_args!("FreeCAD ordinal {index} exceeds u32"))
-                })?,
-                name: name.to_owned(),
-                expression: content.to_owned(),
-                value: spreadsheet_cell_value(content),
-                properties: retained,
-                native_ref: Some(property.id.clone()),
-            },
-        );
+        reads.push(StoredParameter {
+            id,
+            owner: Some(feature_id(object)?),
+            position: u32::try_from(index).map_err(|_| {
+                CodecError::malformed(format_args!("FreeCAD ordinal {index} exceeds u32"))
+            })?,
+            name: name.to_owned(),
+            expression: content.to_owned(),
+            value: spreadsheet_cell_value(content),
+            properties: retained,
+            native_ref: Some(property.id.clone()),
+        });
     }
     let column_widths = spreadsheet_dimensions(
         ctx,
@@ -1277,30 +1212,19 @@ fn append_spreadsheet(
         format_args!(""),
     ))
     .map_err(CodecError::malformed)?;
-    let feature = feature_id(object)?;
-    let native_ref = Some(object.id().to_owned());
     sheets.push(StoredSheet {
-        feature: feature.clone(),
+        feature: feature_id(object)?,
         sheet: DesignSpreadsheet::new(
-            id.clone(),
-            cell_ids.clone(),
-            column_widths.clone(),
-            row_heights.clone(),
-            merged_ranges.clone(),
-            native_ref.clone(),
+            id,
+            cell_ids,
+            column_widths,
+            row_heights,
+            merged_ranges,
+            Some(object.id().to_owned()),
         )
         .map_err(CodecError::malformed)?,
     });
-    Spreadsheet::new(
-        id,
-        feature,
-        cell_ids,
-        column_widths,
-        row_heights,
-        merged_ranges,
-        native_ref,
-    )
-    .map_err(CodecError::malformed)
+    Ok(())
 }
 
 fn spreadsheet_dimensions(
@@ -1468,7 +1392,6 @@ fn range_contains_address(range: &SpreadsheetRange, address: &str) -> bool {
 
 fn append_operation_parameters(
     ctx: &DecodeContext<'_>,
-    parameters: &mut Vec<DesignParameter>,
     reads: &mut Vec<StoredParameter>,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
@@ -1615,7 +1538,7 @@ fn append_operation_parameters(
         } else if property.name == "Factor" && is_pattern(&object.type_name) {
             parameter.value = Some(StoredValue::Real(value));
         }
-        admit_parameter(parameters, reads, parameter);
+        reads.push(parameter);
     }
     Ok(())
 }
@@ -3365,7 +3288,6 @@ struct PlacementExpressionParameter<'a> {
 }
 
 fn append_placement_expression_parameters(
-    parameters: &mut Vec<DesignParameter>,
     reads: &mut Vec<StoredParameter>,
     objects: &[ObjectRecord],
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
@@ -3490,27 +3412,23 @@ fn append_placement_expression_parameters(
                 native_ref.clone(),
             );
         }
-        admit_parameter(
-            parameters,
-            reads,
-            StoredParameter {
-                id: ParameterId::mint(design_identity_text(
-                    "parameter",
-                    object,
-                    format_args!(":{}", cadmpeg_ir::ids::IdentityKey::encode_segment(&name)),
-                ))
-                .map_err(CodecError::malformed)?,
-                owner: Some(owner),
-                position: ordinal,
-                name,
-                expression: need
-                    .expression
-                    .map_or_else(|| raw_value.clone(), |(_, expression)| expression),
-                value: Some(StoredValue::Length(value)),
-                properties: retained,
-                native_ref: Some(placement.id.clone()),
-            },
-        );
+        reads.push(StoredParameter {
+            id: ParameterId::mint(design_identity_text(
+                "parameter",
+                object,
+                format_args!(":{}", cadmpeg_ir::ids::IdentityKey::encode_segment(&name)),
+            ))
+            .map_err(CodecError::malformed)?,
+            owner: Some(owner),
+            position: ordinal,
+            name,
+            expression: need
+                .expression
+                .map_or_else(|| raw_value.clone(), |(_, expression)| expression),
+            value: Some(StoredValue::Length(value)),
+            properties: retained,
+            native_ref: Some(placement.id.clone()),
+        });
     }
     Ok(())
 }
@@ -3557,12 +3475,14 @@ fn placement_component_references(
         })
 }
 
+/// The copies of `parameters` in the order of their dependencies, and the
+/// features whose parameters depend on each other.
 fn bind_parameter_dependencies(
-    parameters: &mut Vec<DesignParameter>,
+    parameters: &[StoredParameter],
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
     cycle_affected_features: &BTreeSet<FeatureId>,
-) -> Result<BTreeSet<FeatureId>, CodecError> {
+) -> Result<(Vec<arenas::ParameterCopy>, BTreeSet<FeatureId>), CodecError> {
     let mut object_names = HashMap::new();
     for object in objects {
         object_names.insert(feature_id(object)?, object.name().as_str());
@@ -3573,7 +3493,7 @@ fn bind_parameter_dependencies(
         .map(|property| property.id.as_str())
         .collect::<HashSet<_>>();
     let mut candidates = Vec::new();
-    for parameter in parameters.iter() {
+    for parameter in parameters {
         let source_name = parameter.properties.get("source_name");
         let mut names = Vec::new();
         names.push(parameter.name.clone());
@@ -3636,7 +3556,8 @@ fn bind_parameter_dependencies(
             );
         }
     }
-    for parameter in parameters.iter_mut() {
+    let mut bound = Vec::new();
+    for parameter in parameters {
         let mut dependencies = Vec::new();
         // A spreadsheet cell without a leading `=` is a literal and names nothing.
         let literal_cell = parameter.properties.contains_key("address")
@@ -3662,49 +3583,55 @@ fn bind_parameter_dependencies(
                 }
             }
         }
-        parameter.dependencies = if parameter
-            .owner
-            .as_ref()
-            .is_some_and(|owner| cycle_affected_features.contains(owner))
-        {
-            // The native property record retains the expression. A neutral
-            // parameter edge would create an invented evaluation order for
-            // a history that FreeCAD itself could not topologically sort.
-            DistinctMembers::default()
-        } else {
-            DistinctMembers::try_from(dependencies).map_err(CodecError::from)?
-        };
+        bound.push(
+            if parameter
+                .owner
+                .as_ref()
+                .is_some_and(|owner| cycle_affected_features.contains(owner))
+            {
+                // The native property record retains the expression. A neutral
+                // parameter edge would create an invented evaluation order for
+                // a history that FreeCAD itself could not topologically sort.
+                Vec::new()
+            } else {
+                dependencies
+            },
+        );
     }
     let mut owner_ordinals = HashMap::<Option<FeatureId>, Vec<u32>>::new();
-    for parameter in parameters.iter() {
+    for parameter in parameters {
         let owner = parameter.owner.clone();
         let ordinals = owner_ordinals.entry(owner).or_default();
-        ordinals.push(parameter.ordinal);
+        ordinals.push(parameter.position);
     }
     for ordinals in owner_ordinals.values_mut() {
         ordinals.sort_unstable_by(Ord::cmp);
     }
-    let parameter_cycle_features = order_parameters_by_dependencies(parameters);
-    for parameter in parameters.iter_mut() {
-        if parameter
-            .owner
+    let (order, cycle_features) = order_parameters_by_dependencies(parameters, &bound);
+    let mut copies = Vec::new();
+    let mut next_ordinal = HashMap::<Option<FeatureId>, usize>::new();
+    for index in order {
+        let owner = &parameters[index].owner;
+        let next = next_ordinal.entry(owner.clone()).or_default();
+        let ordinal = owner_ordinals[owner][*next];
+        *next += 1;
+        let cyclic = owner
             .as_ref()
-            .is_some_and(|owner| parameter_cycle_features.contains(owner))
-        {
+            .is_some_and(|owner| cycle_features.contains(owner));
+        copies.push(arenas::ParameterCopy {
+            index,
+            ordinal,
             // The native property record retains the expression. A neutral
             // parameter edge would create an invented evaluation order for
             // a history that FreeCAD itself could not topologically sort.
-            parameter.dependencies.clear();
-        }
+            dependencies: if cyclic {
+                Vec::new()
+            } else {
+                std::mem::take(&mut bound[index])
+            },
+        });
     }
-    let mut next_ordinal = HashMap::<Option<FeatureId>, usize>::new();
-    for parameter in parameters {
-        let owner = parameter.owner.clone();
-        let index = next_ordinal.entry(owner).or_default();
-        parameter.ordinal = owner_ordinals[&parameter.owner][*index];
-        *index += 1;
-    }
-    Ok(parameter_cycle_features)
+    Ok((copies, cycle_features))
 }
 
 /// Order parameters so each follows the parameters it depends on.
@@ -3712,24 +3639,27 @@ fn bind_parameter_dependencies(
 /// The earliest ready parameter in the current order is emitted next. A
 /// dependency on an id is met once any parameter with that id is emitted.
 /// When none is ready, the rest keep their order after the emitted ones and
-/// their owners are returned as cycle-affected.
-fn order_parameters_by_dependencies(parameters: &mut Vec<DesignParameter>) -> BTreeSet<FeatureId> {
+/// their owners are returned as cycle-affected. `dependencies` holds the
+/// dependencies of the parameter at the same index.
+fn order_parameters_by_dependencies(
+    parameters: &[StoredParameter],
+    dependencies: &[Vec<ParameterId>],
+) -> (Vec<usize>, BTreeSet<FeatureId>) {
     let mut dependents = BTreeMap::<&ParameterId, Vec<usize>>::new();
-    for parameter in parameters.iter() {
+    for parameter in parameters {
         dependents.entry(&parameter.id).or_default();
     }
-    for (position, parameter) in parameters.iter().enumerate() {
-        for dependency in &parameter.dependencies {
+    for (position, dependencies) in dependencies.iter().enumerate() {
+        for dependency in dependencies {
             if let Some(waiters) = dependents.get_mut(dependency) {
                 waiters.push(position);
             }
         }
     }
-    let mut waiting = parameters
+    let mut waiting = dependencies
         .iter()
-        .map(|parameter| {
-            parameter
-                .dependencies
+        .map(|dependencies| {
+            dependencies
                 .iter()
                 .filter(|dependency| dependents.contains_key(dependency))
                 .count()
@@ -3771,14 +3701,7 @@ fn order_parameters_by_dependencies(parameters: &mut Vec<DesignParameter>) -> BT
             }
         }
     }
-    let mut slots = std::mem::take(parameters)
-        .into_iter()
-        .map(Some)
-        .collect::<Vec<_>>();
-    for position in order {
-        parameters.extend(slots[position].take());
-    }
-    cycle_features
+    (order, cycle_features)
 }
 
 fn expression_identifiers(expression: &str) -> Vec<&str> {

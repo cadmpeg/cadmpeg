@@ -3,6 +3,7 @@
 
 use crate::archive;
 use cadmpeg_core::serde_erase::json;
+mod arenas;
 mod assembly;
 mod derived;
 mod design;
@@ -96,13 +97,6 @@ pub(super) fn id(kind: &str, native: &str) -> String {
     )
 }
 
-fn push<T: serde::de::DeserializeOwned>(arena: &mut Vec<T>, row: Value) -> Mapping<()> {
-    arena.push(
-        json::from_value(row)
-            .map_err(|e| format!("the resolved construction is not supported yet ({e})"))?,
-    );
-    Ok(())
-}
 fn definition(kind: &str, value: Value) -> Value {
     let operation = serde_json::Map::from_iter([
         ("kind".into(), Value::String(kind.into())),
@@ -392,11 +386,7 @@ fn reserve_history<T>(rows: &mut Vec<T>, count: usize) -> Result<(), Error> {
     rows.try_reserve(count)
         .map_err(|_| Error::Decode("Onshape history allocation failed".into()))
 }
-fn admit_history(
-    ctx: &DecodeContext<'_>,
-    feature: &Value,
-    model: &mut cadmpeg_ir::document::Model,
-) -> Result<(), Error> {
+fn admit_history(ctx: &DecodeContext<'_>, feature: &Value) -> Result<(), Error> {
     let count = |key| optional_rows(feature, key).map_or(0, <[Value]>::len);
     let entities = count("entities");
     let parameters = count("parameters");
@@ -425,11 +415,6 @@ fn admit_history(
         cadmpeg_core::decode::u64_from_index(total),
         "Onshape history admission",
     )?;
-    reserve_history(&mut model.features, 1)?;
-    reserve_history(&mut model.sketches, 1)?;
-    reserve_history(&mut model.sketch_entities, generated_entities)?;
-    reserve_history(&mut model.sketch_constraints, generated_constraints)?;
-    reserve_history(&mut model.parameters, generated_parameters)?;
     Ok(())
 }
 
@@ -742,6 +727,7 @@ fn studio_in(
     let mut sources = design::Sources::default();
     let mut seen = std::collections::BTreeMap::<&str, &Value>::new();
     let mut history = history::History::default();
+    let mut copies = arenas::Copies::default();
     let mut assumed_sides = std::collections::BTreeSet::new();
     for (ordinal, feature) in features.iter().enumerate() {
         let mut thin_design = None;
@@ -814,9 +800,8 @@ fn studio_in(
                 }
             }
         }
-        admit_history(ctx, feature, &mut model.ir.model)?;
+        admit_history(ctx, feature)?;
         let usage = parameter_usage::ParameterUsage::new(feature);
-        let results = model.ir.model.feature_result_topologies.len();
         let mut staged = history::Staged::default();
         let mut result = None;
         let mut plane = None;
@@ -877,10 +862,9 @@ fn studio_in(
                 Ok(definition)
             })
         };
-        let mapped = mapped.and_then(|definition| {
-            plane = staged.commit(&mut history, &inputs, &mut model.ir.model)?;
-            Ok(definition)
-        });
+        if mapped.is_ok() {
+            plane = staged.commit(&mut history, &inputs);
+        }
         let mut read = match (&mapped, thin_design.take()) {
             (Err(_), _) => design::Read::Refused,
             (Ok(_), Some(thin)) => design::Read::Thin(thin),
@@ -970,7 +954,7 @@ fn studio_in(
                 properties.insert("symmetric_distance_parameter".into(), json!("total"));
             }
         }
-        let captured = (|| -> Mapping<()> {
+        let captured = (|| -> Mapping<_> {
             let properties = source_properties
                 .as_object_mut()
                 .ok_or("the feature source properties are not supported yet")?;
@@ -1006,15 +990,12 @@ fn studio_in(
                     }
                 }
             }
-            if let Some(local) = &result {
-                push(
-                    &mut model.ir.model.feature_result_topologies,
-                    json!({"id": id("result", native), "output_of": feature_id, "members": local.iter().map(|id| json!({"kind": "body", "id": id})).collect::<Vec<_>>()}),
-                )?;
-            }
-            Ok(())
+            result
+                .as_deref()
+                .map(|bodies| arenas::result(native, bodies))
+                .transpose()
         })();
-        if let Err(reason) = captured {
+        let result_copy = captured.unwrap_or_else(|reason| {
             dependencies.clear();
             plane = None;
             result = None;
@@ -1031,7 +1012,8 @@ fn studio_in(
                 model.source_step.is_some(),
                 OnshapeLossCode::HistoryNotSupported,
             );
-        }
+            None
+        });
         if has_derived {
             // Generated body references require direct producer dependencies, even
             // when the timeline's preceding feature already depends on that producer.
@@ -1085,32 +1067,43 @@ fn studio_in(
             row["suppressed"] = json!(suppressed);
             source.suppressed = Some(suppressed);
         }
-        if let Err(reason) = push(&mut model.ir.model.features, row) {
-            model.ir.model.feature_result_topologies.truncate(results);
-            let mut tail = report.notes.split_off(note_start);
-            tail.retain(|note| {
-                !OnshapeLossCode::SketchPlaneAssumed.matches(note)
-                    && !OnshapeLossCode::ThinNotSupported.matches(note)
-            });
-            report.notes.extend(tail);
-            report.give_up_as(
-                &format!("{history_path}#/features/{ordinal}"),
-                name,
-                (Cause::Undecoded, OnshapeLossCode::HistoryNotSupported),
-                format!("{reason}; omitted the feature"),
-            );
-        } else {
-            history
-                .results
-                .extend(result.map(|bodies| history::ResultBodies {
-                    feature: feature_id.clone(),
-                    bodies,
-                }));
-            history.features.insert(feature_id, plane);
-            source.read = read;
-            sources.features.push(source);
+        match arenas::copy(row) {
+            Err(reason) => {
+                let mut tail = report.notes.split_off(note_start);
+                tail.retain(|note| {
+                    !OnshapeLossCode::SketchPlaneAssumed.matches(note)
+                        && !OnshapeLossCode::ThinNotSupported.matches(note)
+                });
+                report.notes.extend(tail);
+                report.give_up_as(
+                    &format!("{history_path}#/features/{ordinal}"),
+                    name,
+                    (Cause::Undecoded, OnshapeLossCode::HistoryNotSupported),
+                    format!("{reason}; omitted the feature"),
+                );
+            }
+            Ok(copy) => {
+                copies.features.push(copy);
+                copies.results.extend(result_copy);
+                history
+                    .results
+                    .extend(result.map(|bodies| history::ResultBodies {
+                        feature: feature_id.clone(),
+                        bodies,
+                    }));
+                history.features.insert(feature_id, plane);
+                source.read = read;
+                sources.features.push(source);
+            }
         }
     }
+    arenas::fill(
+        copies,
+        &history,
+        &inputs.sketches.borrow(),
+        &mut model.ir.model,
+    )
+    .map_err(Error::Decode)?;
     project_design(
         ctx,
         &mut model.ir,

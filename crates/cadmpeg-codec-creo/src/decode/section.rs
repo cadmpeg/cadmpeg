@@ -450,7 +450,6 @@ pub(super) fn arena_geometry(geometry: &SectionGeometry) -> Result<SketchGeometr
 pub(super) mod test_support {
     use super::{Section, SectionCurve, SectionEntity, SectionGeometry, SectionUse};
     use crate::decode::source_carriers::SourceUnitCarriers;
-    use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     pub(in crate::decode) fn entity(
@@ -496,9 +495,7 @@ pub(super) mod test_support {
     /// The carriers of a file that states one section.
     pub(in crate::decode) fn carriers(section: Section) -> SourceUnitCarriers {
         let mut carriers = SourceUnitCarriers::default();
-        carriers
-            .admit_section(&mut CadIr::empty(), section)
-            .expect("section admission");
+        carriers.admit_section(section);
         carriers
     }
 }

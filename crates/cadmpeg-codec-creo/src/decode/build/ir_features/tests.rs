@@ -42,14 +42,14 @@ fn regeneration_edge_commit_installs_feature_parent() {
     let parent = feature_record("creo:model:feature#40");
     let mut child = feature_record("creo:model:feature#41");
     child.copy.ordinal = 1;
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    for feature in [&parent, &child] {
-        ir.model
-            .features
-            .push(feature.arena().expect("feature copy"));
-    }
-    let refused = commit_regeneration_edges(&mut ir, vec![(child.id.clone(), parent.id.clone())]);
-    assert_eq!(ir.model.feature_parent(&child.id), Some(&parent.id));
+    let edge = (child.id.clone(), parent.id.clone());
+    let mut features = [parent, child];
+    let refused = commit_regeneration_edges(&mut features, vec![edge]);
+    assert_eq!(
+        features[1].copy.regeneration_parent.as_ref(),
+        Some(&features[0].id)
+    );
+    assert_eq!(features[0].copy.regeneration_parent, None);
     assert!(refused.is_empty());
 }
 
