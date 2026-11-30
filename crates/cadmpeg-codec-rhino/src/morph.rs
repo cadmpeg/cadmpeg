@@ -14,8 +14,8 @@ use crate::cage::Cage;
 use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader};
 use crate::curves::GeometryError;
 use crate::mesh::MeshExpand;
-use crate::settings::{interval, point, vector, xform, MillimeterScale};
-use crate::wire::{scaled_coordinate, uuid, Uuid};
+use crate::settings::{interval, point, vector, xform, MillimeterScale, Xform};
+use crate::wire::{scaled_coordinate, uuid, Unscaled, Uuid};
 
 const ANONYMOUS: u32 = 0x4000_8000;
 // resource-cap: MAX_LOCALIZERS = 2
@@ -37,7 +37,7 @@ pub(crate) enum Control {
         end: NurbsSurface,
     },
     Cage {
-        start_transform: FiniteVector<16>,
+        start_transform: Xform,
         end: Cage,
     },
 }
@@ -92,10 +92,15 @@ pub(crate) struct Localizer {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Morph {
-    pub(crate) source_range: Range<usize>,
     pub(crate) control: Control,
     pub(crate) captive_ids: Vec<Uuid>,
     pub(crate) localizers: Vec<Localizer>,
+    /// `None` where the record version stores no settings.
+    pub(crate) settings: Option<MorphSettings>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MorphSettings {
     pub(crate) tolerance: NonNegativeReal,
     pub(crate) quick_preview: bool,
     pub(crate) preserve_structure: bool,
@@ -286,20 +291,13 @@ fn control_child<T>(
 fn scaled_transform(
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,
-) -> Result<FiniteVector<16>, GeometryError> {
-    let mut transform = xform(reader)?.0;
-    for index in [3, 7, 11] {
-        let scaled = scaled_coordinate(transform[index], scale).map_err(|unscaled| {
-            unscaled.charge(GeometryError::malformed(
-                reader.position() - 128,
-                "scaled cage transform is invalid",
-            ))
-        })?;
-        transform = transform.with_component(index, scaled).ok_or_else(|| {
-            GeometryError::malformed(reader.position() - 128, "scaled cage transform is invalid")
-        })?;
-    }
-    Ok(transform)
+) -> Result<Xform, GeometryError> {
+    xform(reader)?.to_millimetres(scale).ok_or_else(|| {
+        Unscaled::Overflow.charge(GeometryError::malformed(
+            reader.position() - 128,
+            "scaled cage transform is invalid",
+        ))
+    })
 }
 
 fn cage_at(
@@ -335,16 +333,13 @@ pub(crate) fn decode(
         let start_transform = scaled_transform(&mut outer, scale)?;
         outer.skip_remaining()?;
         return Ok(Morph {
-            source_range: range,
             control: Control::Cage {
                 start_transform,
                 end,
             },
             captive_ids,
             localizers: Vec::new(),
-            tolerance: NonNegativeReal::ZERO,
-            quick_preview: false,
-            preserve_structure: false,
+            settings: None,
         });
     }
 
@@ -387,26 +382,27 @@ pub(crate) fn decode(
     let captive_ids = captive_ids(data, &mut outer, archive)?;
 
     let localizers = localizers(data, &mut outer, scale, archive)?;
-    let (tolerance, quick_preview, preserve_structure) = if minor >= 1 {
+    let settings = if minor >= 1 {
         let raw_tolerance = outer.f64()?;
         let offset = outer.position() - 8;
         let invalid = || GeometryError::malformed(offset, "invalid morph tolerance");
         let tolerance = scaled_coordinate(raw_tolerance, scale)
             .map_err(|unscaled| unscaled.charge(invalid()))
             .and_then(|value| NonNegativeReal::from_finite(value).ok_or_else(invalid))?;
-        (tolerance, outer.bool()?, outer.bool()?)
+        Some(MorphSettings {
+            tolerance,
+            quick_preview: outer.bool()?,
+            preserve_structure: outer.bool()?,
+        })
     } else {
-        (NonNegativeReal::ZERO, false, false)
+        None
     };
     outer.skip_remaining()?;
     Ok(Morph {
-        source_range: range,
         control,
         captive_ids,
         localizers,
-        tolerance,
-        quick_preview,
-        preserve_structure,
+        settings,
     })
 }
 
@@ -445,34 +441,26 @@ mod tests {
     use crate::chunks::{ArchiveVersion, BoundedReader};
     use crate::curves::GeometryError;
     use crate::settings::MillimeterScale;
-    use crate::test_support::test_dump::crc_chunk;
+    use crate::test_support::test_dump::{
+        crc_chunk, object_record_with_payload, scan_with_objects, set_test_units,
+    };
+    use crate::test_support::{
+        cage_payload, integer_option, length_option, native_feature, native_option, option_picks,
+        option_points, text_option,
+    };
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::options::NativeOption;
 
-    fn morph_native(
-        morph: &super::Morph,
-        key: &str,
-        resolve: impl FnMut(crate::wire::Uuid) -> Option<String>,
-    ) -> crate::history::v11::PendingNative {
-        crate::history::v11::morph_native(
-            morph,
-            cadmpeg_ir::ids::IdentityKey::try_new(key).expect("identity key"),
-            None,
-            "native".to_string(),
-            resolve,
-        )
-        .expect("the fixture states named options")
-    }
-
-    fn option<'a>(
-        pending: &'a crate::history::v11::PendingNative,
-        key: &str,
-    ) -> Option<&'a NativeOption> {
-        pending
-            .native_options
-            .iter()
-            .find(|(name, _)| name.as_str() == key)
-            .map(|(_, value)| value)
+    /// The document holding one morph object, decoded.
+    fn decode_object(payload: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
+        let mut scan = scan_with_objects(&[object_record_with_payload(
+            ArchiveVersion::V5,
+            0x20_0000,
+            super::CLASS.to_wire(),
+            payload,
+        )]);
+        set_test_units(&mut scan, 10.0);
+        crate::decode::decode_for_test(&scan)
     }
 
     fn anonymous(major: i32, minor: i32, suffix: &[u8]) -> Vec<u8> {
@@ -480,24 +468,6 @@ mod tests {
         body.extend(minor.to_le_bytes());
         body.extend(suffix);
         crc_chunk(ArchiveVersion::V5, ANONYMOUS, &body)
-    }
-
-    fn cage() -> Vec<u8> {
-        let mut body = 3_i32.to_le_bytes().to_vec();
-        body.extend(0_i32.to_le_bytes());
-        for _ in 0..6 {
-            body.extend(2_i32.to_le_bytes());
-        }
-        for _ in 0..3 {
-            body.extend(0.0_f64.to_le_bytes());
-            body.extend(1.0_f64.to_le_bytes());
-        }
-        for index in 0..8 {
-            for coordinate in [f64::from(index), 0.0, 0.0] {
-                body.extend(coordinate.to_le_bytes());
-            }
-        }
-        anonymous(1, 0, &body)
     }
 
     fn curve(end: f64) -> Vec<u8> {
@@ -517,6 +487,88 @@ mod tests {
         bytes
     }
 
+    /// A cage morph of the version `2.minor`, with the captives `captives`.
+    fn cage_morph(minor: i32, captives: &[[u8; 16]]) -> Vec<u8> {
+        let mut transform = Vec::new();
+        for value in [
+            1.0_f64, 0.0, 0.0, 2.0, 0.0, 1.0, 0.0, 3.0, 0.0, 0.0, 1.0, 4.0, 0.0, 0.0, 0.0, 1.0,
+        ] {
+            transform.extend(value.to_le_bytes());
+        }
+        let mut captive_body = i32::try_from(captives.len())
+            .expect("fixture count")
+            .to_le_bytes()
+            .to_vec();
+        captive_body.extend(captives.concat());
+        let mut content = 3_i32.to_le_bytes().to_vec();
+        content.extend(anonymous(1, 0, &transform));
+        content.extend(anonymous(1, 0, &cage_payload()));
+        content.extend(anonymous(1, 0, &captive_body));
+        content.extend(anonymous(1, 0, &0_i32.to_le_bytes()));
+        if minor >= 1 {
+            content.extend(0.01_f64.to_le_bytes());
+            content.extend([1, 0]);
+        }
+        anonymous(2, minor, &content)
+    }
+
+    #[test]
+    fn a_cage_morph_states_each_field_under_its_key() {
+        let captive = [0x44; 16];
+        let result = decode_object(&cage_morph(1, &[[0; 16], captive]));
+        let feature = native_feature(result.ir(), "morph_control");
+        assert_eq!(feature.unstated, None);
+        assert_eq!(
+            native_option(feature, "variant"),
+            Some(&text_option("cage"))
+        );
+        assert_eq!(
+            native_option(feature, "quick_preview"),
+            Some(&NativeOption::Bool(Dimension::Literal(true)))
+        );
+        assert_eq!(
+            native_option(feature, "preserve_structure"),
+            Some(&NativeOption::Bool(Dimension::Literal(false)))
+        );
+        assert_eq!(
+            native_option(feature, "tolerance"),
+            Some(&length_option(0.1))
+        );
+        let Some(NativeOption::Frame(frame)) = native_option(feature, "start_transform") else {
+            panic!("a rigid start transform is a frame");
+        };
+        assert_eq!(
+            frame.origin.get(),
+            cadmpeg_ir::math::Point3::new(20.0, 30.0, 40.0)
+        );
+        assert_eq!(
+            option_points(native_option(feature, "end.control_points"))[7],
+            [70.0, 0.0, 0.0]
+        );
+        assert_eq!(
+            native_option(feature, "localizer.count"),
+            Some(&integer_option(0))
+        );
+        assert_eq!(
+            option_picks(native_option(feature, "captives")),
+            [crate::wire::Uuid::from_wire(captive).to_string()]
+        );
+    }
+
+    #[test]
+    fn a_morph_of_minor_zero_states_no_setting() {
+        let result = decode_object(&cage_morph(0, &[[0; 16]]));
+        let feature = native_feature(result.ir(), "morph_control");
+        for key in [
+            "tolerance",
+            "quick_preview",
+            "preserve_structure",
+            "captives",
+        ] {
+            assert_eq!(native_option(feature, key), None, "{key}");
+        }
+    }
+
     #[test]
     fn decodes_cage_morph_future_minor_and_unit_scaling() {
         let mut transform = Vec::new();
@@ -526,7 +578,7 @@ mod tests {
             transform.extend(value.to_le_bytes());
         }
         let start = anonymous(1, 0, &transform);
-        let end = anonymous(1, 0, &cage());
+        let end = anonymous(1, 0, &cage_payload());
         let mut captives = 1_i32.to_le_bytes().to_vec();
         captives.extend([0; 16]);
         let captives = anonymous(1, 0, &captives);
@@ -551,9 +603,10 @@ mod tests {
         })
         .expect("required invariant");
         assert_eq!(morph.captive_ids.len(), 1);
-        assert_eq!(morph.tolerance.get(), 0.1);
-        assert!(morph.quick_preview);
-        assert!(!morph.preserve_structure);
+        let settings = morph.settings.as_ref().expect("minor 2 stores settings");
+        assert_eq!(settings.tolerance.get(), 0.1);
+        assert!(settings.quick_preview);
+        assert!(!settings.preserve_structure);
         let Control::Cage {
             start_transform,
             end,
@@ -561,58 +614,10 @@ mod tests {
         else {
             panic!("expected cage morph");
         };
-        assert_eq!(start_transform[3], 20.0);
-        assert_eq!(start_transform[7], 30.0);
-        assert_eq!(start_transform[11], 40.0);
+        assert_eq!(start_transform.0[3], 20.0);
+        assert_eq!(start_transform.0[7], 30.0);
+        assert_eq!(start_transform.0[11], 40.0);
         assert_eq!(end.control_points[7][0].get(), 70.0);
-        // One nil captive: no resolved identity and no charge.
-        assert_eq!(morph.captive_ids.len(), 1);
-        let pending = morph_native(&morph, "test", |_| None);
-        assert_eq!(pending.kind.as_str(), "rhino:morph_control");
-        assert!(option(&pending, "rhino:captive_0_object").is_none());
-        let resolved = morph_native(&morph, "test", |_| {
-            Some("rhino:object:record#000007".to_string())
-        });
-        assert!(matches!(
-            option(&resolved, "rhino:captive_0_object"),
-            Some(NativeOption::Text(Dimension::Literal(value)))
-                if value.as_str() == "rhino:object:record#000007"
-        ));
-    }
-
-    #[test]
-    fn morph_projection_records_start_degree() {
-        let curve = super::NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![
-                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0),
-            ],
-            None,
-            false,
-        )
-        .expect("valid test curve");
-        let morph = super::Morph {
-            source_range: 0..1,
-            control: super::Control::Curve {
-                start: curve.clone(),
-                end: curve,
-            },
-            captive_ids: vec![super::Uuid::nil()],
-            localizers: Vec::new(),
-            tolerance: super::NonNegativeReal::new(0.0).expect("valid tolerance"),
-            quick_preview: false,
-            preserve_structure: false,
-        };
-        let pending = morph_native(&morph, "fixture", |_| None);
-        let Some(NativeOption::List(start)) = option(&pending, "rhino:start") else {
-            panic!("start NURBS is a list");
-        };
-        assert_eq!(
-            start.first(),
-            Some(&NativeOption::Integer(Dimension::Literal(1)))
-        );
     }
 
     #[test]
@@ -673,7 +678,9 @@ mod tests {
         assert_eq!(morph.localizers[0].point.get(), [10.0, 20.0, 30.0]);
         assert_eq!(morph.localizers[0].vector.get(), [0.0, 0.0, 1.0]);
         assert_eq!(morph.localizers[0].interval.get(), [40.0, 50.0]);
-        assert!(morph.preserve_structure);
+        assert!(morph
+            .settings
+            .is_some_and(|settings| settings.preserve_structure));
     }
 
     #[test]

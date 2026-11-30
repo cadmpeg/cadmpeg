@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded hatch payload decoding.
 
-use cadmpeg_ir::native::bytes::NativeBytes;
-
 use crate::loss::Diagnostics;
 use std::ops::Range;
 
@@ -47,14 +45,14 @@ pub(crate) struct HatchLoop {
     pub(crate) curve: DecodedCurve,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-struct GradientColorStop {
-    color: NativeBytes<[u8; 4]>,
-    position: FiniteReal,
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct GradientColorStop {
+    pub(crate) color: [u8; 4],
+    pub(crate) position: FiniteReal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum GradientKind {
+pub(crate) enum GradientKind {
     None,
     Linear,
     Radial,
@@ -63,7 +61,7 @@ enum GradientKind {
 }
 
 impl GradientKind {
-    fn value(self) -> i32 {
+    pub(crate) fn value(self) -> i32 {
         match self {
             Self::None => 0,
             Self::Linear => 1,
@@ -73,7 +71,7 @@ impl GradientKind {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::None => "none",
             Self::Linear => "linear",
@@ -97,11 +95,13 @@ impl GradientKind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Gradient {
-    kind: GradientKind,
-    start: [FiniteReal; 3],
-    end: [FiniteReal; 3],
-    repeat: FiniteReal,
-    colors: Vec<GradientColorStop>,
+    pub(crate) kind: GradientKind,
+    /// `None` where the point is unset.
+    pub(crate) start: Option<[FiniteReal; 3]>,
+    /// `None` where the point is unset.
+    pub(crate) end: Option<[FiniteReal; 3]>,
+    pub(crate) repeat: FiniteReal,
+    pub(crate) colors: Vec<GradientColorStop>,
 }
 
 #[derive(Debug, Clone)]
@@ -111,7 +111,8 @@ pub(crate) struct Hatch {
     pub(crate) pattern_rotation: FiniteReal,
     pub(crate) pattern_index: i32,
     pub(crate) loops: Vec<HatchLoop>,
-    pub(crate) basepoint: [FiniteReal; 2],
+    /// The base point in the hatch plane. `None` where the record stores none.
+    pub(crate) basepoint: Option<[FiniteReal; 2]>,
     pub(crate) gradient: Option<Gradient>,
     pub(crate) warnings: Diagnostics,
 }
@@ -268,7 +269,7 @@ pub(crate) fn decode(
     }
     let basepoint = if minor >= 2 {
         let offset = body.position();
-        [
+        Some([
             scaled_coordinate(body.req_f64_le()?, scale).map_err(|unscaled| {
                 unscaled.charge(GeometryError::malformed(
                     offset,
@@ -281,9 +282,9 @@ pub(crate) fn decode(
                     "scaled hatch basepoint is invalid",
                 ))
             })?,
-        ]
+        ])
     } else {
-        [FiniteReal::ZERO; 2]
+        None
     };
     body.skip(body.remaining())
         .ok_or_else(|| GeometryError::malformed(body.position(), "hatch suffix is out of range"))?;
@@ -336,7 +337,7 @@ pub(crate) fn apply_userdata(
         }
     }
     if let Some(basepoint) = last_basepoint {
-        hatch.basepoint = basepoint;
+        hatch.basepoint = Some(basepoint);
     }
     if let Some(gradient) = first_gradient {
         hatch.gradient = Some(gradient);
@@ -428,10 +429,7 @@ fn parse_gradient_userdata(
         })?;
         stop_reader.skip_remaining()?;
         reader.skip(stop.next_offset() - reader.position())?;
-        colors.push(GradientColorStop {
-            color: (color).into(),
-            position,
-        });
+        colors.push(GradientColorStop { color, position });
     }
     reader.skip_remaining()?;
     Ok(Gradient {
@@ -447,42 +445,19 @@ fn gradient_point(
     reader: &mut crate::chunks::BoundedReader<'_>,
     scale: MillimeterScale,
     label: &str,
-) -> Result<[FiniteReal; 3], GeometryError> {
+) -> Result<Option<[FiniteReal; 3]>, GeometryError> {
     let offset = reader.position();
     let values = [reader.f64()?, reader.f64()?, reader.f64()?];
+    if values.into_iter().any(crate::history::v11::is_unset) {
+        return Ok(None);
+    }
     let invalid = || GeometryError::malformed(offset, format!("{label} is invalid"));
     let [x, y, z] = values.map(|value| crate::wire::scaled_coordinate(value, scale));
-    Ok([
+    Ok(Some([
         x.map_err(|unscaled| unscaled.charge(invalid()))?,
         y.map_err(|unscaled| unscaled.charge(invalid()))?,
         z.map_err(|unscaled| unscaled.charge(invalid()))?,
-    ])
-}
-
-#[derive(serde::Serialize)]
-struct GradientJson<'a> {
-    colors: &'a [GradientColorStop],
-    end: [FiniteReal; 3],
-    repeat: FiniteReal,
-    start: [FiniteReal; 3],
-    r#type: &'static str,
-    type_value: i32,
-}
-
-pub(crate) fn gradient_semantic(gradient: &Gradient) -> impl serde::Serialize + '_ {
-    GradientJson {
-        colors: &gradient.colors,
-        end: gradient.end,
-        repeat: gradient.repeat,
-        start: gradient.start,
-        r#type: gradient.kind.name(),
-        type_value: gradient.kind.value(),
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn gradient_json(gradient: &Gradient) -> Result<String, CodecError> {
-    crate::wire::json(&gradient_semantic(gradient))
+    ]))
 }
 
 fn parse_userdata(
@@ -536,8 +511,7 @@ fn parse_userdata(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        apply_userdata, decode, gradient_json, GradientKind, LoopKind, GRADIENT_COLOR_DATA,
-        V5_HATCH_EXTRA,
+        apply_userdata, decode, GradientKind, LoopKind, GRADIENT_COLOR_DATA, V5_HATCH_EXTRA,
     };
     use crate::chunks::ArchiveVersion;
     use crate::objects::{ClassUserdata, UserdataDescriptor};
@@ -687,7 +661,10 @@ pub(crate) mod tests {
                 &mut hatch,
             )
             .expect("hatch extra");
-            assert_eq!(hatch.basepoint.map(FiniteReal::get), [20.0, 30.0]);
+            assert_eq!(
+                hatch.basepoint.map(|point| point.map(FiniteReal::get)),
+                Some([20.0, 30.0])
+            );
 
             let mut wrong_item_descriptor = descriptor.clone();
             let UserdataDescriptor::Known(ClassUserdata { item_uuid, .. }) =
@@ -711,7 +688,7 @@ pub(crate) mod tests {
                 &mut wrong_item_hatch,
             )
             .expect("wrong hatch-extra item UUID is ignored");
-            assert_eq!(wrong_item_hatch.basepoint.map(FiniteReal::get), [0.0, 0.0]);
+            assert_eq!(wrong_item_hatch.basepoint, None);
 
             let mut second_body = Vec::new();
             second_body.extend([0; 16]);
@@ -744,7 +721,10 @@ pub(crate) mod tests {
                 &mut hatch,
             )
             .expect("duplicate hatch extensions");
-            assert_eq!(hatch.basepoint.map(FiniteReal::get), [40.0, 50.0]);
+            assert_eq!(
+                hatch.basepoint.map(|point| point.map(FiniteReal::get)),
+                Some([40.0, 50.0])
+            );
         });
     }
 
@@ -763,7 +743,10 @@ pub(crate) mod tests {
         assert_eq!(hatch.pattern_index, 7);
         assert_eq!(hatch.pattern_scale.get(), 2.5);
         assert_eq!(hatch.pattern_rotation.get(), 0.25);
-        assert_eq!(hatch.basepoint.map(FiniteReal::get), [30.0, 40.0]);
+        assert_eq!(
+            hatch.basepoint.map(|point| point.map(FiniteReal::get)),
+            Some([30.0, 40.0])
+        );
         assert_eq!(hatch.loops.len(), 1);
         assert_eq!(hatch.loops[0].kind, LoopKind::Outer);
         assert!(matches!(
@@ -794,8 +777,14 @@ pub(crate) mod tests {
             .expect("gradient userdata");
             let gradient = hatch.gradient.expect("gradient");
             assert_eq!(gradient.kind, GradientKind::Linear);
-            assert_eq!(gradient.start.map(FiniteReal::get), [2.0, 4.0, 6.0]);
-            assert_eq!(gradient.end.map(FiniteReal::get), [8.0, 10.0, 12.0]);
+            assert_eq!(
+                gradient.start.map(|point| point.map(FiniteReal::get)),
+                Some([2.0, 4.0, 6.0])
+            );
+            assert_eq!(
+                gradient.end.map(|point| point.map(FiniteReal::get)),
+                Some([8.0, 10.0, 12.0])
+            );
             assert_eq!(gradient.repeat, crate::test_support::finite(1.5));
             assert_eq!(gradient.colors.len(), 2);
             assert_eq!(gradient.colors[0].color, [255, 0, 0, 0]);
@@ -808,27 +797,49 @@ pub(crate) mod tests {
                 gradient.colors[1].position,
                 crate::test_support::finite(1.0)
             );
-            let semantic: serde_json::Value =
-                serde_json::from_str(&gradient_json(&gradient).expect("gradient JSON admitted"))
-                    .expect("gradient JSON object");
-            assert_eq!(semantic["type"], "linear");
-            assert_eq!(semantic["type_value"], 1);
-            assert_eq!(semantic["start"], cadmpeg_core::json!([2.0, 4.0, 6.0]));
         });
     }
 
     #[test]
-    fn gradient_json_names_the_gradient_type() {
-        let gradient = super::Gradient {
-            kind: super::GradientKind::Linear,
-            start: [crate::test_support::finite(0.0); 3],
-            end: [crate::test_support::finite(1.0); 3],
-            repeat: crate::test_support::finite(1.0),
-            colors: Vec::new(),
+    fn gradient_kinds_have_their_source_codes() {
+        for kind in [
+            GradientKind::None,
+            GradientKind::Linear,
+            GradientKind::Radial,
+            GradientKind::LinearDisabled,
+            GradientKind::RadialDisabled,
+        ] {
+            assert_eq!(GradientKind::from_value(kind.value()), Some(kind));
+        }
+    }
+
+    #[test]
+    fn an_unset_gradient_point_is_absent_in_every_unit() {
+        let mut payload = gradient_userdata_payload(1, &[]);
+        let stored = payload
+            .windows(8)
+            .position(|window| window == 1.0_f64.to_le_bytes())
+            .expect("the start point");
+        for coordinate in 0..3 {
+            let offset = stored + 8 * coordinate;
+            payload[offset..offset + 8]
+                .copy_from_slice(&(-1.234_321_012_343_21e308_f64).to_le_bytes());
+        }
+        let extra = gradient_descriptor(&payload);
+        let UserdataDescriptor::Known(extra) = extra else {
+            panic!("known userdata");
         };
-        let json = super::gradient_json(&gradient).expect("gradient JSON");
-        let value: serde_json::Value = serde_json::from_str(&json).expect("gradient JSON");
-        assert_eq!(value["type"], "linear");
+        for unit in [1.0, 25.4, 1000.0] {
+            let gradient = super::parse_gradient_userdata(
+                &payload,
+                &extra,
+                crate::test_support::millimeter_scale(unit),
+                ArchiveVersion::V8,
+            )
+            .expect("gradient");
+            assert_eq!(gradient.start, None);
+            assert!(gradient.end.is_some());
+        }
     }
 
     #[test]

@@ -166,6 +166,7 @@ impl DecodedCurve {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn reported_geometry(&self) -> &CurveGeometry {
         match self {
             Self::Leaf { geometry, .. } => geometry,
@@ -174,6 +175,7 @@ impl DecodedCurve {
     }
 }
 
+#[cfg(test)]
 static UNKNOWN_REPORTED_CURVE: CurveGeometry =
     CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
 

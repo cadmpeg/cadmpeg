@@ -43,6 +43,7 @@ fn instance_members_are_unique(members: &[crate::wire::Uuid]) -> bool {
 
 use crate::chunks::ArchiveVersion;
 use crate::container::{OpaqueRecord, Scan};
+use crate::history::v11::{NativeObject, PendingNative};
 use crate::loss::RhinoLossCode;
 use crate::objects::{ObjectDescriptor, ObjectRecord, UserdataDescriptor};
 use crate::settings::MillimeterScale;
@@ -313,6 +314,7 @@ struct InstanceSelection {
     source_order: usize,
     key: IdentityKey,
     path: Vec<String>,
+    placement: Transform,
 }
 
 struct InstanceKey<'a> {
@@ -337,6 +339,7 @@ impl InstanceSelection {
         source_order: usize,
         path: &[String],
         member: crate::wire::Uuid,
+        placement: Transform,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         let key = format!("{}", InstanceKey { path, member });
         let key = IdentityKey::try_new(key).map_err(cadmpeg_core::CodecError::malformed)?;
@@ -344,6 +347,7 @@ impl InstanceSelection {
             source_order,
             key,
             path: path.to_vec(),
+            placement,
         })
     }
 }
@@ -385,8 +389,10 @@ pub(crate) struct DecodeContext<'a> {
     /// The display state of each object decoded, by the key its source
     /// associations carry.
     object_presentations: object_presentation::ObjectPresentations,
-    /// Cage and morph records to state as Native design features after commit.
-    pending_natives: Vec<crate::history::v11::PendingNative>,
+    /// The history records whose native arena was admitted.
+    history: &'a [crate::history::HistoryRecord],
+    /// The native features the decoded objects state in the design.
+    pending_natives: Vec<PendingNative>,
 }
 
 /// A mesh object's own display name, colour, and visibility flag.
@@ -441,6 +447,7 @@ impl<'a> DecodeContext<'a> {
             failed_members: BTreeMap::new(),
             mesh_bodies: HashMap::new(),
             object_presentations: HashMap::new(),
+            history: &[],
             pending_natives: Vec::new(),
         };
         context.retain_object_records()?;
@@ -739,32 +746,22 @@ impl<'a> DecodeContext<'a> {
         }
     }
 
-    /// Resolves a foreign object UUID to its native record identity.
-    /// Non-nil UUIDs that do not resolve are charged against `role`.
-    fn resolve_object_record(
-        &mut self,
-        source_order: usize,
-        role: &str,
-        id: crate::wire::Uuid,
-    ) -> Option<String> {
+    /// Charges a non-nil object UUID that names no object, or several,
+    /// against `role`.
+    fn charge_unresolved_object(&mut self, source_order: usize, role: &str, id: crate::wire::Uuid) {
         if id.is_nil() {
-            return None;
+            return;
         }
         let code = match self.resolve_object(id) {
-            ObjectReference::Resolved(order) => {
-                return Some(format!("{}", crate::container::object_record_id(order)));
-            }
+            ObjectReference::Resolved(_) => return,
             ObjectReference::Missing => RhinoLossCode::ReferenceMemberUnresolved,
             ObjectReference::Ambiguous => RhinoLossCode::ReferenceMemberAmbiguous,
         };
-
         self.report.typed_losses.push(code.note(format_args!(
             "{role} in object record {source_order} references object {id}"
         )));
-        None
     }
 
-    /// Decode and atomically commit supported simple geometry.
     pub(crate) fn decode_geometry(&mut self) -> Result<(), cadmpeg_core::CodecError> {
         if !self.archive().is_chunked() {
             return Ok(());
@@ -1219,6 +1216,16 @@ impl<'a> DecodeContext<'a> {
             key.as_str(),
             hatch.loops.iter().map(|hatch_loop| hatch_loop.kind),
         );
+        let loops = loop_ids
+            .iter()
+            .map(|(kind, id)| (*kind, carrier_name(id)))
+            .collect::<Vec<_>>();
+        let native = self
+            .native_object(source_order, identity, key.clone())
+            .hatch(&hatch, transform, &loops);
+        let Some(native) = self.built_native(source_order, "hatch", native)? else {
+            return Ok(());
+        };
         let hatch_loops = hatch.loops;
         let session = self.expand.ctx();
         let result = self.validate_candidate_fallible(|candidate, candidate_annotations| {
@@ -1243,6 +1250,7 @@ impl<'a> DecodeContext<'a> {
                     self.scan_diagnostic(source_order, &warning);
                 }
                 self.append_links(source_order, &hatch_source_links(loop_ids))?;
+                self.pending_natives.push(native);
                 self.geometry_transferred = true;
                 self.mark_native_retained(source_order, RhinoLossCode::HatchFillNotTransferred);
             }
@@ -1282,17 +1290,23 @@ impl<'a> DecodeContext<'a> {
                 return Ok(());
             }
         };
-        if self.checked_object_key(identity, source_order).is_none() {
+        let Some(key) = self.checked_object_key(identity, source_order) else {
             return Ok(());
-        }
+        };
+        let native = self
+            .native_object(source_order, identity, key)
+            .polyedge(&polyedge);
+        let Some(native) = self.built_native(source_order, "polyedge", native)? else {
+            return Ok(());
+        };
         for segment in &polyedge.segments {
-            // discarded-value: resolution charges missing and ambiguous UUIDs; the bound record is not a design home
-            let _ = self.resolve_object_record(
+            self.charge_unresolved_object(
                 source_order,
                 "polyedge segment",
                 segment.reference.object_id,
             );
         }
+        self.pending_natives.push(native);
         self.mark_native_retained(source_order, RhinoLossCode::PolyedgeReferencesNotResolved);
         Ok(())
     }
@@ -1327,9 +1341,16 @@ impl<'a> DecodeContext<'a> {
             return Ok(());
         };
         let association = self.source_association(identity)?;
-        // discarded-value: the view payload is bounded in the retained object record; drawings work states the view
-        let _ = cadmpeg_core::decode::u64_from_index(detail.view_range.start);
         let curve_id = format!("rhino:object:curve#{key}.detail-boundary");
+        let native = self
+            .native_object(source_order, identity, key.clone())
+            .detail(
+                detail.page_per_model_ratio.map(f64::from),
+                &carrier_name(&curve_id),
+            );
+        let Some(native) = self.built_native(source_order, "detail", native)? else {
+            return Ok(());
+        };
         let session = self.expand.ctx();
         let result = self.validate_candidate_fallible(|candidate, candidate_annotations| {
             commit_curve_tree(
@@ -1348,6 +1369,7 @@ impl<'a> DecodeContext<'a> {
         match result {
             Ok(()) => {
                 self.append_link(source_order, &curve_id)?;
+                self.pending_natives.push(native);
                 self.geometry_transferred = true;
                 self.mark_native_retained(source_order, RhinoLossCode::DetailViewNotTransferred);
             }
@@ -1397,30 +1419,13 @@ impl<'a> DecodeContext<'a> {
         let Some(key) = self.checked_object_key(identity, source_order) else {
             return Ok(());
         };
-        let native_ref = self.session.unknowns()[source_order]
-            .id()
-            .as_str()
-            .to_owned();
-        let pending = match crate::history::v11::cage_native(
-            &cage,
-            key,
-            (!identity.name.is_empty()).then(|| identity.name.clone()),
-            native_ref,
-        ) {
-            Ok(pending) => pending,
-            Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    Cause::Undecoded,
-                    format_args!("NURBS cage failed: {error}"),
-                );
-                return Ok(());
-            }
+        let native = self.native_object(source_order, identity, key).cage(&cage);
+        let Some(native) = self.built_native(source_order, "NURBS cage", native)? else {
+            return Ok(());
         };
-        self.append_link(source_order, pending.id.as_str())?;
-        self.pending_natives.push(pending);
+        self.pending_natives.push(native);
         self.geometry_transferred = true;
+        self.mark_decoded(source_order);
         Ok(())
     }
 
@@ -1461,30 +1466,16 @@ impl<'a> DecodeContext<'a> {
         let Some(key) = self.checked_object_key(identity, source_order) else {
             return Ok(());
         };
-        let native_ref = self.session.unknowns()[source_order]
-            .id()
-            .as_str()
-            .to_owned();
-        let pending = match crate::history::v11::morph_native(
-            &morph,
-            key,
-            (!identity.name.is_empty()).then(|| identity.name.clone()),
-            native_ref,
-            |id| self.resolve_object_record(source_order, "morph captive", id),
-        ) {
-            Ok(pending) => pending,
-            Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    Cause::Undecoded,
-                    format_args!("morph control failed: {error}"),
-                );
-                return Ok(());
-            }
+        let native = self
+            .native_object(source_order, identity, key)
+            .morph(&morph);
+        let Some(native) = self.built_native(source_order, "morph control", native)? else {
+            return Ok(());
         };
-        self.append_link(source_order, pending.id.as_str())?;
-        self.pending_natives.push(pending);
+        for captive in &morph.captive_ids {
+            self.charge_unresolved_object(source_order, "morph captive", *captive);
+        }
+        self.pending_natives.push(native);
         self.geometry_transferred = true;
         self.mark_native_retained(source_order, RhinoLossCode::MorphDeformationNotApplied);
         Ok(())
@@ -1542,6 +1533,19 @@ impl<'a> DecodeContext<'a> {
                     .then(cadmpeg_ir::identity_key!(".curve-on-surface-support")),
             ))
         }?;
+        let mut carriers = vec![
+            ("parameter_curve", carrier_name(&parameter_id)),
+            ("support_surface", carrier_name(surface_id.as_str())),
+        ];
+        if let Some(id) = &model_id {
+            carriers.push(("model_curve", carrier_name(id)));
+        }
+        let native = self
+            .native_object(source_order, identity, key.clone())
+            .curve_on_surface(&carriers);
+        let Some(native) = self.built_native(source_order, "curve-on-surface", native)? else {
+            return Ok(());
+        };
         let parameter_curve = construction.parameter_curve;
         let model_curve = construction.model_curve;
         let (surface_geometry, surface_derived) = match construction.surface {
@@ -1606,6 +1610,7 @@ impl<'a> DecodeContext<'a> {
                     links.push(model_id);
                 }
                 self.append_links(source_order, &links)?;
+                self.pending_natives.push(native);
                 self.geometry_transferred = true;
                 self.mark_native_retained(
                     source_order,
@@ -1622,6 +1627,49 @@ impl<'a> DecodeContext<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The object a native feature states, at the insert being expanded.
+    fn native_object(
+        &self,
+        source_order: usize,
+        identity: &crate::objects::SourceIdentity,
+        key: IdentityKey,
+    ) -> NativeObject<'a, 'a> {
+        NativeObject {
+            ctx: self.expand.ctx(),
+            key,
+            name: (!identity.name.is_empty()).then(|| identity.name.clone()),
+            native_ref: self.session.unknowns()[source_order]
+                .id()
+                .as_str()
+                .to_owned(),
+            placement: self
+                .instance_selection
+                .as_ref()
+                .map(|selected| selected.placement),
+        }
+    }
+
+    /// The native feature of an object, or the object's failure.
+    fn built_native(
+        &mut self,
+        source_order: usize,
+        label: &str,
+        native: Result<PendingNative, cadmpeg_core::CodecError>,
+    ) -> Result<Option<PendingNative>, cadmpeg_core::CodecError> {
+        match native {
+            Ok(native) => Ok(Some(native)),
+            Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => Err(error),
+            Err(error) => {
+                self.mark_failed(
+                    source_order,
+                    Cause::Undecoded,
+                    format_args!("{label} failed: {error}"),
+                );
+                Ok(None)
+            }
+        }
     }
 
     fn is_definition_member(&self, object: &ObjectDescriptor) -> bool {
@@ -1742,6 +1790,7 @@ impl<'a> DecodeContext<'a> {
         let original_model = ModelCheckpoint::capture(self.session.document());
         let outer_undo = self.expansion_undo.replace(ExpansionUndo::default());
         let original_geometry_transferred = self.geometry_transferred;
+        let original_natives = self.pending_natives.len();
         let report_checkpoint = self.report.checkpoint();
         let original_selection = self.instance_selection.take();
         let original_display = self.instance_display;
@@ -1793,6 +1842,7 @@ impl<'a> DecodeContext<'a> {
         let undo = std::mem::replace(&mut self.expansion_undo, outer_undo);
         self.undo_expansion(undo.unwrap_or_default())?;
         self.geometry_transferred = original_geometry_transferred;
+        self.pending_natives.truncate(original_natives);
         self.report.rollback(report_checkpoint);
         self.instance_display = original_display;
         self.expansion_budget = ExpansionBudget {
@@ -1965,14 +2015,18 @@ impl<'a> DecodeContext<'a> {
                 continue;
             }
             let before = ModelCheckpoint::capture(self.session.document());
-            let selection = InstanceSelection::new(member_order, path, member_id)?;
+            let natives = self.pending_natives.len();
+            let selection = InstanceSelection::new(member_order, path, member_id, transform)?;
             let previous_selection = self.instance_selection.replace(selection);
             let decoded = self.decode_geometry();
             self.instance_selection = previous_selection;
             decoded?;
             let after = ModelCheckpoint::capture(self.session.document());
-            if before.same_state(&after) {
+            if before.same_state(&after) && self.pending_natives.len() == natives {
                 return Err(format!("definition member {member_id} did not decode").into());
+            }
+            for native in &self.pending_natives[natives..] {
+                self.expansion_budget.copy_entity(native.value_count())?;
             }
             let transformed = self.transform_new_entities(&before, transform)?;
 
@@ -2455,6 +2509,7 @@ impl<'a> DecodeContext<'a> {
             &self.object_presentations,
         )?);
         document.finalize();
+        self.state_design()?;
         let mut losses: Vec<LossNote> = Vec::new();
         let given_up_objects = given_up
             .iter()
@@ -2645,6 +2700,59 @@ impl<'a> DecodeContext<'a> {
             },
             source_fidelity,
         })
+    }
+
+    /// States the history records and the native features in the design.
+    fn state_design(&mut self) -> Result<(), cadmpeg_core::CodecError> {
+        let natives = std::mem::take(&mut self.pending_natives);
+        if self.history.is_empty() && natives.is_empty() {
+            return Ok(());
+        }
+        let root = self
+            .session
+            .document()
+            .model
+            .product_definitions
+            .iter()
+            .find(|definition| definition.is_root())
+            .map(|definition| definition.id.clone());
+        let ctx = self.expand.ctx();
+        let objects = self.object_bodies();
+        let source = crate::history::v11::Source {
+            expand: self.expand,
+            archive: self.archive(),
+            scale: self.neutral_scale(),
+        };
+        let design = ctx.run_part(|| {
+            let root = root.ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("the document has no root product")
+            })?;
+            crate::history::v11::project(
+                ctx,
+                self.history,
+                &objects,
+                source,
+                root,
+                &natives,
+                self.session.document(),
+            )
+        })?;
+        match design {
+            Ok(design) => {
+                let document = self.session.document_mut()?;
+                document.design.features = design.features;
+                document.design.containers = design.containers;
+                document.design.scopes.push(design.scope);
+                self.report.typed_losses.extend(design.losses);
+            }
+            Err(error) => self.report.typed_losses.push(Cause::Undecoded.note(format!(
+                "rhino v11 design is not stated ({} history record(s), {} native object \
+                 feature(s)): {error}",
+                self.history.len(),
+                natives.len()
+            ))),
+        }
+        Ok(())
     }
 
     fn retain_object_records(&mut self) -> Result<(), cadmpeg_core::CodecError> {
@@ -4996,71 +5104,6 @@ fn finish_brep_fallback(mut staged: BrepDraft, cause: impl std::fmt::Display) ->
     staged.free_carrier_fallback(cause)
 }
 
-/// Projects one embedded Brep into a self-contained semantic topology value.
-pub(crate) fn embedded_brep_json(
-    expand: crate::mesh::MeshExpand<'_>,
-    range: std::ops::Range<usize>,
-    archive: ArchiveVersion,
-    writer_version: Option<i64>,
-    scale: MillimeterScale,
-    mesh_budget: &mut crate::mesh::MeshBudget,
-    refusal: &mut Option<cadmpeg_core::CodecError>,
-) -> Option<String> {
-    let data = expand.data();
-    let parsed = match crate::brep::parse(expand.ctx(), data, range, archive, writer_version, &[]) {
-        Ok(value) => value,
-        Err(crate::curves::GeometryError::Codec(error)) => {
-            *refusal = Some(error);
-            return None;
-        }
-        Err(_) => return None,
-    };
-    let brep = match parsed {
-        crate::brep::BrepParse::Valid(value) => value,
-        crate::brep::BrepParse::SemanticInvalid { .. } => return None,
-    };
-    let association = SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("rhino"),
-        object_id: cadmpeg_core::text::NonBlankString::new("embedded-history-brep".to_string())?,
-        instance_path: Vec::new(),
-    };
-    let staged = match stage_brep(BrepTransferInput {
-        expand,
-        data,
-        archive,
-        writer_version,
-        brep: &brep,
-        key: "history:embedded-brep",
-        association: &association,
-        display: &ObjectDisplay::default(),
-        scale,
-        mesh_budget,
-    }) {
-        Ok(value) => value,
-        Err(crate::curves::GeometryError::Codec(error)) => {
-            *refusal = Some(error);
-            return None;
-        }
-        Err(_) => return None,
-    };
-    if staged.kind != BrepTransferKind::FullTopology {
-        return None;
-    }
-    let snapshot = staged
-        .draft
-        .geometry()
-        .geometry_snapshot(staged.draft.model(), "brep");
-    match crate::wire::canonical_json(&snapshot) {
-        Ok(text) => Some(text),
-        Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => {
-            *refusal = Some(error);
-            None
-        }
-        Err(_) => None,
-    }
-}
-
 /// Rhino trim curves live in the surface's native parameter space. A plane's
 /// parameters are lengths, so a unit-scaled document moves the plane's
 /// parameterization to millimeters while the trims stay in native units;
@@ -5858,6 +5901,11 @@ fn hatch_loop_ids(
         .collect()
 }
 
+/// The identity key of a carrier, by which a native feature picks it.
+fn carrier_name(id: &str) -> String {
+    id.split_once('#').map_or(id, |(_, key)| key).to_owned()
+}
+
 fn hatch_source_links(loop_ids: Vec<(crate::hatch::LoopKind, String)>) -> Vec<String> {
     loop_ids.into_iter().map(|(_, id)| id).collect()
 }
@@ -6207,55 +6255,18 @@ pub(crate) fn decode(
     context.decode_geometry()?;
     context.decode_dimensions()?;
     context.retain_unbound_history_geometry()?;
-    let geometry_context = context.neutral_scale().map(|scale| {
-        (
-            expand,
-            scan.archive,
-            scan.metadata.properties.writer_version,
-            scale,
-        )
+    let dependencies = context.validate_candidate_fallible(|candidate, _annotations| {
+        crate::history::project(expand.ctx(), &scan.history, candidate)
     });
-    let mut history_warnings = Diagnostics::new();
-    let mut mesh_budget = context.mesh_budget.clone();
-    let untyped = context.validate_candidate_fallible(|candidate, _annotations| {
-        crate::history::project(
-            expand.ctx(),
-            &scan.history,
-            geometry_context,
-            &mut mesh_budget,
-            candidate,
-            &mut history_warnings,
-        )
-    });
-    context.mesh_budget = mesh_budget;
-    context.report.phase_warnings.append(&mut history_warnings);
-    let history_projected = untyped.is_ok();
-    match untyped {
-        Ok((0, 0, 0, 0)) => {}
-        Ok((untyped, failed, dropped_dependencies, redundant_repairs)) => {
-            if untyped != 0 {
-                context.report.typed_losses.push(
-                    RhinoLossCode::HistoryGeometryNotTransferred.note(format_args!(
-                        "{untyped} history value(s) decoded without a neutral carrier"
-                    )),
-                );
-            }
-            if failed != 0 {
-                context.report.typed_losses.push(
-                    RhinoLossCode::HistoryEmbeddedGeometryDropped.note(format_args!(
-                        "{failed} embedded history geometry value(s) could not be decoded"
-                    )),
-                );
-            }
-            if dropped_dependencies != 0 {
-                context.report.typed_losses.push(RhinoLossCode::HistoryDependencyDropped.note(format_args!("{dropped_dependencies} history dependency edge(s) point to later or ambiguous producers")));
-            }
-            if redundant_repairs != 0 {
+    match dependencies {
+        Ok(dropped) => {
+            context.history = &scan.history;
+            if dropped != 0 {
                 context
                     .report
                     .typed_losses
-                    .push(RhinoLossCode::RedundantFieldRepaired.note(format_args!(
-                        "{redundant_repairs} history geometry optional channel repair(s)"
+                    .push(RhinoLossCode::HistoryDependencyDropped.note(format_args!(
+                        "{dropped} history dependency edge(s) point to later or ambiguous producers"
                     )));
             }
         }
@@ -6265,37 +6276,7 @@ pub(crate) fn decode(
             format_args!("history projection rejected atomically by IR validation: {error}"),
         ),
     }
-    let objects = context.object_bodies();
-    let natives = std::mem::take(&mut context.pending_natives);
-    let mut decoded = context.commit()?;
-    let history = if history_projected {
-        scan.history.as_slice()
-    } else {
-        &[]
-    };
-    if !history.is_empty() || !natives.is_empty() {
-        let root = decoded
-            .ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.is_root())
-            .map(|definition| definition.id.clone());
-        let ctx = expand.ctx();
-        let design = decoded.ir.design.clone();
-        let definitions = decoded.ir.model.product_definitions.clone();
-        if let Err(error) = ctx.run_part(|| {
-            crate::history::v11::project(ctx, history, &objects, root, &natives, &mut decoded.ir)
-        })? {
-            decoded.ir.design = design;
-            decoded.ir.model.product_definitions = definitions;
-            decoded.body.losses.push(
-                cadmpeg_ir::unknown::part::Cause::Undecoded
-                    .note(format!("rhino v11 design layer is not stated: {error}")),
-            );
-        }
-    }
-    Ok(decoded)
+    context.commit()
 }
 
 #[cfg(test)]

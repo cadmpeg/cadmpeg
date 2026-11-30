@@ -118,6 +118,14 @@ pub(crate) struct PlaneParameterization {
 }
 
 impl PlaneParameterization {
+    /// Each axis, its parameter domain, and its extents in millimetres.
+    pub(crate) fn axes(&self) -> [(&'static str, [f64; 2], [f64; 2]); 2] {
+        [
+            ("u", self.u_domain, self.u_extents),
+            ("v", self.v_domain, self.v_extents),
+        ]
+    }
+
     pub(crate) fn map_point(self, point: Point2) -> Point2 {
         Point2::new(
             map_parameter(point.u, self.u_domain, self.u_extents),
