@@ -785,6 +785,7 @@ fn edge_flange_rows_preserve_wire_and_reject_parallel_mismatch() {
             settings_record_index: 402,
             bend_radius: 0.25,
             bend_radius_offset: 500,
+            resolved_bend_radius: None,
             reference_side_code: 4,
             height_datum: crate::records::feature::sheet_metal::DesignSheetMetalHeightDatum::InnerFaces,
             bend_position: crate::records::feature::sheet_metal::DesignBendPosition::Adjacent,

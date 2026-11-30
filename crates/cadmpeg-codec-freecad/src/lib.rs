@@ -22,6 +22,7 @@ mod dialect;
 mod drawing;
 mod drawing_content;
 mod element_map;
+mod facts;
 mod gui;
 mod joint;
 /// Byte-offset constants generated from `docs/layouts/freecad.toml`.
@@ -938,22 +939,17 @@ impl CodecBackend for FcstdCodec {
             namespace.set_arena(ctx, "joints", &joint_records)?;
             let drawings = drawing::transfer(ctx, &graph.objects, &graph.properties)?;
             let annotations = annotation::transfer(ctx, &graph.objects, &graph.properties)?;
-            let link_targets = drawing::LinkTargets::new(&drawings, &annotations)?;
+            let link_targets = drawing::LinkTargets::new(&drawings)?;
+            let hosts = annotation::hosts::Hosts::new(&drawings, &annotations, &link_targets);
             transfer_losses.extend(drawing::transfer_neutral(
                 ctx,
                 &mut ir.model,
                 &drawings,
                 &graph.properties,
                 &link_targets,
+                &hosts,
             )?);
             namespace.set_arena(ctx, "drawings", &drawings)?;
-            annotation::transfer_neutral(
-                ctx,
-                &mut ir.model,
-                &annotations,
-                &graph.properties,
-                &link_targets,
-            )?;
             drawing::content::enrich(
                 ctx,
                 &mut ir.model,
@@ -961,7 +957,6 @@ impl CodecBackend for FcstdCodec {
                 &scan.data,
                 &mut scan.losses,
             )?;
-            annotation::enrich_dimensions(ctx, &mut ir.model, &graph.properties, &mut scan.losses)?;
             namespace.set_arena(ctx, "annotations", &annotations)?;
             application::install(
                 ctx,
@@ -1049,13 +1044,14 @@ impl CodecBackend for FcstdCodec {
                         .collect(),
                 );
             }
-            transfer_losses.extend(drawing_content::transfer(
+            let measurements = drawing_content::transfer(
                 ctx,
                 &mut ir,
                 &graph.objects,
                 &graph.properties,
                 &scan.data,
-            )?);
+                &mut transfer_losses,
+            )?;
             ctx.admit_entities(
                 cadmpeg_core::decode::u64_from_index(ir.entity_count()),
                 &mut admitted_entities,
@@ -1142,6 +1138,22 @@ impl CodecBackend for FcstdCodec {
             } else {
                 gui::Graph::default()
             };
+            annotation::pmi::transfer(
+                ctx,
+                &mut ir,
+                &mut source_fidelity.annotations,
+                &annotation::pmi::Sources {
+                    records: &annotations,
+                    properties: &graph.properties,
+                    entries: &scan.data,
+                    targets: &link_targets,
+                    hosts: &hosts,
+                    measurements: &measurements,
+                    gui: &gui_graph,
+                    program_version: document.program_version.as_deref(),
+                },
+                &mut transfer_losses,
+            )?;
             visibility::project(&mut ir, &gui_graph, &products.parents);
             design::hide_intermediate_bodies(&mut ir, &intermediate);
             if ctx.depth() < DecodeDepth::Design && !joint_records.is_empty() {
@@ -1178,9 +1190,9 @@ impl CodecBackend for FcstdCodec {
                     &mut transfer_losses,
                 )?;
             }
-            drawing::resolve_shows(&mut ir);
+            drawing::resolve_targets(&mut ir);
             design_beyond_depth |=
-                ctx.depth() < DecodeDepth::Design && drawing::shows_feature(&ir, &graph.objects);
+                ctx.depth() < DecodeDepth::Design && drawing::targets_feature(&ir, &graph.objects);
             design::v11::states::state(
                 ctx,
                 &mut ir,

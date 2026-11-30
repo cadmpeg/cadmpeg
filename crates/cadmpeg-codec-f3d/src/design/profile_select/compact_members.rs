@@ -5,6 +5,8 @@ use super::{
     cap_regions, profile_curve_selection_curves, stored_loop_rings, EntitySelectionPathResolution,
     ScopedExtrudeProfileResolution,
 };
+use crate::design::extrude_travel::ExtrudeTravel;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::profiles::{
@@ -16,7 +18,7 @@ pub(super) fn resolve(
     resolution: &EntitySelectionPathResolution<'_>,
     scoped: ScopedExtrudeProfileResolution<'_>,
     states: (i64, i64),
-    sweep: cap_regions::compact::Sweep<'_>,
+    sweep: &ExtrudeTravel,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some(stream) = crate::ids::native_stream(&group.id) else {
         return Ok(None);
@@ -126,7 +128,7 @@ pub(super) fn resolve(
         }
     }
     let candidate = match sweep.operation {
-        cadmpeg_ir::features::operation_settings::BooleanOp::Cut => {
+        DesignExtrudeOperation::Cut => {
             cap_regions::compact::removed_candidate(sketch, scoped, states, sweep)?
         }
         _ => cap_regions::compact::added_candidate(sketch, scoped, states, sweep)?,

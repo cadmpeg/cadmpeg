@@ -4,19 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::drawings::DrawingId;
-use cadmpeg_ir::references::DrawingPart;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::semantic_annotations::SemanticAnnotationId;
 use cadmpeg_ir::units::FiniteVector;
-use cadmpeg_ir::{ReferenceSelection, ReferenceTarget};
 
+use crate::facts::vector_value;
 use crate::native::{
-    sole_named_property, DrawingRecord, ObjectRecord, PropertyRecord, SemanticAnnotationRecord,
-    TechDrawKind, ValueRecord,
+    sole_named_property, DrawingRecord, ObjectRecord, PropertyRecord, TechDrawKind, ValueRecord,
 };
 
 pub(crate) fn transfer(
@@ -70,6 +65,7 @@ pub(crate) fn transfer(
             TechDrawKind::try_new(object.type_name.clone(), Vec::new(), None)
                 .map_err(CodecError::malformed)?
         };
+        let read = read_properties(&object.type_name, &owned);
         let mut sources = Vec::new();
         for name in [
             "Source",
@@ -79,7 +75,7 @@ pub(crate) fn transfer(
             "References3D",
             "Source3d",
         ] {
-            let links = source_links(&owned, name)?;
+            let links = source_links(&read, name)?;
             sources.extend(links);
         }
         let mut relationships = BTreeMap::new();
@@ -102,28 +98,23 @@ pub(crate) fn transfer(
             kind,
             sources,
             relationships,
-            parameters: drawing_parameters(ctx, &owned)?,
+            parameters: drawing_parameters(ctx, &read)?,
             side_entries,
         });
     }
     Ok(drawings)
 }
 
-/// The neutral records that local `FreeCAD` objects become: drawing records
-/// and semantic annotations, by source object id.
+/// The neutral drawing records that local `FreeCAD` objects become, by source
+/// object id.
 pub(crate) struct LinkTargets {
     drawings: HashMap<String, (DrawingId, Role)>,
-    annotations: HashMap<String, SemanticAnnotationId>,
 }
 
 impl LinkTargets {
-    pub(crate) fn new(
-        drawings: &[DrawingRecord],
-        annotations: &[SemanticAnnotationRecord],
-    ) -> Result<Self, CodecError> {
+    pub(crate) fn new(drawings: &[DrawingRecord]) -> Result<Self, CodecError> {
         let mut targets = Self {
             drawings: HashMap::new(),
-            annotations: HashMap::new(),
         };
         for record in drawings {
             let Some(role) = role_of(record.kind.as_str()) else {
@@ -134,118 +125,25 @@ impl LinkTargets {
                 (neutral_drawing_id(&record.object)?, role),
             );
         }
-        for record in annotations {
-            targets.annotations.insert(
-                record.object.clone(),
-                crate::annotation::neutral_annotation_id(&record.object)?,
-            );
-        }
         Ok(targets)
     }
 
+    pub(crate) fn id(&self, object: &str) -> Option<&DrawingId> {
+        self.drawings.get(object).map(|(id, _)| id)
+    }
+
     /// The drawing record a local link names, with the structure it becomes.
-    fn drawing(&self, link: &crate::native::LinkTarget) -> Option<&(DrawingId, Role)> {
+    pub(crate) fn drawing(&self, link: &crate::native::LinkTarget) -> Option<&(DrawingId, Role)> {
         if link.document().is_some() {
             return None;
         }
         self.drawings.get(link.object()?)
-    }
-
-    /// The target a local object is: a drawing record, which a source object
-    /// that is also a semantic annotation is named as, or a semantic
-    /// annotation.
-    fn local(&self, object: &str) -> Option<ReferenceTarget> {
-        if let Some((drawing, _)) = self.drawings.get(object) {
-            return Some(ReferenceTarget::Drawing {
-                drawing: drawing.clone(),
-                part: None,
-            });
-        }
-        self.annotations
-            .get(object)
-            .cloned()
-            .map(ReferenceTarget::Annotation)
     }
 }
 
 fn neutral_drawing_id(object: &str) -> Result<DrawingId, CodecError> {
     DrawingId::mint(crate::native::model_id("drawing", object, "entity"))
         .map_err(CodecError::malformed)
-}
-
-/// The references a native link states: the explicit empty reference, an
-/// object of a document that was not read, a drawing record or a semantic
-/// annotation, or one unresolved reference per selected sub-element of
-/// another local object, which the decoder does not resolve to the geometry
-/// it decoded. A reference that names a sub-element keeps it in its native
-/// name after the object's source name and a `.`. A sub-element of a drawing
-/// record is `Unread`: the projected edges and vertices that `TechDraw`
-/// numbers are runtime geometry no `curves` entry holds.
-pub(crate) fn link_references(
-    link: Option<&crate::native::LinkTarget>,
-    targets: &LinkTargets,
-) -> Result<Vec<ReferenceSelection>, CodecError> {
-    let Some(link) = link else {
-        return Ok(vec![ReferenceSelection::new(ReferenceTarget::Null)]);
-    };
-    let Some(object) = link.object() else {
-        if link.document_name().is_some() {
-            return Err(CodecError::malformed(
-                "drawing reference names a document and no object",
-            ));
-        }
-        return Ok(vec![ReferenceSelection::new(ReferenceTarget::Null)]);
-    };
-    let name = crate::native::id_key(object);
-    let names = if link.subelements().is_empty() {
-        vec![None]
-    } else {
-        link.subelements()
-            .iter()
-            .map(|subelement| native_name(&format!("{name}.{subelement}")).map(Some))
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    let local = match link.document_name() {
-        Some(_) => None,
-        None => targets.local(object),
-    };
-    names
-        .into_iter()
-        .map(|native| {
-            Ok(match (link.document_name(), &local) {
-                (Some(document), _) => ReferenceSelection {
-                    target: ReferenceTarget::External {
-                        document: document.to_owned(),
-                        object: object.to_owned(),
-                    },
-                    native,
-                },
-                (None, Some(ReferenceTarget::Drawing { drawing, .. })) => ReferenceSelection {
-                    target: ReferenceTarget::Drawing {
-                        drawing: drawing.clone(),
-                        part: native.as_ref().map(|_| DrawingPart::Unread),
-                    },
-                    native,
-                },
-                (None, Some(target)) => ReferenceSelection {
-                    target: target.clone(),
-                    native,
-                },
-                (None, None) => ReferenceSelection::unresolved(match native {
-                    Some(native) => native,
-                    None => native_name(name)?,
-                }),
-            })
-        })
-        .collect()
-}
-
-fn native_name(text: &str) -> Result<NativeName, CodecError> {
-    let blank = || CodecError::malformed("drawing reference has an empty source name");
-    Ok(NativeName {
-        codec: cadmpeg_ir::codec_id!("fcstd"),
-        value: NativeNameValue::Text(NonBlankString::new(text).ok_or_else(blank)?),
-    })
 }
 
 fn is_registered_drawing_type(runtime_type: &str) -> bool {
@@ -260,9 +158,9 @@ fn is_page_type(runtime_type: &str) -> bool {
 }
 
 /// The structure a `TechDraw` class becomes. An annotation class is absent:
-/// it stays a semantic annotation and is not a drawing.
+/// it is no drawing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Role {
+pub(crate) enum Role {
     Sheet,
     Template,
     View,
@@ -271,7 +169,7 @@ enum Role {
     Native,
 }
 
-fn role_of(runtime: &str) -> Option<Role> {
+pub(crate) fn role_of(runtime: &str) -> Option<Role> {
     match runtime {
         "TechDraw::DrawPage" | "TechDraw::DrawPagePython" => Some(Role::Sheet),
         "TechDraw::DrawTemplate"
@@ -389,16 +287,7 @@ fn source_links(
     let Some(property) = sole_named_property("drawing", properties, name)? else {
         return Ok(Vec::new());
     };
-    let valid_type = match name {
-        "Source" => is_link_carrier_type(&property.type_name),
-        "XSource" => property.type_name == "App::PropertyXLinkList",
-        "Sources" => property.type_name == "App::PropertyLinkList",
-        "References2D" | "References3D" | "Source3d" => {
-            property.type_name == "App::PropertyLinkSubList"
-        }
-        _ => false,
-    };
-    if !valid_type {
+    if !carrier_type_matches(name, &property.type_name) {
         return Err(CodecError::malformed(format_args!(
             "drawing source {name} has runtime type {}, which is not a source carrier",
             property.type_name
@@ -542,7 +431,7 @@ fn validate_drawing_property(
     name: &str,
     property: &PropertyRecord,
 ) -> Result<(), CodecError> {
-    if !drawing_property_type_matches(name, &property.type_name) {
+    if !carrier_type_matches(name, &property.type_name) {
         return Err(CodecError::malformed(format_args!(
             "drawing property {name} has runtime type {}, which is not its registered carrier",
             property.type_name
@@ -569,8 +458,26 @@ fn validate_drawing_property(
     Ok(())
 }
 
-fn drawing_property_type_matches(name: &str, type_name: &str) -> bool {
+/// The properties of an object of the type `object_type` that its drawing
+/// record reads. An annotation's property of another type than the reader's
+/// refuses nothing: its PMI record states it or names it as unstated.
+fn read_properties<'a>(object_type: &str, owned: &[&'a PropertyRecord]) -> Vec<&'a PropertyRecord> {
+    let annotation = crate::annotation::is_annotation_type(object_type);
+    owned
+        .iter()
+        .copied()
+        .filter(|property| !annotation || carrier_type_matches(&property.name, &property.type_name))
+        .collect()
+}
+
+/// Whether a drawing record reads the property `name` of the type
+/// `type_name`, or reads no property of that name.
+fn carrier_type_matches(name: &str, type_name: &str) -> bool {
     match name {
+        "Source" => is_link_carrier_type(type_name),
+        "XSource" => type_name == "App::PropertyXLinkList",
+        "Sources" => type_name == "App::PropertyLinkList",
+        "References2D" | "References3D" | "Source3d" => type_name == "App::PropertyLinkSubList",
         "X" | "Y" => matches!(
             type_name,
             "App::PropertyDistance" | "App::PropertyLength" | "App::PropertyFloat"
@@ -588,7 +495,7 @@ fn drawing_property_type_matches(name: &str, type_name: &str) -> bool {
             type_name == "App::PropertyEnumeration"
         }
         "LockPosition" | "Perspective" => type_name == "App::PropertyBool",
-        _ => false,
+        _ => true,
     }
 }
 
@@ -696,20 +603,11 @@ fn scalar_value(name: &str, type_name: &str, value: &ValueRecord) -> Option<Fini
     scalar
 }
 
-fn vector_value(value: &ValueRecord) -> Option<FiniteVector<3>> {
-    let vector = [
-        value.attributes.get("valueX")?.parse().ok()?,
-        value.attributes.get("valueY")?.parse().ok()?,
-        value.attributes.get("valueZ")?.parse().ok()?,
-    ];
-    FiniteVector::new(vector)
-}
-
 #[cfg(test)]
 pub(crate) mod tests;
 
 mod structure;
 
-pub(crate) use structure::{resolve_shows, shows_feature, transfer as transfer_neutral};
+pub(crate) use structure::{resolve_targets, targets_feature, transfer as transfer_neutral};
 
 pub(crate) mod content;
