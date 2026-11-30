@@ -28,6 +28,7 @@ use crate::records::configuration::table::{ColumnTarget, ConfigurationColumn};
 use crate::records::configuration::DesignConfiguration;
 use crate::records::parameters::{DesignParameter as Record, DesignParameterOwner};
 use crate::writer::generate::design::parameters::printed_expression;
+use crate::writer::patch::parameters::Written;
 use crate::writer::primitives::{bases, Bases};
 
 /// The stored records that table columns name, the design parameter or
@@ -178,12 +179,18 @@ impl<'a> Columns<'a> {
         }
     }
 
-    /// Take the expression and value of each parameter of `stated`.
-    pub(in crate::writer) fn restate(&mut self, stated: &[Own]) {
+    /// Take the expression and value that a patch has `written` into a
+    /// parameter record.
+    pub(in crate::writer) fn restate(&mut self, written: &BTreeMap<ParameterId, Written>) {
         for own in &mut self.own {
-            if let Some(stated) = stated.iter().find(|stated| stated.id == own.id) {
-                own.expression.clone_from(&stated.expression);
-                own.value.clone_from(&stated.value);
+            let Some(written) = written.get(&own.id) else {
+                continue;
+            };
+            if let Some(expression) = &written.expression {
+                own.expression.clone_from(expression);
+            }
+            if let Some(value) = &written.value {
+                own.value = Some(value.clone());
             }
         }
     }

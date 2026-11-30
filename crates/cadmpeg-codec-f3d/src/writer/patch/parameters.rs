@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, ByteRange, DecodeArena, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{evaluation_stale, value_unwritable};
-use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::{DesignParameter as Legacy, ParameterValue as LegacyValue};
+use cadmpeg_ir::design::parameter::DesignParameter;
+use cadmpeg_ir::document::{CadIr, Design};
+use cadmpeg_ir::features::parameters::ParameterValue as Cache;
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -24,24 +23,34 @@ use crate::design_v11::configurations::{agree, legacy_value};
 use crate::ids::{native_scope_matches, native_stream, neutral_parameter_id};
 use crate::native::F3dNative;
 use crate::records::parameters::DesignParameter as Native;
-use crate::writer::generate::design::parameters::{database_value, printed_expression};
+use crate::writer::generate::design::parameters::{
+    database_value, printed_expression, reference_ids,
+};
 use crate::writer::generate::design::position;
+use crate::writer::primitives::f3d_native;
+use crate::writer::RetainedArchive;
 
+use super::design::Edit;
+
+/// The parameter edits of a patch, and the byte patches that write them.
 pub(super) struct Parameters {
     changes: BTreeMap<ParameterId, Change>,
     bulk: BTreeMap<String, Vec<Replacement>>,
     meta: BTreeMap<String, Vec<u8>>,
-    pub(super) own: Vec<Legacy>,
-    pub(super) written: BTreeSet<ParameterId>,
+    pub(super) written: BTreeMap<ParameterId, Written>,
 }
 
-#[derive(Default)]
+/// The expression text and the cached value that a byte patch stores in a
+/// parameter record.
+pub(in crate::writer) struct Written {
+    pub(in crate::writer) expression: Option<String>,
+    pub(in crate::writer) value: Option<Cache>,
+}
+
 struct Change {
-    definition: Option<ParameterDefinition>,
-    expression: Option<String>,
-    value: Option<ParameterValue>,
-    cache: Option<LegacyValue>,
-    dependencies: Option<BTreeSet<ParameterId>>,
+    parameter: DesignParameter,
+    expression: bool,
+    value: bool,
 }
 
 struct Field<T> {
@@ -54,29 +63,35 @@ struct Replacement {
     id: ParameterId,
     frame: Range<usize>,
     expression: Option<Field<String>>,
-    cache: Option<Field<LegacyValue>>,
+    cache: Option<Field<Cache>>,
 }
 
 impl Parameters {
     pub(super) fn plan(
         ctx: &DecodeContext<'_>,
         archive: &[u8],
-        baseline: &DecodeResult,
-        target: &CadIr,
+        baseline: &RetainedArchive<'_>,
+        edits: &[Edit<'_>],
         native: Option<&F3dNative>,
-        active: BTreeMap<ParameterId, (String, Option<LegacyValue>)>,
     ) -> Result<Self, CodecError> {
-        let mut changes = changes(baseline.ir(), target);
-        for (id, (expression, cache)) in active {
-            let change = changes.entry(id).or_default();
-            if change.definition.is_none() && change.value.is_none() {
-                change.expression = Some(expression);
-                change.cache = cache;
-                change.dependencies = None;
+        let mut changes = BTreeMap::new();
+        for edit in edits {
+            let Some(parameter) = edit.parameter() else {
+                continue;
+            };
+            let change = changes.entry(parameter.id.clone()).or_insert(Change {
+                parameter: parameter.clone(),
+                expression: false,
+                value: false,
+            });
+            match edit {
+                Edit::ParameterExpression(_) => change.expression = true,
+                Edit::ParameterValue(_) => change.value = true,
+                Edit::Configurations => {}
             }
         }
         if !changes.is_empty()
-            && baseline.report().dialects().is_some_and(|layers| {
+            && baseline.decoded.report().dialects().is_some_and(|layers| {
                 crate::dialect::REPLAY_ROWS.contains(layers.primary().dialect())
             })
         {
@@ -89,8 +104,7 @@ impl Parameters {
             changes,
             bulk: BTreeMap::new(),
             meta: BTreeMap::new(),
-            own: baseline.ir().model.parameters.clone(),
-            written: BTreeSet::new(),
+            written: BTreeMap::new(),
         };
         let Some(native) = native.filter(|_| !plan.changes.is_empty()) else {
             return Ok(plan);
@@ -106,33 +120,31 @@ impl Parameters {
                 },
             )?;
             let scan = crate::container::scan_configurations(local, root)?;
-            plan.locate(&scan, native)
+            plan.locate(&scan, native, &baseline.decoded.ir().design)
         });
         match result {
             Ok(()) => {}
             Err(error) if is_fatal(&error) => return Err(error),
             Err(_) => {}
         }
-        let mut own = plan
-            .own
-            .iter_mut()
-            .map(|parameter| (parameter.id.clone(), parameter))
-            .collect::<BTreeMap<_, _>>();
         for edit in plan.bulk.values().flatten() {
-            plan.written.insert(edit.id.clone());
-            if let Some(parameter) = own.get_mut(&edit.id) {
-                if let Some(expression) = &edit.expression {
-                    parameter.expression.clone_from(&expression.value);
-                }
-                if let Some(value) = &edit.cache {
-                    parameter.value = Some(value.value.clone());
-                }
-            }
+            plan.written.insert(
+                edit.id.clone(),
+                Written {
+                    expression: edit.expression.as_ref().map(|field| field.value.clone()),
+                    value: edit.cache.as_ref().map(|field| field.value.clone()),
+                },
+            );
         }
         Ok(plan)
     }
 
-    fn locate(&mut self, scan: &ContainerScan<'_>, native: &F3dNative) -> Result<(), CodecError> {
+    fn locate(
+        &mut self,
+        scan: &ContainerScan<'_>,
+        native: &F3dNative,
+        design: &Design,
+    ) -> Result<(), CodecError> {
         let records = native
             .design_parameters
             .iter()
@@ -160,7 +172,10 @@ impl Parameters {
                         id,
                         change,
                         &records,
-                        self.own.iter().find(|parameter| parameter.id == *id),
+                        design
+                            .parameters
+                            .iter()
+                            .find(|parameter| parameter.id == *id),
                     )
                 })
                 .collect::<Vec<_>>();
@@ -226,30 +241,36 @@ impl Parameters {
         if self.changes.is_empty() {
             return Ok(());
         }
-        let decoded = match decode_retained_source(ctx, archive) {
-            Ok(decoded) => Some(decoded),
+        let arena = DecodeArena::new();
+        let decoded = ctx.with_arena(&arena, |ctx| {
+            let decoded = RetainedArchive::read(ctx, archive)?.decoded;
+            let native = f3d_native(ctx, decoded.ir())?.unwrap_or_default();
+            Ok((decoded, native))
+        });
+        let (decoded, native) = match decoded {
+            Ok((decoded, native)) => (Some(decoded), native),
             Err(error) if is_fatal(&error) => return Err(error),
-            Err(_) => None,
+            Err(_) => (None, F3dNative::default()),
         };
-        let mut legacy = BTreeMap::new();
-        let mut design = BTreeMap::new();
-        if let Some(decoded) = &decoded {
-            legacy.extend(decoded.ir().model.parameters.iter().map(|p| (&p.id, p)));
-            design.extend(decoded.ir().design.parameters.iter().map(|p| (&p.id, p)));
-        }
-        let names = legacy
+        let records = native
+            .design_parameters
             .iter()
-            .map(|(id, parameter)| (*id, parameter.name.as_str()))
+            .map(|record| (neutral_parameter_id(record), record))
+            .collect::<BTreeMap<_, _>>();
+        let design = decoded
+            .iter()
+            .flat_map(|decoded| &decoded.ir().design.parameters)
+            .map(|parameter| (&parameter.id, parameter))
             .collect::<BTreeMap<_, _>>();
         losses.extend(value_unwritable(
             "F3D",
             "reads these edited Design parameters with a missing or different expression or value",
-            self.changes.iter().filter_map(|(id, change)| {
-                let read = legacy.get(id).copied();
-                let projected = design.get(id).copied();
-                (!change.reads_back(read, projected, &names, &target.tolerances))
-                    .then(|| id.to_string())
-            }),
+            self.changes
+                .iter()
+                .filter(|(id, change)| {
+                    !change.reads_back(design.get(*id).copied(), &records, &target.tolerances)
+                })
+                .map(|(id, _)| id.to_string()),
         ));
         Ok(())
     }
@@ -258,7 +279,7 @@ impl Parameters {
         losses.extend(evaluation_stale(
             "F3D",
             "writes these parameter edits without regenerating stored geometry or history states, which may still reflect the previous values",
-            self.written.iter().map(ToString::to_string),
+            self.written.keys().map(ToString::to_string),
         ));
         let status = |status| match status {
             EvaluationStatus::Current => None,
@@ -284,34 +305,6 @@ impl Parameters {
             "writes these states without a stale or failure mark",
             evaluations.chain(current),
         ));
-    }
-}
-
-pub(crate) fn adopt_status(
-    design: &mut cadmpeg_ir::document::Design,
-    stated: &cadmpeg_ir::document::Design,
-) {
-    for evaluation in &mut design.evaluations {
-        if let Some(other) = stated
-            .evaluations
-            .iter()
-            .find(|other| other.id == evaluation.id)
-        {
-            evaluation.status = other.status;
-        }
-    }
-    for scope in &mut design.scopes {
-        if let Some(other) = stated
-            .scopes
-            .iter()
-            .find(|other| other.definition == scope.definition)
-        {
-            for state in &mut scope.current {
-                if let Some(other) = other.current.iter().find(|other| other.at == state.at) {
-                    state.status = other.status;
-                }
-            }
-        }
     }
 }
 
@@ -341,112 +334,36 @@ impl Replacement {
 }
 
 impl Change {
+    /// Whether `read`, the parameter as the written archive states it, holds
+    /// the edit. `records` are the stored records of that archive.
     fn reads_back(
         &self,
-        read: Option<&Legacy>,
-        projected: Option<&DesignParameter>,
-        names: &BTreeMap<&ParameterId, &str>,
+        read: Option<&DesignParameter>,
+        records: &BTreeMap<ParameterId, &Native>,
         tolerances: &cadmpeg_ir::units::Tolerances,
     ) -> bool {
         let Some(read) = read else {
             return false;
         };
-        let definition = self.definition.as_ref().is_none_or(|expected| {
-            projected.is_some_and(|parameter| &parameter.definition == expected)
-                || (printed_expression(expected, &|id| names.get(id).copied()).as_deref()
-                    == Some(read.expression.as_str())
-                    && crate::writer::generate::design::parameters::reference_ids(expected)
-                        == read.dependencies.iter().collect())
-        });
-        let expression = self
-            .expression
-            .as_ref()
-            .is_none_or(|expected| &read.expression == expected);
-        let value = self.value.as_ref().is_none_or(|expected| {
-            projected.is_some_and(|parameter| {
-                parameter.value.as_ref().is_some_and(|actual| {
-                    let (actual_cache, expected_cache) = (
-                        legacy_value(actual, &parameter.kind),
-                        legacy_value(expected, &parameter.kind),
-                    );
-                    match (actual_cache.as_ref(), expected_cache.as_ref()) {
-                        (Some(actual), Some(expected)) => agree(expected, actual, tolerances),
-                        _ => actual == expected,
-                    }
-                })
-            })
-        });
-        let cache = self.cache.as_ref().is_none_or(|expected| {
-            read.value
-                .as_ref()
-                .is_some_and(|actual| agree(expected, actual, tolerances))
-        });
-        let dependencies = self.dependencies.as_ref().is_none_or(|expected| {
-            read.dependencies.iter().eq(expected.iter())
-                || (read.dependencies.iter().count() == expected.len()
-                    && read.dependencies.iter().all(|id| expected.contains(id)))
-        });
-        definition && expression && value && cache && dependencies
-    }
-}
-
-fn changes(baseline: &CadIr, target: &CadIr) -> BTreeMap<ParameterId, Change> {
-    let mut changes = BTreeMap::<_, Change>::new();
-    let old = baseline
-        .model
-        .parameters
-        .iter()
-        .map(|p| (&p.id, p))
-        .collect::<BTreeMap<_, _>>();
-    for parameter in &target.model.parameters {
-        let before = old.get(&parameter.id).copied();
-        let expression = before.is_none_or(|before| before.expression != parameter.expression);
-        let cache = parameter
-            .value
-            .as_ref()
-            .filter(|value| before.and_then(|before| before.value.as_ref()) != Some(*value));
-        let dependencies =
-            before.is_none_or(|before| before.dependencies != parameter.dependencies);
-        if expression || cache.is_some() || dependencies {
-            changes.insert(
-                parameter.id.clone(),
-                Change {
-                    expression: (expression || dependencies).then(|| parameter.expression.clone()),
-                    cache: cache.cloned(),
-                    dependencies: dependencies
-                        .then(|| parameter.dependencies.iter().cloned().collect()),
-                    ..Default::default()
-                },
-            );
-        }
-    }
-    let old = baseline
-        .design
-        .parameters
-        .iter()
-        .map(|p| (&p.id, p))
-        .collect::<BTreeMap<_, _>>();
-    for parameter in &target.design.parameters {
-        let before = old.get(&parameter.id).copied();
-        let definition = before.is_none_or(|before| before.definition != parameter.definition);
-        let value = parameter
-            .value
-            .as_ref()
-            .filter(|value| before.and_then(|before| before.value.as_ref()) != Some(*value));
-        if definition || value.is_some() {
-            let change = changes.entry(parameter.id.clone()).or_default();
-            if definition {
-                change.expression = None;
-                change.dependencies = None;
-                change.definition = Some(parameter.definition.clone());
+        let Self { parameter, .. } = self;
+        let expression = !self.expression || read.definition == parameter.definition || {
+            let name = |id: &ParameterId| Some(records.get(id)?.name());
+            let text = records.get(&parameter.id).map(|record| record.expression());
+            text.is_some()
+                && printed_expression(&parameter.definition, &name).as_deref() == text
+                && reference_ids(&parameter.definition) == reference_ids(&read.definition)
+        };
+        let value = !self.value || {
+            let cache = |parameter: &DesignParameter| {
+                legacy_value(parameter.value.as_ref()?, &parameter.kind)
+            };
+            match (cache(read), cache(parameter)) {
+                (Some(read), Some(stated)) => agree(&stated, &read, tolerances),
+                _ => read.value == parameter.value,
             }
-            if let Some(value) = value {
-                change.value = Some(value.clone());
-                change.cache = legacy_value(value, &parameter.kind);
-            }
-        }
+        };
+        expression && value
     }
-    changes
 }
 
 fn replacement(
@@ -456,7 +373,7 @@ fn replacement(
     id: &ParameterId,
     change: &Change,
     records: &BTreeMap<ParameterId, &Native>,
-    before: Option<&Legacy>,
+    before: Option<&DesignParameter>,
 ) -> Option<Replacement> {
     let start = usize::try_from(record.byte_offset()).ok()?;
     let end = next_indexed_record_offset(bulk, start.checked_add(11)?).unwrap_or(bulk.len());
@@ -465,31 +382,33 @@ fn replacement(
     if parsed.id != record.id {
         return None;
     }
-    let expression = match &change.definition {
-        Some(definition) => {
-            let scope = native_stream(&record.id)?;
-            let name = |id: &ParameterId| {
-                let parameter = records.get(id)?;
-                (native_stream(&parameter.id) == Some(scope)).then(|| parameter.name())
-            };
-            printed_expression(definition, &name)
-        }
-        None => change.expression.clone(),
+    let expression = if change.expression {
+        let scope = native_stream(&record.id)?;
+        let name = |id: &ParameterId| {
+            let parameter = records.get(id)?;
+            (native_stream(&parameter.id) == Some(scope)).then(|| parameter.name())
+        };
+        printed_expression(&change.parameter.definition, &name)
+    } else {
+        None
     };
-    let cache = change.cache.as_ref().and_then(|value| {
-        let current = before?.value.as_ref()?;
-        if std::mem::discriminant(value) != std::mem::discriminant(current) {
+    let cache =
+        |parameter: &DesignParameter| legacy_value(parameter.value.as_ref()?, &parameter.kind);
+    let cache = change.value.then(|| {
+        let value = cache(&change.parameter)?;
+        if std::mem::discriminant(&value) != std::mem::discriminant(&cache(before?)?) {
             return None;
         }
-        let stored = database_value(value)?;
+        let stored = database_value(&value)?;
         let at = usize::try_from(parsed.evaluated_value_offset()).ok()?;
         let range = at..at.checked_add(size_of::<f64>())?;
         Some(Field {
             range,
-            bytes: stored.to_le_bytes().to_vec(),
-            value: value.clone(),
+            bytes: (stored + 0.0).to_le_bytes().to_vec(),
+            value,
         })
     });
+    let cache = cache.flatten();
     let expression = if let Some(text) = expression {
         let at = usize::try_from(parsed.expression_offset()).ok()?;
         let end = at.checked_add(parsed.expression().encode_utf16().count().checked_mul(2)?)?;
@@ -585,7 +504,7 @@ pub(super) fn active_edits(target: &CadIr, baseline: &CadIr) -> Option<Rebased> 
 pub(super) fn keep_unwritten_overrides(
     rebased: &mut Rebased,
     target: &CadIr,
-    written: &BTreeSet<ParameterId>,
+    written: &BTreeMap<ParameterId, Written>,
 ) {
     let rows = target
         .design
@@ -596,7 +515,7 @@ pub(super) fn keep_unwritten_overrides(
     for id in rebased
         .parameters
         .keys()
-        .filter(|id| !written.contains(*id))
+        .filter(|id| !written.contains_key(*id))
     {
         for row in &mut rebased.ir.design.configurations {
             match rows[&row.id].overrides.parameters.get(id) {
@@ -611,122 +530,5 @@ pub(super) fn keep_unwritten_overrides(
     }
 }
 
-pub(super) fn adopt(supported: &mut CadIr, target: &CadIr) {
-    let model = target
-        .model
-        .parameters
-        .iter()
-        .map(|p| (&p.id, p))
-        .collect::<BTreeMap<_, _>>();
-    let known = supported
-        .model
-        .parameters
-        .iter()
-        .map(|p| p.id.clone())
-        .collect::<BTreeSet<_>>();
-    for parameter in &mut supported.model.parameters {
-        if let Some(stated) = model.get(&parameter.id) {
-            parameter.expression.clone_from(&stated.expression);
-            parameter.value.clone_from(&stated.value);
-            parameter.dependencies.clone_from(&stated.dependencies);
-        }
-    }
-    supported.model.parameters.extend(
-        target
-            .model
-            .parameters
-            .iter()
-            .filter(|parameter| !known.contains(&parameter.id))
-            .cloned(),
-    );
-    let design = target
-        .design
-        .parameters
-        .iter()
-        .map(|p| (&p.id, p))
-        .collect::<BTreeMap<_, _>>();
-    let stale = !supported.design.scopes.eq(&target.design.scopes)
-        || !supported.design.evaluations.eq(&target.design.evaluations)
-        || !supported.design.sketches.eq(&target.design.sketches)
-        || !supported
-            .design
-            .spatial_sketches
-            .eq(&target.design.spatial_sketches);
-    if stale {
-        let mut replay = supported.clone();
-        for parameter in &supported.design.parameters {
-            let Some(stated) = design
-                .get(&parameter.id)
-                .filter(|stated| stated.definition != parameter.definition)
-            else {
-                continue;
-            };
-            if let ParameterDefinition::Expression(expression) = &stated.definition {
-                if let Ok(mut editor) =
-                    replay.edit(&cadmpeg_ir::report::strictness::Strictness::default())
-                {
-                    // Only matching derived state can be adopted below.
-                    drop(editor.set_parameter_expression(&parameter.id, expression.clone()));
-                }
-            }
-        }
-        if replay.design.scopes == target.design.scopes {
-            supported.design.scopes = replay.design.scopes;
-        }
-        if replay.design.evaluations == target.design.evaluations {
-            supported.design.evaluations = replay.design.evaluations;
-        }
-        if replay.design.sketches == target.design.sketches {
-            supported.design.sketches = replay.design.sketches;
-        }
-        if replay.design.spatial_sketches == target.design.spatial_sketches {
-            supported.design.spatial_sketches = replay.design.spatial_sketches;
-        }
-    }
-    let known = supported
-        .design
-        .parameters
-        .iter()
-        .map(|p| p.id.clone())
-        .collect::<BTreeSet<_>>();
-    for parameter in &mut supported.design.parameters {
-        if let Some(stated) = design.get(&parameter.id) {
-            parameter.definition.clone_from(&stated.definition);
-            parameter.value.clone_from(&stated.value);
-        }
-    }
-    supported.design.parameters.extend(
-        target
-            .design
-            .parameters
-            .iter()
-            .filter(|parameter| !known.contains(&parameter.id))
-            .cloned(),
-    );
-}
-
 #[cfg(test)]
 mod tests;
-
-fn decode_retained_source(
-    ctx: &DecodeContext<'_>,
-    image: &[u8],
-) -> Result<DecodeResult, CodecError> {
-    use cadmpeg_ir::codec::CodecBackend;
-    let arena = DecodeArena::new();
-    ctx.with_arena(&arena, |ctx| {
-        let root = ctx.open_input(image, "F3D staged archive")?;
-        let scan = crate::container::scan_for_write(ctx, root)?;
-        let decoded = ctx.run_part(|| crate::decode::decode_scanned(ctx, &scan))??;
-        DecodeResult::from_decoded_without_digests(
-            ctx,
-            decoded,
-            <crate::F3dCodec as CodecBackend>::FORMAT,
-            &cadmpeg_ir::report::strictness::Strictness::default(),
-        )
-        .map_err(|error| match error {
-            cadmpeg_ir::codec::DecodeFailure::Codec(error) => error,
-            other => CodecError::malformed(format!("staged archive decode refused: {other}")),
-        })
-    })
-}

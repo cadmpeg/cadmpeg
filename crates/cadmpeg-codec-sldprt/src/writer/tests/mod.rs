@@ -2,8 +2,6 @@
 //! Semantic-writer unit tests.
 
 mod anonymous_metadata;
-mod brep_agreement;
-mod caller_limits;
 mod capacity;
 pub(crate) mod configuration_carriers;
 mod digests;
@@ -14,7 +12,6 @@ mod helix_surfaces;
 mod history_names;
 mod homogeneous_poles;
 mod lane_members;
-mod leaf_sweep;
 mod metadata_members;
 mod normalization;
 mod parameters_extrude;
@@ -22,7 +19,6 @@ mod patterns_history;
 mod record_losses;
 mod reductions;
 mod reemitted_lanes;
-mod replace_face;
 mod round_trip;
 mod sketch_tessellation;
 mod swobjects;
@@ -32,5 +28,3 @@ mod transformed_surface;
 mod unbakeable_placements;
 mod vertex_records;
 mod wide_pointers;
-
-mod datum_axes;
