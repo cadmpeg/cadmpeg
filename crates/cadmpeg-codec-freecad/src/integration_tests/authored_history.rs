@@ -468,7 +468,10 @@ fn authored_core_product_keeps_primitive_dimensions_and_results() {
             .occurrences
             .iter()
             .find(|occurrence| {
-                occurrence.native_ref.as_deref()
+                occurrence
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
                     == Some(crate::native::native_id("object", name).as_str())
             })
             .unwrap()
@@ -494,7 +497,8 @@ fn authored_core_product_keeps_primitive_dimensions_and_results() {
         .find(|occurrence| {
             occurrence
                 .native_ref
-                .as_deref()
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
                 .is_some_and(|id| id.ends_with("#Occurrence"))
         })
         .unwrap();

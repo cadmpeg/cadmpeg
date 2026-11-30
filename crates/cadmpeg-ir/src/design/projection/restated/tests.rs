@@ -220,7 +220,7 @@ fn sketch_fixture() -> CadIr {
                 native_ref: model
                     .native_ref
                     .as_deref()
-                    .and_then(crate::design::projection::native_identity),
+                    .and_then(crate::native::native_record_id),
             }
         })
         .collect::<Vec<_>>();

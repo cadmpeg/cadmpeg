@@ -158,7 +158,11 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
             .occurrences
             .iter()
             .find(|occurrence| {
-                occurrence.native_ref.as_deref() == Some(native.as_str())
+                occurrence
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(native.as_str())
                     && !occurrence.id.as_str().ends_with(":container")
             })
             .unwrap_or_else(|| panic!("{:?}", ir.model.occurrences))
@@ -170,7 +174,13 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
         .model
         .product_definitions
         .iter()
-        .find(|definition| definition.native_ref.as_deref() == Some("fcstd:native:object#Assembly"))
+        .find(|definition| {
+            definition
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("fcstd:native:object#Assembly")
+        })
         .unwrap()
         .id
         .clone();
@@ -180,7 +190,10 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
     assert_eq!(feature.suppressed, Some(Dimension::Literal(true)));
     assert_eq!(feature.component.as_ref(), Some(&assembly));
     assert_eq!(
-        feature.native_ref.as_deref(),
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("fcstd:native:object#Hinge")
     );
     // FreeCAD turns and slides joints about the connector frame's z axis;
@@ -522,7 +535,11 @@ fn joint_values_follow_what_the_joint_type_uses() {
         .occurrences
         .iter()
         .find(|occurrence| {
-            occurrence.native_ref.as_deref() == Some("fcstd:native:object#Bracket")
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("fcstd:native:object#Bracket")
                 && !occurrence.id.as_str().ends_with(":container")
         })
         .unwrap()
@@ -566,7 +583,11 @@ fn joint_values_follow_what_the_joint_type_uses() {
                 .occurrences
                 .iter()
                 .find(|occurrence| {
-                    occurrence.native_ref.as_deref() == Some("fcstd:native:object#Pin")
+                    occurrence
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
+                        == Some("fcstd:native:object#Pin")
                         && !occurrence.id.as_str().ends_with(":container")
                 })
                 .unwrap()
@@ -998,7 +1019,13 @@ fn a_direct_joint_reference_picks_the_primary_occurrence_of_a_listed_link() {
         .model
         .occurrences
         .iter()
-        .filter(|occurrence| occurrence.native_ref.as_deref() == Some("fcstd:native:object#Pin"))
+        .filter(|occurrence| {
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("fcstd:native:object#Pin")
+        })
         .map(|occurrence| occurrence.id.as_str())
         .collect::<BTreeSet<_>>();
     let primary = "fcstd:model:occurrence#Pin:instance";

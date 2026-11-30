@@ -220,7 +220,7 @@ fn the_same_solidworks_scalar_is_carried_in_canonical_units() {
     design.native_ref = model
         .native_ref
         .as_deref()
-        .and_then(crate::design::projection::native_identity);
+        .and_then(crate::native::native_record_id);
     assert!(cut(&model, &design).is_empty());
 
     design.value = Some(ParameterValue::Number(FiniteReal::new(0.012).unwrap()));

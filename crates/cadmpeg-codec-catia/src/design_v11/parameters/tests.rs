@@ -72,7 +72,13 @@ fn a_literal_parameter_holds_its_stored_value() {
     assert_eq!(thickness.owner, None);
     assert_eq!(thickness.unit, None);
     let legacy = &result.ir().model.parameters[0];
-    assert_eq!(thickness.native_ref, legacy.native_ref);
+    assert_eq!(
+        thickness.native_ref,
+        legacy
+            .native_ref
+            .clone()
+            .and_then(cadmpeg_ir::native::native_record_id)
+    );
 }
 
 /// A user parameter takes its rank in the stored order of the user

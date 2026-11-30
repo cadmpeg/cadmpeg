@@ -182,7 +182,7 @@ pub(crate) fn resolve_targets(ir: &mut CadIr) {
             let target = PmiTarget::Occurrence {
                 occurrence: occurrence.id.clone(),
             };
-            (occurrence.native_ref.as_deref(), target)
+            (occurrence.native_ref.as_ref().map(Identity::as_str), target)
         }),
     );
     claim(
@@ -191,7 +191,7 @@ pub(crate) fn resolve_targets(ir: &mut CadIr) {
             let target = PmiTarget::Product {
                 product: product.id.clone(),
             };
-            (product.native_ref.as_deref(), target)
+            (product.native_ref.as_ref().map(Identity::as_str), target)
         }),
     );
     claim(
@@ -200,7 +200,7 @@ pub(crate) fn resolve_targets(ir: &mut CadIr) {
             let target = PmiTarget::Feature {
                 feature: feature.id.clone(),
             };
-            (feature.native_ref.as_deref(), target)
+            (feature.native_ref.as_ref().map(Identity::as_str), target)
         }),
     );
     let shown = ir

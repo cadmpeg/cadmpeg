@@ -21,6 +21,7 @@ use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
 use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, ScaleFrom};
 use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::ids::{Identity, PmiId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::pmi::display::LineDirections;
 use cadmpeg_ir::pmi::{
     AngleSelection, DimensionDisplay, MeasuredAlong, MeasuredIn, Placement, PmiAnnotation,
@@ -864,7 +865,7 @@ impl Reader<'_, '_> {
                     Some(name.clone()),
                     media_type(name),
                     AssetContent::Embedded { data },
-                    Some(entry),
+                    native_record_id(entry),
                 );
                 stated.insert(id, asset.map_err(CodecError::malformed)?);
             }

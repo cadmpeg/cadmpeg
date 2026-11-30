@@ -59,7 +59,10 @@ fn a_closed_chain_that_introduces_another_key_leaves_the_base_native() {
     assert!(ir.model.feature_result_topologies.is_empty());
     assert!(ir.model.history_bodies.is_empty());
     assert_eq!(
-        ir.design.scopes[0].current[0].native_ref.as_deref(),
+        ir.design.scopes[0].current[0]
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("inventor:history:state#2")
     );
     assert!(ir.model.features.iter().all(|feature| matches!(

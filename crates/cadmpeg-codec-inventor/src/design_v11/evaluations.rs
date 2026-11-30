@@ -26,6 +26,7 @@ use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{HistoryBodyId, ProductDefinitionId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{CadIr, SourceFidelity, UnknownRecord};
 use serde::Serialize;
@@ -300,7 +301,7 @@ pub(crate) fn project(
             of: Evaluated::State(position),
             status: EvaluationStatus::Current,
             content: Some(StateContent { base, delta }),
-            native_ref: Some(native_ref),
+            native_ref: native_record_id(native_ref),
         });
         base = StateBase::Evaluation(id);
         records = &state.geometry;
@@ -312,7 +313,7 @@ pub(crate) fn project(
             .first_mut()
             .and_then(|scope| scope.current.first_mut())
         {
-            current.native_ref = Some(record.id.clone());
+            current.native_ref = native_record_id(record.id.clone());
         }
     }
     if !native.is_empty() {
@@ -535,7 +536,7 @@ fn place<'a>(
             .features
             .binary_search_by(|item| item.id.cmp(id))
             .ok()?;
-        let native = ir.design.features[feature].native_ref.as_deref()?;
+        let native = ir.design.features[feature].native_ref.as_ref()?.as_str();
         let mut rows = bindings
             .iter()
             .filter(|row| row.feature == native && row.binding == Binding::Bound);

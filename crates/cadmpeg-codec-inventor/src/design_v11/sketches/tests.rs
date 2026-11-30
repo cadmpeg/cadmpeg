@@ -184,7 +184,10 @@ fn project_reads(ir: &mut CadIr, constraints: Vec<crate::sketch::read::ReadConst
     assert_eq!(ir.design.sketches[0].owner, model.features[0].id);
     assert_eq!(
         ir.design.sketches[0].native_ref,
-        model.sketches[0].native_ref
+        model.sketches[0]
+            .native_ref
+            .clone()
+            .and_then(cadmpeg_ir::native::native_record_id)
     );
 }
 
@@ -618,7 +621,13 @@ fn endpoint_records_without_point_entities_are_stated_as_points() {
         .design
         .sketch_entities
         .iter()
-        .filter(|entity| entity.native_ref.as_deref() == Some("inventor:pmdc:point#corner"))
+        .filter(|entity| {
+            entity
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("inventor:pmdc:point#corner")
+        })
         .collect::<Vec<_>>();
     let [corner] = corner.as_slice() else {
         panic!("one point carries the shared record: {corner:#?}");
@@ -685,7 +694,13 @@ fn decoded_open_spline_carries_both_endpoint_records() {
             .design
             .sketch_entities
             .iter()
-            .find(|entity| entity.native_ref.as_ref() == Some(reference))
+            .find(|entity| {
+                entity
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(reference.as_str())
+            })
             .expect("point for the decoded record");
         assert_eq!(
             point.definition,
@@ -733,7 +748,13 @@ fn conflicting_endpoint_positions_keep_the_unstated_role_charged() {
         .design
         .sketch_entities
         .iter()
-        .find(|point| point.native_ref.as_deref() == Some("inventor:pmdc:point#shared"))
+        .find(|point| {
+            point
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("inventor:pmdc:point#shared")
+        })
         .expect("shared point");
     assert_eq!(
         shared.roles,
@@ -782,7 +803,13 @@ fn repeated_block_placements_restate_both_pairs_of_ends() {
                 })
                 .expect("placed endpoint");
             assert_eq!(point.roles.len(), 1);
-            assert_eq!(point.native_ref.as_ref(), Some(record));
+            assert_eq!(
+                point
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str),
+                Some(record.as_str())
+            );
             assert!(
                 matches!(&point.definition, EntityDefinition::Free(PlanarCurve::Point(at)) if at.u == u && at.v == 0.0)
             );

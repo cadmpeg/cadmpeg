@@ -28,7 +28,7 @@ use crate::sketches::{
 };
 use crate::units::{FinitePoint2, UnitVector2, UnitVector3};
 
-use super::native_identity;
+use crate::native::native_record_id;
 
 /// The planar curve of a decoded sketch geometry, where the geometry is a
 /// point, a line, a circle, an arc, an ellipse, a hyperbola, a parabola, or
@@ -355,7 +355,7 @@ pub fn driven_parameter(
         native_ref: parameters
             .iter()
             .find(|candidate| &candidate.id == parameter)
-            .and_then(|source| native_identity(source.native_ref.as_deref()?)),
+            .and_then(|source| native_record_id(source.native_ref.as_deref()?)),
     }
 }
 

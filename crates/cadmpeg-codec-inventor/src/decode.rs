@@ -5,6 +5,7 @@ mod presentation_native_projection;
 mod rse_native_projection;
 
 use cadmpeg_ir::annotations::StreamHandle;
+use cadmpeg_ir::native::native_record_id;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
@@ -2382,7 +2383,7 @@ fn project_preview_asset(
             data: cadmpeg_ir::assets::AssetData::new(data)
                 .ok_or_else(|| CodecError::Malformed("asset data must not be empty".into()))?,
         },
-        Some(native_id.to_owned()),
+        native_record_id(native_id.to_owned()),
     )
     .map_err(CodecError::Malformed)
 }

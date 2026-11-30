@@ -17,6 +17,7 @@ use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::nurbs::KnotVector;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::sketches::{
@@ -1287,7 +1288,7 @@ fn append_spreadsheet(
             column_widths.clone(),
             row_heights.clone(),
             merged_ranges.clone(),
-            native_ref.clone(),
+            native_ref.clone().and_then(native_record_id),
         )
         .map_err(CodecError::malformed)?,
     });

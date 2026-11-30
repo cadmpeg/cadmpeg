@@ -447,7 +447,13 @@ fn a_view_shows_the_occurrence_of_an_object_in_a_group() {
         .model
         .occurrences
         .iter()
-        .find(|occurrence| occurrence.native_ref.as_deref() == Some("fcstd:native:object#Grouped"))
+        .find(|occurrence| {
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("fcstd:native:object#Grouped")
+        })
         .expect("an occurrence");
     assert_eq!(
         definition(&result, "View")["shows"],
