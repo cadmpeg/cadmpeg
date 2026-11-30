@@ -13,7 +13,6 @@ use cadmpeg_ir::design::parameter::DimensionDisplay;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::evaluation::FeatureInputTopology;
 use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
@@ -64,8 +63,6 @@ pub(super) struct Typed<'a> {
     pub(super) named: Vec<(FeatureId, FeatureId)>,
     /// The fields of features whose value no record stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
-    /// The input topology of each typed edge flange.
-    pub(super) flange_inputs: Vec<FeatureInputTopology>,
 }
 
 /// The scope the typed records belong to, and what the decoder read of
@@ -153,8 +150,6 @@ pub(super) fn project<'a>(
     let sheet = sheet_metal::project(
         &mut timeline.features,
         &context,
-        stated,
-        scope.geometry,
         &scope.sheet,
     );
     let walls = sheet
@@ -232,7 +227,6 @@ pub(super) fn project<'a>(
         active,
         named,
         inferred: operations.inferred,
-        flange_inputs: sheet.inputs,
     })
 }
 

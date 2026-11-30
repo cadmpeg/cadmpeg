@@ -16,72 +16,46 @@ use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::evaluation::FeatureInputTopology;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::parameters::Entries;
 use super::swept::Context;
 use super::tree::Timeline;
 use super::{base_flange, edge_flange};
-use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::base_flanges::BaseFlange;
 use crate::resolved_features::edge_flanges::EdgeFlange;
-use crate::resolved_features::template_dimensions::{self, TemplateDimensions};
+use crate::resolved_features::template_dimensions;
 
 /// What the sheet-metal features are typed from besides the timeline.
 pub(super) struct Inputs<'a> {
     pub(super) base_flanges: &'a [BaseFlange],
     pub(super) edge_flanges: &'a [EdgeFlange],
     pub(super) rules: &'a [SheetMetalRule],
-    pub(super) templates: &'a [TemplateDimensions],
-    /// The decoder's feature of each timeline feature.
-    pub(super) model_features: &'a [cadmpeg_ir::features::Feature],
 }
 
-/// What typing the base flanges and the edge flanges states.
+/// What typing the base flanges states.
 #[derive(Default)]
 pub(super) struct Typed {
-    /// The quantity of each parameter a wall or a flange binds.
+    /// The quantity of each parameter a wall binds.
     pub(super) bound: Vec<(ParameterId, Quantity)>,
     pub(super) notes: Vec<LossNote>,
-    /// The input topology of each typed flange.
-    pub(super) inputs: Vec<FeatureInputTopology>,
 }
 
-/// Type the base flanges that start a sheet, then the edge flanges that grow
-/// from their edges.
+/// Type the base flanges that start a sheet, and name the base flange that
+/// each edge flange follows. The edge flanges themselves are typed once the
+/// design parameters exist ([`edge_flange::project`]).
 pub(super) fn project(
     features: &mut [Feature],
     context: &Context<'_>,
-    stated: &DesignRead,
-    geometry: &Topology,
     inputs: &Inputs<'_>,
 ) -> Typed {
     let walls = base_flange::project(features, context, inputs);
-    let flanges = edge_flange::project(
-        features,
-        context,
-        stated,
-        &edge_flange::Brep {
-            surfaces: &geometry.surfaces,
-            faces: &geometry.faces,
-            loops: &geometry.loops,
-            coedges: &geometry.coedges,
-            edges: &geometry.edges,
-            vertices: &geometry.vertices,
-            points: &geometry.points,
-        },
-        inputs,
-    );
+    edge_flange::name(features, context, inputs.edge_flanges, inputs.base_flanges);
     let mut out = Typed::default();
     out.bound.extend(walls.bound);
-    out.bound.extend(flanges.bound);
     out.notes.extend(base_flange::note(&walls.unprojected));
-    out.notes.extend(edge_flange::note(&flanges.unprojected));
-    out.inputs = flanges.inputs;
     out
 }
 

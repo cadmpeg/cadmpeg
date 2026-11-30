@@ -243,3 +243,21 @@ fn a_sweep_section_owner_that_depends_on_the_sweep_keeps_the_stored_order() {
     assert!(!order(&mut features));
     assert_eq!([features[0].ordinal, features[1].ordinal], before);
 }
+
+#[test]
+fn a_dependency_on_a_later_feature_moves_that_feature_before_its_consumer() {
+    let mut features = sweep_then_sketch_owners(2);
+    let producer = features[2].id.clone();
+    features[0].dependencies.insert(producer);
+    assert!(order(&mut features));
+    assert!(features[2].ordinal < features[0].ordinal);
+    for feature in &features {
+        for dependency in &feature.dependencies {
+            let source = features
+                .iter()
+                .find(|candidate| &candidate.id == dependency)
+                .expect("the dependency is a feature");
+            assert!(source.ordinal < feature.ordinal);
+        }
+    }
+}

@@ -352,8 +352,6 @@ pub(crate) fn project(
             base_flanges: &base_flanges,
             edge_flanges: &edge_flanges,
             rules: &sheet_metal_rules,
-            templates: &templates,
-            model_features: &ir.model.features,
         },
     };
     let state = |timeline: &mut tree::Timeline| {
@@ -384,9 +382,6 @@ pub(crate) fn project(
     losses.extend(typed.sketch_notes);
     losses.extend(typed.operations);
     let mut sketches = typed.sketches;
-    ir.model
-        .feature_input_topologies
-        .extend(typed.flange_inputs);
     let names = typed.names;
     let inferred = typed.inferred;
     let group = group(std::mem::take(&mut sketches.outside));
@@ -423,6 +418,33 @@ pub(crate) fn project(
         &ir.tolerances,
     ));
     losses.extend(equations::link(&mut parameters, &linking));
+    let flanges = edge_flange::project(
+        &mut timeline.features,
+        &edge_flange::Brep {
+            surfaces: &ir.geometry.surfaces,
+            faces: &ir.geometry.faces,
+            loops: &ir.geometry.loops,
+            coedges: &ir.geometry.coedges,
+            edges: &ir.geometry.edges,
+            vertices: &ir.geometry.vertices,
+            points: &ir.geometry.points,
+        },
+        &edge_flange::Inputs {
+            edge_flanges: &edge_flanges,
+            rules: &sheet_metal_rules,
+            templates: &templates,
+            parameters: &parameters,
+            model_features: &ir.model.features,
+            histories,
+            entries: &entries,
+            entities: &sketches.entities,
+            stated: read,
+        },
+    );
+    losses.extend(edge_flange::note(&flanges.unprojected));
+    ir.model
+        .feature_input_topologies
+        .extend(flanges.inputs);
     let design_features = timeline
         .features
         .iter()

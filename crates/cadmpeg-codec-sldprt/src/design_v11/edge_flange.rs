@@ -23,8 +23,10 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue as DesignValue};
 use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picks, Witness};
-use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalEdgeGeometry};
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::selections::DistinctMembers;
@@ -37,13 +39,13 @@ use cadmpeg_ir::units::UnitVector3;
 pub(super) use self::sheet::Brep;
 use self::sheet::{Sheet, Vec3};
 use super::sketch::{pick, selection};
-use super::sheet_metal::Inputs;
+use super::parameters::Entries;
 use super::swept::Context;
-use crate::design_read::parameters::ParameterValue;
 use crate::design_read::DesignRead;
 use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
 use crate::resolved_features::base_flanges::BaseFlange;
 use crate::resolved_features::edge_flanges::{Datum, EdgeFlange, Position};
+use crate::resolved_features::template_dimensions::TemplateDimensions;
 
 mod sheet;
 
@@ -66,8 +68,6 @@ const NEUTRAL_KINDS: [&str; 5] = [
 /// What typing the edge flanges states.
 #[derive(Default)]
 pub(super) struct EdgeFlanges {
-    /// The quantity of each parameter a flange binds.
-    pub(super) bound: HashMap<ParameterId, Quantity>,
     /// The edge flanges left native, with the reason.
     pub(super) unprojected: Vec<(FeatureId, &'static str)>,
     /// The input topology of each typed flange: its picked edge.
@@ -108,21 +108,62 @@ fn producer(
 /// The typed flange of one native edge flange.
 struct Built {
     flange: Flange,
-    bound: Vec<(ParameterId, Quantity)>,
     input: FeatureInputTopology,
+}
+
+/// Name, for each native edge flange, the base flange that precedes it in
+/// creation order, so that the regeneration order lists the base flange
+/// first.
+pub(super) fn name(
+    features: &[Feature],
+    context: &Context<'_>,
+    flanges: &[EdgeFlange],
+    bases: &[BaseFlange],
+) {
+    let sources = sources(context.read.histories);
+    for flange in flanges {
+        let Some(consumer) = features
+            .iter()
+            .find(|feature| feature.native_ref.as_deref() == Some(flange.feature.as_str()))
+        else {
+            continue;
+        };
+        if let Some(producer) = producer(features, flange, bases, &sources) {
+            if producer != consumer.id {
+                context.name(&producer, &consumer.id);
+            }
+        }
+    }
+}
+
+/// What the projection reads besides the timeline and the final B-rep.
+pub(super) struct Inputs<'a> {
+    pub(super) edge_flanges: &'a [EdgeFlange],
+    /// The sheet-metal rules of the templates.
+    pub(super) rules: &'a [SheetMetalRule],
+    /// The dimensions the templates state.
+    pub(super) templates: &'a [TemplateDimensions],
+    /// The design parameters, whose values and kinds the dimensions of a
+    /// flange state.
+    pub(super) parameters: &'a [DesignParameter],
+    /// The decoder's feature of each timeline feature.
+    pub(super) model_features: &'a [cadmpeg_ir::features::Feature],
+    pub(super) histories: &'a [crate::records::FeatureHistory],
+    pub(super) entries: &'a Entries<'a>,
+    /// The entities of the sketches the design states.
+    pub(super) entities: &'a [SketchEntity<Planar>],
+    /// What the decoder read of the sketches.
+    pub(super) stated: &'a DesignRead,
 }
 
 /// Type each native edge flange of `features` whose edge, height, angle and
 /// bend the object stream and the final B-rep state.
 pub(super) fn project(
     features: &mut [Feature],
-    context: &Context<'_>,
-    stated: &DesignRead,
     brep: &Brep<'_>,
     inputs: &Inputs<'_>,
 ) -> EdgeFlanges {
     let mut out = EdgeFlanges::default();
-    let sources = sources(context.read.histories);
     for flange in inputs.edge_flanges {
         let Some(at) = features
             .iter()
@@ -136,12 +177,7 @@ pub(super) fn project(
         ) {
             continue;
         }
-        if let Some(producer) = producer(features, flange, inputs.base_flanges, &sources) {
-            if producer != features[at].id {
-                context.name(&producer, &features[at].id);
-            }
-        }
-        match build(features, at, context, stated, brep, flange, inputs) {
+        match build(features, at, brep, flange, inputs) {
             Ok(built) => {
                 features[at].definition.operation =
                     FeatureOperation::SheetMetal(Box::new(SheetMetal {
@@ -149,7 +185,6 @@ pub(super) fn project(
                         native_options: NativeOptions::new(),
                         source_settings: NativeOptions::new(),
                     }));
-                out.bound.extend(built.bound);
                 out.inputs.push(built.input);
             }
             Err(reason) => out.unprojected.push((features[at].id.clone(), reason)),
@@ -158,42 +193,40 @@ pub(super) fn project(
     out
 }
 
-/// The length in millimetres that the decoder's parameter `id` states.
-fn length_of(stated: &DesignRead, id: &ParameterId) -> Option<f64> {
-    match stated
-        .parameters
-        .iter()
-        .find(|parameter| &parameter.id == id)?
-        .value
-        .as_ref()?
-    {
-        ParameterValue::Length(length) => Some(length.get()),
+/// The value of the design parameter `id` when its kind is `quantity`.
+fn quantity_of(
+    parameters: &[DesignParameter],
+    id: &ParameterId,
+    quantity: Quantity,
+) -> Option<f64> {
+    let parameter = parameters.iter().find(|parameter| &parameter.id == id)?;
+    if parameter.kind != Some(ValueKind::Quantity(quantity)) {
+        return None;
+    }
+    match parameter.value.as_ref()? {
+        DesignValue::Number(number) => Some(number.get()),
         _ => None,
     }
 }
 
-/// The angle in radians that the decoder's parameter `id` states.
-fn angle_of(stated: &DesignRead, id: &ParameterId) -> Option<f64> {
-    match stated
-        .parameters
-        .iter()
-        .find(|parameter| &parameter.id == id)?
-        .value
-        .as_ref()?
-    {
-        ParameterValue::Angle(angle) => Some(angle.get()),
-        _ => None,
-    }
+/// The length in millimetres that the design parameter `id` states.
+fn length_of(parameters: &[DesignParameter], id: &ParameterId) -> Option<f64> {
+    quantity_of(parameters, id, Quantity::LENGTH)
+}
+
+/// The angle in radians that the design parameter `id` states.
+fn angle_of(parameters: &[DesignParameter], id: &ParameterId) -> Option<f64> {
+    quantity_of(parameters, id, Quantity::ANGLE)
 }
 
 /// The corners, in millimetres, of the closed polygon that the line sketch
 /// `sketch` states as its one profile loop, and the unit normal of its plane.
 fn polygon(
-    context: &Context<'_>,
-    stated: &DesignRead,
+    inputs: &Inputs<'_>,
     sketch: &cadmpeg_ir::sketches::SketchId,
 ) -> Option<(Vec<Vec3>, Vec3)> {
-    let record = stated
+    let record = inputs
+        .stated
         .sketches
         .iter()
         .find(|record| &record.id == sketch)?;
@@ -209,7 +242,7 @@ fn polygon(
             sheet::add(sheet::scale(across, u), sheet::scale(up, v)),
         )
     };
-    let curves = super::profile_check::curves(sketch, context.entities).ok()?;
+    let curves = super::profile_check::curves(sketch, inputs.entities).ok()?;
     let [profile] = record.profiles.as_slice() else {
         return None;
     };
@@ -288,8 +321,6 @@ struct PickedEdge {
 /// creation order, that holds the flange's pick points.
 fn picked_edge(
     features: &[Feature],
-    context: &Context<'_>,
-    stated: &DesignRead,
     flange: &EdgeFlange,
     inputs: &Inputs<'_>,
 ) -> Result<PickedEdge, &'static str> {
@@ -299,7 +330,7 @@ fn picked_edge(
     let source = flange
         .source
         .ok_or("the flange's object identifier is not read")?;
-    let sources = sources(context.read.histories);
+    let sources = sources(inputs.histories);
     let source_of = |feature: &Feature| {
         feature
             .native_ref
@@ -351,7 +382,7 @@ fn picked_edge(
             NormalSide::Against => -thickness,
             NormalSide::Symmetric => continue,
         };
-        let Some((ring, normal)) = polygon(context, stated, sketch) else {
+        let Some((ring, normal)) = polygon(inputs, sketch) else {
             continue;
         };
         let Some(prism) = Sheet::new(&ring, sheet::scale(normal, along)) else {
@@ -390,12 +421,11 @@ fn picked_edge(
 fn build(
     features: &[Feature],
     at: usize,
-    context: &Context<'_>,
-    stated: &DesignRead,
     brep: &Brep<'_>,
     flange: &EdgeFlange,
     inputs: &Inputs<'_>,
 ) -> Result<Built, &'static str> {
+    let parameters = inputs.parameters;
     let feature = &features[at];
     let form = flange.form.ok_or("the flange's bend block is not read")?;
     let position = match form
@@ -420,22 +450,22 @@ fn build(
         .iter()
         .find(|candidate| candidate.native_ref.as_deref() == Some(bend_record))
         .ok_or("the flange's bend child is no member of the timeline")?;
-    let height = context
+    let height = inputs
         .entries
         .owned(&bend.id, "D7")
         .ok_or("the bend child states no flange length")?;
-    let angle = context
+    let angle = inputs
         .entries
         .owned(&bend.id, "D4")
         .ok_or("the bend child states no flange angle")?;
-    if !length_of(stated, height).is_some_and(|value| value > 0.0) {
+    if !length_of(parameters, height).is_some_and(|value| value > 0.0) {
         return Err("the flange length is not a stored positive length");
     }
-    if !angle_of(stated, angle).is_some_and(|value| value > 0.0 && value <= ANGLE_CEILING) {
+    if !angle_of(parameters, angle).is_some_and(|value| value > 0.0 && value <= ANGLE_CEILING) {
         return Err("the flange angle is not a stored angle in (0, 180] degrees");
     }
-    let picked = picked_edge(features, context, stated, flange, inputs)?;
-    let own_radius = context.entries.owned(&bend.id, "D1");
+    let picked = picked_edge(features, flange, inputs)?;
+    let own_radius = inputs.entries.owned(&bend.id, "D1");
     let template_radius = inputs
         .templates
         .iter()
@@ -443,7 +473,7 @@ fn build(
         .and_then(|item| item.radius)
         .map(|metres| metres * MM_PER_M);
     let radius = match own_radius {
-        Some(id) => length_of(stated, id),
+        Some(id) => length_of(parameters, id),
         None => template_radius,
     }
     .filter(|value| *value > 0.0)
@@ -464,13 +494,6 @@ fn build(
     let (input, edge_pick) = input_topology(&model_feature.id, picked.start, picked.end)
         .ok_or("the picked edge has no valid input topology")?;
     let edges = selection(vec![edge_pick])?;
-    let mut bound = vec![
-        (height.clone(), Quantity::LENGTH),
-        (angle.clone(), Quantity::ANGLE),
-    ];
-    if let Some(id) = own_radius {
-        bound.push((id.clone(), Quantity::LENGTH));
-    }
     Ok(Built {
         flange: Flange {
             edges,
@@ -487,7 +510,6 @@ fn build(
             position: Some(position),
             outline: None,
         },
-        bound,
         input,
     })
 }

@@ -69,3 +69,41 @@ fn the_note_names_each_flange_and_its_reason() {
     assert!(text.contains("1 sheet-metal edge flanges"));
     assert!(text.contains("#900:7 (no wall)"));
 }
+
+const STATED_LENGTH: f64 = 12.5;
+const STATED_ANGLE: f64 = 1.25;
+
+fn stated(id: &str, kind: serde_json::Value, value: f64) -> DesignParameter {
+    cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+        "id": id,
+        "scope": "sldprt:model:product-definition#root",
+        "name": "D7",
+        "kind": {"kind": "quantity", "value": kind},
+        "definition": {"kind": "expression", "value": {"kind": "neutral",
+            "value": {"text": "1", "refs": [], "measures": []}}},
+        "value": {"kind": "number", "value": value},
+        "native_options": {},
+        "source_settings": {},
+    }))
+    .expect("a design parameter")
+}
+
+#[test]
+fn a_dimension_reads_the_number_of_its_design_parameter_by_quantity() {
+    let length = stated(
+        "sldprt:model:parameter#900:7:0",
+        cadmpeg_core::json!({"length": 1, "mass": 0, "angle": 0, "time": 0}),
+        STATED_LENGTH,
+    );
+    let angle = stated(
+        "sldprt:model:parameter#900:7:1",
+        cadmpeg_core::json!({"length": 0, "mass": 0, "angle": 1, "time": 0}),
+        STATED_ANGLE,
+    );
+    let (length_id, angle_id) = (length.id.clone(), angle.id.clone());
+    let parameters = [length, angle];
+    assert_eq!(length_of(&parameters, &length_id), Some(STATED_LENGTH));
+    assert_eq!(angle_of(&parameters, &angle_id), Some(STATED_ANGLE));
+    assert_eq!(length_of(&parameters, &angle_id), None);
+    assert_eq!(angle_of(&parameters, &length_id), None);
+}
