@@ -131,10 +131,10 @@ impl<'a> DesignIndex<'a> {
     /// Whether the member's container is ordered, or does not state whether
     /// it is.
     pub(super) fn in_ordered(&self, key: MemberKey<'_>) -> bool {
-        matches!(
-            self.place(key),
-            Some((Container::Ordered { .. } | Container::Unstated { .. }, _))
-        )
+        match self.place(key) {
+            Some((container, _)) => !matches!(container, Container::Unordered { .. }),
+            None => self.records.members_unstated(),
+        }
     }
 
     /// The definition of the scope a member belongs to, through its

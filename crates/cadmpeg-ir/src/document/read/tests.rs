@@ -11,6 +11,8 @@ use crate::report::strictness::Strictness;
 use crate::report::Severity;
 use crate::CadIr;
 
+mod stand_ins;
+
 fn wire() -> (CadIr, Value) {
     let ir = unit_cube().unwrap();
     let value = json::to_value(&ir).unwrap();
@@ -61,38 +63,33 @@ fn an_unreadable_name_entry_leaves_the_other_names() {
         written["design"]["names"],
         json!([entry(faces[1].id.as_str(), "text")])
     );
-    assert_eq!(codes(&result.report), ["decode/record.unreadable"]);
+    assert_eq!(codes(&result.report), ["decode/record.undecoded"]);
 }
 
 #[test]
-fn removed_process_members_are_ignored_and_reported() {
+fn a_removed_root_member_is_ignored_and_reported() {
     let (ir, mut value) = wire();
-    value["scope"]["process"] = json!(true);
     value["process"] = json!({"setups": []});
     let read = read(value.to_string().as_bytes());
     assert_eq!(read.document, ir);
-    assert_eq!(
-        codes(&read.report),
-        ["read/member.ignored", "read/member.ignored"]
-    );
+    assert_eq!(codes(&read.report), ["read/member.ignored"]);
     let written = json::to_value(&read.document).unwrap();
     assert!(written.get("process").is_none());
-    assert!(written["scope"].get("process").is_none());
 }
 
 #[test]
-fn removed_product_members_are_ignored_and_reported() {
-    let (ir, mut value) = wire();
+fn removed_product_members_give_the_definition_up() {
+    let (_, mut value) = wire();
     let definition = &mut value["model"]["product_definitions"][0];
     definition["general_tolerance"] = json!({"linear": {"kind": "uniform"}});
     definition["generated_from"] = json!({"configuration": {"kind": "named", "value": "base"}});
     definition["representations"] = json!([]);
     definition["active"] = json!(false);
     let read = read(value.to_string().as_bytes());
-    assert_eq!(read.document, ir);
-    assert_eq!(codes(&read.report), vec!["read/member.ignored"; 4]);
+    assert_eq!(codes(&read.report), ["decode/record.undecoded"]);
     let written = json::to_value(&read.document).unwrap();
     let definition = &written["model"]["product_definitions"][0];
+    assert_eq!(definition["unstated"], json!("members"));
     for key in [
         "general_tolerance",
         "generated_from",
@@ -183,12 +180,11 @@ fn removed_view_presentations_are_ignored_with_a_report() {
 }
 
 #[test]
-fn a_member_spelled_in_another_case_is_read_and_an_unknown_member_is_left_out() {
+fn a_member_spelled_in_another_case_is_read_and_an_unknown_root_member_is_left_out() {
     let (ir, mut value) = wire();
     let point = points(&mut value)[0].as_object_mut().unwrap();
     let position = point.remove("position").unwrap();
     point.insert("Position".into(), position);
-    point.insert("extra".into(), json!(1));
     let root = value.as_object_mut().unwrap();
     let fragment = root.remove("fragment").unwrap();
     root.insert("Fragment".into(), fragment);
@@ -200,7 +196,6 @@ fn a_member_spelled_in_another_case_is_read_and_an_unknown_member_is_left_out() 
     assert_eq!(
         codes,
         [
-            "read/member.ignored",
             "read/member.ignored",
             "read/spelling.normalized",
             "read/spelling.normalized",
@@ -471,7 +466,13 @@ fn a_release_that_stops_on_an_error_keeps_the_records_it_dropped() {
         report: Vec::new(),
         parts: Vec::new(),
         part_entries: std::collections::BTreeMap::new(),
-        lost: vec![(point.as_str().to_owned(), 0)],
+        lost: vec![super::Lost {
+            id: Some(point.as_str().to_owned()),
+            path: "geometry.points".to_owned(),
+            spans: Vec::new(),
+            entry: 0,
+        }],
+        stood_in: std::collections::BTreeSet::new(),
         removed: crate::annotations::Removed::default(),
         read_dropped: std::collections::BTreeSet::new(),
         stop: None,
@@ -711,8 +712,8 @@ fn a_record_that_states_a_member_twice_retains_both_values() {
 }
 
 /// A record that holds an expression deeper than the bound of an expression
-/// is given up with its text retained, and the rest of the document is read
-/// (§2.5, §3.3).
+/// is stated in its stand-in with its text retained, and the rest of the
+/// document is read (§2.5, §3.3).
 #[test]
 fn a_record_past_the_expression_bound_is_given_up() {
     use crate::design::parameter::{DesignParameter, ParameterDefinition};
@@ -756,10 +757,19 @@ fn a_record_past_the_expression_bound_is_given_up() {
     let read = read(value.to_string().as_bytes());
 
     assert_eq!(codes(&read.report), ["decode/record.undecoded"]);
-    assert_eq!(
-        read.document.design.parameters[..],
-        ir.design.parameters[1..]
+    let mut expected = ir.design.parameters;
+    expected[0].kind = crate::design::units::ValueKind::Native(
+        cadmpeg_core::text::NonBlankString::new("cadir:unread").unwrap(),
     );
+    expected[0].definition =
+        ParameterDefinition::Expression(crate::design::expr::Expression::Source {
+            dialect: crate::design::expr::ExpressionDialect::Native(
+                cadmpeg_core::text::NonBlankString::new("synthetic").unwrap(),
+            ),
+            tokens: Vec::new(),
+            unplaced: Vec::new(),
+        });
+    assert_eq!(read.document.design.parameters, expected);
     assert_eq!(read.document.geometry, ir.geometry);
     let stubs = read.document.native_unknowns("cadir").unwrap();
     let retained = read.fidelity.retained_record(stubs[0].id.as_str()).unwrap();

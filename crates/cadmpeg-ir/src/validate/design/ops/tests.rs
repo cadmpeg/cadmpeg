@@ -1299,6 +1299,13 @@ fn a_sketch_is_owned_by_the_feature_that_holds_it() {
     assert_finding(&ir, "is no feature of the design");
     let mut ir = sketched();
     ir.design.sketches[0].owner = feature("fillet");
+    assert_no_finding_containing(&ir, "neither holds it as its operation nor names it");
+    let holder = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|f| f.id == feature("fillet"));
+    holder.unwrap().definition.operation = fillet(Vec::new(), Vec::new());
     assert_finding(&ir, "neither holds it as its operation nor names it");
     assert_finding(&ir, "which is no sketch it owns");
 }

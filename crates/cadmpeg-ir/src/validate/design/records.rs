@@ -351,6 +351,15 @@ impl<'a> DesignRecords<'a> {
         }
     }
 
+    /// Whether a marked record may hold a member that no record lists.
+    pub(in crate::validate) fn members_unstated(&self) -> bool {
+        self.scopes.values().any(|scope| scope.unstated.is_some())
+            || self
+                .containers
+                .values()
+                .any(|container| matches!(container, Container::Unstated { .. }))
+    }
+
     fn container_scopes(&self) -> &HashMap<&'a str, (&'a str, usize)> {
         self.container_scopes.get_or_init(|| {
             let mut scopes: HashMap<&'a str, (&'a str, usize)> = HashMap::new();

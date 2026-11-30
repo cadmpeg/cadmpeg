@@ -447,6 +447,14 @@ fn check_ownership(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
                 ),
             );
         }
+        if feature.unstated.is_some()
+            || matches!(
+                feature.definition.operation,
+                FeatureOperation::Unresolved { .. } | FeatureOperation::Native { .. }
+            )
+        {
+            continue;
+        }
         let sketch_feature = matches!(feature.definition.operation, FeatureOperation::Sketch(_));
         if block && !sketch_feature {
             error(
