@@ -1081,8 +1081,8 @@ fn ext11_uv_completion_runs_after_support_incidence_resolution() {
                 edit::replace(context, |previous| {
                     let mut sides = previous.sides().clone();
                     let range = previous.parameter_range().endpoints();
-                    let discontinuities =
-                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities().expect("stated discontinuities"));
+                    let stated =
+                        previous.discontinuities().map(cadmpeg_ir::scalar::FiniteReal::raw_lanes);
                     {
                         let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                             &mut sides;
@@ -1091,11 +1091,19 @@ fn ext11_uv_completion_runs_after_support_incidence_resolution() {
                             side.pcurve = None;
                         }
                     };
-                    cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                        sides,
-                        range,
-                        discontinuities,
-                    )
+                    match stated {
+                        Some(discontinuities) => {
+                            cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
+                                sides,
+                                range,
+                                discontinuities,
+                            )
+                        }
+                        None => cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(
+                            sides,
+                            range,
+                        ),
+                    }
                 })
                 .unwrap();
             });
@@ -1155,8 +1163,8 @@ fn analytic_uv_completion_fills_missing_intersection_support_lanes() {
                 edit::replace(context, |previous| {
                     let mut sides = previous.sides().clone();
                     let range = previous.parameter_range().endpoints();
-                    let discontinuities =
-                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities().expect("stated discontinuities"));
+                    let stated =
+                        previous.discontinuities().map(cadmpeg_ir::scalar::FiniteReal::raw_lanes);
                     {
                         let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                             &mut sides;
@@ -1165,11 +1173,19 @@ fn analytic_uv_completion_fills_missing_intersection_support_lanes() {
                             side.pcurve = None;
                         }
                     };
-                    cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                        sides,
-                        range,
-                        discontinuities,
-                    )
+                    match stated {
+                        Some(discontinuities) => {
+                            cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
+                                sides,
+                                range,
+                                discontinuities,
+                            )
+                        }
+                        None => cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(
+                            sides,
+                            range,
+                        ),
+                    }
                 })
                 .unwrap();
             });
@@ -1677,8 +1693,8 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
             edit::replace(context, |previous| {
                 let mut sides = previous.sides().clone();
                 let range = previous.parameter_range().endpoints();
-                let discontinuities =
-                    cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities().expect("stated discontinuities"));
+                let stated =
+                    previous.discontinuities().map(cadmpeg_ir::scalar::FiniteReal::raw_lanes);
                 {
                     let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                         &mut sides;
@@ -1688,7 +1704,10 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
                     (*context_sides)[1].surface = None;
                     (*context_sides)[1].pcurve = None;
                 };
-                cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(sides, range, discontinuities)
+                match stated {
+                    Some(discontinuities) => cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(sides, range, discontinuities),
+                    None => cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(sides, range),
+                }
             })
             .unwrap();
         });
@@ -1702,8 +1721,8 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
                 edit::replace(context, |previous| {
                     let mut sides = previous.sides().clone();
                     let range = previous.parameter_range().endpoints();
-                    let discontinuities =
-                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities().expect("stated discontinuities"));
+                    let stated =
+                        previous.discontinuities().map(cadmpeg_ir::scalar::FiniteReal::raw_lanes);
                     {
                         let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                             &mut sides;
@@ -1712,11 +1731,19 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
                             side.pcurve = None;
                         }
                     };
-                    cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                        sides,
-                        range,
-                        discontinuities,
-                    )
+                    match stated {
+                        Some(discontinuities) => {
+                            cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
+                                sides,
+                                range,
+                                discontinuities,
+                            )
+                        }
+                        None => cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(
+                            sides,
+                            range,
+                        ),
+                    }
                 })
                 .unwrap();
             });
@@ -1793,19 +1820,27 @@ fn support_uv_completion_fills_a_lane_beside_a_failed_lane() {
                 edit::replace(context, |previous| {
                     let mut sides = previous.sides().clone();
                     let range = previous.parameter_range().endpoints();
-                    let discontinuities =
-                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities().expect("stated discontinuities"));
+                    let stated =
+                        previous.discontinuities().map(cadmpeg_ir::scalar::FiniteReal::raw_lanes);
                     {
                         let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                             &mut sides;
 
                         (*context_sides)[0].pcurve = None;
                     };
-                    cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                        sides,
-                        range,
-                        discontinuities,
-                    )
+                    match stated {
+                        Some(discontinuities) => {
+                            cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
+                                sides,
+                                range,
+                                discontinuities,
+                            )
+                        }
+                        None => cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(
+                            sides,
+                            range,
+                        ),
+                    }
                 })
                 .unwrap();
             });
