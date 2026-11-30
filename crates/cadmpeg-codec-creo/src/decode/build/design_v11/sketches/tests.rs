@@ -274,6 +274,33 @@ fn a_relation_with_no_relation_of_the_vocabulary_stays_native() {
 }
 
 #[test]
+fn a_direction_row_over_a_point_stays_native() {
+    for (kind, name) in [
+        (
+            SectionRelationKind::Horizontal {
+                entity: id("joint"),
+            },
+            "creo:horizontal",
+        ),
+        (
+            SectionRelationKind::Vertical {
+                entity: id("joint"),
+            },
+            "creo:vertical",
+        ),
+    ] {
+        assert_eq!(
+            relation_of(&kind),
+            SketchRelation::Native {
+                kind: NonBlankString::new(name).expect("kind"),
+                operands: vec![Operand::Entity(id("joint"))],
+                values: Vec::new(),
+            }
+        );
+    }
+}
+
+#[test]
 fn a_native_relation_keeps_every_operand_the_section_states() {
     assert_eq!(
         relation_of(&SectionRelationKind::EqualDistance {

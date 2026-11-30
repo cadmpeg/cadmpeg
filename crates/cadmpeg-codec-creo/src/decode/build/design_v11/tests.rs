@@ -232,6 +232,13 @@ fn a_sketch_feature_states_the_stated_sketch_it_owns() {
     let stated = BTreeMap::from([(sketch.clone(), owner.clone())]);
     assert_eq!(
         operation(&feature, &owner, &stated).expect("sketch"),
+        FeatureOperation::Sketch(sketch.clone())
+    );
+    let unnamed = LegacyOperation::Sketch {
+        sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
+    };
+    assert_eq!(
+        operation(&unnamed, &owner, &stated).expect("sketch"),
         FeatureOperation::Sketch(sketch)
     );
     assert_eq!(

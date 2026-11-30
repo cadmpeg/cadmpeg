@@ -22,7 +22,7 @@ use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::{
     Feature as LegacyFeature, FeatureDefinition as LegacyDefinition, FeatureId,
-    FeatureOperation as LegacyOperation, UnresolvedFamily,
+    FeatureOperation as LegacyOperation, SketchFeatureBinding, UnresolvedFamily,
 };
 use cadmpeg_ir::ids::{BodyId, IdentityNamespace, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
@@ -31,6 +31,7 @@ use cadmpeg_ir::sketches::SketchId;
 
 use crate::container::ContainerScan;
 use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::decode::uniqueness::exactly_one;
 use crate::legacy::PrincipalUnitSystem;
 
 mod names;
@@ -247,8 +248,8 @@ fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
     })
 }
 
-/// The family of the operation of `feature`. A sketch feature that owns the
-/// sketch it names states it; every other operation keeps its family and no
+/// The family of the operation of `feature`. A sketch feature states the one
+/// sketch it owns; every other operation keeps its family and no
 /// operands in this projection, and an operation the decoder keeps native
 /// stays native under its Creo kind.
 fn operation(
@@ -256,10 +257,15 @@ fn operation(
     feature: &FeatureId,
     sketches: &BTreeMap<SketchId, FeatureId>,
 ) -> Result<FeatureOperation, CodecError> {
-    if let Some(sketch) =
-        self::sketches::sketch_of(operation).filter(|sketch| sketches.get(*sketch) == Some(feature))
+    if let LegacyOperation::Sketch {
+        sketch: SketchFeatureBinding::Planar(_),
+        ..
+    } = operation
     {
-        return Ok(FeatureOperation::Sketch(sketch.clone()));
+        let owned = sketches.iter().filter(|(_, owner)| *owner == feature);
+        if let Some((sketch, _)) = exactly_one(owned) {
+            return Ok(FeatureOperation::Sketch(sketch.clone()));
+        }
     }
     let family = match operation {
         LegacyOperation::TreeNode { .. } => return native("tree_node"),

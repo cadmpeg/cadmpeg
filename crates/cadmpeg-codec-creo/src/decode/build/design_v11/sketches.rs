@@ -28,9 +28,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{
-    FeatureId, FeatureOperation as LegacyOperation, ParameterId, SketchFeatureBinding,
-};
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::IdentityNamespace;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Vector3};
@@ -109,17 +107,6 @@ pub(super) fn project(
         }
     }
     Ok(owners)
-}
-
-/// The section a sketch feature names.
-pub(super) fn sketch_of(operation: &LegacyOperation) -> Option<&SketchId> {
-    match operation {
-        LegacyOperation::Sketch {
-            sketch: SketchFeatureBinding::Planar(Some(sketch)),
-            ..
-        } => Some(sketch),
-        _ => None,
-    }
 }
 
 /// The native record an entity names: a saved entity is a part of its
@@ -525,6 +512,16 @@ impl Points {
             .then(|| Operand::Entity(entity.clone()))
     }
 
+    /// The entity where it states a line, or where its curve is not read.
+    fn line(&self, entity: &SketchEntityId) -> Option<Operand<Planar>> {
+        match self.curves.get(entity)? {
+            None | Some(PlanarCurve::Line { .. } | PlanarCurve::InfiniteLine { .. }) => {
+                Some(Operand::Entity(entity.clone()))
+            }
+            Some(_) => None,
+        }
+    }
+
     fn position(&self, point: &SketchEntityId) -> Option<FinitePoint2> {
         match self.curves.get(point) {
             Some(Some(PlanarCurve::Point(position))) => Some(*position),
@@ -670,12 +667,12 @@ fn geometric_relation(
                 .zip(about)
                 .map(|((a, b), about)| SketchRelation::Symmetric { a, b, about })
         }
-        SectionRelationKind::Horizontal { entity: of } => {
-            entity(points, of).map(|a| SketchRelation::Horizontal { a, b: None })
-        }
-        SectionRelationKind::Vertical { entity: of } => {
-            entity(points, of).map(|a| SketchRelation::Vertical { a, b: None })
-        }
+        SectionRelationKind::Horizontal { entity: of } => points
+            .line(of)
+            .map(|a| SketchRelation::Horizontal { a, b: None }),
+        SectionRelationKind::Vertical { entity: of } => points
+            .line(of)
+            .map(|a| SketchRelation::Vertical { a, b: None }),
         SectionRelationKind::Parallel { first, second } => entity(points, first)
             .zip(entity(points, second))
             .map(|(a, b)| SketchRelation::Parallel { a, b }),
