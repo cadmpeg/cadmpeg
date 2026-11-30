@@ -208,8 +208,7 @@ fn typed_with_lanes(
     .unwrap();
     let typed = super::super::typed::project(
         &ir.model,
-        &native.feature_histories,
-        &native.feature_input_lanes,
+        &super::super::read::Read::new(&native.feature_histories, &native.feature_input_lanes),
         &mut timeline,
         &entries,
         &super::super::typed::Scope {
