@@ -693,30 +693,7 @@ pub(super) fn decode(
             .map_or(record.parameters(), |partial| partial.parameters.as_slice());
         let refs = collect_pmi_references(reference_values, ctx)?;
         let mut measurements = measure_context(geometry, id, &mut losses);
-        let magnitude = first_measure(
-            record
-                .partials
-                .iter()
-                .find(|partial| partial.name == "GEOMETRIC_TOLERANCE")
-                .into_iter()
-                .flat_map(|partial| partial.parameters.iter()),
-            exchange,
-            &mut measurements,
-            ctx,
-        )?;
-        let magnitude = match magnitude {
-            Some(magnitude) => Some(magnitude),
-            None => first_measure(
-                record
-                    .partials
-                    .iter()
-                    .filter(|partial| partial.name != "GEOMETRIC_TOLERANCE")
-                    .flat_map(|partial| partial.parameters.iter()),
-                exchange,
-                &mut measurements,
-                ctx,
-            )?,
-        };
+        let magnitude = first_measure(reference_values, exchange, &mut measurements, ctx)?;
         let Some(magnitude) = magnitude.and_then(cadmpeg_ir::pmi::PmiMagnitude::new) else {
             let display_name = record
                 .partials

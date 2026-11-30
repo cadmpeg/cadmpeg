@@ -530,6 +530,37 @@ fn complex_geometric_tolerance_reads_its_inherited_magnitude() {
 }
 
 #[test]
+fn a_measure_of_another_partial_is_not_the_magnitude_of_a_tolerance() {
+    for mixin in [
+        "GEOMETRIC_TOLERANCE_WITH_DEFINED_UNIT(#11)",
+        "UNEQUALLY_DISPOSED_GEOMETRIC_TOLERANCE(#11)",
+    ] {
+        let source = include_str!("../../../tests/fixtures/ap242_semantic_pmi.p21").replace(
+            "#12=FLATNESS_TOLERANCE('surface flatness','',#11,#6,#8);",
+            &format!(
+                "#12=(FLATNESS_TOLERANCE() GEOMETRIC_TOLERANCE('surface flatness','',$,#6) {mixin});"
+            ),
+        );
+        let result = StepCodec::default()
+            .decode(&mut Cursor::new(source), &DecodeOptions::default())
+            .expect("decode a tolerance with no magnitude");
+        let mut annotations = result.ir().model.pmi.iter();
+        assert!(
+            !annotations.any(|annotation| annotation.name.as_deref() == Some("surface flatness")),
+            "{mixin}"
+        );
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains("#12 has no numeric magnitude")),
+            "{mixin}"
+        );
+    }
+}
+
+#[test]
 fn complex_geometric_tolerance_uses_the_leaf_not_a_tolerance_mixin() {
     use cadmpeg_ir::pmi::{GeometricToleranceKind, PmiDefinition};
 
