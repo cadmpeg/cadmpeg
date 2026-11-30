@@ -375,16 +375,6 @@ pub(crate) fn wrapper_used_earlier(
         .any(|other| position(other).is_none_or(|at| at < own))
 }
 
-/// Whether `definition` is a surface loft that keeps a native section
-/// selection.
-pub(crate) fn has_native_section(definition: &FeatureDefinition) -> bool {
-    use cadmpeg_ir::features::profiles::{LoftSection, PlanarProfileRef, ProfileRef};
-    matches!(definition,
-        FeatureDefinition::Operation(FeatureOperation::Loft { sections, solid: false, .. })
-            if sections.iter().any(|section| matches!(section,
-                LoftSection::Profile(ProfileRef::Planar(PlanarProfileRef::Native(_))))))
-}
-
 /// Whether `definition` is the neutral form of a positional surface loft.
 pub(crate) fn matches_surface_definition(definition: &FeatureDefinition) -> bool {
     matches!(definition,

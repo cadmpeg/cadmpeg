@@ -525,6 +525,13 @@ fn unread_stored_scope_lists_and_targets_refuse_each_operation() {
         for scope in ["string", "null", "missing", "unresolved"] {
             let result = decode(&scoped_operation(operation, scope));
             native(&result, 3);
+            let unread = result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.message.starts_with("queries is missing"))
+                .count();
+            assert_eq!(unread, usize::from(scope != "unresolved"), "{operation}");
             validate(result);
         }
     }

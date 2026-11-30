@@ -35,7 +35,7 @@ fn loss_provenance_root_alias_constructs_and_serializes() {
 fn unclassified_reports_serialize_empty_dialect_keys() {
     let decode = DecodeReport::unclassified(
         crate::codec_id!("rhino"),
-        DecodeTransfer::full(true),
+        DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true),
         BTreeMap::new(),
         Vec::new(),
         Vec::new(),

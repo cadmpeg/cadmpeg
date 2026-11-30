@@ -161,7 +161,7 @@ fn redirections_property_keys_are_not_collapsed_before_admission() {
         let json = format!(r#"{prefix},"references":[{{"from":"root.f3d","relativePath":"part.f3d","type":"XREF","properties":{properties}}}]}}"#);
         assert_eq!(super::parse(&cadmpeg_core::decode::test_support::service_decode_context(), json.as_bytes()).is_ok(), valid, "{label}");
         let document = f3d_with_redirections_json("assembly-design", json.as_bytes());
-        for depth in [cadmpeg_core::decode::DecodeDepth::Full, cadmpeg_core::decode::DecodeDepth::Container] {
+        for depth in [cadmpeg_core::decode::DecodeDepth::Design, cadmpeg_core::decode::DecodeDepth::Container] {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
             let decoded = EditableDecodeResult::from(F3dCodec.decode(
                 &mut Cursor::new(&document),

@@ -130,11 +130,6 @@ impl ExactProfiles {
         self.0.insert(lane.to_owned(), profiles);
     }
 
-    /// Keep the lanes for which `keep` holds.
-    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
-        self.0.retain(|lane, _| keep(lane));
-    }
-
     fn of(&self, lane: &str) -> Option<&[crate::carchive::SketchProfile]> {
         self.0.get(lane).map(Vec::as_slice)
     }
@@ -1542,6 +1537,7 @@ pub(crate) struct MarkerSources<'a> {
     pub(crate) solid: &'a SolidEdges,
 }
 
+#[cfg(test)]
 pub(crate) fn project_marker_backed_sketches(
     ctx: &DecodeContext<'_>,
     features: &mut [cadmpeg_ir::features::Feature],

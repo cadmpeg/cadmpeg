@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::shared::RadialDimension;
+use cadmpeg_ir::design::ops::swept::{
+    Apex, HelicalSection, HelicalSweep, HelixLaw, HelixShape, HelixStart, HelixTaper,
+    SectionPlacement, SectionShape, SpiralLaw,
+};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, Hand, Targets};
+use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FiniteReal;
+
+use crate::design_v11::body::tests::{group, names, scope, Document, Stated};
+use crate::records::feature::coil::{
+    DesignCoilExtent, DesignCoilScope, DesignCoilSection, DesignCoilSectionPlacement,
+    DesignCoilTransform,
+};
+use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use crate::records::identity::{MaybeRecordedValue, RecordedValue};
+use crate::records::topology::extrude_selection::DesignOperandRole;
+
+fn stored() -> DesignCoilScope {
+    DesignCoilScope {
+        operation: Some(RecordedValue {
+            value: DesignExtrudeOperation::NewBody,
+            offset: 62,
+        }),
+        extent: Some(MaybeRecordedValue::Unlocated(
+            DesignCoilExtent::RevolutionsHeight,
+        )),
+        section: Some(MaybeRecordedValue::Unlocated(DesignCoilSection::Circular)),
+        section_placement: Some(MaybeRecordedValue::Unlocated(
+            DesignCoilSectionPlacement::Inside,
+        )),
+        clockwise: Some(MaybeRecordedValue::Unlocated(true)),
+        placement: None,
+        transform: Some(DesignCoilTransform {
+            transform: [
+                [1.0, 0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 2.0],
+                [0.0, 0.0, 1.0, 3.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+            .try_into()
+            .unwrap(),
+            transform_offset: 77,
+        }),
+    }
+}
+
+/// The parameters of every coil, in the order of `ROLES`.
+const ROLES: [(&str, Quantity, f64); 6] = [
+    ("Diameter", Quantity::LENGTH, 20.0),
+    ("SectionSize", Quantity::LENGTH, 2.0),
+    ("TaperAngle", Quantity::ANGLE, 0.0),
+    ("Revolutions", Quantity::REAL, 3.0),
+    ("Height", Quantity::LENGTH, 15.0),
+    ("Pitch", Quantity::LENGTH, 5.0),
+];
+
+fn id(role: &str) -> ParameterId {
+    let ordinal = ROLES.iter().position(|(name, ..)| *name == role).unwrap();
+    ParameterId::mint(format!("f3d:model:parameter#{ordinal}")).unwrap()
+}
+
+fn dimension<T>(role: &str) -> Dimension<T> {
+    Dimension::Parameter(id(role))
+}
+
+/// A document of `stored` whose parameter `changed` has another value.
+fn document(stored: DesignCoilScope, changed: Option<(&str, f64)>) -> Document {
+    let mut scope = scope(DesignFeatureKind::CoilPrimitive);
+    if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
+        *slot = Some(stored);
+    }
+    let mut document = Document::new([scope]);
+    for (role, quantity, value) in ROLES {
+        let value = changed
+            .filter(|(name, _)| *name == role)
+            .map_or(value, |(_, value)| value);
+        document = document.parameter(
+            role,
+            ValueKind::Quantity(quantity),
+            ParameterValue::Number(FiniteReal::new(value).unwrap()),
+        );
+    }
+    document
+}
+
+fn swept(stated: &Stated) -> &HelicalSweep {
+    let FeatureOperation::HelicalSweep(sweep) = &stated.operation else {
+        panic!("expected a helical sweep")
+    };
+    sweep
+}
+
+fn section(stated: &Stated) -> (&SectionShape, Option<SectionPlacement>) {
+    let HelicalSection::Generated { shape, placement } = &swept(stated).section else {
+        panic!("expected a generated section")
+    };
+    (shape, *placement)
+}
+
+#[test]
+fn a_coil_states_its_section_its_helix_and_its_frame() {
+    let stated = document(stored(), None).stated();
+    assert!(stated.complete());
+    assert_eq!(
+        section(&stated),
+        (
+            &SectionShape::Circle {
+                diameter: Some(dimension("SectionSize")),
+                inner_diameter: None,
+            },
+            Some(SectionPlacement::Inside)
+        )
+    );
+    let sweep = swept(&stated);
+    let helix = &sweep.helix;
+    let frame = helix.placement.resolved.as_ref().unwrap();
+    assert_eq!(frame.origin.get(), Point3::new(10.0, 20.0, 30.0));
+    assert!(helix.placement.inputs.is_empty());
+    assert_eq!(
+        helix.start,
+        Some(HelixStart::Radius {
+            radius: Some(RadialDimension::Diameter(dimension("Diameter"))),
+            angle: None,
+        })
+    );
+    assert_eq!(helix.hand, Some(Dimension::Literal(Hand::Right)));
+    assert_eq!(
+        helix.shape,
+        HelixShape::Helix {
+            law: Some(HelixLaw::HeightTurns {
+                height: Some(dimension("Height")),
+                turns: Some(dimension("Revolutions")),
+            }),
+            taper: Some(HelixTaper::Angle(dimension("TaperAngle"))),
+        }
+    );
+    assert_eq!(sweep.output.boolean, Some(Boolean::NewBody));
+}
+
+#[test]
+fn each_extent_states_the_two_dimensions_that_drive_it() {
+    for (extent, law) in [
+        (
+            DesignCoilExtent::RevolutionsPitch,
+            HelixLaw::PitchTurns {
+                pitch: Some(dimension("Pitch")),
+                turns: Some(dimension("Revolutions")),
+            },
+        ),
+        (
+            DesignCoilExtent::HeightPitch,
+            HelixLaw::PitchHeight {
+                pitch: Some(dimension("Pitch")),
+                height: Some(dimension("Height")),
+            },
+        ),
+    ] {
+        let mut coil = stored();
+        coil.extent = Some(MaybeRecordedValue::Unlocated(extent));
+        let stated = document(coil, None).stated();
+        assert!(stated.complete());
+        assert_eq!(
+            swept(&stated).helix.shape,
+            HelixShape::Helix {
+                law: Some(law),
+                taper: Some(HelixTaper::Angle(dimension("TaperAngle"))),
+            }
+        );
+    }
+    let mut coil = stored();
+    coil.extent = Some(MaybeRecordedValue::Unlocated(DesignCoilExtent::Spiral));
+    let stated = document(coil, Some(("Pitch", -5.0))).stated();
+    assert!(stated.complete());
+    assert_eq!(
+        swept(&stated).helix.shape,
+        HelixShape::Spiral {
+            law: Some(SpiralLaw::PitchTurns {
+                pitch: Some(dimension("Pitch")),
+                turns: Some(dimension("Revolutions")),
+            }),
+        }
+    );
+}
+
+#[test]
+fn each_section_states_its_shape_and_its_position() {
+    let size = || Some(dimension("SectionSize"));
+    for (section_kind, shape) in [
+        (
+            DesignCoilSection::Square,
+            SectionShape::Square { size: size() },
+        ),
+        (
+            DesignCoilSection::ExternalTriangle,
+            SectionShape::Triangle {
+                size: size(),
+                apex: Some(Apex::Outward),
+            },
+        ),
+        (
+            DesignCoilSection::InternalTriangle,
+            SectionShape::Triangle {
+                size: size(),
+                apex: Some(Apex::Inward),
+            },
+        ),
+    ] {
+        let mut coil = stored();
+        coil.section = Some(MaybeRecordedValue::Unlocated(section_kind));
+        coil.section_placement = Some(MaybeRecordedValue::Unlocated(
+            DesignCoilSectionPlacement::Outside,
+        ));
+        let stated = document(coil, None).stated();
+        assert!(stated.complete());
+        assert_eq!(section(&stated), (&shape, Some(SectionPlacement::Outside)));
+    }
+}
+
+#[test]
+fn an_operand_of_a_coil_that_is_not_read_is_named() {
+    type Clear = fn(&mut DesignCoilScope);
+    let clears: [(Clear, &str); 5] = [
+        (|coil| coil.section = None, "the section"),
+        (|coil| coil.section_placement = None, "the section position"),
+        (|coil| coil.clockwise = None, "the turning sense"),
+        (|coil| coil.extent = None, "the driving dimensions"),
+        (|coil| coil.operation = None, "the result operation"),
+    ];
+    for (clear, operand) in clears {
+        let mut coil = stored();
+        clear(&mut coil);
+        let stated = document(coil, None).stated();
+        assert!(stated.marked, "{operand}");
+        assert!(stated.lost(operand), "{operand}");
+    }
+    let mut coil = stored();
+    coil.transform = None;
+    let stated = document(coil, None).stated();
+    assert!(stated.lost("the placement"));
+    assert_eq!(swept(&stated).helix.placement.resolved, None);
+}
+
+#[test]
+fn a_driving_height_that_is_not_positive_is_not_bound() {
+    let stated = document(stored(), Some(("Height", -15.0))).stated();
+    assert!(stated.marked);
+    assert!(stated.lost("the height"));
+    assert_eq!(
+        swept(&stated).helix.shape,
+        HelixShape::Helix {
+            law: Some(HelixLaw::HeightTurns {
+                height: None,
+                turns: Some(dimension("Revolutions")),
+            }),
+            taper: Some(HelixTaper::Angle(dimension("TaperAngle"))),
+        }
+    );
+}
+
+#[test]
+fn a_coil_that_cuts_states_its_target_bodies() {
+    let mut coil = stored();
+    coil.operation = Some(RecordedValue {
+        value: DesignExtrudeOperation::Cut,
+        offset: 62,
+    });
+    let targets = |stated: &Stated| {
+        let Some(Boolean::Apply {
+            op: BooleanOp::Cut,
+            targets: Some(Targets::Selected(targets)),
+        }) = &swept(stated).output.boolean
+        else {
+            panic!("expected a cut")
+        };
+        targets.clone()
+    };
+    let stated = document(coil, None)
+        .groups([group(0, 100, &[101, 102], DesignOperandRole::BODIES_B)])
+        .stated();
+    assert!(stated.complete());
+    assert_eq!(names(&targets(&stated)), [101, 102]);
+
+    let mut coil = stored();
+    coil.operation = Some(RecordedValue {
+        value: DesignExtrudeOperation::Cut,
+        offset: 62,
+    });
+    let stated = document(coil, None).stated();
+    assert!(stated.lost("the target bodies"));
+    assert_eq!(targets(&stated).picks, Picks::Unread);
+}

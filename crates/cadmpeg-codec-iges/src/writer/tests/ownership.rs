@@ -34,7 +34,6 @@ fn rectangle() -> CadIr {
         id,
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(basis)),
         source_object: None,
-        native_ref: None,
     });
     ir
 }
@@ -63,11 +62,9 @@ fn exact_surface_export_keeps_its_active_rectangle() {
             &owner,
             ProceduralSurface::new(
                 "test:model:procedure#active".try_into().unwrap(),
-                ProceduralSurfaceDefinition::Exact(ExactSurfacePayload::from_legacy_intervals(
+                ProceduralSurfaceDefinition::Exact(ExactSurfacePayload::from_intervals(
                     IncreasingParameterInterval::new([0.0, 3.0]).unwrap(),
                     IncreasingParameterInterval::new([1.0, 4.0]).unwrap(),
-                    0,
-                    None,
                 )),
                 None,
             ),
@@ -87,11 +84,7 @@ fn exact_surface_export_keeps_its_active_rectangle() {
     let ProceduralSurfaceDefinition::Exact(payload) = definition.definition() else {
         panic!("exact domain")
     };
-    let cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy { ranges, .. } =
-        payload.spline()
-    else {
-        panic!("legacy exact domain")
-    };
+    let ranges = payload.parameter_ranges().expect("exact domain");
     assert_eq!(
         ranges.map(|range| range.map(cadmpeg_ir::scalar::FiniteReal::get)),
         [[0.0, 3.0], [1.0, 4.0]]
@@ -538,7 +531,6 @@ fn free_curve_duplicating_a_written_parameter_curve_has_an_export_loss() {
         ),
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
     let topology_edge = ir.geometry.coedges[0].edge.clone();
     let mut duplicate = ir

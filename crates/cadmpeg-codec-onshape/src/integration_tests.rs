@@ -12,6 +12,7 @@ mod design_layer;
 mod face_frames;
 mod face_sketch;
 mod member_isolation;
+mod native_constraints;
 mod permissive;
 mod pipeline;
 mod projection;

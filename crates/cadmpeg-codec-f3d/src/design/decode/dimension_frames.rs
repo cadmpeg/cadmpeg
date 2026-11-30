@@ -1336,6 +1336,7 @@ pub(crate) fn decode_dimension_annotation_frames(
         curves,
         ..
     } = inputs;
+    let document_parameters = parameters;
     let parameters = dimension_parameter_index(parameters);
     let dimension_companions = dimension_companion_keys(owners, &parameters);
     let bounds = CompanionBounds::new(parameters.values().copied(), owners, scopes, headers);
@@ -1403,6 +1404,14 @@ pub(crate) fn decode_dimension_annotation_frames(
             (start < end).then_some((start, end, None))
         }) {
             intervals.push(interval);
+        }
+        for parameter in document_parameters.iter().filter(|parameter| {
+            native_stream(&parameter.id) == Some(stream)
+                && parameter.kind() == DesignParameterKind::User
+        }) {
+            if let Some(interval) = bounds.after_record(stream, parameter.byte_offset()) {
+                intervals.push((interval.0, interval.1, None));
+            }
         }
         for (start, end, containing_companion_record_index) in intervals {
             let scan_end = end
@@ -2094,6 +2103,15 @@ impl<'a> CompanionBounds<'a> {
             record_offsets,
             member_headers,
         }
+    }
+
+    /// The bytes after `byte_offset` up to the next owner,
+    /// parameter, or scope record of `stream`.
+    fn after_record(&self, stream: &str, byte_offset: u64) -> Option<(usize, usize)> {
+        let offsets = self.record_offsets.get(stream)?;
+        let next = offsets.partition_point(|&offset| u64_from_index(offset) <= byte_offset);
+        let start = usize::try_from(byte_offset).ok()?.checked_add(1)?;
+        Some((start, *offsets.get(next)?))
     }
 
     /// The byte interval `companion` owns: from its payload to the next owner,

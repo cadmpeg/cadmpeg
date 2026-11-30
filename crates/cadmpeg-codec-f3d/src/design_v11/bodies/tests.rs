@@ -1,0 +1,593 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::body::{
+    Retention, ScaleFactors, TransformBodies, TransformMode, TransformStep,
+};
+use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet, Thicken};
+use cadmpeg_ir::design::ops::shared::Locus;
+use cadmpeg_ir::design::options::{
+    Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, Solidify, Targets, Thickness,
+    WallSide,
+};
+use cadmpeg_ir::design::selection::{
+    Continuity, MemberOrder, Picks, Propagation, Selection, SelectionRule,
+};
+use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::{Length, NonZeroReal, PositiveLength};
+
+use crate::design_v11::body::tests::{group, names, reference, scope, Document, Stated};
+use crate::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
+use crate::records::feature::direct_face::{
+    DesignModifyOperation, DesignMoveOperation, DesignOffsetFacesOperation, DesignThickenBoolean,
+    DesignThickenBooleanOperation, DesignThickenOperation,
+};
+use crate::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
+use crate::records::feature::surface_ops::{
+    DesignReplaceFaceOperation, DesignSurfaceOffsetOperation, DesignSurfaceOffsetSupport,
+};
+use crate::records::identity::Located;
+use crate::records::sketch_placement::SketchPlacementMatrix;
+use crate::records::topology::extrude_selection::DesignOperandRole;
+
+const BODIES: DesignOperandRole = DesignOperandRole::BODIES_A;
+const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
+const SHEETS: DesignOperandRole = DesignOperandRole::ROLE_0X5;
+const SUPPORT: DesignOperandRole = DesignOperandRole::ROLE_0X21;
+
+/// The scope of `kind` whose payload `set` fills.
+fn holding(
+    kind: DesignFeatureKind,
+    set: impl FnOnce(DesignScopePayloadMut<'_>),
+) -> DesignParameterScope {
+    let mut scope = scope(kind);
+    set(scope.payload_mut());
+    scope
+}
+
+/// The record names of the seeds of a chained selection, and whether the chain
+/// is on.
+fn seeds<O: MemberOrder + Clone>(selection: &Selection<O>) -> (Vec<i64>, bool) {
+    let Picks::Rule { terms, .. } = &selection.picks else {
+        panic!("expected a rule")
+    };
+    let [term] = terms.as_slice() else {
+        panic!("expected one term")
+    };
+    assert_eq!(term.rule, SelectionRule::Explicit);
+    let chain = match &term.propagation {
+        Some(Propagation::Connected {
+            continuity: Some(Continuity::G1),
+            angle: None,
+            gap: None,
+        }) => true,
+        Some(Propagation::Off) => false,
+        _ => panic!("expected a stored chain"),
+    };
+    let picks = Selection {
+        at: selection.at.clone(),
+        picks: Picks::Named(term.seeds.clone()),
+        native: None,
+    };
+    (names::<O>(&picks), chain)
+}
+
+fn thicken(operation: Option<DesignThickenOperation>) -> Document {
+    let scope = holding(DesignFeatureKind::Thicken, |payload| {
+        if let DesignScopePayloadMut::Thicken(stored) = payload {
+            *stored = operation;
+        }
+    });
+    Document::new([scope]).groups([group(0, 100, &[101], SHEETS), group(2, 110, &[111], BODIES)])
+}
+
+fn thickened(stated: &Stated) -> &Thicken {
+    let FeatureOperation::Thicken(thicken) = &stated.operation else {
+        panic!("expected a thicken")
+    };
+    thicken
+}
+
+fn stored_thickness(signed: f64, symmetric: bool) -> DesignThickenOperation {
+    DesignThickenOperation {
+        signed_thickness: Some(crate::test_support::real(signed)),
+        thickness_record_index: 120,
+        symmetric,
+        tangent_chain: true,
+        group_record_indices: vec![100],
+        ..DesignThickenOperation::default()
+    }
+}
+
+#[test]
+fn a_one_sided_thicken_states_the_side_of_its_signed_thickness() {
+    for (signed, side) in [(0.2, WallSide::Outside), (-0.2, WallSide::Inside)] {
+        let stated = thicken(Some(stored_thickness(signed, false))).stated();
+        assert!(stated.complete());
+        let thicken = thickened(&stated);
+        assert_eq!(seeds(&thicken.faces), (vec![101], true));
+        assert_eq!(
+            thicken.thickness,
+            Some(Thickness::OneSide {
+                value: PositiveLength::new(2.0).map(Dimension::Literal),
+                side: Some(side),
+            })
+        );
+        assert_eq!(thicken.boolean, Some(Boolean::NewBody));
+    }
+}
+
+/// The stored set of `selection`, whose tangent chain states no seed.
+fn expanded<O: MemberOrder + Clone>(selection: &Selection<O>, options: &NativeOptions) -> Vec<i64> {
+    let Picks::Rule {
+        terms,
+        resolved: Some(resolved),
+        ..
+    } = &selection.picks
+    else {
+        panic!("expected a stored set")
+    };
+    assert!(terms.is_empty());
+    assert_eq!(
+        options[&cadmpeg_ir::codec_name!("f3d:tangent_chain")],
+        NativeOption::Bool(Dimension::Literal(true))
+    );
+    names(&Selection::<O> {
+        at: selection.at.clone(),
+        picks: Picks::Named(resolved.clone()),
+        native: None,
+    })
+}
+
+#[test]
+fn the_members_of_a_tangent_chain_are_its_stored_set() {
+    let mut document = thicken(Some(stored_thickness(0.2, false)));
+    let one = document.stated();
+    assert_eq!(seeds(&thickened(&one).faces), (vec![101], true));
+    assert!(thickened(&one).native_options.is_empty());
+    document.records.design_construction_operand_groups.clear();
+    let stated = document
+        .groups([group(0, 100, &[101, 102], SHEETS)])
+        .stated();
+    assert!(stated.complete());
+    let thicken = thickened(&stated);
+    assert_eq!(
+        expanded(&thicken.faces, &thicken.native_options),
+        [101, 102]
+    );
+
+    let scope = holding(DesignFeatureKind::ReplaceFace, |payload| {
+        if let DesignScopePayloadMut::ReplaceFace(payload) = payload {
+            *payload = Some(replacement(true));
+        }
+    });
+    let stated = Document::new([scope])
+        .groups([
+            group(0, 100, &[101, 102], FACES),
+            group(2, 110, &[111], SUPPORT),
+        ])
+        .stated();
+    let FeatureOperation::ReplaceFaces(replace) = &stated.operation else {
+        panic!("expected replaced faces")
+    };
+    assert_eq!(
+        expanded(&replace.faces, &replace.native_options),
+        [101, 102]
+    );
+}
+
+#[test]
+fn a_symmetric_thicken_states_the_thickness_of_each_side() {
+    let stated = thicken(Some(stored_thickness(0.3, true))).stated();
+    assert!(stated.complete());
+    let side = Length::new(3.0).map(Dimension::Literal);
+    assert_eq!(
+        thickened(&stated).thickness,
+        Some(Thickness::Offsets {
+            outside: side.clone(),
+            inside: side,
+        })
+    );
+}
+
+#[test]
+fn a_thicken_that_cuts_states_its_target_bodies() {
+    let mut stored = stored_thickness(0.2, false);
+    stored.boolean = Some(DesignThickenBoolean {
+        operation: DesignThickenBooleanOperation::Cut,
+        operation_offset: 0,
+        target_group_record_index: 110,
+    });
+    let stated = thicken(Some(stored)).stated();
+    assert!(stated.complete());
+    let Some(Boolean::Apply {
+        op: BooleanOp::Cut,
+        targets: Some(Targets::Selected(targets)),
+    }) = &thickened(&stated).boolean
+    else {
+        panic!("expected a cut")
+    };
+    assert_eq!(names(targets), [111]);
+}
+
+#[test]
+fn a_thicken_without_a_thickness_states_its_faces_and_is_marked() {
+    let stated = thicken(None).stated();
+    assert!(stated.marked);
+    assert!(stated.lost("the thickness"));
+    let thicken = thickened(&stated);
+    assert_eq!(names(&thicken.faces), [101]);
+    assert_eq!(thicken.thickness, None);
+    assert_eq!(thicken.boolean, None);
+}
+
+#[test]
+fn a_listed_group_that_is_not_read_is_named_by_its_record() {
+    let mut stored = stored_thickness(0.2, false);
+    stored.group_record_indices = vec![100, 130];
+    let stated = thicken(Some(stored)).stated();
+    assert!(stated.complete());
+    let thicken = thickened(&stated);
+    assert_eq!(
+        expanded(&thicken.faces, &thicken.native_options),
+        [101, 130]
+    );
+}
+
+/// A translation by 10, 20 and 30 millimetres.
+fn motion() -> DesignMoveOperation {
+    DesignMoveOperation {
+        transform: moved(1.0),
+        ..DesignMoveOperation::default()
+    }
+}
+
+fn moved(x: f64) -> SketchPlacementMatrix {
+    [
+        [x, 0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0, 2.0],
+        [0.0, 0.0, 1.0, 3.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+    .try_into()
+    .unwrap()
+}
+
+fn transformed(stated: &Stated) -> &TransformBodies {
+    let FeatureOperation::TransformBodies(transform) = &stated.operation else {
+        panic!("expected a transformation")
+    };
+    assert_eq!(transform.mode, Some(TransformMode::Move));
+    transform
+}
+
+fn fixed_rows(step: &TransformStep) -> [[f64; 4]; 3] {
+    let TransformStep::Fixed(fixed) = step else {
+        panic!("expected a fixed transform")
+    };
+    fixed.affine_rows()
+}
+
+const MOVED: [[f64; 4]; 3] = [
+    [1.0, 0.0, 0.0, 10.0],
+    [0.0, 1.0, 0.0, 20.0],
+    [0.0, 0.0, 1.0, 30.0],
+];
+
+fn move_scope(motion: DesignMoveOperation) -> DesignParameterScope {
+    holding(DesignFeatureKind::Move, |payload| {
+        if let DesignScopePayloadMut::Move(stored) = payload {
+            *stored = Some(motion);
+        }
+    })
+}
+
+#[test]
+fn a_move_states_its_bodies_and_its_stored_matrix() {
+    let stated = Document::new([move_scope(motion())])
+        .groups([group(0, 100, &[101, 102], BODIES)])
+        .stated();
+    assert!(stated.complete());
+    let transform = transformed(&stated);
+    assert_eq!(names(&transform.bodies), [101, 102]);
+    let [step] = transform.transformation.steps.as_slice() else {
+        panic!("expected one step")
+    };
+    assert_eq!(fixed_rows(step), MOVED);
+    assert!(transform.transformation.resolved.is_some());
+}
+
+#[test]
+fn a_move_whose_bodies_are_unread_is_not_marked() {
+    let stated = Document::new([move_scope(motion())]).stated();
+    assert!(!stated.marked);
+    assert!(stated.lost("the moved bodies"));
+    assert_eq!(transformed(&stated).bodies.picks, Picks::Unread);
+}
+
+#[test]
+fn a_matrix_that_reflects_is_no_motion() {
+    let stated = Document::new([move_scope(DesignMoveOperation {
+        transform: moved(-1.0),
+        ..DesignMoveOperation::default()
+    })])
+    .groups([group(0, 100, &[101], BODIES)])
+    .stated();
+    assert!(stated.marked);
+    assert!(stated.lost("the motion"));
+    let transform = transformed(&stated);
+    assert_eq!(names(&transform.bodies), [101]);
+    assert_eq!(transform.transformation.resolved, None);
+}
+
+#[test]
+fn a_modify_moves_the_bodies_of_each_listed_group() {
+    let scope = holding(DesignFeatureKind::Modify, |payload| {
+        if let DesignScopePayloadMut::Modify(stored) = payload {
+            *stored = Some(DesignModifyOperation {
+                motion: motion(),
+                body_group_record_indices: vec![110, 100],
+                body_count_offset: 0,
+            });
+        }
+    });
+    let stated = Document::new([scope])
+        .groups([group(0, 100, &[101], BODIES), group(2, 110, &[111], BODIES)])
+        .stated();
+    assert!(stated.complete());
+    assert_eq!(names(&transformed(&stated).bodies), [101, 111]);
+}
+
+#[test]
+fn a_face_move_states_the_faces_of_the_group_that_it_names() {
+    let scope = holding(DesignFeatureKind::MoveFace, |payload| {
+        if let DesignScopePayloadMut::MoveFace(stored) = payload {
+            *stored = Some(DesignMoveOperation {
+                face_group: Some(Located {
+                    value: 100,
+                    offset: 0,
+                }),
+                ..motion()
+            });
+        }
+    });
+    let stated = Document::new([scope])
+        .groups([group(0, 100, &[101, 102], FACES)])
+        .stated();
+    assert!(stated.complete());
+    let FeatureOperation::MoveFaces(moved) = &stated.operation else {
+        panic!("expected moved faces")
+    };
+    assert_eq!(names(&moved.faces), [101, 102]);
+    assert_eq!(fixed_rows(&moved.transformation.steps[0]), MOVED);
+}
+
+fn scaled(factors: DesignScaleFactors) -> Stated {
+    let scope = holding(DesignFeatureKind::Scale, |payload| {
+        if let DesignScopePayloadMut::Scale(stored) = payload {
+            *stored = Some(DesignScaleOperation {
+                body_group_record_index: 100,
+                further_body_group_record_indices: vec![110],
+                center_record_index: 120,
+                center_position: Some(Located {
+                    value: [1.0, 2.0, 3.0].map(crate::test_support::real),
+                    offset: 0,
+                }),
+                factors,
+                matrix_offset: None,
+            });
+        }
+    });
+    Document::new([scope])
+        .groups([group(0, 100, &[101], BODIES), group(2, 110, &[111], BODIES)])
+        .stated()
+}
+
+#[test]
+fn a_scale_states_its_bodies_its_center_and_its_factors() {
+    let two = cadmpeg_ir::scalar::PositiveReal::new(2.0).unwrap();
+    let factor = NonZeroReal::new(2.0).map(Dimension::Literal);
+    for (stored, expected) in [
+        (
+            DesignScaleFactors::Uniform {
+                factor: two,
+                offset: 0,
+            },
+            ScaleFactors::Uniform(factor.clone().unwrap()),
+        ),
+        (
+            DesignScaleFactors::PerAxis {
+                factors: [two; 3],
+                offsets: [0; 3],
+            },
+            ScaleFactors::PerAxis {
+                factors: [factor.clone(), factor.clone(), factor.clone()],
+                frame: None,
+            },
+        ),
+    ] {
+        let stated = scaled(stored);
+        assert!(stated.complete());
+        let transform = transformed(&stated);
+        assert_eq!(names(&transform.bodies), [101, 111]);
+        let [TransformStep::Scale {
+            center: Some(Locus::Point(center)),
+            factors: Some(factors),
+        }] = transform.transformation.steps.as_slice()
+        else {
+            panic!("expected a scale about a point")
+        };
+        assert_eq!(*factors, expected);
+        assert_eq!(
+            center.resolved,
+            FinitePoint3::new(Point3::new(10.0, 20.0, 30.0))
+        );
+        let [input] = center.inputs.as_slice() else {
+            panic!("expected one input")
+        };
+        assert_eq!(names(reference(input)), [120]);
+    }
+}
+
+#[test]
+fn a_removal_states_the_bodies_of_its_group() {
+    let stated = Document::new([scope(DesignFeatureKind::RemoveBody)])
+        .groups([group(0, 100, &[101], BODIES)])
+        .stated();
+    assert!(stated.complete());
+    let FeatureOperation::DeleteBodies(deleted) = &stated.operation else {
+        panic!("expected deleted bodies")
+    };
+    assert_eq!(names(&deleted.bodies), [101]);
+    assert_eq!(deleted.retain, Some(Retention::DeleteSelected));
+}
+
+fn offset(stated: &Stated) -> (&Offset, &OffsetSet) {
+    let FeatureOperation::Offset(offset) = &stated.operation else {
+        panic!("expected an offset")
+    };
+    let [set] = offset.sets.as_slice() else {
+        panic!("expected one set")
+    };
+    (offset, set)
+}
+
+fn offset_scope(distance: Option<f64>) -> DesignParameterScope {
+    holding(DesignFeatureKind::OffsetFaces, |payload| {
+        if let DesignScopePayloadMut::OffsetFaces(stored) = payload {
+            *stored = distance.map(|distance| DesignOffsetFacesOperation {
+                distance: crate::test_support::real(distance),
+                distance_record_index: 120,
+                distance_offset: 0,
+            });
+        }
+    })
+}
+
+#[test]
+fn an_offset_of_faces_moves_them_by_its_signed_distance() {
+    let stated = Document::new([offset_scope(Some(-0.5))])
+        .groups([group(0, 100, &[101], FACES)])
+        .stated();
+    assert!(stated.complete());
+    let (offset, set) = offset(&stated);
+    assert_eq!(names(&set.faces), [101]);
+    assert_eq!(set.distance, Length::new(-5.0).map(Dimension::Literal));
+    assert_eq!(offset.result, OffsetResult::Move {});
+}
+
+#[test]
+fn an_offset_without_a_distance_is_marked() {
+    let stated = Document::new([offset_scope(None)])
+        .groups([group(0, 100, &[101], FACES)])
+        .stated();
+    assert!(stated.marked);
+    assert!(stated.lost("the distance"));
+    assert_eq!(names(&offset(&stated).1.faces), [101]);
+}
+
+fn offset_surface(support: DesignSurfaceOffsetSupport) -> Stated {
+    let scope = holding(DesignFeatureKind::SurfaceOffset, |payload| {
+        if let DesignScopePayloadMut::SurfaceOffset(stored) = payload {
+            *stored = Some(DesignSurfaceOffsetOperation {
+                distance: crate::test_support::real(0.5),
+                distance_offset: 0,
+                distance_record_index: 120,
+                support,
+            });
+        }
+    });
+    Document::new([scope])
+        .groups([
+            group(0, 100, &[101], DesignOperandRole::PROFILE),
+            group(2, 110, &[111], DesignOperandRole::PROFILE),
+        ])
+        .stated()
+}
+
+#[test]
+fn an_offset_surface_copies_the_faces_of_its_groups_or_of_its_carrier() {
+    for (support, faces) in [
+        (
+            DesignSurfaceOffsetSupport::FaceGroups {
+                group_record_indices: vec![100, 110],
+            },
+            vec![101, 111],
+        ),
+        (
+            DesignSurfaceOffsetSupport::BodyCarrier {
+                boundary_record_index: 140,
+                boundary_reference_record_index: 141,
+                boundary_reference_offset: 0,
+                body_record_index: 142,
+                tolerance: cadmpeg_ir::scalar::PositiveReal::new(0.01).unwrap(),
+                tolerance_offset: 0,
+            },
+            vec![140],
+        ),
+    ] {
+        let stated = offset_surface(support);
+        assert!(stated.complete());
+        let (offset, set) = offset(&stated);
+        assert_eq!(names(&set.faces), faces);
+        assert_eq!(set.distance, Length::new(5.0).map(Dimension::Literal));
+        assert_eq!(
+            offset.result,
+            OffsetResult::Copy(SheetOutput {
+                solid: Some(Solidify::Sheet),
+                boolean: Some(Boolean::NewBody),
+            })
+        );
+    }
+}
+
+fn replace(stored: Option<DesignReplaceFaceOperation>) -> Stated {
+    let scope = holding(DesignFeatureKind::ReplaceFace, |payload| {
+        if let DesignScopePayloadMut::ReplaceFace(payload) = payload {
+            *payload = stored;
+        }
+    });
+    Document::new([scope])
+        .groups([group(0, 100, &[101], FACES), group(2, 110, &[111], SUPPORT)])
+        .stated()
+}
+
+fn replacement(tangent_chain: bool) -> DesignReplaceFaceOperation {
+    DesignReplaceFaceOperation {
+        tangent_chain,
+        flagged_prefix_word: None,
+        replacement_group_record_indices: vec![110],
+        target_group_record_indices: vec![100],
+        trailing_identity: "00000000-0000-0000-0000-000000000000"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+    }
+}
+
+#[test]
+fn a_replacement_states_its_listed_groups_and_its_chain() {
+    let stated = replace(Some(replacement(false)));
+    assert!(stated.complete());
+    let FeatureOperation::ReplaceFaces(replace) = &stated.operation else {
+        panic!("expected replaced faces")
+    };
+    assert_eq!(seeds(&replace.faces), (vec![101], false));
+    assert_eq!(names(&replace.replacement), [111]);
+}
+
+#[test]
+fn a_replacement_without_its_lists_states_the_groups_of_its_roles() {
+    let stated = replace(None);
+    assert!(stated.marked);
+    assert!(stated.lost("the tangent chain"));
+    let FeatureOperation::ReplaceFaces(replace) = &stated.operation else {
+        panic!("expected replaced faces")
+    };
+    assert_eq!(names(&replace.faces), [101]);
+    assert_eq!(names(&replace.replacement), [111]);
+}

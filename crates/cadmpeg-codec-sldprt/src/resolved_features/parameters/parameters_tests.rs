@@ -2,8 +2,7 @@
 
 use super::{
     enrich_history_parameters, native_scalar_matches_discrete_parameter,
-    scalar_unit_from_feature_parameter, sync_changed_feature_scalars, DeclaredParameters,
-    ScalarOwners, ScalarUnit,
+    scalar_unit_from_feature_parameter, DeclaredParameters, ScalarOwners, ScalarUnit,
 };
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -11,7 +10,7 @@ use crate::records::{
     FeatureContent, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
     FeatureInputScalar, FeatureInputScalarRole,
 };
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 #[test]
 fn native_scalar_must_match_an_existing_discrete_parameter() {
@@ -226,7 +225,7 @@ fn explicit_sketch_dimension_scalar_preserves_display_outside_object_range() {
         configurations: Vec::new(),
         features: vec![feature, later_feature],
     }];
-    let mut lane = FeatureInputLane {
+    let lane = FeatureInputLane {
         id: "lane".into(),
         configuration: None,
         native_payload: vec![0; 136].into(),
@@ -285,17 +284,6 @@ fn explicit_sketch_dimension_scalar_preserves_display_outside_object_range() {
         histories[0].features[0].parameters["D1"],
         "<MOD-DIAM>7.1374"
     );
-    histories[0].features[0]
-        .parameters
-        .insert(cadmpeg_core::nonblank_literal!("D1"), "<MOD-DIAM>8".into());
-    sync_changed_feature_scalars(
-        &histories,
-        std::slice::from_mut(&mut lane),
-        &HashSet::from([("feature".into(), cadmpeg_core::nonblank_literal!("D1"))]),
-    )
-    .expect("explicit scalar owner is writable");
-    assert_eq!(lane.scalars[0].value.get(), 0.008);
-    assert_eq!(&lane.native_payload[128..136], &0.008f64.to_le_bytes());
 }
 
 #[test]

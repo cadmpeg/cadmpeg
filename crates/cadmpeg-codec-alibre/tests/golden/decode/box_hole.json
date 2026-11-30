@@ -427,6 +427,15 @@
                   "picks": {
                     "kind": "unread"
                   }
+                },
+                "targets": {
+                  "at": {
+                    "kind": "input"
+                  },
+                  "kind": "selected",
+                  "picks": {
+                    "kind": "unread"
+                  }
                 }
               }
             }
@@ -529,6 +538,8 @@
           }
         }
       ],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -1017,7 +1028,6 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#182",
-          "name": "S1",
           "native_options": {},
           "owner": "alibre:step:feature#215",
           "plane": {
@@ -1085,7 +1095,6 @@
         },
         {
           "id": "alibre:step:sketch#183",
-          "name": "HS",
           "native_options": {},
           "owner": "alibre:step:feature#217",
           "plane": {
@@ -4769,9 +4778,23 @@
         "wire_topologies": []
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -4938,7 +4961,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -5869,7 +5892,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "4f5c2151ddedf50594a54353282832741d208cafb465e11ede11cb295f9ae946",
+    "content_digest": "89acabde44f63905b22ebf171025dcf680e1945b22b3a6830f9c64c8226674a4",
     "decode_digest": "a7fddcdb0d293a96783dae2f0a1ae0a2ac11c4fec864c4a4acdd675117ab45c2",
     "file_digests": {},
     "retained_records": {},

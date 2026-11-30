@@ -4,27 +4,23 @@ use cadmpeg_core::serde_erase::json;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::extents::{
-    ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
-};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::NonZeroLength;
 
+use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
     AsmHistoricalEdge, AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
     AsmHistoricalRelation, AsmHistoricalTopology, AsmHistory,
 };
 use crate::loss::F3dLossCode;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::{
     construction::DesignConstructionOperandGroup, face::DesignFaceOperand,
 };
+use crate::test_support::extrusion::{distance, extrusion, travel};
 
 use super::{
     bind_extrude_face_profile_sets, bind_one, cap_profile_faces, deleted_profile_faces,
@@ -1236,59 +1232,32 @@ fn history_to(current: AsmHistoricalTopology) -> AsmHistory {
     )
 }
 
-fn extrude(termination: LinearTermination) -> Feature {
-    extrude_from(ExtrudeStart::ProfilePlane {}, termination, None)
+/// What an extrusion of the group states, without its scope.
+struct Extrude {
+    profile: ProfileRef,
+    travel: ExtrudeTravel,
 }
 
-fn extrude_from(
-    start: ExtrudeStart,
-    termination: LinearTermination,
-    draft: Option<cadmpeg_ir::scalar::SlopeAngle>,
-) -> Feature {
-    Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#f3d:feature:extrude").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        native_ref: Some(scope().id),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Extrude {
-                profile: ProfileRef::Planar(PlanarProfileRef::Native(GROUP.into())),
-                direction: ExtrudeDirection::ReversedProfileNormal {},
-                start,
-                extent: ExtrudeExtent::OneSided {
-                    side: ExtrudeSide { termination, draft },
-                },
-                op: BooleanOp::Cut,
-                solid: None,
-                face_maker: None,
-                inner_wire_taper: None,
-                length_along_profile_normal: None,
-                allow_multi_profile_faces: None,
-            },
-        )),
+fn extrude(end: TravelEnd) -> Extrude {
+    let mut travel = travel(DesignExtrudeOperation::Cut, TravelSides::One(end));
+    travel.reversed = Some(true);
+    Extrude {
+        profile: ProfileRef::Planar(PlanarProfileRef::Native(GROUP.into())),
+        travel,
     }
 }
 
-fn blind() -> LinearTermination {
-    LinearTermination::Blind {
-        length: NonZeroLength::new(2.0).unwrap(),
-    }
+fn blind() -> TravelEnd {
+    distance(2.0)
 }
 
-fn bind(features: &mut [Feature], operands: &[DesignFaceOperand]) -> Vec<LossNote> {
+fn bind(features: &mut [Extrude], operands: &[DesignFaceOperand]) -> Vec<LossNote> {
     bind_in(&cut_history(), features, operands)
 }
 
 fn bind_in(
     history: &AsmHistory,
-    features: &mut [Feature],
+    features: &mut [Extrude],
     operands: &[DesignFaceOperand],
 ) -> Vec<LossNote> {
     bind_with(&scope(), &[group()], history, features, operands)
@@ -1298,15 +1267,18 @@ fn bind_with(
     scope: &DesignParameterScope,
     groups: &[DesignConstructionOperandGroup],
     history: &AsmHistory,
-    features: &mut [Feature],
+    features: &mut [Extrude],
     operands: &[DesignFaceOperand],
 ) -> Vec<LossNote> {
     let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
-    crate::test_support::with_decode_context(|ctx| {
+    let mut extrusions = features
+        .iter()
+        .map(|extrude| extrusion(scope, extrude.profile.clone(), extrude.travel.clone()))
+        .collect::<Vec<_>>();
+    let losses = crate::test_support::with_decode_context(|ctx| {
         bind_extrude_face_profile_sets(
-            features,
+            &mut extrusions,
             &FaceProfileSetResolution {
-                scopes: std::slice::from_ref(scope),
                 groups,
                 operands,
                 histories: std::slice::from_ref(history),
@@ -1316,27 +1288,29 @@ fn bind_with(
             },
         )
     })
-    .unwrap()
+    .unwrap();
+    for (extrude, extrusion) in features.iter_mut().zip(extrusions) {
+        let bound = extrusion.profile != extrude.profile;
+        assert_eq!(extrusion.inferred, bound);
+        extrude.profile = extrusion.profile;
+    }
+    losses
 }
 
 fn loss_codes(losses: &[LossNote]) -> Vec<cadmpeg_ir::report::loss::LossKind> {
     losses.iter().map(|loss| loss.code.clone()).collect()
 }
 
-fn profile_faces(feature: &Feature) -> Option<Vec<String>> {
-    profile_faces_after(feature, 1)
+fn profile_faces(extrude: &Extrude) -> Option<Vec<String>> {
+    profile_faces_after(extrude, 1)
 }
 
-fn profile_faces_after(feature: &Feature, previous: i64) -> Option<Vec<String>> {
-    let FeatureDefinition::Operation(FeatureOperation::Extrude {
-        profile:
-            ProfileRef::Planar(PlanarProfileRef::HistoricalFaces {
-                state,
-                faces,
-                native,
-            }),
-        ..
-    }) = feature.evaluation.definition()
+fn profile_faces_after(extrude: &Extrude, previous: i64) -> Option<Vec<String>> {
+    let ProfileRef::Planar(PlanarProfileRef::HistoricalFaces {
+        state,
+        faces,
+        native,
+    }) = &extrude.profile
     else {
         return None;
     };
@@ -1392,7 +1366,7 @@ fn a_resolved_member_keeps_its_face_and_one_unresolved_member_states_only_the_in
 
 #[test]
 fn a_profile_outside_a_blind_extent_stays_native() {
-    let mut features = [extrude(LinearTermination::ThroughAll {})];
+    let mut features = [extrude(TravelEnd::ThroughAll)];
     let losses = bind(
         &mut features,
         &[operand(110, 0, vec![]), operand(111, 1, vec![])],
@@ -1403,14 +1377,13 @@ fn a_profile_outside_a_blind_extent_stays_native() {
 
 #[test]
 fn a_profile_with_an_offset_start_or_a_draft_stays_native() {
-    let offset = ExtrudeStart::OffsetProfilePlane {
-        offset: cadmpeg_ir::scalar::Length::new(1.0).unwrap(),
+    let mut offset = extrude(blind());
+    offset.travel.start = TravelStart::Offset(1.0);
+    let drafted = TravelEnd::Distance {
+        length: 2.0,
+        drafted: true,
     };
-    let draft = Some(cadmpeg_ir::scalar::SlopeAngle::new(0.1).unwrap());
-    for mut feature in [
-        extrude_from(offset, blind(), None),
-        extrude_from(ExtrudeStart::ProfilePlane {}, blind(), draft),
-    ] {
+    for mut feature in [offset, extrude(drafted)] {
         let losses = bind(
             std::slice::from_mut(&mut feature),
             &[operand(110, 0, vec![]), operand(111, 1, vec![])],
@@ -1461,12 +1434,7 @@ fn without_a_cap_the_deleted_faces_on_the_resolved_plane_are_the_inferred_profil
 #[test]
 fn a_native_profile_that_names_another_group_stays_native() {
     let mut features = [extrude(blind())];
-    features[0].evaluation.edit(|definition, _| {
-        if let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) = definition
-        {
-            *profile = ProfileRef::Planar(PlanarProfileRef::Native(scope().id));
-        }
-    });
+    features[0].profile = ProfileRef::Planar(PlanarProfileRef::Native(scope().id));
     let losses = bind(
         &mut features,
         &[operand(110, 0, vec![]), operand(111, 1, vec![])],
@@ -1590,31 +1558,28 @@ fn a_capped_search_keeps_the_profile_native_with_a_loss() {
     let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
     let operands = [operand(110, 0, vec![]), operand(111, 1, vec![])];
     let mut feature = extrude(blind());
-    let mut losses = Vec::new();
-    feature.evaluation.edit(|definition, _| {
-        losses = crate::test_support::with_decode_context(|ctx| {
-            bind_one(
-                definition,
-                &scope,
-                &FaceProfileSetResolution {
-                    scopes: std::slice::from_ref(&scope),
-                    groups: &[group()],
-                    operands: &operands,
-                    histories: std::slice::from_ref(&history),
-                    scope_histories: &scope_histories,
-                    linear_tolerance: TOLERANCE,
-                    ctx,
-                },
-                SearchLimits {
-                    pool_faces: 1,
-                    outline_points: 4096,
-                    face_edges: 4096,
-                    cap_faces: 4096,
-                },
-            )
-        })
-        .unwrap();
-    });
+    let mut extrusion = extrusion(&scope, feature.profile, feature.travel.clone());
+    let losses = crate::test_support::with_decode_context(|ctx| {
+        bind_one(
+            &mut extrusion,
+            &FaceProfileSetResolution {
+                groups: &[group()],
+                operands: &operands,
+                histories: std::slice::from_ref(&history),
+                scope_histories: &scope_histories,
+                linear_tolerance: TOLERANCE,
+                ctx,
+            },
+            SearchLimits {
+                pool_faces: 1,
+                outline_points: 4096,
+                face_edges: 4096,
+                cap_faces: 4096,
+            },
+        )
+    })
+    .unwrap();
+    feature.profile = extrusion.profile;
     assert_eq!(
         loss_codes(&losses),
         [F3dLossCode::FeatureExtrudeProfileFaceSearchCapped.kind()]
@@ -1626,13 +1591,7 @@ fn a_capped_search_keeps_the_profile_native_with_a_loss() {
 #[test]
 fn an_extrude_without_a_profile_normal_direction_stays_native() {
     let mut features = [extrude(blind())];
-    features[0].evaluation.edit(|definition, _| {
-        if let FeatureDefinition::Operation(FeatureOperation::Extrude { direction, .. }) =
-            definition
-        {
-            *direction = ExtrudeDirection::Unresolved {};
-        }
-    });
+    features[0].travel.reversed = None;
     let losses = bind(
         &mut features,
         &[operand(110, 0, vec![]), operand(111, 1, vec![])],

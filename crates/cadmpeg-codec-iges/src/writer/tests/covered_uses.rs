@@ -113,7 +113,6 @@ fn carrier(
             id: id.clone(),
             geometry,
             metadata: PcurveMetadata::general(None, FiniteVector::new([0.0, range]), None),
-            native_ref: None,
         },
         PcurveUse {
             pcurve: id,

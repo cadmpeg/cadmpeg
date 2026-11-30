@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -3776,7 +3778,6 @@
         {
           "id": "usd:stage:occurrence#/Occurrence",
           "name": "Occurrence",
-          "native_ref": "/Occurrence",
           "overrides": [],
           "prototype": "usd:stage:definition#/Occurrence",
           "transform": [
@@ -3815,7 +3816,6 @@
           "id": "usd:stage:definition#/Occurrence",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Occurrence",
           "occurrences": [],
           "source_name": "Occurrence",
           "storage": {
@@ -3842,9 +3842,23 @@
       "tessellations": []
     },
     "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -3900,7 +3914,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

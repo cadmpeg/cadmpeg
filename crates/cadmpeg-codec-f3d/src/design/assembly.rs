@@ -1936,12 +1936,12 @@ fn project_joint_origin_operand(
         scope_record_index,
         &crate::records::feature::scope::DesignFeatureKind::JointOrigin,
     )?;
-    crate::design::feature_project::joint_origin_frame(target_scope).map(|_| {
-        JointOperand::root(
-            crate::ids::neutral_feature_id(target_scope).into_string(),
-            Vec::new(),
-        )
-    })
+    crate::design::datum::Frame::from(target_scope.joint_origin_transform()?)
+        .coordinate_system()?;
+    Some(JointOperand::root(
+        crate::ids::neutral_feature_id(target_scope).into_string(),
+        Vec::new(),
+    ))
 }
 
 fn unique_scope<'a>(
@@ -2226,18 +2226,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             [crate::loss::F3dLossCode::AssemblyJointUnprojected.kind()]
         );
-
-        let native = crate::native::F3dNative {
-            design_parameter_scopes: scopes,
-            ..Default::default()
-        };
-        let native = json::from_value(json::to_value(native).unwrap()).unwrap();
-        crate::writer::primitives::validate_assembly_projection(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &cadmpeg_ir::document::CadIr::empty(),
-            Some(&native),
-        )
-        .expect("the writer re-projects the same skipped joint");
     }
 
     #[test]

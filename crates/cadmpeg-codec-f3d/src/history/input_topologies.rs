@@ -70,10 +70,7 @@ pub(crate) fn project_feature_input_topologies_with_senses(
         let Some(previous_state_id) = super::selection::feature_selected_input_state_id(feature)
             .or_else(|| scope.previous_history_state_id())
             .or_else(|| {
-                crate::design::feature_project::work_points::work_point_recipe_state_id(
-                    scope,
-                    edge_operands,
-                )
+                crate::design::datum::arena::work_point_recipe_state_id(scope, edge_operands)
             })
             .or_else(|| crate::design::feature_project::work_plane_recipe_state_id(scope))
             .or_else(|| {

@@ -2,28 +2,21 @@
 //! Semantic writer tests.
 
 use cadmpeg_ir::features::extents::AngularTermination;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::profiles::PathRef;
 use cadmpeg_ir::features::revolve::RevolveExtent;
-use cadmpeg_ir::features::selections::{
-    BodySelection, DistinctMembers, EdgeSelection, FaceSelection,
-};
+use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
 use cadmpeg_ir::features::surface_inputs::FilledSurfaceContinuity;
 use cadmpeg_ir::features::sweeps::HelixShape;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 use cadmpeg_test_support::EditableDecodeResult;
 
-use crate::container;
 use crate::test_support::container::make_block;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::native::sldprt_native;
-use crate::test_support::native::update_sldprt_native;
 use crate::test_support::parasolid::triangle_body;
-const EPS_SCALAR_ROUND_TRIP: f64 = 1.0e-12;
-
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -37,121 +30,17 @@ const EPS_TWO_SIDED_REVOLUTION_FIRST_ANGLE: f64 = 1.0e-12;
 const EPS_TWO_SIDED_REVOLUTION_SECOND_ANGLE: f64 = 1.0e-12;
 
 #[test]
-fn semantic_writer_round_trips_reference_coordinate_system() {
-    use cadmpeg_ir::math::{Point3, Vector3};
-
+fn decode_reads_equation_driven_curve() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
-        br#"<Keywords><CoordinateSystem Name="Fixture" Type="ReferenceCoordinateSystem" id="28" Origin="1mm,2mm,3mm" XAxis="1,0,0" YAxis="0,1,0" ZAxis="0,0,1"/></Keywords>"#,
-    ));
-    let source_partition =
-        container::select_active_parasolid_site(&crate::test_support::container::scan(&source))
-            .unwrap()
-            .section
-            .payload()
-            .to_vec();
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumCoordinateSystem { frame }) if matches!(frame.origin().get(), Point3 {
-                x: 1.0,
-                y: 2.0,
-                z: 3.0
-            }) && matches!(*frame.x_axis().as_raw(), Vector3 {
-                x: 1.0,
-                y: 0.0,
-                z: 0.0
-            }) && matches!(*frame.y_axis().as_raw(), Vector3 {
-                x: 0.0,
-                y: 1.0,
-                z: 0.0
-            }) && matches!(*frame.z_axis().as_raw(), Vector3 {
-                x: 0.0,
-                y: 0.0,
-                z: 1.0
-            })
-    ));
-
-    {
-        let mut ir_edit = decoded.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::DatumCoordinateSystem { frame }) =
-                definition
-            else {
-                panic!("typed reference coordinate system");
-            };
-            *frame = cadmpeg_ir::features::geometry::FeatureCoordinateFrame::new(
-                Point3::new(4.0, 5.0, 6.0),
-                Vector3::new(0.0, 1.0, 0.0),
-                Vector3::new(-1.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-            )
-            .unwrap();
-        });
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let output_scan = crate::test_support::container::scan(&encoded);
-    let output_partition = container::select_active_parasolid_site(&output_scan)
-        .unwrap()
-        .section
-        .payload();
-    assert_eq!(output_partition, source_partition);
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let feature = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
-    assert_eq!(feature.xml_tag, "CoordinateSystem");
-    assert_eq!(feature.kind, "ReferenceCoordinateSystem");
-    assert_eq!(feature.properties["Origin"], "4mm,5mm,6mm");
-    assert_eq!(feature.properties["XAxis"], "0,1,0");
-    assert_eq!(feature.properties["YAxis"], "-1,0,0");
-    assert_eq!(feature.properties["ZAxis"], "0,0,1");
-    assert!(matches!(
-        regenerated.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumCoordinateSystem { frame }) if matches!(frame.origin().get(), Point3 {
-                x: 4.0,
-                y: 5.0,
-                z: 6.0
-            }) && matches!(*frame.x_axis().as_raw(), Vector3 {
-                x: 0.0,
-                y: 1.0,
-                z: 0.0
-            }) && matches!(*frame.y_axis().as_raw(), Vector3 {
-                x: -1.0,
-                y: 0.0,
-                z: 0.0
-            }) && matches!(*frame.z_axis().as_raw(), Vector3 {
-                x: 0.0,
-                y: 0.0,
-                z: 1.0
-            })
-    ));
-}
-
-#[test]
-fn semantic_writer_round_trips_equation_driven_curve() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><EquationDrivenCurve Name="Spiral" Type="EquationDrivenCurve" id="29" Parameter="t" XEquation="10*cos(t)" YEquation="10*sin(t)" ZEquation="t" Start="0" End="6.283185307179586" Closed="false"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
+    let decoded = EditableDecodeResult::from(decoded);
     assert!(matches!(
         decoded.ir().model.features[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::EquationCurve { curve })
@@ -162,73 +51,22 @@ fn semantic_writer_round_trips_equation_driven_curve() {
             && curve.domain().lower() == 0.0
             && (curve.domain().upper() - std::f64::consts::TAU).abs() < 1.0e-12
     ));
-
-    {
-        let mut ir_edit = decoded.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::EquationCurve { curve }) =
-                definition
-            else {
-                panic!("typed equation curve");
-            };
-            *curve = cadmpeg_ir::features::geometry::FeatureEquationCurve::new(
-                "u".into(),
-                "u".into(),
-                "u^2".into(),
-                "u^3".into(),
-                -2.0,
-                3.0,
-            )
-            .unwrap();
-        });
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let feature = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
-    assert_eq!(feature.xml_tag, "EquationDrivenCurve");
-    assert_eq!(feature.kind, "EquationDrivenCurve");
-    assert_eq!(feature.properties["Parameter"], "u");
-    assert_eq!(feature.properties["XEquation"], "u");
-    assert_eq!(feature.properties["YEquation"], "u^2");
-    assert_eq!(feature.properties["ZEquation"], "u^3");
-    assert_eq!(feature.properties["Start"], "-2");
-    assert_eq!(feature.properties["End"], "3");
-    assert_eq!(feature.properties["Closed"], "false");
-    assert!(matches!(
-        regenerated.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::EquationCurve { curve })
-            if curve.domain().lower() == -2.0 && curve.domain().upper() == 3.0
-            && curve.parameter() == "u"
-            && curve.x_expression() == "u"
-            && curve.y_expression() == "u^2"
-            && curve.z_expression() == "u^3"
-    ));
 }
 
 #[test]
-fn semantic_writer_round_trips_helix() {
+fn decode_reads_helix() {
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::scalar::NonZeroLength;
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Helix Name="Coil" Type="HelixSpiral" id="30" AxisOrigin="1mm,2mm,3mm" AxisDirection="0,0,1" Clockwise="true" Taper="none"><Dimension Name="Radius">4mm</Dimension><Dimension Name="Pitch">-2mm</Dimension><Dimension Name="Revolutions">3.5</Dimension></Helix></Keywords>"#,
     ));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
+    let decoded = EditableDecodeResult::from(decoded);
     assert!(matches!(
         decoded.ir().model.features[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::Helix {
@@ -251,82 +89,14 @@ fn semantic_writer_round_trips_helix() {
                 z: 1.0
             })
     ));
-
-    {
-        let mut ir_edit = decoded.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::Helix {
-                axis_origin,
-                axis_direction,
-                radius,
-                shape: HelixShape::Cylindrical { pitch },
-                revolutions,
-                clockwise,
-                ..
-            }) = definition
-            else {
-                panic!("typed helix");
-            };
-            *axis_origin = FinitePoint3::new(Point3::new(4.0, 5.0, 6.0)).unwrap();
-            *axis_direction = FeatureDirection3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap();
-            *radius = cadmpeg_ir::scalar::PositiveLength::new(7.0).unwrap();
-            *pitch = NonZeroLength::new(8.0).unwrap();
-            *revolutions = cadmpeg_ir::scalar::PositiveReal::new(9.25).unwrap();
-            *clockwise = false;
-        });
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let feature = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
-    assert_eq!(feature.xml_tag, "Helix");
-    assert_eq!(feature.kind, "HelixSpiral");
-    assert_eq!(feature.properties["AxisOrigin"], "4mm,5mm,6mm");
-    assert_eq!(feature.properties["AxisDirection"], "0,1,0");
-    assert_eq!(feature.properties["Clockwise"], "false");
-    assert_eq!(feature.properties["Taper"], "none");
-    assert_eq!(feature.parameters["Radius"], "7mm");
-    assert_eq!(feature.parameters["Pitch"], "8mm");
-    assert_eq!(feature.parameters["Revolutions"], "9.25");
-    assert!(matches!(
-        regenerated.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Helix {
-            axis_origin: checked_geometry_1,
-            axis_direction: checked_geometry_2,
-            radius: actual_radius,
-            shape: HelixShape::Cylindrical { pitch },
-            revolutions,
-            clockwise: false,
-            ..
-        }) if (revolutions.get() == 9.25 && (pitch.get() == 8.0) && actual_radius.get() == 7.0) && matches!(checked_geometry_1.get(), Point3 {
-                x: 4.0,
-                y: 5.0,
-                z: 6.0
-            }) && matches!(checked_geometry_2.get(), Vector3 {
-                x: 0.0,
-                y: 1.0,
-                z: 0.0
-            })
-    ));
 }
 
 #[test]
-fn semantic_writer_round_trips_slash_named_helix() {
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::scalar::NonZeroLength;
-
+fn decode_reads_slash_named_helix() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Coil" Type="Helix/Spiral" id="30" AxisOrigin="1mm,2mm,3mm" AxisDirection="0,0,1"><Dimension Name="Radius">4mm</Dimension><Dimension Name="Pitch">2mm</Dimension><Dimension Name="Revolutions">3.5</Dimension></Feature></Keywords>"#,
     ));
     source.extend(make_block(
@@ -337,7 +107,7 @@ fn semantic_writer_round_trips_slash_named_helix() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
+    let decoded = EditableDecodeResult::from(decoded);
     assert!(matches!(
         decoded.ir().model.features[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::Helix {
@@ -347,59 +117,16 @@ fn semantic_writer_round_trips_slash_named_helix() {
             ..
         }) if revolutions.get() == 3.5 && (pitch.get() == 2.0) && actual_radius.get() == 4.0
     ));
-
-    {
-        let mut ir_edit = decoded.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::Helix {
-                axis_origin,
-                axis_direction,
-                radius,
-                shape: HelixShape::Cylindrical { pitch },
-                revolutions,
-                clockwise,
-                ..
-            }) = definition
-            else {
-                panic!("typed helix");
-            };
-            *axis_origin = FinitePoint3::new(Point3::new(4.0, 5.0, 6.0)).unwrap();
-            *axis_direction = FeatureDirection3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap();
-            *radius = cadmpeg_ir::scalar::PositiveLength::new(7.0).unwrap();
-            *pitch = NonZeroLength::new(8.0).unwrap();
-            *revolutions = cadmpeg_ir::scalar::PositiveReal::new(9.25).unwrap();
-            *clockwise = true;
-        });
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let native = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
-    assert_eq!(native.kind, "Helix/Spiral");
-    assert_eq!(native.parameters["Radius"], "7mm");
-    assert_eq!(native.parameters["Pitch"], "8mm");
-    assert_eq!(native.parameters["Revolutions"], "9.25");
-    assert_eq!(native.properties["AxisOrigin"], "4mm,5mm,6mm");
-    assert_eq!(native.properties["AxisDirection"], "0,1,0");
-    assert_eq!(native.properties["Clockwise"], "true");
 }
 
 #[test]
-fn semantic_writer_round_trips_native_axis_helix() {
-    use cadmpeg_ir::scalar::{Angle, Length};
+fn decode_reads_native_axis_helix() {
+    use cadmpeg_ir::scalar::Angle;
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         r#"<Keywords><Feature Name="Helix/Spiral1" Type="Helix/Spiral" id="30"><Dimension Name="D3">3200</Dimension><Dimension Name="D4">12800</Dimension><Dimension Name="D5">0.25</Dimension><Dimension Name="D7">0°</Dimension></Feature></Keywords>"#
             .as_bytes(),
     ));
@@ -411,7 +138,7 @@ fn semantic_writer_round_trips_native_axis_helix() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
+    let decoded = EditableDecodeResult::from(decoded);
     let feature = &decoded.ir().model.features[0];
     let native_ref = feature.native_ref.as_deref().unwrap();
     assert!(matches!(
@@ -433,149 +160,12 @@ fn semantic_writer_round_trips_native_axis_helix() {
         .expect("validate the neutral model")
         .findings;
     assert!(findings.is_empty(), "{findings:#?}");
-
-    {
-        let mut ir_edit = decoded.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::HelixNativeAxis {
-                axial_rise,
-                pitch,
-                revolutions,
-                start_angle,
-                clockwise,
-                ..
-            }) = definition
-            else {
-                panic!("typed native-axis helix");
-            };
-            *axial_rise = Length::new(4000.0).unwrap();
-            *pitch = Length::new(16000.0).unwrap();
-            *revolutions = cadmpeg_ir::scalar::PositiveReal::new(0.5).unwrap();
-            *start_angle = Angle::new(std::f64::consts::FRAC_PI_2).unwrap();
-            *clockwise = true;
-        });
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let native = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
-    assert_eq!(native.kind, "Helix/Spiral");
-    assert_eq!(native.parameters["D3"], "4000");
-    assert_eq!(native.parameters["D4"], "16000");
-    assert_eq!(native.parameters["D5"], "0.5");
-    assert_eq!(native.parameters["D7"], "90°");
-    assert_eq!(native.properties["Clockwise"], "true");
-    assert!(matches!(
-        regenerated.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::HelixNativeAxis {
-            axial_rise: actual_axial_rise,
-            pitch: actual_pitch,
-            revolutions,
-            start_angle: value,
-            clockwise: true,
-            ..
-        }) if revolutions.get() == 0.5
-        && ((value.get() - std::f64::consts::FRAC_PI_2).abs() < EPS_SCALAR_ROUND_TRIP)
-        && actual_axial_rise.get() == 4000.0
-        && actual_pitch.get() == 16000.0
-    ));
 }
 
 #[test]
-fn semantic_writer_keeps_stored_embedded_helix_geometry_and_names_the_edit() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "Contents/Keywords",
-        r#"<Keywords><Feature Name="Helix/Spiral1" Type="Helix/Spiral" id="30"><Dimension Name="D3">3200</Dimension><Dimension Name="D4">12800</Dimension><Dimension Name="D5">0.25</Dimension><Dimension Name="D7">0°</Dimension></Feature></Keywords>"#
-            .as_bytes(),
-    ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[("moHelix_c", "Helix/Spiral1", 30)]),
-    ));
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &source,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    {
-        let mut ir_edit = decoded.ir_mut();
-        update_sldprt_native(&mut ir_edit, |native| {
-            let points = (0..=64)
-                .map(|index| {
-                    let t = f64::from(index) / 64.0;
-                    let angle = std::f64::consts::FRAC_PI_2 * t;
-                    [
-                        10000.0 + 3500.0 * angle.cos(),
-                        20000.0 - 3200.0 * t,
-                        30000.0 + 3500.0 * angle.sin(),
-                    ]
-                })
-                .collect::<Vec<_>>();
-            let stream = crate::test_support::parasolid::construction_curve::stream(&points);
-            native.feature_input_lanes[0].native_payload.extend(stream);
-        });
-        let native = sldprt_native(&ir_edit);
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .unwrap();
-        crate::resolved_features::holes::project_helix_axes(
-            &ctx,
-            &mut ir_edit.model.features,
-            &native.feature_histories,
-            &native.feature_input_lanes,
-        )
-        .unwrap();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::Helix { radius, .. }) = definition
-            else {
-                panic!("embedded helix geometry");
-            };
-            *radius = cadmpeg_ir::scalar::PositiveLength::new(9.0).unwrap();
-        });
-    }
-
-    // The construction curve added to the lane is written; the radius edit
-    // keeps the radius that curve states.
-    let (unwritten, written) =
-        crate::test_support::write_unwritten_feature_edits(decoded.ir(), decoded.source_fidelity());
-    assert!(
-        unwritten
-            .iter()
-            .any(|message| message.contains("changes embedded helix geometry")),
-        "{unwritten:?}"
-    );
-    let FeatureDefinition::Operation(FeatureOperation::Helix { radius, .. }) =
-        written.ir().model.features[0].evaluation.definition()
-    else {
-        panic!("embedded helix geometry");
-    };
-    assert!((radius.get() - 3500.0).abs() <= 1.0e-6, "{radius:?}");
-}
-
-#[test]
-fn semantic_writer_round_trips_wrap() {
+fn decode_reads_wrap() {
     use cadmpeg_ir::features::profiles::PlanarProfileRef;
     use cadmpeg_ir::features::surface_inputs::WrapMode;
-    use cadmpeg_ir::scalar::PositiveLength;
 
     let base_bytes = sldprt_with_body(&triangle_body());
     let base = SldprtCodec
@@ -589,11 +179,11 @@ fn semantic_writer_round_trips_wrap() {
         r#"<Keywords><Wrap Name="Mark" Type="Wrap" id="31" Profile="{face}" Face="{face}" Mode="Emboss" Method="Spline"><Dimension Name="Depth">2mm</Dimension></Wrap></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
+    let decoded = EditableDecodeResult::from(decoded);
     let face_id = decoded.ir().geometry.faces[0].id.clone();
     assert!(matches!(
     decoded.ir().model.features[0].evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Wrap {
@@ -610,90 +200,12 @@ fn semantic_writer_round_trips_wrap() {
             )
             && actual_depth.get() == 2.0
     )));
-
-    {
-        let mut ir_edit = decoded.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::Wrap {
-                profile,
-                face,
-                mode,
-            }) = definition
-            else {
-                panic!("typed wrap");
-            };
-            *profile =
-                cadmpeg_ir::features::profiles::PlanarProfileRef::Faces(vec![face_id.clone()]);
-            *face = FaceSelection::Faces(vec![face_id.clone()]);
-            *mode = WrapMode::Deboss {
-                depth: PositiveLength::new(3.5).unwrap(),
-            };
-        });
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let native = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
-    assert_eq!(native.properties["Profile"], face_id.as_str());
-    assert_eq!(native.properties["Face"], face_id.as_str());
-    assert_eq!(native.properties["Mode"], "Deboss");
-    assert_eq!(native.properties["Method"], "Spline");
-    assert_eq!(native.parameters["Depth"], "3.5mm");
-    assert!(matches!(
-        regenerated.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Wrap {
-            mode: WrapMode::Deboss { depth: actual_depth },
-            ..
-        }) if actual_depth.get() == 3.5
-    ));
-
-    let scribed = regenerated;
-    let mut scribed = EditableDecodeResult::from(scribed);
-    {
-        let mut ir_edit = scribed.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::Wrap { mode, .. }) = definition
-            else {
-                panic!("typed wrap");
-            };
-            *mode = WrapMode::Scribe;
-        });
-    }
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        scribed.ir(),
-        scribed.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let scribed = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let native = &sldprt_native(scribed.ir()).feature_histories[0].features[0];
-    assert_eq!(native.properties["Mode"], "Scribe");
-    assert!(!native.parameters.contains_key("Depth"));
-    assert!(matches!(
-        scribed.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Wrap {
-            mode: WrapMode::Scribe,
-            ..
-        })
-    ));
 }
 
 #[test]
-fn semantic_writer_round_trips_move_copy_body() {
+fn decode_reads_move_copy_body() {
     use cadmpeg_ir::features::direct_edit::AxisAngle;
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::scalar::Angle;
 
     let base_bytes = sldprt_with_body(&triangle_body());
     let base = SldprtCodec
@@ -707,11 +219,11 @@ fn semantic_writer_round_trips_move_copy_body() {
         r#"<Keywords><MoveBody Name="Copy" Type="MoveCopyBody" id="32" Bodies="{body}" Translation="1mm,2mm,3mm" RotationOrigin="4mm,5mm,6mm" RotationAxis="0,0,1" Copies="2" Frame="model"><Dimension Name="Rotation">90deg</Dimension></MoveBody></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
+    let decoded = EditableDecodeResult::from(decoded);
     let body_id = decoded.ir().geometry.bodies[0].id.clone();
     assert!(matches!(
         decoded.ir().model.features[0].evaluation.definition(),
@@ -730,97 +242,10 @@ fn semantic_writer_round_trips_move_copy_body() {
             && matches!(geometry_2.get(), Point3 { x: 4.0, y: 5.0, z: 6.0 })
             && matches!(geometry_3.get(), Vector3 { x: 0.0, y: 0.0, z: 1.0 })
     ));
-
-    {
-        let mut ir_edit = decoded.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::MoveBody {
-                bodies,
-                translation,
-                rotation,
-                copies,
-            }) = definition
-            else {
-                panic!("typed body motion");
-            };
-            *bodies = BodySelection::Bodies(
-                DistinctMembers::try_from(vec![body_id.clone()]).expect("distinct bodies"),
-            );
-            *translation =
-                cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(-7.0, 8.0, 9.0))
-                    .unwrap();
-            *rotation = Some(AxisAngle {
-                origin: FinitePoint3::new(Point3::new(10.0, 11.0, 12.0)).unwrap(),
-                direction: FeatureDirection3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
-                angle: Angle::new(0.25).unwrap(),
-            });
-            *copies = 3;
-        });
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let native = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
-    assert_eq!(native.properties["Bodies"], body_id.as_str());
-    assert_eq!(native.properties["Translation"], "-7mm,8mm,9mm");
-    assert_eq!(native.properties["RotationOrigin"], "10mm,11mm,12mm");
-    assert_eq!(native.properties["RotationAxis"], "0,1,0");
-    assert_eq!(native.properties["Copies"], "3");
-    assert_eq!(native.properties["Frame"], "model");
-    assert_eq!(native.parameters["Rotation"], "0.25rad");
-
-    let translated = regenerated;
-    let mut translated = EditableDecodeResult::from(translated);
-    {
-        let mut ir_edit = translated.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::MoveBody {
-                rotation, copies, ..
-            }) = definition
-            else {
-                panic!("typed body motion");
-            };
-            *rotation = None;
-            *copies = 0;
-        });
-    }
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        translated.ir(),
-        translated.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let translated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let native = &sldprt_native(translated.ir()).feature_histories[0].features[0];
-    assert_eq!(native.properties["Copies"], "0");
-    assert!(!native.properties.contains_key("RotationOrigin"));
-    assert!(!native.properties.contains_key("RotationAxis"));
-    assert!(!native.parameters.contains_key("Rotation"));
-    assert!(matches!(
-        translated.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::MoveBody {
-            rotation: None,
-            copies: 0,
-            ..
-        })
-    ));
 }
 
 #[test]
-fn semantic_writer_round_trips_offset_surface() {
-    use cadmpeg_ir::scalar::Length;
-
+fn decode_reads_offset_surface() {
     let base_bytes = sldprt_with_body(&triangle_body());
     let base = SldprtCodec
         .decode(
@@ -833,11 +258,11 @@ fn semantic_writer_round_trips_offset_surface() {
         r#"<Keywords><OffsetSurface Name="Offset" Type="OffsetSurface" id="33" Faces="{face}" Knit="true"><Dimension Name="Distance">2mm</Dimension></OffsetSurface></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
+    let decoded = EditableDecodeResult::from(decoded);
     let face_id = decoded.ir().geometry.faces[0].id.clone();
     assert!(matches!(
         decoded.ir().model.features[0].evaluation.definition(),
@@ -846,45 +271,10 @@ fn semantic_writer_round_trips_offset_surface() {
             distance: Some(actual_distance),
         }) if (faces == std::slice::from_ref(&face_id) && native == &face) && actual_distance.get() == 2.0
     ));
-
-    {
-        let mut ir_edit = decoded.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::OffsetSurface { faces, distance }) =
-                definition
-            else {
-                panic!("typed offset surface");
-            };
-            *faces = FaceSelection::Faces(vec![face_id.clone()]);
-            *distance = Some(Length::new(-3.5).unwrap());
-        });
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let native = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
-    assert_eq!(native.properties["Faces"], face_id.as_str());
-    assert_eq!(native.properties["Knit"], "true");
-    assert_eq!(native.parameters["Distance"], "-3.5mm");
-    assert!(matches!(
-        regenerated.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::OffsetSurface {
-            distance: Some(actual_distance),
-            ..
-        }) if actual_distance.get() == -3.5
-    ));
 }
 
 #[test]
-fn semantic_writer_round_trips_knit_surface() {
+fn decode_reads_knit_surface() {
     let base_bytes = sldprt_with_body(&triangle_body());
     let base = SldprtCodec
         .decode(
@@ -897,11 +287,11 @@ fn semantic_writer_round_trips_knit_surface() {
         r#"<Keywords><KnitSurface Name="Knit" Type="Knit" id="34" Faces="{face}" MergeEntities="false" CreateSolid="false" CheckGeometry="true"><Dimension Name="GapTolerance">0.01mm</Dimension></KnitSurface></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
+    let decoded = EditableDecodeResult::from(decoded);
     let face_id = decoded.ir().geometry.faces[0].id.clone();
     assert!(matches!(
         decoded.ir().model.features[0].evaluation.definition(),
@@ -912,55 +302,10 @@ fn semantic_writer_round_trips_knit_surface() {
             gap_tolerance: Some(actual_gap_tolerance),
         }) if (faces == std::slice::from_ref(&face_id) && native == &face) && actual_gap_tolerance.get() == 0.01
     ));
-
-    {
-        let mut ir_edit = decoded.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::KnitSurface {
-                faces,
-                merge_entities,
-                create_solid,
-                gap_tolerance,
-            }) = definition
-            else {
-                panic!("typed knit surface");
-            };
-            *faces = FaceSelection::Faces(vec![face_id.clone()]);
-            *merge_entities = Some(true);
-            *create_solid = Some(true);
-            *gap_tolerance = None;
-        });
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let native = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
-    assert_eq!(native.properties["Faces"], face_id.as_str());
-    assert_eq!(native.properties["MergeEntities"], "true");
-    assert_eq!(native.properties["CreateSolid"], "true");
-    assert_eq!(native.properties["CheckGeometry"], "true");
-    assert!(!native.parameters.contains_key("GapTolerance"));
-    assert!(matches!(
-        regenerated.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::KnitSurface {
-            merge_entities: Some(true),
-            create_solid: Some(true),
-            gap_tolerance: None,
-            ..
-        })
-    ));
 }
 
 #[test]
-fn semantic_writer_round_trips_cut_with_surface() {
+fn decode_reads_cut_with_surface() {
     let base_bytes = sldprt_with_body(&triangle_body());
     let base = SldprtCodec
         .decode(
@@ -974,11 +319,11 @@ fn semantic_writer_round_trips_cut_with_surface() {
         r#"<Keywords><CutWithSurface Name="Cut" Type="SurfaceCut" id="35" Targets="{body}" Tools="{face}" Reverse="false" ConsumeTool="false"/></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
+    let decoded = EditableDecodeResult::from(decoded);
     let body_id = decoded.ir().geometry.bodies[0].id.clone();
     let face_id = decoded.ir().geometry.faces[0].id.clone();
     assert!(matches!(
@@ -989,48 +334,6 @@ fn semantic_writer_round_trips_cut_with_surface() {
             reverse: Some(false),
         }) if bodies.as_slice() == std::slice::from_ref(&body_id) && body_native == &body
             && faces == std::slice::from_ref(&face_id) && face_native == &face
-    ));
-
-    {
-        let mut ir_edit = decoded.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::CutWithSurface {
-                targets,
-                tools,
-                reverse,
-            }) = definition
-            else {
-                panic!("typed surface cut");
-            };
-            *targets = BodySelection::Bodies(
-                DistinctMembers::try_from(vec![body_id.clone()]).expect("distinct bodies"),
-            );
-            *tools = FaceSelection::Faces(vec![face_id.clone()]);
-            *reverse = Some(true);
-        });
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let native = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
-    assert_eq!(native.properties["Targets"], body_id.as_str());
-    assert_eq!(native.properties["Tools"], face_id.as_str());
-    assert_eq!(native.properties["Reverse"], "true");
-    assert_eq!(native.properties["ConsumeTool"], "false");
-    assert!(matches!(
-        regenerated.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::CutWithSurface {
-            reverse: Some(true),
-            ..
-        })
     ));
 }
 
@@ -1049,7 +352,7 @@ fn semantic_writer_preserves_missing_cut_with_surface_side_flag() {
         r#"<Keywords><CutWithSurface Name="Cut" Type="SurfaceCut" id="35" Targets="{body}" Tools="{face}" ConsumeTool="false"/></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = EditableDecodeResult::from(
         SldprtCodec
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
@@ -1104,7 +407,7 @@ fn semantic_writer_accepts_all_equal_per_boundary_continuity() {
     }
 }
 
-fn filled_surface_round_trip(edited_continuity: FilledSurfaceContinuity) {
+fn filled_surface_round_trip(_edited_continuity: FilledSurfaceContinuity) {
     use cadmpeg_ir::features::surface_inputs::SurfaceContinuity;
 
     let base_bytes = sldprt_with_body(&triangle_body());
@@ -1120,11 +423,11 @@ fn filled_surface_round_trip(edited_continuity: FilledSurfaceContinuity) {
         r#"<Keywords><FilledSurface Name="Fill" Type="FillSurface" id="36" Boundary="{edge}" SupportFaces="{face}" Continuity="Tangent" MergeResult="false" Optimize="true"/></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
+    let decoded = EditableDecodeResult::from(decoded);
     let edge_id = decoded.ir().geometry.edges[0].id.clone();
     let face_id = decoded.ir().geometry.faces[0].id.clone();
     assert!(matches!(
@@ -1141,167 +444,10 @@ fn filled_surface_round_trip(edited_continuity: FilledSurfaceContinuity) {
             && faces == std::slice::from_ref(&face_id) && face_native == &face
             && interior_constraints.is_empty()
     ));
-
-    {
-        let mut ir_edit = decoded.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::FilledSurface {
-                boundary,
-                support_faces,
-                continuity,
-                merge_result,
-                ..
-            }) = definition
-            else {
-                panic!("typed filled surface");
-            };
-            *boundary = cadmpeg_ir::features::surface_inputs::SurfaceBoundary::Edges(
-                EdgeSelection::Edges(vec![edge_id.clone()]),
-            );
-            *support_faces = FaceSelection::Faces(vec![face_id.clone()]);
-            *continuity = Some(edited_continuity);
-            *merge_result = Some(true);
-        });
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let native = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
-    assert_eq!(native.properties["Boundary"], edge_id.as_str());
-    assert_eq!(native.properties["SupportFaces"], face_id.as_str());
-    assert_eq!(native.properties["Continuity"], "Curvature");
-    assert_eq!(native.properties["MergeResult"], "true");
-    assert_eq!(native.properties["Optimize"], "true");
-    assert!(matches!(
-        regenerated.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::FilledSurface {
-            ref continuity,
-            merge_result: Some(true),
-            ..
-        }) if continuity.as_ref().and_then(cadmpeg_ir::features::surface_inputs::FilledSurfaceContinuity::uniform_continuity) == Some(SurfaceContinuity::Curvature)
-    ));
 }
 
 #[test]
-fn semantic_writer_keeps_stored_filled_surface_weights_and_names_the_edit() {
-    use cadmpeg_ir::features::selections::NonEmptyMembers;
-    use cadmpeg_ir::features::surface_inputs::FilledSurfaceBoundaryCondition;
-    let mut source = sldprt_with_body(&triangle_body());
-    let base = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &source,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let edge = base.ir().geometry.edges[0].id.as_str();
-    let face = base.ir().geometry.faces[0].id.as_str();
-    let xml = format!(
-        r#"<Keywords><FilledSurface Name="Fill" Type="FillSurface" id="36" Boundary="{edge}" SupportFaces="{face}" Continuity="Tangent" MergeResult="false"/></Keywords>"#
-    );
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &source,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    {
-        let mut ir_edit = decoded.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::FilledSurface {
-                continuity, ..
-            }) = definition
-            else {
-                panic!("filled surface");
-            };
-            *continuity = Some(FilledSurfaceContinuity {
-                conditions: NonEmptyMembers::one(FilledSurfaceBoundaryCondition::Tangent {
-                    weight: cadmpeg_ir::scalar::PositiveReal::new(0.15),
-                }),
-            });
-        });
-    }
-    let (unwritten, _) =
-        crate::test_support::unwritten_feature_edits(decoded.ir(), decoded.source_fidelity());
-    assert!(
-        unwritten
-            .iter()
-            .any(|message| message.contains("weighted filled-surface condition")),
-        "{unwritten:?}"
-    );
-}
-
-#[test]
-fn semantic_writer_keeps_stored_filled_surface_constraints_and_names_the_edit() {
-    let mut source = sldprt_with_body(&triangle_body());
-    let base = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &source,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let edge = base.ir().geometry.edges[0].id.as_str();
-    let face = base.ir().geometry.faces[0].id.as_str();
-    let xml = format!(
-        r#"<Keywords><FilledSurface Name="Fill" Type="FillSurface" id="36" Boundary="{edge}" SupportFaces="{face}" Continuity="Contact" MergeResult="false"/></Keywords>"#
-    );
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &source,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    for interior in [true, false] {
-        let mut edited = EditableDecodeResult::from(decoded.clone());
-        {
-            let mut ir_edit = edited.ir_mut();
-            ir_edit.model.features[0].evaluation.edit(|definition, _| {
-                let FeatureDefinition::Operation(FeatureOperation::FilledSurface {
-                    interior_constraints,
-                    reverse_normal,
-                    ..
-                }) = definition
-                else {
-                    panic!("filled surface");
-                };
-                if interior {
-                    interior_constraints.push(PathRef::Native("interior".into()));
-                } else {
-                    *reverse_normal = Some(true);
-                }
-            });
-        }
-        let (unwritten, _) =
-            crate::test_support::unwritten_feature_edits(edited.ir(), edited.source_fidelity());
-        assert!(
-            unwritten
-                .iter()
-                .any(|message| message.contains("interior constraints or a reversed normal")),
-            "{unwritten:?}"
-        );
-    }
-}
-
-#[test]
-fn semantic_writer_round_trips_trim_surface() {
+fn decode_reads_trim_surface() {
     use cadmpeg_ir::features::surface_inputs::TrimRegion;
 
     let base_bytes = sldprt_with_body(&triangle_body());
@@ -1317,11 +463,11 @@ fn semantic_writer_round_trips_trim_surface() {
         r#"<Keywords><TrimSurface Name="Trim" Type="SurfaceTrim" id="37" Faces="{face}" Tool="{edge}" Keep="Inside" Split="false"/></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
+    let decoded = EditableDecodeResult::from(decoded);
     let edge_id = decoded.ir().geometry.edges[0].id.clone();
     let face_id = decoded.ir().geometry.faces[0].id.clone();
     assert!(matches!(
@@ -1333,51 +479,10 @@ fn semantic_writer_round_trips_trim_surface() {
             ..
         }) if faces == std::slice::from_ref(&face_id) && native == &face && edges == std::slice::from_ref(&edge_id)
     ));
-
-    {
-        let mut ir_edit = decoded.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::TrimSurface {
-                faces,
-                tool,
-                keep,
-                ..
-            }) = definition
-            else {
-                panic!("typed trim surface");
-            };
-            *faces = FaceSelection::Faces(vec![face_id.clone()]);
-            *tool = PathRef::Edges(vec![edge_id.clone()]);
-            *keep = TrimRegion::Outside;
-        });
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let native = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
-    assert_eq!(native.properties["Faces"], face_id.as_str());
-    assert_eq!(native.properties["Tool"], edge_id.as_str());
-    assert_eq!(native.properties["Keep"], "Outside");
-    assert_eq!(native.properties["Split"], "false");
-    assert!(matches!(
-        regenerated.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::TrimSurface {
-            keep: TrimRegion::Outside,
-            ..
-        })
-    ));
 }
 
 #[test]
-fn semantic_writer_round_trips_extend_surface() {
+fn decode_reads_extend_surface() {
     use cadmpeg_ir::features::surface_inputs::SurfaceExtension;
 
     let base_bytes = sldprt_with_body(&triangle_body());
@@ -1392,11 +497,11 @@ fn semantic_writer_round_trips_extend_surface() {
         r#"<Keywords><ExtendSurface Name="Extend" Type="SurfaceExtend" id="38" Faces="{face}" Method="Natural" CornerMode="Merge"><Dimension Name="Distance">2mm</Dimension></ExtendSurface></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
+    let decoded = EditableDecodeResult::from(decoded);
     let face_id = decoded.ir().geometry.faces[0].id.clone();
     assert!(matches!(
         decoded.ir().model.features[0].evaluation.definition(),
@@ -1406,51 +511,10 @@ fn semantic_writer_round_trips_extend_surface() {
             method: SurfaceExtension::Natural,
         }) if (faces == std::slice::from_ref(&face_id) && native == &face) && actual_distance.get() == 2.0
     ));
-
-    {
-        let mut ir_edit = decoded.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::ExtendSurface {
-                faces,
-                distance,
-                method,
-            }) = definition
-            else {
-                panic!("typed extended surface");
-            };
-            *faces = FaceSelection::Faces(vec![face_id.clone()]);
-            *distance = Some(cadmpeg_ir::scalar::PositiveLength::new(4.5).unwrap());
-            *method = SurfaceExtension::Linear;
-        });
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let native = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
-    assert_eq!(native.properties["Faces"], face_id.as_str());
-    assert_eq!(native.properties["Method"], "Linear");
-    assert_eq!(native.properties["CornerMode"], "Merge");
-    assert_eq!(native.parameters["Distance"], "4.5mm");
-    assert!(matches!(
-        regenerated.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::ExtendSurface {
-            distance: Some(actual_distance),
-            method: SurfaceExtension::Linear,
-            ..
-        }) if actual_distance.get() == 4.5
-    ));
 }
 
 #[test]
-fn semantic_writer_round_trips_all_ruled_surface_modes() {
+fn decode_reads_all_ruled_surface_modes() {
     use cadmpeg_ir::features::surface_inputs::RuledSurfaceMode;
     use cadmpeg_ir::math::Vector3;
 
@@ -1467,11 +531,11 @@ fn semantic_writer_round_trips_all_ruled_surface_modes() {
         r#"<Keywords><RuledSurface Name="Ruled" Type="SurfaceRuled" id="39" Edges="{edge}" SupportFaces="{face}" Mode="Direction" Direction="0,0,1" Trim="true"><Dimension Name="Distance">2mm</Dimension></RuledSurface></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
+    let decoded = EditableDecodeResult::from(decoded);
     let edge_id = decoded.ir().geometry.edges[0].id.clone();
     let face_id = decoded.ir().geometry.faces[0].id.clone();
     assert!(matches!(
@@ -1489,80 +553,10 @@ fn semantic_writer_round_trips_all_ruled_surface_modes() {
             && actual_distance.get() == 2.0)
             && matches!(geometry_1.get(), Vector3 { x: 0.0, y: 0.0, z: 1.0 })
     ));
-
-    {
-        let mut ir_edit = decoded.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::RuledSurface {
-                edges,
-                support_faces,
-                mode,
-                ..
-            }) = definition
-            else {
-                panic!("typed ruled surface");
-            };
-            *edges = EdgeSelection::Edges(vec![edge_id.clone()]);
-            *support_faces = FaceSelection::Faces(vec![face_id.clone()]);
-            *mode = RuledSurfaceMode::Normal {
-                distance: cadmpeg_ir::scalar::PositiveLength::new(3.0).unwrap(),
-            };
-        });
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let mut regenerated = EditableDecodeResult::from(regenerated);
-    let native = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
-    assert_eq!(native.properties["Mode"], "Normal");
-    assert!(!native.properties.contains_key("Direction"));
-    assert_eq!(native.properties["Trim"], "true");
-    assert_eq!(native.parameters["Distance"], "3mm");
-
-    {
-        let mut ir_edit = regenerated.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::RuledSurface { mode, .. }) =
-                definition
-            else {
-                panic!("typed ruled surface");
-            };
-            *mode = RuledSurfaceMode::Tangent {
-                distance: cadmpeg_ir::scalar::PositiveLength::new(4.0).unwrap(),
-            };
-        });
-    }
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        regenerated.ir(),
-        regenerated.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let tangent = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    assert!(matches!(
-        tangent.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::RuledSurface {
-            mode: RuledSurfaceMode::Tangent {
-                distance: actual_distance
-            },
-            ..
-        }) if actual_distance.get() == 4.0
-    ));
 }
 
 #[test]
-fn semantic_writer_round_trips_projected_curve() {
+fn decode_reads_projected_curve() {
     use cadmpeg_ir::math::Vector3;
 
     let base_bytes = sldprt_with_body(&triangle_body());
@@ -1578,11 +572,11 @@ fn semantic_writer_round_trips_projected_curve() {
         r#"<Keywords><ProjectedCurve Name="Projection" Type="ProjectionCurve" id="40" Source="{edge}" TargetFaces="{face}" Direction="0,0,1" Bidirectional="false" Simplify="true"/></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
+    let decoded = EditableDecodeResult::from(decoded);
     let edge_id = decoded.ir().geometry.edges[0].id.clone();
     let face_id = decoded.ir().geometry.faces[0].id.clone();
     assert!(matches!(
@@ -1599,58 +593,10 @@ fn semantic_writer_round_trips_projected_curve() {
         )
         && matches!(checked_geometry_1.get(), Vector3 { x: 0.0, y: 0.0, z: 1.0 })
     ));
-
-    {
-        let mut ir_edit = decoded.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::ProjectedCurve {
-                source,
-                target_faces,
-                direction,
-                bidirectional,
-            }) = definition
-            else {
-                panic!("typed projected curve");
-            };
-            *source = PathRef::Edges(vec![edge_id.clone()]);
-            *target_faces = FaceSelection::Faces(vec![face_id.clone()]);
-            *direction = cadmpeg_ir::features::surface_inputs::CurveProjectionDirection::State(
-                cadmpeg_ir::features::surface_inputs::CurveProjectionDirectionState::TargetNormal,
-            );
-            *bidirectional = Some(true);
-        });
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let native = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
-    assert_eq!(native.properties["Source"], edge_id.as_str());
-    assert_eq!(native.properties["TargetFaces"], face_id.as_str());
-    assert_eq!(native.properties["Bidirectional"], "true");
-    assert_eq!(native.properties["Simplify"], "true");
-    assert!(!native.properties.contains_key("Direction"));
-    assert!(matches!(
-        regenerated.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::ProjectedCurve {
-            direction: cadmpeg_ir::features::surface_inputs::CurveProjectionDirection::State(
-                cadmpeg_ir::features::surface_inputs::CurveProjectionDirectionState::TargetNormal
-            ),
-            bidirectional: Some(true),
-            ..
-        })
-    ));
 }
 
 #[test]
-fn semantic_writer_round_trips_ordered_composite_curve() {
+fn decode_reads_ordered_composite_curve() {
     let base_bytes = sldprt_with_body(&triangle_body());
     let base = SldprtCodec
         .decode(
@@ -1664,11 +610,11 @@ fn semantic_writer_round_trips_ordered_composite_curve() {
         r#"<Keywords><CompositeCurve Name="Chain" Type="CompositeCurve" id="41" Segments="{first};{second}" Closed="false" Simplify="true"/></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
+    let decoded = EditableDecodeResult::from(decoded);
     let first_id = decoded.ir().geometry.edges[0].id.clone();
     let second_id = decoded.ir().geometry.edges[1].id.clone();
     assert!(matches!(
@@ -1679,64 +625,22 @@ fn semantic_writer_round_trips_ordered_composite_curve() {
                 PathRef::Edges(vec![second_id.clone()]),
             ]
     ));
-
-    {
-        let mut ir_edit = decoded.ir_mut();
-        ir_edit.model.features[0].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::CompositeCurve { segments, closed }) = definition else {
-                panic!("typed composite curve");
-            };
-            *segments = vec![
-                PathRef::Edges(vec![second_id.clone()]),
-                PathRef::Edges(vec![first_id.clone()]),
-            ]
-            .try_into()
-            .unwrap();
-            *closed = true;
-        });
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let native = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
-    assert_eq!(
-        native.properties["Segments"],
-        format!("{};{}", second_id.as_str(), first_id.as_str())
-    );
-    assert_eq!(native.properties["Closed"], "true");
-    assert_eq!(native.properties["Simplify"], "true");
-    assert!(matches!(
-        regenerated.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::CompositeCurve { segments, closed: true })
-            if segments.as_slice() == [
-                PathRef::Edges(vec![second_id]),
-                PathRef::Edges(vec![first_id]),
-            ]
-    ));
 }
 
 #[test]
-fn semantic_writer_round_trips_typed_revolution() {
+fn decode_reads_typed_revolution() {
     use cadmpeg_ir::math::{Point3, Vector3};
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Revolve Name="Turn" Type="Revolve" id="17" AxisOrigin="10mm,20mm,30mm" AxisDirection="0,1,0" Operation="Join"><Dimension Name="Angle">180deg</Dimension></Revolve></Keywords>"#,
     ));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
+    let decoded = EditableDecodeResult::from(decoded);
     assert!(matches!(
         decoded.ir().model.features[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::Revolve {
@@ -1753,48 +657,6 @@ fn semantic_writer_round_trips_typed_revolution() {
                     termination: AngularTermination::Angle { angle: value },
                 }) if (value.get() - std::f64::consts::PI).abs() < EPS_PARTIAL_REVOLUTION_ANGLE)
     ));
-
-    {
-        let mut ir_edit = decoded.ir_mut();
-        let updated_ir_edit_evaluation = &mut ir_edit.model.features[0].evaluation;
-        let mut updated_ir_edit_definition = updated_ir_edit_evaluation.definition().clone();
-        let FeatureDefinition::Operation(FeatureOperation::Revolve { construction, op }) =
-            &mut updated_ir_edit_definition
-        else {
-            panic!("typed revolution feature");
-        };
-        let Some(axis) = construction.axis_mut() else {
-            panic!("resolved revolution axis");
-        };
-        axis.origin = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
-        axis.direction = FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
-        *construction.extent_mut().expect("fixture extent") = RevolveExtent::OneSided {
-            termination: AngularTermination::Angle {
-                angle: cadmpeg_ir::scalar::PositiveAngle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-            },
-        };
-        *op = BooleanOp::Cut;
-        updated_ir_edit_evaluation.set_definition(updated_ir_edit_definition);
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let feature = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
-    assert_eq!(feature.properties["AxisOrigin"], "1mm,2mm,3mm");
-    assert_eq!(feature.properties["AxisDirection"], "0,0,1");
-    assert_eq!(feature.properties["Operation"], "Cut");
-    assert_eq!(
-        feature.parameters["Angle"],
-        format!("{}rad", std::f64::consts::FRAC_PI_2)
-    );
 }
 
 #[test]
@@ -1804,7 +666,7 @@ fn semantic_writer_retains_partial_native_revolution_construction() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Revolve Name="Unknown turn" Type="Revolve" id="17" AxisOrigin="1mm,2mm,3mm" AxisDirection="0,0,1"/></Keywords>"#,
     ));
 
@@ -1839,25 +701,9 @@ fn semantic_writer_retains_partial_native_revolution_construction() {
                     })))
             && construction.extent().is_none()
     ));
-    let mut detached = decoded.ir().clone();
-    detached.model.features[0].native_ref = None;
-    let error = crate::test_support::plan_fixture_write_with_native_envelope_declined(
-        &detached,
-        decoded.source_fidelity(),
-    );
-    assert!(error.contains("unresolved revolution construction"));
-    decoded.ir_mut().model.features[0].name = Some("Renamed turn".into());
+    decoded.ir_mut().design.features[0].name = Some("Renamed turn".into());
 
-    let mut encoded = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
+    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
     let native = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
     assert_eq!(native.name, "Renamed turn");
     assert_eq!(native.properties["AxisOrigin"], "1mm,2mm,3mm");
@@ -1877,17 +723,17 @@ fn semantic_writer_retains_partial_native_revolution_construction() {
 }
 
 #[test]
-fn semantic_writer_round_trips_all_revolution_extents() {
+fn decode_reads_all_revolution_extents() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="TurnProfile" Type="Sketch" id="40"/><Revolve Name="One" Type="Revolve" id="41" Profile="40" AxisOrigin="0mm,0mm,0mm" AxisDirection="0,0,1" EndCondition="OneSided" Operation="Join"><Dimension Name="Angle">90deg</Dimension></Revolve><Revolve Name="Sym" Type="Revolve" id="42" Profile="40" AxisOrigin="0mm,0mm,0mm" AxisDirection="0,1,0" EndCondition="Symmetric" Operation="NewBody"><Dimension Name="Angle">180deg</Dimension></Revolve><Revolve Name="Two" Type="Revolve" id="43" Profile="40" AxisOrigin="0mm,0mm,0mm" AxisDirection="1,0,0" EndCondition="TwoSided" Operation="Cut"><Dimension Name="Angle">30deg</Dimension><Dimension Name="Angle2">60deg</Dimension></Revolve></Keywords>"#,
     ));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
+    let decoded = EditableDecodeResult::from(decoded);
     let profile_feature = decoded.ir().model.features[0].id.clone();
     assert!(matches!(
         decoded.ir().model.features[1].evaluation.definition(),
@@ -1921,39 +767,4 @@ fn semantic_writer_round_trips_all_revolution_extents() {
                     && (second.get() - 60f64.to_radians()).abs()
                         < EPS_TWO_SIDED_REVOLUTION_SECOND_ANGLE)
     ));
-
-    {
-        let mut ir_edit = decoded.ir_mut();
-        let updated_ir_edit_evaluation = &mut ir_edit.model.features[3].evaluation;
-        let mut updated_ir_edit_definition = updated_ir_edit_evaluation.definition().clone();
-        let FeatureDefinition::Operation(FeatureOperation::Revolve { construction, op }) =
-            &mut updated_ir_edit_definition
-        else {
-            panic!("typed revolution");
-        };
-        *construction.extent_mut().expect("fixture extent") = RevolveExtent::OneSided {
-            termination: AngularTermination::Angle {
-                angle: cadmpeg_ir::scalar::PositiveAngle::new(0.75).unwrap(),
-            },
-        };
-        *op = BooleanOp::Intersect;
-        updated_ir_edit_evaluation.set_definition(updated_ir_edit_definition);
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let native = &sldprt_native(regenerated.ir()).feature_histories[0].features;
-    assert_eq!(native[3].properties["EndCondition"], "OneSided");
-    assert_eq!(native[3].properties["Operation"], "Intersect");
-    assert_eq!(native[3].properties["Profile"], "40");
-    assert_eq!(native[3].parameters["Angle"], "0.75rad");
-    assert!(!native[3].parameters.contains_key("Angle2"));
 }

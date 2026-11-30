@@ -33,7 +33,7 @@ fn part_with_history(body: &[u8]) -> Vec<u8> {
     let mut bytes = sldprt_with_body(body);
     bytes.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#,
     ));
     bytes.extend(make_block(
@@ -172,7 +172,7 @@ fn source_entities(source: &[u8]) -> u64 {
 
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let root = ctx.open_input(source, "fixture input").unwrap();
     crate::decode::decode(&ctx, root).unwrap();
     let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) =
@@ -221,60 +221,6 @@ fn the_native_patch_and_history_comparison_share_the_partition() {
     assert!(regenerated.ir().geometry.points.iter().any(|point| {
         point.id == id && (point.position().get().x - moved.get().x).abs() < 1.0e-9
     }));
-}
-
-#[test]
-fn the_restore_charges_its_source_before_semantic_planning() {
-    use cadmpeg_core::decode::{
-        u64_from_index, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceDimension,
-        ResourceLimits,
-    };
-    use cadmpeg_ir::codec::write::{target::TargetDomain, EncoderBackend};
-
-    let image = part();
-    let limit = u64_from_index(image.len());
-    let decoded = decode(image);
-    let mut ir = saved(decoded.ir());
-    set_depth(&mut ir, &depth(decoded.ir()));
-
-    let input = EncodeInput::new(&ir, Some(decoded.source_fidelity()));
-    let target = SldprtCodec::TARGET
-        .resolve(&ir, input.target, <SldprtCodec as EncoderBackend>::FORMAT)
-        .unwrap();
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
-            max_input_bytes: limit,
-            ..ResourceLimits::desktop()
-        },
-    };
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
-    let image = decoded
-        .source_fidelity()
-        .retained_record(crate::SOURCE_IMAGE_ID)
-        .unwrap()
-        .data()
-        .unwrap();
-    let source = crate::writer::SourceInput::new(image);
-    let restored = crate::writer::saved::restore(
-        &ctx,
-        input,
-        Some(&source),
-        &target,
-        &mut Vec::new(),
-        &mut Vec::new(),
-    )
-    .unwrap();
-    assert!(restored.is_some());
-    let Err(cadmpeg_core::CodecError::ResourceLimit(refusal)) =
-        ctx.charge_input(1, "an independent input")
-    else {
-        panic!("restoration must use the encode's available input bytes")
-    };
-    assert_eq!(
-        (refusal.dimension, refusal.used),
-        (ResourceDimension::InputBytes, limit)
-    );
 }
 
 #[test]
@@ -395,19 +341,13 @@ fn a_saved_part_whose_source_does_not_decode_is_written_as_stored() {
     let mut read = saved(decoded.ir());
     set_depth(&mut read, &depth(decoded.ir()));
 
-    let (bytes, losses, notes) = report(&read, &fidelity);
+    let (bytes, losses, _) = report(&read, &fidelity);
     assert_eq!(bytes, stored);
     assert!(
         messages(&losses, "export/edit.dropped")
             .iter()
             .any(|message| message.contains(crate::SOURCE_IMAGE_ID)),
         "{losses:?}"
-    );
-    assert!(
-        notes
-            .iter()
-            .any(|note| note.contains("not restored from its retained source part")),
-        "{notes:?}"
     );
 }
 

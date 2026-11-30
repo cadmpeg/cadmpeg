@@ -20,7 +20,7 @@ use crate::semantic_annotations::SemanticAnnotationId;
 ///
 /// A whole placed instance is its last occurrence as `entity` with the steps
 /// above it as `path`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{E}InstanceTarget"))]
 #[serde(deny_unknown_fields)]
@@ -240,9 +240,7 @@ impl ReferenceTarget {
                     .drawings
                     .get(drawing.as_str())
                     .is_some_and(|record| match part {
-                        Some(DrawingPart::Curve(index)) => {
-                            usize::try_from(*index).is_ok_and(|index| index < record.curves.len())
-                        }
+                        Some(DrawingPart::Curve(index)) => record.accepts_curve(*index),
                         Some(DrawingPart::Unread) | None => true,
                     })
             }
@@ -281,11 +279,6 @@ impl<'a> ReferenceRecords<'a> {
                 .map(|annotation| annotation.id.as_str())
                 .collect(),
         }
-    }
-
-    /// The drawing record `id` names.
-    pub(crate) fn drawing(&self, id: &DrawingId) -> Option<&'a Drawing> {
-        self.drawings.get(id.as_str()).copied()
     }
 }
 

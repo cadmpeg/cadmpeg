@@ -183,6 +183,7 @@ impl Archive {
     }
 
     pub(super) fn f64(&mut self, value: f64) {
+        let value = if value == 0.0 { 0.0 } else { value };
         self.bytes.extend_from_slice(&value.to_le_bytes());
     }
 

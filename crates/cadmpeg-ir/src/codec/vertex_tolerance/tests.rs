@@ -55,7 +55,10 @@ fn a_vertex_off_the_ends_of_its_edges_states_its_largest_distance_marked_derived
     let ir = cube_with_corner_at(0, Point3::new(-0.02, -0.02, -0.02));
     let decoded = Decoded {
         ir,
-        body: DecodeBody::new(crate::report::decode::DecodeTransfer::full(true)),
+        body: DecodeBody::new(crate::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        )),
         source_fidelity: SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(
             b"test source",
         )),
@@ -271,7 +274,6 @@ fn cube_with_face_pcurves(position: Point3, axis: Vector3) -> (CadIr, Annotation
                 .unwrap(),
             },
             metadata: PcurveMetadata::default(),
-            native_ref: None,
         });
         coedge.pcurves.push(PcurveUse {
             pcurve,

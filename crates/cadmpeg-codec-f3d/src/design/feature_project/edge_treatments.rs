@@ -3,7 +3,7 @@
 
 use crate::design::feature_project::chamfer;
 
-use crate::design::edge_resolve::resolved_edge_treatment_group_with_corners;
+use crate::design::edge_resolve::arena::resolved_edge_treatment_group_with_corners;
 use crate::design::face_resolve::design_angle;
 use crate::design::feature_project::design_positive_length;
 use crate::design::feature_project::full_round_fillet_source;
@@ -46,24 +46,24 @@ pub(super) fn resolved_fillet_assignments<'a>(
     if by_record.len() != parameters.len() {
         return None;
     }
-    let mut assigned = Vec::new();
+    let mut set_of_record = std::collections::BTreeMap::new();
     for assignment in assignments {
+        let set = (
+            &assignment.law,
+            assignment.tangency_weight_parameter_record_index,
+        );
         for record in fillet_law_parameter_records(&assignment.law)
             .chain(assignment.tangency_weight_parameter_record_index)
         {
-            assigned.push(record);
+            if set_of_record
+                .insert(record, set)
+                .is_some_and(|previous| previous != set)
+            {
+                return None;
+            }
         }
     }
-    let one_shared_set = assignments.windows(2).all(|pair| {
-        pair[0].law == pair[1].law
-            && pair[0].tangency_weight_parameter_record_index
-                == pair[1].tangency_weight_parameter_record_index
-    });
-    assigned.sort_unstable_by(Ord::cmp);
-    if one_shared_set {
-        assigned.dedup();
-    }
-    if !assigned.iter().copied().eq(by_record.keys().copied()) {
+    if !set_of_record.keys().eq(by_record.keys()) {
         return None;
     }
     let parameter = |record, kind| {

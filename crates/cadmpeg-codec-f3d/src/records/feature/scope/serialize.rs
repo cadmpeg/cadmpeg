@@ -92,6 +92,19 @@ impl Serialize for DesignParameterScope {
             "occurrence_transfer_intent",
             self.occurrence_transfer_intent.as_ref()
         );
+        emit_opt!("placed_occurrences", self.placed_occurrences.as_ref());
+        emit_opt!("swept_selection", self.swept_selection.as_ref());
+        macro_rules! emit_some {
+            ($key:literal, $values:expr) => {
+                if !$values.is_empty() {
+                    emit!($key, &$values);
+                }
+            };
+        }
+        emit_some!("form_cages", self.form_cages);
+        emit_some!("input_states", self.input_states);
+        emit_some!("output_bodies", self.output_bodies);
+        emit_some!("profile_regions", self.profile_regions);
         emit!("id", &self.id);
         emit!("byte_offset", self.byte_offset);
         emit!("class_tag", self.class_tag.as_str());
@@ -111,6 +124,10 @@ impl Serialize for DesignParameterScope {
             emit_opt!(
                 "extrude_native_profiles",
                 extrude.extrude_native_profiles.as_ref()
+            );
+            emit_opt!(
+                "join_consumed_bodies",
+                extrude.join_consumed_bodies.as_ref()
             );
         }
         if let Some(coil) = self.coil() {
