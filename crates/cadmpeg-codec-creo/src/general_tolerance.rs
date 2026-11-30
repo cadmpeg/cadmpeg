@@ -7,8 +7,9 @@ use cadmpeg_ir::design::parameter::Deviations;
 use cadmpeg_ir::products::{AngularGeneral, GeneralTolerance, LinearGeneral, LinearGeneralClass};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use crate::decode::pmi::attributes::{self, expect, framing, Value};
 use crate::legacy::{NumericPayload, ObjectPayload, ObjectRecord, Persistence, RealRecord};
 use crate::loss::CreoLossCode;
 
@@ -79,44 +80,67 @@ pub(crate) struct Record {
 /// Reads the general tolerance record of a text model. `None` is a model that
 /// stores none.
 pub(crate) fn from_text(persistence: &Persistence) -> Option<Result<Record, &'static str>> {
+    let owners: BTreeSet<usize> = persistence
+        .objects
+        .iter()
+        .filter(|object| OWNERS.contains(&object.name.as_str()))
+        .map(|object| object.offset)
+        .collect();
     let mut records = persistence.objects.iter().filter(|object| {
-        object.name == RECORD
-            && object.parent.is_some_and(|parent| {
-                persistence
-                    .objects
-                    .iter()
-                    .any(|owner| owner.offset == parent && OWNERS.contains(&owner.name.as_str()))
-            })
+        object.name == RECORD && object.parent.is_some_and(|parent| owners.contains(&parent))
     });
     let record = records.next()?;
-    if matches!(record.payload, ObjectPayload::Null) && records.next().is_none() {
-        return None;
-    }
     if records.next().is_some() {
         return Some(Err("the model stores more than one record"));
     }
-    Some(text_record(persistence, record.offset).ok_or("its fields do not read"))
+    if matches!(record.payload, ObjectPayload::Null) {
+        return None;
+    }
+    Some(text_record(persistence, record).ok_or("its fields do not read"))
 }
 
-fn text_record(persistence: &Persistence, record: usize) -> Option<Record> {
-    (persistence.unique_integer_scalar(record, "type")? == RECORD_TYPE).then_some(())?;
-    let linear = numbers::<ENTRIES>(only(reals(persistence, record, "value"))?)?;
-    let angular = numbers::<ENTRIES>(only(reals(persistence, record, "ang_value"))?)?;
-    let linear = match persistence.unique_integer_scalar(record, "standard")? {
-        0 => Ok(Linear::ByDecimals(linear)),
-        1 => {
-            let tables = only(objects(persistence, record, "iso_tol_tbls_ptr"))?;
-            // A class of -1 is no class: the array is in force.
-            match persistence.unique_integer_scalar(tables.offset, "class")? {
-                -1 => Ok(Linear::ByDecimals(linear)),
-                class => text_class(persistence, tables.offset, class)
+fn text_record(persistence: &Persistence, record: &ObjectRecord) -> Option<Record> {
+    let at = record.offset;
+    (persistence.unique_integer_scalar(at, "type")? == RECORD_TYPE).then_some(())?;
+    let array = numbers::<ENTRIES>(only(reals(persistence, at, "value"))?)?;
+    let angular = numbers::<ENTRIES>(only(reals(persistence, at, "ang_value"))?)?;
+    // A record older than the two fields has no standard.
+    let older = ["standard", "iso_tol_tbls_ptr"]
+        .iter()
+        .all(|field| persistence.lacks_field(record, field));
+    let linear = if older {
+        Ok(Linear::ByDecimals(array))
+    } else {
+        text_linear(persistence, at, array)
+    };
+    Some(Record { linear, angular })
+}
+
+/// The rule that the standard of the record at `record` puts in force.
+fn text_linear(
+    persistence: &Persistence,
+    record: usize,
+    array: [f64; ENTRIES],
+) -> Result<Linear, &'static str> {
+    match persistence.unique_integer_scalar(record, "standard") {
+        Some(0) => Ok(Linear::ByDecimals(array)),
+        Some(1) => {
+            let tables = only(objects(persistence, record, "iso_tol_tbls_ptr"))
+                .and_then(|tables| {
+                    let class = persistence.unique_integer_scalar(tables.offset, "class")?;
+                    Some((tables.offset, class))
+                })
+                .ok_or("its class does not read")?;
+            match tables {
+                // A class of -1 is no class: the array is in force.
+                (_, -1) => Ok(Linear::ByDecimals(array)),
+                (tables, class) => text_class(persistence, tables, class)
                     .map(Linear::Iso2768)
                     .ok_or("the stored class table is not ISO 2768-1 table 1"),
             }
         }
         _ => Err("its standard has no reading"),
-    };
-    Some(Record { linear, angular })
+    }
 }
 
 /// The class `class` of the ISO tables at `tables`, where the stored ranges
@@ -231,6 +255,7 @@ pub(crate) fn from_binary<'a>(
     }
     let mut view = View::over_retained(section);
     view.seek(offset)?;
+    framing(&mut view)?;
     if view.unread().first() == Some(&0xe1) {
         return None;
     }
@@ -242,16 +267,28 @@ fn binary_record(view: &mut View<'_>) -> Option<Record> {
     let linear = array(view, real)?;
     expect(view, b"\xe0\x02ang_value\x00")?;
     let angular = array(view, real)?;
+    let linear = binary_by_decimals(view)
+        .map(|()| Linear::ByDecimals(linear))
+        .ok_or("its standard has no reading");
+    Some(Record { linear, angular })
+}
+
+/// Whether the standard puts the array in force: it is none, or it is ISO 2768
+/// with no class.
+fn binary_by_decimals(view: &mut View<'_>) -> Option<()> {
     expect(view, b"\xe0\x01lin_digits\x00")?;
     array(view, digits)?;
     expect(view, b"\xe0\x01ang_digits\x00")?;
     array(view, digits)?;
     expect(view, b"\xe0\x01standard\x00")?;
-    let linear = match view.u8()? {
-        0 => Ok(Linear::ByDecimals(linear)),
-        _ => Err("its standard has no reading"),
-    };
-    Some(Record { linear, angular })
+    match view.u8()? {
+        0 => Some(()),
+        1 => expect(
+            view,
+            b"\xe0\x00iso_tol_tbls_ptr\x00\xe3\xe0\x01class\x00\xf6",
+        ),
+        _ => None,
+    }
 }
 
 /// An array `f8 07` of seven elements. `e4`, `e5`, and `e6` repeat the
@@ -290,12 +327,8 @@ fn array<T: Copy + Default>(
 }
 
 fn real(view: &mut View<'_>) -> Option<f64> {
-    if view.unread().first() == Some(&0x07) {
-        view.skip(1)?;
-        return Some(0.001);
-    }
-    match crate::decode::pmi::attributes::real(view)? {
-        crate::decode::pmi::attributes::Value::Real(value) => value,
+    match attributes::real(view)? {
+        Value::Real(value) => value,
         _ => None,
     }
 }
@@ -308,10 +341,6 @@ fn digits(view: &mut View<'_>) -> Option<()> {
     };
     (length > 0).then_some(())?;
     view.skip(length)
-}
-
-fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
-    (view.take(bytes.len())? == bytes).then_some(())
 }
 
 impl Record {

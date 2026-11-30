@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end Creo decode contracts.
 
+mod general_tolerance;
 mod pmi;
 
 use cadmpeg_test_support::EditableDecodeResult;
@@ -96,25 +97,6 @@ fn nist_ctc_01_definition_states_its_general_tolerance(ir: &cadmpeg_ir::CadIr) {
             assert!((stated.lower.get() + expected).abs() <= 1e-12);
         }
     }
-}
-
-#[test]
-fn decode_reports_a_general_tolerance_record_that_does_not_read() {
-    let decoded = decode(build_prt(
-        "unread-general-tolerance",
-        &[("BasicData", b"\xe0\x00tol_default_ptr\0\xe3".to_vec())],
-    ));
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(|note| note.code == crate::loss::CreoLossCode::GeneralToleranceUnresolved.kind()));
-    assert!(decoded
-        .ir()
-        .model
-        .product_definitions
-        .iter()
-        .all(|definition| definition.general_tolerance.is_none()));
 }
 
 fn closed_plane_brep() -> Vec<u8> {
