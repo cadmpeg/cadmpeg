@@ -452,68 +452,6 @@ fn associates(
     bodies.as_deref() == Some(std::slice::from_ref(slot))
 }
 
-/// Reapply the stored-body links backed by admitted states when validating the
-/// operation projection against the legacy arenas.
-pub(super) fn restate_stored_links(ir: &CadIr, expected: &mut CadIr) {
-    let current = ir
-        .design
-        .scopes
-        .first()
-        .and_then(|scope| scope.current.first());
-    let current_member = current.and_then(|current| {
-        let Container::Ordered { members, .. } = super::timeline_of(ir, &current.at)? else {
-            return None;
-        };
-        state_index(ir, members, &current.at).map(|index| &members[index])
-    });
-    for body in &ir.model.history_bodies {
-        let Some(feature) = &body.produced_by else {
-            continue;
-        };
-        let member = Member::Feature(feature.clone());
-        let by_feature = Restater::Record(feature.as_str().to_owned());
-        if !ir
-            .model
-            .restated()
-            .get(body.id.as_str())
-            .is_some_and(|entry| {
-                entry
-                    .restaters()
-                    .any(|(by, cut)| *by == by_feature && !cut.contains("produced_by"))
-            })
-        {
-            continue;
-        }
-        let state_id = HistoryState::new(body.state.ordinal, body.state.identifier).id;
-        let is_named = |native: Option<&str>| native == Some(state_id.as_str());
-        let stated = current_member == Some(&member)
-            && current.is_some_and(|current| is_named(current.native_ref.as_deref()))
-            || ir.design.evaluations.iter().any(|evaluation| {
-                is_named(evaluation.native_ref.as_deref())
-                    && evaluation.of == Evaluated::State(Position::After(member.clone()))
-                    && evaluation.content.is_some()
-            });
-        if !stated {
-            continue;
-        }
-        let Ok(index) = expected
-            .design
-            .features
-            .binary_search_by(|item| item.id.cmp(feature))
-        else {
-            continue;
-        };
-        let FeatureOperation::Stored { bodies, .. } =
-            &mut expected.design.features[index].definition.operation
-        else {
-            continue;
-        };
-        if let Some(slot) = crate::feature::history_bodies::original_body_slot(body) {
-            *bodies = Some(vec![slot]);
-        }
-    }
-}
-
 fn body_fields(body: &HistoryBody) -> impl Iterator<Item = &'static str> {
     [
         ("id", true),

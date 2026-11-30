@@ -9,12 +9,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::edge_treatments::{ChamferGroup, FilletGroup, RadiusSpec};
 use cadmpeg_ir::features::evaluation::FeatureResultTopology;
 use cadmpeg_ir::features::extents::{ExtrudeSide, LinearTermination};
-use cadmpeg_ir::features::holes::HoleKind;
 use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
-use cadmpeg_ir::features::selections::{DistinctMembers, EdgeSelection};
+use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{
     Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
 };
@@ -34,6 +32,8 @@ use crate::record_identity::{push_record, Located, RecordPayload};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
 use crate::{design::DesignInventory, sketch::SketchInventory};
+use operation::operands::{ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, HoleHead, PlateSide};
+use operation::Operation;
 use sheet_metal::refusal::PlateError;
 
 pub(crate) mod base;
@@ -2250,7 +2250,7 @@ pub(crate) struct ProjectionIndex<'a> {
     /// final model no longer holds the faces of the loft.
     result_states: Option<&'a dyn history_views::ResultStates>,
     thread_definitions: &'a [thread::Definition],
-    edge_names: HashMap<(String, u32), Option<cadmpeg_ir::features::selections::GeneratedEdgeRef>>,
+    edge_names: HashMap<(String, u32), Option<operation::operands::GeneratedEdge>>,
     dimensions: HashMap<(&'a str, u32), Option<&'a revolve::Dimension>>,
     sketch_entities: HashMap<(&'a str, u32), Option<&'a crate::sketch::PmDcSketchEntity>>,
     properties: HashMap<(&'a str, u32), Option<&'a PmDcFeatureProperty>>,
@@ -2600,7 +2600,10 @@ pub(crate) fn project(
             match sheet_metal::fold::project(ctx, feature, label, kind, |reference| {
                 resolve_property(token, reference.index(), &index)
             })? {
-                Ok(projected) => Some((projected, None)),
+                Ok((projected, operation)) => {
+                    index.note_operation(&feature.id(), operation);
+                    Some((projected, None))
+                }
                 Err(refusal) => {
                     fold_refusals.insert(feature.id(), refusal);
                     None
@@ -2835,6 +2838,7 @@ pub(crate) fn project(
                         mirror::seed_feature_id(&history, pattern.identity.record_ordinal, seed)
                     },
                     |refusal| mirror_refusals[pattern_index] = Some(refusal),
+                    |operation| index.note_operation(&pattern.id(), operation),
                 )
             }),
             PmDcPatternFamily::Rectangular => pattern::project(
@@ -2847,11 +2851,6 @@ pub(crate) fn project(
             ),
         }
         .transpose()?;
-        if let Some((mirror_index, _)) = mirrors.as_ref() {
-            for (id, operation) in mirror_index.take_operations() {
-                index.note_operation(&id, operation);
-            }
-        }
         let (feature, result) = match value {
             Some((feature, result)) => {
                 neutral += 1;
@@ -2908,7 +2907,8 @@ pub(crate) fn project(
             neutral: false,
         });
     }
-    apply_history(&mut projected, &history, inventory, token)?;
+    let mut operations = index.operations.take();
+    apply_history(&mut projected, &mut operations, &history, inventory, token)?;
     let unresolved_states = projected
         .iter()
         .filter(|item| item.neutral && history.placement(item.record).is_none())
@@ -2935,29 +2935,34 @@ pub(crate) fn project(
     neutral += 2 * projected
         .iter()
         .filter(|item| {
-            item.neutral
-                && matches!(
-                    item.feature.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::SheetMetalContourFlange { .. })
-                )
+            item.neutral && matches!(item.operation(&operations), Some(Operation::Contour { .. }))
         })
         .count();
     neutral -= sheet_metal::projection::reject_unresolved_inputs(
         ctx,
         &mut projected,
+        &mut operations,
         inventory,
         &mut plate_refusals,
     )?;
-    neutral += sheet_metal::projection::project_bends(ctx, &mut projected, &index, inventory)?;
+    neutral += sheet_metal::projection::project_bends(
+        ctx,
+        &mut projected,
+        &mut operations,
+        &index,
+        inventory,
+    )?;
     loop {
         let rejected = sheet_metal::projection::reject_incomplete_pairs(
             ctx,
             &mut projected,
+            &mut operations,
             inventory,
             &mut plate_refusals,
         )? + sheet_metal::projection::reject_unresolved_inputs(
             ctx,
             &mut projected,
+            &mut operations,
             inventory,
             &mut plate_refusals,
         )?;
@@ -2966,8 +2971,15 @@ pub(crate) fn project(
             break;
         }
     }
-    neutral += sheet_metal::corner::project(&mut projected, &index, inventory)?;
+    neutral += sheet_metal::corner::project(&mut projected, &mut operations, &index, inventory)?;
     projected.sort_unstable_by_key(|item| item.feature.ordinal);
+    // A record counts only where its feature is still the one it states.
+    let stated = projected
+        .iter()
+        .filter(|item| item.neutral)
+        .filter_map(|item| item.feature.native_ref.clone())
+        .collect::<HashSet<_>>();
+    operations.retain(|record, _| stated.contains(record));
     let mut features = Vec::new();
     let mut result_topologies = Vec::new();
     for item in projected {
@@ -2976,41 +2988,48 @@ pub(crate) fn project(
             result_topologies.push(result);
         }
     }
-    edge_selection::bind_generated(&mut features, &mut result_topologies)?;
-    let mut input_topologies = sheet_metal::inputs::project(ctx, &mut features, inventory)?;
+    edge_selection::bind_generated(&mut features, &mut operations, &mut result_topologies)?;
+    let mut input_topologies =
+        sheet_metal::inputs::project(ctx, &mut features, &mut operations, inventory)?;
     input_topologies.extend(edge_selection::historical::project(
         ctx,
         &mut features,
+        &mut operations,
         inventory,
     )?);
-    input_topologies.extend(face_selection::project(ctx, &mut features, inventory)?);
+    input_topologies.extend(face_selection::project(
+        ctx,
+        &mut features,
+        &mut operations,
+        inventory,
+    )?);
     input_topologies.extend(chamfer::oriented::project(
         ctx,
         &mut features,
+        &mut operations,
         inventory,
         |token, reference| resolve_property(token, reference.index(), &index),
         |source, slot| length_parameter(source, slot, &index),
     )?);
-    // The orientation notes follow the final specs, after the joins above.
-    for feature in &features {
-        if let FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. }) =
-            feature.evaluation.definition()
-        {
-            edge_treatment_losses.extend(
-                groups
-                    .iter()
-                    .filter_map(|group| chamfer::orientation_loss(group.spec)),
-            );
-        }
-    }
-    let unresolved_chamfers = features
+    // The orientation notes follow the final sizes, after the joins above.
+    let unread_chamfers = features
         .iter()
-        .filter(|feature| {
-            matches!(feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. })
-                    if groups.iter().any(|group| group.spec.is_unresolved()))
-        })
-        .count();
+        .filter_map(
+            |feature| match operations.get(feature.native_ref.as_deref()?)? {
+                Operation::Chamfer {
+                    size: ChamferSize::Unread(form),
+                    ..
+                } => Some(*form),
+                _ => None,
+            },
+        )
+        .collect::<Vec<_>>();
+    edge_treatment_losses.extend(
+        unread_chamfers
+            .iter()
+            .copied()
+            .map(chamfer::orientation_loss),
+    );
     let native_operand_features = features
         .iter()
         .filter(|feature| {
@@ -3021,7 +3040,7 @@ pub(crate) fn project(
     Ok(FeatureProjection {
         unresolved_features: total
             .checked_sub(neutral)
-            .and_then(|unresolved| unresolved.checked_add(unresolved_chamfers))
+            .and_then(|unresolved| unresolved.checked_add(unread_chamfers.len()))
             .and_then(|unresolved| unresolved.checked_add(native_operand_features))
             .ok_or_else(|| {
                 CodecError::malformed("Inventor feature projection exceeds inventory")
@@ -3059,7 +3078,7 @@ pub(crate) fn project(
         result_topologies,
         input_topologies,
         added_profiles: index.profiles.into_added_profiles(),
-        operations: index.operations.into_inner(),
+        operations,
     })
 }
 
@@ -3074,10 +3093,18 @@ struct HistoryItem<'a> {
     neutral: bool,
 }
 
+impl HistoryItem<'_> {
+    /// The operation record of the item's feature.
+    fn operation<'a>(&self, operations: &'a operation::Operations) -> Option<&'a Operation> {
+        operations.get(self.feature.native_ref.as_deref()?)
+    }
+}
+
 /// Apply browser order, suppression, end-of-part state, and consumed-node
 /// dependencies to the projected history nodes.
 fn apply_history(
     projected: &mut [HistoryItem<'_>],
+    operations: &mut operation::Operations,
     history: &history::History,
     inventory: &FeatureInventory,
     token: Option<&str>,
@@ -3174,9 +3201,15 @@ fn apply_history(
             }
             item.feature.dependencies.insert(dependency.clone());
             if supplier == Some(ordinal) {
-                item.feature
-                    .evaluation
-                    .edit(|definition, _| mirror::without_supplied_plane_reference(definition));
+                if let Some(operation) = item
+                    .feature
+                    .native_ref
+                    .as_deref()
+                    .and_then(|record| operations.get_mut(record))
+                {
+                    mirror::without_supplied_plane_reference(operation);
+                    operation.copy_to(&mut item.feature)?;
+                }
             }
         }
     }
@@ -3440,6 +3473,15 @@ fn project_thread(
         Err(error) => return Some(Err(error)),
     };
     let thread_fields = thread::fields(source, label, index.thread_definitions);
+    let operation = Operation::Thread {
+        face: FaceRead::Native(faces.id()),
+        diameter: thread_fields.diameter,
+        pitch: thread_fields.pitch,
+        standard: thread_fields.standard,
+        designation: thread_fields.designation,
+    };
+    let copied = operation.arena()?;
+    index.note_operation(&source.id(), operation);
     Some(Ok(Feature {
         product_definition: None,
         id: FeatureId::compose(
@@ -3455,15 +3497,7 @@ fn project_thread(
         source_text: None,
         source_content: FeatureContent::default(),
         evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::CosmeticThread {
-                face: cadmpeg_ir::features::selections::FaceSelection::Native(faces.id()),
-                diameter: thread_fields.diameter,
-                extent: None,
-                standard: thread_fields.standard,
-                designation: thread_fields.designation,
-                pitch: thread_fields.pitch,
-                modeled: None,
-            }),
+            FeatureDefinition::Operation(copied),
         ),
         native_ref: Some(source.id()),
     }))
@@ -3898,9 +3932,15 @@ fn project_plate(
     if direction.as_raw().dot(*normal.as_raw()) < 1.0 - EPS_FEATURE_PROJECT_HOLE_E10 {
         return None;
     }
-    let side = plate_side(source, index)?;
-    let thickness =
-        cadmpeg_ir::scalar::PositiveLength::try_from(length_parameter(source, 3, index)?).ok()?;
+    let operation = Operation::Wall {
+        profile,
+        thickness: cadmpeg_ir::scalar::PositiveLength::try_from(length_parameter(
+            source, 3, index,
+        )?)
+        .ok()?,
+        side: plate_side(source, index)?,
+    };
+    let copied = operation.arena()?;
     let result = plate_result(ctx, source, index)?;
     let (feature_id, result) = match result {
         Ok(value) => value,
@@ -3921,14 +3961,11 @@ fn project_plate(
         source_text: None,
         source_content: FeatureContent::default(),
         evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::SheetMetalBaseFlange {
-                profile,
-                thickness: Some(thickness),
-                side: Some(side),
-            }),
+            FeatureDefinition::Operation(copied),
         ),
         native_ref: Some(source.id()),
     };
+    index.note_operation(&source.id(), operation);
     Some(Ok((feature, result)))
 }
 
@@ -3936,7 +3973,7 @@ fn plate_profile(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
 ) -> Option<(
-    cadmpeg_ir::features::profiles::PlanarProfileRef,
+    maps::ProfileRead,
     cadmpeg_ir::features::geometry::FiniteVector3,
 )> {
     let token = source.identity.segment_token.as_str();
@@ -3956,29 +3993,26 @@ fn plate_profile(
     let neutral_sketch = index.sketches_by_id.get(sketch_id.as_str())?;
     let profile = index
         .profiles
-        .material(token, sketch_ordinal, neutral_sketch, &[link])?
-        .arena_planar()?;
+        .material(token, sketch_ordinal, neutral_sketch, &[link])?;
+    profile.arena_planar()?;
     let (_, normal, _) = neutral_sketch.resolved_placement()?;
     Some((profile, normal))
 }
 
-fn plate_side(
-    source: &PmDcFeature,
-    index: &ProjectionIndex<'_>,
-) -> Option<cadmpeg_ir::features::sheet_metal_forms::SheetMetalThicknessSide> {
+fn plate_side(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Option<PlateSide> {
     Some(match slot_property(source, 2, index)?.kind {
         PmDcFeaturePropertyKind::Boolean { value, .. } => {
             if value {
-                cadmpeg_ir::features::sheet_metal_forms::SheetMetalThicknessSide::Reverse
+                PlateSide::Reverse
             } else {
-                cadmpeg_ir::features::sheet_metal_forms::SheetMetalThicknessSide::Forward
+                PlateSide::Forward
             }
         }
         PmDcFeaturePropertyKind::Enumeration {
             family: PmDcFeatureEnumFamily::PlateSide,
             type_value: 2,
             value: 0,
-        } => cadmpeg_ir::features::sheet_metal_forms::SheetMetalThicknessSide::Forward,
+        } => PlateSide::Forward,
         _ => return None,
     })
 }
@@ -4378,20 +4412,19 @@ fn project_fillet(
         },
     )
     .ok()?;
-    let groups = operands
+    let sets = operands
         .into_iter()
-        .map(|operand| FilletGroup {
+        .map(|operand| FilletSet {
             edges: if operand.direct {
                 edge_selection::resolve(operand.collection, index)
             } else {
-                EdgeSelection::Native(operand.set.id())
+                EdgeRead::Native(operand.set.id())
             },
-            radius: RadiusSpec::Constant {
-                radius: operand.radius,
-            },
-            tangency_weight: None,
+            radius: operand.radius,
         })
         .collect::<Vec<_>>();
+    let operation = Operation::Fillet { sets };
+    let copied = operation.arena()?;
     let (feature_id, result) = match feature_result(ctx, source, 15, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
@@ -4400,6 +4433,7 @@ fn project_fillet(
     if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
         return Some(Err(error));
     }
+    index.note_operation(&source.id(), operation);
     Some(Ok((
         Feature {
             product_definition: None,
@@ -4414,9 +4448,7 @@ fn project_fillet(
             source_content: FeatureContent::default(),
 
             evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Fillet {
-                    groups: groups.try_into().ok()?,
-                }),
+                FeatureDefinition::Operation(copied),
             ),
             native_ref: Some(source.id()),
         },
@@ -4445,11 +4477,21 @@ fn project_chamfer(
     .ok()?;
     let chamfer::Operands {
         edges,
-        spec,
+        size,
         flip_direction,
         direct,
         ..
     } = operands;
+    let operation = Operation::Chamfer {
+        edges: if direct {
+            edge_selection::resolve(edges, index)
+        } else {
+            EdgeRead::Native(source.id())
+        },
+        size,
+        flip: flip_direction,
+    };
+    let copied = operation.arena()?;
     let (feature_id, result) = match feature_result(ctx, source, 11, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
@@ -4458,6 +4500,7 @@ fn project_chamfer(
     if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
         return Some(Err(error));
     }
+    index.note_operation(&source.id(), operation);
     Some(Ok((
         Feature {
             product_definition: None,
@@ -4472,17 +4515,7 @@ fn project_chamfer(
             source_content: FeatureContent::default(),
 
             evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Chamfer {
-                    groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(ChamferGroup {
-                        edges: if direct {
-                            edge_selection::resolve(edges, index)
-                        } else {
-                            EdgeSelection::Native(source.id())
-                        },
-                        spec,
-                    }),
-                    flip_direction,
-                }),
+                FeatureDefinition::Operation(copied),
             ),
             native_ref: Some(source.id()),
         },
@@ -4523,11 +4556,15 @@ fn project_shell(
     }
     let thickness =
         cadmpeg_ir::scalar::PositiveLength::try_from(length_parameter(source, 3, index)?).ok()?;
-    let removed_faces = if items.references().is_empty() {
-        cadmpeg_ir::features::selections::FaceSelection::Faces(Vec::new())
-    } else {
-        cadmpeg_ir::features::selections::FaceSelection::Native(faces.id())
+    let operation = Operation::Shell {
+        removed: if items.references().is_empty() {
+            FaceRead::Empty
+        } else {
+            FaceRead::Native(faces.id())
+        },
+        thickness,
     };
+    let copied = operation.arena()?;
     let (feature_id, result) = match feature_result(ctx, source, 9, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
@@ -4535,6 +4572,7 @@ fn project_shell(
     if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
         return Some(Err(error));
     }
+    index.note_operation(&source.id(), operation);
     Some(Ok((
         Feature {
             product_definition: None,
@@ -4548,16 +4586,7 @@ fn project_shell(
             source_text: None,
             source_content: FeatureContent::default(),
             evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Shell {
-                    bodies: None,
-                    removed_faces,
-                    thickness: Some(thickness),
-                    outward: None,
-                    mode: None,
-                    join: None,
-                    resolve_intersections: None,
-                    allow_self_intersections: None,
-                }),
+                FeatureDefinition::Operation(copied),
             ),
             native_ref: Some(source.id()),
         },
@@ -4579,27 +4608,27 @@ fn project_hole(
     let head_depth = length_parameter(source, 4, index)?;
     let head_angle = angle_parameter(source, 5, index)?;
     let point_angle = angle_parameter(source, 6, index)?;
-    let kind = match hole_form {
-        0 if point_angle.get() == 0.0 => HoleKind::Simple,
-        0 => HoleKind::SimpleDrilled {
-            drill_point_angle: cadmpeg_ir::scalar::InteriorAngle::try_from(point_angle).ok()?,
+    let head = match hole_form {
+        0 if point_angle.get() == 0.0 => HoleHead::Simple,
+        0 => HoleHead::SimpleDrilled {
+            tip: cadmpeg_ir::scalar::InteriorAngle::try_from(point_angle).ok()?,
         },
-        1 => HoleKind::Countersink {
+        1 => HoleHead::Countersink {
             diameter: cadmpeg_ir::scalar::PositiveLength::try_from(head_diameter).ok()?,
             angle: cadmpeg_ir::scalar::InteriorAngle::try_from(head_angle).ok()?,
         },
-        2 | 3 if point_angle.get() == 0.0 => HoleKind::Counterbore {
+        2 | 3 if point_angle.get() == 0.0 => HoleHead::Counterbore {
             diameter: cadmpeg_ir::scalar::PositiveLength::try_from(head_diameter).ok()?,
             depth: cadmpeg_ir::scalar::PositiveLength::try_from(head_depth).ok()?,
         },
-        2 | 3 => HoleKind::CounterboreDrilled {
+        2 | 3 => HoleHead::CounterboreDrilled {
             diameter: cadmpeg_ir::scalar::PositiveLength::try_from(head_diameter).ok()?,
             depth: cadmpeg_ir::scalar::PositiveLength::try_from(head_depth).ok()?,
-            drill_point_angle: cadmpeg_ir::scalar::InteriorAngle::try_from(point_angle).ok()?,
+            tip: cadmpeg_ir::scalar::InteriorAngle::try_from(point_angle).ok()?,
         },
         _ => return None,
     };
-    let extent = hole::termination(source, index, depth)?;
+    let end = hole::termination(source, index, depth)?;
     let transform_reference = source.properties.references().get(8)?;
     let transform = index
         .transforms
@@ -4625,16 +4654,14 @@ fn project_hole(
         direction_record.direction[2].get(),
     ))?;
     let direction = if reversed { normal } else { normal.reversed() };
-    let placements = hole::placements(source, label, index, transform, direction)?;
-    let shape = cadmpeg_ir::features::holes::HoleShape::new(
-        cadmpeg_ir::features::holes::HoleConstruction::Form {
-            kind,
-            specification: None,
-        },
-        None,
-        Some(cadmpeg_ir::scalar::PositiveLength::try_from(diameter).ok()?),
-    )
-    .ok()?;
+    let operation = Operation::Hole(Box::new(Hole {
+        head,
+        diameter: cadmpeg_ir::scalar::PositiveLength::try_from(diameter).ok()?,
+        points: hole::centers(source, label, index, transform)?,
+        direction,
+        end,
+    }));
+    let copied = operation.arena()?;
     let (feature_id, result) = match feature_result(ctx, source, 24, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
@@ -4642,6 +4669,7 @@ fn project_hole(
     if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
         return Some(Err(error));
     }
+    index.note_operation(&source.id(), operation);
     Some(Ok((
         Feature {
             product_definition: None,
@@ -4663,19 +4691,7 @@ fn project_hole(
             source_content: FeatureContent::default(),
 
             evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Hole {
-                    profile: None,
-                    profile_filter: None,
-                    face: None,
-                    direction: None,
-                    placements: Some(placements),
-                    shape,
-
-                    extent: Some(extent),
-                    bottom: None,
-                    taper_angle: None,
-                    allow_multi_profile_faces: None,
-                }),
+                FeatureDefinition::Operation(copied),
             ),
             native_ref: Some(source.id()),
         },
@@ -4683,55 +4699,29 @@ fn project_hole(
     )))
 }
 
-pub(crate) fn thicken_source_ids(inventory: &FeatureInventory) -> HashSet<String> {
-    let owners: HashSet<_> = inventory
-        .labels
-        .iter()
-        .filter(|label| label.class_id() == THICKEN_CLASS_ID)
-        .filter_map(|label| {
-            Some((
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal()?,
-            ))
-        })
-        .collect();
-    inventory
-        .features
-        .iter()
-        .filter(|feature| {
-            owners.contains(&(
-                feature.identity.segment_token.as_str(),
-                feature.identity.record_ordinal,
-            ))
-        })
-        .map(Located::id)
-        .collect()
-}
-
 pub(crate) fn thicken_operand_losses<'a>(
     features: impl IntoIterator<Item = &'a Feature>,
-    thicken_sources: &HashSet<String>,
+    operations: &operation::Operations,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let count = features
         .into_iter()
-        .filter(|feature| match feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::Thicken { .. }) => true,
-            FeatureDefinition::Operation(FeatureOperation::MoveFace {
-                motion: cadmpeg_ir::features::direct_edit::FaceMotion::Offset { .. },
-                faces,
-            }) => {
-                !matches!(
-                    faces,
-                    cadmpeg_ir::features::selections::FaceSelection::Historical { .. }
-                ) && feature
-                    .native_ref
-                    .as_ref()
-                    .is_some_and(|id| thicken_sources.contains(id.as_str()))
+        .filter(|feature| {
+            let operation = feature
+                .native_ref
+                .as_deref()
+                .and_then(|record| operations.get(record));
+            match operation {
+                Some(Operation::Thicken { .. }) => true,
+                Some(Operation::OffsetFaces { faces, .. }) => {
+                    !matches!(faces, FaceRead::Historical { .. })
+                }
+                Some(_) => false,
+                None => matches!(
+                    feature.evaluation.definition(),
+                    FeatureDefinition::Operation(FeatureOperation::Native { kind, .. })
+                        if kind.as_str() == "Thicken"
+                ),
             }
-            FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) => {
-                kind.as_str() == "Thicken"
-            }
-            _ => false,
         })
         .count();
     if count == 0 {
@@ -4746,7 +4736,7 @@ fn indexed_thicken_operation(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
     inventory: &FeatureInventory,
-) -> Result<FeatureOperation, thicken::NativeReason> {
+) -> Result<Operation, thicken::NativeReason> {
     thicken::operation(
         source,
         |reference| {
@@ -4801,6 +4791,7 @@ fn project_thicken(
     inventory: &FeatureInventory,
 ) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
     let operation = indexed_thicken_operation(source, index, inventory).ok()?;
+    let copied = operation.arena()?;
     let (feature_id, result) = match feature_result(ctx, source, 15, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
@@ -4808,6 +4799,7 @@ fn project_thicken(
     if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
         return Some(Err(error));
     }
+    index.note_operation(&source.id(), operation);
     Some(Ok((
         Feature {
             product_definition: None,
@@ -4821,7 +4813,7 @@ fn project_thicken(
             source_text: None,
             source_content: FeatureContent::default(),
             evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(operation),
+                FeatureDefinition::Operation(copied),
             ),
             native_ref: Some(source.id()),
         },

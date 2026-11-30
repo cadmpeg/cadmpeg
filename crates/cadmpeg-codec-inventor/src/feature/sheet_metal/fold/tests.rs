@@ -4,6 +4,7 @@ use crate::feature::PmDcFeaturePropertyKind as Kind;
 use crate::record_identity::RecordTypeId;
 use crate::test_support::sheet_metal::{feature, list, property};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::features::selections::FaceSelection;
 
 /// An admitted fold record and its properties, with invented indexes.
 struct FoldFixture {
@@ -135,25 +136,29 @@ fn fold_operands_name_the_body_the_stationary_item_and_the_bend_collection() {
 fn unfold_states_native_face_operands_and_leaves_the_rest_unresolved() {
     let fixture = FoldFixture::new(FoldKind::Unfold);
     let values = fixture.operands(FoldKind::Unfold).expect("admitted unfold");
-    let FeatureOperation::SheetMetalUnfold { construction } = operation(FoldKind::Unfold, &values)
+    let (stationary, bends) = (values.stationary.clone(), values.bends.clone());
+    let Some(FeatureOperation::SheetMetalUnfold { construction }) =
+        operation(FoldKind::Unfold, values).arena()
     else {
         panic!("unfold operation");
     };
     assert_eq!(
         construction.stationary,
-        Some(FaceSelection::Native(values.stationary.clone()))
+        Some(FaceSelection::Native(stationary))
     );
-    assert_eq!(
-        construction.bends,
-        Some(FaceSelection::Native(values.bends.clone()))
-    );
+    assert_eq!(construction.bends, Some(FaceSelection::Native(bends)));
     assert_eq!(construction.all_bends, None);
     assert_eq!(construction.neutral_factor, None);
     assert_eq!(
-        operation(FoldKind::Refold, &values),
-        FeatureOperation::SheetMetalRefold {
-            construction: SheetMetalRefoldConstruction::default()
-        }
+        operation(
+            FoldKind::Refold,
+            fixture.operands(FoldKind::Unfold).expect("admitted unfold")
+        )
+        .arena(),
+        Some(FeatureOperation::SheetMetalRefold {
+            construction: cadmpeg_ir::features::sheet_metal::SheetMetalRefoldConstruction::default(
+            )
+        })
     );
 }
 
@@ -289,9 +294,9 @@ fn fold_feature(kind: FoldKind, name: &str, ordinal: u64) -> Feature {
         source_tag: Some(kind.source_tag().into()),
         source_text: None,
         source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(operation(
-            kind, &values,
-        ))),
+        evaluation: FeatureEvaluation::from_definition(
+            operation(kind, values).definition().expect("definition"),
+        ),
         native_ref: Some(fixture.record.id()),
     }
 }

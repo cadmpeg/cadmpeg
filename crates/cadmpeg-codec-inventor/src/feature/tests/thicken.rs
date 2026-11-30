@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::serde_erase::json;
-use std::collections::HashSet;
 
 use super::*;
 use crate::feature as owner;
+use crate::feature::operation::Operations;
+use crate::test_support::records::records;
 
 #[test]
 fn parses_versioned_thicken_selection_lists_exactly() {
@@ -517,8 +518,10 @@ fn thicken_native_and_partial_definitions_emit_the_pinned_operand_loss() {
             parameters: BTreeMap::new(),
         }),
     );
+    native.native_ref = Some("inventor:pmdc:feature#native".into());
+    let operations = records(std::slice::from_ref(&partial));
     for features in [&[&native][..], &[&partial][..], &[&native, &partial][..]] {
-        let losses = owner::thicken_operand_losses(features.iter().copied(), &HashSet::new());
+        let losses = owner::thicken_operand_losses(features.iter().copied(), &operations);
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code,
@@ -537,8 +540,8 @@ fn thicken_native_and_partial_definitions_emit_the_pinned_operand_loss() {
             parameters: BTreeMap::new(),
         }),
     );
-    assert!(owner::thicken_operand_losses([&native], &HashSet::new()).is_empty());
-    assert!(owner::thicken_operand_losses([], &HashSet::new()).is_empty());
+    assert!(owner::thicken_operand_losses([&native], &Operations::new()).is_empty());
+    assert!(owner::thicken_operand_losses([], &Operations::new()).is_empty());
 }
 
 #[test]
@@ -557,11 +560,9 @@ fn retained_offset_selection_loss_requires_a_thicken_source() {
             },
         }),
     );
-    assert!(owner::thicken_operand_losses([&feature], &HashSet::new()).is_empty());
-    let sources = [feature.native_ref.clone().expect("source")]
-        .into_iter()
-        .collect();
-    let losses = owner::thicken_operand_losses([&feature], &sources);
+    assert!(owner::thicken_operand_losses([&feature], &Operations::new()).is_empty());
+    let operations = records(std::slice::from_ref(&feature));
+    let losses = owner::thicken_operand_losses([&feature], &operations);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,

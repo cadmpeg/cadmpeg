@@ -378,53 +378,6 @@ fn timeline_production_reads_only_ordered_containers() {
 }
 
 #[test]
-fn native_design_validation_uses_the_decoder_projection() {
-    let mut ir = part(vec![feature("sketch", 0)]);
-    let inventory = crate::feature::FeatureInventory::default();
-    let sketches = crate::sketch::SketchInventory {
-        sketches: Vec::new(),
-        entities: Vec::new(),
-        transforms: Vec::new(),
-        directions: Vec::new(),
-        constraints: Vec::new(),
-        text_members: Vec::new(),
-        issues: Vec::new(),
-    };
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    project(
-        &ctx,
-        &mut ir,
-        &inventory,
-        &sketches,
-        crate::design_v11::ParameterRecords::default(),
-        Reads::EMPTY,
-        &mut Vec::new(),
-    )
-    .expect("projection");
-    ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
-        .set_arena(
-            &ctx,
-            "pm_dc_features",
-            Vec::<crate::feature::PmDcFeature>::new().as_slice(),
-        )
-        .expect("native arena");
-    assert!(validate_from_native(&ctx, &ir)
-        .expect("validation")
-        .is_empty());
-    ir.design.features[0].name = Some("changed".into());
-    let findings = validate_from_native(&ctx, &ir).expect("validation");
-    assert_eq!(findings.len(), 1);
-    assert_eq!(
-        findings[0].check,
-        cadmpeg_ir::report::check::Check::NativeLinks
-    );
-    assert!(findings[0].message.contains(".features[0].name"));
-}
-
-#[test]
 fn native_operation_does_not_serialize_internal_parameter_map() {
     let parameters = BTreeMap::from([
         (
@@ -484,13 +437,6 @@ fn current_body_membership_survives_geometry_arena_sorting() {
     assert_eq!(ir.design, original);
 }
 
-pub(super) fn validate_from_native(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
-    crate::validate::design_v11_findings_from_arenas(ctx, ir)
-}
-
 fn state_findings(ir: &CadIr) -> usize {
     validate_states(ir, &DecodePolicy::service().limits).len()
 }
@@ -505,50 +451,6 @@ fn state_validation_accepts_the_decoder_placement() {
         project_part(&mut ir);
         assert_eq!(state_findings(&ir), 0);
     }
-}
-
-#[test]
-fn native_validation_rejects_bodies_the_predicate_places_elsewhere() {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    let findings = |ir: &CadIr| validate_from_native(&ctx, ir).expect("validation").len();
-    let decode = |ir: &mut CadIr| {
-        let sketches = crate::sketch::SketchInventory {
-            sketches: Vec::new(),
-            entities: Vec::new(),
-            transforms: Vec::new(),
-            directions: Vec::new(),
-            constraints: Vec::new(),
-            text_members: Vec::new(),
-            issues: Vec::new(),
-        };
-        project(
-            &ctx,
-            ir,
-            &crate::feature::FeatureInventory::default(),
-            &sketches,
-            crate::design_v11::ParameterRecords::default(),
-            Reads::EMPTY,
-            &mut Vec::new(),
-        )
-        .expect("projection");
-    };
-
-    let mut ir = with_bodies(part(vec![feature("sketch", 0), extrude("extrude", 1)]));
-    decode(&mut ir);
-    assert_eq!(findings(&ir), 0);
-    let body = ir.design.scopes[0].current[0].bodies.pop().expect("body");
-    ir.design.scopes[0].unproduced.insert(body);
-    assert_eq!(findings(&ir), 1);
-
-    let mut ir = with_bodies(part(vec![feature("sketch", 0)]));
-    decode(&mut ir);
-    assert_eq!(findings(&ir), 0);
-    let scope = &mut ir.design.scopes[0];
-    let body = scope.unproduced.pop_first().expect("body");
-    scope.current[0].bodies.push(body);
-    assert_eq!(findings(&ir), 1);
 }
 
 #[test]

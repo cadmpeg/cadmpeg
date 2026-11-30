@@ -454,23 +454,6 @@ fn nest_id(ordinal: usize) -> Result<HistoryBodyId, CodecError> {
         .map_err(|error| CodecError::malformed(format_args!("{error}")))
 }
 
-/// The slot in the ASM state from which this nest's body ID was composed.
-pub(crate) fn original_body_slot(body: &HistoryBody) -> Option<BodyId> {
-    let request = body
-        .id
-        .as_str()
-        .strip_prefix("inventor:history-body:nest#")?;
-    let key = body
-        .topology
-        .body
-        .id
-        .as_str()
-        .strip_prefix("inventor:history-body:entity#")?
-        .strip_prefix(request)?
-        .strip_prefix('-')?;
-    BodyId::mint(format!("inventor:brep:entity#{key}")).ok()
-}
-
 /// The nest in the history-body scope, with the feature link of its role.
 fn nest(
     ctx: &DecodeContext<'_>,

@@ -4,7 +4,7 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{FeatureDefinition, FeatureOperation, StoredOrigin};
+use cadmpeg_ir::design::feature::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::features::FeatureOperation as LegacyOperation;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
@@ -12,11 +12,11 @@ use cadmpeg_ir::CadIr;
 use crate::loss::InventorLossCode;
 
 mod body;
-mod dressup;
 mod recorded;
 mod selections;
-mod sheet_metal;
 mod swept;
+
+pub(super) use selections::edge_witness;
 
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
@@ -66,9 +66,13 @@ pub(super) fn project(
                 )));
             }
         }
-        if !projects(source.evaluation.definition().operation()) {
+        let Some(recorded) = source
+            .native_ref
+            .as_deref()
+            .and_then(|id| reads.operations.get(id))
+        else {
             continue;
-        }
+        };
         let index = ir
             .design
             .features
@@ -78,21 +82,20 @@ pub(super) fn project(
             })?;
         let target = &mut ir.design.features[index];
         ctx.charge_entities(1, "project Inventor v11 operation")?;
-        let recorded = source
-            .native_ref
-            .as_deref()
-            .and_then(|id| reads.operations.get(id));
-        let (mut definition, reason, partial) = definition(
-            source,
+        let (operation, reason, partial) = recorded::stated(
+            recorded,
             selections::SketchData {
                 sketches: ir.model.sketches.as_slice(),
                 entities,
                 arrangements: Some(&arrangements),
             },
-            &ir.model.feature_input_topologies,
-            reads.maps.stored.get(&source.id).map(Vec::as_slice),
-            recorded,
-        )?;
+        );
+        let mut definition = FeatureDefinition {
+            operation,
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        };
         if let Some(record) = source
             .native_ref
             .as_ref()
@@ -219,172 +222,7 @@ fn bind_operands(
     }
 }
 
-fn projects(operation: &LegacyOperation) -> bool {
-    !matches!(
-        operation,
-        LegacyOperation::Native { .. }
-            | LegacyOperation::Unresolved { .. }
-            | LegacyOperation::TreeNode { .. }
-            | LegacyOperation::Sketch { .. }
-            | LegacyOperation::SpatialSketch { .. }
-            | LegacyOperation::SketchBlockDefinition { .. }
-            | LegacyOperation::DatumPrincipalPlane { .. }
-            | LegacyOperation::DatumPlane { .. }
-            | LegacyOperation::DatumThreePointPlane { .. }
-            | LegacyOperation::DatumOffsetPlane { .. }
-            | LegacyOperation::DatumAxis { .. }
-            | LegacyOperation::DatumPoint { .. }
-            | LegacyOperation::DatumCoordinateSystem { .. }
-    )
-}
-
-fn definition(
-    source: &cadmpeg_ir::features::Feature,
-    sketches: selections::SketchData<'_>,
-    inputs: &[cadmpeg_ir::features::evaluation::FeatureInputTopology],
-    stored: Option<&[cadmpeg_ir::ids::BodyId]>,
-    recorded: Option<&crate::feature::operation::Operation>,
-) -> Result<(FeatureDefinition, Option<&'static str>, bool), CodecError> {
-    let operation = source.evaluation.definition().operation();
-    if let Some(recorded) = recorded {
-        let (operation, reason, partial) = recorded::stated(recorded, sketches);
-        return Ok((finish(source, operation, stored), reason, partial));
-    }
-    if let Some(family) = crate::feature::operation::family_of(operation) {
-        return Ok((
-            finish(
-                source,
-                cadmpeg_ir::design::feature::FeatureOperation::unresolved(family),
-                stored,
-            ),
-            Some("the operation has operands outside the v11 operation contract"),
-            false,
-        ));
-    }
-    let (operation, reason, partial) = match typed(operation, sketches, inputs) {
-        Ok(value) => (value, None, false),
-        Err(reason) => {
-            let mut partial_operation = operation.clone();
-            if let LegacyOperation::Extrude {
-                extent,
-                inner_wire_taper,
-                ..
-            } = &mut partial_operation
-            {
-                match extent {
-                    cadmpeg_ir::features::extents::ExtrudeExtent::OneSided { side }
-                    | cadmpeg_ir::features::extents::ExtrudeExtent::Symmetric { side } => {
-                        side.draft = None;
-                    }
-                    cadmpeg_ir::features::extents::ExtrudeExtent::TwoSided { first, second } => {
-                        first.draft = None;
-                        second.draft = None;
-                    }
-                }
-                *inner_wire_taper = None;
-                match typed(&partial_operation, sketches, inputs) {
-                    Ok(value) if reason == "the extrusion draft sign and neutral plane require a source reading" => {
-                        (value, Some(reason), true)
-                    }
-                    _ => (super::operation(operation)?, Some(reason), false),
-                }
-            } else {
-                let removed = match &mut partial_operation {
-                    LegacyOperation::SheetMetalUnfold { construction } => {
-                        construction.neutral_factor.take().is_some()
-                    }
-                    LegacyOperation::SheetMetalRefold { construction } => {
-                        construction.unfold.take().is_some()
-                    }
-                    LegacyOperation::SheetMetalContourFlange { construction } => {
-                        construction.neutral_factor.take().is_some()
-                    }
-                    _ => false,
-                };
-                match (removed, typed(&partial_operation, sketches, inputs)) {
-                    (true, Ok(value)) => (value, Some(reason), true),
-                    _ => (super::operation(operation)?, Some(reason), false),
-                }
-            }
-        }
-    };
-    Ok((finish(source, operation, stored), reason, partial))
-}
-
-fn stored_bodies(
-    source: &cadmpeg_ir::features::Feature,
-    stored: Option<&[cadmpeg_ir::ids::BodyId]>,
-) -> Option<Vec<cadmpeg_ir::ids::BodyId>> {
-    match stored {
-        Some(ids) => (!ids.is_empty()).then(|| ids.to_vec()),
-        None => {
-            (!source.evaluation.outputs().is_empty()).then(|| source.evaluation.outputs().clone())
-        }
-    }
-}
-
-fn finish(
-    source: &cadmpeg_ir::features::Feature,
-    mut operation: FeatureOperation,
-    stored: Option<&[cadmpeg_ir::ids::BodyId]>,
-) -> FeatureDefinition {
-    if let FeatureOperation::Stored { bodies, .. } = &mut operation {
-        *bodies = stored_bodies(source, stored);
-    }
-    let mut result = FeatureDefinition {
-        operation,
-        assembly: None,
-        refine: None,
-        fuzzy_tolerance: None,
-    };
-    if let cadmpeg_ir::features::FeatureDefinition::PostProcess {
-        refine,
-        fuzzy_tolerance,
-        ..
-    } = source.evaluation.definition()
-    {
-        use cadmpeg_ir::design::feature::FuzzyTolerance;
-        result.refine = Some(*refine);
-        result.fuzzy_tolerance = Some(match fuzzy_tolerance {
-            cadmpeg_ir::features::operation_settings::FuzzyTolerance::KernelDefault => {
-                FuzzyTolerance::KernelDefault
-            }
-            cadmpeg_ir::features::operation_settings::FuzzyTolerance::Automatic => {
-                FuzzyTolerance::Automatic
-            }
-            cadmpeg_ir::features::operation_settings::FuzzyTolerance::Explicit(value) => {
-                FuzzyTolerance::Explicit(Dimension::Literal(*value))
-            }
-        });
-    }
-    result
-}
-
 type Projected<T> = Result<T, &'static str>;
-
-fn typed(
-    operation: &LegacyOperation,
-    sketches: selections::SketchData<'_>,
-    inputs: &[cadmpeg_ir::features::evaluation::FeatureInputTopology],
-) -> Projected<FeatureOperation> {
-    if let Some(value) = dressup::operation(operation, sketches, inputs) {
-        return value;
-    }
-    if let Some(value) = body::operation(operation) {
-        return value;
-    }
-    if let Some(value) = sheet_metal::operation(operation, sketches) {
-        return value;
-    }
-    match operation {
-        LegacyOperation::StoredGeometry {} => Ok(FeatureOperation::Stored {
-            bodies: None,
-            tessellations: Vec::new(),
-            origin: StoredOrigin::Base {},
-        }),
-        _ => Err("the operation has operands outside the v11 operation contract"),
-    }
-}
 
 #[cfg(test)]
 mod tests;

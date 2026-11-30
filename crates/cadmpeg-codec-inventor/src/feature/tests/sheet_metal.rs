@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::feature::operation::operands::PlateSide;
 use crate::feature::{plate_result, plate_side, FeatureFamily, PLATE_SIDE_TYPE};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::sheet_metal_forms::SheetMetalThicknessSide;
 
 fn enumeration(
     family: PmDcFeatureEnumFamily,
@@ -54,7 +54,7 @@ fn plate_sides_require_the_boolean_or_proven_enumeration_value() {
                 name_value: 0,
                 value: false,
             },
-            Some(SheetMetalThicknessSide::Forward),
+            Some(PlateSide::Forward),
         ),
         (
             PmDcFeaturePropertyKind::Boolean {
@@ -62,11 +62,11 @@ fn plate_sides_require_the_boolean_or_proven_enumeration_value() {
                 name_value: 0,
                 value: true,
             },
-            Some(SheetMetalThicknessSide::Reverse),
+            Some(PlateSide::Reverse),
         ),
         (
             enumeration(PmDcFeatureEnumFamily::PlateSide, 2, 0),
-            Some(SheetMetalThicknessSide::Forward),
+            Some(PlateSide::Forward),
         ),
         (enumeration(PmDcFeatureEnumFamily::PlateSide, 2, 1), None),
         (enumeration(PmDcFeatureEnumFamily::PlateSide, 3, 0), None),

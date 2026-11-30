@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Chamfer dimensions, support selections, and refusal causes.
 
+use super::operation::operands::{ChamferSize, UnreadChamfer};
 use super::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcFeatureReferenceFamily,
 };
 use crate::pmdc::PmDcReference;
-use cadmpeg_ir::features::edge_treatments::{ChamferForm, ChamferSpec};
+use cadmpeg_ir::features::edge_treatments::ChamferSpec;
 use cadmpeg_ir::scalar::{Angle, InteriorAngle, Length, PositiveLength};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,21 +50,16 @@ impl NativeReason {
     }
 }
 
-pub(crate) fn orientation_loss(spec: ChamferSpec) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    match spec {
-        ChamferSpec::Unresolved {
-            form: Some(ChamferForm::DistanceAngle),
-        } => Some(NativeReason::AngleReference.note()),
-        ChamferSpec::Unresolved {
-            form: Some(ChamferForm::TwoDistances),
-        } => Some(NativeReason::SideOwnership.note()),
-        _ => None,
+pub(crate) fn orientation_loss(form: UnreadChamfer) -> cadmpeg_ir::report::loss::LossNote {
+    match form {
+        UnreadChamfer::DistanceAngle => NativeReason::AngleReference.note(),
+        UnreadChamfer::TwoDistances => NativeReason::SideOwnership.note(),
     }
 }
 
 pub(crate) struct Operands<'a> {
     pub(crate) edges: &'a PmDcFeatureProperty,
-    pub(crate) spec: ChamferSpec,
+    pub(crate) size: ChamferSize,
     pub(crate) flip_direction: bool,
     pub(crate) direct: bool,
     /// The slot-2 and slot-3 distances of a two-distance chamfer, in slot order.
@@ -101,8 +97,8 @@ pub(crate) fn operands<'a>(
         .ok_or(NativeReason::Distance)?;
     let mut distances = None;
     let mut support = None;
-    let spec = if form == 0 {
-        ChamferSpec::Distance { distance }
+    let size = if form == 0 {
+        ChamferSize::Distance(distance)
     } else {
         let Some(PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::FaceCollection,
@@ -136,23 +132,16 @@ pub(crate) fn operands<'a>(
             angle(10)
                 .and_then(|value| InteriorAngle::try_from(value).ok())
                 .ok_or(NativeReason::Angle)?;
-            ChamferSpec::Unresolved {
-                form: Some(ChamferForm::DistanceAngle),
-            }
+            ChamferSize::Unread(UnreadChamfer::DistanceAngle)
         } else {
             let second = length(3)
                 .and_then(|value| PositiveLength::new(value.get()))
                 .ok_or(NativeReason::SecondDistance)?;
             distances = Some([distance, second]);
             if distance == second {
-                ChamferSpec::TwoDistances {
-                    first: distance,
-                    second,
-                }
+                ChamferSize::Equal(distance)
             } else {
-                ChamferSpec::Unresolved {
-                    form: Some(ChamferForm::TwoDistances),
-                }
+                ChamferSize::Unread(UnreadChamfer::TwoDistances)
             }
         }
     };
@@ -168,7 +157,7 @@ pub(crate) fn operands<'a>(
     }
     Ok(Operands {
         edges,
-        spec,
+        size,
         flip_direction: *flip_direction,
         direct: form == 0,
         distances,
@@ -199,7 +188,7 @@ pub(crate) fn matches(
                 );
         }
     }
-    actual.spec == expected.spec
+    actual.spec == expected.size.arena()
         && super::edge_selection::matches_selection(
             &actual.edges,
             &if expected.direct {

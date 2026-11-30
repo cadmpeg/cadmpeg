@@ -97,7 +97,7 @@ fn chamfer_validator_checks_each_existing_form_and_direction() {
             } else {
                 source.id()
             }),
-            spec: expected.spec,
+            spec: expected.size.arena(),
         }];
         assert!(matches(&expected, &source, &groups, true));
         assert!(!matches(&expected, &source, &groups, false));
@@ -187,18 +187,13 @@ fn change(property: &mut PmDcFeatureProperty, edit: impl FnOnce(&mut PmDcFeature
 #[test]
 fn chamfer_partial_orientations_pin_the_first_unresolved_construction_operand() {
     for (form, detail) in [
-        (ChamferForm::DistanceAngle, "distance-angle reference"),
-        (ChamferForm::TwoDistances, "support-side ownership"),
+        (UnreadChamfer::DistanceAngle, "distance-angle reference"),
+        (UnreadChamfer::TwoDistances, "support-side ownership"),
     ] {
-        let note = orientation_loss(ChamferSpec::Unresolved { form: Some(form) })
-            .expect("native orientation");
+        let note = orientation_loss(form);
         assert_eq!(note.code.local_code(), "feature.chamfer-operands-native");
         assert!(note.message.contains(detail));
     }
-    assert!(orientation_loss(ChamferSpec::Distance {
-        distance: PositiveLength::new(2.0).expect("distance")
-    })
-    .is_none());
 }
 
 #[test]

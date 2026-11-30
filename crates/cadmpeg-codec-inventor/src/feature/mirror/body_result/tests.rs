@@ -16,7 +16,7 @@ fn mirror_new_body_uses_the_source_collection_and_generated_result() {
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
     let (feature, result) = fixture
         .index()
-        .project(&ctx, &source, &fixture.label, |_| None, |_| {})
+        .project(&ctx, &source, &fixture.label, |_| None, |_| {}, |_| {})
         .expect("new body")
         .expect("projection");
     let FeatureDefinition::Operation(FeatureOperation::MirrorShape {
@@ -147,7 +147,8 @@ fn body_copy_refusals_emit_the_pinned_instance_map_loss() {
                     &source,
                     &fixture.label,
                     |_| None,
-                    |value| refusal = Some(value)
+                    |value| refusal = Some(value),
+                    |_| {}
                 )
                 .is_none(),
             "{name}"
@@ -180,7 +181,7 @@ fn body_copy_keeps_each_measured_outline_form() {
         );
         assert!(fixture
             .index()
-            .project(&ctx, &source, &fixture.label, |_| None, |_| {})
+            .project(&ctx, &source, &fixture.label, |_| None, |_| {}, |_| {})
             .is_some());
     }
 }
@@ -207,7 +208,7 @@ fn replacement_boolean_bytes_select_the_historical_body_and_offset_plane() {
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
     let (feature, result) = fixture
         .index()
-        .project(&ctx, &source, &fixture.label, |_| None, |_| {})
+        .project(&ctx, &source, &fixture.label, |_| None, |_| {}, |_| {})
         .expect("replacement")
         .expect("projection");
     let FeatureDefinition::Operation(FeatureOperation::MirrorShape {
@@ -250,7 +251,7 @@ fn mirror_source_resolves_to_the_current_body_of_its_wrapper() {
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
     let (feature, result) = fixture
         .index()
-        .project(&ctx, &source, &fixture.label, |_| None, |_| {})
+        .project(&ctx, &source, &fixture.label, |_| None, |_| {}, |_| {})
         .expect("new body")
         .expect("projection");
     let body = cadmpeg_ir::ids::BodyId::mint("inventor:brep:entity#1").expect("body id");

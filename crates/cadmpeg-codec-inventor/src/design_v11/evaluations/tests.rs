@@ -60,12 +60,24 @@ fn split(key: &str, ordinal: u64) -> LegacyFeature {
     feature(key, ordinal, operation)
 }
 
-/// The split these fixtures build, stated as the record the decoder notes.
-fn split_records(ir: &CadIr) -> BTreeMap<String, crate::feature::operation::Operation> {
+/// The splits and stored bodies these fixtures build, as the records the
+/// decoder notes.
+fn records(ir: &CadIr) -> BTreeMap<String, crate::feature::operation::Operation> {
     use cadmpeg_ir::features::direct_edit::SplitBodyTool;
     use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
     let mut operations = BTreeMap::new();
     for feature in &ir.model.features {
+        if let FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}) =
+            feature.evaluation.definition()
+        {
+            operations.insert(
+                feature.native_ref.clone().expect("native ref"),
+                crate::feature::operation::Operation::Stored {
+                    keys: Vec::new(),
+                    bodies: feature.evaluation.outputs().clone(),
+                },
+            );
+        }
         let FeatureDefinition::Operation(FeatureOperation::SplitBody {
             targets: BodySelection::Native(target),
             tool: SplitBodyTool::Faces(FaceSelection::Native(surface)),
@@ -199,26 +211,6 @@ fn no_sketches() -> crate::sketch::SketchInventory {
     }
 }
 
-/// The messages of the findings of the check that re-projects the design of
-/// `ir` from its admitted source operands.
-fn validate_operations_findings(ir: &CadIr) -> Vec<String> {
-    assert!(ir.model.omitted_arenas_held(), "the check runs");
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    super::super::validate_operations(
-        &ctx,
-        ir,
-        &crate::feature::FeatureInventory::default(),
-        &no_sketches(),
-        super::super::ParameterRecords::default(),
-    )
-    .expect("check")
-    .into_iter()
-    .map(|finding| finding.message)
-    .collect()
-}
-
 /// Project `ir` and return the losses and the undecoded records that the
 /// stated states reference.
 fn project_retaining(
@@ -257,7 +249,7 @@ fn project_with_evidence(
     let (ctx, root) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let mut fidelity = cadmpeg_ir::SourceFidelity::for_root(root);
     let mut losses = Vec::new();
-    let operations = split_records(ir);
+    let operations = records(ir);
     let reads = super::super::Reads {
         operations: &operations,
         ..super::super::Reads::EMPTY
@@ -457,7 +449,6 @@ fn a_base_state_the_current_geometry_holds_is_the_current_state() {
     let (omitted, read) = write(&ir);
     assert_stated(&omitted, &nest);
     assert_eq!(read.design.scopes, ir.design.scopes);
-    assert_eq!(validate_operations_findings(&ir), Vec::<String>::new());
 }
 
 /// A Split rolled back to the end of part enters the current state, so the
@@ -890,7 +881,6 @@ fn a_consumed_base_names_its_result_in_the_earlier_two_body_state() {
     let mut bodies = resolved.records().bodies.clone();
     bodies.sort_by(|left, right| left.id.cmp(&right.id));
     assert_eq!(bodies, vec![body(7), body(8)]);
-    assert!(validate_operations_findings(&ir).is_empty());
 }
 
 #[test]

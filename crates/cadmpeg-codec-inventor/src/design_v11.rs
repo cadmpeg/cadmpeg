@@ -41,8 +41,6 @@ pub(crate) struct ParameterRecords<'a> {
 pub(crate) struct Reads<'a> {
     pub(crate) parameters: &'a [crate::design::ReadParameter],
     pub(crate) sketches: &'a crate::sketch::read::SketchReads,
-    /// Stored bodies read from the feature records.
-    pub(crate) maps: &'a crate::feature::maps::Maps,
     /// Operation records, keyed by the feature record id.
     pub(crate) operations:
         &'a std::collections::BTreeMap<String, crate::feature::operation::Operation>,
@@ -53,7 +51,6 @@ impl Reads<'static> {
     pub(crate) const EMPTY: Self = Self {
         parameters: &[],
         sketches: &crate::sketch::read::SketchReads::EMPTY,
-        maps: &crate::feature::maps::Maps::EMPTY,
         operations: &crate::feature::operation::NO_OPERATIONS,
     };
 }
@@ -115,7 +112,7 @@ fn finish(
     datums::project(ctx, ir)?;
     sheet_metal::project(ctx, ir, features, parameters, losses)?;
     operations::project(ctx, ir, &features.features, parameters, reads, losses)?;
-    sheet_metal::attachments::project(ir, features)?;
+    sheet_metal::attachments::project(ir, features, reads.operations)?;
     losses.extend(sheet_metal::feature_reliefs(ir, features, parameters));
     place_current_bodies(ir)?;
     let properties = features
@@ -221,169 +218,6 @@ pub(crate) fn validate_states(
         }
     }
     findings
-}
-
-pub(crate) fn validate_operations(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    features: &crate::feature::FeatureInventory,
-    sketches: &crate::sketch::SketchInventory,
-    records: ParameterRecords<'_>,
-) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
-    // The projection reads the arenas the CADIR wire omits.
-    if !ir.model.omitted_arenas_held() {
-        return Ok(Vec::new());
-    }
-    let mut expected = CadIr::empty();
-    expected
-        .model
-        .product_definitions
-        .clone_from(&ir.model.product_definitions);
-    expected.model.features.clone_from(&ir.model.features);
-    expected.model.parameters.clone_from(&ir.model.parameters);
-    expected.model.sketches.clone_from(&ir.model.sketches);
-    expected
-        .model
-        .sketch_entities
-        .clone_from(&ir.model.sketch_entities);
-    expected
-        .model
-        .sketch_constraints
-        .clone_from(&ir.model.sketch_constraints);
-    expected
-        .model
-        .feature_input_topologies
-        .clone_from(&ir.model.feature_input_topologies);
-    expected.geometry.bodies.clone_from(&ir.geometry.bodies);
-    // Parameters, sketches, and constraints are the records this decode
-    // already stated. The mirror copies those records and the sketch
-    // operation, then runs the rest of the projection. Deleting the copy
-    // removes the comparison and leaves the statement unchanged.
-    let flags = record_flags(features, sketches);
-    project_history(
-        ctx,
-        &mut expected,
-        &flags,
-        !features.sheet_metal_styles.is_empty(),
-    )?;
-    expected.design.parameters.clone_from(&ir.design.parameters);
-    expected.design.sketches.clone_from(&ir.design.sketches);
-    expected
-        .design
-        .sketch_entities
-        .clone_from(&ir.design.sketch_entities);
-    expected
-        .design
-        .sketch_constraints
-        .clone_from(&ir.design.sketch_constraints);
-    for source in &ir.design.features {
-        let FeatureOperation::Sketch(sketch) = &source.definition.operation else {
-            continue;
-        };
-        let Some(target) = expected
-            .design
-            .features
-            .iter_mut()
-            .find(|item| item.id == source.id)
-        else {
-            continue;
-        };
-        target.definition.operation = FeatureOperation::Sketch(sketch.clone());
-        target.name = target.name.take().or_else(|| source.name.clone());
-    }
-    let charge = |count: usize, operation: &'static str| -> Result<(), CodecError> {
-        ctx.charge_entities(
-            u64::try_from(count).map_err(|_| {
-                CodecError::malformed("Inventor v11 design record count exceeds u64")
-            })?,
-            operation,
-        )
-    };
-    charge(
-        expected.design.parameters.len(),
-        "project Inventor v11 parameter",
-    )?;
-    charge(
-        expected.design.sketches.len(),
-        "project Inventor v11 sketch",
-    )?;
-    charge(
-        expected.design.sketch_entities.len(),
-        "project Inventor v11 sketch entity",
-    )?;
-    charge(
-        expected.design.sketch_constraints.len(),
-        "project Inventor v11 sketch constraint",
-    )?;
-    finish(
-        ctx,
-        &mut expected,
-        features,
-        records.parameters,
-        Reads::EMPTY,
-        &mut Vec::new(),
-    )?;
-    // A migrated kind is stated from its operation record, which the wire
-    // does not carry, so the projection above cannot rebuild it. The mirror
-    // keeps the decoded statement. U13d removes the comparison. A kind the
-    // record does not own stays as that projection wrote it.
-    copy_stated_operations(ir, &mut expected);
-    // The evaluations and the current states' native records come from the
-    // decoded history states, which this check does not rebuild; the state
-    // check resolves each one.
-    expected
-        .design
-        .evaluations
-        .clone_from(&ir.design.evaluations);
-    for (scope, decoded) in expected.design.scopes.iter_mut().zip(&ir.design.scopes) {
-        for (current, decoded) in scope.current.iter_mut().zip(&decoded.current) {
-            current.native_ref.clone_from(&decoded.native_ref);
-        }
-    }
-    evaluations::restate_stored_links(ir, &mut expected);
-    if ir.design == expected.design {
-        return Ok(Vec::new());
-    }
-    let actual = cadmpeg_core::serde_erase::to_json_value(&ir.design)
-        .map_err(|error| CodecError::malformed(error.to_string()))?;
-    let expected = cadmpeg_core::serde_erase::to_json_value(&expected.design)
-        .map_err(|error| CodecError::malformed(error.to_string()))?;
-    let detail = cadmpeg_ir::compare::values_agree(&actual, &expected)
-        .err()
-        .unwrap_or_else(|| "exact scalar values differ".to_owned());
-    Ok(vec![cadmpeg_ir::report::check::Finding {
-        rule: cadmpeg_ir::rule_name!(
-            "inventor/design_v11.inventor-v11-design-differs-admitted-source"
-        ),
-        check: cadmpeg_ir::report::check::Check::NativeLinks,
-        severity: cadmpeg_ir::report::Severity::Error,
-        message: format!("Inventor v11 design differs from its admitted source operands: {detail}"),
-        entity: None,
-        related: Vec::new(),
-    }])
-}
-
-fn copy_stated_operations(ir: &CadIr, expected: &mut CadIr) {
-    for source in &ir.model.features {
-        if crate::feature::operation::family_of(source.evaluation.definition().operation())
-            .is_none()
-        {
-            continue;
-        }
-        let Some(decoded) = ir.design.features.iter().find(|item| item.id == source.id) else {
-            continue;
-        };
-        let Some(target) = expected
-            .design
-            .features
-            .iter_mut()
-            .find(|item| item.id == source.id)
-        else {
-            continue;
-        };
-        target.definition.operation = decoded.definition.operation.clone();
-        target.unstated = decoded.unstated;
-    }
 }
 
 fn project_history(

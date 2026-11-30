@@ -5,16 +5,16 @@ use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::{decode::unique_index, text::NonBlankString, CodecError};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::sheet_metal_forms::SheetMetalCornerEffect;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::scalar::Length;
 
 use super::{operands, projection, SheetMetalProperty};
 use crate::{
     feature::{
-        length_reference, resolve_property, FeatureInventory, HistoryItem, PmDcFeature,
-        PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
+        length_reference,
+        operation::{operands::EdgeRead, Operation, Operations},
+        resolve_property, FeatureInventory, HistoryItem, PmDcFeature, PmDcFeatureProperty,
+        PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
     },
     pmdc::PmDcReference,
 };
@@ -207,6 +207,7 @@ fn result_shared(source: &PmDcFeature, plate: &PmDcFeature) -> bool {
 
 pub(in crate::feature) fn project(
     projected: &mut [HistoryItem<'_>],
+    operations: &mut Operations,
     index: &ProjectionIndex<'_>,
     inventory: &FeatureInventory,
 ) -> Result<usize, CodecError> {
@@ -262,10 +263,8 @@ pub(in crate::feature) fn project(
                     && active_main(&item.feature)
             })
             .filter(|item| {
-                matches!(item.feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::SheetMetalBend {
-                    plate, attachment, ..
-                }) if plate == &plate_id && single_edge(attachment))
+                matches!(item.operation(operations), Some(Operation::Bend(bend))
+                    if bend.plate == plate_id && single_edge(&bend.attachment))
             })
             .map(|item| (item.feature.id.clone(), item.feature.ordinal));
         let Some(item) = projected
@@ -354,12 +353,10 @@ pub(in crate::feature) fn project(
                 for (name, value) in values.parameters()? {
                     item.feature.source_properties.insert(name, value);
                 }
-                item.feature.evaluation = FeatureEvaluation::from_definition(
-                    FeatureDefinition::Operation(FeatureOperation::SheetMetalCorner {
-                        bend: bend.clone(),
-                        effect: SheetMetalCornerEffect::Unchanged,
-                    }),
-                );
+                let operation = Operation::Corner { bend: bend.clone() };
+                item.feature.evaluation =
+                    FeatureEvaluation::from_definition(operation.definition()?);
+                operations.insert(source.id(), operation);
                 item.feature.dependencies.insert(bend);
                 item.feature.source_tag = Some("sheet_metal_corner".into());
                 item.neutral = true;
@@ -372,11 +369,11 @@ pub(in crate::feature) fn project(
 
 /// Whether a bend attachment selects exactly one edge: one generated edge
 /// name, or one stored input-edge revision.
-fn single_edge(attachment: &EdgeSelection) -> bool {
+fn single_edge(attachment: &EdgeRead) -> bool {
     match attachment {
-        EdgeSelection::Generated { edges, .. } => edges.len() == 1,
-        EdgeSelection::Historical { edges, .. } => edges.len() == 1,
-        _ => false,
+        EdgeRead::Generated { edges, .. } => edges.len() == 1,
+        EdgeRead::Historical { edges, .. } => edges.len() == 1,
+        EdgeRead::Native(_) => false,
     }
 }
 
