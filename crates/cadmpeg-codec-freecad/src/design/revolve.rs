@@ -8,7 +8,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::extents::AngularTermination;
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::profiles::PathRef;
 use cadmpeg_ir::features::revolve::{
     PartialRevolveConstruction, RevolutionAxis, RevolutionFuseOrder, RevolveConstruction,
@@ -16,22 +15,12 @@ use cadmpeg_ir::features::revolve::{
 };
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::sweeps::FaceMaker;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::scalar::PositiveAngle;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::extrude::{ReadBoolean, ReadProfile};
+use super::operand::{face_maker_class, Links, ReadBoolean, ReadProfile};
 use super::PropertyRecord;
-
-macro_rules! required {
-    ($value:expr) => {
-        match $value {
-            Some(value) => value,
-            None => return Ok(None),
-        }
-    };
-}
 
 /// How far one side of the revolution travels.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +44,27 @@ pub(super) enum ReadRevolveExtent {
     Symmetric(ReadAngular),
 }
 
+/// Slack on a full turn, for angles a degree conversion rounds.
+const FULL_TURN_TOLERANCE: f64 = 1.0e-12;
+
+impl ReadRevolveExtent {
+    /// Whether the angles of the extent together are at most a full turn.
+    fn within_turn(&self) -> bool {
+        let angle = |angular: &ReadAngular| match angular {
+            ReadAngular::Angle(angle) => angle.get(),
+            ReadAngular::ThroughAll
+            | ReadAngular::ToFirst
+            | ReadAngular::ToLast
+            | ReadAngular::ToFace(_) => 0.0,
+        };
+        let total = match self {
+            Self::OneSided(angular) | Self::Symmetric(angular) => angle(angular),
+            Self::TwoSided { first, second } => angle(first) + angle(second),
+        };
+        total <= std::f64::consts::TAU + FULL_TURN_TOLERANCE
+    }
+}
+
 /// Which body is the first fuse operand, where `FuseOrder` is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadFuseOrder {
@@ -67,7 +77,7 @@ pub(super) enum ReadFuseOrder {
 pub(crate) struct ReadRevolve {
     /// `None` when the profile link names nothing.
     pub(super) profile: Option<ReadProfile>,
-    pub(super) origin: Point3,
+    pub(super) origin: FinitePoint3,
     /// The axis direction after `Reversed`, where that property is stored.
     pub(super) direction: UnitVector3,
     /// The axis-link property, where one link names it.
@@ -83,9 +93,9 @@ pub(crate) struct ReadRevolve {
 
 impl ReadRevolve {
     /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FeatureDefinition {
+    pub(super) fn arena(&self) -> FeatureOperation {
         let axis = RevolutionAxis {
-            origin: FinitePoint3::new(self.origin).unwrap_or(FinitePoint3::ZERO),
+            origin: self.origin,
             direction: FeatureDirection3::from(self.direction),
             reference: self
                 .reference
@@ -105,7 +115,7 @@ impl ReadRevolve {
         let allow_multi_profile_faces = self.allow_multi;
         let construction = match &self.profile {
             Some(profile) => RevolveConstruction::Resolved {
-                profile: super::extrude::as_planar(profile),
+                profile: profile.planar(),
                 axis,
                 extent,
                 solid,
@@ -122,28 +132,11 @@ impl ReadRevolve {
                 allow_multi_profile_faces,
             }),
         };
-        FeatureDefinition::Operation(FeatureOperation::Revolve {
+        FeatureOperation::Revolve {
             construction,
-            op: match self.boolean {
-                ReadBoolean::NewBody => BooleanOp::NewBody,
-                ReadBoolean::Join => BooleanOp::Join,
-                ReadBoolean::Cut => BooleanOp::Cut,
-            },
-        })
+            op: self.boolean.arena(),
+        }
     }
-}
-
-/// Whether `definition` still carries the revolution. A cycle or a malformed
-/// refine replaces it, and the design then has no revolution record.
-pub(super) fn holds_revolve(definition: &FeatureDefinition) -> bool {
-    matches!(
-        definition,
-        FeatureDefinition::Operation(FeatureOperation::Revolve { .. })
-            | FeatureDefinition::PostProcess {
-                operation: FeatureOperation::Revolve { .. },
-                ..
-            }
-    )
 }
 
 pub(super) fn read(
@@ -151,9 +144,9 @@ pub(super) fn read(
     kind: &str,
     owner: &str,
     properties: &[&PropertyRecord],
-    links: &super::extrude::Links<'_>,
+    links: &Links<'_>,
 ) -> Result<Option<ReadRevolve>, CodecError> {
-    let face_maker_class = if kind == "Part::Revolution" {
+    let stored_class = if kind == "Part::Revolution" {
         match super::property(properties, "FaceMakerClass") {
             Some(property) => super::string_property_value(ctx, property)?,
             None => None,
@@ -161,17 +154,14 @@ pub(super) fn read(
     } else {
         None
     };
-    let profile =
-        match super::extrude::read_link(owner, properties, links.sketch_ids, links.dependencies) {
-            ReadProfile::Unresolved(_) => None,
-            profile => Some(profile),
-        };
+    let profile = match links.profile(owner, properties) {
+        ReadProfile::Unresolved(_) => None,
+        profile => Some(profile),
+    };
     let origin = if super::property(properties, "Base").is_some() {
-        required!(super::vector_property(ctx, properties, "Base")?)
-            .as_point()
-            .get()
+        required!(super::vector_property(ctx, properties, "Base")?).as_point()
     } else {
-        FinitePoint3::ZERO.get()
+        FinitePoint3::ZERO
     };
     let axis = required!(super::vector_property(ctx, properties, "Axis")?);
     let mut direction = required!(UnitVector3::normalized(*required!(FeatureDirection3::new(
@@ -230,7 +220,7 @@ pub(super) fn read(
             _ => return Ok(None),
         }
     };
-    if !arena_extent(&extent).angles_within_turn() {
+    if !extent.within_turn() {
         return Ok(None);
     }
     if kind.starts_with("PartDesign::")
@@ -260,9 +250,7 @@ pub(super) fn read(
     };
     let face_maker =
         if kind == "Part::Revolution" && super::property(properties, "FaceMakerClass").is_some() {
-            let class = required!(face_maker_class);
-            let maker = required!(FaceMaker::new(class));
-            Some(maker.as_str().to_owned())
+            Some(required!(face_maker_class(stored_class)))
         } else {
             None
         };
@@ -293,7 +281,7 @@ pub(super) fn read(
     } else {
         None
     };
-    let boolean = super::recorded_boolean(kind, links.starts_body);
+    let boolean = ReadBoolean::of(kind, links.starts_body);
     Ok(Some(ReadRevolve {
         profile,
         origin,

@@ -34,9 +34,7 @@ use cadmpeg_ir::features::primitives::{PrimitiveSolid, PrimitiveSolidKind};
 use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers, EdgeSelection};
 use cadmpeg_ir::features::surface_inputs::SurfaceProjectionMode;
-use cadmpeg_ir::features::sweeps::{
-    FaceMaker, HelicalSweepConstruction, HelicalSweepLaw, HelixConstructionStyle, SweepOrientation,
-};
+use cadmpeg_ir::features::sweeps::{FaceMaker, HelixConstructionStyle, SweepOrientation};
 use cadmpeg_ir::features::tree::{FeatureTreeNodeRole, TreeChildren};
 use cadmpeg_ir::features::{
     Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
@@ -57,6 +55,9 @@ use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
 use sketch_curve::{codec_kind, ReadEntity, ReadGeometry, SketchCurve};
 
+use operand::Links;
+use operation::ReadOperation;
+
 use crate::layout::fillet_edge_item;
 
 use self::v11::sketches::{
@@ -66,11 +67,23 @@ use self::v11::sketches::{
 use crate::brep::ShapePayloadRecord;
 use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyRecord};
 
+macro_rules! required {
+    ($value:expr) => {
+        match $value {
+            Some(value) => value,
+            None => return Ok(None),
+        }
+    };
+}
+
 mod cell_content;
 mod extrude;
 mod first_feature;
+mod helical_sweep;
 mod loft;
 mod offset_parameters;
+mod operand;
+mod operation;
 mod pipe;
 pub(crate) mod primitive_placement;
 mod revolve;
@@ -99,18 +112,8 @@ const EXTERNAL_GEOMETRY_FROZEN_FLAG: u64 = 1 << 1;
 /// `ExternalGeometryExtension` flag: the source of the external geometry is
 /// missing.
 const EXTERNAL_GEOMETRY_MISSING_FLAG: u64 = 1 << 3;
-const DEFAULT_HELICAL_SWEEP_TOLERANCE: f64 = 0.1;
 const DEFAULT_PART_SPIRAL_SEGMENT_TURNS: f64 = 1.0;
 const U64_UPPER_EXCLUSIVE: f64 = 18_446_744_073_709_551_616.0;
-
-macro_rules! required {
-    ($value:expr) => {
-        match $value {
-            Some(value) => value,
-            None => return Ok(None),
-        }
-    };
-}
 
 #[derive(Clone, Copy)]
 pub(crate) struct DesignObjects<'a> {
@@ -171,10 +174,7 @@ pub(crate) struct Transfer {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) sketches: StoredSketches,
     pub(crate) parameters: FileParameters,
-    pub(crate) extrudes: BTreeMap<FeatureId, extrude::ReadExtrude>,
-    pub(crate) revolves: BTreeMap<FeatureId, revolve::ReadRevolve>,
-    pub(crate) lofts: BTreeMap<FeatureId, loft::ReadLoft>,
-    pub(crate) pipes: BTreeMap<FeatureId, pipe::ReadPipe>,
+    pub(crate) operations: BTreeMap<FeatureId, ReadOperation>,
     /// Native-feature losses, in feature order, spliced ahead of the sketch losses.
     pub(crate) native_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
@@ -296,10 +296,7 @@ pub(crate) fn transfer(
         &attachment_owners,
     );
     let starts_body = first_feature::starting_members(objects, &properties_by_owner);
-    let mut extrudes = BTreeMap::new();
-    let mut revolves = BTreeMap::new();
-    let mut lofts = BTreeMap::new();
-    let mut pipes = BTreeMap::new();
+    let mut operations = BTreeMap::new();
 
     for object in objects {
         if !is_design_object(&object.type_name) {
@@ -311,10 +308,15 @@ pub(crate) fn transfer(
         let mut owned = Vec::new();
         owned.extend_from_slice(source);
         let id = feature_id(object)?;
-        let mut read_extrude = None;
-        let mut read_revolve = None;
-        let mut read_loft = None;
-        let mut read_pipe = None;
+        let links = Links {
+            sketch_ids: &sketch_ids,
+            dependencies: &profile_dependencies,
+            starts_body: starts_body
+                .get(object.id().as_str())
+                .copied()
+                .unwrap_or(false),
+        };
+        let mut read = None;
         let mut definition = if is_spreadsheet(&object.type_name) {
             ir.model.spreadsheets.push(append_spreadsheet(
                 ctx,
@@ -404,59 +406,34 @@ pub(crate) fn transfer(
                 })
                 .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
         } else if is_loft(&object.type_name) {
-            let read = loft::read(
-                ctx,
-                &object.type_name,
-                object.id(),
-                &owned,
-                &extrude::Links {
-                    sketch_ids: &sketch_ids,
-                    dependencies: &profile_dependencies,
-                    starts_body: starts_body
-                        .get(object.id().as_str())
-                        .copied()
-                        .unwrap_or(false),
-                },
-            )?;
-            let definition = match &read {
-                Some(read) => read.arena(),
+            read = loft::read(ctx, &object.type_name, object.id(), &owned, &links)?
+                .map(ReadOperation::Loft);
+            match &read {
+                Some(read) => FeatureDefinition::Operation(read.arena()),
                 None => cached_shape_definition(&owned)
                     .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?,
-            };
-            read_loft = read;
-            definition
+            }
         } else if is_sweep(&object.type_name) {
-            let read = pipe::read(
-                ctx,
-                &object.type_name,
-                object.id(),
-                &owned,
-                &extrude::Links {
-                    sketch_ids: &sketch_ids,
-                    dependencies: &profile_dependencies,
-                    starts_body: starts_body
-                        .get(object.id().as_str())
-                        .copied()
-                        .unwrap_or(false),
-                },
-            )?;
-            let definition = match &read {
-                Some(read) => read.arena(),
+            read = pipe::read(ctx, &object.type_name, object.id(), &owned, &links)?
+                .map(ReadOperation::Pipe);
+            match &read {
+                Some(read) => FeatureDefinition::Operation(read.arena()),
                 None => native_definition(ctx, &object.type_name, &owned)?,
-            };
-            read_pipe = read;
-            definition
+            }
         } else if is_helical_sweep(&object.type_name) {
-            helical_sweep_definition(
+            read = helical_sweep::read(
                 ctx,
                 &object.type_name,
                 object.id(),
                 &owned,
-                &sketch_ids,
-                &profile_dependencies,
+                &links,
                 reference_graph,
             )?
-            .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
+            .map(ReadOperation::HelicalSweep);
+            match &read {
+                Some(read) => FeatureDefinition::Operation(read.arena()),
+                None => native_definition(ctx, &object.type_name, &owned)?,
+            }
         } else if matches!(object.type_name.as_str(), "Part::Helix" | "Part::Spiral") {
             parametric_helix_definition(ctx, &object.type_name, &owned)?
                 .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
@@ -485,8 +462,7 @@ pub(crate) fn transfer(
                 ctx,
                 object.id(),
                 &owned,
-                &sketch_ids,
-                &profile_dependencies,
+                &links,
                 reference_graph,
                 program_version,
             )?
@@ -503,49 +479,26 @@ pub(crate) fn transfer(
                         .unwrap_or_default();
                     sketch_frame(profile_properties).map(|frame| frame.normal)
                 });
-            let read = extrude::read(
+            read = extrude::read(
                 ctx,
                 &object.type_name,
                 object.id(),
                 &owned,
-                &extrude::Links {
-                    sketch_ids: &sketch_ids,
-                    dependencies: &profile_dependencies,
-                    starts_body: starts_body
-                        .get(object.id().as_str())
-                        .copied()
-                        .unwrap_or(false),
-                },
+                &links,
                 profile_normal,
-                &ir.model.sketches,
-            )?;
-            let definition = match &read {
-                Some(read) => read.arena(),
+            )?
+            .map(ReadOperation::Extrude);
+            match &read {
+                Some(read) => FeatureDefinition::Operation(read.arena()),
                 None => native_definition(ctx, &object.type_name, &owned)?,
-            };
-            read_extrude = read;
-            definition
+            }
         } else if is_revolution(&object.type_name) {
-            let read = revolve::read(
-                ctx,
-                &object.type_name,
-                object.id(),
-                &owned,
-                &extrude::Links {
-                    sketch_ids: &sketch_ids,
-                    dependencies: &profile_dependencies,
-                    starts_body: starts_body
-                        .get(object.id().as_str())
-                        .copied()
-                        .unwrap_or(false),
-                },
-            )?;
-            let definition = match &read {
-                Some(read) => read.arena(),
+            read = revolve::read(ctx, &object.type_name, object.id(), &owned, &links)?
+                .map(ReadOperation::Revolve);
+            match &read {
+                Some(read) => FeatureDefinition::Operation(read.arena()),
                 None => native_definition(ctx, &object.type_name, &owned)?,
-            };
-            read_revolve = read;
-            definition
+            }
         } else if matches!(
             object.type_name.as_str(),
             "PartDesign::Thickness" | "Part::Thickness"
@@ -589,10 +542,7 @@ pub(crate) fn transfer(
         };
         if cycle_affected.contains(object.id().as_str()) {
             definition = native_definition(ctx, &object.type_name, &owned)?;
-            read_extrude = None;
-            read_revolve = None;
-            read_loft = None;
-            read_pipe = None;
+            read = None;
         }
         let mut semantic_dependencies = Vec::new();
         if let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) = &definition {
@@ -603,25 +553,13 @@ pub(crate) fn transfer(
             }
         }
         let definition = post_processed_definition(ctx, definition, &object.type_name, &owned)?;
-        if extrude::holds_extrude(&definition) {
-            if let Some(read) = read_extrude {
-                extrudes.insert(id.clone(), read);
-            }
+        // A malformed refine replaces the operation, and the design then
+        // states the native one.
+        if matches!(definition.operation(), FeatureOperation::Native { .. }) {
+            read = None;
         }
-        if revolve::holds_revolve(&definition) {
-            if let Some(read) = read_revolve {
-                revolves.insert(id.clone(), read);
-            }
-        }
-        if loft::holds_loft(&definition) {
-            if let Some(read) = read_loft {
-                lofts.insert(id.clone(), read);
-            }
-        }
-        if pipe::holds_pipe(&definition) {
-            if let Some(read) = read_pipe {
-                pipes.insert(id.clone(), read);
-            }
+        if let Some(read) = read {
+            operations.insert(id.clone(), read);
         }
         append_operation_parameters(ctx, &mut ir.model.parameters, &mut reads, object, &owned)?;
         let mut shape_payloads = owned
@@ -710,18 +648,7 @@ pub(crate) fn transfer(
             native_ref: Some(object.id().to_owned()),
         });
     }
-    first_feature::bind_first_features(
-        ir,
-        objects,
-        &properties_by_owner,
-        &first_feature::Rewritten {
-            extrudes: &extrudes,
-            revolves: &revolves,
-            lofts: &lofts,
-            pipes: &pipes,
-        },
-        &mut losses,
-    );
+    first_feature::bind_first_features(ir, objects, &properties_by_owner, &operations, &mut losses);
     let mut initial_cycle_affected_features = BTreeSet::new();
     for object in objects
         .iter()
@@ -756,11 +683,7 @@ pub(crate) fn transfer(
             continue;
         }
         cycle_affected.insert(object.id().to_owned());
-        let feature = feature_id(object)?;
-        extrudes.remove(&feature);
-        revolves.remove(&feature);
-        lofts.remove(&feature);
-        pipes.remove(&feature);
+        operations.remove(&feature_id(object)?);
         if let Some(feature) = ir
             .model
             .features
@@ -784,10 +707,7 @@ pub(crate) fn transfer(
         losses,
         sketches: stored_sketches,
         parameters: read,
-        extrudes,
-        revolves,
-        lofts,
-        pipes,
+        operations,
         native_losses,
     })
 }
@@ -5169,20 +5089,6 @@ fn preceding_profile_feature_dependencies<'a>(
     result
 }
 
-fn profile_ref(
-    owner: &str,
-    properties: &[&PropertyRecord],
-    sketches: &HashMap<&str, SketchId>,
-    dependencies: &HashMap<(&str, &str), FeatureId>,
-) -> ProfileRef {
-    extrude::as_profile_ref(&extrude::read_link(
-        owner,
-        properties,
-        sketches,
-        dependencies,
-    ))
-}
-
 fn profile_target<'a>(properties: &'a [&PropertyRecord]) -> Option<(&'a PropertyRecord, &'a str)> {
     let mut selected = None;
     for name in ["Profile", "Sketch", "Base", "Source"] {
@@ -7054,12 +6960,11 @@ fn hole_definition(
     ctx: &DecodeContext<'_>,
     owner: &str,
     properties: &[&PropertyRecord],
-    sketches: &HashMap<&str, SketchId>,
-    profile_dependencies: &HashMap<(&str, &str), FeatureId>,
+    links: &Links<'_>,
     references: DesignReferenceGraph<'_>,
     program_version: Option<&str>,
 ) -> Result<Option<FeatureDefinition>, CodecError> {
-    let profile = profile_ref(owner, properties, sketches, profile_dependencies);
+    let profile = links.profile(owner, properties).arena();
     let (designation_label, class_label, fit_label) = if enumeration_selector(
         ctx,
         properties,
@@ -7339,106 +7244,6 @@ fn thread_standard(value: u64) -> Option<&'static str> {
     ]
     .get(usize::try_from(value).ok()?)
     .copied()
-}
-
-fn helical_sweep_definition(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    owner: &str,
-    properties: &[&PropertyRecord],
-    sketches: &HashMap<&str, SketchId>,
-    profile_dependencies: &HashMap<(&str, &str), FeatureId>,
-    references: DesignReferenceGraph<'_>,
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let Some((law, axis_origin, axis_direction)) = (|| -> Result<_, CodecError> {
-        let law = match required!(enumeration_selector(ctx, properties, "Mode", 0)?) {
-            0 => HelicalSweepLaw::PitchHeightAngle,
-            1 => HelicalSweepLaw::PitchTurnsAngle,
-            2 => HelicalSweepLaw::HeightTurnsAngle,
-            3 => HelicalSweepLaw::HeightTurnsGrowth,
-            _ => return Ok(None),
-        };
-        let (axis_origin, axis_direction) = match vector_property(ctx, properties, "Base")?
-            .zip(vector_property(ctx, properties, "Axis")?)
-        {
-            Some((origin, direction)) => (
-                origin.as_point().get(),
-                required!(cadmpeg_ir::units::UnitVector3::normalized(direction.get())),
-            ),
-            None => required!(axis_reference(
-                ctx,
-                properties,
-                "ReferenceAxis",
-                references.objects,
-                references.properties_by_owner
-            )?),
-        };
-        Ok(Some((law, axis_origin, axis_direction)))
-    })()?
-    else {
-        return Ok(None);
-    };
-    let profile = profile_ref(owner, properties, sketches, profile_dependencies);
-    let ProfileRef::Planar(planar_profile) = profile else {
-        return Ok(None);
-    };
-    if matches!(&planar_profile, PlanarProfileRef::Unresolved(_)) {
-        return Ok(None);
-    }
-    let construction = HelicalSweepConstruction {
-        profile: planar_profile,
-        axis_origin: required!(cadmpeg_ir::features::geometry::FinitePoint3::new(
-            axis_origin
-        )),
-        axis_direction,
-        law,
-        pitch: required!(
-            cadmpeg_ir::scalar::NonNegativeLength::from_finite_assigned_real(required!(
-                scalar_named(ctx, properties, "Pitch",)?
-            ))
-        ),
-        travel: required!(cadmpeg_ir::features::sweeps::HelicalSweepTravel::new(
-            Length::from_assigned_real(required!(scalar_named(ctx, properties, "Height")?)),
-            Length::from_assigned_real(required!(scalar_named(ctx, properties, "Growth")?)),
-        )),
-        turns: required!(cadmpeg_ir::scalar::PositiveReal::from_finite(required!(
-            scalar_named(ctx, properties, "Turns",)?
-        ))),
-        cone_angle: required!(cadmpeg_ir::scalar::Angle::new(
-            required!(scalar_named(ctx, properties, "Angle")?)
-                .get()
-                .to_radians(),
-        )),
-        left_handed: required!(bool_selector(ctx, properties, "LeftHanded", false)?),
-        reversed: required!(bool_selector(ctx, properties, "Reversed", false)?),
-        tolerance: Some(required!(cadmpeg_ir::scalar::PositiveReal::from_finite(
-            required!(finite_float_selector(
-                ctx,
-                properties,
-                "Tolerance",
-                "App::PropertyFloatConstraint",
-                required!(FiniteReal::new(DEFAULT_HELICAL_SWEEP_TOLERANCE)),
-            )?),
-        ))),
-        allow_multi_profile_faces: Some(required!(bool_selector(
-            ctx,
-            properties,
-            "AllowMultiFace",
-            false
-        )?)),
-    };
-    let op = if kind.ends_with("SubtractiveHelix") {
-        if required!(bool_selector(ctx, properties, "Outside", false)?) {
-            BooleanOp::Intersect
-        } else {
-            BooleanOp::Cut
-        }
-    } else {
-        BooleanOp::Join
-    };
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::HelicalSweep { construction, op },
-    )))
 }
 
 fn binder_definition(
@@ -8564,21 +8369,6 @@ fn numeric_list(
         },
     )?
     .unwrap_or(Ok(None))
-}
-
-/// The boolean after the first-solid rewrite. `Part::` revolutions, lofts, and
-/// sweeps are not body members, so they stay a new body. A groove or a
-/// subtractive feature stays a cut, including when it starts the body.
-fn recorded_boolean(kind: &str, starts_body: bool) -> extrude::ReadBoolean {
-    if matches!(kind, "Part::Revolution" | "Part::Loft" | "Part::Sweep") {
-        extrude::ReadBoolean::NewBody
-    } else if kind.contains("Groove") || kind.contains("Subtractive") {
-        extrude::ReadBoolean::Cut
-    } else if starts_body {
-        extrude::ReadBoolean::NewBody
-    } else {
-        extrude::ReadBoolean::Join
-    }
 }
 
 fn feature_id(object: &ObjectRecord) -> Result<FeatureId, CodecError> {

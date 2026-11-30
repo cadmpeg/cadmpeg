@@ -5,36 +5,23 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::ops::swept::{Loft, LoftShape, Section, SectionForm};
 
-use crate::design::extrude::as_profile_ref;
 use crate::design::loft::ReadLoft;
 
 use super::{
-    flag, profile, stated_boolean, Anchor, BodyForm, Feature, FeatureOperation, FreecadLossCode,
-    LossNote, NativeOption, SolidOutput,
+    stated_boolean, BodyForm, FeatureOperation, LossNote, NativeOption, SolidOutput, Stating,
 };
 
-/// The design loft of `read`. Every operand the record holds has a field.
+/// The design loft of `read`, and whether a stored operand is not in it.
 pub(super) fn state(
     read: &ReadLoft,
-    feature: &Feature,
-    ordered: bool,
-    parameters: &[super::DesignParameter],
-    sketches: &[super::Sketch],
+    stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
-) -> FeatureOperation {
-    let anchor = if ordered {
-        Anchor::Input
-    } else {
-        Anchor::Current
-    };
+) -> (FeatureOperation, bool) {
     let mut sections = Vec::new();
     for section in &read.sections {
-        let (selection, partial) = profile(&as_profile_ref(section), sketches, &anchor);
+        let (selection, partial) = stating.profile(section);
         if partial {
-            losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
-                "{}: loft profile has no complete design projection",
-                feature.id
-            )));
+            stating.note(&["loft profile"], losses);
         }
         sections.push(Section {
             form: SectionForm::Profile(selection),
@@ -46,18 +33,20 @@ pub(super) fn state(
         });
     }
     let mut source_settings = BTreeMap::new();
-    source_settings.insert(
-        cadmpeg_ir::codec_name!("fcstd:Linearize"),
-        NativeOption::Bool(flag(feature, parameters, "Linearize", read.curve.linearize)),
-    );
+    if let Some(linearize) = read.curve.linearize {
+        source_settings.insert(
+            cadmpeg_ir::codec_name!("fcstd:Linearize"),
+            NativeOption::Bool(stating.flag("Linearize", linearize)),
+        );
+    }
     let mut native_options = BTreeMap::new();
     if let Some(allow) = read.allow_multi {
         native_options.insert(
             cadmpeg_ir::codec_name!("fcstd:AllowMultiFace"),
-            NativeOption::Bool(flag(feature, parameters, "AllowMultiFace", allow)),
+            NativeOption::Bool(stating.flag("AllowMultiFace", allow)),
         );
     }
-    FeatureOperation::Loft(Box::new(Loft {
+    let operation = FeatureOperation::Loft(Box::new(Loft {
         start: None,
         sections,
         end: None,
@@ -67,18 +56,12 @@ pub(super) fn state(
         correspondence: None,
         shape: LoftShape {
             style: None,
-            max_degree: read.max_degree.map(|degree| {
-                super::dimension(
-                    feature,
-                    parameters,
-                    "MaxDegree",
-                    degree,
-                    f64::from(degree.get()),
-                )
-            }),
+            max_degree: read
+                .max_degree
+                .map(|degree| stating.dimension("MaxDegree", degree, f64::from(degree.get()))),
             rebuild: None,
-            ruled: Some(flag(feature, parameters, "Ruled", read.curve.ruled)),
-            closed: Some(flag(feature, parameters, "Closed", read.curve.closed)),
+            ruled: Some(stating.flag("Ruled", read.curve.ruled)),
+            closed: Some(stating.flag("Closed", read.curve.closed)),
             relimit: None,
             merge_tangent_faces: None,
             smoothing: None,
@@ -90,9 +73,10 @@ pub(super) fn state(
             } else {
                 BodyForm::Sheet
             }),
-            boolean: Some(stated_boolean(read.boolean, &anchor)),
+            boolean: Some(stated_boolean(read.boolean, &stating.anchor)),
         },
         native_options,
         source_settings,
-    }))
+    }));
+    (operation, false)
 }

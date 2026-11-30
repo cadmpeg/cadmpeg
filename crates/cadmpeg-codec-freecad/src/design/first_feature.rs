@@ -14,7 +14,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, HashMap};
 
-use super::extrude::{ReadBoolean, ReadExtrude};
+use super::operation::ReadOperation;
 
 fn is_solid_feature(kind: &str) -> bool {
     let Some(name) = kind.strip_prefix("PartDesign::") else {
@@ -124,19 +124,11 @@ pub(super) fn starting_members<'a>(
     starts_body
 }
 
-/// Records whose boolean is already the value after the first-solid rewrite.
-pub(super) struct Rewritten<'a> {
-    pub(super) extrudes: &'a BTreeMap<FeatureId, ReadExtrude>,
-    pub(super) revolves: &'a BTreeMap<FeatureId, super::revolve::ReadRevolve>,
-    pub(super) lofts: &'a BTreeMap<FeatureId, super::loft::ReadLoft>,
-    pub(super) pipes: &'a BTreeMap<FeatureId, super::pipe::ReadPipe>,
-}
-
 pub(super) fn bind_first_features(
     ir: &mut CadIr,
     objects: &[ObjectRecord],
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
-    recorded: &Rewritten<'_>,
+    recorded: &BTreeMap<FeatureId, ReadOperation>,
     losses: &mut Vec<LossNote>,
 ) {
     let starts_body = starting_members(objects, properties_by_owner);
@@ -147,9 +139,9 @@ pub(super) fn bind_first_features(
         let Some(&starts) = starts_body.get(native) else {
             continue;
         };
-        // These records already carry the boolean after this rewrite.
-        if let Some(removal) = recorded_removal(recorded, &feature.id, starts) {
-            if removal {
+        // A record already carries the boolean after this rewrite.
+        if let Some(read) = recorded.get(&feature.id) {
+            if starts && read.removes() {
                 losses.push(
                     FreecadLossCode::FeatureRemovalWithoutBase
                         .note(format!("{native} starts a removal from an empty body")),
@@ -176,22 +168,4 @@ pub(super) fn bind_first_features(
             );
         }
     }
-}
-
-/// `Some` when this feature's record already applied the rewrite. The bool is
-/// whether that record is a cut starting an empty body.
-fn recorded_removal(recorded: &Rewritten<'_>, id: &FeatureId, starts: bool) -> Option<bool> {
-    if let Some(read) = recorded.extrudes.get(id) {
-        return Some(read.removal_without_base);
-    }
-    if let Some(read) = recorded.revolves.get(id) {
-        return Some(starts && read.boolean == ReadBoolean::Cut);
-    }
-    if let Some(read) = recorded.lofts.get(id) {
-        return Some(starts && read.boolean == ReadBoolean::Cut);
-    }
-    recorded
-        .pipes
-        .get(id)
-        .map(|read| starts && read.boolean == Some(ReadBoolean::Cut))
 }

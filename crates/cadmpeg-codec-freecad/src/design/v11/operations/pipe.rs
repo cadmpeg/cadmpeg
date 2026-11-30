@@ -7,49 +7,42 @@
 
 use std::collections::BTreeMap;
 
-use crate::design::extrude::as_profile_ref;
 use crate::design::pipe::{ReadOrientation, ReadPipe, ReadTransformation, ReadTransition};
-use cadmpeg_ir::design::ops::shared::Interpolation;
 use cadmpeg_ir::design::ops::swept::{
     CornerTransition, Loft, LoftShape, Section, SectionForm, Spine, SpineLimits, Sweep,
     SweepControls, SweepOrientation, SweepSection,
 };
 
 use super::{
-    flag, kinds, profile, stated_boolean, unread, Anchor, BodyForm, Construction, Dimension,
-    Feature, FeatureOperation, FreecadLossCode, LossNote, NativeOption, SolidOutput,
+    kinds, stated_boolean, unread, BodyForm, Construction, Dimension, FeatureOperation, LossNote,
+    NativeOption, SolidOutput, Stating,
 };
 
 /// The design sweep or loft of `read`, and whether a stored operand is not in it.
 pub(super) fn state(
     read: &ReadPipe,
-    feature: &Feature,
-    ordered: bool,
-    parameters: &[super::DesignParameter],
-    sketches: &[super::Sketch],
+    stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
 ) -> (FeatureOperation, bool) {
-    let anchor = if ordered {
-        Anchor::Input
+    let used = if read.unused_sections.is_some() {
+        &read.sections[..1]
     } else {
-        Anchor::Current
+        &read.sections[..]
     };
     let mut sections = Vec::new();
-    for section in &read.sections {
-        let (selection, partial) = profile(&as_profile_ref(section), sketches, &anchor);
+    for section in used {
+        let (selection, partial) = stating.profile(section);
         if partial {
-            losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
-                "{}: profile has no complete design projection",
-                feature.id
-            )));
+            stating.note(&["profile"], losses);
         }
         sections.push(selection);
     }
     let orientation = read
         .orientation
         .as_ref()
-        .map(|stored| orientation(stored, feature, parameters, &anchor));
+        .map(|stored| orientation(stored, stating));
     let mut native_options = BTreeMap::new();
+    let mut source_settings = BTreeMap::new();
     let mut unstated = false;
     if read.path_tangent {
         native_options.insert(
@@ -61,32 +54,33 @@ pub(super) fn state(
     if let Some(allow) = read.allow_multi {
         native_options.insert(
             cadmpeg_ir::codec_name!("fcstd:AllowMultiFace"),
-            NativeOption::Bool(flag(feature, parameters, "AllowMultiFace", allow)),
+            NativeOption::Bool(stating.flag("AllowMultiFace", allow)),
         );
     }
-    let mut source_settings = BTreeMap::new();
-    source_settings.insert(
-        cadmpeg_ir::codec_name!("fcstd:Linearize"),
-        NativeOption::Bool(flag(feature, parameters, "Linearize", read.linearize)),
-    );
-    let multi = sections.len() >= 2;
-    let section_law = match (multi, read.transformation) {
-        (true, ReadTransformation::Linear) => Some(Interpolation::Linear),
-        (true, ReadTransformation::Interpolation) => Some(Interpolation::Smooth),
-        _ => None,
+    if let Some(linearize) = read.linearize {
+        source_settings.insert(
+            cadmpeg_ir::codec_name!("fcstd:Linearize"),
+            NativeOption::Bool(stating.flag("Linearize", linearize)),
+        );
+    }
+    let scaling = match read.transformation {
+        ReadTransformation::Constant | ReadTransformation::MultiSection => None,
+        ReadTransformation::Linear => Some(2),
+        ReadTransformation::SShape => Some(3),
+        ReadTransformation::Interpolation => Some(4),
     };
-    if matches!(
-        read.transformation,
-        ReadTransformation::SShape | ReadTransformation::Linear | ReadTransformation::Interpolation
-    ) && section_law.is_none()
-    {
+    if let Some(scaling) = scaling {
         native_options.insert(
             cadmpeg_ir::codec_name!("fcstd:Transformation"),
-            NativeOption::Integer(Dimension::Literal(transformation_value(
-                read.transformation,
-            ))),
+            NativeOption::Integer(Dimension::Literal(scaling)),
         );
         unstated = true;
+    }
+    if let Some(property) = &read.unused_sections {
+        source_settings.insert(
+            cadmpeg_ir::codec_name!("fcstd:Sections"),
+            NativeOption::OrderedSelection(unread(Some(property), &stating.anchor)),
+        );
     }
     let output = SolidOutput {
         body: Some(if read.solid {
@@ -94,9 +88,11 @@ pub(super) fn state(
         } else {
             BodyForm::Sheet
         }),
-        boolean: read.boolean.map(|boolean| stated_boolean(boolean, &anchor)),
+        boolean: read
+            .boolean
+            .map(|boolean| stated_boolean(boolean, &stating.anchor)),
     };
-    let operation = if multi {
+    let operation = if sections.len() > 1 {
         if let Some(transition) = read.transition {
             native_options.insert(
                 cadmpeg_ir::codec_name!("fcstd:Transition"),
@@ -104,7 +100,7 @@ pub(super) fn state(
             );
             unstated = true;
         }
-        let path = unread(Some(read.path.as_str()), &anchor);
+        let path = unread(Some(read.path.as_str()), &stating.anchor);
         FeatureOperation::Loft(Box::new(Loft {
             start: None,
             sections: sections
@@ -139,17 +135,19 @@ pub(super) fn state(
                 relimit: None,
                 merge_tangent_faces: None,
                 smoothing: None,
-                section_law,
+                section_law: None,
             },
             output,
             native_options,
             source_settings,
         }))
     } else {
-        let section = sections.pop().unwrap_or_else(|| unread(None, &anchor));
+        let section = sections
+            .pop()
+            .unwrap_or_else(|| unread(None, &stating.anchor));
         FeatureOperation::Sweep(Box::new(Sweep {
             section: SweepSection::Profile(section),
-            path: unread(Some(read.path.as_str()), &anchor),
+            path: unread(Some(read.path.as_str()), &stating.anchor),
             controls: SweepControls {
                 orientation,
                 twist: None,
@@ -175,12 +173,7 @@ pub(super) fn state(
     (operation, unstated)
 }
 
-fn orientation(
-    stored: &ReadOrientation,
-    feature: &Feature,
-    parameters: &[super::DesignParameter],
-    anchor: &Anchor,
-) -> SweepOrientation {
+fn orientation(stored: &ReadOrientation, stating: &Stating<'_>) -> SweepOrientation {
     match stored {
         ReadOrientation::CorrectedFrenet => SweepOrientation::MinimumTwist,
         ReadOrientation::Frenet => SweepOrientation::Frenet,
@@ -200,25 +193,10 @@ fn orientation(
             tangent,
             curvilinear,
         } => SweepOrientation::Curve {
-            path: unread(Some(property.as_str()), anchor),
-            tangent: Some(flag(feature, parameters, "AuxiliarySpineTangent", *tangent)),
-            curvilinear: Some(flag(
-                feature,
-                parameters,
-                "AuxiliaryCurvilinear",
-                *curvilinear,
-            )),
+            path: unread(Some(property.as_str()), &stating.anchor),
+            tangent: Some(stating.flag("AuxiliarySpineTangent", *tangent)),
+            curvilinear: Some(stating.flag("AuxiliaryCurvilinear", *curvilinear)),
         },
-    }
-}
-
-fn transformation_value(transformation: ReadTransformation) -> i64 {
-    match transformation {
-        ReadTransformation::Constant => 0,
-        ReadTransformation::MultiSection => 1,
-        ReadTransformation::Linear => 2,
-        ReadTransformation::SShape => 3,
-        ReadTransformation::Interpolation => 4,
     }
 }
 

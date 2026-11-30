@@ -12,20 +12,11 @@ use cadmpeg_ir::features::sweeps::{
     SolidSweepOperation, SweepOrientation, SweepSection, SweepShape, SweepTransformation,
     SweepTransition,
 };
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::extrude::{ReadBoolean, ReadProfile};
+use super::operand::{Links, ReadBoolean, ReadProfile};
 use super::PropertyRecord;
-
-macro_rules! required {
-    ($value:expr) => {
-        match $value {
-            Some(value) => value,
-            None => return Ok(None),
-        }
-    };
-}
 
 /// How the section is held to the path.
 #[derive(Debug, Clone, PartialEq)]
@@ -75,6 +66,9 @@ enum PipeFamily {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadPipe {
     pub(super) sections: Vec<ReadProfile>,
+    /// The `Sections` property, where a part-design pipe stores sections its
+    /// transformation does not use. The pipe then sweeps the first section.
+    pub(super) unused_sections: Option<String>,
     /// The `Spine` or `Path` property.
     pub(super) path: String,
     pub(super) solid: bool,
@@ -86,7 +80,8 @@ pub(crate) struct ReadPipe {
     /// `None` when `Transition` is absent.
     pub(super) transition: Option<ReadTransition>,
     pub(super) transformation: ReadTransformation,
-    pub(super) linearize: bool,
+    /// `None` where `Linearize` is not stored.
+    pub(super) linearize: Option<bool>,
     pub(super) allow_multi: Option<bool>,
     /// `None` for a sheet sweep, which has no boolean.
     pub(super) boolean: Option<ReadBoolean>,
@@ -95,13 +90,14 @@ pub(crate) struct ReadPipe {
 
 impl ReadPipe {
     /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FeatureDefinition {
+    pub(super) fn arena(&self) -> FeatureOperation {
         let shape = if let Some(boolean) = self.boolean {
             SweepShape::Solid {
                 op: match boolean {
                     ReadBoolean::NewBody => SolidSweepOperation::NewBody,
                     ReadBoolean::Join => SolidSweepOperation::Join,
                     ReadBoolean::Cut => SolidSweepOperation::Cut,
+                    ReadBoolean::Intersect => SolidSweepOperation::Intersect,
                 },
                 section: solid_section(&self.sections[0]),
                 sections: self.sections[1..].iter().map(solid_section).collect(),
@@ -120,7 +116,7 @@ impl ReadPipe {
             PipeFamily::Part => ReadTransition::RightCorner,
             PipeFamily::PartDesign => ReadTransition::Transformed,
         });
-        FeatureDefinition::Operation(FeatureOperation::Sweep {
+        FeatureOperation::Sweep {
             shape,
             path: Some(PathRef::Native(self.path.clone())),
             orientation: Some(match orientation {
@@ -151,36 +147,23 @@ impl ReadPipe {
                 ReadTransformation::Interpolation => SweepTransformation::Interpolation,
             }),
             path_tangent: self.path_tangent,
-            linearize: self.linearize,
+            linearize: self.linearize.unwrap_or(false),
             twist: None,
             path_extent: None,
             guide_rail: None,
             taper: None,
             scale: None,
             allow_multi_profile_faces: self.allow_multi,
-        })
+        }
     }
 }
 
 fn solid_section(profile: &ReadProfile) -> SweepSection {
-    SweepSection::Profile(super::extrude::as_planar(profile))
+    SweepSection::Profile(profile.planar())
 }
 
 fn sheet_section(profile: &ReadProfile) -> cadmpeg_ir::features::sweeps::SheetSweepSection {
-    SweepSection::Profile(super::extrude::as_planar(profile))
-}
-
-/// Whether `definition` still carries the pipe. A cycle or a malformed refine
-/// replaces it, and the design then has no pipe record.
-pub(super) fn holds_pipe(definition: &FeatureDefinition) -> bool {
-    matches!(
-        definition,
-        FeatureDefinition::Operation(FeatureOperation::Sweep { .. })
-            | FeatureDefinition::PostProcess {
-                operation: FeatureOperation::Sweep { .. },
-                ..
-            }
-    )
+    SweepSection::Profile(profile.planar())
 }
 
 pub(super) fn read(
@@ -188,10 +171,9 @@ pub(super) fn read(
     kind: &str,
     owner: &str,
     properties: &[&PropertyRecord],
-    links: &super::extrude::Links<'_>,
+    links: &Links<'_>,
 ) -> Result<Option<ReadPipe>, CodecError> {
-    let mut sections =
-        super::extrude::read_sections(owner, properties, links.sketch_ids, links.dependencies);
+    let mut sections = links.sections(owner, properties);
     sections.dedup();
     if sections.is_empty() {
         return Ok(None);
@@ -302,10 +284,15 @@ pub(super) fn read(
             _ => return Ok(None),
         }
     };
-    let linearize = if kind == "Part::Sweep" {
-        required!(super::bool_selector(ctx, properties, "Linearize", false)?)
+    let linearize = if !part_design && super::property(properties, "Linearize").is_some() {
+        Some(required!(super::bool_selector(
+            ctx,
+            properties,
+            "Linearize",
+            false
+        )?))
     } else {
-        false
+        None
     };
     let allow_multi = if part_design {
         Some(required!(super::bool_selector(
@@ -317,9 +304,15 @@ pub(super) fn read(
     } else {
         None
     };
-    let boolean = solid.then(|| super::recorded_boolean(kind, links.starts_body));
+    let boolean = solid.then(|| ReadBoolean::of(kind, links.starts_body));
+    let unused_sections =
+        (part_design && transformation != ReadTransformation::MultiSection && sections.len() > 1)
+            .then(|| super::property(properties, "Sections"))
+            .flatten()
+            .map(|property| property.id.clone());
     Ok(Some(ReadPipe {
         sections,
+        unused_sections,
         path: path.id.clone(),
         solid,
         path_tangent,

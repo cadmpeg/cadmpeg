@@ -8,28 +8,19 @@ use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::profiles::LoftSection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::features::FeatureOperation;
 
-use super::extrude::{ReadBoolean, ReadProfile};
+use super::operand::{Links, ReadBoolean, ReadProfile};
 use super::PropertyRecord;
-
-macro_rules! required {
-    ($value:expr) => {
-        match $value {
-            Some(value) => value,
-            None => return Ok(None),
-        }
-    };
-}
 
 /// Closed, ruled, and linearized, as the loft properties store them.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct LoftCurve {
     pub(super) closed: bool,
     pub(super) ruled: bool,
-    pub(super) linearize: bool,
+    /// `None` where `Linearize` is not stored.
+    pub(super) linearize: Option<bool>,
 }
 
 /// One loft. Fewer than two sections is not a loft.
@@ -45,41 +36,24 @@ pub(crate) struct ReadLoft {
 
 impl ReadLoft {
     /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FeatureDefinition {
-        FeatureDefinition::Operation(FeatureOperation::Loft {
+    pub(super) fn arena(&self) -> FeatureOperation {
+        FeatureOperation::Loft {
             sections: self
                 .sections
                 .iter()
-                .map(super::extrude::as_profile_ref)
+                .map(ReadProfile::arena)
                 .map(LoftSection::Profile)
                 .collect(),
             guidance: cadmpeg_ir::features::LoftGuidance::Guides(Vec::new()),
-            op: match self.boolean {
-                ReadBoolean::NewBody => BooleanOp::NewBody,
-                ReadBoolean::Join => BooleanOp::Join,
-                ReadBoolean::Cut => BooleanOp::Cut,
-            },
+            op: self.boolean.arena(),
             closed: self.curve.closed,
             solid: self.solid,
             ruled: self.curve.ruled,
-            linearize: self.curve.linearize,
+            linearize: self.curve.linearize.unwrap_or(false),
             max_degree: self.max_degree,
             allow_multi_profile_faces: self.allow_multi,
-        })
+        }
     }
-}
-
-/// Whether `definition` still carries the loft. A cycle or a malformed refine
-/// replaces it, and the design then has no loft record.
-pub(super) fn holds_loft(definition: &FeatureDefinition) -> bool {
-    matches!(
-        definition,
-        FeatureDefinition::Operation(FeatureOperation::Loft { .. })
-            | FeatureDefinition::PostProcess {
-                operation: FeatureOperation::Loft { .. },
-                ..
-            }
-    )
 }
 
 pub(super) fn read(
@@ -87,10 +61,9 @@ pub(super) fn read(
     kind: &str,
     owner: &str,
     properties: &[&PropertyRecord],
-    links: &super::extrude::Links<'_>,
+    links: &Links<'_>,
 ) -> Result<Option<ReadLoft>, CodecError> {
-    let sections =
-        super::extrude::read_sections(owner, properties, links.sketch_ids, links.dependencies);
+    let sections = links.sections(owner, properties);
     if sections.len() < 2 {
         return Ok(None);
     }
@@ -113,10 +86,15 @@ pub(super) fn read(
         required!(super::bool_selector(ctx, properties, "Solid", true)?)
     };
     let ruled = required!(super::bool_selector(ctx, properties, "Ruled", false)?);
-    let linearize = if part_design {
-        false
+    let linearize = if super::property(properties, "Linearize").is_some() && !part_design {
+        Some(required!(super::bool_selector(
+            ctx,
+            properties,
+            "Linearize",
+            false
+        )?))
     } else {
-        required!(super::bool_selector(ctx, properties, "Linearize", false)?)
+        None
     };
     let allow_multi = if part_design {
         Some(required!(super::bool_selector(
@@ -128,7 +106,7 @@ pub(super) fn read(
     } else {
         None
     };
-    let boolean = super::recorded_boolean(kind, links.starts_body);
+    let boolean = ReadBoolean::of(kind, links.starts_body);
     Ok(Some(ReadLoft {
         sections,
         curve: LoftCurve {

@@ -2,6 +2,7 @@
 //! Typed design operations projected from decoded `FreeCAD` features.
 
 mod extrude;
+mod helical_sweep;
 mod hole;
 mod loft;
 mod pattern;
@@ -11,7 +12,7 @@ mod revolve;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, InputReference,
+    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -32,19 +33,23 @@ use cadmpeg_ir::design::options::{
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, NativeOwner, PickTarget, Picked, Picks, RuleTerm, Selection,
-    SelectionRule,
+    Anchor, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
+    RuleTerm, Selection, SelectionRule,
 };
-use cadmpeg_ir::features::extents::{AngularTermination, LinearTermination};
+use cadmpeg_ir::features::extents::LinearTermination;
+use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation as OldOperation};
+use cadmpeg_ir::features::{
+    Feature, FeatureDefinition, FeatureId, FeatureOperation as OldOperation,
+};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::UnitVector3;
 
-use crate::design::extrude::ReadBoolean;
+use crate::design::operand::{ReadBoolean, ReadProfile};
+use crate::design::operation::ReadOperation;
 use crate::loss::FreecadLossCode;
 
 const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;
@@ -84,7 +89,7 @@ fn boolean(
     }
 }
 
-pub(super) fn stated_boolean(op: ReadBoolean, anchor: &Anchor) -> Boolean {
+fn stated_boolean(op: ReadBoolean, anchor: &Anchor) -> Boolean {
     let apply = |op| Boolean::Apply {
         op,
         targets: targets(anchor),
@@ -93,6 +98,7 @@ pub(super) fn stated_boolean(op: ReadBoolean, anchor: &Anchor) -> Boolean {
         ReadBoolean::NewBody => Boolean::NewBody,
         ReadBoolean::Join => apply(BooleanOp::Join),
         ReadBoolean::Cut => apply(BooleanOp::Cut),
+        ReadBoolean::Intersect => apply(BooleanOp::Intersect),
     }
 }
 
@@ -125,11 +131,7 @@ fn picked(
     }
 }
 
-fn profile(
-    value: &ProfileRef,
-    sketches: &[Sketch],
-    anchor: &Anchor,
-) -> (cadmpeg_ir::design::selection::OrderedSelection, bool) {
+fn profile(value: &ProfileRef, sketches: &[Sketch], anchor: &Anchor) -> (OrderedSelection, bool) {
     match value {
         ProfileRef::Planar(PlanarProfileRef::Sketch(id))
             if sketches.iter().any(|s| s.id == *id) =>
@@ -146,14 +148,14 @@ fn profile(
 }
 
 fn dimension<T>(
-    feature: &Feature,
+    feature: &FeatureId,
     parameters: &[DesignParameter],
     name: &str,
     value: T,
     number: f64,
 ) -> Dimension<T> {
     let parameter = parameters.iter().find(|p| {
-        matches!(&p.owner, Some(ParameterOwner::Feature(owner)) if owner == &feature.id)
+        matches!(&p.owner, Some(ParameterOwner::Feature(owner)) if owner == feature)
             && p.name.as_ref().is_some_and(|n| n.as_str() == name)
     });
     match parameter.and_then(|p| match p.value {
@@ -168,7 +170,7 @@ fn dimension<T>(
 }
 
 fn flag(
-    feature: &Feature,
+    feature: &FeatureId,
     parameters: &[DesignParameter],
     name: &str,
     value: bool,
@@ -176,7 +178,7 @@ fn flag(
     parameters
         .iter()
         .find(|p| {
-            matches!(&p.owner, Some(ParameterOwner::Feature(owner)) if owner == &feature.id)
+            matches!(&p.owner, Some(ParameterOwner::Feature(owner)) if owner == feature)
                 && p.name.as_ref().is_some_and(|n| n.as_str() == name)
                 && matches!(p.value, Some(ParameterValue::Boolean(v)) if v == value)
         })
@@ -214,7 +216,7 @@ fn linear(
     Some(match value {
         LinearTermination::Blind { length } => {
             let value = Length::new(length.get())?;
-            Limit::Amount(dimension(feature, parameters, name, value, value.get()))
+            Limit::Amount(dimension(&feature.id, parameters, name, value, value.get()))
         }
         LinearTermination::ThroughAll {} => Limit::ThroughAll,
         LinearTermination::ToFirst {} => Limit::Next,
@@ -236,7 +238,7 @@ fn linear(
                         "Offset"
                     };
                     LimitOffset::Translated(dimension(
-                        feature,
+                        &feature.id,
                         parameters,
                         offset_name,
                         value,
@@ -275,12 +277,7 @@ pub(super) struct Context<'a> {
     pub(super) stated_features: &'a BTreeSet<cadmpeg_ir::features::FeatureId>,
     pub(super) part_edges:
         &'a BTreeMap<cadmpeg_ir::features::FeatureId, Option<Vec<crate::design::PartFilletEdge>>>,
-    pub(super) extrudes:
-        &'a BTreeMap<cadmpeg_ir::features::FeatureId, crate::design::extrude::ReadExtrude>,
-    pub(super) revolves:
-        &'a BTreeMap<cadmpeg_ir::features::FeatureId, crate::design::revolve::ReadRevolve>,
-    pub(super) lofts: &'a BTreeMap<cadmpeg_ir::features::FeatureId, crate::design::loft::ReadLoft>,
-    pub(super) pipes: &'a BTreeMap<cadmpeg_ir::features::FeatureId, crate::design::pipe::ReadPipe>,
+    pub(super) operations: &'a BTreeMap<FeatureId, ReadOperation>,
 }
 
 pub(super) fn project(
@@ -290,38 +287,34 @@ pub(super) fn project(
     losses: &mut Vec<LossNote>,
     unstated: &mut bool,
 ) -> Option<FeatureOperation> {
+    if let Some(read) = context.operations.get(&feature.id) {
+        let stating = Stating {
+            feature: &feature.id,
+            anchor: if ordered {
+                Anchor::Input
+            } else {
+                Anchor::Current
+            },
+            context,
+        };
+        let (operation, mark) = match read {
+            ReadOperation::Extrude(read) => extrude::state(read, &stating, losses),
+            ReadOperation::Revolve(read) => revolve::state(read, &stating, losses),
+            ReadOperation::Loft(read) => loft::state(read, &stating, losses),
+            ReadOperation::Pipe(read) => pipe::state(read, &stating, losses),
+            ReadOperation::HelicalSweep(read) => helical_sweep::state(read, &stating, losses),
+        };
+        *unstated = mark;
+        return Some(operation);
+    }
     let Context {
         parameters,
-        sketches,
         source,
         model_features,
         stated_features,
         part_edges,
-        extrudes,
-        revolves,
-        lofts,
-        pipes,
+        ..
     } = context;
-    let kind = feature.source_tag.as_deref();
-    if kind.is_some_and(super::super::is_revolution) {
-        let read = revolves.get(&feature.id)?;
-        let (operation, mark) =
-            revolve::state(read, feature, ordered, parameters, sketches, losses);
-        *unstated = mark;
-        return Some(operation);
-    }
-    if kind.is_some_and(super::super::is_loft) {
-        let read = lofts.get(&feature.id)?;
-        return Some(loft::state(
-            read, feature, ordered, parameters, sketches, losses,
-        ));
-    }
-    if kind.is_some_and(super::super::is_sweep) {
-        let read = pipes.get(&feature.id)?;
-        let (operation, mark) = pipe::state(read, feature, ordered, parameters, sketches, losses);
-        *unstated = mark;
-        return Some(operation);
-    }
     let value = match feature.evaluation.definition() {
         FeatureDefinition::Operation(value)
         | FeatureDefinition::PostProcess {
@@ -365,68 +358,77 @@ pub(super) fn project(
         };
         return dressup(feature, value, parameters, ordered, &selections, losses);
     }
-    if !matches!(
-        feature.source_tag.as_deref(),
-        Some("PartDesign::Pad" | "PartDesign::Pocket" | "Part::Extrusion")
-    ) {
-        return None;
-    }
-    let read = extrudes.get(&feature.id)?;
-    let (operation, mark) = extrude::state(read, feature, ordered, parameters, sketches, losses);
-    *unstated = mark;
-    Some(operation)
+    None
 }
-fn angular(
-    value: &AngularTermination,
-    feature: &Feature,
-    parameters: &[DesignParameter],
-    name: &str,
-    anchor: &Anchor,
-    dropped: &mut Vec<&'static str>,
-) -> Option<Limit<Angle>> {
-    Some(match value {
-        AngularTermination::Angle { angle } => {
-            let value = Angle::new(angle.get())?;
-            Limit::Amount(dimension(feature, parameters, name, value, value.get()))
+
+/// The feature a statement is for: what its dimensions bind to, and the
+/// state its picks are anchored in.
+struct Stating<'a> {
+    feature: &'a FeatureId,
+    anchor: Anchor,
+    context: &'a Context<'a>,
+}
+
+impl Stating<'_> {
+    fn dimension<T>(&self, name: &str, value: T, number: f64) -> Dimension<T> {
+        dimension(self.feature, self.context.parameters, name, value, number)
+    }
+
+    fn flag(&self, name: &str, value: bool) -> Dimension<bool> {
+        flag(self.feature, self.context.parameters, name, value)
+    }
+
+    /// The picks of a profile link, and whether the design holds no sketch
+    /// the link names.
+    fn profile(&self, profile: &ReadProfile) -> (OrderedSelection, bool) {
+        match profile {
+            ReadProfile::Sketch(id)
+                if self.context.sketches.iter().any(|sketch| sketch.id == *id) =>
+            {
+                (picked(PickTarget::Sketch(id.clone()), &self.anchor), false)
+            }
+            ReadProfile::Feature(id) => (
+                picked(PickTarget::FeatureResult(id.clone()), &self.anchor),
+                false,
+            ),
+            ReadProfile::Native(name) => (unread(Some(name), &self.anchor), false),
+            ReadProfile::Unresolved(_) => (unread(None, &self.anchor), false),
+            ReadProfile::Sketch(_) => (unread(None, &self.anchor), true),
         }
-        AngularTermination::ThroughAll {} => Limit::ThroughAll,
-        AngularTermination::ToFirst {} => Limit::Next,
-        AngularTermination::ToLast {} => Limit::Last,
-        AngularTermination::ToFace {
-            face: target,
-            offset,
-        } => {
-            let (target, partial) = face(target, anchor);
-            if partial {
-                dropped.push("resolved angular termination faces");
-            }
-            if offset.is_some_and(|value| value.get() != 0.0) {
-                dropped.push("angular termination offset");
-            }
-            Limit::ToGeometry {
-                target,
-                offset: None,
-                extend: None,
-                far: None,
-            }
+    }
+
+    /// One loss per operand the design does not state as it is stored.
+    fn note(&self, dropped: &[&str], losses: &mut Vec<LossNote>) {
+        for operand in dropped {
+            losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
+                "{}: {operand} has no complete design projection",
+                self.feature
+            )));
         }
-        AngularTermination::ToShape { target } => {
-            let (target, partial) = face(target, anchor);
-            if partial {
-                dropped.push("resolved angular termination shape");
-            }
-            Limit::ToGeometry {
-                target,
-                offset: None,
-                extend: None,
-                far: None,
-            }
-        }
-        AngularTermination::Unresolved {} => return None,
-        _ => {
-            dropped.push("angular termination");
-            return None;
-        }
+    }
+}
+
+/// A direction across `normal`, the same for each call with one normal.
+fn across(normal: UnitVector3) -> Option<UnitVector3> {
+    let n = normal.as_raw();
+    let basis = if n.x.abs() <= n.y.abs() && n.x.abs() <= n.z.abs() {
+        Vector3::new(1.0, 0.0, 0.0)
+    } else if n.y.abs() <= n.z.abs() {
+        Vector3::new(0.0, 1.0, 0.0)
+    } else {
+        Vector3::new(0.0, 0.0, 1.0)
+    };
+    UnitVector3::normalized(n.cross(basis))
+}
+
+/// A frame at `origin` whose z axis is `axis`, where the x axis has no meaning.
+fn axis_frame(origin: FinitePoint3, axis: UnitVector3) -> Option<FrameValue> {
+    let x_axis = across(axis)?;
+    Some(FrameValue {
+        origin,
+        x_axis,
+        y_axis: UnitVector3::normalized(axis.as_raw().cross(*x_axis.as_raw()))?,
+        z_axis: axis,
     })
 }
 
@@ -613,106 +615,108 @@ fn dressup(
         Anchor::Current
     };
     let mut dropped = Vec::new();
-    let operation =
-        match operation {
-            OldOperation::Fillet { groups } => FeatureOperation::Fillet(Box::new(Fillet {
-                sets: groups
-                    .iter()
-                    .map(|group| {
-                        let size =
-                            match &group.radius {
-                                RadiusSpec::Constant { radius } => Some(FilletSize::Radius(
-                                    dimension(feature, parameters, "Radius", *radius, radius.get()),
-                                )),
-                                RadiusSpec::Unresolved { .. } => None,
-                                _ => {
-                                    dropped.push("fillet radius law");
-                                    None
-                                }
-                            };
-                        if group.tangency_weight.is_some() {
-                            dropped.push("fillet tangency weight");
+    let operation = match operation {
+        OldOperation::Fillet { groups } => FeatureOperation::Fillet(Box::new(Fillet {
+            sets: groups
+                .iter()
+                .map(|group| {
+                    let size = match &group.radius {
+                        RadiusSpec::Constant { radius } => Some(FilletSize::Radius(dimension(
+                            &feature.id,
+                            parameters,
+                            "Radius",
+                            *radius,
+                            radius.get(),
+                        ))),
+                        RadiusSpec::Unresolved { .. } => None,
+                        _ => {
+                            dropped.push("fillet radius law");
+                            None
                         }
-                        FilletSet::Edges {
-                            edges: edges(&group.edges, feature, &anchor, context, &mut dropped),
-                            section: FilletSection {
-                                size,
-                                profile: None,
-                                weight: None,
-                            },
-                            spine: None,
-                            hold: [None, None],
-                        }
-                    })
-                    .collect(),
-                controls: controls(),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
-            OldOperation::Chamfer {
-                groups,
-                flip_direction,
-            } => FeatureOperation::Chamfer(Box::new(Chamfer {
-                sets: groups
-                    .iter()
-                    .map(|group| {
-                        let size = match &group.spec {
-                            ChamferSpec::Distance { distance } => Some(ChamferSize::Distance(
-                                dimension(feature, parameters, "Size", *distance, distance.get()),
-                            )),
-                            ChamferSpec::TwoDistances { first, second } => {
-                                Some(ChamferSize::Distances {
-                                    first: Some(dimension(
-                                        feature,
-                                        parameters,
-                                        "Size",
-                                        *first,
-                                        first.get(),
-                                    )),
-                                    second: Some(dimension(
-                                        feature,
-                                        parameters,
-                                        "Size2",
-                                        *second,
-                                        second.get(),
-                                    )),
-                                })
-                            }
-                            ChamferSpec::DistanceAngle { distance, angle } => {
-                                Some(ChamferSize::DistanceAngle {
-                                    distance: Some(dimension(
-                                        feature,
-                                        parameters,
-                                        "Size",
-                                        *distance,
-                                        distance.get(),
-                                    )),
-                                    angle: Some(dimension(
-                                        feature,
-                                        parameters,
-                                        "Angle",
-                                        *angle,
-                                        angle.get(),
-                                    )),
-                                })
-                            }
-                            ChamferSpec::Unresolved { .. } => None,
-                        };
-                        ChamferSet {
-                            edges: edges(&group.edges, feature, &anchor, context, &mut dropped),
+                    };
+                    if group.tangency_weight.is_some() {
+                        dropped.push("fillet tangency weight");
+                    }
+                    FilletSet::Edges {
+                        edges: edges(&group.edges, feature, &anchor, context, &mut dropped),
+                        section: FilletSection {
                             size,
-                            reference: None,
-                            flip: Some(Dimension::Literal(*flip_direction)),
-                            measure: None,
+                            profile: None,
+                            weight: None,
+                        },
+                        spine: None,
+                        hold: [None, None],
+                    }
+                })
+                .collect(),
+            controls: controls(),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        })),
+        OldOperation::Chamfer {
+            groups,
+            flip_direction,
+        } => FeatureOperation::Chamfer(Box::new(Chamfer {
+            sets: groups
+                .iter()
+                .map(|group| {
+                    let size = match &group.spec {
+                        ChamferSpec::Distance { distance } => Some(ChamferSize::Distance(
+                            dimension(&feature.id, parameters, "Size", *distance, distance.get()),
+                        )),
+                        ChamferSpec::TwoDistances { first, second } => {
+                            Some(ChamferSize::Distances {
+                                first: Some(dimension(
+                                    &feature.id,
+                                    parameters,
+                                    "Size",
+                                    *first,
+                                    first.get(),
+                                )),
+                                second: Some(dimension(
+                                    &feature.id,
+                                    parameters,
+                                    "Size2",
+                                    *second,
+                                    second.get(),
+                                )),
+                            })
                         }
-                    })
-                    .collect(),
-                controls: controls(),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
-            _ => return None,
-        };
+                        ChamferSpec::DistanceAngle { distance, angle } => {
+                            Some(ChamferSize::DistanceAngle {
+                                distance: Some(dimension(
+                                    &feature.id,
+                                    parameters,
+                                    "Size",
+                                    *distance,
+                                    distance.get(),
+                                )),
+                                angle: Some(dimension(
+                                    &feature.id,
+                                    parameters,
+                                    "Angle",
+                                    *angle,
+                                    angle.get(),
+                                )),
+                            })
+                        }
+                        ChamferSpec::Unresolved { .. } => None,
+                    };
+                    ChamferSet {
+                        edges: edges(&group.edges, feature, &anchor, context, &mut dropped),
+                        size,
+                        reference: None,
+                        flip: Some(Dimension::Literal(*flip_direction)),
+                        measure: None,
+                    }
+                })
+                .collect(),
+            controls: controls(),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        })),
+        _ => return None,
+    };
     for operand in dropped {
         losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
             "{}: {operand} has no complete design projection",
@@ -834,16 +838,28 @@ fn primitive(
 
     let positive = |name: &str, value: &Length| {
         let number = PositiveLength::try_from(*value).ok()?;
-        Some(dimension(feature, parameters, name, number, value.get()))
+        Some(dimension(
+            &feature.id,
+            parameters,
+            name,
+            number,
+            value.get(),
+        ))
     };
     let nonnegative = |name: &str, value: &Length| {
         let number = NonNegativeLength::try_from(*value).ok()?;
-        Some(dimension(feature, parameters, name, number, value.get()))
+        Some(dimension(
+            &feature.id,
+            parameters,
+            name,
+            number,
+            value.get(),
+        ))
     };
     let length =
-        |name: &str, value: &Length| dimension(feature, parameters, name, *value, value.get());
+        |name: &str, value: &Length| dimension(&feature.id, parameters, name, *value, value.get());
     let angle =
-        |name: &str, value: &Angle| dimension(feature, parameters, name, *value, value.get());
+        |name: &str, value: &Angle| dimension(&feature.id, parameters, name, *value, value.get());
     let shape = match solid.kind() {
         Shape::Box {
             length,
@@ -934,7 +950,7 @@ fn primitive(
             circumradius,
             height,
         } => PrimitiveShape::Prism {
-            sides: Some(dimension(feature, parameters, "Polygon", *sides, f64::from(*sides))),
+            sides: Some(dimension(&feature.id, parameters, "Polygon", *sides, f64::from(*sides))),
             circumradius: Some(positive("Circumradius", circumradius)?),
             height: Some(positive("Height", height)?),
         },
@@ -1272,7 +1288,10 @@ fn draft(
             }],
             after: if reversed {
                 vec![cadmpeg_ir::design::construction::PostStep::Flip(flag(
-                    feature, parameters, "Reversed", true,
+                    &feature.id,
+                    parameters,
+                    "Reversed",
+                    true,
                 ))]
             } else {
                 Vec::new()
@@ -1301,7 +1320,7 @@ fn draft(
                     value
                 };
                 DraftAngle::One(dimension(
-                    feature,
+                    &feature.id,
                     parameters,
                     "Angle",
                     stored,

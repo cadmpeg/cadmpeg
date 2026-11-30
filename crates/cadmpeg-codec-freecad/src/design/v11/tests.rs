@@ -22,6 +22,7 @@ use crate::FcstdCodec;
 mod joints;
 mod native_values;
 mod operations;
+mod stated;
 
 const DESIGN_HISTORY: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),

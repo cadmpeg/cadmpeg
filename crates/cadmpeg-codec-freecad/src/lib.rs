@@ -869,10 +869,7 @@ impl CodecBackend for FcstdCodec {
         let mut source_fidelity = cadmpeg_ir::SourceFidelity::for_root(root);
         let mut geometry_transferred = false;
         let mut stored_sketches = design::v11::sketches::StoredSketches::default();
-        let mut read_extrudes = BTreeMap::new();
-        let mut read_revolves = BTreeMap::new();
-        let mut read_lofts = BTreeMap::new();
-        let mut read_pipes = BTreeMap::new();
+        let mut read_operations = BTreeMap::new();
         let mut feature_native_losses = Vec::new();
         let mut gui_losses = Vec::new();
         let mut transfer_losses = Vec::new();
@@ -1060,10 +1057,7 @@ impl CodecBackend for FcstdCodec {
                     losses: design_losses,
                     sketches,
                     parameters: stated,
-                    extrudes,
-                    revolves,
-                    lofts,
-                    pipes,
+                    operations,
                     native_losses,
                 } = design::transfer(
                     ctx,
@@ -1080,10 +1074,7 @@ impl CodecBackend for FcstdCodec {
                 )?;
                 stored_sketches = sketches;
                 read = stated;
-                read_extrudes = extrudes;
-                read_revolves = revolves;
-                read_lofts = lofts;
-                read_pipes = pipes;
+                read_operations = operations;
                 feature_native_losses = native_losses;
                 transfer_losses.extend(design_losses);
                 design::resolve_operation_selections(
@@ -1205,10 +1196,7 @@ impl CodecBackend for FcstdCodec {
                         graph: &graph,
                         entries: &entry_records,
                         read: &read,
-                        extrudes: &read_extrudes,
-                        revolves: &read_revolves,
-                        lofts: &read_lofts,
-                        pipes: &read_pipes,
+                        operations: &read_operations,
                     },
                     &design::v11::Assembly {
                         nodes: &product_layer,

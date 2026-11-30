@@ -1,27 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::extrude::{as_planar, read_sections};
-use super::super::{preceding_profile_feature_dependencies, profile_ref, ProfileFeatureOrder};
+use super::super::operand::{Links, ReadProfile};
+use super::super::{preceding_profile_feature_dependencies, ProfileFeatureOrder};
 use crate::native::{
     LinkTarget, LinkTargetWire, ObjectRecord, PropertyBody, PropertyFamily, PropertyRecord,
     RetainedXml,
 };
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Cursor;
 
-fn planar_sections(
+fn sections(
     owner: &str,
     properties: &[&PropertyRecord],
-    sketches: &HashMap<&str, cadmpeg_ir::sketches::SketchId>,
+    sketch_ids: &HashMap<&str, cadmpeg_ir::sketches::SketchId>,
     dependencies: &HashMap<(&str, &str), FeatureId>,
-) -> Vec<PlanarProfileRef> {
-    read_sections(owner, properties, sketches, dependencies)
-        .iter()
-        .map(as_planar)
-        .collect()
+) -> Vec<ReadProfile> {
+    Links {
+        sketch_ids,
+        dependencies,
+        starts_body: false,
+    }
+    .sections(owner, properties)
+}
+
+fn read_profile(
+    owner: &str,
+    property: &PropertyRecord,
+    dependencies: &HashMap<(&str, &str), FeatureId>,
+) -> ReadProfile {
+    Links {
+        sketch_ids: &HashMap::new(),
+        dependencies,
+        starts_body: false,
+    }
+    .profile(owner, &[property])
 }
 
 fn linked_profile(owner: &str, target: &str) -> PropertyRecord {
@@ -83,8 +97,8 @@ fn profile_link(document: Option<&str>, object: &str) -> LinkTarget {
 fn stays_native(owner: &str, target: &str, dependencies: &HashMap<(&str, &str), FeatureId>) {
     let property = linked_profile(owner, target);
     assert_eq!(
-        profile_ref(owner, &[&property], &HashMap::new(), dependencies),
-        ProfileRef::Planar(PlanarProfileRef::Native(property.id))
+        read_profile(owner, &property, dependencies),
+        ReadProfile::Native(property.id)
     );
 }
 
@@ -159,13 +173,8 @@ fn profile_features_require_emitted_wire_outputs_and_preceding_dependencies() {
         .find(|property| property.name == "Base")
         .unwrap();
     assert!(matches!(
-        profile_ref(
-            extrusion.as_str(),
-            &[profile_property],
-            &HashMap::new(),
-            &dependencies
-        ),
-        ProfileRef::Planar(PlanarProfileRef::Feature(_))
+        read_profile(extrusion.as_str(), profile_property, &dependencies),
+        ReadProfile::Feature(_)
     ));
 
     let owner_ordinal = ordinals[extrusion.as_str()];
@@ -263,15 +272,15 @@ fn external_section_links_do_not_alias_local_sketches_or_features() {
         ],
     );
     assert_eq!(
-        planar_sections(
+        sections(
             "owner",
             &[&sketch_property],
             &sketches,
             &feature_dependencies
         ),
         [
-            PlanarProfileRef::Native(sketch_property.id.clone()),
-            PlanarProfileRef::Sketch(sketch),
+            ReadProfile::Native(sketch_property.id.clone()),
+            ReadProfile::Sketch(sketch),
         ]
     );
 
@@ -284,15 +293,15 @@ fn external_section_links_do_not_alias_local_sketches_or_features() {
         ],
     );
     assert_eq!(
-        planar_sections(
+        sections(
             "owner",
             &[&feature_property],
             &HashMap::new(),
             &feature_dependencies
         ),
         [
-            PlanarProfileRef::Native(feature_property.id.clone()),
-            PlanarProfileRef::Feature(feature),
+            ReadProfile::Native(feature_property.id.clone()),
+            ReadProfile::Feature(feature),
         ]
     );
 }

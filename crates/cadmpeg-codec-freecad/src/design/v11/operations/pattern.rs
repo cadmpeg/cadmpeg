@@ -166,7 +166,7 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
         if reversed {
             vec![PostStep::Flip(if bind {
                 super::flag(
-                    feature,
+                    &feature.id,
                     context.parameters,
                     &format!("Reversed{suffix}"),
                     true,
@@ -239,7 +239,7 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
             }
             let count_value = if bind {
                 dimension(
-                    feature,
+                    &feature.id,
                     context.parameters,
                     &format!("Occurrences{suffix}"),
                     *count,
@@ -336,7 +336,7 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
             angular: run({
                 let count_value = if bind {
                     dimension(
-                        feature,
+                        &feature.id,
                         context.parameters,
                         &format!("Occurrences{suffix}"),
                         *count,
@@ -412,15 +412,7 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
         } => {
             let resolved =
                 UnitVector3::normalized_nonzero((*plane_normal).into()).and_then(|normal| {
-                    let n = normal.as_raw();
-                    let basis = if n.x.abs() <= n.y.abs() && n.x.abs() <= n.z.abs() {
-                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
-                    } else if n.y.abs() <= n.z.abs() {
-                        cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0)
-                    } else {
-                        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
-                    };
-                    UnitVector3::normalized(n.cross(basis)).map(|x_axis| PlaneValue {
+                    super::across(normal).map(|x_axis| PlaneValue {
                         origin: *plane_origin,
                         normal,
                         x_axis,
@@ -501,7 +493,7 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
             Some(PatternLayout::Scale(ScaleLayout {
                 factor: if bind {
                     Some(dimension(
-                        feature,
+                        &feature.id,
                         context.parameters,
                         "Factor",
                         *final_factor,
@@ -512,7 +504,7 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
                 },
                 count: if bind {
                     Some(dimension(
-                        feature,
+                        &feature.id,
                         context.parameters,
                         "Occurrences",
                         *count,

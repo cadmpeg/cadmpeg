@@ -112,10 +112,10 @@ pub(super) fn project(
         centers,
     };
     let positive = |name: &str, v: cadmpeg_ir::scalar::PositiveLength| {
-        dimension(feature, parameters, name, v, v.get())
+        dimension(&feature.id, parameters, name, v, v.get())
     };
     let interior = |name: &str, v: cadmpeg_ir::scalar::InteriorAngle| {
-        dimension(feature, parameters, name, v, v.get())
+        dimension(&feature.id, parameters, name, v, v.get())
     };
     let head = match kind {
         HoleKind::Simple => Some(HoleHead::Plain),
@@ -160,7 +160,7 @@ pub(super) fn project(
         native_options.insert(
             cadmpeg_ir::codec_name!("fcstd:TaperedAngle"),
             NativeOption::Angle(dimension(
-                feature,
+                &feature.id,
                 parameters,
                 "TaperedAngle",
                 source,
@@ -184,17 +184,17 @@ pub(super) fn project(
         }) => {
             native_options.insert(
                 cadmpeg_ir::codec_name!("fcstd:ModelThread"),
-                NativeOption::Bool(flag(feature, parameters, "ModelThread", *modeled)),
+                NativeOption::Bool(flag(&feature.id, parameters, "ModelThread", *modeled)),
             );
             native_options.insert(
                 cadmpeg_ir::codec_name!("fcstd:CosmeticThread"),
-                NativeOption::Bool(flag(feature, parameters, "CosmeticThread", *cosmetic)),
+                NativeOption::Bool(flag(&feature.id, parameters, "CosmeticThread", *cosmetic)),
             );
             if let Some(clearance) = clearance {
                 native_options.insert(
                     cadmpeg_ir::codec_name!("fcstd:CustomThreadClearance"),
                     NativeOption::Length(dimension(
-                        feature,
+                        &feature.id,
                         parameters,
                         "CustomThreadClearance",
                         *clearance,
@@ -216,7 +216,7 @@ pub(super) fn project(
                     native_options.insert(
                         cadmpeg_ir::codec_name!("fcstd:ThreadDepth"),
                         NativeOption::Length(dimension(
-                            feature,
+                            &feature.id,
                             parameters,
                             "ThreadDepth",
                             Length::from(*depth),
@@ -264,13 +264,13 @@ pub(super) fn project(
         }) => {
             native_options.insert(
                 cadmpeg_ir::codec_name!("fcstd:CosmeticThread"),
-                NativeOption::Bool(flag(feature, parameters, "CosmeticThread", *cosmetic)),
+                NativeOption::Bool(flag(&feature.id, parameters, "CosmeticThread", *cosmetic)),
             );
             if let Some(clearance) = clearance {
                 native_options.insert(
                     cadmpeg_ir::codec_name!("fcstd:CustomThreadClearance"),
                     NativeOption::Length(dimension(
-                        feature,
+                        &feature.id,
                         parameters,
                         "CustomThreadClearance",
                         *clearance,
@@ -313,7 +313,7 @@ pub(super) fn project(
                         ThreadHand::Left => Hand::Left,
                     }),
                     length: Some(length),
-                    modeled: Some(flag(feature, parameters, "ModelThread", *modeled)),
+                    modeled: Some(flag(&feature.id, parameters, "ModelThread", *modeled)),
                 }),
             )
         }
@@ -321,7 +321,7 @@ pub(super) fn project(
     if let Some(allow) = allow_multi_profile_faces {
         native_options.insert(
             cadmpeg_ir::codec_name!("fcstd:AllowMultiFace"),
-            NativeOption::Bool(flag(feature, parameters, "AllowMultiFace", *allow)),
+            NativeOption::Bool(flag(&feature.id, parameters, "AllowMultiFace", *allow)),
         );
     }
     let extent = extent
