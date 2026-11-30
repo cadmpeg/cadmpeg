@@ -119,7 +119,6 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let mut body = decode_body(DecodeDepth::Design);
         project(&ctx, &mut ir, &mut body, &grounded(&id)).expect("projection");
-        assert!(ir.model.assembly_joints.is_empty());
         assert!(body.losses.is_empty(), "{:#?}", body.losses);
         assert_eq!(ir.design.scopes.len(), 1);
         assert_eq!(
@@ -240,7 +239,6 @@ mod tests {
         let (mut ir, id) = document();
         let mut body = decode_body(DecodeDepth::Geometry);
         project(&ctx, &mut ir, &mut body, &grounded(&id)).expect("projection");
-        assert!(ir.model.assembly_joints.is_empty());
         assert!(ir.design.scopes.is_empty());
         assert_eq!(body.losses.len(), 1, "{:#?}", body.losses);
         assert_eq!(

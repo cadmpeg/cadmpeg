@@ -224,7 +224,7 @@ impl ExportLossCode {
             | EntityKind::SpatialSketch
             | EntityKind::SpatialSketchEntity
             | EntityKind::SpatialSketchConstraint => LossTaxonomy::ParametricRecordOmitted,
-            EntityKind::ProductDefinition | EntityKind::Occurrence | EntityKind::AssemblyJoint => {
+            EntityKind::ProductDefinition | EntityKind::Occurrence => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
             EntityKind::Drawing | EntityKind::DeclaredMeasure => {
@@ -233,8 +233,7 @@ impl ExportLossCode {
             EntityKind::SemanticAnnotation | EntityKind::PmiAnnotation => LossTaxonomy::PmiOmitted,
             EntityKind::Tessellation => LossTaxonomy::TessellationOmitted,
             EntityKind::PointCloud => LossTaxonomy::PointCloudOmitted,
-            EntityKind::HistoryBody
-            | EntityKind::DesignScope
+            EntityKind::DesignScope
             | EntityKind::DesignContainer
             | EntityKind::DesignFeature
             | EntityKind::DesignSketch

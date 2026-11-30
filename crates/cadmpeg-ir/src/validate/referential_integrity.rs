@@ -14,8 +14,7 @@ use crate::schema::{ArenaRecord, EntitySchema};
 /// the CADIR wire omits.
 fn targets_omitted_arena() -> bool {
     use crate::features::{ConfigurationId, FeatureId, ParameterId};
-    use crate::ids::{FeatureInputTopologyId, FeatureResultTopologyId, HistoryBodyId};
-    use crate::products::JointId;
+    use crate::ids::{FeatureInputTopologyId, FeatureResultTopologyId};
     use crate::sketches::{
         SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
     };
@@ -31,8 +30,6 @@ fn targets_omitted_arena() -> bool {
         type_name::<SketchConstraintId>(),
         type_name::<SpatialSketchId>(),
         type_name::<SpatialSketchEntityId>(),
-        type_name::<JointId>(),
-        type_name::<HistoryBodyId>(),
     ];
     crate::schema::rewrite::typed::visited_id_type()
         .is_some_and(|id_type| omitted.contains(&id_type))

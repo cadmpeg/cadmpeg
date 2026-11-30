@@ -1114,16 +1114,16 @@ fn a_writer_reports_the_members_its_target_does_not_hold() {
 
 #[test]
 fn an_ignored_arena_charges_no_loss_when_it_holds_a_record() {
-    let ir = crate::examples::unit_cube_with_history_body().expect("valid fixture");
-    assert_eq!(ir.model.history_bodies.len(), 1);
+    let ir = crate::examples::unit_cube_with_feature().expect("valid fixture");
+    assert_eq!(ir.model.features.len(), 1);
     let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
-    dispositions.history_bodies = ArenaDisposition::Ignored;
+    dispositions.features = ArenaDisposition::Ignored;
     assert!(
         coverage_losses(&ir, ArenaCoverage::Declared(dispositions)).is_empty(),
         "an ignored arena is not an omission"
     );
     assert!(!ArenaDisposition::Ignored.carries());
-    dispositions.history_bodies = ArenaDisposition::Omitted;
+    dispositions.features = ArenaDisposition::Omitted;
     let losses = coverage_losses(&ir, ArenaCoverage::Declared(dispositions));
     assert_eq!(losses.len(), 1, "{losses:?}");
 }

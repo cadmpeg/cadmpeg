@@ -981,7 +981,7 @@ fn native_skeleton_losses(
 /// `tessellations` stays `Written`: every mesh is written, and
 /// `WriterTessellationMetadataOmitted` charges only fields of written meshes.
 fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
-    use ArenaDisposition::{Dropped, Ignored, Omitted, Reported, Written};
+    use ArenaDisposition::{Dropped, Omitted, Reported, Written};
     let brep_carried = if retained_brep { Written } else { Omitted };
     ArenaDispositions {
         bodies: Written,
@@ -1013,12 +1013,10 @@ fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
         spatial_sketch_constraints: Omitted,
         product_definitions: Omitted,
         occurrences: Omitted,
-        assembly_joints: Omitted,
         drawings: Omitted,
         semantic_annotations: Omitted,
         tessellations: Written,
         point_clouds: Omitted,
-        history_bodies: Ignored,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Reported,
@@ -1053,8 +1051,6 @@ fn synthesis_coverage() -> ArenaDispositions {
         spatial_sketches: Ignored,
         spatial_sketch_entities: Ignored,
         spatial_sketch_constraints: Ignored,
-        assembly_joints: Ignored,
-        history_bodies: Ignored,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Reported),
         ..semantic_coverage(false)
     }
@@ -1095,12 +1091,10 @@ pub(crate) fn stored_part_coverage() -> ArenaDispositions {
         spatial_sketch_constraints: Reported,
         product_definitions: Reported,
         occurrences: Reported,
-        assembly_joints: Reported,
         drawings: Reported,
         semantic_annotations: Reported,
         tessellations: Reported,
         point_clouds: Reported,
-        history_bodies: Reported,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Reported,

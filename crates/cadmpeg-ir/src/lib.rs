@@ -61,7 +61,6 @@ pub mod features;
 pub mod geometry;
 pub(crate) mod give_up;
 pub mod hash;
-pub mod history_body;
 
 pub mod ids;
 pub mod index;
@@ -120,11 +119,9 @@ pub use pmi::{
 };
 pub use presentation::{PresentationItem, PresentationLayer};
 pub use products::{
-    AssemblyJoint, ExternalDocument, GeneratedFrom, InstanceBodies, JointConnector, JointId,
-    JointLimits, JointOperand, JointOperands, ListedContent, MemberAction, MemberRule, Occurrence,
-    OperandContainer, PairedJointKind, PlaneSense, ProductDefinition, ProductDefinitionKind,
-    Representation, RepresentationContent, RepresentationDetail, RepresentationMember,
-    RepresentationRef, Storage, TangentContact,
+    ExternalDocument, GeneratedFrom, InstanceBodies, JointId, ListedContent, MemberAction,
+    MemberRule, Occurrence, ProductDefinition, ProductDefinitionKind, Representation,
+    RepresentationContent, RepresentationDetail, RepresentationMember, RepresentationRef, Storage,
 };
 /// Source location attached to a [`report::loss::LossNote`].
 pub use provenance::{
@@ -155,8 +152,8 @@ pub use subd::{
 };
 pub use unknown::{NativeUnknownRecord, UnknownRecord};
 pub use validate::admit::{
-    admit, admit_with_additional_native_identities, admit_with_annotations, Admission,
-    CATIA_ADMISSION, DRAFT_CORE, HISTORY_BODY_ADMISSION, RHINO_DRAFT, RHINO_INSTANCE,
+    admit, admit_closed_topology, admit_with_additional_native_identities, admit_with_annotations,
+    Admission, CATIA_ADMISSION, DRAFT_CORE, RHINO_DRAFT, RHINO_INSTANCE,
 };
 pub use validate::{validate_neutral, validate_neutral_with_source_fidelity};
 

@@ -1760,7 +1760,6 @@ fn retain_standard_population_model(ir: &mut CadIr) {
         spatial_sketch_constraints,
         product_definitions,
         occurrences,
-        assembly_joints,
         drawings,
         semantic_annotations,
         tessellations,

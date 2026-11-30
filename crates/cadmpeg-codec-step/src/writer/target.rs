@@ -81,7 +81,7 @@ pub(crate) fn plan(
 /// are `Dropped`. Design records are counted there from `design`, so the
 /// wrapper does not charge them again. The old assembly-joint list is not read.
 fn coverage(schema: StepSchema) -> ArenaDispositions {
-    use ArenaDisposition::{Dropped, Ignored, Omitted, Reported, Written};
+    use ArenaDisposition::{Dropped, Omitted, Reported, Written};
     let ap242 = |supported: bool| if supported { Written } else { Reported };
     ArenaDispositions {
         bodies: Written,
@@ -113,12 +113,10 @@ fn coverage(schema: StepSchema) -> ArenaDispositions {
         spatial_sketch_constraints: Dropped,
         product_definitions: Written,
         occurrences: Written,
-        assembly_joints: Ignored,
         drawings: Dropped,
         semantic_annotations: Dropped,
         tessellations: ap242(schema.supports_tessellation()),
         point_clouds: Omitted,
-        history_bodies: Ignored,
         appearances: Written,
         appearance_bindings: Written,
         attributes: Dropped,
