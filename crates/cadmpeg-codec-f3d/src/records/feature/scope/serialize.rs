@@ -94,6 +94,7 @@ impl Serialize for DesignParameterScope {
         );
         emit_opt!("placed_occurrences", self.placed_occurrences.as_ref());
         emit_opt!("swept_selection", self.swept_selection.as_ref());
+        emit_opt!("product_owner", self.product_owner.as_ref());
         macro_rules! emit_some {
             ($key:literal, $values:expr) => {
                 if !$values.is_empty() {

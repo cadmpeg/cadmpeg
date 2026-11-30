@@ -24,6 +24,7 @@ pub(crate) mod mesh_face_groups;
 pub(crate) mod mirror;
 pub(crate) mod motion_link;
 pub(crate) mod occurrence_transfer;
+pub(crate) mod owner;
 pub(crate) mod path_features;
 pub(crate) mod patterns;
 pub(crate) mod position;

@@ -91,6 +91,7 @@ use self::records::Records;
 use crate::container::ContainerScan;
 use crate::design::features;
 use crate::loss::F3dLossCode;
+use crate::records::feature::owner::DesignScopeOwner;
 
 /// What the decode of a single Fusion document keeps for its design.
 pub(crate) struct Sources<'a> {
@@ -318,11 +319,20 @@ pub(crate) fn project(
         .iter()
         .filter_map(|feature| Some((&feature.id, feature.sketch.as_ref()?)))
         .collect::<sketch::Placed<'_>>();
-    let owners = ir
-        .model
-        .features
+    let owners = stored
         .iter()
-        .filter_map(|feature| Some((&feature.id, feature.product_definition.as_ref()?)))
+        .filter_map(|feature| {
+            let owner = match feature.scope.product_owner.as_ref()? {
+                DesignScopeOwner::Component(definition) => definition.clone(),
+                DesignScopeOwner::Document => {
+                    let stream = crate::ids::native_stream(&feature.scope.id)?;
+                    let prefix = crate::ids::document_prefix(stream);
+                    (!prefix.is_empty())
+                        .then(|| scope_definition(&ir.model.product_definitions, prefix))??
+                }
+            };
+            Some((&feature.id, owner))
+        })
         .collect::<HashMap<_, _>>();
     let joints = (!ir.model.assembly_joints.is_empty())
         .then(|| joint_inputs(records, &ir.model).with_roots(joint_roots));
@@ -344,7 +354,6 @@ pub(crate) fn project(
             for feature in &mut projected.features {
                 let owner = owners
                     .get(&feature.id)
-                    .copied()
                     .filter(|owner| spanned.contains(*owner));
                 feature.component = owner.and_then(|owner| member_component(feature, owner));
                 if let (Some(owner), None) = (owner, &feature.component) {

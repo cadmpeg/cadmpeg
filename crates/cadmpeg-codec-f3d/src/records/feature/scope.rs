@@ -93,6 +93,11 @@ cadmpeg_core::named_optional_field!(
     "swept_selection"
 );
 cadmpeg_core::named_optional_field!(
+    deserialize_product_owner,
+    super::owner::DesignScopeOwner,
+    "product_owner"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_configured_suppression,
     bool,
     "configured_suppression"
@@ -1183,6 +1188,9 @@ pub(crate) struct DesignParameterScope {
     /// The bodies that the feature makes or changes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) output_bodies: Vec<cadmpeg_ir::ids::BodyId>,
+    /// The product definition that owns the feature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) product_owner: Option<super::owner::DesignScopeOwner>,
     /// The suppression that the active row of the configuration table states
     /// for a feature whose own records state none and that makes no body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1298,6 +1306,12 @@ struct DesignParameterScopeSerde {
     input_states: Vec<super::input_state::DesignInputState>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     output_bodies: Vec<cadmpeg_ir::ids::BodyId>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_product_owner"
+    )]
+    product_owner: Option<super::owner::DesignScopeOwner>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -2883,6 +2897,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let form_cages = std::mem::take(&mut wire.form_cages);
         let input_states = std::mem::take(&mut wire.input_states);
         let output_bodies = std::mem::take(&mut wire.output_bodies);
+        let product_owner = wire.product_owner.take();
         let configured_suppression = wire.configured_suppression.take();
         let profile_regions = std::mem::take(&mut wire.profile_regions);
         let mut admitted = Self::try_new(DesignParameterScopeDraft {
@@ -3013,6 +3028,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.form_cages = form_cages;
         admitted.input_states = input_states;
         admitted.output_bodies = output_bodies;
+        admitted.product_owner = product_owner;
         admitted.configured_suppression = configured_suppression;
         admitted.profile_regions = profile_regions;
         if wire.derived_base_owner.is_some_and(|owner| {
@@ -3052,6 +3068,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             form_cages: scope.form_cages,
             input_states: scope.input_states,
             output_bodies: scope.output_bodies,
+            product_owner: scope.product_owner,
             configured_suppression: scope.configured_suppression,
             profile_regions: scope.profile_regions,
             id: scope.id,
@@ -3673,6 +3690,7 @@ impl DesignParameterScope {
             form_cages: Vec::new(),
             input_states: Vec::new(),
             output_bodies: Vec::new(),
+            product_owner: None,
             configured_suppression: None,
             profile_regions: Vec::new(),
             payload: draft.payload,
