@@ -1659,8 +1659,8 @@ fn check_block_cycles(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Every `SketchRegion` pick: a nonempty outer boundary of non-construction
-/// curves of its sketch, and fragments below their counts.
+/// Every `SketchRegion` pick: nonempty boundaries of non-construction curves
+/// of its sketch, and fragments below their counts.
 pub(super) fn check_regions(
     index: &DesignRecords<'_>,
     sketch_regions: &[(
@@ -1681,6 +1681,16 @@ pub(super) fn check_regions(
                 crate::rule!(
                     "design.sketchregion-outer-boundary-empty",
                     "a SketchRegion's outer boundary is empty"
+                ),
+            );
+        }
+        if region.holes.iter().any(Vec::is_empty) {
+            error(
+                findings,
+                at,
+                crate::rule!(
+                    "design.sketchregion-hole-boundary-empty",
+                    "a SketchRegion's hole boundary is empty"
                 ),
             );
         }
