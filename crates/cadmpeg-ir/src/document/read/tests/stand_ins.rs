@@ -312,6 +312,13 @@ fn a_record_with_a_stand_in_loses_nothing_else() {
         (
             "design.features",
             "feature",
+            "sketch",
+            "definition.operation",
+            json!({"id": "test:design:feature#sketch", "definition": {"operation": native_operation()}}),
+        ),
+        (
+            "design.features",
+            "feature",
             "extrude",
             "definition.operation",
             json!({"id": "test:design:feature#extrude", "definition": {"operation": native_operation()}}),
@@ -441,6 +448,37 @@ fn a_record_with_a_stand_in_loses_nothing_else() {
         assert_eq!(value, input, "{arena} {path}");
         assert_eq!(left.findings, BTreeSet::new(), "{arena} {path}");
     }
+}
+
+#[test]
+fn every_feature_that_does_not_read_keeps_its_place() {
+    let input = fixture();
+    let mut broken = input.clone();
+    let mut expected = input.clone();
+    let features = broken["design"]["features"].as_array_mut().unwrap();
+    for (feature, expected) in features
+        .iter_mut()
+        .zip(expected["design"]["features"].as_array_mut().unwrap())
+    {
+        feature["definition"]["operation"] = json!([[7]]);
+        *expected = json!({"id": expected["id"], "definition": {"operation": native_operation()}});
+    }
+    let left = left(&input, &broken);
+    assert_eq!(codes(&left.report), ["decode/record.unreadable"; 4]);
+    assert_eq!(left.value["design"], expected["design"]);
+    assert_eq!(left.findings, BTreeSet::new());
+}
+
+#[test]
+fn the_stand_ins_of_the_spatial_types_read_as_their_types() {
+    use crate::design::ops::sketch::Spatial;
+
+    let id = json!("test:design:record#1");
+    let stated = |value: &Value| stand_in::Stated::Value(value.clone());
+    let record = |arena| stand_in::stand_in(arena, &mut |_| stated(&id)).unwrap();
+    json::from_value::<SketchEntity<Spatial>>(record("design.spatial_sketch_entities")).unwrap();
+    json::from_value::<SketchConstraint<Spatial>>(record("design.spatial_sketch_constraints"))
+        .unwrap();
 }
 
 /// A carrier keeps its id as `Unknown`, so nothing built on it goes.
