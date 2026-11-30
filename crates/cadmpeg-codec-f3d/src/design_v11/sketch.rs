@@ -166,7 +166,7 @@ fn prefix(source: Option<&LegacyFeature>, native: Option<&str>) -> String {
         .and_then(|feature| feature.native_ref.as_deref())
         .or(native)
         .and_then(crate::ids::native_stream)
-        .map_or("", timeline::document_prefix)
+        .map_or("", crate::ids::document_prefix)
         .to_owned()
 }
 

@@ -11,6 +11,7 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::selections::DistinctMembers;
+use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::features::{
     Feature as LegacyFeature, FeatureContent, FeatureDefinition as LegacyDefinition, FeatureId,
     FeatureOperation as LegacyOperation, UnresolvedFamily,
@@ -18,6 +19,7 @@ use cadmpeg_ir::features::{
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 
+use crate::design::parameters::{Driven, Owner, Parameter, Value};
 use crate::records::entity_header::{
     BaseTypeGuid, DesignFeatureTimeline, DesignTimelineFrame, SegmentType, SegmentTypeData,
 };
@@ -154,13 +156,13 @@ fn rollback_of(
 #[test]
 fn a_referenced_design_is_a_document_of_its_own() {
     const XREF: &str = "role-1/reference-0/occurrence-0@";
-    assert_eq!(super::timeline::document_prefix(STREAM), "");
+    assert_eq!(crate::ids::document_prefix(STREAM), "");
     let nested = format!("f3d:{XREF}FusionAssetName[Active]/Design1/BulkStream.dat");
-    assert_eq!(super::timeline::document_prefix(&nested), XREF);
+    assert_eq!(crate::ids::document_prefix(&nested), XREF);
     let deeper =
         "f3d:role-1/reference-0/occurrence-0/xref/role-2/reference-1/occurrence-3@Design1/BulkStream.dat";
     assert_eq!(
-        super::timeline::document_prefix(deeper),
+        crate::ids::document_prefix(deeper),
         "role-1/reference-0/occurrence-0/xref/role-2/reference-1/occurrence-3@"
     );
 }
@@ -305,41 +307,37 @@ fn the_root_scope_is_the_root_component_where_its_record_stands_for_the_root() {
     );
 }
 
+pub(super) fn parameter_id(key: &str) -> ParameterId {
+    ParameterId::mint(format!("f3d:model:parameter#{key}")).unwrap()
+}
+
+/// A parameter that stores `value` in database units, or in no unit where
+/// `unit` is empty.
 pub(super) fn parameter(
     key: &str,
     owner: Option<&str>,
     expression: &str,
-    value: Option<cadmpeg_ir::features::parameters::ParameterValue>,
-    dependencies: &[&str],
-    properties: &[(&str, &str)],
-) -> cadmpeg_ir::features::parameters::DesignParameter {
-    cadmpeg_ir::features::parameters::DesignParameter {
-        product_definition: None,
-        id: cadmpeg_ir::features::ParameterId::mint(format!("f3d:model:parameter#{key}")).unwrap(),
-        owner: owner.map(|owner| FeatureId::mint(owner).unwrap()),
+    unit: &str,
+    value: f64,
+) -> Parameter {
+    Parameter {
+        id: parameter_id(key),
+        record: format!("{STREAM}:design-parameter#{key}"),
+        owner: owner.map_or(Owner::Document, |owner| {
+            Owner::Feature(FeatureId::mint(owner).unwrap())
+        }),
         ordinal: 0,
         name: key.to_owned(),
         expression: expression.to_owned(),
+        value: Value::Number {
+            value: cadmpeg_ir::scalar::FiniteReal::new(value).unwrap(),
+            unit: (!unit.is_empty()).then(|| unit.to_owned()),
+        },
         display: None,
-        value,
-        dependencies: dependencies
-            .iter()
-            .map(|key| {
-                cadmpeg_ir::features::ParameterId::mint(format!("f3d:model:parameter#{key}"))
-                    .unwrap()
-            })
-            .collect(),
-        properties: properties
-            .iter()
-            .map(|(key, value)| {
-                (
-                    cadmpeg_core::text::NonBlankString::new((*key).to_owned()).unwrap(),
-                    (*value).to_owned(),
-                )
-            })
-            .collect(),
-        pmi: None,
-        native_ref: Some(format!("{STREAM}:design-parameter#{key}")),
+        dependencies: Vec::new(),
+        role: None,
+        comment: None,
+        driven: None,
     }
 }
 
@@ -362,41 +360,12 @@ fn number(value: f64, unit: Option<cadmpeg_ir::design::units::UnitSymbol>) -> Ex
 fn parameters_keep_declared_units_and_stored_values() {
     use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
     use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
-    use cadmpeg_ir::scalar::{FiniteReal, Length};
+    use cadmpeg_ir::scalar::FiniteReal;
     let legacy = [
-        parameter(
-            "inch",
-            None,
-            "1 in",
-            Some(V10::Length(Length::new(25.4).unwrap())),
-            &[],
-            &[("unit", "in")],
-        ),
-        parameter(
-            "area",
-            None,
-            "2 mm^2",
-            None,
-            &[],
-            &[("unit", "mm^2"), ("evaluated_scalar", "0.02")],
-        ),
-        parameter(
-            "mass",
-            None,
-            "3 kg",
-            None,
-            &[],
-            &[("unit", "kg"), ("evaluated_scalar", "3")],
-        ),
-        parameter(
-            "unknown",
-            None,
-            "4 custom",
-            None,
-            &[],
-            &[("unit", "custom"), ("evaluated_scalar", "4")],
-        ),
+        parameter("inch", None, "1 in", "in", 2.54),
+        parameter("area", None, "2 mm^2", "mm^2", 0.02),
+        parameter("mass", None, "3 kg", "kg", 3.0),
+        parameter("unknown", None, "4 custom", "custom", 4.0),
     ];
     let projected = super::parameters::project(
         &legacy,
@@ -453,86 +422,40 @@ fn source(tokens: Vec<ExpressionToken<ParameterRef>>) -> Expression {
 
 #[test]
 fn parameters_state_literals_and_source_text_in_their_scope() {
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
-    use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+    use cadmpeg_ir::scalar::FiniteReal;
     const OWNER: &str = "f3d:model:feature#extrude:20";
     const XREF: &str = "role-1/reference-0/occurrence-0@";
-    let mut shared = parameter(
-        "shared",
-        Some(format!("f3d:{XREF}model:document-parameters#0").as_str()),
-        "2 mm",
-        Some(V10::Length(Length::new(2.0).unwrap())),
-        &[],
-        &[],
-    );
-    shared.native_ref = Some(format!(
-        "f3d:{XREF}FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter#shared"
-    ));
+    let mut shared = parameter("shared", None, "2 mm", "mm", 0.2);
+    shared.record =
+        format!("f3d:{XREF}FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter#shared");
     let legacy = [
-        parameter(
-            "d1",
-            Some(OWNER),
-            "10 mm",
-            Some(V10::Length(Length::new(10.0).unwrap())),
-            &[],
-            &[("source_kind", "Linear Dimension-1"), ("comment", "depth")],
-        ),
-        parameter(
-            "d2",
-            Some(OWNER),
-            "d1 * 2",
-            Some(V10::Length(Length::new(20.0).unwrap())),
-            &["d1"],
-            &[],
-        ),
-        parameter(
-            "turn",
-            None,
-            "45 deg",
-            Some(V10::Angle(Angle::new(std::f64::consts::FRAC_PI_4).unwrap())),
-            &[],
-            &[],
-        ),
-        parameter(
-            "alias",
-            None,
-            "d1",
-            Some(V10::Length(Length::new(10.0).unwrap())),
-            &["d1"],
-            &[],
-        ),
-        parameter(
-            "count",
-            None,
-            "3",
-            Some(V10::Real(FiniteReal::new(3.0).unwrap())),
-            &[],
-            &[],
-        ),
-        parameter(
-            "bare",
-            None,
-            "3",
-            Some(V10::Length(Length::new(3.0).unwrap())),
-            &[],
-            &[],
-        ),
-        parameter(
-            "lost",
-            None,
-            "1 mm",
-            None,
-            &[],
-            &[("owner_record_index", "77")],
-        ),
+        Parameter {
+            role: Some("Linear Dimension-1".to_owned()),
+            comment: Some("depth".to_owned()),
+            ..parameter("d1", Some(OWNER), "10 mm", "mm", 1.0)
+        },
+        Parameter {
+            dependencies: vec![parameter_id("d1")],
+            ..parameter("d2", Some(OWNER), "d1 * 2", "mm", 2.0)
+        },
+        parameter("turn", None, "45 deg", "deg", std::f64::consts::FRAC_PI_4),
+        Parameter {
+            dependencies: vec![parameter_id("d1")],
+            ..parameter("alias", None, "d1", "mm", 1.0)
+        },
+        parameter("count", None, "3", "", 3.0),
+        parameter("bare", None, "3", "mm", 0.3),
+        Parameter {
+            owner: Owner::Unresolved(77),
+            ..parameter("lost", None, "1 mm", "mm", 0.1)
+        },
         shared,
         parameter(
             "other",
             Some("f3d:model:feature#other:9"),
             "1 mm",
-            None,
-            &[],
-            &[],
+            "mm",
+            0.1,
         ),
     ];
     let root = crate::tree::file_root_id();
@@ -653,38 +576,25 @@ fn the_parameter_of_a_driven_dimension_is_driven() {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::options::NativeOption;
     use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
-    use cadmpeg_ir::scalar::{FiniteReal, Length};
+    use cadmpeg_ir::scalar::FiniteReal;
     const OWNER: &str = "f3d:model:feature#sketch:20";
     let legacy = [
-        parameter(
-            "reference",
-            Some(OWNER),
-            "12.5 mm",
-            Some(V10::Length(Length::new(12.5).unwrap())),
-            &[],
-            &[
-                ("source_kind", "Linear Dimension-2"),
-                ("driven", "true"),
-                ("measured_value", "12.25"),
-            ],
-        ),
-        parameter(
-            "unmeasured",
-            Some(OWNER),
-            "3 mm",
-            Some(V10::Length(Length::new(3.0).unwrap())),
-            &[],
-            &[("source_kind", "Linear Dimension-4"), ("driven", "true")],
-        ),
-        parameter(
-            "driving",
-            Some(OWNER),
-            "4 mm",
-            Some(V10::Length(Length::new(4.0).unwrap())),
-            &[],
-            &[("source_kind", "Linear Dimension-3")],
-        ),
+        Parameter {
+            role: Some("Linear Dimension-2".to_owned()),
+            driven: Some(Driven {
+                measured: Some(12.25),
+            }),
+            ..parameter("reference", Some(OWNER), "12.5 mm", "mm", 1.25)
+        },
+        Parameter {
+            role: Some("Linear Dimension-4".to_owned()),
+            driven: Some(Driven { measured: None }),
+            ..parameter("unmeasured", Some(OWNER), "3 mm", "mm", 0.3)
+        },
+        Parameter {
+            role: Some("Linear Dimension-3".to_owned()),
+            ..parameter("driving", Some(OWNER), "4 mm", "mm", 0.4)
+        },
     ];
     let scopes = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
     let mut losses = Vec::new();
@@ -744,55 +654,24 @@ fn the_parameter_of_a_driven_dimension_is_driven() {
 
 #[test]
 fn a_hosted_referenced_designs_user_parameters_stay_off_the_scope_that_hosts_it() {
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
-    use cadmpeg_ir::scalar::Length;
     const FIRST: &str = "role-1/reference-0/occurrence-0@";
     const SECOND: &str = "role-1/reference-1/occurrence-0@";
     const UNLISTED: &str = "role-1/reference-2/occurrence-0@";
     const OWNER: &str = "f3d:role-1/reference-0/occurrence-0@model:feature#extrude:5";
-    let in_document = |prefix: &str, key: &str, name: &str, owner: &str| {
-        let mut parameter = parameter(
-            key,
-            Some(owner),
-            "4 mm",
-            Some(V10::Length(Length::new(4.0).unwrap())),
-            &[],
-            &[],
-        );
+    let in_document = |prefix: &str, key: &str, name: &str, owner: Option<&str>| {
+        let mut parameter = parameter(key, owner, "4 mm", "mm", 0.4);
         parameter.name = name.to_owned();
-        parameter.native_ref = Some(format!(
+        parameter.record = format!(
             "f3d:{prefix}FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter#{key}"
-        ));
+        );
         parameter
     };
     let legacy = [
-        in_document(
-            FIRST,
-            "first_width",
-            "width",
-            format!("f3d:{FIRST}model:document-parameters#0").as_str(),
-        ),
-        in_document(
-            SECOND,
-            "second_width",
-            "width",
-            format!("f3d:{SECOND}model:document-parameters#0").as_str(),
-        ),
-        in_document(
-            UNLISTED,
-            "unlisted_height",
-            "height",
-            format!("f3d:{UNLISTED}model:document-parameters#0").as_str(),
-        ),
-        in_document(FIRST, "depth", "depth", OWNER),
-        parameter(
-            "length",
-            None,
-            "8 mm",
-            Some(V10::Length(Length::new(8.0).unwrap())),
-            &[],
-            &[],
-        ),
+        in_document(FIRST, "first_width", "width", None),
+        in_document(SECOND, "second_width", "width", None),
+        in_document(UNLISTED, "unlisted_height", "height", None),
+        in_document(FIRST, "depth", "depth", Some(OWNER)),
+        parameter("length", None, "8 mm", "mm", 0.8),
     ];
     let root = crate::tree::file_root_id();
     let scopes = BTreeMap::from([
@@ -851,22 +730,18 @@ fn each_class_of_parameter_the_design_omits_charges_one_loss_naming_them() {
     use crate::loss::F3dLossCode;
     const OWNER: &str = "f3d:model:feature#extrude:20";
     const OUTSIDE: &str = "f3d:model:feature#unlisted:9";
-    let mut blank = parameter("blank", None, "1 mm", None, &[], &[]);
+    let mut blank = parameter("blank", None, "1 mm", "mm", 0.1);
     blank.name = "  ".to_owned();
-    let mut loose = parameter("loose", None, "1 mm", None, &[], &[]);
-    loose.native_ref = None;
+    let mut loose = parameter("loose", None, "1 mm", "mm", 0.1);
+    loose.record = "loose".to_owned();
     let legacy = [
-        parameter("kept", Some(OWNER), "1 mm", None, &[], &[]),
-        parameter("first", Some(OUTSIDE), "1 mm", None, &[], &[]),
-        parameter("second", Some(OUTSIDE), "1 mm", None, &[], &[]),
-        parameter(
-            "unowned",
-            None,
-            "1 mm",
-            None,
-            &[],
-            &[("owner_record_index", "77")],
-        ),
+        parameter("kept", Some(OWNER), "1 mm", "mm", 0.1),
+        parameter("first", Some(OUTSIDE), "1 mm", "mm", 0.1),
+        parameter("second", Some(OUTSIDE), "1 mm", "mm", 0.1),
+        Parameter {
+            owner: Owner::Unresolved(77),
+            ..parameter("unowned", None, "1 mm", "mm", 0.1)
+        },
         loose,
         blank,
     ];
@@ -917,14 +792,7 @@ fn the_active_row_is_the_base_and_other_rows_state_their_cells() {
     let scopes = BTreeMap::from([(String::new(), root.clone())]);
     let features = BTreeSet::from([OWNER]);
     let parameters = super::parameters::project(
-        &[parameter(
-            "d1",
-            Some(OWNER),
-            "10 mm",
-            Some(V10::Length(Length::new(10.0).unwrap())),
-            &[],
-            &[],
-        )],
+        &[parameter("d1", Some(OWNER), "10 mm", "mm", 1.0)],
         &HashMap::new(),
         &scopes,
         &BTreeSet::new(),
@@ -1027,7 +895,7 @@ fn rows_and_cells_the_design_omits_are_named_by_one_loss_per_class() {
     let hosted = BTreeSet::from([HOSTED.to_owned()]);
     let features = BTreeSet::from([OWNER]);
     let parameters = super::parameters::project(
-        &[parameter("d1", Some(OWNER), "10 mm", None, &[], &[])],
+        &[parameter("d1", Some(OWNER), "10 mm", "mm", 0.1)],
         &HashMap::new(),
         &scopes,
         &hosted,
@@ -1358,10 +1226,10 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
     const OWNER: &str = "f3d:model:feature#extrude:20";
     const SHARED: &str = "f3d:model:feature#fillet:30";
     let legacy = [
-        parameter("d1", Some(OWNER), "10 mm", None, &[], &[]),
-        parameter("d2", Some(OWNER), "20 mm", None, &[], &[]),
-        parameter("r1", Some(SHARED), "1 mm", None, &[], &[]),
-        parameter("r2", Some(SHARED), "2 mm", None, &[], &[]),
+        parameter("d1", Some(OWNER), "10 mm", "mm", 0.1),
+        parameter("d2", Some(OWNER), "20 mm", "mm", 0.1),
+        parameter("r1", Some(SHARED), "1 mm", "mm", 0.1),
+        parameter("r2", Some(SHARED), "2 mm", "mm", 0.1),
     ];
     let place = |key: &str, ordinal: u32| {
         (

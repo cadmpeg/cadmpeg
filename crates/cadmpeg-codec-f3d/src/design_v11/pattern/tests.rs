@@ -116,7 +116,6 @@ fn linear(operation: &FeatureOperation) -> (&LinearRun, &LinearRun) {
 
 #[test]
 fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
-    use cadmpeg_ir::features::parameters::ParameterValue as LegacyValue;
     use cadmpeg_ir::scalar::FiniteReal;
     use std::collections::{BTreeMap, BTreeSet, HashMap};
     let scope = scope([3, 2], [1.5, -1.0], 8, false);
@@ -127,22 +126,17 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
     for (ordinal, value) in [3.0, 2.0, 15.0, -10.0].into_iter().enumerate() {
         let key = format!("p{ordinal}");
         let raw = if ordinal < 2 { value } else { value / 10.0 };
-        let value = if ordinal < 2 {
-            LegacyValue::Real(FiniteReal::new(value).unwrap())
-        } else {
-            LegacyValue::Length(Length::new(value).unwrap())
-        };
+        let unit = if ordinal < 2 { "" } else { "mm" };
         let mut parameter = super::super::tests::parameter(
             &key,
             Some(feature.as_str()),
             &value_string(ordinal),
-            Some(value),
-            &[],
-            &[],
+            unit,
+            raw,
         );
-        parameter.native_ref = Some(format!("{stream}:design-parameter#{key}"));
+        parameter.record = format!("{stream}:design-parameter#{key}");
         places.insert(
-            parameter.native_ref.clone().unwrap(),
+            parameter.record.clone(),
             OwnerPlace {
                 list: (stream.to_owned(), scope.record_index),
                 ordinal: u32::try_from(ordinal).unwrap(),
@@ -232,7 +226,6 @@ fn circular_pattern_count_keeps_its_integer_kind() {
     use crate::records::feature::patterns::{
         DesignCircularPatternAxis, DesignCircularPatternConstruction,
     };
-    use cadmpeg_ir::features::parameters::ParameterValue as LegacyValue;
     use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle};
     use std::collections::{BTreeMap, BTreeSet, HashMap};
     let mut scope = DesignParameterScope::empty(
@@ -264,17 +257,10 @@ fn circular_pattern_count_keeps_its_integer_kind() {
     });
     let feature_id = FeatureId::mint("f3d:model:feature#circular").unwrap();
     let stream = crate::ids::native_stream(&scope.id).unwrap();
-    let mut row = super::super::tests::parameter(
-        "count",
-        Some(feature_id.as_str()),
-        "3",
-        Some(LegacyValue::Real(FiniteReal::new(3.0).unwrap())),
-        &[],
-        &[],
-    );
-    row.native_ref = Some(format!("{stream}:design-parameter#count"));
+    let mut row = super::super::tests::parameter("count", Some(feature_id.as_str()), "3", "", 3.0);
+    row.record = format!("{stream}:design-parameter#count");
     let places = HashMap::from([(
-        row.native_ref.clone().unwrap(),
+        row.record.clone(),
         OwnerPlace {
             list: (stream.to_owned(), 10),
             ordinal: 0,

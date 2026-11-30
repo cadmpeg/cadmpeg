@@ -9,6 +9,9 @@ use crate::native::F3dNative;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
+use crate::records::dimensions::{
+    DesignDimensionAnnotationFrame, DesignDimensionPresentationFrame,
+};
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::joint_motion::DesignJointMotion;
@@ -80,6 +83,8 @@ declare_records! {
     design_parameter_scopes: DesignParameterScope, |record| &record.id;
     design_parameter_owners: DesignParameterOwner, |record| record.id();
     design_parameters: DesignParameter, |record| &record.id;
+    design_dimension_annotation_frames: DesignDimensionAnnotationFrame, |record| &record.id;
+    design_dimension_presentation_frames: DesignDimensionPresentationFrame, |record| &record.id;
     design_construction_operand_groups: DesignConstructionOperandGroup, |record| &record.id;
     design_face_operands: DesignFaceOperand, |record| &record.id;
     design_face_source_groups: DesignFaceSourceGroup, |record| &record.id;

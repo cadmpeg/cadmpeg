@@ -37,7 +37,7 @@ use super::operation::{family, kind_family, Family};
 use crate::design::feature_project::scope_order::{
     authored_scope_ordinals_for_stream, timeline_item_ordinals,
 };
-use crate::ids::native_stream;
+use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
 use crate::records::feature::scope::{DesignParameterScope, DesignScopeTailFlags};
@@ -317,16 +317,6 @@ fn rollback(
         .get(first)
         .cloned()
         .map_or(Rollback::End, Rollback::Before)
-}
-
-/// The identity prefix of the document that holds `stream`: the definition
-/// key of the archive member and its `@`, empty for the root document.
-pub(super) fn document_prefix(stream: &str) -> &str {
-    let local = stream.strip_prefix("f3d:").unwrap_or(stream);
-    let scope = local.split_once(':').map_or(local, |(scope, _)| scope);
-    scope
-        .split_once('@')
-        .map_or("", |(key, _)| &local[..=key.len()])
 }
 
 /// The scope record that ends the key of a v10 feature.

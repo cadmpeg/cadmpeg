@@ -20,16 +20,15 @@ use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::parameters::ParameterValue as V10;
 use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{
     Feature as LegacyFeature, FeatureContent, FeatureDefinition as LegacyDefinition, FeatureId,
     FeatureOperation as LegacyOperation, ParameterId, SketchFeatureBinding,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::sketches::SketchId;
 
+use crate::design::parameters::Parameter;
 use crate::loss::F3dLossCode;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
@@ -72,26 +71,26 @@ fn sketch_feature(id: &str, sketch: &str) -> LegacyFeature {
 
 /// A length parameter `key` of the sketch feature that the source lists
 /// under a linear dimension.
-fn length(key: &str, value: f64) -> cadmpeg_ir::features::parameters::DesignParameter {
-    cadmpeg_ir::features::parameters::DesignParameter {
-        product_definition: None,
-        id: ParameterId::mint(parameter_id(key)).unwrap(),
-        owner: Some(FeatureId::mint(OWNER).unwrap()),
-        ordinal: 0,
-        name: key.to_owned(),
-        expression: format!("{value} mm"),
-        display: None,
-        value: Some(V10::Length(Length::new(value).unwrap())),
-        dependencies: DistinctMembers::default(),
-        properties: [(
-            cadmpeg_core::text::NonBlankString::new("source_kind".to_owned()).unwrap(),
-            "Linear Dimension-3".to_owned(),
-        )]
-        .into_iter()
-        .collect(),
-        pmi: None,
-        native_ref: Some(format!("{STREAM}:design-parameter#{key}")),
+fn length(key: &str, value: f64) -> Parameter {
+    Parameter {
+        role: Some("Linear Dimension-3".to_owned()),
+        ..super::super::tests::parameter(
+            key,
+            Some(OWNER),
+            &format!("{value} mm"),
+            "mm",
+            value / 10.0,
+        )
     }
+}
+
+/// The parameters that the records of [`model`] state, with `gap`.
+fn stated() -> [Parameter; 3] {
+    [
+        length("width", 30.0),
+        length("radius", 5.0),
+        length("gap", 7.0),
+    ]
 }
 
 /// A sketch on the XY plane with two points 30 mm apart along `u`, a circle
@@ -101,7 +100,7 @@ fn length(key: &str, value: f64) -> cadmpeg_ir::features::parameters::DesignPara
 fn model() -> Model {
     let mut model = Model::default();
     model.features = vec![sketch_feature(OWNER, SKETCH)];
-    model.parameters = vec![length("width", 30.0), length("radius", 5.0)];
+    model.parameters = stated().iter().map(Parameter::arena).collect();
     model.sketches = json::from_value(cadmpeg_core::json!([{
         "id": SKETCH, "name": "Sketch1",
         "placement": {"kind": "resolved", "frame": {"origin": {"x": 0.0, "y": 0.0, "z": 0.0},
@@ -314,7 +313,7 @@ fn a_sketch_states_its_entities_and_binds_its_dimensions_to_parameters_of_its_sc
     let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
     let mut losses = Vec::new();
     let parameters = super::super::parameters::project(
-        &model.parameters,
+        &stated(),
         &HashMap::new(),
         &definitions,
         &BTreeSet::new(),
@@ -456,10 +455,10 @@ fn a_sketch_of_an_unordered_member_anchors_its_plane_in_the_current_state() {
 }
 
 /// The design parameters of the scope of `model` whose ids are `keys`.
-fn in_scope(model: &Model, keys: &[&str]) -> Vec<cadmpeg_ir::design::parameter::DesignParameter> {
+fn in_scope(keys: &[&str]) -> Vec<cadmpeg_ir::design::parameter::DesignParameter> {
     let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
     super::super::parameters::project(
-        &model.parameters,
+        &stated(),
         &HashMap::new(),
         &definitions,
         &BTreeSet::new(),
@@ -477,7 +476,6 @@ fn in_scope(model: &Model, keys: &[&str]) -> Vec<cadmpeg_ir::design::parameter::
 #[test]
 fn a_native_dimension_binds_its_parameter_and_a_reference_dimension_binds_a_driven_one() {
     let mut model = model();
-    model.parameters.push(length("gap", 7.0));
     let mut constraints = json::to_value(&model.sketch_constraints).unwrap();
     let list = constraints.as_array_mut().unwrap();
     list.push(
@@ -492,7 +490,7 @@ fn a_native_dimension_binds_its_parameter_and_a_reference_dimension_binds_a_driv
             "parameter": parameter_id("gap")}}),
     );
     model.sketch_constraints = json::from_value(constraints).unwrap();
-    let parameters = in_scope(&model, &["width"]);
+    let parameters = in_scope(&["width"]);
     let parameters = parameters.iter().collect::<Vec<_>>();
     let mut features = [unresolved_sketch(OWNER)];
     let mut out = super::Sketches::default();

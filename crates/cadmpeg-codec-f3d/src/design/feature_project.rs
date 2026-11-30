@@ -21,7 +21,6 @@ use crate::design::feature_project::primitives::project_solid_primitive;
 use crate::design::feature_project::revolve::project_fixed_revolve_with_entities;
 use crate::design::feature_project::scope_order::authored_scope_ordinals;
 use crate::design::feature_project::scope_order::ensure_feature_dependencies_precede;
-use crate::design::feature_project::scope_order::normalize_parameter_ordinals;
 use crate::design::feature_project::scope_order::ScopeHistoryGraph;
 use crate::design::feature_project::scope_order::ScopeHistoryPredecessor;
 use crate::design::feature_project::scope_properties::scope_parameter_expressions;
@@ -33,7 +32,6 @@ use crate::design::feature_project::surface_edit::project_surface_trim;
 use crate::design::feature_project::sweep_loft::project_fixed_loft;
 use crate::design::feature_project::sweep_loft::project_fixed_sweep;
 
-use crate::design::dimensions::expression_identifiers;
 use crate::design::edge_resolve::arena::resolved_edge_group;
 use crate::design::face_resolve::design_angle;
 use crate::design::face_resolve::resolved_face_group;
@@ -51,7 +49,6 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
 use crate::records::parameters::DesignParameter;
-use crate::records::parameters::DesignParameterKind;
 use crate::records::parameters::DesignParameterOwner;
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::sketch_geometry::SketchCurveIdentity;
@@ -70,7 +67,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
-mod axis_bindings;
+pub(super) mod axis_bindings;
 mod boundary_fill;
 mod derived_base;
 pub(crate) mod form_cages;
@@ -146,8 +143,11 @@ fn unique_feature_match<T>(mut matches: impl Iterator<Item = T>) -> Option<T> {
 #[derive(Default)]
 pub(crate) struct ProjectInputs<'a> {
     pub(crate) native: &'a [DesignParameter],
-    pub(crate) source_parameters: &'a [DesignParameter],
     pub(crate) owners: &'a [DesignParameterOwner],
+    pub(crate) annotation_frames:
+        &'a [crate::records::dimensions::DesignDimensionAnnotationFrame],
+    pub(crate) presentation_frames:
+        &'a [crate::records::dimensions::DesignDimensionPresentationFrame],
     pub(crate) scopes: &'a [DesignParameterScope],
     pub(crate) timelines: &'a [DesignFeatureTimeline],
     pub(crate) design_types: &'a [crate::records::entity_header::SegmentType],
@@ -191,9 +191,6 @@ pub(crate) enum ComponentHistoryNamespace {
 pub(crate) struct ProjectedParameterDesign {
     pub(crate) features: Vec<cadmpeg_ir::features::Feature>,
     pub(crate) parameters: Vec<cadmpeg_ir::features::parameters::DesignParameter>,
-    /// Owner scopes whose parameter ordering exceeded [`PARAMETER_ORDER_WORK`].
-    /// Each keeps its source ordinals and loses its same-scope dependency edges.
-    pub(crate) unordered_parameter_scopes: usize,
     /// `BaseFlange` scopes projected with their stored thickness copy because
     /// their sheet-metal rule states no thickness.
     pub(crate) unruled_flange_thicknesses: usize,
@@ -220,19 +217,15 @@ pub(crate) fn project_parameter_design_with_edge_identities(
     ctx: &DecodeContext<'_>,
     inputs: &ProjectInputs<'_>,
 ) -> Result<ProjectedParameterDesign, CodecError> {
-    use cadmpeg_ir::features::parameters::{
-        DesignParameter as NeutralParameter, DimensionDisplay, ParameterValue,
-    };
     use cadmpeg_ir::features::patterns::PatternKind;
-    use cadmpeg_ir::features::{
-        Feature, FeatureDefinition, FeatureOperation, ParameterId, UnresolvedFamily,
-    };
-    use cadmpeg_ir::scalar::{Angle, Length};
+    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation, UnresolvedFamily};
     use std::collections::BTreeMap;
 
     let &ProjectInputs {
         native,
         owners,
+        annotation_frames,
+        presentation_frames,
         scopes,
         timelines,
         construction_groups,
@@ -1571,244 +1564,42 @@ pub(crate) fn project_parameter_design_with_edge_identities(
     }
     features.sort_by(|a, b| a.id.cmp(&b.id));
 
-    let mut parameters = native
+    let parameters = crate::design::parameters::read(
+        &crate::design::parameters::Inputs {
+            parameters: native,
+            owners,
+            scopes,
+            timelines,
+            annotation_frames,
+            presentation_frames,
+        },
+        &mut projection_losses,
+    )?;
+    let parameter_owners = parameters
         .iter()
-        .map(|parameter| -> NeutralParameter {
-            let stream = native_stream(&parameter.id).unwrap_or(ids::DEFAULT_STREAM);
-            let mut native_owner = parameter
-                .owner_record_index()
-                .and_then(|record_index| owners_by_index.get(&(stream, record_index)).copied());
-            if let Some(index) = parameter.owner_record_index() {
-                match axis_bindings.owner(stream,index,parameter.record_index) {
-                    AxisBinding::OutsideAxis => {}
-                    AxisBinding::Bound(owner) => native_owner = Some(owner),
-                    AxisBinding::Unresolved => {
-                        native_owner = None;
-                        projection_losses.push(crate::loss::F3dLossCode::FeatureWorkAxisBindingUnresolved.note(format!("WorkAxis parameter {} retains its literal definition with an unresolved owner because its same-stream parameter/owner chain is ambiguous or incompatible.", parameter.id)));
-                    }
-                }
-            }
-            let owner =
-                native_owner.and_then(|owner| scope_ids.get(&(stream, owner.scope_record_index())));
-            let mut properties = BTreeMap::new();
-            if parameter.kind() != DesignParameterKind::User {
-                properties.insert(
-                    cadmpeg_core::nonblank_literal!("source_kind"),
-                    parameter.source_kind_str().to_owned(),
-                );
-            }
-            if let (Some(owner_record_index), None) = (parameter.owner_record_index(), owner) {
-                properties.insert(
-                    cadmpeg_core::nonblank_literal!("owner_record_index"),
-                    format!("{owner_record_index}"),
-                );
-            }
-            if let Some(comment) = parameter.comment() {
-                properties.insert(
-                    cadmpeg_core::nonblank_literal!("comment"),
-                    comment.to_owned(),
-                );
-            }
-            if let Some(unit) = parameter.unit().filter(|_| parameter.text_value().is_none()) {
-                properties.insert(cadmpeg_core::nonblank_literal!("unit"), unit.value.to_string());
-            }
-            let value = match parameter.unit().map(|field| field.value.as_str()) {
-                _ if parameter.text_value().is_some() => parameter
-                    .text_value()
-                    .map(|text| ParameterValue::String(text.to_owned())),
-                Some(unit) if design_length_unit(unit) => {
-                    Length::new(parameter.evaluated_value().get() * 10.0)
-                        .map(ParameterValue::Length)
-                }
-                Some(unit) if design_angle_unit(unit) => {
-                    Angle::new(parameter.evaluated_value().get()).map(ParameterValue::Angle)
-                }
-                None => Some(ParameterValue::Real(parameter.evaluated_value())),
-                Some(_) => {
-                    properties.insert(
-                        cadmpeg_core::nonblank_literal!("evaluated_scalar"),
-                        format!("{}", parameter.evaluated_value().get()),
-                    );
-                    None
-                }
-            };
-            NeutralParameter {
-                product_definition: None,
-                id: crate::ids::neutral_parameter_id(parameter),
-                owner: owner.cloned(),
-                ordinal: owner
-                    .zip(native_owner)
-                    .map_or(parameter.source_ordinal, |(_, owner)| owner.local_ordinal()),
-                name: parameter.name().to_owned(),
-                expression: parameter.expression().to_owned(),
-                display: if parameter.source_kind_str().contains("Diameter Dimension") {
-                    Some(DimensionDisplay::Diameter)
-                } else if parameter.source_kind_str().contains("Radius Dimension") {
-                    Some(DimensionDisplay::Radius)
-                } else {
-                    None
-                },
-                value,
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                properties,
-                pmi: None,
-                native_ref: Some(parameter.id.clone()),
-            }
-        })
-        .collect::<Vec<_>>();
-    let (
-        parameter_scopes,
-        document_aliases,
-        feature_aliases,
-        owned_aliases,
-        parameter_owners,
-        feature_order,
-    ) = {
-        let mut parameter_scopes = HashMap::new();
-        for (source, parameter) in native.iter().zip(&parameters) {
-            if let Some(stream) = native_stream(&source.id) {
-                let id = parameter.id.clone();
-                // discarded-value: duplicate parameter IDs keep the last source stream.
-                let _ = parameter_scopes.insert(id, stream);
-            }
-        }
-        let mut document_aliases = HashMap::<(&str, String), Option<ParameterId>>::new();
-        let mut feature_aliases =
-            HashMap::<(&str, cadmpeg_ir::features::FeatureId, String), Option<ParameterId>>::new();
-        let mut owned_aliases = HashMap::<(&str, String), Vec<ParameterId>>::new();
-        for parameter in &parameters {
-            let scope = parameter_scopes[&parameter.id];
-            if let Some(owner) = &parameter.owner {
-                let key = (scope, owner.clone(), parameter.name.clone());
-                if let Some(candidate) = feature_aliases.get_mut(&key) {
-                    *candidate = None;
-                } else {
-                    let value = parameter.id.clone();
-                    // discarded-value: the vacant-key check admits this alias.
-                    let _ = feature_aliases.insert(key, Some(value));
-                }
-                let key = (scope, parameter.name.clone());
-                owned_aliases
-                    .entry(key)
-                    .or_default()
-                    .push(parameter.id.clone());
-            } else {
-                let key = (scope, parameter.name.clone());
-                if let Some(candidate) = document_aliases.get_mut(&key) {
-                    *candidate = None;
-                } else {
-                    let value = parameter.id.clone();
-                    // discarded-value: the vacant-key check admits this alias.
-                    let _ = document_aliases.insert(key, Some(value));
-                }
-            }
-        }
-        let mut parameter_owners = HashMap::new();
-        for parameter in &parameters {
-            let key = parameter.id.clone();
-            let owner = parameter.owner.clone();
-            // discarded-value: duplicate parameter IDs keep the last owner.
-            let _ = parameter_owners.insert(key, owner);
-        }
-        let mut feature_order = HashMap::new();
-        for feature in &features {
-            let id = feature.id.clone();
-            // discarded-value: duplicate feature IDs keep the last authored ordinal.
-            let _ = feature_order.insert(id, feature.ordinal);
-        }
-        (
-            parameter_scopes,
-            document_aliases,
-            feature_aliases,
-            owned_aliases,
-            parameter_owners,
-            feature_order,
-        )
-    };
-    for parameter in &mut parameters {
-        let scope = parameter_scopes[&parameter.id];
-        if parameter.properties.contains_key("owner_record_index") {
-            continue;
-        }
-        parameter.dependencies.clear();
-        for identifier in expression_identifiers(&parameter.expression) {
-            let identifier = identifier.to_string();
-            let alias_key = (scope, identifier);
-            let preceding_owned = || {
-                let consumer = parameter.owner.as_ref()?;
-                let consumer_order = feature_order.get(consumer)?;
-                let mut candidates = owned_aliases.get(&alias_key)?.iter().filter(|candidate| {
-                    parameter_owners
-                        .get(*candidate)
-                        .and_then(Option::as_ref)
-                        .and_then(|owner| feature_order.get(owner))
-                        .is_some_and(|order| order < consumer_order)
-                });
-                let candidate = candidates.next()?;
-                candidates.next().is_none().then_some(candidate)
-            };
-            let candidate = if let Some(owner) = &parameter.owner {
-                let owner_key = owner.clone();
-                let feature_identifier = alias_key.1.clone();
-                match feature_aliases.get(&(scope, owner_key, feature_identifier)) {
-                    Some(None) => None,
-                    Some(Some(local)) => Some(local),
-                    None => match document_aliases.get(&alias_key) {
-                        Some(Some(document)) => Some(document),
-                        Some(None) => None,
-                        None => preceding_owned(),
-                    },
-                }
-            } else {
-                document_aliases.get(&alias_key).and_then(Option::as_ref)
-            };
-            let Some(candidate) = candidate else {
-                continue;
-            };
-            let dependency_owner = parameter_owners.get(candidate);
-            let allowed = match (dependency_owner, &parameter.owner) {
-                (Some(Some(dependency_owner)), Some(consumer_owner))
-                    if dependency_owner != consumer_owner =>
-                {
-                    feature_order
-                        .get(dependency_owner)
-                        .zip(feature_order.get(consumer_owner))
-                        .is_some_and(|(dependency, consumer)| dependency < consumer)
-                }
-                (Some(Some(_)), None) => false,
-                (Some(_), _) => true,
-                (None, _) => false,
-            };
-            if !allowed || candidate == &parameter.id || parameter.dependencies.contains(candidate)
-            {
-                continue;
-            }
-            let dependency = candidate.clone();
-            parameter.dependencies.insert(dependency);
-        }
-    }
-    let unordered_parameter_scopes =
-        normalize_parameter_ordinals(&mut parameters, &parameter_owners)?;
+        .map(|parameter| (&parameter.id, parameter.owner.feature()))
+        .collect::<HashMap<_, _>>();
     for feature in &mut features {
         for parameter in parameters
             .iter()
-            .filter(|parameter| parameter.owner.as_ref() == Some(&feature.id))
+            .filter(|parameter| parameter.owner.feature() == Some(&feature.id))
         {
             for dependency in &parameter.dependencies {
                 if let Some(Some(owner)) = parameter_owners.get(dependency) {
-                    if owner != &feature.id {
-                        feature.dependencies.insert(owner.clone());
+                    if **owner != feature.id {
+                        feature.dependencies.insert((*owner).clone());
                     }
                 }
             }
         }
     }
     ensure_feature_dependencies_precede(&features)?;
-    parameters.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(ProjectedParameterDesign {
         features,
-        parameters,
-        unordered_parameter_scopes,
+        parameters: parameters
+            .iter()
+            .map(crate::design::parameters::Parameter::arena)
+            .collect(),
         unruled_flange_thicknesses: unruled_flange_thicknesses.get(),
         projection_losses,
     })
@@ -2428,13 +2219,6 @@ pub(crate) fn direct_face_selection<'a>(
     };
     Some(faces)
 }
-
-/// Local work cap for ordering the parameters of one owner scope.
-///
-/// Each ordering round scans every unresolved parameter and its dependencies,
-/// so a dependency chain makes the ordering quadratic in the scope's
-/// parameter count.
-pub(crate) const PARAMETER_ORDER_WORK: usize = 1 << 22;
 
 fn design_positive_length(
     parameter: &DesignParameter,

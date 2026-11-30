@@ -265,8 +265,20 @@ pub(crate) fn project(
             .flat_map(|(_, projected)| &projected.features)
             .map(|feature| feature.id.as_str())
             .collect::<BTreeSet<_>>();
+        // The decode of each document raises the losses of this read.
+        let stated = crate::design::parameters::read(
+            &crate::design::parameters::Inputs {
+                parameters: &records.design_parameters,
+                owners: &records.design_parameter_owners,
+                scopes: scope_records,
+                timelines,
+                annotation_frames: &records.design_dimension_annotation_frames,
+                presentation_frames: &records.design_dimension_presentation_frames,
+            },
+            &mut Vec::new(),
+        )?;
         scoped_parameters = parameters::project(
-            &ir.model.parameters,
+            &stated,
             &places,
             &definitions,
             &hosted_prefixes,
@@ -688,7 +700,7 @@ fn member_component(feature: &Feature, owner: &ProductDefinitionId) -> Option<Pr
         .native_ref
         .as_deref()
         .and_then(crate::ids::native_stream)?;
-    timeline::document_prefix(stream)
+    crate::ids::document_prefix(stream)
         .is_empty()
         .then(|| owner.clone())
 }
@@ -805,7 +817,7 @@ fn span<T>(
         let prefix = match &definition.storage {
             _ if own.is_some() => own,
             Storage::Embedded => {
-                placers.nearest(timeline::document_prefix(definition.id.as_str()), scopes)
+                placers.nearest(crate::ids::document_prefix(definition.id.as_str()), scopes)
             }
             Storage::File { .. } | Storage::External(_) => None,
         };

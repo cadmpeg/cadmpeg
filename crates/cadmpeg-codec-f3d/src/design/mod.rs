@@ -20,6 +20,7 @@ pub(crate) mod face_resolve;
 pub(crate) mod feature_project;
 pub(crate) mod geometry;
 pub(crate) mod owners;
+pub(crate) mod parameters;
 pub(crate) mod patch;
 pub(crate) mod position;
 pub(crate) mod presentation;

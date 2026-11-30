@@ -74,8 +74,8 @@ use crate::loss::F3dLossCode;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::scope::DesignScopeTailFlags;
 
-use super::timeline::document_prefix;
 use super::Sources;
+use crate::ids::document_prefix;
 
 #[cfg(test)]
 mod tests;

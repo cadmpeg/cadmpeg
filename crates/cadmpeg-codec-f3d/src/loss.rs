@@ -665,9 +665,9 @@ pub(crate) enum F3dLossCode {
     FaceAppearanceAmbiguous,
     /// Parameter expression symbols name same-stream parameters without an edge.
     ParameterExpressionUnbound,
-    /// Parameters of a document without a design scope of its own stay v10 parameters.
+    /// The design omits parameters of a document without a design scope of its own.
     ParameterReferencedDesignUnscoped,
-    /// Model parameters whose owner feature has no timeline item stay v10 parameters.
+    /// The design omits model parameters whose owner feature has no timeline item.
     ParameterOwnerOutsideTimeline,
     /// Sketch relations on an end of a closed or unbounded curve, the center
     /// of a curve that has none, or a point whose minted id another entity
@@ -689,9 +689,9 @@ pub(crate) enum F3dLossCode {
     /// Sketch dimensions that bind no design parameter of their scope state
     /// the stored value of their parameter record, or no value.
     DesignSketchDimensionUnbound,
-    /// Model parameters whose owner is unresolved stay v10 parameters.
+    /// The design omits model parameters whose owner is unresolved.
     ParameterOwnerUnresolvedOmitted,
-    /// Parameters with a blank name stay v10 parameters.
+    /// The design omits parameters with a blank name.
     ParameterNameBlank,
     /// Configuration rows of a document without a design scope of its own stay v10 configurations.
     ConfigurationReferencedDesignUnscoped,

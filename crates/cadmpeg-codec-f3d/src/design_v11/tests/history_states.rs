@@ -15,6 +15,8 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
         ProductDefinition::root(root.clone(), ExternalDocument::default()).storage,
         &[],
     ));
+    let [second, third] = ["A.f3d", "B.f3d"]
+        .map(|member| format!("f3d:{member}@FusionAssetName[Active]/Design1/BulkStream.dat"));
     let extrude = || LegacyOperation::Unresolved {
         family: UnresolvedFamily::Extrude,
     };
@@ -31,9 +33,14 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
         legacy("extrude:30", 2, Some(false), extrude()),
         legacy("extrude:40", 3, Some(false), extrude()),
     ];
+    for (feature, stream) in [(1, &second), (2, &second), (3, &third)] {
+        let record = [20, 30, 40][feature - 1];
+        ir.model.features[feature].native_ref =
+            Some(format!("{stream}:design-parameter-scope#{record}"));
+    }
     let rolled = ir.model.features[3].id.clone();
     let mut scope = DesignParameterScope::empty(
-        &format!("{STREAM}:design-parameter-scope#40"),
+        &format!("{third}:design-parameter-scope#40"),
         DesignFeatureKind::Extrude,
         40,
     );
@@ -43,8 +50,8 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
     scope.tail_flags = Some(flags);
     let timelines = [
         timeline(STREAM, 0, &[10]),
-        timeline(STREAM, 1, &[20, 30]),
-        timeline(STREAM, 2, &[40]),
+        timeline(&second, 0, &[20, 30]),
+        timeline(&third, 0, &[40]),
     ];
     let mut losses = Vec::new();
     crate::test_support::with_decode_context(|ctx| {

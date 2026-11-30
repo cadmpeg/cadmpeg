@@ -182,6 +182,16 @@ pub(crate) fn face_appearance_binding_id(
 }
 
 /// Build a T-spline identity from its source entry key.
+/// The identity prefix of the document that holds `stream`: the definition
+/// key of the archive member and its `@`, empty for the root document.
+pub(crate) fn document_prefix(stream: &str) -> &str {
+    let local = stream.strip_prefix("f3d:").unwrap_or(stream);
+    let scope = local.split_once(':').map_or(local, |(scope, _)| scope);
+    scope
+        .split_once('@')
+        .map_or("", |(key, _)| &local[..=key.len()])
+}
+
 #[cfg(test)]
 pub(crate) fn subd_id(
     source_key: &str,

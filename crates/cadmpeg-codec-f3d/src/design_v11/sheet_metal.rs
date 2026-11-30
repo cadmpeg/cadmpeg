@@ -51,7 +51,7 @@ pub(super) fn rules(
     let mut rules = BTreeMap::new();
     for settings in &records.design_sheet_metal_settings {
         let Some((id, definition)) = native_stream(settings.id()).and_then(|stream| {
-            let definition = definitions.get(super::timeline::document_prefix(stream))?;
+            let definition = definitions.get(crate::ids::document_prefix(stream))?;
             let id = crate::ids::neutral_sheet_metal_rule_id(
                 definition,
                 stream,

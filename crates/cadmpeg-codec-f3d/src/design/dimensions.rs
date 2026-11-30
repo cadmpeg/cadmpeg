@@ -248,61 +248,6 @@ pub(crate) fn project_dimension_constraints_with_presentations(
     retain_planar_dimension_constraints(inputs.placements, spatial_sketches, constraints)
 }
 
-/// States the property `driven` on each parameter of `neutral` whose record
-/// is the parameter of a driven dimension: its expression trailer states the
-/// driven flag, or its dimension frame stores the text-frame style byte of a
-/// driven dimension (f3d.md §3.1, "Sketch dimensions"). Where a frame of the
-/// dimension stores its measured value, the property `measured_value` states
-/// it in canonical units: the owner of a driven dimension stores the value of
-/// its parameter's literal, which can differ from the measured value.
-pub(crate) fn mark_driven_parameters(
-    neutral: &mut [cadmpeg_ir::features::parameters::DesignParameter],
-    inputs: &DimensionConstraintInputs<'_>,
-    presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
-) {
-    let mut by_record = HashMap::new();
-    for parameter in inputs.parameters {
-        if let Some(scope) = native_stream(&parameter.id) {
-            by_record.insert((scope, parameter.record_index), parameter);
-        }
-    }
-    let readings = frame_readings(
-        presentation_frames,
-        inputs.annotation_frames,
-        inputs.owners,
-        &by_record,
-    );
-    let driven = inputs
-        .parameters
-        .iter()
-        .filter_map(|parameter| {
-            let reading = native_stream(&parameter.id)
-                .and_then(|scope| readings.get(&(scope, parameter.record_index)));
-            (parameter.driving() == Some(false) || reading.is_some_and(|reading| reading.driven))
-                .then(|| {
-                    (
-                        crate::ids::neutral_parameter_id(parameter),
-                        reading.and_then(|reading| reading.measured),
-                    )
-                })
-        })
-        .collect::<HashMap<_, _>>();
-    for parameter in neutral.iter_mut() {
-        let Some(measured) = driven.get(&parameter.id) else {
-            continue;
-        };
-        parameter
-            .properties
-            .insert(cadmpeg_core::nonblank_literal!("driven"), "true".to_owned());
-        if let Some(measured) = measured {
-            parameter.properties.insert(
-                cadmpeg_core::nonblank_literal!("measured_value"),
-                measured.to_string(),
-            );
-        }
-    }
-}
-
 fn retain_planar_dimension_constraints(
     placements: &[DesignSketchPlacement],
     spatial_sketches: &[cadmpeg_ir::sketches::SpatialSketch],
@@ -1505,17 +1450,17 @@ fn project_all_dimension_constraints(
 /// What the frames of one parameter's dimension store (f3d.md §3.1, "Sketch
 /// dimensions").
 #[derive(Default)]
-struct FrameReading {
+pub(crate) struct FrameReading {
     /// Whether a frame stores the text-frame style byte of a driven
     /// dimension.
-    driven: bool,
+    pub(crate) driven: bool,
     /// The measured value the first frame stores, in canonical units.
-    measured: Option<f64>,
+    pub(crate) measured: Option<f64>,
 }
 
 /// What the dimension frames of each parameter store, by stream and record
 /// index.
-fn frame_readings<'a>(
+pub(crate) fn frame_readings<'a>(
     presentation_frames: &'a [crate::records::dimensions::DesignDimensionPresentationFrame],
     annotation_frames: &'a [DesignDimensionAnnotationFrame],
     owners: &[DesignParameterOwner],

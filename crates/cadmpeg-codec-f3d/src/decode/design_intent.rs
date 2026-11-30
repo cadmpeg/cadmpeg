@@ -761,10 +761,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         scan,
         prereqs.design_sheet_metal_settings_given_up.iter().cloned(),
     )?);
-    let projection_parameters = crate::design::decode::parameters::parameters_for_projection(
-        &prereqs.design_parameters,
-        &prereqs.design_parameter_owner_unparsed,
-    );
     losses.extend(
         crate::design::decode::operands::extrude_extent::report_missing_terminations(
             &design.design_parameter_scopes,
@@ -788,9 +784,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let projected = crate::design::feature_project::project_parameter_design_with_edge_identities(
         ctx,
         &crate::design::feature_project::ProjectInputs {
-            native: &projection_parameters,
-            source_parameters: &prereqs.design_parameters,
+            native: &prereqs.design_parameters,
             owners: &prereqs.design_parameter_owners,
+            annotation_frames: &design.design_dimension_annotation_frames,
+            presentation_frames: &design.design_dimension_presentation_frames,
             scopes: &design.design_parameter_scopes,
             timelines,
             construction_groups: &design.design_construction_operand_groups,
@@ -839,17 +836,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     );
     model.features = projected.features;
     model.parameters = projected.parameters;
-    if projected.unordered_parameter_scopes != 0 {
-        push_loss_vec(
-            &mut losses,
-            F3dLossCode::ParameterOrderBudgetExceeded,
-            format_args!(
-                "{} Design parameter owner scope(s) keep their unique ordinal slots and drop their same-scope dependency edges because ordering exceeded the local work cap PARAMETER_ORDER_WORK ({}).",
-                projected.unordered_parameter_scopes,
-                crate::design::feature_project::PARAMETER_ORDER_WORK,
-            ),
-        );
-    }
     let tails = crate::design::decode::body_reference_tails::decode(ctx, scan)?;
     design.design_body_reference_tails = tails.records;
     if tails.unparsed != 0 {
@@ -1257,7 +1243,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             faces: &design.design_face_operands,
             placements: &design.design_sketch_placements,
             owners: &prereqs.design_parameter_owners,
-            parameters: &projection_parameters,
+            parameters: &prereqs.design_parameters,
         },
     )?;
     let mut revolutions = crate::design::revolutions::read(
@@ -1634,11 +1620,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         )
     };
     model.sketch_constraints.extend(dimension_constraints);
-    crate::design::dimensions::mark_driven_parameters(
-        &mut model.parameters,
-        &constraint_inputs,
-        &design.design_dimension_presentation_frames,
-    );
     let spatial_dimension_constraints =
         crate::design::dimensions::project_spatial_dimension_constraints(
             &constraint_inputs,

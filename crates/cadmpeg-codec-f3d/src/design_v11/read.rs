@@ -490,15 +490,14 @@ impl<'a> Read<'a> {
     /// The image `name` of the document that holds the image record `record`,
     /// else the external image that stands for it.
     pub(super) fn image(&self, record: &str, name: &str) -> Option<&'a Asset> {
-        let document = super::timeline::document_prefix(native_stream(record)?);
+        let document = crate::ids::document_prefix(native_stream(record)?);
         let mut embedded = self.assets.iter().filter(|asset| {
             asset
                 .native_ref
                 .as_deref()
                 .and_then(|native| native.rsplit_once(':'))
                 .is_some_and(|(stream, key)| {
-                    key.starts_with("image#")
-                        && super::timeline::document_prefix(stream) == document
+                    key.starts_with("image#") && crate::ids::document_prefix(stream) == document
                 })
                 && asset
                     .name
@@ -621,7 +620,7 @@ impl<'a> Read<'a> {
         let definition = self
             .scope
             .definitions
-            .get(super::timeline::document_prefix(stream))?;
+            .get(crate::ids::document_prefix(stream))?;
         Some(crate::ids::neutral_sheet_metal_rule_id(
             definition,
             stream,

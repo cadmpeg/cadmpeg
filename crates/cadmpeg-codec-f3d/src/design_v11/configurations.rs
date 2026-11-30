@@ -53,7 +53,7 @@ use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::CadIr;
 
 use super::parameters::{cache, expression};
-use super::timeline::document_prefix;
+use crate::ids::document_prefix;
 use crate::loss::F3dLossCode;
 
 pub(crate) mod rebase;

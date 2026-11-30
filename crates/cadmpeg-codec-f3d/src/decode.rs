@@ -2347,7 +2347,7 @@ fn report_unparsed_parameter_owners(report: &mut DecodeBody, count: usize) {
             &mut report.losses,
             F3dLossCode::ParameterOwnerUnparsed,
             format_args!(
-                "{count} Design parameter owner binding(s) match no owner grammar; their parameters remain native without interpreted owner bindings."
+                "{count} Design parameter owner binding(s) match no owner grammar; their parameters state an unresolved owner."
             ),
         );
     }

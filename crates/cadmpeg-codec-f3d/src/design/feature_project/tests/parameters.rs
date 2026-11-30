@@ -557,7 +557,7 @@ fn unresolved_owned_parameters_receive_unique_dependency_ordered_slots() {
     };
     let projected = project(&native).unwrap();
     assert!(projected.features.is_empty());
-    assert_eq!(projected.unordered_parameter_scopes, 0);
+    assert!(projected.projection_losses.is_empty());
     let mut ordered = projected.parameters.iter().collect::<Vec<_>>();
     ordered.sort_by_key(|parameter| parameter.ordinal);
     assert_eq!(

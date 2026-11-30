@@ -4,8 +4,6 @@ use super::*;
 #[test]
 fn native_options_bind_parameters_and_charge_unstated_properties() {
     use cadmpeg_ir::design::options::NativeOption;
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::scalar::Length;
 
     let mut source = legacy(
         "native:10",
@@ -27,14 +25,8 @@ fn native_options_bind_parameters_and_charge_unstated_properties() {
         "source".to_owned(),
     );
     let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.model.parameters.push(parameter(
-        "depth",
-        Some(source.id.as_str()),
-        "10 mm",
-        Some(ParameterValue::Length(Length::new(10.0).unwrap())),
-        &[],
-        &[],
-    ));
+    let depth = parameter("depth", Some(source.id.as_str()), "10 mm", "mm", 1.0);
+    ir.model.parameters.push(depth.arena());
     ir.model.features.push(source);
     let mut losses = Vec::new();
     let documents = crate::test_support::with_decode_context(|ctx| {
@@ -55,7 +47,7 @@ fn native_options_bind_parameters_and_charge_unstated_properties() {
     let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
     let feature_ids = features.iter().map(|feature| feature.id.as_str()).collect();
     let projected = super::super::parameters::project(
-        &ir.model.parameters,
+        &[depth],
         &HashMap::new(),
         &definitions,
         &BTreeSet::new(),
