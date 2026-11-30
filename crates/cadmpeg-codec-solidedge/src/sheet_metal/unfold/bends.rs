@@ -30,6 +30,8 @@ const ARC_BYTES: usize = 97;
 const ARC_RADIUS_VECTOR: usize = 49;
 /// Bytes from the kind byte of an arc to its start angle; the end angle follows.
 const ARC_START_ANGLE: usize = 81;
+/// Proxy offset of the `u32` number of the selected bend.
+const NUMBER_AT: usize = 90;
 /// Two radii or two lengths of one group agree within this distance, in metres.
 const EPS_SAME_LENGTH: f64 = 1e-9;
 /// Two bend angles agree within this distance, in radians.
@@ -47,6 +49,8 @@ pub(super) struct BendFaces {
     /// The bend angle: the end angle of each arc minus its start angle, in
     /// radians.
     pub(super) angle: f64,
+    /// The number of the bend in the model state before the feature.
+    pub(super) number: u32,
 }
 
 /// The arc radius, the straight-edge length and the arc span of a layer-face
@@ -121,6 +125,7 @@ pub(super) fn bend_faces(bytes: &[u8]) -> Option<BendFaces> {
         return None;
     }
     Some(BendFaces {
+        number: View::u32_le_at(bytes, NUMBER_AT)?,
         width: first_width,
         inside_radius: first_radius.min(second_radius),
         outside_radius: first_radius.max(second_radius),

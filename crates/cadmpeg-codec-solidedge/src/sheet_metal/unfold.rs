@@ -6,8 +6,9 @@
 //! not resolve them to faces, so the operands are unstated and each
 //! feature adds `sheet-metal.bend-operand-unread`.
 //!
-//! The bends proxy of an unfold states the width, the two layer radii and the
-//! angle of the bend it selects; they are native options of the unfold. Stored lengths
+//! The bends proxy of an unfold states the width, the two layer radii, the
+//! angle and the number of the bend it selects; they are native options of the
+//! unfold. Stored lengths
 //! are metres; the design states millimetres.
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -67,6 +68,12 @@ fn bend_options(
     }
     if let (Some(key), Some(angle)) = (option_key("bend_angle"), Angle::new(faces.angle)) {
         options.insert(key, NativeOption::Angle(Dimension::Literal(angle)));
+    }
+    if let Some(key) = option_key("bend_number") {
+        options.insert(
+            key,
+            NativeOption::Integer(Dimension::Literal(i64::from(faces.number))),
+        );
     }
     options
 }

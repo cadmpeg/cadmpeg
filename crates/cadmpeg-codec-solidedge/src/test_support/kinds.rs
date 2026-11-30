@@ -80,6 +80,10 @@ pub(crate) struct BendSpec {
     pub(crate) widths: [f64; 2],
     /// The span of every arc, in radians.
     pub(crate) angle: f64,
+    /// The number of the bend, at proxy offset 90.
+    pub(crate) number: u32,
+    /// The document identifier, at proxy offset 66.
+    pub(crate) document: [u8; 16],
 }
 
 impl Default for BendSpec {
@@ -88,6 +92,8 @@ impl Default for BendSpec {
             radii: [0.003, 0.001],
             widths: [0.03, 0.03],
             angle: std::f64::consts::FRAC_PI_2,
+            number: 5,
+            document: [0; 16],
         }
     }
 }
@@ -95,6 +101,9 @@ impl Default for BendSpec {
 /// Bytes of a bends proxy and the object offsets of its two groups.
 const BENDS_BYTES: usize = 1410;
 const BENDS_GROUPS: [usize; 2] = [237, 695];
+/// Proxy offsets of the number of the bend and of the document identifier.
+const NUMBER_AT: usize = 90;
+const DOCUMENT_AT: usize = 66;
 const ARC_BYTES: usize = 97;
 const LINE_BYTES: usize = 65;
 
@@ -102,6 +111,9 @@ const LINE_BYTES: usize = 65;
 /// of an arc, a straight edge, an arc and a straight edge.
 pub(crate) fn bends_proxy(spec: &BendSpec) -> Vec<u8> {
     let mut proxy = vec![0_u8; BENDS_BYTES - 8];
+    // The proxy frame is 8 bytes, so a proxy offset `o` is body index `o - 8`.
+    proxy[NUMBER_AT - 8..NUMBER_AT - 4].copy_from_slice(&spec.number.to_le_bytes());
+    proxy[DOCUMENT_AT - 8..DOCUMENT_AT + 8].copy_from_slice(&spec.document);
     for (group, at) in BENDS_GROUPS.iter().enumerate() {
         put_words(&mut proxy, *at, &[1, 4]);
         proxy[*at..*at + 2].copy_from_slice(&2_u16.to_le_bytes());

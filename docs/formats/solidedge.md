@@ -989,6 +989,20 @@ order. The end angle of each arc minus its start angle is the bend angle: the
 angle through which the sheet turns, in radians. It is the same for the four
 arcs of the proxy and can be less or more than pi / 2.
 
+A topology proxy of an unfold or refold holds the document identifier at
+proxy offset 66, 16 bytes, and a `u32` at offset 90. The document identifier
+is the same in every proxy of one document and in every save of it. Two
+documents that were built with the same feature calls have different
+identifiers.
+
+In a bends proxy the `u32` at offset 90 is the number of the selected bend. A
+bend has the same number in every unfold of one model state, in every
+document, and for every bend angle, sheet thickness and radius. The numbers of
+the bends of one model state are different from each other. An unfold of
+another bend of the part before the feature can change the number of a bend
+that the feature selects, and a bend that a later feature adds does not
+change the number of an earlier bend.
+
 The flat length of a bend is (r + K t) a, with r the inside radius, t the sheet
 thickness, K the neutral factor of the feature that created the bend and a the
 bend angle. The outside setback of a bend is (r + t) tan(a / 2). A flat part

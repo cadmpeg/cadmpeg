@@ -68,6 +68,19 @@ fn option_angle(result: &DecodeResult, name: &str) -> Option<f64> {
     })
 }
 
+fn option_integer(result: &DecodeResult, name: &str) -> Option<i64> {
+    let FeatureOperation::SheetMetal(sheet) = &result.ir().design.features[0].definition.operation
+    else {
+        panic!("expected a sheet-metal operation");
+    };
+    sheet.native_options.iter().find_map(|(key, value)| {
+        let NativeOption::Integer(Dimension::Literal(number)) = value else {
+            return None;
+        };
+        (key.as_str() == format!("solidedge:{name}")).then_some(*number)
+    })
+}
+
 fn kind(result: &DecodeResult) -> &SheetMetalKind {
     let FeatureOperation::SheetMetal(sheet) = &result.ir().design.features[0].definition.operation
     else {
@@ -139,6 +152,40 @@ fn the_bends_proxy_of_an_unfold_states_the_bend_angle_of_any_span() {
         let result = decode_bends("JMUnfoldFunction", &proxy, UNFOLD_BENDS);
         assert!((option_angle(&result, "bend_angle").unwrap() - angle).abs() <= EPS_VALUE);
     }
+}
+
+#[test]
+fn the_bends_proxy_of_an_unfold_states_the_bend_number() {
+    for number in [0_u32, 5, 23, 41] {
+        let proxy = bends_proxy(&BendSpec {
+            number,
+            ..BendSpec::default()
+        });
+        let faces = bend_faces(&proxy_with_frame(&proxy)).unwrap();
+        assert_eq!(faces.number, number);
+        let result = decode_bends("JMUnfoldFunction", &proxy, UNFOLD_BENDS);
+        assert_eq!(
+            option_integer(&result, "bend_number"),
+            Some(i64::from(number))
+        );
+    }
+}
+
+#[test]
+fn the_document_identifier_of_a_bends_proxy_does_not_change_the_bend() {
+    let one = bends_proxy(&BendSpec {
+        document: [0x11; 16],
+        ..BendSpec::default()
+    });
+    let other = bends_proxy(&BendSpec {
+        document: [0x22; 16],
+        ..BendSpec::default()
+    });
+    assert_ne!(one, other);
+    assert_eq!(
+        bend_faces(&proxy_with_frame(&one)),
+        bend_faces(&proxy_with_frame(&other))
+    );
 }
 
 #[test]
