@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{admit_constraint_row, available_parameter_ids, emitted_entity_views};
+use crate::decode::section::{SectionEntity, SectionGeometry};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::sketches::{
     SketchConstraint, SketchConstraintDefinition, SketchConstraintDefinitionInput,
-    SketchConstraintId, SketchEntity, SketchEntityId, SketchGeometry, SketchId,
+    SketchConstraintId, SketchEntityId, SketchId,
 };
 use std::collections::BTreeSet;
 
@@ -100,14 +101,18 @@ fn admit_constraint_row_appends_one_row() {
     assert_eq!(rows.len(), 1);
 }
 
-fn fixture() -> SketchEntity {
-    let sketch = SketchId::mint("creo:model:sketch#1").expect("sketch id");
+fn fixture() -> SectionEntity {
     let entity = SketchEntityId::mint("creo:model:sketch_entity#1").expect("entity id");
-    SketchEntity::new(
-        entity,
-        sketch,
-        SketchGeometry::native(NonBlankString::new("native").expect("kind")),
-    )
+    SectionEntity {
+        id: entity,
+        geometry: SectionGeometry::Native {
+            native_kind: NonBlankString::new("native").expect("kind"),
+        },
+        construction: false,
+        endpoint_refs: Vec::new(),
+        geometry_ref: None,
+        native_ref: None,
+    }
 }
 
 #[test]

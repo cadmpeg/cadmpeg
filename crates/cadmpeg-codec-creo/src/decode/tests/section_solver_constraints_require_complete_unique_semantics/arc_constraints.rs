@@ -2,12 +2,12 @@
 
 use super::super::{declared_solver_rows, section_skamp_constraints, synchronize_skamp_count};
 use super::fixtures::base_definition;
+use crate::decode::section::SectionGeometry;
 use crate::decode::sketch::coordinates::resolved_section_points;
 use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints_for_geometry;
 use crate::feature::definitions::test_support::{append_points, with_points};
 use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchEntityId, SketchGeometry,
-    SketchId, SketchLocus,
+    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchEntityId, SketchId, SketchLocus,
 };
 use std::collections::BTreeMap;
 
@@ -196,16 +196,18 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("line").expect("nonempty source identity"),
-            ),
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("line")
+                    .expect("nonempty source identity"),
+            },
         ),
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("arc").expect("nonempty source identity"),
-            ),
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("arc")
+                    .expect("nonempty source identity"),
+            },
         ),
     ]);
     assert!(matches!(
@@ -598,10 +600,10 @@ fn section_solver_projected_arc_and_mixed_constraints() {
     let emitted_type_33_geometry = BTreeMap::from([(
         SketchEntityId::mint("creo:featdefs:sketch_entity#917:18".to_string())
             .expect("valid test fixture"),
-        SketchGeometry::native(
-            cadmpeg_core::text::NonBlankString::new("bounded_curve")
+        SectionGeometry::Native {
+            native_kind: cadmpeg_core::text::NonBlankString::new("bounded_curve")
                 .expect("nonempty source identity"),
-        ),
+        },
     )]);
     let emitted_type_33_constraints = crate::decode::with_service_context(|ctx| {
         section_skamp_constraints_for_geometry(

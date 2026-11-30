@@ -21,6 +21,7 @@ use crate::decode::feature_history::selections::{
 };
 use crate::decode::holes::placement::{cylinder_from_complementary_outline_bounds, hole_placement};
 use crate::decode::holes::sweep::extrusion_extent_and_direction;
+use crate::decode::section::{SectionGeometry, SectionUse};
 use crate::decode::sketch::coordinates::section_linear_distance_coordinate;
 use crate::decode::sketch::equations_coordinate::{
     solve_section_coordinate_equations, solve_unsigned_dimension_coordinates,
@@ -46,9 +47,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    SketchEntityId, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
-};
+use cadmpeg_ir::sketches::SketchEntityId;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn service_feature_plane_equations(
@@ -1255,12 +1254,12 @@ fn closed_fallback_profile_selects_revolution_segments() {
     };
     let segments = [segment(9), segment(10), segment(11)];
     let profiles = vec![vec![
-        SketchEntityUse {
+        SectionUse {
             entity: SketchEntityId::mint("creo:featdefs:sketch_entity#2:9".to_string())
                 .expect("valid test fixture"),
             reversed: false,
         },
-        SketchEntityUse {
+        SectionUse {
             entity: SketchEntityId::mint("creo:featdefs:sketch_entity#2:11".to_string())
                 .expect("valid test fixture"),
             reversed: true,
@@ -1423,10 +1422,10 @@ fn full_turn_section_carriers_classify_analytic_revolution_surfaces() {
         reference: None,
     };
     let line = |start: [f64; 2], end: [f64; 2]| {
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: cadmpeg_ir::math::Point2::new(start[0], start[1]),
-            end: cadmpeg_ir::math::Point2::new(end[0], end[1]),
-        })
+        SectionGeometry::line(
+            cadmpeg_ir::math::Point2::new(start[0], start[1]),
+            cadmpeg_ir::math::Point2::new(end[0], end[1]),
+        )
         .expect("valid test fixture")
     };
 
@@ -1488,12 +1487,12 @@ fn full_turn_section_carriers_classify_analytic_revolution_surfaces() {
                     && radius == 4.0
                     && (half_angle - std::f64::consts::FRAC_PI_4).abs() < EPS_REVOLUTION_CONE_ANGLE
             }));
-    let centered_arc = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center: cadmpeg_ir::math::Point2::new(0.0, 3.0),
-        radius: Length::new(2.0).expect("finite length fixture"),
-        start_angle: Angle::new(0.0).expect("finite angle fixture"),
-        end_angle: Angle::new(std::f64::consts::PI).expect("finite angle fixture"),
-    })
+    let centered_arc = SectionGeometry::arc(
+        cadmpeg_ir::math::Point2::new(0.0, 3.0),
+        Length::new(2.0).expect("finite length fixture"),
+        Angle::new(0.0).expect("finite angle fixture"),
+        Angle::new(std::f64::consts::PI).expect("finite angle fixture"),
+    )
     .expect("valid sketch fixture");
     assert!(
         matches!(revolved_section_surface(&transform, &centered_arc, &axis), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)))
@@ -1502,12 +1501,12 @@ fn full_turn_section_carriers_classify_analytic_revolution_surfaces() {
             radius == 2.0
         })
     );
-    let offset_arc = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center: cadmpeg_ir::math::Point2::new(5.0, 3.0),
-        radius: Length::new(2.0).expect("finite length fixture"),
-        start_angle: Angle::new(0.0).expect("finite angle fixture"),
-        end_angle: Angle::new(std::f64::consts::PI).expect("finite angle fixture"),
-    })
+    let offset_arc = SectionGeometry::arc(
+        cadmpeg_ir::math::Point2::new(5.0, 3.0),
+        Length::new(2.0).expect("finite length fixture"),
+        Angle::new(0.0).expect("finite angle fixture"),
+        Angle::new(std::f64::consts::PI).expect("finite angle fixture"),
+    )
     .expect("valid sketch fixture");
     assert!(
         matches!(revolved_section_surface(&transform, &offset_arc, &axis), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)))
@@ -1517,10 +1516,10 @@ fn full_turn_section_carriers_classify_analytic_revolution_surfaces() {
                     major_radius == 5.0 && minor_radius == 2.0
                 })
     );
-    let offset_circle = SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-        center: Point2::new(5.0, 3.0),
-        radius: Length::new(2.0).expect("finite length fixture"),
-    })
+    let offset_circle = SectionGeometry::circle(
+        Point2::new(5.0, 3.0),
+        Length::new(2.0).expect("finite length fixture"),
+    )
     .expect("valid sketch fixture");
     assert!(
         matches!(revolved_section_surface(&transform, &offset_circle, &axis), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)))

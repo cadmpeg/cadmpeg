@@ -471,7 +471,6 @@ pub(super) fn decode(
                     appearance: appearance_id.clone(),
                     precedence: None,
                     source_entity_id: Some(format!("#{target_step}")),
-                    object_type: None,
                     visible,
                     channels: BTreeMap::new(),
                     native_ref: None,

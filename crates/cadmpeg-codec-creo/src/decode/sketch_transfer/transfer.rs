@@ -29,6 +29,7 @@ use super::super::uniqueness::unique_feature_section_transform;
 use super::entities::{transfer_section_entities, SectionEntityTransfer};
 use crate::container::ContainerScan;
 use crate::coverage::SketchSegmentFamily;
+use crate::decode::section::{Section, SectionCurve, SectionEntity, SectionFrame, SectionGeometry};
 use crate::decode::sketch_transfer::constraints::{
     native_section_segment_verhor_definition, reconcile_constraint_entity_references,
     reconcile_constraint_parameter_reference, reconcile_section_dimension_constraint,
@@ -64,10 +65,7 @@ use cadmpeg_ir::features::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::sketches::SketchEntityId;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchConstraint, SketchConstraintDefinitionInput, SketchEntity, SketchGeometry,
-    SketchId,
-};
+use cadmpeg_ir::sketches::{SketchConstraint, SketchConstraintDefinitionInput, SketchId};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -126,14 +124,14 @@ pub(in super::super) fn transfer_sketches(
                 section.offset,
             )
         });
-        let placement = match transform {
-            Some(transform) => cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        let frame = match transform {
+            Some(transform) => Some(SectionFrame::read(
                 Point3::from(transform.origin()),
                 transform.normal_vector(),
                 transform.u_axis_vector(),
-            )
-            .map_err(cadmpeg_core::CodecError::malformed)?,
-            None => cadmpeg_ir::sketches::SketchPlacement::Unresolved {},
+                source_carriers.length_scale_mm(),
+            )?),
+            None => None,
         };
         let Some(sketch_id) = model_sketch_id(scan, definition) else {
             continue;
@@ -510,13 +508,11 @@ pub(in super::super) fn transfer_sketches(
                 source_carriers,
             },
         )?;
-        let profiles = cadmpeg_ir::sketches::SketchProfiles::try_from(profiles)
-            .map_err(cadmpeg_core::CodecError::malformed)?;
         for (external_id, offset) in solver_only_section_entities(definition) {
             let Some(id) = sketch_entity_id(&sketch_id, external_id) else {
                 continue;
             };
-            if entities.iter().any(|entity| entity.id() == &id) {
+            if entities.iter().any(|entity| entity.id == id) {
                 continue;
             }
             annotate(
@@ -537,20 +533,19 @@ pub(in super::super) fn transfer_sketches(
                 Some(SectionEntityIncidenceFamily::Circular) => "circle",
                 None => "solver_only_section_entity",
             };
-            entities.push(
-                SketchEntity::new(
-                    id,
-                    sketch_id.clone(),
-                    SketchGeometry::native(
-                        cadmpeg_core::text::NonBlankString::new(native_kind.to_owned())
-                            .ok_or_else(|| {
-                                cadmpeg_core::CodecError::malformed("native_kind must not be empty")
-                            })?,
-                    ),
-                )
-                .with_construction(true)
-                .with_native_ref(Some(sketch_native_ref(&sketch_id))),
-            );
+            entities.push(SectionEntity {
+                id,
+                geometry: SectionGeometry::Native {
+                    native_kind: cadmpeg_core::text::NonBlankString::new(native_kind.to_owned())
+                        .ok_or_else(|| {
+                            cadmpeg_core::CodecError::malformed("native_kind must not be empty")
+                        })?,
+                },
+                construction: true,
+                endpoint_refs: Vec::new(),
+                geometry_ref: None,
+                native_ref: Some(sketch_native_ref(&sketch_id)),
+            });
         }
         let (emitted_entity_ids, emitted_entity_geometry) = emitted_entity_views(&entities);
         let mut constraints = Vec::new();
@@ -872,7 +867,6 @@ pub(in super::super) fn transfer_sketches(
             )?;
             admit_constraint_row(ctx, &mut constraints, constraint)?;
         }
-        source_carriers.admit_sketch_entities(ir, entities)?;
         source_carriers.admit_sketch_constraints(ir, constraints)?;
         let source_offset = transform.map_or(definition.offset, |transform| transform.offset);
         annotate(
@@ -888,14 +882,16 @@ pub(in super::super) fn transfer_sketches(
             Exactness::Derived,
         )?;
         ctx.charge_entities(1, "admit Creo model sketches")?;
-        source_carriers.admit_sketch(
+        let length_scale_mm = source_carriers.length_scale_mm();
+        source_carriers.admit_section(
             ir,
-            Sketch {
+            Section {
                 id: sketch_id.clone(),
-                name: None,
-                configuration: None,
-                visible: None,
-                placement,
+                frame,
+                curves: entities
+                    .into_iter()
+                    .map(|entity| SectionCurve::read(entity, length_scale_mm))
+                    .collect::<Result<_, _>>()?,
                 profiles,
                 native_ref: Some(sketch_native_ref(&sketch_id)),
             },
@@ -941,16 +937,16 @@ pub(in super::super) fn transfer_sketches(
 }
 
 fn emitted_entity_views(
-    entities: &[SketchEntity],
+    entities: &[SectionEntity],
 ) -> (
     std::collections::BTreeSet<cadmpeg_ir::SketchEntityId>,
-    std::collections::BTreeMap<cadmpeg_ir::SketchEntityId, cadmpeg_ir::SketchGeometry>,
+    std::collections::BTreeMap<cadmpeg_ir::SketchEntityId, SectionGeometry>,
 ) {
     let mut ids = BTreeSet::new();
     let mut geometry = BTreeMap::new();
     for entity in entities {
-        ids.insert(entity.id().clone());
-        geometry.insert(entity.id().clone(), entity.geometry.clone());
+        ids.insert(entity.id.clone());
+        geometry.insert(entity.id.clone(), entity.geometry.clone());
     }
     (ids, geometry)
 }
