@@ -627,6 +627,8 @@ fn stored(operation: &LegacyOperation, bodies: &BTreeSet<&str>) -> Option<Featur
             bodies: Some(named),
             tessellations: Vec::new(),
             origin: StoredOrigin::Base {},
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
         }
     })
 }
