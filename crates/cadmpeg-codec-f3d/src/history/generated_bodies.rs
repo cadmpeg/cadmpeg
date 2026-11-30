@@ -929,6 +929,7 @@ fn live_seed_binding(
             || changes_existing_rows(&rows.surface_cylinders, &delta.surfaces.inserted)
             || changes_existing_rows(&rows.surface_planes, &delta.surfaces.inserted)
             || changes_existing_rows(&rows.surface_axes, &delta.surfaces.inserted)
+            || changes_existing_rows(&rows.surface_cones, &delta.surfaces.inserted)
             || changes_existing_rows(&rows.curve_repeats, &delta.curves.inserted)
             || changes_existing_rows(&rows.curve_axes, &delta.curves.inserted)
             || changes_existing_rows(&rows.face_surfaces, &delta.faces.inserted)

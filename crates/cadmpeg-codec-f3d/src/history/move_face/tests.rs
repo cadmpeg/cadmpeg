@@ -4,7 +4,7 @@ use super::{
     shared_surface_selection,
 };
 use crate::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCylinder, AsmHistoricalPlane,
+    AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalSurfaceAxis, AsmHistoricalSurfaceRadius, AsmHistoricalTopology,
 };
 use crate::records::topology::face::DesignFaceOperand;
@@ -766,6 +766,73 @@ fn a_blend_and_an_unchanged_cylinder_leave_the_plane_and_the_cylinder_selected()
     );
     assert_eq!(
         moved_face_selection(&[1, 2, 3], &motion, &updated, &before, &after),
+        None
+    );
+}
+
+fn cone_rows(surface: i64, apex_z: f64, half_angle: f64) -> AsmHistoricalCone {
+    AsmHistoricalCone {
+        surface,
+        apex: Point3::new(1.0, 2.0, apex_z),
+        axis: NORMAL_Z,
+        half_angle,
+    }
+}
+
+/// Faces 10 and 50: a plane at z = 0 and a cone with its apex at z = -1.
+fn cone_input() -> AsmHistoricalTopology {
+    AsmHistoricalTopology {
+        faces: vec![10, 50],
+        face_surfaces: vec![binding(10, 100), binding(50, 500)],
+        surface_planes: vec![plane(100, 0.0)],
+        surface_cones: vec![cone_rows(500, -1.0, 0.5)],
+        ..AsmHistoricalTopology::default()
+    }
+}
+
+fn cone_output(apex_z: f64, half_angle: f64) -> AsmHistoricalTopology {
+    AsmHistoricalTopology {
+        face_surfaces: vec![binding(10, 110), binding(50, 510)],
+        surface_planes: vec![plane(110, 2.0)],
+        surface_cones: vec![cone_rows(510, apex_z, half_angle)],
+        ..cone_input()
+    }
+}
+
+fn select_cone(
+    members: &[u32],
+    motion: &FaceMotion,
+    output: &AsmHistoricalTopology,
+) -> Option<Vec<i64>> {
+    let updated: BTreeSet<i64> = [10, 50].into_iter().collect();
+    moved_face_selection(members, motion, &updated, &cone_input(), output)
+}
+
+#[test]
+fn a_cone_row_whose_apex_follows_a_translation_is_carried_by_the_selected_face() {
+    let motion = translate(0.0, 0.0, 2.0);
+    let output = cone_output(1.0, 0.5);
+    assert_eq!(select_cone(&[1], &motion, &output), Some(vec![10]));
+    assert_eq!(select_cone(&[1, 2], &motion, &output), Some(vec![10, 50]));
+}
+
+#[test]
+fn a_cone_row_that_stays_or_opens_differently_does_not_follow() {
+    let motion = translate(0.0, 0.0, 2.0);
+    assert_eq!(
+        select_cone(&[1], &motion, &cone_output(-1.0, 0.5)),
+        Some(vec![10])
+    );
+    assert_eq!(
+        select_cone(&[1], &motion, &cone_output(1.0, 0.75)),
+        Some(vec![10])
+    );
+}
+
+#[test]
+fn a_cone_row_states_no_selection_for_an_offset() {
+    assert_eq!(
+        select_cone(&[1], &offset(2.0), &cone_output(1.0, 0.5)),
         None
     );
 }

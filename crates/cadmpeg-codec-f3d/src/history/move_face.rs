@@ -111,6 +111,33 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
                 && same_direction(axis.get(), after.axis) == Some(true)
                 && close(after.minor_radius - before.minor_radius)
         }
+        (
+            FaceMotion::Translate {
+                direction,
+                distance,
+            },
+            Carrier::Cone(before),
+            Carrier::Cone(after),
+        ) => {
+            let shift = after.apex.vector_from(before.apex);
+            same_direction(before.axis, after.axis) == Some(true)
+                && close(after.half_angle - before.half_angle)
+                && (shift - direction.scale(distance.get())).norm()
+                    <= FACE_MOTION_POSITION_TOLERANCE
+        }
+        (FaceMotion::Transform { transform }, Carrier::Cone(before), Carrier::Cone(after)) => {
+            let (Some(apex), Some(axis)) = (
+                transform.apply_point(before.apex),
+                transform.apply_vector(before.axis),
+            ) else {
+                return false;
+            };
+            (after.apex.vector_from(before.apex).norm() > FACE_MOTION_POSITION_TOLERANCE
+                || same_direction(before.axis, after.axis) == Some(false))
+                && apex.get().vector_from(after.apex).norm() <= FACE_MOTION_POSITION_TOLERANCE
+                && same_direction(axis.get(), after.axis) == Some(true)
+                && close(after.half_angle - before.half_angle)
+        }
         (FaceMotion::Offset { distance }, Carrier::Plane(before), Carrier::Plane(after)) => {
             let Some(normal) = before.normal.unit() else {
                 return false;
@@ -157,10 +184,10 @@ fn row_slides(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> b
 }
 
 /// Faces of the input state that the motion moves, sorted: the updated faces
-/// whose plane, cylinder or torus row follows the motion. `None` when an updated
+/// whose plane, cylinder, cone or torus row follows the motion. `None` when an updated
 /// face has no such row in either state, the motion is an offset and a row is
-/// a torus, the motion is a rotation, or its distance is zero. The list is empty when no updated row follows the
-/// motion.
+/// a torus or a cone, the motion is a rotation, or its distance is zero. The
+/// list is empty when no updated row follows the motion.
 fn moved_faces(
     motion: &FaceMotion,
     updated: &BTreeSet<i64>,
@@ -174,8 +201,8 @@ fn moved_faces(
 struct MovedFaces {
     /// The faces whose rows follow the motion.
     moved: Vec<i64>,
-    /// The moved faces that lie on a torus. A torus face that follows the
-    /// motion is carried by the selected face that it blends into, so it is
+    /// The moved faces that lie on a torus or a cone. Such a face that follows
+    /// the motion is carried by the selected face that it adjoins, so it is
     /// not a member of the group.
     blends: Vec<i64>,
     /// The faces whose cylinder row a translation along its axis leaves
@@ -183,7 +210,7 @@ struct MovedFaces {
     slid: Vec<i64>,
 }
 
-/// The moved faces of `moved_faces` with the faces that lie on a torus and the
+/// The moved faces of `moved_faces` with the faces that lie on a torus or a cone and the
 /// faces whose rows a translation leaves unchanged.
 fn moved_faces_and_blends(
     motion: &FaceMotion,
@@ -210,13 +237,15 @@ fn moved_faces_and_blends(
             input_rows.moving_carrier(face)?,
             output_rows.moving_carrier(face)?,
         );
-        let torus = matches!(before, Carrier::Torus(_)) || matches!(after, Carrier::Torus(_));
-        if torus && matches!(motion, FaceMotion::Offset { .. }) {
+        let blend = [before, after]
+            .iter()
+            .any(|carrier| matches!(carrier, Carrier::Torus(_) | Carrier::Cone(_)));
+        if blend && matches!(motion, FaceMotion::Offset { .. }) {
             return None;
         }
         if row_follows(before, after, motion) {
             moved.push(face);
-            if torus {
+            if blend {
                 blends.push(face);
             }
         } else if row_slides(before, after, motion) {
@@ -509,11 +538,11 @@ fn unbound_reason(
     };
     match moved_faces_and_blends(motion, updated, input, output) {
         None => format!(
-            "{} updated faces, one without a plane, cylinder or torus row, or the motion is a rotation, an offset over a torus or a null distance; {distinct} distinct members",
+            "{} updated faces, one without a plane, cylinder, cone or torus row, or the motion is a rotation, an offset over a torus or a cone or a null distance; {distinct} distinct members",
             updated.len()
         ),
         Some(rows) => format!(
-            "{} updated faces, {} moved of which {} on a torus, {} cylinders unchanged by the translation; {distinct} distinct members; member recipes select {}",
+            "{} updated faces, {} moved of which {} on a torus or a cone, {} cylinders unchanged by the translation; {distinct} distinct members; member recipes select {}",
             updated.len(),
             rows.moved.len(),
             rows.blends.len(),
