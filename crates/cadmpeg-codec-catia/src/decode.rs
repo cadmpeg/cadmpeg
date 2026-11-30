@@ -359,6 +359,14 @@ fn finish_decode(
             )),
         );
     }
+    if tolerance_transfer.unresolved_magnitudes != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiMagnitudeUnresolved.note(format!(
+                "Retained {} unread magnitudes of transferred geometric tolerances",
+                tolerance_transfer.unresolved_magnitudes
+            )),
+        );
+    }
     if tolerance_transfer.unresolved_target_bindings != 0 {
         report.losses.push(
             CatiaLossCode::AttributesPmiTargetRosterUnresolved.note(format!(

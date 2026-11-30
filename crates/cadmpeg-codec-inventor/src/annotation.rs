@@ -25,9 +25,9 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::ids::{EdgeId, FaceId, PmiId};
 use cadmpeg_ir::pmi::{
-    DatumReference, DatumReferences, DimensionModifier, FitZone, GeometricToleranceKind,
-    LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind as DimensionKind,
-    PmiMagnitude, PmiQuantity, PmiTarget, PmiValue,
+    DatumReference, DimensionModifier, FitZone, GeometricToleranceKind, LimitsAndFits,
+    PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind as DimensionKind, PmiMagnitude,
+    PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -1113,7 +1113,6 @@ fn frame(
                 Some(DatumReference {
                     datum: datum_ids.get(datum)?.clone(),
                     precedence: std::num::NonZeroU32::new(precedence)?,
-                    common_group: None,
                     modifiers: Vec::new(),
                 })
             })
@@ -1126,9 +1125,6 @@ fn frame(
             Some(references) if references.is_empty() => None,
             Some(references) => {
                 let id = datum_system_id(segment, owner_ordinal)?;
-                let references = DatumReferences::try_from(references).map_err(|error| {
-                    CodecError::malformed(format_args!("Inventor datum system: {error}"))
-                })?;
                 annotations.push(PmiAnnotation {
                     unstated: None,
                     id: id.clone(),
@@ -1155,7 +1151,7 @@ fn frame(
             .collect(),
         definition: PmiDefinition::GeometricTolerance {
             tolerance: kind,
-            magnitude,
+            magnitude: Some(magnitude),
             defined_unit: None,
             defined_area_unit: None,
             defined_area_second_unit: None,

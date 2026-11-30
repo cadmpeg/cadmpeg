@@ -833,3 +833,21 @@ fn a_loose_ring_far_from_the_origin_is_oriented_by_its_own_area() {
     let order = region.outer.iter().map(|usage| key(&usage.entity));
     assert_eq!(order.collect::<Vec<_>>(), keys);
 }
+
+/// The left side of `a` runs along the right side of `b`, the chord `cut`
+/// divides `a`, and its end outside `a` bounds nothing.
+#[test]
+fn a_piece_has_the_edge_of_the_piece_it_runs_along() {
+    let mut drawn = rectangle("a", (0.0, 0.0), (5.0, 5.0));
+    drawn.extend(rectangle("b", (-5.0, 0.0), (0.0, 5.0)));
+    drawn.push(line("cut", (2.0, 0.0), (2.0, 9.0)));
+    let arrangement = arrange(&drawn);
+    let edges = |key: &str| arrangement.borders(&entity_id(key)).expect("borders");
+    assert_eq!(edges("aw"), edges("be"));
+    assert!(edges("aw")[0].is_some());
+    assert_ne!(edges("aw"), edges("bw"));
+    let cut = edges("cut");
+    assert_eq!(cut.len(), 2);
+    assert!(cut[0].is_some() && cut[1].is_none());
+    assert!(arrangement.borders(&entity_id("none")).is_err());
+}

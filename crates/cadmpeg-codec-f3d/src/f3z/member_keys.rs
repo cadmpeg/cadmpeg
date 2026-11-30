@@ -23,6 +23,7 @@ use super::merge::InstanceScopes;
 use crate::ids::{
     member_definition_id, member_definition_key, member_key, MEMBER_DEFINITION_SCOPE, SCHEME_PREFIX,
 };
+use crate::records::feature::scope_joint::ScopeJoint;
 
 /// The definition key of each placement scope of a member read from a file.
 pub(super) struct MemberKeys {
@@ -184,6 +185,7 @@ impl MemberKeys {
         &self,
         ctx: &DecodeContext<'_>,
         ir: &mut cadmpeg_ir::CadIr,
+        joints: &mut Vec<ScopeJoint>,
         fidelity: &mut SourceFidelity,
         losses: &mut [LossNote],
     ) -> Result<(), CodecError> {
@@ -249,6 +251,10 @@ impl MemberKeys {
         ir.geometry.extend_rewritten(geometry, &mut rewrite)?;
         let model = std::mem::take(&mut ir.model);
         ir.model.extend_rewritten(model, &mut rewrite)?;
+        *joints = std::mem::take(joints)
+            .into_iter()
+            .map(|joint| rewrite.rewrite(joint))
+            .collect::<Result<_, _>>()?;
         crate::scene::rename_bound(ctx, ir, &occurrences)?;
 
         let files = ir

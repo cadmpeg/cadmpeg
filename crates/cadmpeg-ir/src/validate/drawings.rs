@@ -23,6 +23,11 @@ pub(super) fn check_drawings(ir: &CadIr, all_ids: &dyn IdentitySet, findings: &m
             add(drawing.id.as_str(), drawing);
         }
     });
+    let assets = BorrowedIdentities::build(|add| {
+        for asset in &ir.model.assets {
+            add(asset.id.as_str(), ());
+        }
+    });
     let cyclic = cycles_of(&ir.model.drawings);
     for drawing in &ir.model.drawings {
         let id = drawing.id.as_str();
@@ -56,11 +61,11 @@ pub(super) fn check_drawings(ir: &CadIr, all_ids: &dyn IdentitySet, findings: &m
         if drawing
             .assets
             .iter()
-            .any(|asset| !all_ids.contains(asset.as_str()))
+            .any(|asset| !assets.contains(asset.as_str()))
         {
             error(crate::rule!(
                 "drawings.asset-unresolved",
-                "drawing asset names no record"
+                "drawing asset names no asset"
             ));
         }
         for key in drawing
@@ -432,11 +437,11 @@ mod tests {
     }
 
     #[test]
-    fn a_native_reference_or_an_asset_names_a_record() {
+    fn a_native_reference_names_a_record_and_an_asset_an_asset() {
         let mut ir = CadIr::empty();
         let mut stated = drawing("view", view());
         stated.native_ref = Some(crate::ids::Identity::new("test:source:object#gone").unwrap());
-        stated.assets = vec![crate::ids::Identity::new("test:source:asset#gone").unwrap()];
+        stated.assets = vec![crate::assets::AssetId::mint("test:model:drawing#view").unwrap()];
         ir.model.drawings = vec![stated];
         assert_eq!(flagged(&ir).len(), 2);
     }

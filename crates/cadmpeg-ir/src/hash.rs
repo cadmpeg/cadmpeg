@@ -886,9 +886,9 @@ mod tests {
         let digest = |ir: &CadIr| {
             document_local_sha256(&ctx, ir, None, "test", "test:file:source#0").unwrap()
         };
-        let mut decoded = crate::examples::unit_cube_with_history_body().unwrap();
+        let mut decoded = crate::examples::unit_cube_with_feature().unwrap();
         decoded.finalize();
-        assert!(!decoded.model.history_bodies.is_empty());
+        assert!(!decoded.model.features.is_empty());
         let baseline = super::omitted_arenas_local_sha256(&ctx, &decoded).unwrap();
         decoded.model.record_omitted_arenas_baseline(baseline);
         let stamp = digest(&decoded);
@@ -896,11 +896,11 @@ mod tests {
         let read = CadIr::from_json(&decoded.to_canonical_json().unwrap()).unwrap();
         assert!(decoded.model.omitted_arenas_held());
         assert!(!read.model.omitted_arenas_held());
-        assert!(read.model.history_bodies.is_empty());
+        assert!(read.model.features.is_empty());
         assert_eq!(digest(&read), stamp);
 
         let mut edited = decoded.clone();
-        edited.model.history_bodies.clear();
+        edited.model.features.clear();
         assert_ne!(digest(&edited), stamp);
 
         let mut unrecorded = edited.clone();

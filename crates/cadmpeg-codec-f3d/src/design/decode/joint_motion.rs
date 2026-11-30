@@ -6,7 +6,6 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::products::AssemblyJoint;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
@@ -22,6 +21,7 @@ use crate::records::feature::joint_motion::{
     DesignJointFreedomWord, DesignJointLimitLanes, DesignJointMotion, DesignJointRest,
 };
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope_joint::ScopeJoint;
 use crate::records::identity::Located;
 use cadmpeg_core::container::ContainerRole;
 
@@ -136,12 +136,9 @@ pub(crate) fn assumed_motion_loss(
     scopes: &[DesignParameterScope],
     motions: &[DesignJointMotion],
     unbound: &[UnboundMotion],
-    joints: &[AssemblyJoint],
+    joints: &[ScopeJoint],
 ) -> Option<LossNote> {
-    let projected: HashSet<&str> = joints
-        .iter()
-        .filter_map(|joint| joint.native_ref.as_deref())
-        .collect();
+    let projected: HashSet<&str> = joints.iter().map(|joint| joint.scope.as_str()).collect();
     let mut streams: Vec<&str> = Vec::new();
     for record in unbound {
         if !streams.contains(&record.stream.as_str()) {

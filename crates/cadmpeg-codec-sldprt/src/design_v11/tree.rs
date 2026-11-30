@@ -17,18 +17,17 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::Folder;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
-use cadmpeg_ir::design::projection::restated::{NodeStatement, Restater};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
 use cadmpeg_ir::features::FeatureId;
 
+use crate::classification::TreeNodeRole;
 use crate::history::classify::{feature_tree_node_role, HistoryMetadata};
 use crate::history::project::neutral_feature_id;
 use crate::records::{self, FeatureHistory, FeatureSource};
 
 /// The members of a part's timeline and what the parameter projection needs
 /// to know of the tree.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Timeline {
     /// The features, in member order.
     pub(super) features: Vec<Feature>,
@@ -77,27 +76,6 @@ enum Step<'a> {
     },
 }
 
-impl Timeline {
-    /// Each folder node with what its `Folder` states of it, restated by
-    /// `by`: the children of the folder node its run holds as members and its
-    /// name. A `Folder` states no suppression and no result.
-    pub(super) fn folder_nodes(&self, by: &Restater) -> Vec<(FeatureId, Restater, NodeStatement)> {
-        self.folders
-            .iter()
-            .zip(&self.folder_records)
-            .zip(&self.folder_children)
-            .map(|((folder, record), children)| {
-                let statement = NodeStatement {
-                    members: children.clone(),
-                    name: folder.name.clone(),
-                    ..NodeStatement::default()
-                };
-                (record.clone(), by.clone(), statement)
-            })
-            .collect()
-    }
-}
-
 struct NativeTree<'a> {
     roots: Vec<&'a records::Feature>,
     children: HashMap<&'a str, Vec<&'a records::Feature>>,
@@ -130,7 +108,7 @@ pub(super) fn has_members(histories: &[FeatureHistory]) -> bool {
                 continue;
             }
             match feature_tree_node_role(feature, &history.features) {
-                Some(FeatureTreeNodeRole::FeatureFolder) => {
+                Some(TreeNodeRole::FeatureFolder) => {
                     pending.extend(
                         children
                             .get(feature.id.as_str())
@@ -139,7 +117,7 @@ pub(super) fn has_members(histories: &[FeatureHistory]) -> bool {
                             .copied(),
                     );
                 }
-                Some(FeatureTreeNodeRole::ModelOrigin) | None => return true,
+                Some(TreeNodeRole::ModelOrigin) | None => return true,
                 Some(_) => {}
             }
         }
@@ -176,7 +154,7 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                         continue;
                     }
                     match feature_tree_node_role(feature, &history.features) {
-                        Some(FeatureTreeNodeRole::FeatureFolder) => {
+                        Some(TreeNodeRole::FeatureFolder) => {
                             stack.push(Step::CloseFolder {
                                 first: timeline.features.len(),
                                 name: &feature.name,
@@ -184,10 +162,10 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                                 children: nested.to_vec(),
                             });
                         }
-                        Some(FeatureTreeNodeRole::ModelOrigin) => {
+                        Some(TreeNodeRole::ModelOrigin) => {
                             stack.push(Step::Emit(feature, true));
                         }
-                        Some(FeatureTreeNodeRole::Equations) => {
+                        Some(TreeNodeRole::Equations) => {
                             timeline.equation_records.insert(feature.id.clone());
                             continue;
                         }
