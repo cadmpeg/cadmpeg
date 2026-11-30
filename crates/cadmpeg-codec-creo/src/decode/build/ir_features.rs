@@ -53,8 +53,6 @@ fn compose_feature_id(feature_id: u32) -> Result<IrFeatureId, cadmpeg_core::Code
     IrFeatureId::mint(text).map_err(cadmpeg_core::CodecError::malformed)
 }
 
-/// Set each regeneration parent the model admits, and return each refused
-/// edge with the model's reason.
 /// States the parents of `edges`, pairs of a feature and its recipe parent,
 /// on the records of the features. A parent that does not precede its child is
 /// refused, and comes back with the reason.
