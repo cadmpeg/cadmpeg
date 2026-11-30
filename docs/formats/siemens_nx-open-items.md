@@ -794,7 +794,7 @@ A part can hold one partition solid and ten plain-stream sheets; the partition s
 
 **Question.** Which serialized relation states the size of a `TEXT` operation, and whether its text lies on a plane, along a curve, or on faces?
 
-**Known.** `siemens_nx.md` §7.1 "The `TEXT` operation label identifies a text curve." defines the class ancestry, the text and the font family. The decoder states an unread plane and charges `feature.text-placement-assumed`.
+**Known.** `siemens_nx.md` §7.1 "The `TEXT` operation label identifies a text curve." defines the class ancestry, the text and the font family. The decoder states no size and no placement.
 
 **Need.** Identify the placement kind, the plane frame, the curve and face selections, and the text height, length and width scale. The payload grows with the outlines of the characters, so a fixed offset from its end locates none of these fields.
 

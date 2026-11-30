@@ -19,6 +19,7 @@ use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
 use super::geometry::GeometryData;
+use super::representation;
 use super::topology::TopologyData;
 use super::StageOutcome;
 use super::{RecordExt, ValueExt};
@@ -874,30 +875,7 @@ fn definition_items(
     exchange: &Exchange,
     definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
 ) -> BTreeMap<u64, BTreeSet<ProductDefinitionId>> {
-    let mut related = BTreeMap::<u64, BTreeSet<u64>>::new();
-    for record in exchange.records().values() {
-        if record
-            .partial("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")
-            .is_some()
-        {
-            continue;
-        }
-        let Some(relationship) = record.partial("SHAPE_REPRESENTATION_RELATIONSHIP") else {
-            continue;
-        };
-        let base = record
-            .partial("REPRESENTATION_RELATIONSHIP")
-            .unwrap_or(relationship);
-        let mut ends = relationship
-            .parameters
-            .iter()
-            .chain(&base.parameters)
-            .filter_map(ValueExt::reference);
-        if let (Some(left), Some(right)) = (ends.next(), ends.next()) {
-            related.entry(left).or_default().insert(right);
-            related.entry(right).or_default().insert(left);
-        }
-    }
+    let related = representation::related(exchange);
     let mut owners = BTreeMap::<u64, BTreeSet<ProductDefinitionId>>::new();
     for (_, record) in exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
         let Some(partial) = record.partial("SHAPE_DEFINITION_REPRESENTATION") else {
@@ -912,16 +890,8 @@ fn definition_items(
         let Some(definition) = definitions_by_shape.get(&shape) else {
             continue;
         };
-        let mut seen = BTreeSet::from([representation]);
-        let mut pending = vec![representation];
-        while let Some(current) = pending.pop() {
-            for &next in related.get(&current).into_iter().flatten() {
-                if seen.insert(next) {
-                    pending.push(next);
-                }
-            }
-        }
-        let mut items = product_representation_items(exchange, &seen);
+        let joined = representation::joined(representation, &related);
+        let mut items = product_representation_items(exchange, &joined);
         let containers = items.clone();
         for container in containers {
             let Some(record) = exchange.records().get(&container) else {

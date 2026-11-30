@@ -219,14 +219,17 @@ pub(in crate::feature) fn project(
 ) -> Result<usize, CodecError> {
     let mut added = 0;
     let sketches: HashSet<_> = index.sketches.keys().copied().collect();
-    let owners = unique_index(inventory.sheet_metal_flanges.iter().filter_map(|flange| {
-        let token = flange.identity.segment_token.as_str();
-        let members =
-            projection::members(flange, &inventory.features, &inventory.labels, |ordinal| {
-                sketches.contains(&(token, ordinal))
-            })?;
-        Some(((token, members.corner), (flange, members)))
-    }));
+    let owners: BTreeMap<_, _> =
+        unique_index(inventory.sheet_metal_flanges.iter().filter_map(|flange| {
+            let token = flange.identity.segment_token.as_str();
+            let members =
+                projection::members(flange, &inventory.features, &inventory.labels, |ordinal| {
+                    sketches.contains(&(token, ordinal))
+                })?;
+            Some(((token, members.corner), (flange, members)))
+        }))
+        .into_iter()
+        .collect();
     for ((token, corner), owner) in owners {
         let Some((flange, members)) = owner else {
             continue;

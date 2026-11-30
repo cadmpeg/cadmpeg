@@ -799,11 +799,11 @@ fn an_operation_of_unread_dimensions_is_typed_and_marked() {
     }
 }
 
-/// Text states its characters and font on an unread plane, and the part
-/// charges that plane as assumed.
+/// Text states its characters and font and no placement, and the part charges
+/// its unread operands.
 #[test]
-fn a_text_operation_is_a_text_curve_on_an_assumed_plane() {
-    use cadmpeg_ir::design::ops::surface::{CurveDefinition, TextPlacement};
+fn a_text_operation_is_a_text_curve_of_unread_placement() {
+    use cadmpeg_ir::design::ops::surface::CurveDefinition;
 
     let text = || {
         operation(
@@ -827,19 +827,19 @@ fn a_text_operation_is_a_text_curve_on_an_assumed_plane() {
         Some(cadmpeg_core::nonblank_literal!("Arial"))
     );
     assert!(curve.text.height.is_none());
-    assert!(matches!(curve.placement, TextPlacement::Plane(frame) if frame.resolved.is_none()));
+    assert_eq!(curve.placement, None);
 
     let mut ir = CadIr::empty();
     let losses = project_history(&mut ir, &history(vec![text()]));
     assert!(ir.model.pmi.is_empty());
-    let [assumed] = losses
+    let [incomplete] = losses
         .iter()
-        .filter(|loss| loss.code == NxLossCode::FeatureTextPlacementAssumed.kind())
+        .filter(|loss| loss.code == NxLossCode::FeatureConstructionIncomplete.kind())
         .collect::<Vec<_>>()[..]
     else {
-        panic!("one assumed placement: {losses:?}");
+        panic!("one operation of unread operands: {losses:?}");
     };
-    assert!(assumed.message.contains("nx:feature-history:feature#text"));
+    assert!(incomplete.message.contains("TEXT"), "{incomplete:?}");
 }
 
 #[test]

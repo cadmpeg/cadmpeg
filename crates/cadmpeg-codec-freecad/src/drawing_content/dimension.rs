@@ -4,21 +4,24 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-use cadmpeg_ir::drawings::Drawing;
+use cadmpeg_ir::drawings::DrawingDefinition;
+use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::semantic_annotations::AnnotationDimensionKind as DimensionKind;
 use cadmpeg_ir::units::FiniteVector;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{property, Properties};
 use crate::brep::{
     parse_reference_payload, Tables, TextCurve, TextEdgeRepresentation, TextTShapeGeometry,
 };
 use crate::loss::FreecadLossCode;
+use crate::native::ObjectRecord;
 
 pub(super) fn transfer(
     ir: &mut cadmpeg_ir::CadIr,
+    objects: &[ObjectRecord],
     properties: &Properties<'_>,
     entries: &BTreeMap<String, View<'_>>,
     losses: &mut Vec<LossNote>,
@@ -28,12 +31,7 @@ pub(super) fn transfer(
     }) {
         return Ok(());
     }
-    let drawings = ir
-        .model
-        .drawings
-        .iter()
-        .map(|drawing| (drawing.object.as_str(), drawing))
-        .collect::<BTreeMap<_, _>>();
+    let measures = measure_views(ir, objects, properties)?;
     let sources = super::reference::Sources::new(
         &ir.geometry.curves,
         &ir.geometry.edges,
@@ -71,7 +69,7 @@ pub(super) fn transfer(
             );
             continue;
         };
-        let measured = match exact_reference(properties, owner, entries, &drawings, kind, &sources)
+        let measured = match exact_reference(&measures, properties, owner, entries, kind, &sources)
         {
             Ok(measured) => measured,
             Err(CodecError::ResourceLimit(error)) => return Err(CodecError::ResourceLimit(error)),
@@ -118,11 +116,81 @@ fn empty_cache(
 
 type ReferenceMeasurement = (FiniteReal, Vec<FiniteVector<2>>);
 
+struct MeasureView {
+    direction: cadmpeg_ir::units::NonzeroVector<3>,
+    x_direction: cadmpeg_ir::units::NonzeroVector<3>,
+    scale: Option<cadmpeg_ir::scalar::PositiveReal>,
+    position: Option<FiniteVector<2>>,
+    rotation: Option<f64>,
+}
+
+/// The `TechDraw::DrawViewPart` views by object, each with its stored place
+/// on the page. A view that a group or a clip lists is not placed on the
+/// page.
+fn measure_views(
+    ir: &cadmpeg_ir::CadIr,
+    objects: &[ObjectRecord],
+    properties: &Properties<'_>,
+) -> Result<BTreeMap<String, MeasureView>, CodecError> {
+    let parts = objects
+        .iter()
+        .filter(|object| object.type_name == "TechDraw::DrawViewPart")
+        .map(|object| object.id().as_str())
+        .collect::<BTreeSet<_>>();
+    let inside = ir
+        .model
+        .drawings
+        .iter()
+        .flat_map(|drawing| match &drawing.definition {
+            DrawingDefinition::ProjectionGroup(group) => group.items.as_slice(),
+            DrawingDefinition::Clip(clip) => clip.items.as_slice(),
+            _ => &[],
+        })
+        .map(|item| &item.drawing)
+        .collect::<BTreeSet<_>>();
+    let mut views = BTreeMap::new();
+    for drawing in &ir.model.drawings {
+        let DrawingDefinition::View(view) = &drawing.definition else {
+            continue;
+        };
+        let Some(object) = drawing.native_ref.as_ref().map(Identity::as_str) else {
+            continue;
+        };
+        let (Some(direction), Some(x_direction)) = (view.direction, view.x_direction) else {
+            continue;
+        };
+        if !parts.contains(object) {
+            continue;
+        }
+        let stored = |name: &str| -> Result<Option<f64>, CodecError> {
+            Ok(property(properties, object, name)?
+                .and_then(|property| property.values().first())
+                .and_then(|value| value.attributes.get("value"))
+                .and_then(|value| value.parse().ok()))
+        };
+        let position = stored("X")?
+            .zip(stored("Y")?)
+            .filter(|_| !inside.contains(&drawing.id))
+            .and_then(|(x, y)| FiniteVector::new([x, y]));
+        views.insert(
+            object.to_owned(),
+            MeasureView {
+                direction,
+                x_direction,
+                scale: view.scale,
+                position,
+                rotation: stored("Rotation")?.map(f64::to_radians),
+            },
+        );
+    }
+    Ok(views)
+}
+
 fn exact_reference(
+    measures: &BTreeMap<String, MeasureView>,
     properties: &Properties<'_>,
     owner: &str,
-    entries: &BTreeMap<String, View<'_>>,
-    drawings: &BTreeMap<&str, &Drawing>,
+    entries: &BTreeMap<String, cadmpeg_core::decode::View<'_>>,
     kind: &DimensionKind,
     sources: &super::reference::Sources<'_>,
 ) -> Result<Option<ReferenceMeasurement>, CodecError> {
@@ -168,13 +236,10 @@ fn exact_reference(
     let Some(object) = link.object() else {
         return Ok(None);
     };
-    let Some(view) = drawings.get(object) else {
+    let Some(view) = measures.get(object) else {
         return Ok(None);
     };
-    if view.runtime_type.as_deref() != Some("TechDraw::DrawViewPart") {
-        return Ok(None);
-    }
-    let rotation = view.rotation.map(cadmpeg_ir::scalar::Angle::get);
+    let rotation = view.rotation;
     if matches!(
         kind,
         DimensionKind::HorizontalDistance | DimensionKind::VerticalDistance
@@ -182,7 +247,7 @@ fn exact_reference(
     {
         return Ok(None);
     }
-    if !is_false(properties, view.object.as_str(), "Perspective")? {
+    if !is_false(properties, object, "Perspective")? {
         return Ok(None);
     }
     let Some(saved) = property(properties, owner, "SavedGeometry")? else {
@@ -236,7 +301,7 @@ fn exact_reference(
         };
         curves.push((curve, *parameter_range));
     }
-    let Some(source) = property(properties, view.object.as_str(), "Source")? else {
+    let Some(source) = property(properties, object, "Source")? else {
         return Ok(None);
     };
     let Some(owners) = source
@@ -251,7 +316,7 @@ fn exact_reference(
     else {
         return Ok(None);
     };
-    let Some(projection) = sources.project(view, &owners) else {
+    let Some(projection) = sources.project(&view.direction, &view.x_direction, &owners) else {
         return Ok(None);
     };
     if curves.len() != selectors.len()

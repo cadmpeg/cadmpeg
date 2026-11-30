@@ -28,7 +28,7 @@ use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};
 use cadmpeg_ir::design::ops::sketch::TextContent;
 use cadmpeg_ir::design::ops::surface::{
     BridgeEnd, CombineOperand, CurveDefinition, CurveFeature, Extend, Patch, PatchBounds,
-    PatchEdge, TextCurve, TextPlacement,
+    PatchEdge, TextCurve,
 };
 use cadmpeg_ir::design::ops::swept::{Extrude, Primitive, PrimitiveShape, Rib};
 use cadmpeg_ir::design::options::{
@@ -265,7 +265,7 @@ pub(super) fn state(
                     oblique: None,
                     filled: None,
                 },
-                placement: TextPlacement::Plane(unread_construction()),
+                placement: None,
             })))
         }
         Definition::Loft | Definition::CurveMesh | Definition::FreeformSurface => {

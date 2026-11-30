@@ -41,7 +41,6 @@ pub(super) struct Unread<'a> {
     native: Labels<'a>,
     unresolved: Labels<'a>,
     incomplete: Labels<'a>,
-    text_placements: Vec<&'a str>,
     sketch_entities: usize,
 }
 
@@ -59,10 +58,8 @@ impl<'a> Unread<'a> {
             _ if stated.operands != Operands::Read => self.incomplete.add(operation),
             _ => {}
         }
-        match &operation.definition {
-            Definition::Sketch(sketch) => self.sketch_entities += sketch.entities.len(),
-            Definition::TextCurve { .. } => self.text_placements.push(operation.id.as_str()),
-            _ => {}
+        if let Definition::Sketch(sketch) = &operation.definition {
+            self.sketch_entities += sketch.entities.len();
         }
     }
 
@@ -115,14 +112,6 @@ impl<'a> Unread<'a> {
             "The decoder does not read every operand of these NX feature operations",
             losses,
         );
-        if !self.text_placements.is_empty() {
-            losses.push(NxLossCode::FeatureTextPlacementAssumed.note(format!(
-                "The decoder reads no placement of {} NX text operation(s) and states each on a \
-                 plane, not along a curve: {}.",
-                self.text_placements.len(),
-                self.text_placements.join(", ")
-            )));
-        }
         if self.sketch_entities != 0 {
             losses.push(NxLossCode::SketchNativeSemantics.note(format!(
                 "{} NX sketch entit(ies) state their native class and no solved curve.",
