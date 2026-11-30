@@ -280,11 +280,13 @@ fn run_design(policy: &DecodePolicy) -> Result<(), CodecError> {
         .configurations
         .push(design_configuration("design", 0, Some(0), None));
     let parameters = super::project_parameters(&ctx, &histories)?;
+    let configurations = crate::test_support::design_read::configurations(&ir.model);
     let projection = super::project_configuration_design_states(
         &ctx,
         &mut ir,
         &parameters,
         crate::history::configuration::ConfigurationSources {
+            configurations: &configurations,
             histories: &histories,
             lanes: &[feature_input_lane("lane", Some("0"))],
             pmi_dimensions: &[],
@@ -437,6 +439,7 @@ fn run_spatial_ownership(policy: &DecodePolicy) -> Result<(), CodecError> {
     }
     let expected_read = crate::design_read::DesignRead {
         nodes: crate::test_support::design_read::nodes(&expected.model.features),
+        configurations: crate::test_support::design_read::configurations(&expected.model),
         configuration_nodes: crate::test_support::design_read::configuration_nodes(&expected.model),
         ..read.clone()
     };
@@ -1043,7 +1046,8 @@ fn configuration_slots_match_the_linear_lookup() {
         }
         configurations.push(configuration);
     }
-    let slots = super::ConfigurationSlots::new(&configurations);
+    let slots =
+        super::ConfigurationSlots::new(crate::arenas::configurations::slots(&configurations));
     for slot in 0..8 {
         assert_eq!(
             slots.index_for_slot(slot),
@@ -1082,6 +1086,7 @@ fn configuration_projection_cap_leaves_later_configurations_empty() -> Result<()
         .push(design_configuration("second", 1, Some(1), None));
     let parameters = super::project_parameters(&ctx, &histories)?;
     let sources = super::ConfigurationSources {
+        configurations: &crate::test_support::design_read::configurations(&base.model),
         histories: &histories,
         lanes: &lanes,
         pmi_dimensions: &[],

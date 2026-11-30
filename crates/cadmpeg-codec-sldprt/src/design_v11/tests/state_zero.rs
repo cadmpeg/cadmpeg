@@ -66,7 +66,7 @@ pub(super) fn project(
             &native.feature_histories,
             &[],
             &crate::resolved_features::datums::Datums::default(),
-            Vec::new(),
+            &crate::resolved_features::datums::Datums::default(),
             Hops::default(),
             super::objects(&native.feature_histories, &native.feature_input_lanes),
             ir.tolerances.angular.get(),
@@ -79,6 +79,7 @@ pub(super) fn project(
             outside_profile: outside,
             geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
+            configured: &[],
         },
         no_ids(),
     )

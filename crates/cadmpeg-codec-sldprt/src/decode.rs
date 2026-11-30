@@ -33,6 +33,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{AppearanceId, ProductDefinitionId, UnknownId};
 
+use crate::design_read::configurations::Configuration;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
@@ -855,12 +856,20 @@ pub(crate) fn append_design_losses(
         .iter()
         .map(|parameter| &parameter.id)
         .collect::<HashSet<_>>();
+    let needs_update = |configuration: &cadmpeg_ir::features::parameters::DesignConfiguration| {
+        let id = configuration.properties.get("id").map(String::as_str);
+        configuration_source_needs_update(
+            ir.source.as_ref(),
+            (id, configuration.ordinal),
+            configuration.source_index,
+        )
+    };
     let incomplete_configuration_feature_snapshots = ir
         .model
         .configurations
         .iter()
         .filter(|configuration| {
-            !configuration_source_needs_update(ir, configuration)
+            !needs_update(configuration)
                 && (configuration.feature_states.len() != feature_ids.len()
                     || configuration
                         .feature_states
@@ -873,7 +882,7 @@ pub(crate) fn append_design_losses(
         .configurations
         .iter()
         .filter(|configuration| {
-            !configuration_source_needs_update(ir, configuration)
+            !needs_update(configuration)
                 && (configuration.parameter_values.len() != parameter_ids.len()
                     || configuration
                         .parameter_values
@@ -2348,18 +2357,18 @@ pub(crate) fn append_design_losses(
     Ok(())
 }
 
+/// Whether the file flags the configuration of the `id` property `id`, the
+/// partition `source_index` and the place `ordinal` as needing a rebuild.
 pub(crate) fn configuration_source_needs_update(
-    ir: &CadIr,
-    configuration: &cadmpeg_ir::features::parameters::DesignConfiguration,
+    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    (id, ordinal): (Option<&str>, u32),
+    source_index: Option<u32>,
 ) -> bool {
-    let slot = configuration
-        .properties
-        .get("id")
+    let slot = id
         .and_then(|value| value.parse::<u32>().ok())
-        .or(configuration.source_index)
-        .unwrap_or(configuration.ordinal);
-    ir.source
-        .as_ref()
+        .or(source_index)
+        .unwrap_or(ordinal);
+    source
         .and_then(|source| {
             source
                 .attributes
@@ -3183,7 +3192,7 @@ fn partitions_given_up(parts: &[GivenUpPart]) -> BTreeSet<usize> {
 /// their manifest index where the scan read manifest rows, else by their
 /// source index.
 fn configurations_given_up(
-    ir: &CadIr,
+    configurations: &[Configuration],
     scan: &ContainerScan<'_>,
     partitions: &BTreeSet<usize>,
 ) -> BTreeSet<String> {
@@ -3191,8 +3200,7 @@ fn configurations_given_up(
         return BTreeSet::new();
     }
     let manifest = container::has_manifest_configuration_rows(scan);
-    ir.model
-        .configurations
+    configurations
         .iter()
         .filter(|configuration| {
             let index = if manifest {
@@ -4447,16 +4455,24 @@ fn build_ir(
     crate::resolved_features::sweeps::bind(&mut ir.model.features, sweeps, &mut pmi_losses);
     crate::history::bind::bind_bound_sketch_profiles(&mut ir.model.features, &read.sketches);
     crate::history::bind::order_features_for_regeneration(ctx, &mut ir.model.features)?;
-    let given_up_configurations = configurations_given_up(&ir, scan, &given_up_partitions);
+    let given_up_configurations =
+        configurations_given_up(&read.configurations, scan, &given_up_partitions);
     let active_given_up = container::active_configuration_index(scan)
         .is_some_and(|index| given_up_partitions.contains(&index));
     let (current_bodies, stored_bodies) =
         configuration_body_roles(&ir, &configuration_bodies, active_given_up);
     if solid {
-        assign_configuration_bodies(&mut ir, configuration_bodies, Some(scan))?;
+        assign_configuration_bodies(
+            &mut read.configurations,
+            ir.source.as_ref(),
+            configuration_bodies,
+            Some(scan),
+        )?;
     } else {
-        bind_active_configuration_partition(&mut ir);
+        bind_active_configuration_partition(&mut read.configurations, ir.source.as_ref());
     }
+    mark_active_configuration(&mut read.configurations, ir.source.as_ref());
+    crate::arenas::configurations::fill(&mut ir.model, &read.configurations);
     let (configuration_losses, configuration_points) =
         crate::history::configuration::project_configuration_sketch_states_with_cache(
             ctx,
@@ -4493,7 +4509,6 @@ fn build_ir(
             topology.output_sources(),
         )?;
     }
-    mark_active_configuration(&mut ir);
     crate::resolved_features::projections::project_unbound_cosmetic_thread_faces(
         ctx,
         &mut ir.model.features,
@@ -4534,7 +4549,8 @@ fn build_ir(
             ctx,
             scan,
             crate::appearance::visual_states::Inputs {
-                ir: &ir,
+                geometry: &ir.geometry,
+                read: &read,
                 histories: &histories,
                 lanes: &all_lanes,
                 faces: &brep.native_face_identities,
@@ -4550,7 +4566,7 @@ fn build_ir(
         pmi_dimensions,
     };
     if solid {
-        assign_native_configuration_indices(&ir, &mut native);
+        assign_native_configuration_indices(&read.configurations, &mut native);
     }
     crate::arenas::parameters::fill(&mut ir.model, &read);
     crate::arenas::sketches::fill(&mut ir.model, &read);
@@ -4841,7 +4857,12 @@ fn build_ir(
     }
     let mut annotations = annotation_builder.build();
     if solid {
-        crate::metadata::mass_properties::append(ctx, &mut ir, &mut pmi_losses)?;
+        crate::metadata::mass_properties::append(
+            ctx,
+            &mut ir,
+            &read.configurations,
+            &mut pmi_losses,
+        )?;
         let retained = crate::history::extrude_direction::retain_contradicted_directions(&mut ir);
         for extrusion in &retained.reversals {
             pmi_losses.push(SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
@@ -5190,8 +5211,11 @@ fn partition_bodies(
         .collect()
 }
 
-fn assign_native_configuration_indices(ir: &CadIr, native: &mut crate::native::SldprtNative) {
-    for configuration in &ir.model.configurations {
+fn assign_native_configuration_indices(
+    configurations: &[Configuration],
+    native: &mut crate::native::SldprtNative,
+) {
+    for configuration in configurations {
         let Some(native_ref) = configuration.native_ref.as_deref() else {
             continue;
         };
@@ -5698,22 +5722,20 @@ fn project_design_history(
         &semantic_projection,
         lanes,
     )?;
-    ir.model.configurations =
-        crate::history::project::project_configurations(&semantic_projection)?;
+    let configurations = crate::design_read::configurations::read(&semantic_projection)?;
+    crate::arenas::configurations::fill(&mut ir.model, &configurations);
     let mut parameter_projection = histories.to_vec();
     crate::resolved_features::direct_edits::enrich_history_move_face_translations(
         &mut parameter_projection,
         lanes,
     );
-    let configurations = ir
-        .model
-        .configurations
+    let selectors = configurations
         .iter()
-        .map(|configuration| (configuration.name.as_deref(), configuration.source_index))
+        .map(Configuration::selector)
         .collect::<Vec<_>>();
-    if let Some(active) = active_configuration_position(ir.source.as_ref(), &configurations) {
+    if let Some(active) = active_configuration_position(ir.source.as_ref(), &selectors) {
         if let Some((_, lane)) = crate::history::configuration::configuration_lane_assignments(
-            &ir.model.configurations,
+            configurations.iter().map(Configuration::slot),
             lanes,
         )
         .into_iter()
@@ -5739,6 +5761,7 @@ fn project_design_history(
         ir,
         &parameters,
         crate::history::configuration::ConfigurationSources {
+            configurations: &configurations,
             histories,
             lanes,
             pmi_dimensions,
@@ -5752,7 +5775,7 @@ fn project_design_history(
             crate::history::configuration::configuration_projection_capped_loss(
                 projection.unprojected,
                 crate::history::configuration::configuration_projection_work_limit(
-                    ir.model.configurations.len(),
+                    configurations.len(),
                     histories,
                 ),
             ),
@@ -5771,6 +5794,7 @@ fn project_design_history(
         read: DesignRead {
             nodes,
             configuration_nodes: projection.nodes,
+            configurations,
             parameters,
             values: projection.values,
             ..DesignRead::default()
@@ -5819,15 +5843,16 @@ fn complete_resolved_configuration_parameter_snapshots(read: &mut DesignRead) {
     }
 }
 
-fn mark_active_configuration(ir: &mut CadIr) {
-    let configurations = ir
-        .model
-        .configurations
+fn mark_active_configuration(
+    configurations: &mut [Configuration],
+    source: Option<&cadmpeg_ir::document::SourceMeta>,
+) {
+    let selectors = configurations
         .iter()
-        .map(|configuration| (configuration.name.as_deref(), configuration.source_index))
+        .map(Configuration::selector)
         .collect::<Vec<_>>();
-    let selected = active_configuration_position(ir.source.as_ref(), &configurations);
-    for (position, configuration) in ir.model.configurations.iter_mut().enumerate() {
+    let selected = active_configuration_position(source, &selectors);
+    for (position, configuration) in configurations.iter_mut().enumerate() {
         configuration.active = selected == Some(position);
     }
 }
@@ -6206,7 +6231,8 @@ fn sync_active_configuration_resolutions(ir: &mut CadIr) -> Result<(), cadmpeg_c
 }
 
 fn assign_configuration_bodies(
-    ir: &mut CadIr,
+    configurations: &mut Vec<Configuration>,
+    source: Option<&cadmpeg_ir::document::SourceMeta>,
     configuration_bodies: Vec<(usize, Vec<cadmpeg_ir::ids::BodyId>)>,
     scan: Option<&ContainerScan<'_>>,
 ) -> Result<(), CodecError> {
@@ -6224,7 +6250,7 @@ fn assign_configuration_bodies(
     }
 
     if let Some(scan) = scan.filter(|scan| container::has_manifest_configuration_rows(scan)) {
-        for configuration in &mut ir.model.configurations {
+        for configuration in &mut *configurations {
             let index = configuration
                 .name
                 .as_deref()
@@ -6242,9 +6268,7 @@ fn assign_configuration_bodies(
         }
     }
     let mut source_counts = BTreeMap::<u32, usize>::new();
-    for source_index in ir
-        .model
-        .configurations
+    for source_index in configurations
         .iter()
         .filter_map(|configuration| configuration.source_index)
     {
@@ -6254,7 +6278,7 @@ fn assign_configuration_bodies(
             source_counts.insert(source_index, 1);
         }
     }
-    for configuration in &mut ir.model.configurations {
+    for configuration in &mut *configurations {
         let Some(source_index) = configuration.source_index else {
             continue;
         };
@@ -6269,9 +6293,11 @@ fn assign_configuration_bodies(
         }
     }
     if !scan.is_some_and(container::has_manifest_configuration_rows) {
-        if let Some((active_index, position)) = bind_active_configuration_partition(ir) {
+        if let Some((active_index, position)) =
+            bind_active_configuration_partition(configurations, source)
+        {
             if let Some(bodies) = partition_map.remove(&active_index) {
-                ir.model.configurations[position].bodies = Some(
+                configurations[position].bodies = Some(
                     cadmpeg_ir::features::selections::DistinctMembers::try_from(bodies)?,
                 );
             }
@@ -6286,9 +6312,7 @@ fn assign_configuration_bodies(
             })
             .filter(|_| !source_counts.contains_key(&source_index))
             .map_or_else(|| format!("Config-{source_index}"), str::to_owned);
-        let ordinal = match ir
-            .model
-            .configurations
+        let ordinal = match configurations
             .iter()
             .map(|configuration| configuration.ordinal)
             .max()
@@ -6298,27 +6322,22 @@ fn assign_configuration_bodies(
             })?,
             None => 0,
         };
-        ir.model
-            .configurations
-            .push(cadmpeg_ir::features::parameters::DesignConfiguration {
-                id: cadmpeg_ir::features::ConfigurationId::compose(
-                    &cadmpeg_ir::identity_namespace!("sldprt", "model", "configuration"),
-                    cadmpeg_ir::identity_key!("partition:").then(source_index),
-                ),
-                ordinal,
-                active: false,
-                source_index: Some(source_index),
-                name: name.into(),
-                material: None,
-                properties: std::collections::BTreeMap::new(),
-                bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                    bodies,
-                )?),
-                parameter_values: std::collections::BTreeMap::new(),
-                parameter_overrides: BTreeMap::new(),
-                feature_states: std::collections::BTreeMap::new(),
-                native_ref: None,
-            });
+        configurations.push(Configuration {
+            id: cadmpeg_ir::features::ConfigurationId::compose(
+                &cadmpeg_ir::identity_namespace!("sldprt", "model", "configuration"),
+                cadmpeg_ir::identity_key!("partition:").then(source_index),
+            ),
+            ordinal,
+            active: false,
+            source_index: Some(source_index),
+            name: name.into(),
+            material: None,
+            properties: std::collections::BTreeMap::new(),
+            bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::try_from(
+                bodies,
+            )?),
+            native_ref: None,
+        });
     }
     Ok(())
 }
@@ -6326,29 +6345,26 @@ fn assign_configuration_bodies(
 /// Bind the active partition to the configuration the document selects as
 /// active, by its name or as the lone configuration without an index, when
 /// no configuration holds that partition, without inferring body membership.
-fn bind_active_configuration_partition(ir: &mut CadIr) -> Option<(u32, usize)> {
-    let active_index = ir
-        .source
-        .as_ref()
+fn bind_active_configuration_partition(
+    configurations: &mut [Configuration],
+    source: Option<&cadmpeg_ir::document::SourceMeta>,
+) -> Option<(u32, usize)> {
+    let active_index = source
         .and_then(|source| source.attributes.get("active_parasolid_block"))
         .and_then(|section| crate::container::configuration_index(section))
         .and_then(|index| u32::try_from(index).ok())?;
-    if ir
-        .model
-        .configurations
+    if configurations
         .iter()
         .any(|configuration| configuration.source_index == Some(active_index))
     {
         return None;
     }
-    let selectors = ir
-        .model
-        .configurations
+    let selectors = configurations
         .iter()
-        .map(|configuration| (configuration.name.as_deref(), configuration.source_index))
+        .map(Configuration::selector)
         .collect::<Vec<_>>();
-    let position = active_configuration_position(ir.source.as_ref(), &selectors)?;
-    if ir.model.configurations[position].source_index.is_some() {
+    let position = active_configuration_position(source, &selectors)?;
+    if configurations[position].source_index.is_some() {
         return None;
     }
 
@@ -6356,7 +6372,7 @@ fn bind_active_configuration_partition(ir: &mut CadIr) -> Option<(u32, usize)> {
     // the partition identity even when that block yielded no decoded body
     // list. Body membership remains unresolved until a decoded partition
     // supplies its body identities.
-    ir.model.configurations[position].source_index = Some(active_index);
+    configurations[position].source_index = Some(active_index);
     Some((active_index, position))
 }
 

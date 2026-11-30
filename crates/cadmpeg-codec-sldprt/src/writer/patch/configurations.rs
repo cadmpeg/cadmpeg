@@ -250,10 +250,12 @@ impl Patcher<'_> {
             .find(|feature| feature.id == *owner)?
             .native_ref
             .as_deref()?;
-        let (_, lane_index) =
-            configuration_lane_assignments(&model.configurations, &self.native.feature_input_lanes)
-                .into_iter()
-                .find(|(index, _)| model.configurations[*index].id == *configuration)?;
+        let (_, lane_index) = configuration_lane_assignments(
+            crate::arenas::configurations::slots(&model.configurations),
+            &self.native.feature_input_lanes,
+        )
+        .into_iter()
+        .find(|(index, _)| model.configurations[*index].id == *configuration)?;
         let lane = &self.native.feature_input_lanes[lane_index];
         let names = lane
             .names

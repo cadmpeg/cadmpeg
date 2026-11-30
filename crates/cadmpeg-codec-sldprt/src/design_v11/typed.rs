@@ -12,11 +12,12 @@ use cadmpeg_ir::design::parameter::DimensionDisplay;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::tessellation::Tessellation;
+use cadmpeg_ir::topology::Unstated;
 
 use super::names::{Names, Persistent};
 use super::parameters::Entries;
@@ -53,6 +54,8 @@ pub(super) struct Typed<'a> {
     pub(super) sketch_notes: Vec<LossNote>,
     /// The notes of the operations stated from their records.
     pub(super) operations: Vec<LossNote>,
+    /// The features as the lane of each configuration states them.
+    pub(super) configured: Vec<(ConfigurationId, Vec<Feature>)>,
     /// The fields of features whose value no record stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
 }
@@ -67,6 +70,8 @@ pub(super) struct Scope<'a> {
     /// The current geometry.
     pub(super) geometry: &'a Topology,
     pub(super) linear: f64,
+    /// The lane of each configuration, and what is read from it.
+    pub(super) configured: &'a [(ConfigurationId, Read<'a>)],
 }
 
 /// Type the sketches, then the other operations, of `timeline`.
@@ -109,7 +114,7 @@ pub(super) fn project<'a>(
         .enumerate()
         .map(|(index, feature)| (feature.id.clone(), index))
         .collect();
-    let context = swept::Context {
+    let mut context = swept::Context {
         read,
         entries,
         names: &names,
@@ -129,7 +134,21 @@ pub(super) fn project<'a>(
         solid: Evidence::new(scope.geometry, tessellations),
         outside_profile: scope.outside_profile,
     };
+    let untyped = timeline.features.clone();
     let operations = ops::project(&mut timeline.features, &context);
+    let mut configured = Vec::new();
+    for (configuration, read) in scope.configured {
+        context.read = read;
+        let mut features = untyped.clone();
+        let stated = ops::project(&mut features, &context);
+        let unread = stated.unread_datums().collect::<HashSet<_>>();
+        for feature in &mut features {
+            if unread.contains(&feature.id) {
+                feature.unstated = Some(Unstated::Members);
+            }
+        }
+        configured.push((configuration.clone(), features));
+    }
     let mut bound = HashMap::<ParameterId, Option<ValueKind>>::new();
     let quantities = sketches
         .bound
@@ -167,6 +186,7 @@ pub(super) fn project<'a>(
         dimension_circles,
         sketch_notes,
         operations: notes,
+        configured,
         inferred: operations.inferred,
     })
 }

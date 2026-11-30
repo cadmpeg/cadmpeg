@@ -374,6 +374,7 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
         &mut decoded,
         &[],
         crate::history::configuration::ConfigurationSources {
+            configurations: &crate::test_support::design_read::configurations(&ir.model),
             histories: &native.feature_histories,
             lanes: &native.feature_input_lanes,
             pmi_dimensions: &[],

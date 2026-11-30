@@ -60,7 +60,9 @@ use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
+use crate::design_read::configurations::{of_record, Configuration};
 use crate::design_read::DesignRead;
+use crate::history::configuration::configuration_lane_assignments;
 use crate::loss::{NamedCount, SldprtLossCode};
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::assembly::ConfigurationMaps;
@@ -243,11 +245,31 @@ pub(crate) fn project(
         }),
     );
     entries.hold(&readings);
-    let configured = configuration_datums
-        .iter()
-        .filter(|(configuration, _)| configurations.active.as_ref() != Some(configuration))
-        .map(|(_, datums)| datums)
-        .collect();
+    let mut configured = Vec::new();
+    for (configuration, lane) in
+        configuration_lane_assignments(read.configurations.iter().map(Configuration::slot), lanes)
+    {
+        let id = &read.configurations[configuration].id;
+        let Some((_, own)) = configuration_datums.iter().find(|(stated, _)| stated == id) else {
+            continue;
+        };
+        let lane = &lanes[lane..=lane];
+        configured.push((
+            id.clone(),
+            read::Read::new(
+                histories,
+                lane,
+                own,
+                datums,
+                read::selections::Hops::read(lane, scan, persistent, active),
+                read::objects::Objects::read(ctx, histories, lane, form_padding, witnessed)?,
+                ir.tolerances.angular.get(),
+            ),
+        ));
+    }
+    if configured.len() < 2 {
+        configured.clear();
+    }
     let typed = typed::project(
         &ir.model.tessellations,
         read,
@@ -255,7 +277,7 @@ pub(crate) fn project(
             histories,
             lanes,
             datums,
-            configured,
+            datums,
             read::selections::Hops::read(lanes, scan, persistent, active),
             read::objects::Objects::read(ctx, histories, lanes, form_padding, witnessed)?,
             ir.tolerances.angular.get(),
@@ -268,6 +290,7 @@ pub(crate) fn project(
             outside_profile,
             geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
+            configured: &configured,
         },
         persistent,
     )?;
@@ -335,8 +358,13 @@ pub(crate) fn project(
     losses.extend(parameter_losses);
     losses.extend(configurations::unread_states(
         &configurations,
-        &ir.model.configurations,
         &timeline.features,
+    ));
+    losses.extend(configurations::definitions::project(
+        &mut configurations,
+        &mut timeline.features,
+        &typed.configured,
+        read,
     ));
     let (mut containers, current, unproduced, table, states, between) = if listed {
         let id = container_id(cadmpeg_ir::identity_key!("timeline"));
@@ -366,8 +394,8 @@ pub(crate) fn project(
             .iter()
             .find(|configuration| Some(&configuration.id) == configurations.active.as_ref())
             .and_then(|configuration| configuration.native_ref.as_deref())
-            .and_then(|id| states::model_configuration(ir, id))
-            .is_some_and(|native| crate::decode::configuration_source_needs_update(ir, native));
+            .and_then(|id| of_record(&read.configurations, id))
+            .is_some_and(|native| native.needs_update(ir.source.as_ref()));
         let current = (!bodies.is_empty())
             .then(|| current_state(at.clone(), bodies.clone(), tip, stale))
             .into_iter()
@@ -387,6 +415,7 @@ pub(crate) fn project(
             features: &timeline.features,
             configurations: &configurations.records,
             active: configurations.active.as_ref(),
+            stored: &read.configurations,
             current: &bodies,
             given_up: given_up_configurations,
         };
@@ -571,7 +600,9 @@ pub(crate) fn state_current_model(
     bodies: Vec<BodyId>,
 ) -> Result<BTreeMap<String, ConfigurationId>, CodecError> {
     let retired = if tree::has_members(histories) {
-        let Ok(retired) = ctx.run_part(|| states::retired_records(ctx, ir, histories, &bodies))?
+        let Ok(retired) = ctx.run_part(|| {
+            states::retired_records(ctx, ir, &read.configurations, histories, &bodies)
+        })?
         else {
             return Ok(BTreeMap::new());
         };

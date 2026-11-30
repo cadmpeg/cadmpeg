@@ -6,7 +6,6 @@ use crate::records::{Feature, FeatureContent, FeatureHistory};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::features::direct_edit::SplitFaceTool;
-use cadmpeg_ir::features::parameters::DesignConfiguration;
 use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::{
     ConfigurationId, FeatureDefinition, FeatureId, FeatureOperation, FeatureSourceContent,
@@ -732,37 +731,6 @@ pub(crate) fn neutral_configuration_id(native_id: &str) -> Result<ConfigurationI
         EncodedNativeKey(key)
     ))
     .map_err(|_| CodecError::malformed("invalid SLDPRT configuration ID"))
-}
-
-/// Project decoded native configurations into neutral design configurations.
-pub(crate) fn project_configurations(
-    histories: &[FeatureHistory],
-) -> Result<Vec<DesignConfiguration>, CodecError> {
-    let mut projected = Vec::new();
-    for history in histories {
-        for configuration in &history.configurations {
-            let id = neutral_configuration_id(&configuration.id)?;
-            let properties = configuration.properties.clone();
-            let material = configuration.material.clone();
-            let native_ref = configuration.id.clone();
-            let name = configuration.name.clone();
-            projected.push(DesignConfiguration {
-                id,
-                ordinal: configuration.ordinal,
-                active: false,
-                source_index: configuration.partition_index(),
-                name: Some(name),
-                material,
-                properties,
-                bodies: None,
-                parameter_values: BTreeMap::new(),
-                feature_states: BTreeMap::new(),
-                parameter_overrides: BTreeMap::new(),
-                native_ref: Some(native_ref),
-            });
-        }
-    }
-    Ok(projected)
 }
 
 /// Project every native feature dimension into the neutral parameter arena.

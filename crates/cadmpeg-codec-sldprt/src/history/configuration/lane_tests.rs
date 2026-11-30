@@ -75,7 +75,10 @@ fn unresolved_configuration_body_membership_reuses_model_surface_carriers() {
         ..design_configuration("unresolved", 0, Some(0), None)
     });
 
-    assert_eq!(configuration_surface_carriers(&ir, 0), ir.geometry.surfaces,);
+    assert_eq!(
+        configuration_surface_carriers(&ir, ir.model.configurations[0].bodies.as_deref()),
+        ir.geometry.surfaces,
+    );
 }
 
 #[test]
@@ -98,7 +101,10 @@ fn resolved_empty_configuration_body_membership_has_no_surface_carriers() {
         .configurations
         .push(design_configuration("empty", 0, Some(0), None));
 
-    assert!(configuration_surface_carriers(&ir, 0).is_empty());
+    assert!(
+        configuration_surface_carriers(&ir, ir.model.configurations[0].bodies.as_deref())
+            .is_empty()
+    );
 }
 
 #[test]

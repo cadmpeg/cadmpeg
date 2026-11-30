@@ -43,6 +43,11 @@ pub(super) struct Out {
 }
 
 impl Out {
+    /// The datums whose record states no geometry that the decoder reads.
+    pub(super) fn unread_datums(&self) -> impl Iterator<Item = &FeatureId> {
+        self.datums.unread.iter().map(|(feature, _)| feature)
+    }
+
     pub(super) fn notes(&self) -> Vec<LossNote> {
         let mut notes = self.datums.notes();
         notes.extend(self.extrudes.notes());

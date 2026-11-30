@@ -7,6 +7,7 @@ use crate::design_read::parameters::ParameterValue as Stored;
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
+use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
@@ -479,65 +480,119 @@ fn disjoint_lane_names_share_the_combined_parameter_identities() {
 }
 
 /// Each configuration that is not active is named for its unread
-/// suppression, and each feature whose decoded definition there differs from
-/// the active configuration's is named for its unstated definition.
+/// suppression.
 #[test]
-fn configurations_that_are_not_active_name_their_unread_suppression_and_definitions() {
-    use cadmpeg_ir::features::parameters::{ConfigurationEvaluation, ConfigurationFeatureState};
-    use cadmpeg_ir::features::selections::DistinctMembers;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, UnresolvedFamily};
-
+fn configurations_that_are_not_active_name_their_unread_suppression() {
     let ir = with_configured_radius("30mm", &[0.025, 0.050, 0.025]);
-    let round = feature_named(&ir, "Round1");
-    let state = |family| ConfigurationFeatureState {
-        evaluation: ConfigurationEvaluation::Active {
-            outputs: DistinctMembers::default(),
-        },
-        dependencies: DistinctMembers::default(),
-        definition: FeatureDefinition::Operation(FeatureOperation::Unresolved { family }),
-    };
-    let mut decoded = ir.model.configurations.clone();
-    for configuration in &mut decoded {
-        let family = match configuration.name.as_deref() {
-            Some("Large") => UnresolvedFamily::Cone,
-            _ => UnresolvedFamily::Cylinder,
-        };
-        configuration
-            .feature_states
-            .insert(round.id.clone(), state(family));
-    }
     let configurations = crate::design_v11::configurations::Configurations {
         records: ir.design.configurations.clone(),
         active: Some(named(&ir, "Default").id.clone()),
     };
-    let notes = crate::design_v11::configurations::unread_states(
+    let round = feature_named(&ir, "Round1");
+    let note = crate::design_v11::configurations::unread_states(
         &configurations,
-        &decoded,
         std::slice::from_ref(round),
+    )
+    .unwrap();
+    assert_eq!(
+        note.code,
+        SldprtLossCode::DesignConfigurationSuppressionUnread.kind()
     );
-    let message = |code: SldprtLossCode| {
-        let [note] = notes
-            .iter()
-            .filter(|note| note.code == code.kind())
-            .collect::<Vec<_>>()[..]
-        else {
-            panic!("one note: {notes:#?}");
-        };
-        note.message.clone()
-    };
     let (large, twin) = (&named(&ir, "Large").id, &named(&ir, "Twin").id);
-    let suppression = message(SldprtLossCode::DesignConfigurationSuppressionUnread);
     assert!(
-        suppression.starts_with("2 configurations")
-            && suppression.ends_with(&format!("{}, {}", large.as_str(), twin.as_str())),
-        "{suppression}"
+        note.message.starts_with("2 configurations")
+            && note
+                .message
+                .ends_with(&format!("{}, {}", large.as_str(), twin.as_str())),
+        "{note:#?}"
     );
-    let definition = message(SldprtLossCode::DesignConfigurationDefinitionUnstated);
-    assert!(
-        definition.starts_with("1 features")
-            && definition.ends_with(&format!("{} in {}", round.id.as_str(), large.as_str())),
-        "{definition}"
+}
+
+/// A configuration states the definition that its lane states otherwise than
+/// the active one's, and is named where the decoder does not read all of it
+/// or the base does not state what the active one's lane states.
+#[test]
+fn a_configuration_states_the_definition_that_its_lane_states() {
+    use cadmpeg_ir::design::feature::{FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::topology::Unstated;
+
+    let ir = with_configured_radius("30mm", &[0.025, 0.050, 0.025]);
+    let round = feature_named(&ir, "Round1").clone();
+    let base = Feature {
+        unstated: None,
+        definition: FeatureDefinition {
+            operation: crate::design_v11::operation::origin(),
+            ..round.definition.clone()
+        },
+        ..round
+    };
+    let other = Feature {
+        definition: FeatureDefinition {
+            operation: FeatureOperation::Datum(Box::new(cadmpeg_ir::design::ops::datum::Datum {
+                element: cadmpeg_ir::design::ops::datum::DatumElement::Points(Vec::new()),
+                link: None,
+                native_options: cadmpeg_ir::design::options::NativeOptions::new(),
+                source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
+            })),
+            ..base.definition.clone()
+        },
+        ..base.clone()
+    };
+    let unread = Feature {
+        unstated: Some(Unstated::Members),
+        ..other.clone()
+    };
+    let project = |active: &Feature, own: &Feature| {
+        let mut configurations = crate::design_v11::configurations::Configurations {
+            records: ir.design.configurations.clone(),
+            active: Some(named(&ir, "Default").id.clone()),
+        };
+        for record in &mut configurations.records {
+            record.overrides = Overrides::default();
+        }
+        let stated = [("Default", active), ("Large", own), ("Twin", active)]
+            .map(|(name, feature)| (named(&ir, name).id.clone(), vec![feature.clone()]));
+        let note = crate::design_v11::configurations::definitions::project(
+            &mut configurations,
+            &mut [base.clone()],
+            &stated,
+            &crate::design_read::DesignRead::default(),
+        );
+        let overrides = configurations
+            .records
+            .into_iter()
+            .flat_map(|record| {
+                let id = record.id;
+                let features = record.overrides.features.into_values();
+                features.map(move |state| (id.clone(), state.definition))
+            })
+            .collect::<Vec<_>>();
+        (overrides, note.map(|note| note.message))
+    };
+    let large = &named(&ir, "Large").id;
+    assert_eq!(
+        project(&base, &other),
+        (vec![(large.clone(), Some(other.definition.clone()))], None)
     );
+    assert_eq!(project(&base, &base), (Vec::new(), None));
+    assert_eq!(project(&other, &other), (Vec::new(), None));
+    for (active, own) in [(&base, &unread), (&other, &base_moved(&base))] {
+        let (overrides, message) = project(active, own);
+        assert!(overrides.is_empty(), "{overrides:#?}");
+        let message = message.unwrap();
+        assert!(
+            message.starts_with("1 features")
+                && message.ends_with(&format!("{} in {}", base.id.as_str(), large.as_str())),
+            "{message}"
+        );
+    }
+}
+
+/// `feature` with an operation that neither it nor its configurations state.
+fn base_moved(feature: &Feature) -> Feature {
+    let mut moved = feature.clone();
+    moved.definition.refine = Some(true);
+    moved
 }
 
 /// A configuration is restated without its custom properties, and one other

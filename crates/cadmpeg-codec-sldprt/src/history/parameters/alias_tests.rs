@@ -478,7 +478,10 @@ fn stored_configuration_id_precedes_ordinal_fallback() {
     let lanes = [feature_input_lane("lane", Some("1"))];
 
     assert_eq!(
-        configuration_lane_assignments(&configurations, &lanes),
+        configuration_lane_assignments(
+            crate::arenas::configurations::slots(&configurations),
+            &lanes
+        ),
         [(0, 0)]
     );
 }

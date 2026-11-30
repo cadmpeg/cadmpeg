@@ -14,6 +14,7 @@ use cadmpeg_ir::sketches as arena;
 
 use std::collections::HashMap;
 
+use crate::design_read::configurations::Configuration;
 use crate::design_read::nodes::{Node, Plane, PlaneReference, Profile, Role};
 use crate::design_read::relations::{
     SketchConstraint, SketchConstraintDefinitionInput as Kind, SketchCoordinateAxis, SketchLocus,
@@ -40,6 +41,7 @@ pub(crate) fn read(model: &Model) -> DesignRead {
     DesignRead {
         nodes: nodes(&model.features),
         configuration_nodes: configuration_nodes(model),
+        configurations: configurations(model),
         sketches: model.sketches.iter().map(sketch).collect(),
         sketch_entities: model.sketch_entities.iter().map(entity).collect(),
         sketch_constraints: model.sketch_constraints.iter().map(constraint).collect(),
@@ -452,6 +454,25 @@ pub(crate) fn nodes(features: &[Feature]) -> Vec<Node> {
 }
 
 /// The nodes that the feature states of each configuration of `model` state.
+/// What the decode read of the configurations of `model`.
+pub(crate) fn configurations(model: &Model) -> Vec<Configuration> {
+    model
+        .configurations
+        .iter()
+        .map(|filled| Configuration {
+            id: filled.id.clone(),
+            ordinal: filled.ordinal,
+            active: filled.active,
+            source_index: filled.source_index,
+            name: filled.name.clone(),
+            material: filled.material.clone(),
+            properties: filled.properties.clone(),
+            bodies: filled.bodies.clone(),
+            native_ref: filled.native_ref.clone(),
+        })
+        .collect()
+}
+
 pub(crate) fn configuration_nodes(model: &Model) -> HashMap<ConfigurationId, Vec<Node>> {
     let base = nodes(&model.features);
     model

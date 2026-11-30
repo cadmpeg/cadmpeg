@@ -70,11 +70,13 @@ fn run_design(policy: &DecodePolicy) -> Result<(), CodecError> {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy)?;
     let mut ir = model();
     let features = ir.model.features.clone();
+    let configurations = crate::test_support::design_read::configurations(&ir.model);
     super::super::project_configuration_design_states(
         &ctx,
         &mut ir,
         &[],
         crate::history::configuration::ConfigurationSources {
+            configurations: &configurations,
             histories: &[],
             lanes: &[feature_input_lane("lane", Some("0"))],
             pmi_dimensions: &[],
