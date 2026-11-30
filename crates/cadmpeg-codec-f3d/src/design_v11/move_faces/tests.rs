@@ -49,7 +49,7 @@ fn stated(rows: [[f64; 4]; 4], table: &[u32]) -> (MoveFaces, bool, usize) {
             DesignOperandRole::ROLE_0X10,
         )])
         .stated();
-    let FeatureOperation::MoveFaces(moved) = stated.operation else {
+    let FeatureOperation::MoveFaces(ref moved) = stated.operation else {
         panic!("expected a face move")
     };
     (*moved, stated.marked, stated.losses.len())
@@ -77,7 +77,7 @@ fn a_pure_translation_states_its_direction_and_distance_in_millimetres() {
     else {
         panic!("expected one translation")
     };
-    let direction = direction.resolved.expect("resolved direction").get();
+    let direction = *direction.resolved.expect("resolved direction").as_raw();
     assert!((direction.x - 0.6).abs() < 1e-12 && (direction.y - 0.8).abs() < 1e-12);
     assert!(direction.z.abs() < 1e-12);
     assert!((distance.get() - 5.0).abs() < 1e-9);
@@ -105,7 +105,7 @@ fn a_quarter_turn_about_a_line_states_its_axis_and_angle() {
         panic!("expected one rotation")
     };
     let axis = axis.resolved.as_ref().expect("resolved axis");
-    let direction = axis.direction.get();
+    let direction = *axis.direction.as_raw();
     assert!(direction.x.abs() < 1e-12 && direction.y.abs() < 1e-12);
     assert!((direction.z.abs() - 1.0).abs() < 1e-12);
     assert!((angle.get().abs() - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
@@ -167,7 +167,7 @@ fn an_unmarked_group_leaves_the_faces_unread() {
             DesignOperandRole::ROLE_0X10,
         )])
         .stated();
-    let FeatureOperation::MoveFaces(moved) = stated.operation else {
+    let FeatureOperation::MoveFaces(ref moved) = stated.operation else {
         panic!("expected a face move")
     };
     assert!(matches!(moved.faces.picks, Picks::Unread));
@@ -216,7 +216,7 @@ fn the_faces_that_the_history_selects_are_the_moved_faces_with_their_geometry() 
             },
         })
         .stated();
-    let FeatureOperation::MoveFaces(moved) = stated.operation else {
+    let FeatureOperation::MoveFaces(ref moved) = stated.operation else {
         panic!("expected a face move")
     };
     let picks = crate::design_v11::body::tests::picks(&moved.faces);
