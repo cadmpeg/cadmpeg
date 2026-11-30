@@ -3130,11 +3130,13 @@ mod tests {
         assert!(ir.process.operations.is_empty());
         assert!(!ir.scope().process);
         assert_valid_document(ir);
-        assert!(decoded
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("design body")));
+        assert!(decoded.report().losses.iter().any(|loss| {
+            loss.message.contains("design body")
+                && loss.code
+                    == crate::loss::FreecadLossCode::ProcessOperandNotTransferred
+                        .note("")
+                        .code
+        }));
     }
 
     #[test]
