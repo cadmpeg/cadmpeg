@@ -834,7 +834,7 @@ where
                                     && WidthCodedToken::new(rec.width(), rec.header_token())
                                         .ok()
                                         .and_then(WidthCodedToken::compact_operand)
-                                        .is_some()
+                                        .is_some_and(|op| op.value() > 0)
                             },
                         )
                     })?

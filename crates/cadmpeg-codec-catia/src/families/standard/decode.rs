@@ -1656,11 +1656,9 @@ fn standard_population_selections(
     for (layout, _) in &pairs.rest {
         vertex_counts.push(layout.vertex_count);
     }
-    let mut paired_rosters = crate::families::standard::records::pair_standard_vertex_rosters(
-        &scan.data,
-        &vertex_counts,
-    )
-    .into_iter();
+    let mut paired_rosters =
+        crate::families::standard::records::pair_standard_vertex_rosters(brep, &vertex_counts)
+            .into_iter();
     let select = |(layout, population): (
         fbb::FbbPopulationLayout,
         crate::families::standard::records::StandardSurfacePopulation,
@@ -2108,7 +2106,10 @@ fn try_decode_standard_population(
     let points = vertex_points.unwrap_or_default();
     let vertex_roster = match selection {
         Some(selection) => selection.vertex_roster.clone(),
-        None => crate::families::standard::records::standard_vertex_roster(&scan.data, points.len()),
+        None => crate::families::standard::records::standard_vertex_roster(brep, points.len())
+            .or_else(|| {
+                crate::families::standard::records::standard_vertex_roster(&scan.data, points.len())
+            }),
     };
     let face_count = if let Some(selection) = selection {
         selection.records.len()

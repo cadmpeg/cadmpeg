@@ -694,10 +694,10 @@ fn fbb_topology_requires_one_u16_delimiter_family() {
 }
 
 #[test]
-fn fbb_edge_tables_admit_consistent_colored_and_styled_u16_delimiters() {
+fn fbb_edge_tables_reject_widened_byte2_or_nonzero_tail_u16_delimiters() {
     for delimiter in [
         [0x10, 0x94, 0x04, 0xff, 0xff, 0xea, 0xea, 0xea],
-        [0x10, 0x74, 0x07, 0xff, 0xff, 0xea, 0xea, 0xea],
+        [0x10, 0x74, 0x07, 0xff, 0xff, 0x00, 0x00, 0x00],
     ] {
         let mut bytes = Vec::new();
         for (kind, rows) in [
@@ -714,12 +714,7 @@ fn fbb_edge_tables_admit_consistent_colored_and_styled_u16_delimiters() {
             bytes.extend_from_slice(&delimiter);
         }
         bytes.extend_from_slice(&[0x01, 0x06, 0]);
-        let (rows, _, vertex_header, width) =
-            crate::families::standard::fbb::parse_fbb_edge_tables(&bytes, 0)
-                .expect("consistent colored FBB delimiter parses");
-        assert_eq!(rows.len(), 4);
-        assert_eq!(width, 2);
-        assert_eq!(&bytes[vertex_header..vertex_header + 2], &[0x01, 0x06]);
+        assert!(crate::families::standard::fbb::parse_fbb_edge_tables(&bytes, 0).is_none());
     }
 }
 

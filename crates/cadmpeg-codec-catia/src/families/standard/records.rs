@@ -33,11 +33,11 @@ use crate::math::unit_vector;
 /// a false binary64 Z component when the carrier stores only the Z sign.
 const F32_UNIT_NORM2_ROUNDING_TOLERANCE: f64 = 4.0 * 0.000_000_119_209_289_550_781_25;
 
-/// The standard-nested plane bounds record. Its three-byte tag is the bridge to
+/// The standard-nested plane bounds record. Its four-byte tag is the bridge to
 /// the matching `SurfacicReps` plane marker.
 #[derive(Debug, Clone)]
 pub(super) struct PlaneParams {
-    /// The little-endian u24 carrier tag.
+    /// The little-endian u32 carrier tag.
     pub(super) target: u32,
     /// Bounding-sphere center, which lies on the plane and fixes its origin.
     pub(super) origin: FinitePoint3,
@@ -124,7 +124,7 @@ impl AnalyticSurfaceKind {
 pub(crate) struct SurfacePrefix {
     /// Offset of the `00 33 <kind>` signature within the BREP stream.
     pub(super) pos: usize,
-    /// The little-endian u24 tag that identifies this carrier.
+    /// The little-endian u32 tag that identifies this carrier.
     pub(super) target: u32,
     /// The kind byte (`0x32`..=`0x38`).
     pub(super) kind: AnalyticSurfaceKind,
@@ -139,7 +139,7 @@ pub(super) enum StandardSurfaceRecord {
     Freeform {
         /// Record byte offset.
         pos: usize,
-        /// Little-endian u24 carrier tag.
+        /// Little-endian u32 carrier tag.
         tag: u32,
         /// Trimmed-face spatial bounds stored in the roster core.
         bounds: StandardFaceBounds,
@@ -280,8 +280,7 @@ fn standard_surface_record_table(brep: &[u8]) -> StandardSurfaceRecordTable {
         None => 0..0,
     };
     for pos in candidate_positions {
-        if brep.get(pos + freeform_core::ZERO_RUN + 1..pos + freeform_core::BOUNDS) != Some(&[0, 0])
-        {
+        if brep.get(pos + freeform_core::ZERO_RUN..pos + freeform_core::BOUNDS) != Some(&[0, 0]) {
             continue;
         }
         while next_analytic
@@ -561,8 +560,7 @@ fn all_standard_vertex_rosters(source: &[u8]) -> Vec<Vec<u32>> {
     let mut position = 0usize;
     while position + vertex_roster::LEN <= source.len() {
         if source[position + vertex_roster::MARKER] != 0x54
-            || source[position + vertex_roster::ZERO_RUN + 1..position + vertex_roster::LEN]
-                != [0, 0]
+            || source[position + vertex_roster::ZERO_RUN..position + vertex_roster::LEN] != [0, 0]
         {
             position += 1;
             continue;
@@ -571,8 +569,7 @@ fn all_standard_vertex_rosters(source: &[u8]) -> Vec<Vec<u32>> {
         let mut identities = Vec::new();
         while position + vertex_roster::LEN <= source.len()
             && source[position + vertex_roster::MARKER] == 0x54
-            && source[position + vertex_roster::ZERO_RUN + 1..position + vertex_roster::LEN]
-                == [0, 0]
+            && source[position + vertex_roster::ZERO_RUN..position + vertex_roster::LEN] == [0, 0]
         {
             let Some(identity) = View::u32_le_at(source, position + vertex_roster::TAG) else {
                 break;
@@ -657,7 +654,7 @@ pub(super) fn pair_standard_vertex_rosters(
 }
 
 /// Locate complete analytic surface records by the strict 5-byte template
-/// `[target_u24 le][00][prebyte] 00 33 <kind>` ([spec §5.8](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#58-analytic-surface-records-in-surfacicreps)). The strict template
+/// `[target_u32 le][prebyte] 00 33 <kind>` ([spec §5.8](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#58-analytic-surface-records-in-surfacicreps)). The strict template
 /// rejects collisional `00 33` matches inside other binary data. FV-08 fixes
 /// the record length and requires the terminal face-sense byte.
 pub(crate) fn surface_prefixes(brep: &[u8]) -> Vec<SurfacePrefix> {
@@ -760,13 +757,13 @@ pub(super) enum StandardCurveGeometry {
 }
 
 /// One row of the standard positional edge-support/incidence table (spec
-/// [§5.5](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#55-0x60-curve-support-edge-incidence-table)): `60 <tag:u24le> <curve_body> <face_ref> <face_ref>`, one row per
+/// [§5.5](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#55-0x60-curve-support-edge-incidence-table)): `60 <tag:u32le> <curve_body> <face_ref> <face_ref>`, one row per
 /// spine edge.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct StandardCurveSupport {
     /// Offset of the `0x60` row marker in the BREP stream.
     pub(super) pos: usize,
-    /// Little-endian u24 object id in the file-global allocation journal.
+    /// Little-endian u32 object id in the file-global allocation journal.
     pub(super) tag: u32,
     /// The two adjacent standard face ordinals forming this edge's
     /// edge-to-face incidence.
@@ -1161,7 +1158,7 @@ mod tests {
 
     #[test]
     fn support_predecessor_requires_the_row_marker() {
-        // A line support row is 60, its u24 tag, the five-byte line body,
+        // A line support row is 60, its u32 tag, the five-byte line body,
         // and two local face references (format specification section 5.5).
         let mut bytes = vec![
             0x60, 1, 0, 0, 0, 2, 0, 0x33, 0x36, 0, 1, 0x60, 2, 0, 0, 0, 2, 0, 0x33, 0x36, 0, 1,
