@@ -18,6 +18,8 @@ use super::meta::metadata_for_bulk_stream;
 const EXTERNAL_DERIVE_TYPE: &str = "8ACBA2E5-5A4C-4438-8351-276DE96E6982";
 /// Record version of the derive record.
 const EXTERNAL_DERIVE_VERSION: u32 = 4;
+/// Type GUID of a source body element.
+const BODY_TYPE: &str = "D3937028-C20C-4E65-B010-94AD418A5C20";
 /// Kind string that distinguishes a derive record from the other records of
 /// its type.
 const KIND: &str = "ExternalDerived";
@@ -50,8 +52,12 @@ pub(crate) struct DesignExternalDerive {
     pub(crate) scope_records: Vec<u64>,
     /// Number of host result entities the record lists.
     pub(crate) result_count: usize,
-    /// Number of source elements the record lists.
-    pub(crate) source_count: usize,
+    /// Record indices, in the source document, of the source elements the
+    /// record lists, in order.
+    pub(crate) source_targets: Vec<u64>,
+    /// Record indices, in the source document, of the source elements that
+    /// are bodies, in order.
+    pub(crate) body_targets: Vec<u64>,
 }
 
 /// Decodes every derive record of every Design stream in `scan`.
@@ -140,18 +146,22 @@ pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExter
     let (source_name, after_name) = lp_utf16(frame, after_root.checked_add(1)?)?;
     let (_, mut at) = lp_utf16(frame, after_name)?;
     let mut scope_records = Vec::new();
-    let mut source_count = 0usize;
+    let mut source_targets = Vec::new();
+    let mut body_targets = Vec::new();
     let mut derived_name = None;
     while at < frame.len() {
-        if source_count == 0 {
+        if source_targets.is_empty() {
             if let Some(target) = plain_reference(frame, at) {
                 scope_records.push(target);
                 at = at.checked_add(11)?;
                 continue;
             }
         }
-        if external_element(frame, at).is_some() {
-            source_count = source_count.checked_add(1)?;
+        if let Some(((target, _, type_guid), _)) = external_element(frame, at) {
+            source_targets.push(target);
+            if type_guid.eq_ignore_ascii_case(BODY_TYPE) {
+                body_targets.push(target);
+            }
             at = at.checked_add(element::LEN)?;
             continue;
         }
@@ -172,7 +182,8 @@ pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExter
         derived_name: derived_name?,
         scope_records,
         result_count: count,
-        source_count,
+        source_targets,
+        body_targets,
     })
 }
 

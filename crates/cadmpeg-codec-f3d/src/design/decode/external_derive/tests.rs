@@ -77,7 +77,8 @@ fn derive_record_names_its_source_asset_scope_and_elements() {
             derived_name: "Derived from source".into(),
             scope_records: vec![203, 207, 215],
             result_count: 1,
-            source_count: 1,
+            source_targets: vec![275],
+            body_targets: vec![275],
         }
     );
 }

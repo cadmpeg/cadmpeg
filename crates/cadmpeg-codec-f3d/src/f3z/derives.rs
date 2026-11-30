@@ -9,7 +9,10 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, Link, StoredOrigin};
-use cadmpeg_ir::design::selection::DefinitionRef;
+use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::selection::{
+    Anchor, DefinitionRef, Members, PickContext, PickTarget, Picked, Picks, SetSelection,
+};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
@@ -199,12 +202,45 @@ fn scope_ids(
     Ok(scopes)
 }
 
+/// The selection of the source elements `targets` of the document
+/// `definition`, one native pick per element named by its record index in that
+/// document, or `None` when the record lists none or lists one twice.
+fn source_selection(targets: &[u64], definition: &ProductDefinitionId) -> Option<SetSelection> {
+    let mut picks = Vec::with_capacity(targets.len());
+    for target in targets {
+        picks.push(Picked {
+            target: PickTarget::Native { within: None },
+            context: Some(PickContext::Definition(DefinitionRef {
+                definition: definition.clone(),
+                configuration: None,
+            })),
+            native: Some(NativeName {
+                codec: cadmpeg_ir::codec_id!("f3d"),
+                value: NativeNameValue::Integers(vec![i64::try_from(*target).ok()?]),
+            }),
+            domain: None,
+            witness: None,
+            resolved: None,
+        });
+    }
+    if picks.is_empty() {
+        return None;
+    }
+    Some(SetSelection {
+        at: Anchor::Current,
+        picks: Picks::Named(Members::new(picks).ok()?),
+        native: None,
+    })
+}
+
 /// Gives each stored feature of `features` whose native record is in `wanted`
-/// a link to `definition`, and returns the native records it linked.
+/// a link to `definition`, with the body selection `source` where the derive
+/// states one, and returns the native records it linked.
 fn link_features(
     features: &mut [Feature],
     wanted: &[&String],
     definition: &ProductDefinitionId,
+    source: Option<&SetSelection>,
 ) -> Vec<String> {
     let mut linked = Vec::new();
     for feature in features {
@@ -221,8 +257,8 @@ fn link_features(
             continue;
         }
         *origin = StoredOrigin::Linked(Box::new(Link {
-            source: None,
-            document: Some(DefinitionRef {
+            source: source.cloned(),
+            document: source.is_none().then(|| DefinitionRef {
                 definition: definition.clone(),
                 configuration: None,
             }),
@@ -295,7 +331,13 @@ pub(super) fn apply(
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            let linked = link_features(&mut ir.design.features, &wanted, definition);
+            let selection = source_selection(&derive.body_targets, definition);
+            let linked = link_features(
+                &mut ir.design.features,
+                &wanted,
+                definition,
+                selection.as_ref(),
+            );
             for native_ref in &linked {
                 losses.retain(|loss| {
                     loss.code != F3dLossCode::FeatureDerivedBaseUnresolved.kind()
@@ -308,7 +350,7 @@ pub(super) fn apply(
                 derive.derived_name,
                 derive.source_name,
                 derive.result_count,
-                derive.source_count,
+                derive.source_targets.len(),
                 linked.len(),
                 if followed.merged.contains_key(to) {
                     "merged"
