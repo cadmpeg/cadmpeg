@@ -24,7 +24,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::parameters::OwnerPlace;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 
 pub(crate) fn bind_all<'a>(
     features: impl IntoIterator<Item = &'a mut Feature>,
@@ -53,34 +53,45 @@ pub(crate) fn bind_all<'a>(
             parameters,
             places,
         );
-        if let Some(circular) = scope.circular_pattern_construction() {
-            let Some(stream) = crate::ids::native_stream(&scope.id) else {
-                continue;
-            };
-            let matching = parameters
-                .iter()
-                .enumerate()
-                .filter(|(_, parameter)| {
-                    parameter.owner.as_ref() == Some(&ParameterOwner::Feature(feature.id.clone()))
-                        && parameter
-                            .native_ref
-                            .as_ref()
-                            .and_then(|id| places.get(id))
-                            .is_some_and(|place| {
-                                place.list.0 == stream
-                                    && place.list.1 == scope.record_index
-                                    && place.ordinal == 0
-                                    && place.owner_index == circular.count_record_index
-                            })
-                })
-                .map(|(index, _)| index)
-                .collect::<Vec<_>>();
-            if let [index] = matching.as_slice() {
-                let parameter = &mut parameters[*index];
-                type_count(parameter, places);
-            }
+        let Some(stream) = crate::ids::native_stream(&scope.id) else {
+            continue;
+        };
+        let count = match (scope.circular_pattern_construction(), scope.payload()) {
+            (Some(circular), _) => Some(circular.count_record_index),
+            (None, DesignScopePayload::PathPattern(_)) => None,
+            (None, _) => continue,
+        };
+        let mut matching = parameters
+            .iter_mut()
+            .filter(|parameter| {
+                parameter.owner.as_ref() == Some(&ParameterOwner::Feature(feature.id.clone()))
+                    && parameter
+                        .native_ref
+                        .as_ref()
+                        .and_then(|id| places.get(id))
+                        .is_some_and(|place| {
+                            place.list.0 == stream
+                                && place.list.1 == scope.record_index
+                                && place.ordinal == 0
+                                && match count {
+                                    Some(count) => place.owner_index == count,
+                                    None => has_role(parameter, "countU"),
+                                }
+                        })
+            })
+            .collect::<Vec<_>>();
+        if let [parameter] = matching.as_mut_slice() {
+            type_count(parameter, places);
         }
     }
+}
+
+/// Whether the source stores `parameter` with the role `role`.
+pub(super) fn has_role(parameter: &DesignParameter, role: &str) -> bool {
+    matches!(
+        parameter.source_settings.get(&cadmpeg_ir::codec_name!("f3d:role")),
+        Some(NativeOption::Text(Dimension::Literal(name))) if name.as_str() == role
+    )
 }
 
 pub(super) fn bind(

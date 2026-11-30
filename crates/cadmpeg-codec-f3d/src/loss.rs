@@ -512,6 +512,9 @@ pub(crate) enum F3dLossCode {
     FeatureRectangularPatternDesignNative,
     /// A decoded swept-operation operand cannot be stated in the design layer.
     FeatureSweptDesignOperandOmitted,
+    /// An operand of a body, pattern or datum operation cannot be stated in the
+    /// design layer.
+    FeatureDesignOperandOmitted,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
     /// A decoded fillet or chamfer operand cannot be stated in the design layer.
@@ -1841,6 +1844,7 @@ impl F3dLossCode {
                 "feature.rectangular-pattern-design-native"
             }
             Self::FeatureSweptDesignOperandOmitted => "feature.swept-design-operand-omitted",
+            Self::FeatureDesignOperandOmitted => "feature.design-operand-omitted",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureTreatmentDesignOperandOmitted => {
                 "feature.treatment-design-operand-omitted"
@@ -3058,6 +3062,7 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureRectangularPatternDesignNative
             | Self::FeatureSweptDesignOperandOmitted
+            | Self::FeatureDesignOperandOmitted
             | Self::FeatureNativeValueOmitted
             | Self::FeatureTreatmentDesignOperandOmitted
             | Self::FeatureRectangularPatternDirectionUnresolved
@@ -3857,6 +3862,7 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureRectangularPatternDesignNative
             | Self::FeatureSweptDesignOperandOmitted
+            | Self::FeatureDesignOperandOmitted
             | Self::FeatureNativeValueOmitted
             | Self::FeatureTreatmentDesignOperandOmitted
             | Self::FeatureRectangularPatternDirectionUnresolved
@@ -4878,6 +4884,7 @@ mod tests {
                 "feature.rectangular-pattern-construction-native",
                 "feature.rectangular-pattern-design-native",
                 "feature.swept-design-operand-omitted",
+                "feature.design-operand-omitted",
                 "feature.native-value-omitted",
                 "feature.treatment-design-operand-omitted",
                 "feature.rectangular-pattern-direction-record-disagrees",

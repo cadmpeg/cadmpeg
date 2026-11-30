@@ -30,6 +30,7 @@
 //! parameters and configuration rows of a referenced design without a scope
 //! of its own belong to no scope here, and a loss names each of them.
 
+mod body;
 pub(crate) mod configurations;
 mod datum;
 pub(crate) mod joint;
@@ -37,12 +38,15 @@ mod native_values;
 mod operation;
 pub(crate) mod parameters;
 pub(crate) mod pattern;
+mod pattern_layouts;
+mod read;
 mod revolve;
 mod selections;
 mod sheet_metal;
 mod sketch;
 mod split;
 mod states;
+mod sweep;
 mod swept;
 #[cfg(test)]
 mod tests;
@@ -327,6 +331,11 @@ pub(crate) fn project(
         ctx,
         "sketch_points",
     )?;
+    let operands = if scope_records.iter().any(|scope| read::reads(&scope.kind())) {
+        read::Records::load(ctx, namespace)?
+    } else {
+        read::Records::default()
+    };
     let incidence = sketch::Incidence::from_records(&curves, &points);
     let mut spans = span(&ir.model.product_definitions, &placers, &scopes);
     let mut sketches = sketch::Sketches::default();
@@ -439,14 +448,30 @@ pub(crate) fn project(
             &mut sketches,
             losses,
         )?;
+        let features = projected
+            .features
+            .iter()
+            .map(|feature| feature.id.clone())
+            .collect::<BTreeSet<_>>();
+        let read = read::Read::new(&operands, &scope_records, &curves, ir, &sketches, &features);
         swept::project(
             &mut projected.features,
             &ir.model,
             &sketches,
             &in_scope,
             &scope_records,
+            &|scope| read.swept_profile(scope),
             losses,
         );
+        body::project(
+            ctx,
+            &mut projected.features,
+            &read,
+            &in_scope,
+            &scope_records,
+            &places,
+            losses,
+        )?;
         treatment::project(
             &mut projected.features,
             &ir.model,
