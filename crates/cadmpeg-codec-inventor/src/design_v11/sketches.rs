@@ -20,10 +20,7 @@ use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::CadIr;
 
 #[cfg(test)]
-use cadmpeg_ir::sketches::{SketchEntity as LegacyEntity, SketchGeometryDefinition as Geometry};
-
-#[cfg(test)]
-mod constraints;
+use cadmpeg_ir::sketches::SketchGeometryDefinition as Geometry;
 
 /// Curve ends by sketch, endpoint record and placement.
 type EndpointRoles<'a> =
@@ -48,21 +45,25 @@ pub(super) fn project(
         .map(|entity| entity.id.clone())
         .collect::<HashSet<_>>();
     let tolerance = ir.tolerances.linear.get();
-    for feature in &ir.model.features {
-        let (id, block) = match feature.evaluation.definition().operation() {
-            LegacyOperation::Sketch { sketch } => (sketch.id(), false),
-            LegacyOperation::SketchBlockDefinition { sketch } => (sketch.as_ref(), true),
-            _ => continue,
-        };
-        let Some(source) = id.and_then(|id| reads.sketches.iter().find(|item| &item.id == id))
+    for source in &reads.sketches {
+        let Some(feature) = ir
+            .model
+            .features
+            .iter()
+            .find(|item| item.id == source.owner)
         else {
             continue;
+        };
+        let block = match feature.evaluation.definition().operation() {
+            LegacyOperation::Sketch { .. } => false,
+            LegacyOperation::SketchBlockDefinition { .. } => true,
+            _ => continue,
         };
         let Some(target) = ir
             .design
             .features
             .iter_mut()
-            .find(|item| item.id == feature.id)
+            .find(|item| item.id == source.owner)
         else {
             continue;
         };
@@ -85,7 +86,7 @@ pub(super) fn project(
         };
         ir.design.sketches.push(Sketch {
             id: source.id.clone(),
-            owner: feature.id.clone(),
+            owner: source.owner.clone(),
             name: source.name.clone(),
             plane: if block {
                 SketchPlane::Block

@@ -396,6 +396,8 @@ fn inspect_source_body(
 pub(crate) struct Projection {
     pub(crate) transferred: usize,
     pub(crate) losses: Vec<LossNote>,
+    /// Stored-body joins recorded when a base feature is admitted.
+    pub(crate) joins: Vec<super::maps::StoredJoin>,
 }
 
 /// Records that the Base projection reads.
@@ -738,6 +740,10 @@ pub(crate) fn project(
             .set_definition(FeatureDefinition::Operation(
                 FeatureOperation::StoredGeometry {},
             ));
+        projection.joins.push(super::maps::StoredJoin {
+            feature: feature.id.clone(),
+            keys: vec![output.id()],
+        });
         projection.transferred += 1;
     }
     Ok(projection)

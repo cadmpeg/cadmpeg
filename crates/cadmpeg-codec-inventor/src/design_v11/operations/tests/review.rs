@@ -35,10 +35,12 @@ fn assert_native_part(mut ir: CadIr) {
 
 #[test]
 fn opaque_collections_keep_unread_members_and_group_identity() {
-    let operation = project_value(
-        "combine",
-        json!({"operands":{"target":native_selection(),"tools":{"kind":"native","value":"inventor:pmdc:selection#tools"}},"op":"join","keep_tools":false,"destination":"target_component"}),
-    );
+    let operation = admit(&operation::Operation::Combine {
+        target: body_name(SELECTION),
+        tools: body_name("inventor:pmdc:selection#tools"),
+        op: operation::CombineOp::Join,
+        keep_tools: false,
+    });
     let FeatureOperation::Combine(value) = operation else {
         panic!("combine")
     };
@@ -109,17 +111,16 @@ fn oriented_chamfer_sizes_keep_the_support_side_native() {
 #[test]
 fn extrusion_draft_keeps_unread_sign_and_neutral_plane_native() {
     for angle in [-0.2, 0.2] {
-        let mut operation = extrude();
-        let LegacyOperation::Extrude {
-            extent: ExtrudeExtent::TwoSided { first, .. },
-            ..
-        } = &mut operation
-        else {
+        let mut recorded = extrude_record();
+        let operation::Operation::Extrude { extent, .. } = &mut recorded else {
             panic!("extrude")
         };
+        let operation::Extent::Two { first, .. } = extent.as_mut() else {
+            panic!("extent")
+        };
         first.draft = Some(cadmpeg_ir::scalar::SlopeAngle::new(angle).expect("draft"));
-        let mut ir = part(operation);
-        let losses = project_part(&mut ir);
+        let mut ir = part(extrude());
+        let losses = project_noted(&mut ir, recorded);
         assert_eq!(losses.len(), 1);
         let FeatureOperation::Extrude(value) = &ir.design.features[0].definition.operation else {
             panic!("extrude");
@@ -130,9 +131,7 @@ fn extrusion_draft_keeps_unread_sign_and_neutral_plane_native() {
 
 #[test]
 fn loft_and_sweep_defaults_do_not_state_source_controls() {
-    let FeatureOperation::Extrude(value) =
-        typed(&extrude(), selections::SketchData::default(), &[]).expect("extrude")
-    else {
+    let FeatureOperation::Extrude(value) = admit(&extrude_record()) else {
         panic!("extrude")
     };
     let Some(cadmpeg_ir::design::ops::swept::ExtrudeDirection::Along { direction, .. }) =
@@ -142,10 +141,14 @@ fn loft_and_sweep_defaults_do_not_state_source_controls() {
     };
     assert!(direction.mode.is_none());
 
-    let FeatureOperation::Loft(loft) = project_value(
-        "loft",
-        json!({"sections":[{"kind":"profile","value":{"kind":"planar","value":profile()}},{"kind":"profile","value":{"kind":"planar","value":{"kind":"native","value":"inventor:pmdc:profile#second"}}}],"guidance":{"kind":"guides","value":[]},"op":"new_body","closed":false,"solid":true,"ruled":false,"linearize":false}),
-    ) else {
+    let FeatureOperation::Loft(loft) = admit(&operation::Operation::Loft {
+        sections: vec![
+            native_profile(PROFILE_NAME),
+            native_profile("inventor:pmdc:profile#second"),
+        ],
+        op: operation::BodyBoolean::NewBody,
+        solid: true,
+    }) else {
         panic!("loft")
     };
     assert_eq!(loft.shape.ruled, None);
@@ -153,10 +156,10 @@ fn loft_and_sweep_defaults_do_not_state_source_controls() {
     assert!(!loft
         .source_settings
         .contains_key(&cadmpeg_ir::codec_name!("inventor:linearize")));
-    let FeatureOperation::Sweep(sweep) = project_value(
-        "sweep",
-        json!({"shape":{"kind":"solid","op":"new_body","section":{"kind":"profile","value":profile()},"sections":[]},"path":{"kind":"native","value":"inventor:pmdc:path#synthetic"},"path_tangent":false,"linearize":false}),
-    ) else {
+    let FeatureOperation::Sweep(sweep) = admit(&operation::Operation::Sweep {
+        profile: native_profile(PROFILE_NAME),
+        path: operation::PathRead::Native("inventor:pmdc:path#synthetic".to_owned()),
+    }) else {
         panic!("sweep")
     };
     assert!(!sweep
@@ -181,36 +184,44 @@ fn loft_and_sweep_defaults_do_not_state_source_controls() {
 #[test]
 fn validator_checks_the_shared_projection_and_native_gate() {
     let mut ir = part(extrude());
-    project_part(&mut ir);
+    project_noted(&mut ir, extrude_record());
     assert!(validate(&ir).expect("valid").is_empty());
-    let FeatureOperation::Extrude(value) = &mut ir.design.features[0].definition.operation else {
-        panic!("extrude")
-    };
-    value.span = Some(Span::Between {
-        start: Box::new(Limit::AtOrigin),
-        end: Box::new(Limit::Amount(Dimension::Literal(length(1.0)))),
-    });
-    assert_eq!(validate(&ir).expect("altered amount").len(), 1);
     let duplicate = ir.design.features[0].clone();
     ir.design.features.push(duplicate);
     assert_eq!(validate(&ir).expect("duplicate feature").len(), 1);
     ir.design.features.clear();
     assert_eq!(validate(&ir).expect("missing feature").len(), 1);
-    let mut operation = extrude();
-    let LegacyOperation::Extrude {
-        extent: ExtrudeExtent::TwoSided { first, .. },
-        ..
-    } = &mut operation
+    let mut fillet = part(legacy(
+        "fillet",
+        json!({"groups":[{"edges":native_selection(),"radius":{"kind":"constant","radius":2.0}}]}),
+    ));
+    assert!(project_part(&mut fillet).is_empty());
+    assert!(validate(&fillet).expect("fillet").is_empty());
+    let FeatureOperation::Fillet(value) = &mut fillet.design.features[0].definition.operation
     else {
+        panic!("fillet")
+    };
+    value.sets.clear();
+    assert_eq!(validate(&fillet).expect("altered fillet").len(), 1);
+    let mut recorded = extrude_record();
+    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
         panic!("extrude")
     };
+    let operation::Extent::Two { first, .. } = extent.as_mut() else {
+        panic!("extent")
+    };
     first.draft = Some(cadmpeg_ir::scalar::SlopeAngle::new(0.2).expect("draft"));
-    let mut ir = part(operation);
-    project_part(&mut ir);
+    let mut ir = part(extrude());
+    project_noted(&mut ir, recorded);
     assert!(validate(&ir).expect("valid native gate").is_empty());
-    ir.design.features[0].definition.operation =
-        FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Extrude);
-    assert_eq!(validate(&ir).expect("gate bypass").len(), 1);
+    let mut fillet = part(legacy(
+        "fillet",
+        json!({"groups":[{"edges":native_selection(),"radius":{"kind":"constant","radius":2.0}}]}),
+    ));
+    project_part(&mut fillet);
+    fillet.design.features[0].definition.operation =
+        FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Fillet);
+    assert_eq!(validate(&fillet).expect("gate bypass").len(), 1);
 }
 
 #[test]
@@ -231,7 +242,7 @@ fn extrusion_amounts_require_resolved_travel_and_origin() {
         assert_native(&operation);
     }
     let mut ir = part(extrude());
-    assert!(project_part(&mut ir).is_empty());
+    assert!(project_noted(&mut ir, extrude_record()).is_empty());
     assert!(matches!(
         ir.design.features[0].definition.operation,
         FeatureOperation::Extrude(_)
@@ -275,7 +286,25 @@ fn native_body_scale_operands_validate_after_canonical_zero_round_trip() {
 
 fn assert_canonical_native_round_trip(operation: &LegacyOperation) {
     let mut ir = part(operation.clone());
-    let losses = project_part(&mut ir);
+    let losses = if matches!(operation, LegacyOperation::Extrude { .. }) {
+        let mut recorded = extrude_record();
+        if let LegacyOperation::Extrude {
+            extent: ExtrudeExtent::TwoSided { first, .. },
+            ..
+        } = operation
+        {
+            let operation::Operation::Extrude { extent, .. } = &mut recorded else {
+                panic!("extrude")
+            };
+            let operation::Extent::Two { first: side, .. } = extent.as_mut() else {
+                panic!("extent")
+            };
+            side.draft = first.draft;
+        }
+        project_noted(&mut ir, recorded)
+    } else {
+        project_part(&mut ir)
+    };
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,

@@ -97,7 +97,7 @@ const ANGLE: ValueKind = ValueKind::Quantity(Quantity::ANGLE);
 
 fn document(extent: DesignHoleExtent) -> Document {
     let mut document = Document::new([hole_scope(extent)]);
-    document.records.faces.push(face());
+    document.records.design_face_operands.push(face());
     document
         .parameter("HoleDiameter", LENGTH, number(4.0))
         .parameter("HoleDepth", LENGTH, number(10.0))
