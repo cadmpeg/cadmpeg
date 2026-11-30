@@ -6,7 +6,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::{
     Feature, FeatureDefinition, FeatureId, FeatureOperation, PrincipalPlane, UnresolvedFamily,
 };
-use cadmpeg_ir::sketches::{Sketch, SketchId, SketchPlacement};
+use cadmpeg_ir::sketches::SketchId;
+
+use crate::sketch::record::{ConstraintRecord, SketchRecord};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::chain_walk::{ChainStep, ChainStops};
@@ -19,12 +21,16 @@ use crate::native::{
 };
 use crate::object_graph::{PayloadField, PayloadSubtype};
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 pub(crate) struct DesignFeatureTransfer {
     pub(crate) feature_ids: HashMap<String, FeatureId>,
     pub(crate) principal_plane_records: HashSet<String>,
     pub(crate) reference_plane_records: HashSet<String>,
     pub(crate) sketch_owner_records: HashSet<String>,
+    /// Sketches admitted with their owning features.
+    pub(crate) sketches: Vec<SketchRecord>,
+    /// Constraint ranges admitted for those sketches.
+    pub(crate) constraints: Vec<ConstraintRecord>,
 }
 
 impl DesignFeatureTransfer {
@@ -411,15 +417,14 @@ fn transfer_sketch(
     ctx.charge_entities(1, "admit CATIA design sketch")?;
     let binding_sketch_id = sketch_id.clone();
     let sketch_ref = object.id.clone();
-    ir.model.sketches.push(Sketch {
+    let record = SketchRecord {
         id: sketch_id,
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        feature: feature_id.clone(),
         native_ref: Some(sketch_ref),
-    });
+        frame: None,
+    };
+    ir.model.sketches.push(record.arena());
+    transfer.sketches.push(record);
     ctx.charge_entities(1, "admit CATIA design feature")?;
     let map_feature_id = feature_id.clone();
     let feature_ref = object.id.clone();
