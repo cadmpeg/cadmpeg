@@ -235,6 +235,7 @@ fn base_source_body_uses_its_local_carrier_and_independent_key() {
     let projection = crate::feature::base::project(
         &bounded,
         &base_inputs(&document, &inventory, &design_inventory, &[]),
+        &mut crate::feature::operation::Operations::new(),
         &mut ir,
     )
     .expect("Base sources can be bounded independently");
@@ -399,6 +400,7 @@ fn base_projection_rejects_duplicate_segment_identifiers() {
         crate::feature::base::project(
             &ctx,
             &base_inputs(&document, &features, &design, &keys),
+            &mut crate::feature::operation::Operations::new(),
             &mut valid_ir
         )
         .expect("valid Base projection")
@@ -424,6 +426,7 @@ fn base_projection_rejects_duplicate_segment_identifiers() {
         crate::feature::base::project(
             &ctx,
             &base_inputs(&document, &features, &design, &keys),
+            &mut crate::feature::operation::Operations::new(),
             &mut ir
         )
         .expect("ambiguous Base projection")
