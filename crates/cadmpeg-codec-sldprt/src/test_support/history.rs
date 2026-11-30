@@ -23,7 +23,7 @@ pub(crate) fn sldprt_with_keyword_classes(
     classes: &[(&str, &str, u32)],
 ) -> Vec<u8> {
     let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x42, "Contents/Keywords", keywords));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source.extend(make_block(
         0x42,
         "Contents/Config-0-ResolvedFeatures",
