@@ -177,6 +177,27 @@ fn compact_document_trailer_requires_a_document_source_kind() {
 }
 
 #[test]
+fn compact_null_owner_feature_trailer_reads_a_document_source_kind() {
+    for class_tag in [b"280", b"372"] {
+        let mut frame = compact_document_parameter_record(class_tag, "User Parameter");
+        let trailer = 31 + 4 + 2 * "200 mm".len();
+        frame[trailer + 4] = 0;
+        let parameter = parse_design_parameter_record(&frame).expect("compact null-owner form");
+        assert!(matches!(
+            parameter.source(),
+            crate::records::parameters::DesignParameterSource::User {
+                family_discriminator: None,
+                ..
+            }
+        ));
+        assert_eq!(parameter.owner_record_index(), None);
+        assert_eq!(parameter.expression(), "200 mm");
+        assert_eq!(parameter.source_kind(), "User Parameter");
+        assert_eq!(parameter.name(), "Ex");
+    }
+}
+
+#[test]
 fn decode_reads_a_compact_document_parameter_as_a_bound_parameter() {
     use std::io::Write;
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
