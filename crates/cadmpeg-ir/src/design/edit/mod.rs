@@ -67,6 +67,7 @@ pub(crate) use eval::{check_types, kind_type, unit_factor, ExpressionSite, Type}
 
 /// Why an edit helper or a resolver refuses.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
 pub enum EditError {
     /// The result of the edit holds more Error findings of a rule on a
     /// record than the document held before it: the added findings.

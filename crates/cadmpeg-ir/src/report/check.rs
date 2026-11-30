@@ -19,6 +19,7 @@ use crate::report::{loss::LossNote, Severity};
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub enum Check {
     /// A whole-document check was skipped for a fragment.
     FragmentSkipped,
