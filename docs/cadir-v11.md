@@ -392,7 +392,7 @@ A `Strictness { pinned: bool, floor: Option<Severity>, codes: BTreeSet<NonBlankS
 
 ### 3.6 Version policy
 
-Readers accept exactly `ir_version: "11"`. Every earlier wire is refused with a message naming its difference from v11; all knowledge of earlier wires lives in `crates/cadmpeg-ir/src/document/legacy.rs`. There is no migration. Maintainers select the version for a release. Inside version 11 a release may add an optional member, an arm after every existing arm, an arena, or a word or function of the expression grammar. It changes and removes nothing, and the root's own types (`scope`, `source`, `units`, `tolerances`, `up_axis`) and the sidecar gain nothing except as §3.1 says. Any other change requires a new version.
+Readers accept exactly `ir_version: "11"`. Every earlier wire is refused with a message naming its difference from v11; all knowledge of earlier wires lives in `crates/cadmpeg-ir/src/document/legacy.rs`. There is no migration. Maintainers select the version for a release. Inside version 11 a release may add an optional member, an arm after every existing arm, an arena, or a word or function of the expression grammar. It changes and removes nothing, and the root's own types (`scope`, `source`, `units`, `tolerances`, `up_axis`) and the sidecar gain nothing except as §3.1 says. Any other change requires a new version. These rules cover a native record's fields as well as the neutral model.
 
 An older reader gives up every record that holds an addition (§3.3, Reading CADIR). It keeps the record's id, owner, and children, so no addition changes what those say.
 

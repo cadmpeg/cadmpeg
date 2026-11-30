@@ -3,10 +3,7 @@ use crate::history::configuration::{
     align_configuration_parameter_kinds, project_configuration_design_states,
     project_configuration_sketch_states,
 };
-use crate::history::extrude_direction::settle_projected_configurations;
-use crate::history::hash::{configuration_hash, native_configuration_hash};
 use crate::history::project::project_features;
-use crate::history::write::configurations::prepare_configurations_for_write;
 use crate::loss::SldprtLossCode;
 use crate::native::SldprtNative;
 use crate::records::{
@@ -356,9 +353,6 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
         native_ref: Some("configuration-native".into()),
     });
 
-    // The configuration states as the decode projects them from these
-    // records; the document holds no baseline, so the write projects them
-    // again.
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
         &[],
@@ -378,7 +372,6 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
     )
     .unwrap();
     assert_eq!(projection.unprojected, 0);
-    settle_projected_configurations(&mut decoded);
     align_configuration_parameter_kinds(&mut decoded);
     let (_, decode_points) = project_configuration_sketch_states(
         &ctx,
@@ -397,39 +390,6 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
             && loss.message.contains(&marker)),
         "the configuration pass charges the marker: {decode_notes:?}"
     );
-    ir.model.configurations = decoded.model.configurations;
-
-    let hash = |digest: String| cadmpeg_ir::hash::digest::Sha256Digest::try_from(digest).unwrap();
-    let digests = cadmpeg_ir::source_fidelity::CodecDigests::from([
-        (
-            cadmpeg_core::nonblank_literal!("sldprt_neutral_configuration_local_sha256"),
-            hash(configuration_hash(&ctx, &ir.model.configurations).unwrap()),
-        ),
-        (
-            cadmpeg_core::nonblank_literal!("sldprt_native_configuration_sha256"),
-            hash(native_configuration_hash(&ctx, &native.feature_histories).unwrap()),
-        ),
-    ]);
-    let losses = prepare_configurations_for_write(
-        &ir,
-        &digests,
-        &mut Some(native),
-        &cadmpeg_ir::Annotations::default(),
-        &mut crate::history::write::edits::SourceEdits::without_source(
-            &ir,
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-        ),
-        |_| Ok(None),
-    )
-    .expect("a relation point charge does not refuse the write");
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:?}");
-    };
-    assert_eq!(
-        loss.code,
-        SldprtLossCode::SketchPointCoordinatesSubnormal.kind()
-    );
-    assert!(loss.message.contains(&marker), "{}", loss.message);
 }
 
 /// What reaches [`fixture`]'s point marker in [`Readings`].

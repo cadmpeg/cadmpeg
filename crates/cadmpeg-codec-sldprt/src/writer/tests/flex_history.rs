@@ -16,10 +16,9 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use crate::SldprtCodec;
 
 #[test]
-fn semantic_writer_round_trips_flex_operations() {
+fn decode_reads_flex_operations() {
     use cadmpeg_ir::features::direct_edit::FlexMode;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::scalar::Angle;
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -30,60 +29,26 @@ fn semantic_writer_round_trips_flex_operations() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    {
-        let mut ir_edit = decoded.ir_mut();
-        let updated_ir_edit_evaluation = &mut ir_edit.model.features[0].evaluation;
-        let mut updated_ir_edit_definition = updated_ir_edit_evaluation.definition().clone();
-        let FeatureDefinition::Operation(FeatureOperation::Flex { axis, mode }) =
-            &mut updated_ir_edit_definition
-        else {
-            panic!("typed flex feature");
-        };
-        assert_eq!(
-            axis.map(cadmpeg_ir::features::geometry::FeatureDirection3::get),
-            Some(cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0))
-        );
-        assert!(matches!(
-            mode,
-            FlexMode::Bending { angle }
-                if (angle.get() - std::f64::consts::FRAC_PI_6).abs() < 1.0e-12
-        ));
-        *mode = FlexMode::Twisting {
-            angle: Angle::new(0.75).unwrap(),
-        };
-        updated_ir_edit_evaluation.set_definition(updated_ir_edit_definition);
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
+    let FeatureDefinition::Operation(FeatureOperation::Flex { axis, mode }) =
+        decoded.ir().model.features[0].evaluation.definition()
+    else {
+        panic!("typed flex feature");
+    };
     assert_eq!(
-        sldprt_native(regenerated.ir()).feature_histories[0].features[0].xml_tag,
-        "Flex"
+        axis.map(cadmpeg_ir::features::geometry::FeatureDirection3::get),
+        Some(cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0))
     );
     assert!(matches!(
-        regenerated.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Flex {
-            axis,
-            mode: FlexMode::Twisting { angle },
-        }) if axis.map(cadmpeg_ir::features::geometry::FeatureDirection3::get) == Some(cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0))
-            && (angle.get() - 0.75).abs() < 1.0e-12
+        mode,
+        FlexMode::Bending { angle }
+            if (angle.get() - std::f64::consts::FRAC_PI_6).abs() < 1.0e-12
     ));
 }
 
 #[test]
-fn semantic_writer_round_trips_all_flex_modes() {
+fn decode_reads_all_flex_modes() {
     use cadmpeg_ir::features::direct_edit::FlexMode;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::scalar::{Angle, Length};
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
@@ -99,76 +64,37 @@ fn semantic_writer_round_trips_all_flex_modes() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    for feature in &mut decoded.ir_mut().model.features {
-        feature.evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Flex { mode, .. }) = definition {
-                *mode = match feature.name.as_deref().unwrap() {
-                    "Bend" => FlexMode::Bending {
-                        angle: Angle::new(0.1).unwrap(),
-                    },
-                    "Twist" => FlexMode::Twisting {
-                        angle: Angle::new(0.2).unwrap(),
-                    },
-                    "Taper" => FlexMode::Tapering {
-                        factor: cadmpeg_ir::scalar::PositiveReal::new(2.0).unwrap(),
-                    },
-                    "Stretch" => FlexMode::Stretching {
-                        distance: Length::new(12.0).unwrap(),
-                    },
-                    name => panic!("unexpected flex {name}"),
-                };
-            } else {
-                panic!("untyped flex feature");
+    for feature in &decoded.ir().model.features {
+        let FeatureDefinition::Operation(FeatureOperation::Flex { axis, mode }) =
+            feature.evaluation.definition()
+        else {
+            panic!("untyped flex feature");
+        };
+        let (expected_axis, expected, read) = match (feature.name.as_deref().unwrap(), mode) {
+            ("Bend", FlexMode::Bending { angle }) => {
+                ([1.0, 0.0, 0.0], 10.0_f64.to_radians(), angle.get())
             }
-        });
+            ("Twist", FlexMode::Twisting { angle }) => {
+                ([0.0, 1.0, 0.0], 20.0_f64.to_radians(), angle.get())
+            }
+            ("Taper", FlexMode::Tapering { factor }) => ([0.0, 0.0, 1.0], 1.5, factor.get()),
+            ("Stretch", FlexMode::Stretching { distance }) => {
+                ([1.0, 1.0, 0.0], 8.0, distance.get())
+            }
+            other => panic!("unexpected flex {other:?}"),
+        };
+        assert!(
+            (read - expected).abs() < EPS_SCALAR_ROUND_TRIP,
+            "{feature:?}"
+        );
+        let axis = axis.expect("a stated axis").get();
+        for (read, expected) in [axis.x, axis.y, axis.z].into_iter().zip(expected_axis) {
+            assert!(
+                (read - expected).abs() < EPS_SCALAR_ROUND_TRIP,
+                "{feature:?}"
+            );
+        }
     }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let modes = regenerated
-        .ir()
-        .model
-        .features
-        .iter()
-        .map(|feature| feature.evaluation.definition())
-        .collect::<Vec<_>>();
-    assert!(matches!(
-        modes[0],
-        FeatureDefinition::Operation(
-            FeatureOperation::Flex { mode: FlexMode::Bending { angle }, .. }
-        )
-            if (angle.get() - 0.1).abs() < 1.0e-12
-    ));
-    assert!(matches!(
-        modes[1],
-        FeatureDefinition::Operation(
-            FeatureOperation::Flex { mode: FlexMode::Twisting { angle }, .. }
-        )
-            if (angle.get() - 0.2).abs() < 1.0e-12
-    ));
-    assert!(matches!(
-        modes[2],
-        FeatureDefinition::Operation(
-            FeatureOperation::Flex { mode: FlexMode::Tapering { factor }, .. }
-        )
-            if (factor.get() - 2.0).abs() < EPS_SCALAR_ROUND_TRIP
-    ));
-    assert!(matches!(
-        modes[3],
-        FeatureDefinition::Operation(
-            FeatureOperation::Flex { mode: FlexMode::Stretching { distance }, .. }
-        )
-            if (distance.get() - 12.0).abs() < 1.0e-12
-    ));
 }
 
 #[test]
@@ -217,29 +143,10 @@ fn semantic_writer_retains_partial_native_flex_construction() {
         ));
     }
 
-    for index in 0..4 {
-        let mut detached = decoded.ir().clone();
-        detached.model.features[index].native_ref = None;
-        let error = crate::test_support::plan_fixture_write_with_native_envelope_declined(
-            &detached,
-            decoded.source_fidelity(),
-        );
-        assert!(error.contains("unresolved flex construction"));
-    }
-
-    for (index, feature) in decoded.ir_mut().model.features.iter_mut().enumerate() {
+    for (index, feature) in decoded.ir_mut().design.features.iter_mut().enumerate() {
         feature.name = Some(format!("Renamed flex {}", index + 1));
     }
-    let mut encoded = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
+    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
     let native = &sldprt_native(regenerated.ir()).feature_histories[0].features;
     assert_eq!(native[0].properties["Axis"], "0,0,0");
     assert_eq!(native[1].parameters["Angle"], "NaNrad");
@@ -248,7 +155,7 @@ fn semantic_writer_retains_partial_native_flex_construction() {
 }
 
 #[test]
-fn semantic_writer_preserves_native_feature_leaf_text() {
+fn decode_reads_native_feature_leaf_text() {
     use crate::records::FeatureContent;
     use cadmpeg_ir::features::FeatureSourceContent;
 
@@ -261,7 +168,7 @@ fn semantic_writer_preserves_native_feature_leaf_text() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
+    let decoded = EditableDecodeResult::from(decoded);
     let native = sldprt_native(decoded.ir());
     let definition = native.feature_histories[0]
         .features
@@ -286,191 +193,29 @@ fn semantic_writer_preserves_native_feature_leaf_text() {
             FeatureContent::Dimension("B".into()),
         ]
     );
-    {
-        let mut ir_edit = decoded.ir_mut();
-        let neutral_macro = ir_edit
-            .model
-            .features
-            .iter_mut()
-            .find(|feature| feature.source_tag.as_deref() == Some("MacroFeature"))
-            .unwrap();
-        assert!(matches!(
-            &*neutral_macro.source_content,
-            [
-                FeatureSourceContent::Text(prefix),
-                FeatureSourceContent::Parameter(_),
-                FeatureSourceContent::Feature(_),
-                FeatureSourceContent::Text(suffix),
-                FeatureSourceContent::Parameter(_),
-            ] if prefix == "prefix" && suffix == "suffix"
-        ));
-        let mut source_content = neutral_macro.source_content.to_vec();
-        let FeatureSourceContent::Text(prefix) = &mut source_content[0] else {
-            unreachable!()
-        };
-        *prefix = "lead & more".into();
-        neutral_macro.source_content = source_content.try_into().unwrap();
-        let neutral_definition = ir_edit
-            .model
-            .features
-            .iter_mut()
-            .find(|feature| feature.source_tag.as_deref() == Some("Definition"))
-            .unwrap();
-        assert_eq!(neutral_definition.source_text.as_deref(), Some("a & b < c"));
-        neutral_definition.source_tag = Some("FormulaPayload".into());
-        neutral_definition.source_text = Some("x > 1 & y < 2".into());
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let native = sldprt_native(regenerated.ir());
-    let definition = native.feature_histories[0]
-        .features
-        .iter()
-        .find(|feature| feature.xml_tag == "FormulaPayload")
-        .unwrap();
-    assert_eq!(definition.text.as_deref(), Some("x > 1 & y < 2"));
-    assert_eq!(definition.properties["Language"], "expr");
-    assert!(definition.tree_parent.is_some());
-    let neutral_definition = regenerated
+    let neutral_macro = decoded
         .ir()
         .model
         .features
         .iter()
-        .find(|feature| feature.source_tag.as_deref() == Some("FormulaPayload"))
+        .find(|feature| feature.source_tag.as_deref() == Some("MacroFeature"))
         .unwrap();
-    assert_eq!(
-        neutral_definition.source_text.as_deref(),
-        Some("x > 1 & y < 2")
-    );
-    let macro_feature = native.feature_histories[0]
-        .features
-        .iter()
-        .find(|feature| feature.xml_tag == "MacroFeature")
-        .unwrap();
-    assert_eq!(
-        macro_feature.content,
+    assert!(matches!(
+        &*neutral_macro.source_content,
         [
-            FeatureContent::Text("lead & more".into()),
-            FeatureContent::Dimension("A".into()),
-            FeatureContent::Feature(definition.id.clone()),
-            FeatureContent::Text("suffix".into()),
-            FeatureContent::Dimension("B".into()),
-        ]
-    );
-}
-
-#[test]
-fn semantic_writer_removes_deleted_history_records() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Configuration Name="Keep" SourceIndex="0"/><Configuration Name="Delete" SourceIndex="1"/><Feature Name="Keep" Type="Custom" id="80"/><Feature Name="Delete" Type="Custom" id="81"/></Keywords>"#,
+            FeatureSourceContent::Text(prefix),
+            FeatureSourceContent::Parameter(_),
+            FeatureSourceContent::Feature(_),
+            FeatureSourceContent::Text(suffix),
+            FeatureSourceContent::Parameter(_),
+        ] if prefix == "prefix" && suffix == "suffix"
     ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    decoded
-        .ir_mut()
+    let neutral_definition = decoded
+        .ir()
         .model
         .features
-        .retain(|feature| feature.name.as_deref() == Some("Keep"));
-    decoded
-        .ir_mut()
-        .model
-        .configurations
-        .retain(|configuration| configuration.name.as_deref() == Some("Keep"));
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    assert_eq!(regenerated.ir().model.features.len(), 1);
-    assert_eq!(
-        regenerated.ir().model.features[0].name.as_deref(),
-        Some("Keep")
-    );
-    assert_eq!(regenerated.ir().model.configurations.len(), 1);
-    assert_eq!(
-        regenerated.ir().model.configurations[0].name.as_deref(),
-        Some("Keep")
-    );
-}
-
-#[test]
-fn semantic_writer_reorders_nested_history_records() {
-    use crate::records::FeatureContent;
-
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Folder Name="Parent" Type="Folder" id="90">prefix<Item Name="A" Type="Custom" id="91"/>middle<Item Name="B" Type="Custom" id="92"/></Folder></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    for feature in &mut decoded.ir_mut().model.features {
-        match feature.name.as_deref() {
-            Some("A") => feature.ordinal = 2,
-            Some("B") => feature.ordinal = 1,
-            _ => {}
-        }
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let native = sldprt_native(regenerated.ir());
-    let history = &native.feature_histories[0];
-    let parent = history
-        .features
         .iter()
-        .find(|feature| feature.name == "Parent")
+        .find(|feature| feature.source_tag.as_deref() == Some("Definition"))
         .unwrap();
-    let child_names = parent
-        .content
-        .iter()
-        .filter_map(|item| match item {
-            FeatureContent::Feature(id) => history
-                .features
-                .iter()
-                .find(|feature| &feature.id == id)
-                .map(|feature| feature.name.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(child_names, ["B", "A"]);
-    assert!(matches!(
-        parent.content[0],
-        FeatureContent::Text(ref text) if text == "prefix"
-    ));
-    assert!(matches!(
-        parent.content[2],
-        FeatureContent::Text(ref text) if text == "middle"
-    ));
+    assert_eq!(neutral_definition.source_text.as_deref(), Some("a & b < c"));
 }

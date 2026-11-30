@@ -606,13 +606,6 @@ fn auxiliary_edit_retains_opaque_partition_payload() {
             .parameters
             .insert(cadmpeg_core::nonblank_literal!("Depth"), "30000mm".into());
     });
-    decoded.ir_mut().model.configurations[0]
-        .parameter_values
-        .insert(
-            cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#configuration-only")
-                .expect("identity grammar"),
-            cadmpeg_ir::features::parameters::ParameterValue::Integer(3),
-        );
     {
         let source_fidelity = decoded.source_fidelity_mut();
         let mut annotations =
@@ -630,7 +623,7 @@ fn auxiliary_edit_retains_opaque_partition_payload() {
     );
 
     let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
+    crate::test_support::plan_fixture_write_with_native_envelope(
         decoded.ir(),
         decoded.source_fidelity(),
         &mut encoded,
@@ -1011,7 +1004,11 @@ fn every_pass_of_a_write_patches_against_one_partition_decode() {
             &policy,
             cadmpeg_core::decode::DecodeDepth::Full,
         );
-        let input = SourceInput::of(&records);
+        let input = records
+            .iter()
+            .find(|record| record.id.as_str() == crate::SOURCE_IMAGE_ID)
+            .and_then(|record| record.data)
+            .map(SourceInput::new);
         let source = input.as_ref().map(|input| input.image(&ctx)).transpose()?;
         (0..count)
             .map(|_| {

@@ -27,6 +27,31 @@ fn radial_ring_crossing_keeps_error_order_and_owner() {
     assert_eq!(findings[1].message, "radial ring does not close");
 }
 
+/// A ring of two has opposite senses, where its shell states each use of the
+/// edge.
+#[test]
+fn a_ring_of_two_in_a_partial_shell_has_any_senses() {
+    use crate::topology::{FaceLoops, Unstated};
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let first = ir.geometry.coedges[0].clone();
+    for coedge in &mut ir.geometry.coedges {
+        if coedge.id == first.radial_next {
+            coedge.sense = first.sense;
+        }
+    }
+    let findings = |ir: &crate::CadIr| {
+        let mut findings = Vec::new();
+        super::check_coedge_pairing(ir, &mut findings).unwrap();
+        findings.len()
+    };
+    assert_eq!(findings(&ir), 2);
+    let mut marked = ir.clone();
+    marked.geometry.shells[0].unstated = Some(Unstated::Members);
+    assert_eq!(findings(&marked), 0);
+    ir.geometry.faces[0].loops = FaceLoops::PartialUnspecified { loops: Vec::new() };
+    assert_eq!(findings(&ir), 0);
+}
+
 /// Faces with one vertex loop on each named vertex, each in the shell its
 /// index names.
 fn vertex_loop_model(faces: &[(&str, usize, &[&str])], shell_count: usize) -> crate::CadIr {
