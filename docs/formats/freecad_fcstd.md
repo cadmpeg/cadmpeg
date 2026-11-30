@@ -1571,26 +1571,51 @@ result, point, material, inspection, or toolpath value from these bytes. The exa
 property, XML value, and complete member remain authoritative, and the logical member span remains
 `named_opaque`.
 
-A design-depth decode that finds a CAM proxy — a job, a tool controller, an operation, or a
-dressup — reads that manufacturing data into `CadIr.process` and holds `scope.process`. A
-`Path::Feature` with no proxy is a stored path and stays the native payload it already is. A job is one
-setup and one program. The setup's coordinate system is the model. A stored job placement that is
-not the identity is the setup's frame. The setup's stock is the job's stock object: a box states
-its length, width, and height, and a cylinder states its height and keeps the stored radius as a
-parameter. Its workpieces are the model clones the job stores. The fixture string `G54` is work
-offset 1; any other fixture string stays a parameter. A tool bit states `Diameter`,
-`FluteLength`, `ShankDiameter`, `CornerRadius`, and `TipDiameter` in millimetres, and `Flutes`
-when that count is positive. A tool controller is one preset of that tool: `HorizFeed` is the
-cutting feed and `VertFeed` the plunge feed, both millimetres per second, and the spindle float,
-which the file stores in revolutions per minute, is stated in radians per second. An operation
-states its kind, its tool controller, its base geometry, its heights, and its step down. A
-dressup states the operation it wraps, and the job's operation list is the setup's order. A
-`Path::PropertyPath` value is a toolpath record whose content names the encoding
-`Path::PropertyPath`; the G-code is not read into motions. G-code stored as the `Gcode` string
-list of a custom operation is an NC function. An operation class this decoder does not know stays
-unclassified, and the options the file stores for it are process parameters. A property the typed
-record cannot hold stays a process parameter, and that record is marked unstated. A shallower
-decode does not read this manufacturing data.
+A CAM object is a `Path::` or `CAM::` object whose `Proxy` names a Python class. A design-depth
+decode of a document with one reads the manufacturing data into `CadIr.process` and holds
+`scope.process`. A `Path::Feature` with no proxy is a stored path and stays a native payload. An
+enumeration stores an index and, beside it, the list that the index selects from; the list differs
+by version and by operation, and the stored list names the item.
+
+A job is one setup and one program. The setup's coordinate system is the document's. The job's
+`Model` group holds clones; each is a workpiece that selects the cloned object under the clone's
+placement. Its `Operations` group holds the steps in order; a nested group is a folder. `Stop`,
+`Comment`, and `Fixture` objects are function steps. A `Fixture` code `G54` to `G59` is work offset
+1 to 6, and `G59.1` to `G59.9` is 7 to 15. `JobType` `2D` states no motion: a new job stores it.
+`StockFromBase` extends the models' box by signed distances, and `StockCreateBox` and
+`StockCreateCylinder` are solids under the stored placement. A stock with none of these classes is
+a clone whose `PathResource` is `Stock`.
+
+A tool controller is a preset and its `Tool` a tool. `HorizFeed` and `VertFeed` are the cutting and
+plunge feeds in millimetres per second, and `SpindleSpeed` is a float in revolutions per minute.
+A tool stores `Diameter`, `CuttingEdgeHeight`, `Length`, `ShankDiameter`, and the dimensions of its
+shape as properties. Before 1.1 the shape is `ShapeName`, the tool's library entry is `File`, and
+`Flutes` is 0 where nothing states it. From 1.1 they are `ShapeType` with `ShapeID`, and
+`ToolBitID`.
+
+An operation stores `StartDepth`, `FinalDepth`, `ClearanceHeight`, `SafeHeight`, and, where it
+drills, `RetractHeight`, as absolute Z levels. `UseComp`, `Side`, and `Direction` of a profile place
+the tool left or right of the contour along the travel. A drilling cycle is `G85` with
+`feedRetractEnabled`, `G73` with `PeckEnabled` and `chipBreakEnabled`, `G83` with `PeckEnabled`,
+`G82` with `DwellEnabled`, and `G81` otherwise, in this precedence. `PeckDepth` and `DwellTime` (a
+float in seconds) apply where their flags are set; the application outputs no hole where a dwell is
+set with a peck or with `feedRetractEnabled`. `ExtraOffset` `Drill Tip` takes the cylinder to
+the final depth, and `2x Drill Tip` one tip length below that. `Disabled` names holes as
+`OBJECT.SUBELEMENT`, and `Locations` is a vector list. A `Custom` is an operation with a tool and a
+path whose `Gcode` is what it runs where `Source` is `Text`.
+
+A CAM object whose `Base` is a whole-object link takes the path of the operations it links. A ramp's
+`Angle` is measured from the tool axis. From 1.1 a lead stores a radius, an angle, and a style for
+each end; before 1.1 it stores a length and a style for each end, and an arc's sweep is 90°. A lead's
+extension lengthens its straight move. A tag dressup stores `Positions`, and `Disabled` lists the
+indices of the positions that make no tag. An array or a copy leaves its base in the operation list.
+
+A value with an expression is bound to the values the expression names. A value that an expression
+drives or names is a parameter, and so is each value that no field of its record states. An empty
+text, list, or link is no value. A field whose stored value the record cannot state marks the record
+unstated and charges a loss. A `Path::PropertyPath` is the content of the operation's toolpath; its
+G-code is not read into motions. The toolpath is stale where the object is stored as touched. A
+shallower decode reads none of this.
 
 `Mesh::PropertyMeshKernel` contains exactly one direct `Mesh` value root. A duplicate or missing
 root is malformed. That root has zero or one non-empty lowercase `file` attribute; a non-empty

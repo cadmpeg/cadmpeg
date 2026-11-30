@@ -1217,6 +1217,7 @@ impl CodecBackend for FcstdCodec {
                     &mut ir,
                     &graph.objects,
                     &graph.properties,
+                    &entry_records,
                     &mut transfer_losses,
                 )?;
             }
