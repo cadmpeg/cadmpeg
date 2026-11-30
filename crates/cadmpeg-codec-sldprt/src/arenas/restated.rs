@@ -17,6 +17,9 @@ use cadmpeg_ir::features::ConfigurationId;
 
 use crate::design_v11::Restating;
 
+#[cfg(test)]
+mod tests;
+
 /// Records what `ir.design` states of the model records, with what the
 /// projection says in `restating` of those it states under other identities.
 pub(crate) fn fill(ir: &mut CadIr, restating: &Restating) {
