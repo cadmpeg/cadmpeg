@@ -276,6 +276,10 @@ impl<'a> Writer<'_, 'a> {
         };
         let parameters =
             self.datum_target_parameters(form.as_ref(), placement.as_ref(), movable.as_ref());
+        if placement.is_some_and(|placement| placement.proper_rigid_frame().is_none()) {
+            self.charges
+                .reduced(annotation, "its placement, whose axes are not rigid");
+        }
         if movable.is_some_and(|movable| movable.direction.is_none()) {
             self.charges.reduced(
                 annotation,
@@ -311,16 +315,13 @@ impl<'a> Writer<'_, 'a> {
             );
         }
         let region = self.side(basis);
-        match region.items() {
-            Some(items) => self.aspects.usage(target, items),
-            None if basis.is_empty() => {}
-            None => self
-                .charges
-                .reduced(annotation, "the geometry that gives its region"),
-        }
-        if region.items().is_some() && !region.complete {
+        let items = region.items();
+        if !basis.is_empty() && (items.is_none() || !region.complete) {
             self.charges
                 .reduced(annotation, "the geometry that gives its region");
+        }
+        if let Some(items) = items {
+            self.aspects.usage(target, items);
         }
         if let Some(datum) = datum {
             match self.records.get(datum.as_str()).copied() {
