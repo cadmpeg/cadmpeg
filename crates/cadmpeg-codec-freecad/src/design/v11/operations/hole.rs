@@ -378,7 +378,7 @@ pub(super) fn project(
         extent,
         standard,
         thread,
-        targets: None,
+        targets: super::targets(&anchor),
         series: Vec::new(),
         native_options,
         source_settings: BTreeMap::new(),

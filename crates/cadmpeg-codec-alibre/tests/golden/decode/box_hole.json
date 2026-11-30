@@ -427,6 +427,15 @@
                   "picks": {
                     "kind": "unread"
                   }
+                },
+                "targets": {
+                  "at": {
+                    "kind": "input"
+                  },
+                  "kind": "selected",
+                  "picks": {
+                    "kind": "unread"
+                  }
                 }
               }
             }
@@ -1017,7 +1026,6 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#182",
-          "name": "S1",
           "native_options": {},
           "owner": "alibre:step:feature#215",
           "plane": {
@@ -1085,7 +1093,6 @@
         },
         {
           "id": "alibre:step:sketch#183",
-          "name": "HS",
           "native_options": {},
           "owner": "alibre:step:feature#217",
           "plane": {
@@ -5869,7 +5876,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "4f5c2151ddedf50594a54353282832741d208cafb465e11ede11cb295f9ae946",
+    "content_digest": "0e4a89e652d9fcd4d831b5a1fe00d18333f13aed966f197d8ce4a3de2f569700",
     "decode_digest": "a7fddcdb0d293a96783dae2f0a1ae0a2ac11c4fec864c4a4acdd675117ab45c2",
     "file_digests": {},
     "retained_records": {},

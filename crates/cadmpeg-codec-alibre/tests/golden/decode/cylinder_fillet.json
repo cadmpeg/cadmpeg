@@ -583,7 +583,6 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#134",
-          "name": "S1",
           "native_options": {},
           "owner": "alibre:step:feature#163",
           "plane": {
@@ -2594,7 +2593,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "a6ace7692b842c1880853c546afc25e29d0c06ef16903b84611a3e80725228d4",
+    "content_digest": "6c46a37bbe0b3d0da7d7ff0305d8459b760e68b87739012c12420412a4f6934c",
     "decode_digest": "a2d5b839460a8e33cd680fe58d5c48a436e6d3964538a51edb591f83bb6725ee",
     "file_digests": {},
     "retained_records": {},
