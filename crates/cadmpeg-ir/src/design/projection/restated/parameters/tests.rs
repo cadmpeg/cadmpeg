@@ -63,6 +63,7 @@ fn design(definition: ParameterDefinition) -> DesignParameter {
         value: Some(ParameterValue::Number(FiniteReal::new(12.0).unwrap())),
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -137,6 +138,7 @@ fn source_tokens_state_the_text_they_spell() {
                 ExpressionToken::Reference(width()),
                 ExpressionToken::Text(text.to_owned()),
             ],
+            unplaced: Vec::new(),
         }))
     };
     assert!(cut(&model("width + 2"), &source(" + 2")).is_empty());

@@ -32,6 +32,8 @@ pub(in crate::validate) enum Class {
     Feature,
     /// A feature's whole result.
     FeatureResult,
+    /// A container's whole result.
+    ContainerResult,
     /// The occurrence the pick's context names.
     Component,
     /// A target whose kind the pick does not state: a native member, a
@@ -52,6 +54,7 @@ impl fmt::Display for Class {
             Self::Principal(_) => f.write_str("a principal entity"),
             Self::Feature => f.write_str("a feature"),
             Self::FeatureResult => f.write_str("a feature result"),
+            Self::ContainerResult => f.write_str("a container result"),
             Self::Component => f.write_str("a component"),
             Self::Unknown => f.write_str("an entity of unstated kind"),
         }
@@ -92,8 +95,11 @@ pub(in crate::validate) fn class(pick: &Picked) -> Class {
         PickTarget::Principal { entity, .. } => Class::Principal(*entity),
         PickTarget::Feature(_) => Class::Feature,
         PickTarget::FeatureResult(_) => Class::FeatureResult,
+        PickTarget::ContainerResult(_) => Class::ContainerResult,
         PickTarget::Component => Class::Component,
-        PickTarget::Native { .. } | PickTarget::TemplateInput { .. } => Class::Unknown,
+        PickTarget::Native { .. }
+        | PickTarget::TemplateInput { .. }
+        | PickTarget::Publication(_) => Class::Unknown,
     }
 }
 
@@ -171,7 +177,10 @@ pub(in crate::validate::design) fn share_pick<A: MemberOrder, B: MemberOrder>(
 
 /// The pick-kind predicates the rules name.
 pub(super) const fn is_body(class: Class) -> bool {
-    matches!(class, Class::Name(NameKind::Body) | Class::FeatureResult)
+    matches!(
+        class,
+        Class::Name(NameKind::Body) | Class::FeatureResult | Class::ContainerResult
+    )
 }
 
 pub(super) const fn is_face(class: Class) -> bool {

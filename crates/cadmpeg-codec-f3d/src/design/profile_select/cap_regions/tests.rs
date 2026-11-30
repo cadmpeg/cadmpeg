@@ -1137,10 +1137,9 @@ fn a_cut_whose_regions_use_curves_outside_the_stored_profile_takes_the_proven_re
 }
 #[test]
 fn compact_cut_certificate_checks_region_side_carriers_and_stored_travel() {
-    use cadmpeg_ir::features::extents::{
-        ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
-    };
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
+    use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+    use crate::records::feature::extrude::DesignExtrudeOperation;
+    use crate::test_support::extrusion::distance;
     use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
     use cadmpeg_ir::sketches::SketchEntityUse;
     let plate = vec![(-2.0, -2.0), (5.0, -2.0), (5.0, 5.0), (-2.0, 5.0)];
@@ -1295,24 +1294,17 @@ fn compact_cut_certificate_checks_region_side_carriers_and_stored_travel() {
             profile_work: &work,
             ctx: &ctx,
         };
-        let extent = ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: LinearTermination::Blind {
-                    length: cadmpeg_ir::scalar::NonZeroLength::new(length).unwrap(),
-                },
-                draft: None,
-            },
-        };
+        let extent = TravelSides::One(distance(length));
         super::compact::selection_agrees(
             &sketch,
             resolution,
             candidate,
             (2, 1),
-            super::compact::Sweep {
-                operation: &BooleanOp::Cut,
-                start: &ExtrudeStart::ProfilePlane {},
-                direction: &ExtrudeDirection::ReversedProfileNormal {},
-                extent: &extent,
+            &ExtrudeTravel {
+                operation: DesignExtrudeOperation::Cut,
+                reversed: Some(true),
+                start: TravelStart::ProfilePlane,
+                sides: extent,
             },
         )
         .unwrap()

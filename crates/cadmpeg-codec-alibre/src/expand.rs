@@ -255,7 +255,8 @@ pub(crate) fn decode_assembly<'a>(
     configure(&mut build, &model, &owned, &root);
     let body = DecodeBody {
         losses: build.losses,
-        ..DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::full(
+        ..DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
             build.geometry_transferred,
         ))
     };

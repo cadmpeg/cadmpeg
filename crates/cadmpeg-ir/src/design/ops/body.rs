@@ -699,7 +699,12 @@ pub enum TransformMode {
     /// `count`, applies the per-copy motion k times.
     Copy {
         /// The number of copies.
-        count: Dimension<u32>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_count"
+        )]
+        count: Option<Dimension<u32>>,
         /// The divisor of each step's distance or angle that gives the
         /// per-copy motion. `None` means not read.
         #[serde(
@@ -743,7 +748,12 @@ pub enum TransformStep {
         /// The direction.
         direction: Construction<kinds::Direction>,
         /// The distance.
-        distance: Dimension<Length>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_distance"
+        )]
+        distance: Option<Dimension<Length>>,
     },
     /// A move by three distances along a frame's axes.
     Components {
@@ -755,7 +765,7 @@ pub enum TransformStep {
         )]
         frame: Option<Construction<kinds::Frame>>,
         /// The distances along the frame's x, y, and z axes.
-        delta: [Dimension<Length>; 3],
+        delta: [Option<Dimension<Length>>; 3],
     },
     /// A move of one point onto another.
     PointToPoint {
@@ -769,7 +779,12 @@ pub enum TransformStep {
         /// The axis.
         axis: Construction<kinds::Axis>,
         /// The angle.
-        angle: Dimension<Angle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_angle"
+        )]
+        angle: Option<Dimension<Angle>>,
     },
     /// A move of one frame onto another.
     FrameToFrame {
@@ -788,7 +803,12 @@ pub enum TransformStep {
         )]
         center: Option<Locus>,
         /// The factors.
-        factors: ScaleFactors,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_factors"
+        )]
+        factors: Option<ScaleFactors>,
     },
     /// A transform the source stores without any construction.
     Fixed(Transform),
@@ -835,7 +855,7 @@ pub enum ScaleFactors {
     /// One factor per axis of a frame.
     PerAxis {
         /// The factors along the x, y, and z axes.
-        factors: [Dimension<NonZeroReal>; 3],
+        factors: [Option<Dimension<NonZeroReal>>; 3],
         /// The frame.
         #[serde(
             default,
@@ -1010,7 +1030,12 @@ pub enum FlexKind {
     /// plane, so that length is `angle` times the bend radius.
     Bend {
         /// The angle.
-        angle: Dimension<Angle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_angle"
+        )]
+        angle: Option<Dimension<Angle>>,
         /// The bend radius: a cache of the angle and the arc length, where
         /// the source stores it.
         #[serde(
@@ -1023,17 +1048,32 @@ pub enum FlexKind {
     /// Turns about the z axis by `angle`.
     Twist {
         /// The angle.
-        angle: Dimension<Angle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_angle"
+        )]
+        angle: Option<Dimension<Angle>>,
     },
     /// Tapers along the z axis by `factor`.
     Taper {
         /// The factor.
-        factor: Dimension<FiniteReal>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_factor"
+        )]
+        factor: Option<Dimension<FiniteReal>>,
     },
     /// Stretches along the z axis by `distance`.
     Stretch {
         /// The distance.
-        distance: Dimension<Length>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_distance"
+        )]
+        distance: Option<Dimension<Length>>,
     },
     /// A deformation whose meaning is not established.
     Native(NonBlankString),
@@ -1069,3 +1109,8 @@ cadmpeg_core::named_optional_field!(deserialize_target<T>, T, "target");
 cadmpeg_core::named_optional_field!(deserialize_targets<T>, T, "targets");
 cadmpeg_core::named_optional_field!(deserialize_tools_after<T>, T, "tools_after");
 cadmpeg_core::named_optional_field!(deserialize_variant<T>, T, "variant");
+cadmpeg_core::named_optional_field!(deserialize_count<T>, T, "count");
+cadmpeg_core::named_optional_field!(deserialize_distance<T>, T, "distance");
+cadmpeg_core::named_optional_field!(deserialize_angle<T>, T, "angle");
+cadmpeg_core::named_optional_field!(deserialize_factors<T>, T, "factors");
+cadmpeg_core::named_optional_field!(deserialize_factor<T>, T, "factor");

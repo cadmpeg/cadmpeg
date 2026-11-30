@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::feature::tests::{reference_list, test_feature, test_label, test_property};
+use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use std::collections::HashMap;
 
 fn types() -> HashMap<u32, &'static str> {
@@ -226,8 +227,8 @@ fn a_refused_record_that_stays_native_emits_the_pinned_loss() {
     let source = source();
     let features = placed(&source);
     let inventory = inventory(source, CLASS_ID, (false, true));
-    assert!(native_losses(&inventory, &[]).is_empty());
-    let losses = native_losses(&inventory, &features);
+    assert!(native_losses(&inventory, crate::test_support::records::read(&[])).is_empty());
+    let losses = native_losses(&inventory, crate::test_support::records::read(&features));
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),
@@ -247,9 +248,12 @@ fn the_native_loss_uses_the_label_class_and_record_owner() {
     let features = placed(&source);
     let mut inventory = inventory(source, CLASS_ID, (false, true));
     inventory.labels = vec![test_label(1, 1, CLASS_ID, &[])];
-    assert!(native_losses(&inventory, &features).is_empty());
+    assert!(native_losses(&inventory, crate::test_support::records::read(&features)).is_empty());
     inventory.labels = vec![test_label(0, 1, super::super::THREAD_CLASS_ID, &[])];
-    assert!(native_losses(&inventory, &features).is_empty());
+    assert!(native_losses(&inventory, crate::test_support::records::read(&features)).is_empty());
     inventory.labels = vec![test_label(0, 1, CLASS_ID, &[])];
-    assert_eq!(native_losses(&inventory, &features).len(), 1);
+    assert_eq!(
+        native_losses(&inventory, crate::test_support::records::read(&features)).len(),
+        1
+    );
 }

@@ -1072,6 +1072,7 @@ fn dimension_annotation_interval_of_zero_bytes_has_no_frames() {
     });
 }
 
+mod document_parameter;
 mod loci;
 
 #[test]

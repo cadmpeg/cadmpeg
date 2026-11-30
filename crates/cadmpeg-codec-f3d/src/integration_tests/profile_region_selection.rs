@@ -6,7 +6,6 @@ use std::collections::HashMap;
 
 use cadmpeg_core::json;
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
-use cadmpeg_ir::features::Feature;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchGeometry, SketchPlacement};
 
@@ -15,6 +14,7 @@ use crate::design::profile_select::{
     bind_extrude_profile_selections, ExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 use crate::loss::F3dLossCode;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
 };
@@ -185,55 +185,47 @@ fn bound_fixture_with_losses(
     ),
 ) -> (ProfileRef, Vec<LossNote>) {
     let work = ProfileGeometryWork::new();
-    let mut feature: Feature = json::from_value(json!({
-        "id": "synthetic:test:feature#cut", "ordinal": 0, "suppressed": false,
-        "native_ref": scope.id,
-        "definition": {"kind": "operation", "value": {"kind": "extrude", "value": {"profile": {"kind": "planar", "value": {"kind": "sketch", "value": sketch.id}},
-            "direction": {"kind": "profile_normal"}, "start": {"kind": "profile_plane"},
-            "extent": {"kind": "one_sided", "side": {"termination": {"kind": "blind", "length": 1.0}}},
-            "op": "cut", "solid": true}}}, "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []})).unwrap();
+    let scopes = [scope];
+    let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
+    let mut extrusion = crate::test_support::extrusion::new_body(&scopes[0], profile);
+    extrusion.travel.operation = DesignExtrudeOperation::Cut;
     crate::test_support::with_decode_context(|ctx| {
         let sketches = [sketch];
-        let scopes = [scope];
         bind_extrude_profile_selections(
-            std::slice::from_mut(&mut feature),
-            &scopes,
-            &[],
-            &[],
-            &sketches,
-            &SketchCurveSelectionResolution {
-                scopes: &scopes,
+            std::slice::from_mut(&mut extrusion),
+            &crate::design::profile_select::ExtrudeBindInputs {
                 groups: &[],
-                operands: &[],
-                profile_curves: &[],
-                placements: &[],
-                curve_identities: &curves,
+                members: &[],
                 sketches: &sketches,
-                sketch_entities: &entities,
-                spatial_sketches: &[],
-                spatial_sketch_entities: &[],
-            },
-            ExtrudeProfileResolution {
-                entities: &entities,
-                spatial_sketches: &[],
-                spatial_entities: &[],
-                histories: &[],
-                scope_histories: &HashMap::new(),
-                linear_tolerance: REGION_TOLERANCE,
-                angular_tolerance: ANGULAR_TOLERANCE,
-                profile_work: &work,
-                ctx,
+                curve_resolution: &SketchCurveSelectionResolution {
+                    scopes: &scopes,
+                    groups: &[],
+                    operands: &[],
+                    profile_curves: &[],
+                    placements: &[],
+                    curve_identities: &curves,
+                    sketches: &sketches,
+                    sketch_entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_sketch_entities: &[],
+                },
+                resolution: ExtrudeProfileResolution {
+                    entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_entities: &[],
+                    histories: &[],
+                    scope_histories: &HashMap::new(),
+                    linear_tolerance: REGION_TOLERANCE,
+                    angular_tolerance: ANGULAR_TOLERANCE,
+                    profile_work: &work,
+                    ctx,
+                },
             },
         )
     })
     .unwrap();
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Extrude { profile, .. },
-    ) = feature.evaluation.into_parts().0
-    else {
-        panic!("Extrude");
-    };
-    (profile, work.losses())
+    assert_eq!(extrusion.inferred, work.assumptions() != 0);
+    (extrusion.profile, work.losses())
 }
 
 #[test]

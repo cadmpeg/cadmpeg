@@ -303,7 +303,6 @@ mod tests {
             target: AttributeTarget::Document.into(),
             name: name.to_owned(),
             values: vec![Some(AttributeValue::String(value.to_owned()))],
-            native_ref: None,
         }
     }
 

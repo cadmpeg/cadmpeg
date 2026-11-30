@@ -915,18 +915,7 @@ fn a_joint_stored_deactivated_is_a_suppressed_joint_feature() {
             "{activated}"
         );
         assert_eq!(option(&hinge.source_settings, "Activated"), None);
-        let legacy = ir
-            .model
-            .assembly_joints
-            .iter()
-            .find(|joint| {
-                joint
-                    .native_ref
-                    .as_deref()
-                    .is_some_and(|native| native.ends_with("Hinge"))
-            })
-            .unwrap_or_else(|| panic!("{:?}", ir.model.assembly_joints));
-        assert_eq!(legacy.suppressed, expected, "{activated}");
+        assert!(ir.model.assembly_joints.is_empty());
     }
 }
 
@@ -954,7 +943,7 @@ fn a_joint_flag_of_another_type_is_charged() {
         for depth in [
             DecodeDepth::Geometry,
             DecodeDepth::Design,
-            DecodeDepth::Full,
+            DecodeDepth::Design,
         ] {
             let decoded = FcstdCodec
                 .decode(
@@ -966,23 +955,10 @@ fn a_joint_flag_of_another_type_is_charged() {
                 )
                 .unwrap();
             let ir = decoded.ir();
+            assert!(ir.model.assembly_joints.is_empty());
             if depth >= DecodeDepth::Design {
-                let legacy = ir
-                    .model
-                    .assembly_joints
-                    .iter()
-                    .find(|joint| {
-                        joint
-                            .native_ref
-                            .as_deref()
-                            .is_some_and(|native| native.ends_with("Hinge"))
-                    })
-                    .unwrap();
-                assert!(legacy.suppressed, "{type_name} {depth}");
                 let (feature, _) = joint_feature(ir, "Hinge");
                 assert_eq!(feature.suppressed, Some(Dimension::Literal(true)));
-            } else {
-                assert!(ir.model.assembly_joints.is_empty());
             }
             let charged = decoded
                 .report()

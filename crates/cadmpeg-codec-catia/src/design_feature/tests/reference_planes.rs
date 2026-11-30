@@ -8,14 +8,11 @@ use crate::design_feature::tests::object_record;
 use crate::design_feature::transfer_design_features;
 use crate::native::CatiaNative;
 use crate::native::CatiaObjectGraph;
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureDefinition;
-use cadmpeg_ir::features::FeatureOperation;
-use cadmpeg_ir::features::UnresolvedFamily;
+use crate::operation::Operation;
 use std::collections::HashSet;
 
 #[test]
-fn transfers_exact_reference_plane_owners_as_unresolved_datum_planes() {
+fn transfers_exact_reference_plane_owners_as_planes() {
     for (class_name, class_entry) in [
         ("GSMPlaneAngle", "plane-angle-entry"),
         ("GSMPlaneOffset", "plane-offset-entry"),
@@ -53,29 +50,18 @@ fn transfers_exact_reference_plane_owners_as_unresolved_datum_planes() {
             }],
             ..CatiaNative::default()
         };
-        let mut ir = CadIr::empty();
 
         let transfer = crate::test_support::with_service_context(|ctx| {
-            transfer_design_features(
-                ctx,
-                &mut ir,
-                &native,
-                &crate::decode::ModelingGraphScope::Unscoped,
-            )
+            transfer_design_features(ctx, &native, &crate::decode::ModelingGraphScope::Unscoped)
         })
         .unwrap();
 
-        assert_eq!(ir.model.features.len(), 1);
-        assert_eq!(ir.model.features[0].source_tag.as_deref(), Some(class_name));
-        assert!(matches!(
-            ir.model.features[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Unresolved {
-                family: UnresolvedFamily::DatumPlane
-            })
-        ));
+        assert_eq!(transfer.operations.len(), 1);
+        assert_eq!(transfer.operations[0].class, class_name);
+        assert_eq!(transfer.operations[0].operation, Operation::Plane);
         assert_eq!(
-            ir.model.features[0].native_ref.as_deref(),
-            Some("synthetic:test:object#plane-object")
+            transfer.operations[0].native_ref,
+            "synthetic:test:object#plane-object"
         );
         assert_eq!(
             transfer.reference_plane_records,
@@ -130,17 +116,12 @@ fn a_reference_plane_owner_whose_entity_is_another_class_is_no_plane() {
             &mut native.object_graphs[0].records[1],
             class,
         )];
-        let mut ir = CadIr::empty();
         crate::test_support::with_service_context(|ctx| {
-            transfer_design_features(
-                ctx,
-                &mut ir,
-                &native,
-                &crate::decode::ModelingGraphScope::Unscoped,
-            )
+            transfer_design_features(ctx, &native, &crate::decode::ModelingGraphScope::Unscoped)
         })
-        .unwrap();
-        ir.model.features.len()
+        .unwrap()
+        .operations
+        .len()
     };
     assert_eq!(planes("GSMPlaneOffset"), 1);
     assert_eq!(planes("Pad"), 0);

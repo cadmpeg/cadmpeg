@@ -20,6 +20,14 @@ use crate::{
 /// and optional writing variant. The writing type resolves from the reading
 /// type's own module.
 const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
+    // `PolylineCurve` writes through `PolylineCurveWriteWire` in its
+    // hand-written `Serialize`.
+    (
+        "crates/cadmpeg-ir/src/geometry/sampled.rs",
+        "PolylineCurveWire",
+        "PolylineCurveWriteWire",
+        None,
+    ),
     // `Feature` writes through `serialization::FeatureWriteWire` on both
     // routes: the standalone `Serialize` impl builds one, and the model route
     // builds a `Vec<FeatureWriteWire>` beside the `Vec<FeatureRowWire>` it
@@ -66,6 +74,12 @@ const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
         None,
     ),
     (
+        "crates/cadmpeg-ir/src/geometry/sampled.rs",
+        "PolygonalSurfaceWire",
+        "PolygonalSurface",
+        None,
+    ),
+    (
         "crates/cadmpeg-ir/src/geometry/nurbs.rs",
         "NurbsSurfaceWire",
         "NurbsSurface",
@@ -81,6 +95,12 @@ const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
         "crates/cadmpeg-ir/src/features/tree.rs",
         "TreeChildrenWire",
         "TreeChildren",
+        None,
+    ),
+    (
+        "crates/cadmpeg-ir/src/pmi.rs",
+        "TextStyleWire",
+        "TextStyle",
         None,
     ),
     // `TSplineSubtransform` writes its `Inline` form by delegating to

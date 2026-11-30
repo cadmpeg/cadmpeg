@@ -214,18 +214,19 @@ fn work_plane_binds_version_seven_and_ten_grammar_frames() {
         assert!(super::bind(std::slice::from_mut(&mut scope), &[placement]).is_empty());
         let transform = scope.work_plane_transform().unwrap();
         assert_eq!(transform.rows(), GRAMMAR_FRAME_ROWS);
-        let frame =
-            crate::design::feature_project::work_plane_datum_frame(transform.rows()).unwrap();
+        let frame = crate::design::datum::Frame::from(transform)
+            .plane()
+            .unwrap();
         assert_eq!(
-            frame.origin().get(),
+            frame.origin.get(),
             cadmpeg_ir::math::Point3::new(-35.0, 2.5, 0.0)
         );
         assert_eq!(
-            frame.normal().get(),
+            *frame.normal.as_raw(),
             cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
         );
         assert_eq!(
-            frame.u_axis().get(),
+            *frame.x_axis.as_raw(),
             cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0)
         );
     }

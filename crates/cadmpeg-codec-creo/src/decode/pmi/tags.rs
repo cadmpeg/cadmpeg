@@ -84,9 +84,12 @@ pub(in crate::decode) fn transfer(
 
     let mut datum_indices = BTreeMap::<String, DatumIndex>::new();
     for (index, item) in ir.model.pmi.iter().enumerate() {
-        if let PmiDefinition::Datum { identification } = &item.definition {
+        if let PmiDefinition::Datum {
+            identification: Some(identification),
+        } = &item.definition
+        {
             datum_indices
-                .entry(identification.clone())
+                .entry(identification.as_str().to_owned())
                 .and_modify(|value| *value = DatumIndex::Ambiguous)
                 .or_insert(DatumIndex::Unique(index));
         }
@@ -154,12 +157,15 @@ pub(in crate::decode) fn transfer(
                             .and_modify(|value| *value = DatumIndex::Ambiguous)
                             .or_insert(DatumIndex::Unique(index));
                         ir.model.pmi.push(PmiAnnotation {
+                            unstated: None,
                             id: id.clone(),
                             name: None,
                             visible: None,
                             targets: target.iter().cloned().map(Into::into).collect(),
                             definition: PmiDefinition::Datum {
-                                identification: tag.identification.clone(),
+                                identification: cadmpeg_core::text::NonBlankString::new(
+                                    tag.identification.clone(),
+                                ),
                             },
                             native_ref: None,
                             native_options: NativeOptions::new(),

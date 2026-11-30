@@ -15,8 +15,6 @@ use crate::test_support::unix_compress_literals;
 use crate::test_support::visibgeom_payload;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
-use cadmpeg_core::container::ContainerRole;
-
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -224,13 +222,14 @@ fn decode_extracts_jpeg_thumbnail_as_native_asset() {
         Exactness::ByteExact,
     );
     let source = result.ir().source.as_ref().expect("source metadata");
-    assert_eq!(source.attributes["section.0.name"], "THMB_IMG_MAIN");
     assert_eq!(source.attributes["section.0.raw_name"], "THMB_IMG_MAIN");
-    assert_eq!(
-        source.attributes["section.0.role"],
-        ContainerRole::Thumbnail.as_str()
-    );
-    for key in ["section_count", "section.0.offset", "section.0.length"] {
+    for key in [
+        "section_count",
+        "section.0.name",
+        "section.0.role",
+        "section.0.offset",
+        "section.0.length",
+    ] {
         assert!(
             !source.attributes.keys().any(|name| name.as_str() == key),
             "{key}"
@@ -574,15 +573,6 @@ fn decode_retains_mdlstatus_states_and_projects_only_agreement() {
     assert_eq!(
         feature_40[1].fields().unwrap()["display_state_conflict"],
         true
-    );
-    assert_eq!(
-        result
-            .ir()
-            .source
-            .as_ref()
-            .expect("source metadata")
-            .attributes["unresolved_feature_state_selection_count"],
-        "1"
     );
     assert_eq!(result.ir().model.features.len(), 5);
     assert!(result

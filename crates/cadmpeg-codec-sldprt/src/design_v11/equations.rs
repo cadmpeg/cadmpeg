@@ -742,6 +742,7 @@ fn mint(
                     Expression::Source {
                         dialect: ExpressionDialect::SolidWorks,
                         tokens: vec![ExpressionToken::Text(line.expression.clone())],
+                        unplaced: Vec::new(),
                     },
                     None,
                 )
@@ -759,6 +760,7 @@ fn mint(
             value,
             display: None,
             tolerance: None,
+            decimals: None,
             comment: line.comment.clone(),
             native_options: cadmpeg_ir::design::options::NativeOptions::new(),
             source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
@@ -942,6 +944,7 @@ fn source(parameters: &[DesignParameter], line: &Line, names: &Names) -> Express
     Expression::Source {
         dialect: ExpressionDialect::SolidWorks,
         tokens,
+        unplaced: Vec::new(),
     }
 }
 

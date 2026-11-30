@@ -4,7 +4,8 @@
     "fragment": false,
     "scope": {
       "model": true,
-      "design": true
+      "design": true,
+      "process": false
     },
     "source": {
       "identity": {
@@ -406,7 +407,9 @@
                 []
               ]
             },
-            "discontinuity_flag": true
+            "asm": {
+              "discontinuity_flag": true
+            }
           }
         }
       ]
@@ -430,7 +433,6 @@
       ],
       "occurrences": [],
       "drawings": [],
-      "semantic_annotations": [],
       "tessellations": [],
       "appearances": [],
       "appearance_bindings": [],
@@ -460,10 +462,25 @@
       "parameters": [],
       "spreadsheets": [],
       "sheet_metal_rules": [],
+      "programs": [],
       "configurations": [],
       "arrangements": [],
+      "publications": [],
       "evaluations": [],
       "names": []
+    },
+    "process": {
+      "setups": [],
+      "operations": [],
+      "features": [],
+      "groups": [],
+      "tools": [],
+      "presets": [],
+      "machines": [],
+      "programs": [],
+      "parameters": [],
+      "toolpaths": [],
+      "states": []
     },
     "native": {
       "f3d": {
@@ -670,7 +687,7 @@
       }
     },
     "transfer": {
-      "kind": "full",
+      "kind": "design",
       "geometry_transferred": true
     },
     "coverage": {},

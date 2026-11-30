@@ -4,6 +4,7 @@ use crate::feature::{PmDcFeatureEnumFamily as EnumFamily, PmDcFeaturePropertyKin
 use crate::test_support::sheet_metal::{feature, reference, ContourFixture};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::sketches::{Sketch, SketchEntityId, SketchId, SketchPlacement, SketchProfiles};
 
@@ -440,7 +441,10 @@ fn refused_contours_report_one_loss_for_each_native_plate() {
     let mut refusals = Refusals::default();
     refusals.insert("plate".to_owned(), ContourRefusal::Bend);
     refusals.insert("plate".to_owned(), ContourRefusal::Corner);
-    let losses = refusals.losses(&[native("a", "plate"), native("b", "other")]);
+    let losses = refusals.losses(crate::test_support::records::read(&[
+        native("a", "plate"),
+        native("b", "other"),
+    ]));
     assert_eq!(losses.len(), 1);
     let text = json::to_string(&losses).expect("losses");
     assert!(text.contains("feature.sheet-metal-contour-flange-refused"));
@@ -549,7 +553,8 @@ fn projected_contours_report_retained_controls_and_style_forms() {
             construction: open_construction(&fixture),
         },
     ));
-    let losses = super::super::retained_control_losses([&feature]);
+    let losses =
+        super::super::retained_control_losses(crate::test_support::records::read(&[feature]));
     assert_eq!(losses.len(), 2);
     let text = json::to_string(&losses).expect("losses");
     assert!(text.contains("feature.sheet-metal-contour-controls-retained"));

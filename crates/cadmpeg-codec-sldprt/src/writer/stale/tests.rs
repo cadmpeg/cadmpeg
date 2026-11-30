@@ -13,7 +13,7 @@ fn the_stale_mark_keeps_the_text_of_a_document_with_an_unread_external_subset() 
     let names = BTreeSet::from(["A".to_owned(), "B".to_owned()]);
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let (marked, rows) = super::mark(&ctx, source.as_bytes(), &names)
         .unwrap()
         .unwrap();
@@ -46,11 +46,12 @@ fn stale_current_state_marks_active_configuration() {
             status: EvaluationStatus::Stale,
             native_ref: None,
         }],
+        unstated: None,
     });
     let states = super::StaleStates::of(&ir, &[]);
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let source = br#"<swSolidWorks><swConfiguration swName="Default"/></swSolidWorks>"#;
     let (output, marked) = super::mark(&ctx, source, &states.configurations)
         .unwrap()

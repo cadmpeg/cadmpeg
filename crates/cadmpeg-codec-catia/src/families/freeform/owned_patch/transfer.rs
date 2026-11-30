@@ -645,7 +645,6 @@ fn append_component(
             id: vertex_id,
             point: point_id,
             tolerance: cadmpeg_ir::scalar::PositiveLength::new(vertex_gaps[&vertex].max(GAP_MM)),
-            native_ref: None,
         });
     }
     for (&edge, uses) in &edges {
@@ -688,7 +687,6 @@ fn append_component(
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(side.curve.clone())),
             parameter_range: None,
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge_id,
@@ -702,7 +700,6 @@ fn append_component(
                 id!(VertexId, "vertex", side.vertices[1].0),
             )),
             tolerance,
-            native_ref: None,
         });
     }
     let mut faces = Vec::new();
@@ -729,7 +726,6 @@ fn append_component(
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(patch.surface.clone()),
             source_object: None,
-            native_ref: None,
         });
         let outer = ring.clone();
         let mut inner_rings = Vec::new();
@@ -788,7 +784,6 @@ fn append_component(
                     id: pcurve.clone(),
                     geometry: side.pcurve.clone(),
                     metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-                    native_ref: None,
                 });
                 let [lo, hi] = side.curve.full_knot_endpoints().endpoints();
                 let range = if orders[&(patch.face, side.edge)] {
@@ -810,7 +805,6 @@ fn append_component(
                         parameter_range: Some(range),
                     }],
                     use_curve: None,
-                    native_ref: None,
                 });
             }
             ir.geometry.loops.push(Loop {
@@ -819,7 +813,6 @@ fn append_component(
                 boundary: LoopBoundary::Ring(
                     LoopRing::new(coedges, Vec::new()).map_err(CodecError::malformed)?,
                 ),
-                native_ref: None,
             });
         }
         ir.geometry.faces.push(Face {
@@ -831,7 +824,6 @@ fn append_component(
             name: None,
             color: None,
             tolerance,
-            native_ref: None,
         });
         faces.push(face);
     }
@@ -871,7 +863,6 @@ fn append_component(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
     }

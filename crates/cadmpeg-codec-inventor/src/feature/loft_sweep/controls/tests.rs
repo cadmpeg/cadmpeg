@@ -697,28 +697,29 @@ fn the_face_loop_participant_is_the_other_participant_with_its_record_type() {
 
 #[test]
 fn only_a_surface_loft_with_a_native_section_counts_as_unresolved() {
-    use cadmpeg_ir::features::profiles::{LoftSection, PlanarProfileRef, ProfileRef};
-    let mut base = json::to_value(positional_definition()).expect("definition");
-    base["value"]["value"]["solid"] = cadmpeg_core::json!(false);
-    let surface: FeatureDefinition = json::from_value(base.clone()).expect("surface loft");
-    let FeatureDefinition::Operation(FeatureOperation::Loft { sections, .. }) = &surface else {
-        panic!("loft");
+    use crate::feature::maps::ProfileRead;
+    use crate::feature::operation::{BodyBoolean, Operation};
+    let loft = |first: ProfileRead, solid| Operation::Loft {
+        sections: vec![
+            first,
+            ProfileRead::Entities {
+                sketch: cadmpeg_ir::sketches::SketchId::mint("test:model:sketch#section")
+                    .expect("sketch"),
+                entities: Vec::new(),
+            },
+        ],
+        op: BodyBoolean::NewBody,
+        solid,
     };
-    // The sketch sections of the positional definition are resolved.
-    assert!(!has_native_section(&surface));
-    let mut native = sections.clone();
-    native[0] = LoftSection::Profile(ProfileRef::Planar(PlanarProfileRef::native(
-        "record".to_owned(),
-    )));
-    let mut with_native = base.clone();
-    with_native["value"]["value"]["sections"] = json::to_value(&native).expect("sections");
-    let with_native: FeatureDefinition = json::from_value(with_native).expect("loft");
-    assert!(has_native_section(&with_native));
+    let resolved = ProfileRead::Entities {
+        sketch: cadmpeg_ir::sketches::SketchId::mint("test:model:sketch#first").expect("sketch"),
+        entities: Vec::new(),
+    };
+    assert!(!loft(resolved, false).has_native_section());
+    let native = ProfileRead::Native("record".to_owned());
+    assert!(loft(native.clone(), false).has_native_section());
     // The solid loft keeps its own accounting.
-    let mut solid = json::to_value(&with_native).expect("definition");
-    solid["value"]["value"]["solid"] = cadmpeg_core::json!(true);
-    let solid: FeatureDefinition = json::from_value(solid).expect("solid loft");
-    assert!(!has_native_section(&solid));
+    assert!(!loft(native, true).has_native_section());
 }
 
 #[test]

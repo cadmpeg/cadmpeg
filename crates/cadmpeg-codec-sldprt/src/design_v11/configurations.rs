@@ -111,7 +111,7 @@ pub(super) fn configurations(
         records.push(DesignConfiguration {
             id: neutral_configuration_id(&configuration.id)?,
             scope: scope.clone(),
-            name: configuration.name.clone(),
+            name: NonBlankString::new(configuration.name.clone()),
             position: listed.then_some(configuration.ordinal),
             parent: None,
             comment: None,
@@ -119,6 +119,7 @@ pub(super) fn configurations(
             active_arrangements: BTreeSet::new(),
             materials,
             native_ref: Some(configuration.id.clone()),
+            unstated: None,
         });
     }
     let active = records.get(active).map(|record| record.id.clone());
@@ -310,7 +311,11 @@ pub(super) fn restate(
         if !own.properties.is_empty() {
             cut.push("properties");
         }
-        if own.name.as_deref().is_some_and(|name| name != design.name) {
+        if own
+            .name
+            .as_deref()
+            .is_some_and(|name| design.name.as_ref().map(NonBlankString::as_str) != Some(name))
+        {
             cut.push("name");
         }
         let bodies_stated = match base {

@@ -243,7 +243,7 @@ fn sheet_metal_kind_samples() -> Vec<SheetMetalKind> {
             edges: Some(selection(2)),
             width: Some(flange_width_samples().remove(0)),
             extent: Some(Span::Symmetric {
-                amount: lit(length(4.0)),
+                amount: Some(lit(length(4.0))),
                 measure: Some(SymmetricMeasure::Total),
             }),
             thickness: Some(Thickness::Symmetric(lit(positive(1.0)))),
@@ -299,7 +299,7 @@ fn sheet_metal_kind_samples() -> Vec<SheetMetalKind> {
         SheetMetalKind::Convert(convert_samples().remove(0)),
         SheetMetalKind::BreakCorner {
             corners: selection(1),
-            size: lit(positive(2.0)),
+            size: Some(lit(positive(2.0))),
             shape: corner_break_samples().remove(0),
         },
         SheetMetalKind::ExtendWall {
@@ -309,14 +309,14 @@ fn sheet_metal_kind_samples() -> Vec<SheetMetalKind> {
         SheetMetalKind::ExtrudedHole {
             bore: stamp_outline_samples().remove(0),
             entry: Some(selection(1)),
-            height: lit(positive(2.0)),
+            height: Some(lit(positive(2.0))),
             root_fillet: Some(lit(positive(2.0))),
             rule: Some(id("sheet-metal-rule", 1)),
         },
         SheetMetalKind::ExtrudedHole {
             bore: stamp_outline_samples().remove(0),
             entry: None,
-            height: lit(positive(2.0)),
+            height: Some(lit(positive(2.0))),
             root_fillet: None,
             rule: None,
         },
@@ -414,11 +414,11 @@ fn rip_width_samples() -> Vec<RipWidth> {
     vec![
         RipWidth::Tear,
         RipWidth::Gap {
-            gap: lit(positive(2.0)),
+            gap: Some(lit(positive(2.0))),
             side: Some(kerf_side_samples().remove(0)),
         },
         RipWidth::Gap {
-            gap: lit(positive(2.0)),
+            gap: Some(lit(positive(2.0))),
             side: None,
         },
     ]
@@ -433,7 +433,7 @@ fn convert_samples() -> Vec<Convert> {
         Convert {
             body: selection(1),
             fixed: selection(1),
-            thickness: lit(positive(2.0)),
+            thickness: Some(lit(positive(2.0))),
             from: convert_from_samples().remove(0),
             rips: vec![convert_rip_samples().remove(0)],
             bend: bend_spec_samples().remove(0),
@@ -443,7 +443,7 @@ fn convert_samples() -> Vec<Convert> {
         Convert {
             body: selection(1),
             fixed: selection(1),
-            thickness: lit(positive(2.0)),
+            thickness: Some(lit(positive(2.0))),
             from: convert_from_samples().remove(0),
             rips: Vec::new(),
             bend: bend_spec_samples().remove(0),
@@ -470,7 +470,7 @@ fn convert_from_samples() -> Vec<ConvertFrom> {
 fn convert_rip_samples() -> Vec<ConvertRip> {
     vec![ConvertRip {
         path: rip_path_samples().remove(0),
-        gap: lit(positive(2.0)),
+        gap: Some(lit(positive(2.0))),
     }]
 }
 
@@ -512,12 +512,12 @@ fn vertex_bend_samples() -> Vec<VertexBend> {
     vec![
         VertexBend {
             vertex: selection(1),
-            radius: lit(positive(2.0)),
+            radius: Some(lit(positive(2.0))),
             radius_side: Some(radius_side_samples().remove(0)),
         },
         VertexBend {
             vertex: selection(1),
-            radius: lit(positive(2.0)),
+            radius: Some(lit(positive(2.0))),
             radius_side: None,
         },
     ]
@@ -528,7 +528,7 @@ fn stamp_outline_samples() -> Vec<StampOutline> {
         StampOutline::Profile(selection(3)),
         StampOutline::Circle {
             center: point_construction(),
-            diameter: lit(positive(2.0)),
+            diameter: Some(lit(positive(2.0))),
         },
     ]
 }
@@ -537,34 +537,34 @@ fn stamp_form_samples() -> Vec<StampForm> {
     vec![
         StampForm::Raised {
             outline: stamp_outline_samples().remove(0),
-            height: lit(positive(2.0)),
-            wall_angle: bound(1),
+            height: Some(lit(positive(2.0))),
+            wall_angle: Some(bound(1)),
             rim_radius: Some(lit(positive(2.0))),
             floor_radius: Some(lit(positive(2.0))),
         },
         StampForm::Raised {
             outline: stamp_outline_samples().remove(0),
-            height: lit(positive(2.0)),
-            wall_angle: bound(1),
+            height: Some(lit(positive(2.0))),
+            wall_angle: Some(bound(1)),
             rim_radius: None,
             floor_radius: None,
         },
         StampForm::Bridge {
             placement: Some(frame()),
-            height: lit(positive(2.0)),
-            wall_angle: bound(1),
-            length: lit(positive(2.0)),
-            width: lit(positive(2.0)),
+            height: Some(lit(positive(2.0))),
+            wall_angle: Some(bound(1)),
+            length: Some(lit(positive(2.0))),
+            width: Some(lit(positive(2.0))),
             rim_radius: Some(lit(positive(2.0))),
             floor_radius: Some(lit(positive(2.0))),
             relief_length: [Some(lit(positive(2.0))), Some(lit(positive(2.0)))],
         },
         StampForm::Bridge {
             placement: None,
-            height: lit(positive(2.0)),
-            wall_angle: bound(1),
-            length: lit(positive(2.0)),
-            width: lit(positive(2.0)),
+            height: Some(lit(positive(2.0))),
+            wall_angle: Some(bound(1)),
+            length: Some(lit(positive(2.0))),
+            width: Some(lit(positive(2.0))),
             rim_radius: None,
             floor_radius: None,
             relief_length: [None, None],
@@ -572,32 +572,32 @@ fn stamp_form_samples() -> Vec<StampForm> {
         StampForm::Louver {
             profile: selection(3),
             open_edge: selection(1),
-            depth: lit(positive(2.0)),
-            flap_angle: bound(1),
-            wall_angle: bound(1),
+            depth: Some(lit(positive(2.0))),
+            flap_angle: Some(bound(1)),
+            wall_angle: Some(bound(1)),
             rim_radius: Some(lit(positive(2.0))),
         },
         StampForm::Louver {
             profile: selection(3),
             open_edge: selection(1),
-            depth: lit(positive(2.0)),
-            flap_angle: bound(1),
-            wall_angle: bound(1),
+            depth: Some(lit(positive(2.0))),
+            flap_angle: Some(bound(1)),
+            wall_angle: Some(bound(1)),
             rim_radius: None,
         },
         StampForm::Bead {
             path: selection(3),
-            height: lit(positive(2.0)),
-            section_radius: lit(positive(2.0)),
-            end_radius: lit(positive(2.0)),
+            height: Some(lit(positive(2.0))),
+            section_radius: Some(lit(positive(2.0))),
+            end_radius: Some(lit(positive(2.0))),
         },
         StampForm::StiffeningRib {
             bend: selection(1),
             at: point_construction(),
-            length: lit(positive(2.0)),
-            bottom_radius: lit(positive(2.0)),
-            wall_angle: bound(1),
-            rim_radius: lit(positive(2.0)),
+            length: Some(lit(positive(2.0))),
+            bottom_radius: Some(lit(positive(2.0))),
+            wall_angle: Some(bound(1)),
+            rim_radius: Some(lit(positive(2.0))),
         },
     ]
 }
@@ -695,20 +695,20 @@ fn flange_width_samples() -> Vec<FlangeWidth> {
     vec![
         FlangeWidth::Full,
         FlangeWidth::Centered {
-            width: lit(positive(2.0)),
+            width: Some(lit(positive(2.0))),
         },
         FlangeWidth::FromEnds {
-            first: lit(nonnegative(0.5)),
-            second: lit(nonnegative(0.5)),
+            first: Some(lit(nonnegative(0.5))),
+            second: Some(lit(nonnegative(0.5))),
         },
         FlangeWidth::FromReference {
             from: Box::new(point_construction()),
-            offset: lit(length(-1.5)),
-            width: lit(positive(2.0)),
-            reversed: true,
+            offset: Some(lit(length(-1.5))),
+            width: Some(lit(positive(2.0))),
+            reversed: Some(true),
         },
-        FlangeWidth::PerEdge(vec![[lit(positive(2.0)), lit(positive(2.0))]]),
-        FlangeWidth::CenteredPerEdge(vec![lit(positive(2.0))]),
+        FlangeWidth::PerEdge(vec![[Some(lit(positive(2.0))), Some(lit(positive(2.0)))]]),
+        FlangeWidth::CenteredPerEdge(vec![Some(lit(positive(2.0)))]),
     ]
 }
 
@@ -796,25 +796,25 @@ fn hem_side_samples() -> Vec<HemSide> {
 fn hem_form_samples() -> Vec<HemForm> {
     vec![
         HemForm::Flat {
-            length: lit(positive(2.0)),
+            length: Some(lit(positive(2.0))),
             gap: Some(lit(positive(2.0))),
         },
         HemForm::Flat {
-            length: lit(positive(2.0)),
+            length: Some(lit(positive(2.0))),
             gap: None,
         },
         HemForm::Open {
-            length: lit(positive(2.0)),
-            gap: lit(positive(2.0)),
+            length: Some(lit(positive(2.0))),
+            gap: Some(lit(positive(2.0))),
         },
         HemForm::Teardrop {
-            radius: lit(positive(2.0)),
-            length: lit(positive(2.0)),
-            gap: lit(positive(2.0)),
+            radius: Some(lit(positive(2.0))),
+            length: Some(lit(positive(2.0))),
+            gap: Some(lit(positive(2.0))),
         },
         HemForm::Rolled {
-            radius: lit(positive(2.0)),
-            angle: bound(1),
+            radius: Some(lit(positive(2.0))),
+            angle: Some(bound(1)),
         },
         HemForm::Native(text("codec:native")),
     ]
@@ -894,7 +894,9 @@ fn each_sheet_metal_enum_has_its_tag_form() {
     );
     assert_eq!(to_value(&FlangeWidth::Full), json!({"kind": "full"}));
     assert_eq!(
-        to_value(&FlangeWidth::CenteredPerEdge(vec![lit(positive(2.0))])),
+        to_value(&FlangeWidth::CenteredPerEdge(vec![Some(lit(positive(
+            2.0
+        )))])),
         json!({"kind": "centered_per_edge", "value": [{"kind": "literal", "value": 2.0}]})
     );
     assert_eq!(

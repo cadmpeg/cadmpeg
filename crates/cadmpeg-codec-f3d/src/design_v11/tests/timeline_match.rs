@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The match of a timeline item to its v10 feature.
 
-use std::collections::BTreeSet;
-
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::features::{
@@ -59,7 +57,6 @@ fn items_ordered(
                 records: &[],
                 tail_flags: flags,
             },
-            &BTreeSet::new(),
             &|_, _| order(),
             &mut losses,
         )

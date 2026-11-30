@@ -75,13 +75,10 @@ use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::scope::DesignScopeTailFlags;
 
 use super::timeline::document_prefix;
-use super::StoredStates;
+use super::Sources;
 
 #[cfg(test)]
 mod tests;
-
-/// The native arena that holds the body-map pairs.
-const BINDINGS: &str = "design_body_bindings";
 
 /// Calls `$apply!` with every arena of `Topology` and its `RecordRef` arm.
 macro_rules! topology_arenas {
@@ -132,7 +129,7 @@ pub(super) type Tails<'a> = HashMap<(&'a str, u64), Tail<'a>>;
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    sources: &StoredStates<'_>,
+    sources: &Sources<'_>,
     scope: &Scope,
     tails: &Tails<'_>,
     losses: &mut Vec<LossNote>,
@@ -149,6 +146,7 @@ pub(super) fn project(
         scope,
         tails,
         pairs: sources.history_owners,
+        bindings: &sources.records.design_body_bindings,
         losses: &mut found,
     }
     .read(sources.scan, &mut evaluations, &mut carried);
@@ -231,9 +229,14 @@ impl Role {
 /// What the operation `operation` of a v11 timeline item changes.
 fn role(operation: &FeatureOperation) -> Role {
     match operation {
-        FeatureOperation::RigidGroup(_) => Role::Inert,
-        FeatureOperation::Joint(_) => Role::Assembly,
-        FeatureOperation::Unresolved { family } => match family {
+        FeatureOperation::RigidGroup(_) | FeatureOperation::Decal(_) => Role::Inert,
+        FeatureOperation::Joint(_)
+        | FeatureOperation::Place(_)
+        | FeatureOperation::PlaceSet(_)
+        | FeatureOperation::ComponentPattern(_)
+        | FeatureOperation::MirrorComponents(_) => Role::Assembly,
+        FeatureOperation::TransformBodies(_) => Role::Move,
+        FeatureOperation::Unresolved { family, .. } => match family {
             OperationFamily::RigidGroup => Role::Inert,
             OperationFamily::Joint
             | OperationFamily::Place
@@ -244,9 +247,9 @@ fn role(operation: &FeatureOperation) -> Role {
             _ => Role::Geometry,
         },
         FeatureOperation::Native { kind, .. } => match kind.as_str().strip_prefix("f3d:") {
-            Some("JointOrigin" | "Ground" | "MotionLink" | "reference_image" | "Decal") => {
-                Role::Inert
-            }
+            Some(
+                "JointOrigin" | "Ground" | "MotionLink" | "reference_image" | "Canvas" | "Decal",
+            ) => Role::Inert,
             Some(
                 "NewComponent"
                 | "Paste"
@@ -1131,6 +1134,7 @@ struct Reader<'r, 'c> {
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     pairs: &'r HashMap<String, HistoryPairOwner>,
+    bindings: &'r [DesignBodyBinding],
     losses: &'r mut Vec<LossNote>,
 }
 
@@ -1221,7 +1225,7 @@ impl<'r> Reader<'r, '_> {
         self.losses
             .extend(inherited_bodies(&scope.definition, &inherited));
         let owners = history_owners(&held, &current);
-        let consumed = self.consumed(&histories, &owners, &current)?;
+        let consumed = self.consumed(&histories, &owners, &current);
         let wants = wants(&entries, &planned, &consumed);
         let reads = self.reads(&histories, &held, &heads, &consumed, &wants, &current)?;
         for ((history, consumed), read) in histories.iter().zip(&consumed).zip(&reads) {
@@ -1325,7 +1329,7 @@ impl<'r> Reader<'r, '_> {
         histories: &[History<'_>],
         owners: &[Option<ProductDefinitionId>],
         current: &ResolvedState,
-    ) -> Result<Vec<Consumed>, CodecError> {
+    ) -> Vec<Consumed> {
         let mut out = histories
             .iter()
             .map(|_| Consumed::default())
@@ -1334,10 +1338,6 @@ impl<'r> Reader<'r, '_> {
             BTreeMap::<u64, (BTreeSet<BodyId>, BTreeSet<&ProductDefinitionId>)>::new();
             histories.len()
         ];
-        let Some(namespace) = self.ir.native.namespace("f3d") else {
-            return Ok(out);
-        };
-        let bindings = namespace.arena_as_for_decode::<DesignBodyBinding>(self.ctx, BINDINGS)?;
         let positions = self
             .scope
             .members
@@ -1351,7 +1351,7 @@ impl<'r> Reader<'r, '_> {
                 Some(((stream.as_str(), *record), position))
             })
             .collect::<HashMap<_, _>>();
-        for binding in bindings.iter().filter(|binding| binding.history_only) {
+        for binding in self.bindings.iter().filter(|binding| binding.history_only) {
             let Some(stream) = crate::ids::native_stream(binding.id()) else {
                 continue;
             };
@@ -1416,7 +1416,7 @@ impl<'r> Reader<'r, '_> {
                 .collect();
             consumed.own(&pairs, &defined, history.as_ref(), current);
         }
-        Ok(out)
+        out
     }
 
     /// The stored states of each of `histories` that `wants` names, or why

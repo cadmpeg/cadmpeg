@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
-use cadmpeg_ir::design::feature::{FeatureOperation, FuzzyTolerance, OperationFamily};
+use cadmpeg_ir::design::feature::{FeatureOperation, FuzzyTolerance};
 use cadmpeg_ir::design::ops::assembly::{Place, PlacementBase};
 use cadmpeg_ir::design::ops::body::ScaleFactors;
 use cadmpeg_ir::design::parameter::ParameterOwner;
@@ -22,6 +22,7 @@ use crate::FcstdCodec;
 mod joints;
 mod native_values;
 mod operations;
+mod stated;
 
 const DESIGN_HISTORY: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -505,9 +506,7 @@ fn a_part_section_states_its_placement() {
         .unwrap_or_else(|| panic!("{:?}", ir.design.features));
     assert!(matches!(
         section.definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Curve
-        }
+        FeatureOperation::Curve(_)
     ));
     // A section applies its `Placement` to its result (§5.10).
     let origin = section
@@ -920,7 +919,7 @@ fn an_app_link_is_a_place_feature_of_the_group() {
     };
     assert_eq!(
         factors.clone().map(|factor| match factor {
-            cadmpeg_ir::design::dimension::Dimension::Literal(value) => value.get(),
+            Some(cadmpeg_ir::design::dimension::Dimension::Literal(value)) => value.get(),
             other => panic!("{other:?}"),
         }),
         [2.0, 3.0, 4.0]
@@ -997,7 +996,7 @@ fn an_app_link_is_a_place_feature_of_the_group() {
     };
     assert_eq!(
         factors.clone().map(|factor| match factor {
-            cadmpeg_ir::design::dimension::Dimension::Literal(value) => value.get(),
+            Some(cadmpeg_ir::design::dimension::Dimension::Literal(value)) => value.get(),
             other => panic!("{other:?}"),
         }),
         [2.0, 3.0, 4.0]

@@ -487,7 +487,7 @@ pub(crate) fn convert(
         }
 
         let depth = if conversion.full_decode || conversion.strictness.needs_full_decode() {
-            DecodeDepth::Full
+            DecodeDepth::Design
         } else {
             target.request()
         };

@@ -26,8 +26,9 @@ fn ftc_08_internal_flatness_display_depicts_both_semantic_frames() {
             .clone()
     });
     assert!(ir.model.pmi.iter().any(|annotation| {
-        matches!(&annotation.definition, PmiDefinition::Presentation { semantics, .. }
-            if semantics.len() == frames.len() && frames.iter().all(|id| semantics.contains(id)))
+        matches!(&annotation.definition, PmiDefinition::Presentation(presentation)
+            if presentation.semantics.len() == frames.len()
+                && frames.iter().all(|id| presentation.semantics.contains(id)))
     }));
 }
 
@@ -467,7 +468,7 @@ fn ftc_08_row_77_face_attached_display_depicts_the_profile_to_d_and_h_j() {
         .filter(|annotation| {
             matches!(
                 &annotation.definition,
-                PmiDefinition::Presentation { semantics, .. } if depicts_row_77(semantics)
+                PmiDefinition::Presentation(presentation) if depicts_row_77(&presentation.semantics)
             )
         })
         .count();

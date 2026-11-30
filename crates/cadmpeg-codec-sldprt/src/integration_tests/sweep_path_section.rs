@@ -61,7 +61,7 @@ fn declared_reference_curve_path_keeps_the_circular_section() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
         <Feature Name="Curve1" Type="ProfileFeature" id="11"/>
         <Feature Name="Sweep1" Type="Sweep" id="31"/>

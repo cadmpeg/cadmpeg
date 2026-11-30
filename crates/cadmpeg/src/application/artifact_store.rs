@@ -138,7 +138,7 @@ pub(crate) fn read_bounded_text(path: &Path, max_bytes: u64) -> Result<String, C
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::default();
     policy.limits.max_input_bytes = max_bytes;
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let mut bytes = Vec::new();
     ctx.complete_input(&mut file, &mut bytes)?;
     let text =
@@ -438,6 +438,7 @@ pub(super) fn persist_decode_sidecar(
         ));
     };
     let mut fidelity = fidelity.as_ref().clone();
+    fidelity.discard_cadir_read_records();
     fidelity.annotations = annotations;
     let sidecar = DecodeSidecar::bind_sha256(cadir_sha256.clone(), report, fidelity);
     let mut bytes = sidecar.to_canonical_json()?.into_bytes();
@@ -518,7 +519,7 @@ mod tests {
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::default();
         policy.limits.max_input_bytes = max_bytes;
-        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
         let mut file = File::open(path)?;
         let result =
             cadmpeg_container::compound::read_detection_prefix(&ctx, &mut file, prefix_len);
@@ -697,7 +698,7 @@ mod tests {
         std::fs::write(&path, &text).unwrap();
         let report: DecodeReport = json::from_value(cadmpeg_core::json!({
             "identity": {"kind": "unclassified", "format": "test"},
-            "transfer": {"kind": "full", "geometry_transferred": false},
+            "transfer": {"kind": "design", "geometry_transferred": false},
             "coverage": {},
             "losses": [],
             "notes": [],

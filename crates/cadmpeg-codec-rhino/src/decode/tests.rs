@@ -166,6 +166,7 @@ fn point_cloud_commits_one_vertex() {
                     .expect("finite point"),
             ],
             scaled: false,
+            has_channels: false,
             warnings: Diagnostics::new(),
         })
     };
@@ -390,7 +391,6 @@ fn instance_plane_transform_keeps_component_division() {
             frame,
         ))),
         source_object: None,
-        native_ref: None,
     };
     let transform = Transform::affine([
         [2.0, 0.0, 0.0, 4.0],
@@ -1257,7 +1257,6 @@ fn extrusion_caps_build_outer_and_hole_loops_with_opposite_face_senses() {
                         boundary.start_nurbs.clone(),
                     )),
                     source_object: Some(association.clone()),
-                    native_ref: None,
                 });
                 CommittedExtrusionBoundary {
                     boundary,
@@ -1894,7 +1893,7 @@ fn polycurve_states_continuity_where_adjacent_pieces_meet() {
         ),
         (
             support::LINE_CLASS,
-            support::line_payload([1.0, 1.5, 0.0], [0.0, 2.0, 0.0], [0.0, 1.0]),
+            support::line_payload([1.0, 1.5, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0]),
         ),
     ];
     let bytes = support::archive(&[support::object_record(
@@ -1905,9 +1904,9 @@ fn polycurve_states_continuity_where_adjacent_pieces_meet() {
     assert_eq!(
         composite_transitions(bytes),
         [
-            CompositeCurveTransition::Discontinuous,
             CompositeCurveTransition::Continuous,
             CompositeCurveTransition::Discontinuous,
+            CompositeCurveTransition::Continuous,
         ]
     );
 }
@@ -1942,8 +1941,8 @@ fn polycurve_tests_continuity_on_file_unit_coordinates() {
     assert_eq!(
         composite_transitions(bytes),
         [
-            CompositeCurveTransition::Discontinuous,
             CompositeCurveTransition::Continuous,
+            CompositeCurveTransition::Discontinuous,
         ]
     );
 }

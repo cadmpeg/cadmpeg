@@ -65,7 +65,12 @@ pub enum Span<Q> {
     /// Both sides of the origin equally.
     Symmetric {
         /// The amount.
-        amount: Dimension<Q>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_amount"
+        )]
+        amount: Option<Dimension<Q>>,
         /// Whether `amount` is the extent of each side or the total.
         #[serde(
             default,
@@ -138,6 +143,9 @@ pub enum Limit<Q> {
     ToPoint(Construction<kinds::Point>),
     /// A source limit kind whose meaning is not established.
     Native(NonBlankString),
+    /// A limit the source states but the decoder did not read.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Unread,
 }
 
 /// A function of a quantity along a path parameter from 0 to 1.
@@ -160,9 +168,19 @@ pub enum Law<Q> {
     /// A linear ramp.
     Linear {
         /// The value at the path's start.
-        start: Dimension<Q>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_start"
+        )]
+        start: Option<Dimension<Q>>,
         /// The value at the path's end.
-        end: Dimension<Q>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_end"
+        )]
+        end: Option<Dimension<Q>>,
     },
     /// A law curve that the source selects.
     Curve(OrderedSelection),
@@ -400,9 +418,19 @@ pub struct MirrorLayout {
 #[serde(deny_unknown_fields)]
 pub struct ScaleLayout {
     /// The scale of the last instance.
-    pub factor: Dimension<PositiveReal>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_factor"
+    )]
+    pub factor: Option<Dimension<PositiveReal>>,
     /// The number of instances, the seed included.
-    pub count: Dimension<u32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_count"
+    )]
+    pub count: Option<Dimension<u32>>,
     /// The point the instances are scaled about.
     pub center: Locus,
 }
@@ -559,35 +587,75 @@ pub enum Spacing<Q> {
     /// Count and spacing between neighbours.
     Pitch {
         /// The number of instances.
-        count: Dimension<u32>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_count"
+        )]
+        count: Option<Dimension<u32>>,
         /// The spacing between neighbours.
-        pitch: Dimension<Q>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_pitch"
+        )]
+        pitch: Option<Dimension<Q>>,
     },
     /// Count and the distance or angle from the first instance to the last.
     Span {
         /// The number of instances.
-        count: Dimension<u32>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_count"
+        )]
+        count: Option<Dimension<u32>>,
         /// The distance or angle from the first instance to the last.
-        span: Dimension<Q>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_span"
+        )]
+        span: Option<Dimension<Q>>,
     },
     /// Spacing and total extent, with the count derived.
     PitchSpan {
         /// The spacing between neighbours.
-        pitch: Dimension<Q>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_pitch"
+        )]
+        pitch: Option<Dimension<Q>>,
         /// The total extent.
-        span: Dimension<Q>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_span"
+        )]
+        span: Option<Dimension<Q>>,
     },
     /// `count` instances spread over the whole path or the whole turn.
     Fit {
         /// The number of instances.
-        count: Dimension<u32>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_count"
+        )]
+        count: Option<Dimension<u32>>,
     },
     /// A linear run filled up to a reference.
     UpTo {
         /// The reference the run fills up to.
         reference: Box<OrderedSelection>,
         /// The count or the spacing.
-        fill: UpToFill<Q>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_fill"
+        )]
+        fill: Option<UpToFill<Q>>,
         /// The distance short of the reference at which the run stops.
         #[serde(
             default,
@@ -605,7 +673,7 @@ pub enum Spacing<Q> {
     },
     /// The spacing between each neighbour pair, in order, so the count is its
     /// length plus one.
-    List(Vec<Dimension<Q>>),
+    List(Vec<Option<Dimension<Q>>>),
     /// A spacing whose meaning is not established.
     Native(NonBlankString),
 }
@@ -707,7 +775,12 @@ pub struct Increment {
     pub parameter: ParameterId,
     /// The change per coordinate. It is a dimension, so a parameter can
     /// drive it.
-    pub step: ScalarDimension,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_step"
+    )]
+    pub step: Option<ScalarDimension>,
 }
 
 /// One run of a dimension pattern.
@@ -716,7 +789,12 @@ pub struct Increment {
 #[serde(deny_unknown_fields)]
 pub struct DimensionRun {
     /// The number of instances.
-    pub count: Dimension<u32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_count"
+    )]
+    pub count: Option<Dimension<u32>>,
     /// The seed dimensions it increments.
     pub increments: Vec<Increment>,
 }
@@ -883,7 +961,7 @@ pub enum JointKind {
     Concentric,
     /// Two circles are coaxial, with coincident or offset planes.
     Insert {
-        /// The offset of the planes.
+        /// The second plane's offset from the first, positive along the first axis.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -910,7 +988,7 @@ pub enum JointKind {
     },
     /// An angle between the elements.
     Angle {
-        /// The angle.
+        /// The angle whose cosine is the dot product of the two connector axes.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -1086,28 +1164,28 @@ pub enum JointMotion {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct JointOffset {
-    /// Along x.
+    /// Connector 1's x coordinate in connector 0's motion frame.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_x"
     )]
     pub x: Option<Dimension<Length>>,
-    /// Along y.
+    /// Connector 1's y coordinate in connector 0's motion frame.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_y"
     )]
     pub y: Option<Dimension<Length>>,
-    /// Along z.
+    /// Connector 1's z coordinate in connector 0's motion frame.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_z"
     )]
     pub z: Option<Dimension<Length>>,
-    /// About z.
+    /// Connector 1's right-handed rotation about the motion frame's z axis.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1116,8 +1194,9 @@ pub struct JointOffset {
     pub angle: Option<Dimension<Angle>>,
 }
 
-/// The limits of one degree of freedom a motion leaves; it states `limits`,
-/// `rest`, or both.
+/// Limits or rest in the coordinate of connector 1 in connector 0's motion frame.
+/// The coordinate is zero where the frames coincide up to alignment; offset is not subtracted.
+/// A record states limits, rest, or both.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -1247,7 +1326,7 @@ pub enum Coupling {
     },
     /// A screw.
     Screw {
-        /// The pitch.
+        /// Axial travel per positive revolution; positive pitch is right-handed.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -1272,7 +1351,7 @@ pub struct JointDrive {
     pub axis: DriveAxis,
     /// How its output applies.
     pub mode: DriveMode,
-    /// The target position.
+    /// Target coordinate of connector 1 in connector 0's motion frame.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1369,7 +1448,12 @@ pub enum WidthMode {
     /// element to the held element's face that faces it.
     Gap {
         /// The distance.
-        distance: Dimension<NonNegativeLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_distance"
+        )]
+        distance: Option<Dimension<NonNegativeLength>>,
         /// The element of the pair the distance is measured from. `None` does
         /// not state which.
         #[serde(
@@ -1414,7 +1498,12 @@ pub enum PathPosition {
     /// At a distance along the path.
     Distance {
         /// The distance.
-        distance: Dimension<NonNegativeLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_distance"
+        )]
+        distance: Option<Dimension<NonNegativeLength>>,
         /// Whether the distance is measured from the path's end, not its start.
         /// It decides how the value is read.
         #[serde(
@@ -1427,7 +1516,12 @@ pub enum PathPosition {
     /// At a fraction of the path's length.
     Percent {
         /// The fraction.
-        fraction: Dimension<Fraction>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_fraction"
+        )]
+        fraction: Option<Dimension<Fraction>>,
         /// Whether the fraction is measured from the path's end, not its start.
         /// It decides how the value is read.
         #[serde(
@@ -1527,6 +1621,7 @@ cadmpeg_core::named_optional_field!(deserialize_seed<T>, T, "seed");
 cadmpeg_core::named_optional_field!(deserialize_seed_axis<T>, T, "seed_axis");
 cadmpeg_core::named_optional_field!(deserialize_seed_only<T>, T, "seed_only");
 cadmpeg_core::named_optional_field!(deserialize_sides<T>, T, "sides");
+cadmpeg_core::named_optional_field!(deserialize_span<T>, T, "span");
 cadmpeg_core::named_optional_field!(deserialize_start<T>, T, "start");
 cadmpeg_core::named_optional_field!(deserialize_stiffness<T>, T, "stiffness");
 cadmpeg_core::named_optional_field!(deserialize_stitch_tolerance<T>, T, "stitch_tolerance");
@@ -1536,6 +1631,11 @@ cadmpeg_core::named_optional_field!(deserialize_target_velocity<T>, T, "target_v
 cadmpeg_core::named_optional_field!(deserialize_x<T>, T, "x");
 cadmpeg_core::named_optional_field!(deserialize_y<T>, T, "y");
 cadmpeg_core::named_optional_field!(deserialize_z<T>, T, "z");
+cadmpeg_core::named_optional_field!(deserialize_amount<T>, T, "amount");
+cadmpeg_core::named_optional_field!(deserialize_factor<T>, T, "factor");
+cadmpeg_core::named_optional_field!(deserialize_fill<T>, T, "fill");
+cadmpeg_core::named_optional_field!(deserialize_step<T>, T, "step");
+cadmpeg_core::named_optional_field!(deserialize_fraction<T>, T, "fraction");
 
 #[cfg(test)]
 pub(super) mod tests;

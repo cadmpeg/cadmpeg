@@ -4,50 +4,16 @@
 use super::super::surfaces::prototypes::unique_surface_prototype_associations;
 use super::knit::surface_transition_dependencies;
 use crate::container::ContainerScan;
-use crate::decode::build::ir_features::commit_regeneration_edges;
+use crate::decode::build::ir_features::{commit_regeneration_edges, refresh_feature_outputs};
 use crate::decode::sketch_transfer::recipe::{
     admitted_feature_recipe, admitted_feature_recipe_parent, current_feature_recipe_parent,
 };
+use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::feature::rows::agreed_feature_affected_ids;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
-use cadmpeg_ir::features::{
-    FeatureDefinition as IrFeatureDefinition, FeatureId as IrFeatureId,
-    FeatureOperation as IrFeatureOperation,
-};
+use cadmpeg_ir::features::FeatureId as IrFeatureId;
 use std::collections::{BTreeMap, BTreeSet};
-
-pub(in super::super) fn feature_dependencies(
-    scan: &ContainerScan,
-    ir: &CadIr,
-    feature_id: u32,
-    prototype_dependencies: &BTreeMap<u32, Vec<u32>>,
-) -> Result<Vec<IrFeatureId>, CodecError> {
-    let native = native_feature_dependency_ids(
-        &scan.features.affected_ids,
-        admitted_recipe_operations(scan, feature_id),
-        &scan.features.entity_tables,
-        &scan.features.surface_merge_replay_affected_ids,
-        &scan.surfaces.rows,
-        (
-            feature_id,
-            prototype_dependencies
-                .get(&feature_id)
-                .map_or(&[], Vec::as_slice),
-        ),
-    );
-    let mut dependencies = Vec::new();
-    for dependency in native {
-        let text = format!("creo:model:feature#{dependency}");
-        let id = IrFeatureId::mint(text)
-            .map_err(|_| CodecError::Malformed("constructed Creo feature ID is invalid".into()))?;
-        if ir.model.features.iter().any(|feature| feature.id == id) {
-            dependencies.push(id);
-        }
-    }
-    Ok(dependencies)
-}
 
 fn admitted_recipe_operations<'a>(
     scan: &'a ContainerScan<'_>,
@@ -413,56 +379,23 @@ pub(in super::super) fn reconcile_feature_links(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     ir: &mut CadIr,
+    source_carriers: &mut SourceUnitCarriers,
     prototype_dependencies: &BTreeMap<u32, Vec<u32>>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let output_index = super::outputs::FeatureOutputIndex::new(scan, ir);
-    let mut output_updates = Vec::new();
-    for (index, feature) in ir.model.features.iter().enumerate() {
-        let Some(feature_id) = feature
-            .id
-            .as_str()
-            .strip_prefix("creo:model:feature#")
-            .and_then(|value| value.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let outputs = cadmpeg_ir::features::selections::DistinctMembers::try_from(
-            output_index.output_bodies(ctx, feature_id)?,
-        )
-        .map_err(cadmpeg_core::CodecError::from)?;
-        output_updates.push((index, outputs));
-    }
-    let mut emitted = BTreeSet::new();
-    for feature in &ir.model.features {
-        if emitted.contains(&feature.id) {
-            continue;
-        }
-        let id = IrFeatureId::mint(feature.id.as_str().to_owned())
-            .map_err(cadmpeg_core::CodecError::malformed)?;
-        emitted.insert(id);
-    }
+    refresh_feature_outputs(ctx, scan, ir, source_carriers)?;
+    let emitted = source_carriers
+        .features()
+        .iter()
+        .map(|feature| feature.id.clone())
+        .collect::<BTreeSet<_>>();
     let mut regeneration_edges = Vec::new();
-    let mut updates = output_updates.into_iter();
-    let mut pending = updates.next();
-    for (index, feature) in ir.model.features.iter_mut().enumerate() {
-        let Some(feature_id) = feature
-            .id
-            .as_str()
-            .strip_prefix("creo:model:feature#")
-            .and_then(|value| value.parse::<u32>().ok())
+    for feature in source_carriers.features_mut() {
+        let Some(feature_id) =
+            crate::identity::numbered_identity(feature.id.as_str(), "creo:model:feature#")
         else {
             continue;
         };
-        if pending
-            .as_ref()
-            .is_some_and(|(update_index, _)| *update_index == index)
-        {
-            if let Some((_, outputs)) = pending.take() {
-                feature.evaluation.set_outputs(outputs);
-            }
-            pending = updates.next();
-        }
         let mut native_dependencies = Vec::new();
         for dependency in native_feature_dependency_ids(
             &scan.features.affected_ids,
@@ -483,22 +416,14 @@ pub(in super::super) fn reconcile_feature_links(
                 native_dependencies.push(id);
             }
         }
-        let generated_dependencies =
-            feature_generated_dependencies(feature.evaluation.definition())?;
-        let mut generated_ids = Vec::new();
-        for dependency in generated_dependencies {
-            let id = IrFeatureId::mint(dependency.as_str().to_owned())
-                .map_err(cadmpeg_core::CodecError::malformed)?;
-            generated_ids.push(id);
-        }
-        feature.dependencies =
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(reconciled_dependencies(
-                &feature.id,
-                &feature.dependencies,
-                native_dependencies.into_iter().chain(generated_ids),
-                &emitted,
-            )?)
-            .map_err(cadmpeg_core::CodecError::from)?;
+        feature.dependencies = reconciled_dependencies(
+            &feature.id,
+            &feature.dependencies,
+            native_dependencies
+                .into_iter()
+                .chain(feature.operation.producers().into_iter().cloned()),
+            &emitted,
+        )?;
         if let Some(parent_id) = admitted_feature_recipe_parent(scan, feature_id) {
             let text = format!("creo:model:feature#{parent_id}");
             let parent = IrFeatureId::mint(text).map_err(cadmpeg_core::CodecError::malformed)?;
@@ -518,30 +443,28 @@ pub(in super::super) fn reconcile_feature_links(
     }
     let pending_parents: BTreeMap<IrFeatureId, IrFeatureId> =
         regeneration_edges.iter().cloned().collect();
-    let mut remaining = Vec::new();
-    remaining.extend(0..ir.model.features.len());
+    let features = source_carriers.features();
+    let mut remaining = (0..features.len()).collect::<Vec<_>>();
     let mut ordered = Vec::new();
     let mut preceding = BTreeSet::new();
-    while !remaining.is_empty() {
-        let Some(position) = remaining.iter().position(|index| {
-            let feature = &ir.model.features[*index];
-            feature
-                .dependencies
-                .iter()
-                .chain(ir.model.feature_parent(&feature.id))
-                .chain(pending_parents.get(&feature.id))
-                .all(|required| !emitted.contains(required) || preceding.contains(required))
-        }) else {
-            break;
-        };
+    while let Some(position) = remaining.iter().position(|index| {
+        let feature = &features[*index];
+        feature
+            .dependencies
+            .iter()
+            .chain(pending_parents.get(&feature.id))
+            .all(|required| !emitted.contains(required) || preceding.contains(required))
+    }) {
         let index = remaining.remove(position);
-        preceding.insert(&ir.model.features[index].id);
+        preceding.insert(&features[index].id);
         ordered.push(index);
     }
     ordered.extend(remaining);
     for (ordinal, index) in ordered.into_iter().enumerate() {
-        ir.model.features[index].ordinal = cadmpeg_core::decode::u64_from_index(ordinal);
+        source_carriers.features_mut()[index].copy.ordinal =
+            cadmpeg_core::decode::u64_from_index(ordinal);
     }
+    source_carriers.fill_feature_arena(ir)?;
     for (child, parent, reason) in commit_regeneration_edges(ir, regeneration_edges) {
         losses.push(
             crate::loss::CreoLossCode::FeatureRegenerationParentDropped.note(format!(
@@ -550,56 +473,6 @@ pub(in super::super) fn reconcile_feature_links(
         );
     }
     Ok(())
-}
-
-pub(in super::super) fn feature_generated_dependencies<'a>(
-    definition: &'a IrFeatureDefinition,
-) -> Result<Vec<&'a IrFeatureId>, cadmpeg_core::CodecError> {
-    let mut dependencies = Vec::new();
-    let mut push_unique = |dependency: &'a IrFeatureId| -> Result<(), cadmpeg_core::CodecError> {
-        if !dependencies.contains(&dependency) {
-            dependencies.push(dependency);
-        }
-        Ok(())
-    };
-    let face_selection = match definition {
-        IrFeatureDefinition::Operation(
-            IrFeatureOperation::Hole {
-                face: Some(face), ..
-            }
-            | IrFeatureOperation::Thicken { faces: face, .. }
-            | IrFeatureOperation::KnitSurface { faces: face, .. },
-        ) => Some(face),
-        _ => None,
-    };
-    if let Some(FaceSelection::Generated { faces, .. }) = face_selection {
-        for face in faces {
-            push_unique(&face.feature)?;
-        }
-    }
-    let mut visit_selection =
-        |selection: &'a EdgeSelection| -> Result<(), cadmpeg_core::CodecError> {
-            if let EdgeSelection::Generated { edges, .. } = selection {
-                for edge in edges {
-                    push_unique(&edge.feature)?;
-                }
-            }
-            Ok(())
-        };
-    match definition {
-        IrFeatureDefinition::Operation(IrFeatureOperation::Fillet { groups }) => {
-            for group in groups {
-                visit_selection(&group.edges)?;
-            }
-        }
-        IrFeatureDefinition::Operation(IrFeatureOperation::Chamfer { groups, .. }) => {
-            for group in groups {
-                visit_selection(&group.edges)?;
-            }
-        }
-        _ => {}
-    }
-    Ok(dependencies)
 }
 
 pub(in super::super) fn reconciled_dependencies(

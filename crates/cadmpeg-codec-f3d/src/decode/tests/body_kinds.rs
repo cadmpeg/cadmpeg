@@ -83,14 +83,12 @@ fn a_solid_with_a_collapsed_edge_loop_round_trips_as_a_solid() {
         id: vertex.clone(),
         point,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.edges.push(Edge {
         id: edge.clone(),
         carrier: EdgeCarrier::Free,
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.coedges.push(Coedge {
         id: coedge.clone(),
@@ -100,13 +98,11 @@ fn a_solid_with_a_collapsed_edge_loop_round_trips_as_a_solid() {
         sense: Sense::Forward,
         pcurves: Vec::new(),
         use_curve: None,
-        native_ref: None,
     });
     ir.geometry.loops.push(Loop {
         id: apex_loop,
         face: top,
         boundary: LoopBoundary::Ring(LoopRing::new(vec![coedge], Vec::new()).unwrap()),
-        native_ref: None,
     });
     ir.finalize();
 

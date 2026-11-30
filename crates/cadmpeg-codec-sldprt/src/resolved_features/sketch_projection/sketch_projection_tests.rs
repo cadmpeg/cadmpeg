@@ -264,7 +264,6 @@ fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::graph::Brep 
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         }],
         curves: vec![
             Curve {
@@ -274,7 +273,6 @@ fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::graph::Brep 
                     LineCurve::try_new(positions[0], Vector3::new(1.0, 0.0, 0.0)).unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Curve {
                 parameter_range: None,
@@ -290,7 +288,6 @@ fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::graph::Brep 
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ],
         faces: vec![Face {
@@ -304,7 +301,6 @@ fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::graph::Brep 
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         }],
         loops: (0..2)
             .map(|index| Loop {
@@ -313,7 +309,6 @@ fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::graph::Brep 
                 boundary: LoopBoundary::Ring(
                     LoopRing::new(vec![coedges[index].clone()], Vec::new()).unwrap(),
                 ),
-                native_ref: None,
             })
             .collect(),
         coedges: (0..2)
@@ -325,7 +320,6 @@ fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::graph::Brep 
                 sense: Sense::Forward,
                 pcurves: Vec::new(),
                 use_curve: None,
-                native_ref: None,
             })
             .collect(),
         edges: vec![
@@ -334,14 +328,12 @@ fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::graph::Brep 
                 carrier: EdgeCarrier::unbounded(Some(curves[0].clone())),
                 ends: Some(EdgeEnds::new(vertices[0].clone(), vertices[1].clone())),
                 tolerance: None,
-                native_ref: None,
             },
             Edge {
                 id: edges[1].clone(),
                 carrier: EdgeCarrier::unbounded(Some(curves[1].clone())),
                 ends: Some(EdgeEnds::new(vertices[2].clone(), vertices[2].clone())),
                 tolerance: None,
-                native_ref: None,
             },
         ],
         vertices: (0..3)
@@ -349,7 +341,6 @@ fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::graph::Brep 
                 id: vertices[index].clone(),
                 point: points[index].clone(),
                 tolerance: None,
-                native_ref: None,
             })
             .collect(),
         points: (0..3)
