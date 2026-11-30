@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The region a profile selects among the regions of its sketch
+//! (cadir-v11.md §6, "Sources" and "Loops"; §6.1, "Profiles and regions").
+
+use cadmpeg_ir::codec::write::MissingStateForm;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+use cadmpeg_ir::design::selection::{
+    BoundaryUse, Fragment, Members, PickTarget, Picked, Picks, SketchRegion,
+};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::scalar::PositiveLength;
+
+use super::super::sketch::{entity_id, point2, sketch_id, Source};
+use super::super::{loss, write, write_bytes_as, EXTRUDE};
+use super::history::with_a_rolled_back_extrude;
+use super::{blind, kinds, sketch_and_extrude_of, square, EVALUATION_MISSING, SIDE};
+
+const LINES: [&str; 4] = ["l1", "l2", "l3", "l4"];
+const SEVERAL: &str = "its profile has several regions";
+
+fn circle(center: (f64, f64), radius: f64) -> PlanarCurve {
+    PlanarCurve::Circle {
+        center: point2(center.0, center.1),
+        radius: PositiveLength::new(radius).expect("a radius"),
+    }
+}
+
+/// [`square`] and a circle apart from it.
+fn two_regions() -> Source {
+    let mut sketch = square();
+    sketch.entity("apart", circle((3.0 * SIDE, 0.0), SIDE / 2.0), &[]);
+    sketch
+}
+
+/// [`square`] and a line across its middle, from the middle of `l1` to the
+/// middle of `l3`.
+fn divided() -> Source {
+    let mut sketch = square();
+    sketch.entity(
+        "divider",
+        PlanarCurve::Line {
+            start: point2(SIDE / 2.0, 0.0),
+            end: point2(SIDE / 2.0, SIDE),
+        },
+        &[],
+    );
+    sketch
+}
+
+fn boundary(uses: &[(&str, Option<(u32, u32)>)]) -> Vec<BoundaryUse> {
+    uses.iter()
+        .map(|(name, piece)| BoundaryUse {
+            entity: entity_id("profile", name),
+            fragment: piece.map(|(index, count)| Fragment { index, count }),
+        })
+        .collect()
+}
+
+fn region(uses: &[(&str, Option<(u32, u32)>)]) -> PickTarget {
+    PickTarget::SketchRegion {
+        sketch: sketch_id("profile"),
+        region: SketchRegion {
+            outer: boundary(uses),
+            holes: Vec::new(),
+        },
+    }
+}
+
+fn whole_lines() -> Vec<(&'static str, Option<(u32, u32)>)> {
+    LINES.iter().map(|line| (*line, None)).collect()
+}
+
+fn entities(names: &[&str]) -> Vec<PickTarget> {
+    names
+        .iter()
+        .map(|name| PickTarget::SketchEntity(entity_id("profile", name)))
+        .collect()
+}
+
+fn picks(targets: Vec<PickTarget>) -> Picks<cadmpeg_ir::design::selection::Ordered> {
+    Picks::Named(
+        Members::new(
+            targets
+                .into_iter()
+                .map(|target| Picked {
+                    target,
+                    context: None,
+                    native: None,
+                    domain: None,
+                    witness: None,
+                    resolved: None,
+                })
+                .collect(),
+        )
+        .expect("distinct picks"),
+    )
+}
+
+/// Lets each extrude of `ir` pick `targets`.
+fn select(ir: &mut CadIr, targets: &[PickTarget]) {
+    for feature in &mut ir.design.features {
+        if let FeatureOperation::Extrude(extrude) = &mut feature.definition.operation {
+            extrude.profile.picks = picks(targets.to_vec());
+        }
+    }
+}
+
+fn selecting(sketch: Source, targets: &[PickTarget]) -> CadIr {
+    let mut ir = sketch_and_extrude_of(sketch, blind(), false);
+    select(&mut ir, targets);
+    ir
+}
+
+/// The number of curves of the loops of the profile of each decoded
+/// extrude: exterior, then holes.
+fn decoded_loops(decoded: &CadIr) -> Vec<Vec<Vec<usize>>> {
+    decoded
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Extrude(extrude) => Some(&extrude.profile.picks),
+            _ => None,
+        })
+        .map(|picks| {
+            let Picks::Named(members) = picks else {
+                panic!("a named profile: {picks:?}");
+            };
+            members
+                .as_slice()
+                .iter()
+                .map(|pick| {
+                    let PickTarget::SketchRegion { region, .. } = &pick.target else {
+                        panic!("a region: {pick:?}");
+                    };
+                    std::iter::once(&region.outer)
+                        .chain(&region.holes)
+                        .map(Vec::len)
+                        .collect()
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Asserts that the design writes the extrude with the square as its
+/// profile.
+fn writes_the_square(ir: &CadIr) {
+    let (report, decoded) = write(ir);
+    assert_eq!(
+        kinds(&decoded),
+        ["sketch", "extrude"],
+        "{:#?}",
+        report.losses
+    );
+    assert_eq!(decoded_loops(&decoded), [vec![vec![4]]]);
+}
+
+/// Asserts that the design charges the extrude with `reason`.
+fn charges(ir: &CadIr, reason: &str) {
+    let (report, decoded) = write(ir);
+    assert!(!kinds(&decoded).contains(&"extrude"));
+    let missing = loss(&report, EVALUATION_MISSING).join("\n");
+    assert!(
+        missing.contains(EXTRUDE) && missing.contains(reason),
+        "{missing}"
+    );
+}
+
+#[test]
+fn one_region_of_two_is_written_as_that_region() {
+    writes_the_square(&selecting(two_regions(), &[region(&whole_lines())]));
+    writes_the_square(&selecting(two_regions(), &entities(&LINES)));
+}
+
+#[test]
+fn a_sketch_of_two_regions_is_not_written_as_one() {
+    charges(
+        &selecting(two_regions(), &[PickTarget::Sketch(sketch_id("profile"))]),
+        SEVERAL,
+    );
+    charges(
+        &selecting(
+            two_regions(),
+            &[region(&whole_lines()), region(&[("apart", None)])],
+        ),
+        SEVERAL,
+    );
+}
+
+#[test]
+fn a_region_of_pieces_is_charged() {
+    charges(
+        &selecting(
+            divided(),
+            &[region(&[
+                ("l1", Some((0, 2))),
+                ("divider", None),
+                ("l3", Some((1, 2))),
+                ("l4", None),
+            ])],
+        ),
+        "its profile holds a piece of a sketch curve",
+    );
+}
+
+#[test]
+fn a_region_that_other_curves_divide_is_charged() {
+    for targets in [vec![region(&whole_lines())], entities(&LINES)] {
+        charges(
+            &selecting(divided(), &targets),
+            "other curves of its sketch divide its profile",
+        );
+    }
+}
+
+#[test]
+fn a_picked_loop_is_no_hole_of_the_region_it_stands_in() {
+    // A circle in the square is a hole of the sketch's region and the whole
+    // of a picked region.
+    let mut sketch = square();
+    sketch.entity("inner", circle((SIDE / 2.0, SIDE / 2.0), 1.0), &[]);
+    charges(
+        &selecting(sketch, &[region(&whole_lines())]),
+        "other curves of its sketch divide its profile",
+    );
+}
+
+#[test]
+fn a_rolled_back_extrude_holds_its_picked_region_only() {
+    let rolled_back = |target: PickTarget| {
+        let (mut ir, second) = with_a_rolled_back_extrude();
+        let mut apart = ir
+            .design
+            .sketch_entities
+            .iter()
+            .find(|entity| entity.id == entity_id("profile", "l1"))
+            .expect("a line of the square")
+            .clone();
+        apart.id = entity_id("profile", "apart");
+        apart.definition = EntityDefinition::Free(circle((3.0 * SIDE, 0.0), SIDE / 2.0));
+        ir.design.sketch_entities.push(apart);
+        select(&mut ir, &[region(&whole_lines())]);
+        for feature in &mut ir.design.features {
+            match &mut feature.definition.operation {
+                FeatureOperation::Extrude(extrude) if feature.id == second => {
+                    extrude.profile.picks = picks(vec![target.clone()]);
+                }
+                _ => {}
+            }
+        }
+        write_bytes_as(&ir, MissingStateForm::HistoryTrue)
+    };
+    let (_, decoded, _) = rolled_back(region(&whole_lines()));
+    assert_eq!(decoded_loops(&decoded), [vec![vec![4]], vec![vec![4]]]);
+    let (report, decoded, _) = rolled_back(PickTarget::Sketch(sketch_id("profile")));
+    assert_eq!(decoded_loops(&decoded), [vec![vec![4]]]);
+    let missing = loss(&report, EVALUATION_MISSING).join("\n");
+    assert!(missing.contains(SEVERAL), "{missing}");
+}

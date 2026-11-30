@@ -6,8 +6,6 @@
 //! otherwise. The rows every sketch-driven item shares are here; each family
 //! adds its own.
 
-use std::collections::BTreeSet;
-
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, TopoName};
@@ -15,8 +13,9 @@ use cadmpeg_ir::design::ops::swept::{Extrude, Revolve};
 use cadmpeg_ir::design::options::ProfileRef;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
+use cadmpeg_ir::design::regions::Arrangements;
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picks};
+use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::BodyId;
@@ -28,11 +27,9 @@ use super::parameters::{OwnedParameter, ParameterPlan};
 use super::revolve::{self, RevolvePlan};
 use super::sketch::{Entity, PlannedSketch, SketchPlan};
 
-/// The smallest linear tolerance the profile and the faces are checked
-/// with, in mm: the decoder's linear resolution.
+/// The smallest linear tolerance the faces are checked with, in mm: the
+/// decoder's linear resolution.
 const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
-/// Millimetres per Fusion length unit (cm).
-const MM_PER_CM: f64 = 10.0;
 
 /// What the design writes for the scope's geometry features.
 #[derive(Debug)]
@@ -321,11 +318,13 @@ pub(super) fn plan<'a>(
         }
         chain.push((position, feature, operation));
     }
+    let arrangements = Arrangements::default();
     let rows = |position: usize, feature: &'a FeatureId, body, items_before| Rows {
         target,
         scope,
         features,
         sketches,
+        arrangements: &arrangements,
         feature,
         position,
         ends: run.ends,
@@ -409,6 +408,7 @@ pub(super) fn rolled_back<'a>(
         scope,
         features,
         sketches,
+        arrangements: &Arrangements::default(),
         feature,
         position,
         ends: true,
@@ -444,6 +444,8 @@ pub(super) struct Rows<'a, 'p> {
     scope: &'a DesignScope,
     features: &'p [&'a FeatureId],
     pub(super) sketches: &'p SketchPlan<'a>,
+    /// The arrangements of the sketches of `target`.
+    arrangements: &'p Arrangements,
     pub(super) feature: &'a FeatureId,
     /// The feature's position in `features`.
     position: usize,
@@ -499,10 +501,10 @@ impl<'a, 'p> Rows<'a, 'p> {
             return Err("its sketch lies on a construction plane");
         }
         let linear = target.tolerances.linear.get().max(MIN_LINEAR_TOLERANCE);
-        let loops = profile(planned, linear / MM_PER_CM)?;
-        if !picks_loops(selection, planned, &loops) {
-            return Err("its profile is a part of its sketch's regions");
-        }
+        let arrangement = self
+            .arrangements
+            .get(&target.design.sketch_entities, planned.sketch)?;
+        let loops = profile(planned, &arrangement, selection)?;
         if planned.mirrored {
             return Err("its sketch is written mirrored on its origin plane");
         }
@@ -621,7 +623,7 @@ impl<'a, 'p> Rows<'a, 'p> {
     /// position in the plan and the number of written sketches before the
     /// feature.
     fn sketch(&self, selection: &ProfileRef) -> Result<(usize, usize), &'static str> {
-        let sketch = picked_sketch(selection).ok_or(SKETCH_NOT_WRITTEN)?;
+        let sketch = picked_sketch(self.target, selection).ok_or(SKETCH_NOT_WRITTEN)?;
         let items = &self.sketches.items;
         // The item of a sketch that a feature keeps stands just before the
         // feature's own.
@@ -646,56 +648,26 @@ impl<'a, 'p> Rows<'a, 'p> {
 /// written sketch.
 pub(super) const SKETCH_NOT_WRITTEN: &str = "its sketch is not written";
 
-/// The one sketch the profile `selection` picks.
-fn picked_sketch(selection: &ProfileRef) -> Option<&SketchId> {
+/// The one sketch the picks of the profile `selection` lie on.
+fn picked_sketch<'a>(target: &'a CadIr, selection: &'a ProfileRef) -> Option<&'a SketchId> {
     let Picks::Named(members) = &selection.picks else {
         return None;
     };
-    let [picked] = members.as_slice() else {
-        return None;
-    };
-    match &picked.target {
+    let sketch_of = |target_pick: &'a PickTarget| match target_pick {
         PickTarget::Sketch(sketch) | PickTarget::SketchRegion { sketch, .. } => Some(sketch),
+        PickTarget::SketchEntity(id) => target
+            .design
+            .sketch_entities
+            .iter()
+            .find(|entity| &entity.id == id)
+            .map(|entity| &entity.sketch),
         _ => None,
-    }
-}
-
-/// Whether the profile `selection` is the region that `loops` bound.
-fn picks_loops(selection: &ProfileRef, planned: &PlannedSketch<'_>, loops: &[ProfileLoop]) -> bool {
-    let Picks::Named(members) = &selection.picks else {
-        return false;
     };
-    let [picked] = members.as_slice() else {
-        return false;
-    };
-    let PickTarget::SketchRegion { region, .. } = &picked.target else {
-        return true;
-    };
-    let curves = |ring: &Vec<BoundaryUse>| {
-        ring.iter()
-            .map(|usage| match planned.entities.get(&usage.entity) {
-                Some(Entity::Curve(curve)) if usage.fragment.is_none() => Some(*curve),
-                _ => None,
-            })
-            .collect::<Option<BTreeSet<_>>>()
-    };
-    let Some(picked) = std::iter::once(&region.outer)
-        .map(|ring| Some((true, curves(ring)?)))
-        .chain(region.holes.iter().map(|ring| Some((false, curves(ring)?))))
-        .collect::<Option<BTreeSet<_>>>()
-    else {
-        return false;
-    };
-    let planned = loops
-        .iter()
-        .map(|bound| {
-            (
-                bound.exterior,
-                bound.entries.iter().map(|entry| entry.curve).collect(),
-            )
-        })
-        .collect::<BTreeSet<_>>();
-    picked == planned
+    let (first, rest) = members.as_slice().split_first()?;
+    let sketch = sketch_of(&first.target)?;
+    rest.iter()
+        .all(|pick| sketch_of(&pick.target) == Some(sketch))
+        .then_some(sketch)
 }
 
 /// The sketch the profile of `feature` lies on, where the writer writes
@@ -705,7 +677,7 @@ pub(super) fn profile_sketch<'a>(target: &'a CadIr, feature: &FeatureId) -> Opti
         Typed::Extrude(extrude) => &extrude.profile,
         Typed::Revolve(revolve) => &revolve.profile,
     };
-    picked_sketch(selection)
+    picked_sketch(target, selection)
 }
 
 /// Whether the state at `at` stands after every feature of `run`: after a

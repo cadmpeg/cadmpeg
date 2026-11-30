@@ -35,7 +35,7 @@ use cadmpeg_ir::features::revolve::{RevolveConstruction, RevolveExtent};
 use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
@@ -43,7 +43,9 @@ use super::super::item::{Decision, Item};
 use super::super::parameters::OwnedParameter;
 use super::super::{plan, Fallback};
 use super::roster::segment;
-use super::sketch::{entity_id, feature, feature_id, frame, picked, point2, principal, Source};
+use super::sketch::{
+    entity_id, feature, feature_id, frame, picked, point2, principal, sketch_id, Source,
+};
 use super::{
     loss, neutral, number, parameter, parameter_id, reference, root, write, write_bytes,
     write_bytes_as,
@@ -1013,5 +1015,48 @@ fn a_rolled_back_revolve_follows_the_marker_with_its_definition() {
             "rolled back with their definitions and without their states (1): {second_id}"
         )),
         "{missing}"
+    );
+}
+
+/// A circle apart from the tube's rectangle, on the same side of the axis,
+/// is a second region of the sketch.
+#[test]
+fn one_region_of_two_is_turned_as_that_region() {
+    let with = |targets: Vec<PickTarget>| {
+        let mut sketch = profile(&tube(), Some(0.0));
+        sketch.entity(
+            "apart",
+            PlanarCurve::Circle {
+                center: Plane::Xz.at(3.0 * OUTER, 0.0),
+                radius: PositiveLength::new(OUTER / 2.0).expect("a radius"),
+            },
+            &[],
+        );
+        let mut operation = revolve(Some(axis("axis")));
+        let Picks::Named(members) = &operation.profile.picks else {
+            panic!("a named profile");
+        };
+        let pick = members.as_slice()[0].clone();
+        operation.profile.picks = Picks::Named(
+            Members::new(
+                targets
+                    .into_iter()
+                    .map(|target| Picked {
+                        target,
+                        ..pick.clone()
+                    })
+                    .collect(),
+            )
+            .expect("distinct picks"),
+        );
+        decided(&design(revolved(&tube()), sketch, operation))
+    };
+    let lines = (0..4)
+        .map(|line| PickTarget::SketchEntity(entity_id("profile", &format!("l{line}"))))
+        .collect();
+    assert_eq!(with(lines), Ok(4));
+    assert_eq!(
+        with(vec![PickTarget::Sketch(sketch_id("profile"))]),
+        Err("its profile has several regions".to_owned())
     );
 }
