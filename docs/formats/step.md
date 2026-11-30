@@ -2753,8 +2753,10 @@ dimension modifier through its `description`. `theoretical` denotes a basic
 dimension and `auxiliary` denotes a reference dimension. Other modifiers
 include `statistical` and `controlled radius`. CADIR decision: `theoretical` on a
 dimension that states no other tolerance is the tolerance `Basic`, and on one that
-states another it is the modifier `TheoreticallyExact`. Where the other tolerance
-is limits with no nominal, which are native options, it is a `Native` modifier. A
+states another it is the modifier `TheoreticallyExact`. Where the dimension does
+not hold the other tolerance, for example limits with no nominal, one limit
+without the other, or a `PLUS_MINUS_TOLERANCE` that is not transferred, it is a
+`Native` modifier. The qualifiers `maximum` and `minimum` are another tolerance. A
 `COMPOUND_REPRESENTATION_ITEM` groups secondary modifiers. The modifier
 belongs to the dimensional characteristic whose representation contains the
 item. Numeric measure selection does not consume a modifier as a nominal.
@@ -2910,7 +2912,7 @@ A `DATUM_REFERENCE_MODIFIER_WITH_VALUE` states a diameter, a distance or a lengt
 by its type. A value of another quantity, or one that is not positive where the
 arm requires it, transfers no modifier and reports `pmi.datum-modifier-unread`,
 as does a type that AP242 does not name, which is a `Native` modifier without its
-value.
+value, and a modifier that is neither an enumerator nor such a record.
 `UNEQUALLY_DISPOSED_GEOMETRIC_TOLERANCE.displacement` is a signed length.
 `GEOMETRIC_TOLERANCE_WITH_MAXIMUM_TOLERANCE.maximum_upper_tolerance` is a
 positive length greater than the tolerance magnitude and requires a maximum-
@@ -3068,7 +3070,8 @@ system is not written with a modifier or a unit area that AP242 has no enumerato
 for. A `Native` name that is text is written where the attribute takes any text: a
 dimensional note, the description of a datum target, the name of a zone form, and
 the source of a fit. It is reported instead where it is not text, or where another
-codec's text is a word that STEP reads as an arm. A modifier of a datum
+codec's text is a word that STEP reads as an arm. A `theoretical` note beside a
+tolerance that is not written is reported too, because alone it states `Basic`. A modifier of a datum
 reference is a typed `SIMPLE_DATUM_REFERENCE_MODIFIER`. A
 `PLACED_DATUM_TARGET_FEATURE` has an orientation and each size of its form
 (`valid_datum_target_parameters`); any other datum target is a `DATUM_TARGET`,

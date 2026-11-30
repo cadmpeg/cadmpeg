@@ -15,18 +15,35 @@ fn a_theoretical_note_is_basic_only_where_the_source_states_no_other_tolerance()
 #12=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(34.),#1) REPRESENTATION_ITEM('lower limit'));
 #13=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(36.),#1) REPRESENTATION_ITEM('upper limit'));
 #14=DESCRIPTIVE_REPRESENTATION_ITEM('dimensional note','Theoretical');
+#15=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(35.),#1) QUALIFIED_REPRESENTATION_ITEM((#16)) REPRESENTATION_ITEM('nominal value'));
+#16=TYPE_QUALIFIER('maximum');
+#17=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(35.),#1) QUALIFIED_REPRESENTATION_ITEM((#16,#18)) REPRESENTATION_ITEM('nominal value'));
+#18=TYPE_QUALIFIER('THEORETICAL');
+#19=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT($,#1) REPRESENTATION_ITEM('lower limit'));
+#22=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(36.),#1) REPRESENTATION_ITEM('nominal value'));
 #20=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#10,#21);
 #99=UNRESOLVED_PRODUCT();";
     let deviations = "#30=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(-0.1),#1);
 #31=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.2),#1);
 #32=TOLERANCE_VALUE(#30,#31);
 #33=PLUS_MINUS_TOLERANCE(#32,#10);";
-    let stated = DimensionModifier::TheoreticallyExact;
-    let word = crate::pmi_words::native("Theoretical").map(DimensionModifier::Native);
-    for (items, more, basic, modifier) in [
-        ("#14", "", true, None),
-        ("#14", deviations, false, Some(stated)),
-        ("#12,#13,#14", "", false, word),
+    let half = "#30=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(-0.1),#1);
+#32=TOLERANCE_VALUE(#30,$);
+#33=PLUS_MINUS_TOLERANCE(#32,#10);";
+    let stated = [DimensionModifier::TheoreticallyExact];
+    let native = |text| DimensionModifier::Native(crate::pmi_words::native(text).expect("a name"));
+    let word = [native("Theoretical")];
+    let words = [native("maximum"), native("Theoretical")];
+    for (items, more, basic, modifiers) in [
+        ("#14", "", true, &[][..]),
+        ("#14", deviations, false, &stated),
+        ("#15,#14", "", false, &stated),
+        ("#17", "", false, &stated),
+        ("#12,#13,#14", "", false, &word),
+        ("#12,#14", "", false, &word),
+        ("#19,#14", "", false, &word),
+        ("#14", half, false, &word),
+        ("#15,#22,#14", "", false, &words),
     ] {
         let result = decode_inline(&format!(
             "{PART}\n#21=SHAPE_DIMENSION_REPRESENTATION('',({items}),#2);\n{more}"
@@ -42,7 +59,7 @@ fn a_theoretical_note_is_basic_only_where_the_source_states_no_other_tolerance()
             basic,
             "{items} {more}"
         );
-        let modifiers = modifier.into_iter().collect();
+        let modifiers = modifiers.iter().cloned().collect();
         assert_eq!(dimension.modifiers, modifiers, "{items} {more}");
     }
 }
@@ -97,5 +114,22 @@ fn a_datum_modifier_with_a_value_that_it_cannot_have_is_charged() {
             charged,
             "{word} {value}"
         );
+    }
+}
+
+#[test]
+fn a_datum_modifier_of_another_form_is_charged() {
+    for modifier in ["#1", "'FREE_STATE'"] {
+        let result = decode_inline(&format!(
+            "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
+#7=DATUM('datum','',#5,.F.,'A');
+#8=DATUM_SYSTEM('system','',#5,.F.,(#20));
+#20=DATUM_REFERENCE_COMPARTMENT('','',#5,.F.,#7,({modifier}));
+#99=UNRESOLVED_PRODUCT();"
+        ));
+        let code = StepLossCode::PmiDatumModifierUnread.kind();
+        let mut losses = result.report().losses.iter();
+        assert!(losses.any(|loss| loss.code == code), "{modifier}");
     }
 }

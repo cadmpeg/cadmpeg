@@ -65,26 +65,22 @@ impl Parameters {
     /// The form that `description` names, with the sizes it has.
     pub(super) fn form(&mut self, description: &str) -> Option<DatumTargetForm> {
         let mut size = |name: &str| self.lengths.remove(name);
-        let name = description.trim().to_ascii_lowercase();
-        Some(match name.as_str() {
-            "point" => DatumTargetForm::Point,
-            "line" => DatumTargetForm::Line {
-                length: size("target length"),
-            },
-            "rectangle" => DatumTargetForm::Rectangle {
-                length: size("target length"),
-                width: size("target width"),
-            },
-            "circle" => DatumTargetForm::Circle {
-                diameter: size("target diameter"),
-            },
-            "circular curve" => DatumTargetForm::CircularCurve {
-                diameter: size("target diameter"),
-            },
-            "area" => DatumTargetForm::Area,
-            "curve" => DatumTargetForm::Curve,
-            _ => DatumTargetForm::Native(pmi_words::native(description)?),
-        })
+        let mut form = pmi_words::target_form(description)?;
+        match &mut form {
+            DatumTargetForm::Line { length } => *length = size("target length"),
+            DatumTargetForm::Rectangle { length, width } => {
+                *length = size("target length");
+                *width = size("target width");
+            }
+            DatumTargetForm::Circle { diameter } | DatumTargetForm::CircularCurve { diameter } => {
+                *diameter = size("target diameter");
+            }
+            DatumTargetForm::Point
+            | DatumTargetForm::Area
+            | DatumTargetForm::Curve
+            | DatumTargetForm::Native(_) => {}
+        }
+        Some(form)
     }
 
     /// Charges each size that the form of target `id` does not have.

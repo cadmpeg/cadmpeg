@@ -179,6 +179,20 @@ fn a_part_that_is_not_written_is_charged() {
         ),
         (
             &top,
+            dimension(
+                r#""dimension":{"kind":"size"},"tolerance":{"kind":"general"},"modifiers":[{"kind":"theoretically_exact"}]"#,
+            ),
+            "the note theoretical beside a tolerance",
+        ),
+        (
+            &top,
+            dimension(
+                r#""dimension":{"kind":"size"},"modifiers":[{"kind":"native","codec":"step","value":{"kind":"text","value":"theoretical"}}]"#,
+            ),
+            "the note theoretical beside a tolerance",
+        ),
+        (
+            &top,
             dimension(r#""dimension":{"kind":"size"},"along":{"kind":"sheet_x"}"#),
             "axis of the sheet",
         ),

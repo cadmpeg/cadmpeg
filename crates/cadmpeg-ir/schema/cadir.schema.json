@@ -64365,7 +64365,7 @@
           "additionalProperties": false
         },
         {
-          "description": "The zone is offset, where `displacement` states no offset.",
+          "description": "The AP242 modifier `offset_zone`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -64707,34 +64707,6 @@
             "kind": {
               "type": "string",
               "const": "all_around"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "The tolerance applies over the whole surface of the part.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "all_over"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "The form of the zone holds and its size does not (ASME Y14.5 dynamic profile).",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "dynamic_profile"
             }
           },
           "required": [

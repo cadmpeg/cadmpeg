@@ -286,6 +286,16 @@ fn every_dimension_reads_back() {
             "modifiers": [{"kind": "theoretically_exact"}],
         }),
     ));
+    annotations.push(dimension(
+        "exact with one limit",
+        &["top"],
+        "size",
+        &cadmpeg_core::json!({
+            "nominal": nominal(10.0),
+            "tolerance": {"kind": "single_limit", "value": "maximum"},
+            "modifiers": [{"kind": "theoretically_exact"}],
+        }),
+    ));
     round_trips(&cube(annotations));
 }
 

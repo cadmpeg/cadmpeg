@@ -656,16 +656,8 @@ fn form_sizes(form: &DatumTargetForm) -> Option<Vec<(&'static str, Option<PmiVal
 
 /// The description that states `form`, where STEP has one.
 fn form_text(form: &DatumTargetForm) -> Option<&str> {
-    Some(match form {
-        DatumTargetForm::Point => "point",
-        DatumTargetForm::Line { .. } => "line",
-        DatumTargetForm::Rectangle { .. } => "rectangle",
-        DatumTargetForm::Circle { .. } => "circle",
-        DatumTargetForm::CircularCurve { .. } => "circular curve",
-        DatumTargetForm::Area => "area",
-        DatumTargetForm::Curve => "curve",
-        DatumTargetForm::Native(name) => {
-            return pmi_words::free_text(name, pmi_words::is_target_form)
-        }
-    })
+    match form {
+        DatumTargetForm::Native(name) => pmi_words::free_text(name, pmi_words::is_target_form),
+        form => pmi_words::target_form_name(form),
+    }
 }

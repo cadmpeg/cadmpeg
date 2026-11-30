@@ -77,7 +77,7 @@ pub enum ToleranceModifier {
     /// The feature is not convex (NC).
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
     NotConvex,
-    /// The zone is offset, where `displacement` states no offset.
+    /// The AP242 modifier `offset_zone`.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
     OffsetZone,
     /// The toleranced value is the peak height.
@@ -152,12 +152,6 @@ pub enum ToleranceModifier {
     /// The tolerance applies all around the profile.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
     AllAround,
-    /// The tolerance applies over the whole surface of the part.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
-    AllOver,
-    /// The form of the zone holds and its size does not (ASME Y14.5 dynamic profile).
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
-    DynamicProfile,
     /// The zone is projected from the feature, where `zones` states no
     /// projection.
     ProjectedZone {
@@ -341,8 +335,6 @@ rewrite_enum!(ToleranceModifier, []; {
     ValleyDepth,
     VariableAngle,
     AllAround,
-    AllOver,
-    DynamicProfile,
     ProjectedZone {length},
     Native(field0),
 });

@@ -73,7 +73,7 @@ impl<'a> Writer<'_, 'a> {
         };
         let characteristic = self.characteristic(annotation, dimension, &ends, path);
         self.record(annotation, characteristic, shape);
-        self.represent(annotation, dimension, characteristic);
+        self.represent(annotation, dimension, characteristic, quantity);
         self.plus_minus(annotation, dimension, characteristic, quantity);
         if matches!(dimension.tolerance, Some(Tolerance::General)) {
             let definition = self.contexts.of_dimension(annotation, dimension);
@@ -180,9 +180,8 @@ impl<'a> Writer<'_, 'a> {
             _ => None,
         };
         let native = matches!(kind, PmiDimensionKind::Native(_));
-        let angular = kind.is_angular()
-            || entity == Some("angular_size")
-            || native && dimension.quantity() == Some(PmiQuantity::Angle);
+        let angular =
+            kind.is_angular() || native && dimension.quantity() == Some(PmiQuantity::Angle);
         let own = Self::name(annotation);
         // The name of a size states its category.
         let name = match (kind, ends) {
@@ -222,9 +221,7 @@ impl<'a> Writer<'_, 'a> {
         };
         let assumed = match kind {
             PmiDimensionKind::Linear | PmiDimensionKind::Angular | PmiDimensionKind::Extent => true,
-            PmiDimensionKind::Native(_) => {
-                !matches!(entity, Some("angular_size" | "dimensional_size"))
-            }
+            PmiDimensionKind::Native(_) => entity != Some("dimensional_size"),
             _ => false,
         };
         if assumed {
@@ -263,6 +260,7 @@ impl<'a> Writer<'_, 'a> {
         annotation: &'a PmiAnnotation,
         dimension: &PmiDimension,
         characteristic: Ref,
+        quantity: Option<PmiQuantity>,
     ) {
         let nominal = dimension.literal_nominal();
         let mut items = self.values(annotation, dimension, nominal);
@@ -274,7 +272,24 @@ impl<'a> Writer<'_, 'a> {
         }
         let mut notes = Vec::new();
         let mut principle = "";
+        // The reader takes the note of a dimension with no other tolerance as basic.
+        let toleranced = match dimension.tolerance {
+            Some(Tolerance::Fit { .. }) => true,
+            Some(Tolerance::Deviations(_)) => quantity.is_some(),
+            Some(Tolerance::SingleLimit(_)) => nominal.is_some(),
+            Some(Tolerance::Basic | Tolerance::General) | None => {
+                let limit = |name| native_limit(annotation, name).is_some();
+                nominal.is_none() && limit("step:lower_limit") && limit("step:upper_limit")
+            }
+        };
         for modifier in &dimension.modifiers {
+            if !toleranced && pmi_words::is_theoretical_modifier(modifier) {
+                self.charges.reduced(
+                    annotation,
+                    "the note theoretical beside a tolerance that the file does not hold",
+                );
+                continue;
+            }
             let text = match modifier {
                 DimensionModifier::Reference => {
                     items.push(self.note("auxiliary"));

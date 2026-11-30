@@ -78,6 +78,15 @@ pub(super) fn angle_selection(record: &RawRecord) -> Result<Option<AngleSelectio
     }
 }
 
+/// The limit that a type qualifier says the nominal is.
+fn limit_side(qualifier: &str) -> Option<LimitSide> {
+    match qualifier.to_ascii_lowercase().as_str() {
+        "maximum" => Some(LimitSide::Maximum),
+        "minimum" => Some(LimitSide::Minimum),
+        _ => None,
+    }
+}
+
 /// What the characteristic representations of one dimension state besides its
 /// nominal, its limits and its notes.
 #[derive(Default)]
@@ -108,8 +117,21 @@ impl Statements {
         }
     }
 
-    /// States the qualifiers on the dimension `annotation`, which holds its other tolerances,
-    /// and charges what it cannot hold.
+    /// The qualifier that the dimension is theoretically exact.
+    pub(super) fn theoretical(&self) -> Option<&str> {
+        let mut qualifiers = self.qualifiers.iter().map(String::as_str);
+        qualifiers.find(|qualifier| pmi_words::is_theoretical(qualifier))
+    }
+
+    /// Whether a qualifier states that the nominal is a limit.
+    pub(super) fn states_limit(&self) -> bool {
+        self.qualifiers
+            .iter()
+            .any(|qualifier| limit_side(qualifier).is_some())
+    }
+
+    /// States the qualifiers except [`Self::theoretical`] on the dimension `annotation`, which
+    /// holds its other tolerances, and charges what it cannot hold.
     pub(super) fn apply_qualifiers(
         &self,
         id: u64,
@@ -118,17 +140,12 @@ impl Statements {
     ) {
         for qualifier in &self.qualifiers {
             if pmi_words::is_theoretical(qualifier) {
-                super::state_theoretical(annotation, qualifier);
                 continue;
             }
             let PmiDefinition::Dimension(dimension) = &mut annotation.definition else {
                 return;
             };
-            let side = match qualifier.to_ascii_lowercase().as_str() {
-                "maximum" => Some(LimitSide::Maximum),
-                "minimum" => Some(LimitSide::Minimum),
-                _ => None,
-            };
+            let side = limit_side(qualifier);
             match side {
                 Some(side) if dimension.tolerance.is_none() && dimension.nominal.is_some() => {
                     dimension.tolerance = Some(Tolerance::SingleLimit(side));

@@ -486,12 +486,14 @@ pub(super) fn decode(
     // The dimensions that a PLUS_MINUS_TOLERANCE tolerances. ISO 10303-47
     // states `plus_minus_tolerance` UR1: one tolerance for each dimension.
     let mut toleranced = BTreeSet::new();
+    let mut stated = BTreeSet::new();
     for (id, record) in exchange.entities("PLUS_MINUS_TOLERANCE") {
         let refs = collect_pmi_references(record.parameters(), ctx)?;
         let dimension_id = refs
             .iter()
             .copied()
             .find(|reference| annotations.get(*reference).is_some());
+        stated.extend(dimension_id);
         let dimension = dimension_id.and_then(|reference| annotations.get(reference));
         let additional = || {
             let dimension = dimension_id.unwrap_or_default();
@@ -646,19 +648,31 @@ pub(super) fn decode(
         }
     }
 
+    let mut theoretical = BTreeMap::<u64, &str>::new();
     for (&id, values) in &characteristic_values {
-        let Some(index) = annotations.get(id) else {
-            continue;
-        };
-        for note in &values.modifiers {
-            if pmi_words::is_theoretical(note) {
-                state_theoretical(&mut ir.model.pmi[index.get()], note);
-            }
+        let mut notes = values.modifiers.iter();
+        if let Some(note) = notes.find(|note| pmi_words::is_theoretical(note)) {
+            theoretical.insert(id, note);
+        }
+        if values.limited {
+            stated.insert(id);
         }
     }
     for (&id, statements) in &statements {
         if let Some(index) = annotations.get(id) {
             statements.apply_qualifiers(id, &mut ir.model.pmi[index.get()], &mut losses);
+        }
+        if let Some(qualifier) = statements.theoretical() {
+            theoretical.entry(id).or_insert(qualifier);
+        }
+        if statements.states_limit() {
+            stated.insert(id);
+        }
+    }
+    for (id, text) in theoretical {
+        if let Some(index) = annotations.get(id) {
+            let annotation = &mut ir.model.pmi[index.get()];
+            state_theoretical(annotation, text, stated.contains(&id));
         }
     }
 
@@ -1072,10 +1086,9 @@ fn admit_dimension(
 }
 
 /// States the `theoretical` note or qualifier `text` on a dimension that holds
-/// its other tolerances: a dimension with none is basic. Limits that stay
-/// native are another tolerance, which the dimension does not state.
-fn state_theoretical(annotation: &mut PmiAnnotation, text: &str) {
-    let limited = annotation.native_options.contains_key("step:lower_limit");
+/// its other tolerances. A dimension whose source states none is basic. Where
+/// the source states one that the dimension does not hold, the text stays native.
+fn state_theoretical(annotation: &mut PmiAnnotation, text: &str, stated: bool) {
     let PmiDefinition::Dimension(dimension) = &mut annotation.definition else {
         return;
     };
@@ -1086,7 +1099,7 @@ fn state_theoretical(annotation: &mut PmiAnnotation, text: &str) {
                 .modifiers
                 .insert(DimensionModifier::TheoreticallyExact);
         }
-        None if limited => dimension
+        None if stated => dimension
             .modifiers
             .extend(pmi_words::native(text).map(DimensionModifier::Native)),
         None => dimension.tolerance = Some(Tolerance::Basic),
@@ -1532,14 +1545,13 @@ fn datum_modifier(
         Value::Enumeration(word) => Ok(pmi_words::datum_modifier(word)),
         Value::Typed(_, value) => datum_modifier(value, exchange, typed, measurements, ctx),
         Value::Reference(id) => {
-            let Some(record) = exchange.records().get(id) else {
-                return Ok(None);
-            };
-            let Some(partial) = record
-                .partials
-                .iter()
-                .find(|partial| partial.name == "DATUM_REFERENCE_MODIFIER_WITH_VALUE")
+            let record = exchange.records().get(id);
+            let Some(partial) =
+                record.and_then(|record| record.partial("DATUM_REFERENCE_MODIFIER_WITH_VALUE"))
             else {
+                measurements.losses.push(StepLossCode::PmiDatumModifierUnread.note(format!(
+                    "a datum reference names the modifier #{id}, which is no DATUM_REFERENCE_MODIFIER_WITH_VALUE"
+                )));
                 return Ok(None);
             };
             let word = partial.parameters.first().and_then(ValueExt::enumeration);
@@ -1559,7 +1571,14 @@ fn datum_modifier(
             }
             Ok(modifier)
         }
-        _ => Ok(None),
+        _ => {
+            measurements
+                .losses
+                .push(StepLossCode::PmiDatumModifierUnread.note(
+                    "a modifier of a datum reference is no enumerator and no DATUM_REFERENCE_MODIFIER_WITH_VALUE",
+                ));
+            Ok(None)
+        }
     }
 }
 
@@ -1949,6 +1968,8 @@ fn modifier_values(
 struct CharacteristicValues {
     nominal: Option<PmiValue>,
     limits: Option<(PmiValue, PmiValue)>,
+    /// The source states a limit, which `limits` may not hold.
+    limited: bool,
     modifiers: Vec<String>,
 }
 
@@ -2000,8 +2021,13 @@ fn characteristic_values(
         let mut lower_limits = Vec::new();
         let mut upper_limits = Vec::new();
         let mut others = Vec::new();
-        for (name, value) in values {
+        let mut limited = false;
+        for NamedMeasure { name, value } in values {
             let role = name.as_deref().map(str::to_ascii_lowercase);
+            limited |= matches!(role.as_deref(), Some("lower limit" | "upper limit"));
+            let Some(value) = value else {
+                continue;
+            };
             match role.as_deref() {
                 Some("nominal value") => nominals.push(value),
                 Some("lower limit") => lower_limits.push(value),
@@ -2053,14 +2079,16 @@ fn characteristic_values(
             )
         })?;
         let modifiers: Vec<String> = modifiers.into_iter().collect();
-        if nominal.is_some() || limits.is_some() || !modifiers.is_empty() {
+        if nominal.is_some() || limited || !modifiers.is_empty() {
             let previous = result
                 .entry(characteristic)
                 .or_insert_with(|| CharacteristicValues {
                     nominal: None,
                     limits: None,
+                    limited: false,
                     modifiers: Vec::new(),
                 });
+            previous.limited |= limited;
             if !conflicting_nominals.contains(&characteristic) {
                 match (previous.nominal, nominal) {
                     (Some(old), Some(new)) if old != new => {
@@ -2220,12 +2248,18 @@ impl MeasureParameters<'_> {
     }
 }
 
+/// A measure item. `value` is absent where the item does not read.
+struct NamedMeasure {
+    name: Option<String>,
+    value: Option<PmiValue>,
+}
+
 fn characteristic_measure_values(
     parameters: &MeasureParameters<'_>,
     exchange: &Exchange,
     measurements: &mut MeasureContext<'_>,
     ctx: &DecodeContext<'_>,
-) -> Result<Vec<(Option<String>, PmiValue)>, CodecError> {
+) -> Result<Vec<NamedMeasure>, CodecError> {
     let mut measure_ids = BTreeSet::new();
     let mut visited = BTreeSet::new();
     parameters.visit(|parameter| {
@@ -2233,19 +2267,20 @@ fn characteristic_measure_values(
     })?;
     let mut values = Vec::new();
     for id in measure_ids {
-        if let Some(value) = measure(&Value::Reference(id), exchange, measurements, ctx)? {
-            let name = exchange
-                .records()
-                .get(&id)
-                .and_then(|record| measure_item_name(id, record, exchange, measurements.losses));
-
-            values.push((name, value));
-        }
+        let value = measure(&Value::Reference(id), exchange, measurements, ctx)?;
+        let name = exchange
+            .records()
+            .get(&id)
+            .and_then(|record| measure_item_name(id, record, exchange, measurements.losses));
+        values.push(NamedMeasure { name, value });
     }
-    if values.is_empty() {
+    if values.iter().all(|item| item.value.is_none()) {
         parameters.visit(|parameter| {
             if let Some(value) = measure(parameter, exchange, measurements, ctx)? {
-                values.push((None, value));
+                values.push(NamedMeasure {
+                    name: None,
+                    value: Some(value),
+                });
             }
             Ok(())
         })?;

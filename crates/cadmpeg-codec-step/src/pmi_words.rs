@@ -6,7 +6,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::ToleranceZoneForm;
-use cadmpeg_ir::pmi::{DimensionModifier, FitStandard, PmiQuantity, PmiValue};
+use cadmpeg_ir::pmi::{DatumTargetForm, DimensionModifier, FitStandard, PmiQuantity, PmiValue};
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 
 const TOLERANCE_MODIFIERS: &[(&str, ToleranceModifier)] = &[
@@ -179,6 +179,25 @@ const AREA_UNITS: &[(&str, DefinedAreaUnit)] = &[
     ("SQUARE", DefinedAreaUnit::Square),
 ];
 
+const TARGET_FORMS: &[(&str, DatumTargetForm)] = &[
+    ("point", DatumTargetForm::Point),
+    ("line", DatumTargetForm::Line { length: None }),
+    (
+        "rectangle",
+        DatumTargetForm::Rectangle {
+            length: None,
+            width: None,
+        },
+    ),
+    ("circle", DatumTargetForm::Circle { diameter: None }),
+    (
+        "circular curve",
+        DatumTargetForm::CircularCurve { diameter: None },
+    ),
+    ("area", DatumTargetForm::Area),
+    ("curve", DatumTargetForm::Curve),
+];
+
 /// The note that a dimension is theoretically exact.
 pub(crate) const THEORETICAL: &str = "theoretical";
 
@@ -276,6 +295,17 @@ pub(crate) fn is_theoretical(text: &str) -> bool {
     text.trim().eq_ignore_ascii_case(THEORETICAL)
 }
 
+/// Whether the note of `modifier` is [`THEORETICAL`].
+pub(crate) fn is_theoretical_modifier(modifier: &DimensionModifier) -> bool {
+    match modifier {
+        DimensionModifier::TheoreticallyExact => true,
+        DimensionModifier::Native(name) => {
+            free_text(name, is_theoretical).is_some_and(is_theoretical)
+        }
+        _ => false,
+    }
+}
+
 fn typed_dimension_modifier(text: &str) -> Option<DimensionModifier> {
     Some(match text.trim().to_ascii_lowercase().as_str() {
         "reference" | "auxiliary" => DimensionModifier::Reference,
@@ -315,12 +345,21 @@ pub(crate) fn is_zone_form(name: &str) -> bool {
     typed_zone_form(name).is_some()
 }
 
-/// Whether the description of a datum target names a form.
+/// The form that the description of a datum target names, without its sizes.
+pub(crate) fn target_form(text: &str) -> Option<DatumTargetForm> {
+    arm(TARGET_FORMS, text.trim()).or_else(|| native(text).map(DatumTargetForm::Native))
+}
+
 pub(crate) fn is_target_form(text: &str) -> bool {
-    matches!(
-        text.trim().to_ascii_lowercase().as_str(),
-        "point" | "line" | "rectangle" | "circle" | "circular curve" | "area" | "curve"
-    )
+    arm(TARGET_FORMS, text.trim()).is_some()
+}
+
+/// The description that names the form of `form`.
+pub(crate) fn target_form_name(form: &DatumTargetForm) -> Option<&'static str> {
+    let form = std::mem::discriminant(form);
+    let mut rows = TARGET_FORMS.iter();
+    let row = rows.find(|(_, typed)| std::mem::discriminant(typed) == form);
+    row.map(|(name, _)| *name)
 }
 
 fn typed_fit_standard(source: &str) -> Option<FitStandard> {
