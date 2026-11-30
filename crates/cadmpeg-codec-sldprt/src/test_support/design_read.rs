@@ -449,6 +449,7 @@ pub(crate) fn nodes(features: &[Feature]) -> Vec<Node> {
                 })
                 .map(|(plane, _)| plane),
             references: feature.dependencies.iter().cloned().collect(),
+            repeats: None,
         })
         .collect()
 }

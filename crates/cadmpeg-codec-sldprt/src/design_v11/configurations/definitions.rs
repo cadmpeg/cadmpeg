@@ -1,106 +1,84 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The definitions that a configuration's own lane states (§5.11).
+//! What a configuration's own lane states of the definitions (§5.11).
 //!
 //! The readers read the operations once more from the lane of each
-//! configuration, the active one's included. An operation that the lane of
-//! another configuration states otherwise than the active one's is an
-//! override of that configuration, where the base states what the active
-//! one's lane states. The geometry of a datum is the value of its
-//! construction in that configuration.
+//! configuration, the active one's included. The geometry of a datum is the
+//! value of its construction in that configuration. A feature whose lane
+//! states it otherwise than the active configuration's is named in a loss.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_ir::design::configuration::FeatureStateOverride;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::datum::DatumElement;
-use cadmpeg_ir::features::ConfigurationId;
+use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 
 use super::Configurations;
-use crate::design_read::nodes::{Node, Role};
+use crate::design_read::nodes::Node;
 use crate::design_read::DesignRead;
 use crate::loss::{NamedCount, SldprtLossCode};
 
-/// States in `configurations` and in the datums of `features` what `stated`,
-/// the features as each configuration's lane states them, hold, and returns
-/// the note of the features whose own definition is not stated.
+/// States in the datums of `features` what `stated`, the features as each
+/// configuration's lane states them, hold, and returns the note of the
+/// features whose own definition is not stated.
 pub(in crate::design_v11) fn project(
-    configurations: &mut Configurations,
+    configurations: &Configurations,
     features: &mut [Feature],
     stated: &[(ConfigurationId, Vec<Feature>)],
     read: &DesignRead,
 ) -> Option<LossNote> {
     let of = |id: &ConfigurationId| stated.iter().find(|(stated, _)| stated == id);
-    let active = configurations.active.as_ref().and_then(of);
+    let active = configurations.active.as_ref();
+    let base = active.and_then(of).map(|(_, features)| features);
+    let nodes = active.and_then(|id| read.configuration_nodes.get(id));
+    let bound = nodes
+        .unwrap_or(&read.nodes)
+        .iter()
+        .map(|node| (&node.id, sketches(node)))
+        .collect::<HashMap<_, _>>();
     let mut unstated = NamedCount::default();
-    for record in &mut configurations.records {
-        if configurations.active.as_ref() == Some(&record.id) {
+    for record in &configurations.records {
+        if active == Some(&record.id) {
             continue;
         }
-        let mut differs = |feature: &Feature| {
-            unstated.push(&format!(
-                "{} in {}",
-                feature.id.as_str(),
-                record.id.as_str()
-            ));
+        let mut named = HashSet::new();
+        let mut differs = |feature: &FeatureId| {
+            if named.insert(feature.clone()) {
+                unstated.push(&format!("{} in {}", feature.as_str(), record.id.as_str()));
+            }
         };
         let own = of(&record.id).map_or(&[][..], |(_, features)| features);
         for (at, own) in own.iter().enumerate() {
             let feature = &mut features[at];
-            if resolve_in(&record.id, feature, own) || same(own, feature) {
-                continue;
+            if !resolve_in(&record.id, feature, own)
+                && !same(own, base.map_or(&*feature, |base| &base[at]))
+            {
+                differs(&own.id);
             }
-            let active = active.map(|(_, features)| &features[at]);
-            if active.is_some_and(|active| active.definition == own.definition) {
-                continue;
-            }
-            let replaces = active.is_some_and(|active| same(active, feature));
-            if !replaces || !reads(own) || !reads(feature) {
-                differs(feature);
-                continue;
-            }
-            record.overrides.features.insert(
-                feature.id.clone(),
-                FeatureStateOverride {
-                    suppressed: None,
-                    definition: Some(own.definition.clone()),
-                },
-            );
         }
-        let sketches = |nodes: &[Node]| {
-            let bound = nodes.iter().filter_map(|node| match &node.role {
-                Role::Sketch(sketch) => Some((node.id.clone(), sketch.clone()?)),
-                _ => None,
-            });
-            bound.collect::<HashMap<_, _>>()
-        };
-        let base = sketches(&read.nodes);
         let own = read.configuration_nodes.get(&record.id);
-        let own = sketches(own.map_or(&[][..], Vec::as_slice));
-        for feature in features.iter() {
-            let pair = own.get(&feature.id).zip(base.get(&feature.id));
-            if pair.is_some_and(|(own, base)| own != base) {
-                differs(feature);
+        for node in own.map_or(&[][..], Vec::as_slice) {
+            let base = bound.get(&node.id).copied().unwrap_or_default();
+            if sketches(node) != base {
+                differs(&node.id);
             }
         }
     }
     (!unstated.is_empty()).then(|| {
         SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
             "{} features of a configuration that is not active state no definition of their own \
-             where its lane states another than the active configuration's: {unstated}",
+             where its lane states another than the active configuration's: no reading separates \
+             a structural difference from a dimension's or a selection's: {unstated}",
             unstated.count()
         ))
     })
 }
 
-/// Whether the decoder reads every operand of `feature`.
-fn reads(feature: &Feature) -> bool {
-    feature.unstated.is_none()
-        && !matches!(
-            feature.definition.operation,
-            FeatureOperation::Unresolved { .. } | FeatureOperation::Native { .. }
-        )
+/// The planar and the spatial sketch that `node` owns.
+fn sketches(node: &Node) -> (Option<(&SketchId, bool)>, Option<&SpatialSketchId>) {
+    (node.owned_sketch(), node.spatial_sketch())
 }
 
 /// Whether `a` and `b` state one definition, whatever values their

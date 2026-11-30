@@ -9,11 +9,12 @@
 //! that no `+84` names. The decoder states nothing for a face the rule does
 //! not settle.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use crate::design_read::nodes::{Profile, Role};
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::design_read::DesignRead;
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use crate::records::{
@@ -224,6 +225,37 @@ fn polygon_faces(records: &[Record], sides: &BTreeSet<u32>) -> Vec<Option<u32>> 
     }
 }
 
+/// The sketch whose profile each record of `read` names.
+fn profile_sketches(read: &DesignRead) -> HashMap<&str, &SketchId> {
+    let nodes = read
+        .nodes
+        .iter()
+        .map(|node| (&node.id, node))
+        .collect::<HashMap<_, _>>();
+    let profiles = read
+        .sketches
+        .iter()
+        .map(|sketch| (&sketch.id, sketch.profiles.len()))
+        .collect::<HashMap<_, _>>();
+    let sketch_of = |id: &FeatureId| nodes.get(id)?.sketch();
+    let mut found = HashMap::new();
+    for node in &read.nodes {
+        let sketch = match &node.role {
+            Role::Dissected(owner) => {
+                sketch_of(owner).filter(|sketch| profiles.get(sketch) == Some(&1))
+            }
+            _ => node
+                .sketch()
+                .or_else(|| sketch_of(node.repeats.as_ref()?))
+                .filter(|sketch| profiles.get(sketch).is_some_and(|count| *count > 0)),
+        };
+        if let Some(sketch) = sketch {
+            found.insert(node.native_ref.as_str(), sketch);
+        }
+    }
+    found
+}
+
 /// The sketch entity that generates each side face the join settles, by the
 /// source identifier of the extruding feature and the face's local
 /// identifier.
@@ -251,45 +283,17 @@ impl SideGenerators {
             entities.entry(&entity.sketch).or_default().push(entity);
         }
         let mut out = Self::default();
-        let by_record = read
-            .nodes
-            .iter()
-            .map(|node| (node.native_ref.as_str(), node))
-            .collect::<HashMap<_, _>>();
-        let profiled = read
-            .sketches
-            .iter()
-            .filter(|sketch| !sketch.profiles.is_empty())
-            .map(|sketch| &sketch.id)
-            .collect::<HashSet<_>>();
-        let single = read
-            .sketches
-            .iter()
-            .filter(|sketch| sketch.profiles.len() == 1)
-            .map(|sketch| &sketch.id)
-            .collect::<HashSet<_>>();
-        let sketch_of = |profile: &Profile| match profile {
-            Profile::Unread => None,
-            Profile::Sketch(sketch) => Some(sketch.clone()),
-            Profile::Record(record) => {
-                let node = by_record.get(record.as_str())?;
-                match &node.role {
-                    Role::Dissected(owner) => read
-                        .nodes
-                        .iter()
-                        .find(|node| node.id == *owner)?
-                        .sketch()
-                        .filter(|sketch| single.contains(sketch)),
-                    _ => node.sketch().filter(|sketch| profiled.contains(sketch)),
-                }
-                .cloned()
-            }
-        };
+        let profiles = profile_sketches(read);
         for node in &read.nodes {
             let Role::Extrude(profile) = &node.role else {
                 continue;
             };
-            let Some(sketch) = sketch_of(profile) else {
+            let sketch = match profile {
+                Profile::Unread => None,
+                Profile::Sketch(sketch) => Some(sketch),
+                Profile::Record(record) => profiles.get(record.as_str()).copied(),
+            };
+            let Some(sketch) = sketch else {
                 continue;
             };
             let Some(source) = history
@@ -298,7 +302,7 @@ impl SideGenerators {
             else {
                 continue;
             };
-            let Some(entities) = entities.get(&sketch) else {
+            let Some(entities) = entities.get(sketch) else {
                 continue;
             };
             out.extrusion(source, entities, &markers);

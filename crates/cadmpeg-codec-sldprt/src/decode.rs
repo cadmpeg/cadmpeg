@@ -2529,6 +2529,7 @@ fn unprojected_sketch_relation_records(ir: &CadIr, native: &crate::native::Sldpr
                 role: Role::Other,
                 component: None,
                 references: Vec::new(),
+                repeats: None,
             })
         })
         .collect::<Vec<_>>();

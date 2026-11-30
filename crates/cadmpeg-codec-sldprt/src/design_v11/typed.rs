@@ -18,7 +18,6 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::tessellation::Tessellation;
-use cadmpeg_ir::topology::Unstated;
 
 use super::names::{Names, Persistent};
 use super::parameters::Entries;
@@ -117,6 +116,7 @@ pub(super) fn project<'a>(
         .enumerate()
         .map(|(index, feature)| (feature.id.clone(), index))
         .collect();
+    let no_solid = Topology::default();
     let mut context = swept::Context {
         read,
         entries,
@@ -137,23 +137,20 @@ pub(super) fn project<'a>(
         surfaces: &scope.geometry.surfaces,
         solid: Evidence::new(scope.geometry, tessellations),
         outside_profile: scope.outside_profile,
+        profiles: RefCell::default(),
     };
     let untyped = timeline.features.clone();
     let operations = ops::project(&mut timeline.features, &context);
+    let mut named = context.named.take();
     let mut configured = Vec::new();
+    context.solid = Evidence::new(&no_solid, &[]);
+    context.surfaces = &no_solid.surfaces;
     for (configuration, read) in scope.configured {
         context.read = read;
         let mut features = untyped.clone();
-        let stated = ops::project(&mut features, &context);
-        let unread = stated.unread_datums().collect::<HashSet<_>>();
-        for feature in &mut features {
-            if unread.contains(&feature.id) {
-                feature.unstated = Some(Unstated::Members);
-            }
-        }
+        ops::project(&mut features, &context);
         configured.push((configuration.clone(), features));
     }
-    let mut named = context.named.into_inner();
     named.extend(
         supports
             .into_iter()

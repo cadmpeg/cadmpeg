@@ -256,15 +256,18 @@ pub(super) fn check(
             }
         }
     }
-    if divides {
+    let drawn = stored.iter().filter(|entity| curves.contains_key(*entity));
+    let drawn = drawn.copied().collect::<Vec<_>>();
+    if divides && !drawn.is_empty() {
         let picked = taken(
             &arrangement,
             std::iter::once(PickTarget::Sketch(sketch.clone())),
         );
-        let drawn = stored.iter().filter(|entity| curves.contains_key(*entity));
         let profile = taken(
             &arrangement,
-            drawn.map(|entity| PickTarget::SketchEntity((*entity).clone())),
+            drawn
+                .into_iter()
+                .map(|entity| PickTarget::SketchEntity(entity.clone())),
         );
         match (picked, profile) {
             (Some(picked), Some(profile)) => {
@@ -371,8 +374,8 @@ pub(super) fn stored_regions(
 }
 
 /// The curves of `state_zero`, where a curve of `live` closes in the whole
-/// sketch and closes nothing without them; empty elsewhere, and where the
-/// check cannot place the curves.
+/// sketch and closes nothing without them, and where the sketch holds more
+/// curves than the check compares; empty elsewhere.
 pub(super) fn needed<'a>(
     sketch: &SketchId,
     live: &Curves<'a>,
@@ -383,19 +386,22 @@ pub(super) fn needed<'a>(
     }
     let mut all = live.clone();
     all.extend(state_zero);
-    let closed = |curves: &Curves<'a>| {
-        let arrangement = arrange(sketch, curves, |entity| live.contains_key(entity)).ok()?;
-        faces(&arrangement).ok()?;
+    let closed = |curves: &Curves<'a>| -> Result<HashSet<_>, Unchecked> {
+        let arrangement = arrange(sketch, curves, |entity| live.contains_key(entity))?;
+        faces(&arrangement)?;
         let closed = live.keys().copied().filter(|entity| {
             let mut edges = borders(&arrangement, entity).iter();
             edges.any(Option::is_some)
         });
-        Some(closed.collect::<HashSet<_>>())
+        Ok(closed.collect())
     };
-    match (closed(&all), closed(live)) {
-        (Some(with), Some(without)) if !with.is_subset(&without) => {
-            state_zero.keys().copied().collect()
-        }
-        _ => HashSet::new(),
+    let needed = match closed(&all).and_then(|with| Ok((with, closed(live)?))) {
+        Ok((with, without)) => !with.is_subset(&without),
+        Err(why) => why == Unchecked::Budget,
+    };
+    if needed {
+        state_zero.keys().copied().collect()
+    } else {
+        HashSet::new()
     }
 }

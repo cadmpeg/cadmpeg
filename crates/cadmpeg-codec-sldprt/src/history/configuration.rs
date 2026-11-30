@@ -758,65 +758,67 @@ pub(super) fn restore_configuration_tree_node_definitions(
     }
 }
 
-/// The frame of the plane that `reference` names among the nodes `base`.
+/// The frame of the plane that `reference` names among the nodes `base`, with
+/// the frames of `known`, where it keeps those of the offset planes it passes.
 fn plane_reference_frame<'a>(
     mut reference: &'a PlaneReference,
     base: &HashMap<&FeatureId, &'a Node>,
+    known: &mut HashMap<&'a FeatureId, Option<ConfigurationPlaneFrame>>,
 ) -> Option<ConfigurationPlaneFrame> {
-    let mut visited = HashSet::new();
     let mut offsets = Vec::new();
-    let (mut origin, normal, u_axis) = loop {
-        match reference {
-            PlaneReference::Face => return None,
-            PlaneReference::Support(frame) => {
-                break (
-                    frame.origin().get(),
-                    frame.normal().get(),
-                    frame.u_axis().get(),
-                )
-            }
+    let mut frame = loop {
+        let frame = match reference {
+            PlaneReference::Face => break None,
+            PlaneReference::Support(frame) => (
+                frame.origin().get(),
+                frame.normal().get(),
+                frame.u_axis().get(),
+            ),
             PlaneReference::Feature(id) => {
-                if !visited.insert(id) {
-                    return None;
+                if let Some(frame) = known.get(id) {
+                    break *frame;
                 }
-                let Role::Plane(plane) = &base.get(id)?.role else {
-                    return None;
-                };
-                match plane {
-                    Plane::Principal(plane) => {
-                        break crate::resolved_features::compact_reference_planes::principal_sketch_frame(*plane)
-                    }
-                    Plane::Placed { frame, .. } => {
-                        break (
-                            frame.origin().get(),
-                            frame.normal().get(),
-                            frame.u_axis().get(),
+                match base.get(id).map(|node| &node.role) {
+                    Some(Role::Plane(Plane::Principal(plane))) => {
+                        crate::resolved_features::compact_reference_planes::principal_sketch_frame(
+                            *plane,
                         )
                     }
-                    Plane::Offset {
+                    Some(Role::Plane(Plane::Placed { frame, .. })) => (
+                        frame.origin().get(),
+                        frame.normal().get(),
+                        frame.u_axis().get(),
+                    ),
+                    Some(Role::Plane(Plane::Offset {
                         reference: next,
                         distance,
                         ..
-                    } => {
-                        offsets.push(distance.get());
-                        reference = next.as_ref()?;
+                    })) => {
+                        known.insert(id, None);
+                        offsets.push((id, distance.get()));
+                        let Some(next) = next else { break None };
+                        reference = next;
+                        continue;
                     }
+                    _ => break None,
                 }
             }
-        }
+        };
+        break Some(frame).filter(|(_, normal, u_axis)| valid_plane_frame(*normal, *u_axis));
     };
-    if !valid_plane_frame(normal, u_axis) {
-        return None;
+    for (id, distance) in offsets.into_iter().rev() {
+        frame = frame.map(|(origin, normal, u_axis)| {
+            let length = normal.norm();
+            let origin = Point3::new(
+                origin.x + normal.x * distance / length,
+                origin.y + normal.y * distance / length,
+                origin.z + normal.z * distance / length,
+            );
+            (origin, normal, u_axis)
+        });
+        known.insert(id, frame);
     }
-    let length = normal.norm();
-    for distance in offsets.into_iter().rev() {
-        origin = Point3::new(
-            origin.x + normal.x * distance / length,
-            origin.y + normal.y * distance / length,
-            origin.z + normal.z * distance / length,
-        );
-    }
-    Some((origin, normal, u_axis))
+    frame
 }
 
 /// Give each offset plane of a configuration the reference that the plane of
@@ -827,6 +829,7 @@ pub(crate) fn inherit_plane_references(nodes: &mut [Node], base: &[Node]) {
         .iter()
         .map(|node| (&node.id, node))
         .collect::<HashMap<_, _>>();
+    let mut known = HashMap::new();
     for node in nodes {
         let Role::Plane(Plane::Offset { reference, .. }) = &mut node.role else {
             continue;
@@ -851,7 +854,7 @@ pub(crate) fn inherit_plane_references(nodes: &mut [Node], base: &[Node]) {
         else {
             continue;
         };
-        if plane_reference_frame(shared, &base).is_some_and(|shared| {
+        if plane_reference_frame(shared, &base, &mut known).is_some_and(|shared| {
             state.is_none_or(|state| configuration_plane_frame_matches(state, shared))
         }) {
             *reference = Some(shared.clone());
@@ -878,6 +881,11 @@ fn bind_shared_spatial_sketches(
         })
         .map(|sketch| &sketch.id)
         .collect::<HashSet<_>>();
+    let base = read
+        .nodes
+        .iter()
+        .filter_map(|node| Some((&node.id, node.spatial_sketch()?)))
+        .collect::<HashMap<_, _>>();
     for node in nodes {
         let sketch = match &node.role {
             Role::SpatialSketch(None) => {
@@ -888,11 +896,7 @@ fn bind_shared_spatial_sketches(
                 };
                 cadmpeg_ir::sketches::SpatialSketchId::mint(text).ok()
             }
-            Role::Sketch(None) => read
-                .nodes
-                .iter()
-                .find(|base| base.id == node.id)
-                .and_then(|base| base.spatial_sketch().cloned()),
+            Role::Sketch(None) => base.get(&node.id).map(|sketch| (*sketch).clone()),
             _ => None,
         };
         if let Some(sketch) = sketch.filter(|sketch| shared.contains(sketch)) {

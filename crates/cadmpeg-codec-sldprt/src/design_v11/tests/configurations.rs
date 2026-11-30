@@ -508,89 +508,115 @@ fn configurations_that_are_not_active_name_their_unread_suppression() {
     );
 }
 
-/// A configuration states the definition that its lane states otherwise than
-/// the active one's, and is named where the decoder does not read all of it
-/// or the base does not state what the active one's lane states.
+/// A feature whose lane states another definition than the active
+/// configuration's is named once, and the configuration states no override.
 #[test]
-fn a_configuration_states_the_definition_that_its_lane_states() {
-    use cadmpeg_ir::design::feature::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::topology::Unstated;
+fn a_definition_that_a_lane_states_otherwise_is_named_and_not_stated() {
+    use cadmpeg_ir::design::feature::FeatureDefinition;
 
     let ir = with_configured_radius("30mm", &[0.025, 0.050, 0.025]);
-    let round = feature_named(&ir, "Round1").clone();
-    let base = Feature {
-        unstated: None,
-        definition: FeatureDefinition {
-            operation: crate::design_v11::operation::origin(),
-            ..round.definition.clone()
-        },
-        ..round
-    };
+    let base = feature_named(&ir, "Round1").clone();
     let other = Feature {
         definition: FeatureDefinition {
-            operation: FeatureOperation::Datum(Box::new(cadmpeg_ir::design::ops::datum::Datum {
-                element: cadmpeg_ir::design::ops::datum::DatumElement::Points(Vec::new()),
-                link: None,
-                native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-                source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-            })),
+            refine: Some(true),
             ..base.definition.clone()
         },
         ..base.clone()
     };
-    let unread = Feature {
-        unstated: Some(Unstated::Members),
-        ..other.clone()
-    };
     let project = |active: &Feature, own: &Feature| {
-        let mut configurations = crate::design_v11::configurations::Configurations {
-            records: ir.design.configurations.clone(),
-            active: Some(named(&ir, "Default").id.clone()),
-        };
-        for record in &mut configurations.records {
-            record.overrides = Overrides::default();
-        }
         let stated = [("Default", active), ("Large", own), ("Twin", active)]
             .map(|(name, feature)| (named(&ir, name).id.clone(), vec![feature.clone()]));
-        let note = crate::design_v11::configurations::definitions::project(
-            &mut configurations,
-            &mut [base.clone()],
-            &stated,
-            &crate::design_read::DesignRead::default(),
-        );
-        let overrides = configurations
-            .records
-            .into_iter()
-            .flat_map(|record| {
-                let id = record.id;
-                let features = record.overrides.features.into_values();
-                features.map(move |state| (id.clone(), state.definition))
-            })
-            .collect::<Vec<_>>();
-        (overrides, note.map(|note| note.message))
+        definitions(&ir, &stated, &crate::design_read::DesignRead::default())
     };
-    let large = &named(&ir, "Large").id;
-    assert_eq!(
-        project(&base, &other),
-        (vec![(large.clone(), Some(other.definition.clone()))], None)
+    let large = format!(
+        "{} in {}",
+        base.id.as_str(),
+        named(&ir, "Large").id.as_str()
     );
-    assert_eq!(project(&base, &base), (Vec::new(), None));
-    assert_eq!(project(&other, &other), (Vec::new(), None));
-    for (active, own) in [(&base, &unread), (&other, &base_moved(&base))] {
-        let (overrides, message) = project(active, own);
-        assert!(overrides.is_empty(), "{overrides:#?}");
-        let message = message.unwrap();
+    for (active, own) in [(&base, &base), (&other, &other)] {
+        assert_eq!(project(active, own), None);
+    }
+    for (active, own) in [(&base, &other), (&other, &base)] {
+        let message = project(active, own).unwrap();
         assert!(
-            message.starts_with("1 features")
-                && message.ends_with(&format!("{} in {}", base.id.as_str(), large.as_str())),
+            message.starts_with("1 features") && message.ends_with(&large),
             "{message}"
         );
     }
 }
 
-/// `feature` with an operation that neither it nor its configurations state.
-fn base_moved(feature: &Feature) -> Feature {
-    let mut moved = feature.clone();
-    moved.definition.refine = Some(true);
-    moved
+/// The message of the note of the features of `ir` that its configurations,
+/// whose lanes state `stated`, state no definition of.
+fn definitions(
+    ir: &CadIr,
+    stated: &[(cadmpeg_ir::features::ConfigurationId, Vec<Feature>)],
+    read: &crate::design_read::DesignRead,
+) -> Option<String> {
+    let configurations = crate::design_v11::configurations::Configurations {
+        records: ir.design.configurations.clone(),
+        active: Some(named(ir, "Default").id.clone()),
+    };
+    crate::design_v11::configurations::definitions::project(
+        &configurations,
+        &mut [feature_named(ir, "Round1").clone()],
+        stated,
+        read,
+    )
+    .map(|note| note.message)
+}
+
+/// A node that binds another planar, block or spatial sketch in a
+/// configuration than in the active one, or that one of them binds, is named.
+#[test]
+fn a_sketch_that_a_configuration_binds_otherwise_is_named() {
+    use crate::design_read::nodes::Role;
+    use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
+
+    let ir = with_configured_radius("30mm", &[0.025, 0.050, 0.025]);
+    let planar = |key: &str| Some(SketchId::mint(format!("sldprt:model:sketch#{key}")).unwrap());
+    let spatial = |key: &str| {
+        let id = format!("sldprt:model:spatial-sketch#{key}");
+        Some(SpatialSketchId::mint(id).unwrap())
+    };
+    let round = feature_named(&ir, "Round1").id.clone();
+    let node = |role: &Role| crate::design_read::nodes::Node {
+        id: round.clone(),
+        name: None,
+        suppressed: false,
+        native_ref: String::new(),
+        role: role.clone(),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
+    };
+    for (active, own, differs) in [
+        (Role::Sketch(planar("a")), Role::Sketch(planar("a")), false),
+        (Role::Sketch(planar("a")), Role::Sketch(planar("b")), true),
+        (Role::Sketch(None), Role::Sketch(planar("b")), true),
+        (Role::Sketch(planar("a")), Role::Sketch(None), true),
+        (Role::Block(planar("a")), Role::Block(planar("b")), true),
+        (
+            Role::SpatialSketch(spatial("a")),
+            Role::SpatialSketch(spatial("b")),
+            true,
+        ),
+    ] {
+        // The base nodes bind what the configuration binds, and the active
+        // configuration has nodes of its own.
+        let read = crate::design_read::DesignRead {
+            nodes: vec![node(&own)],
+            configuration_nodes: [("Default", &active), ("Large", &own)]
+                .into_iter()
+                .map(|(name, role)| (named(&ir, name).id.clone(), vec![node(role)]))
+                .collect(),
+            ..crate::design_read::DesignRead::default()
+        };
+        let large = format!("{} in {}", round.as_str(), named(&ir, "Large").id.as_str());
+        let message = definitions(&ir, &[], &read);
+        assert_eq!(
+            message.is_some_and(|message| message.ends_with(&large)),
+            differs,
+            "{active:?} {own:?}"
+        );
+    }
 }

@@ -1662,3 +1662,51 @@ fn configuration_frame_alias_binds_without_body_membership() {
 
 mod holes;
 mod outputs;
+
+/// A plane offset from a plane offset from the Top plane inherits the
+/// reference whose frame its lane stores, and one whose base references
+/// return to it inherits none.
+#[test]
+fn an_offset_plane_inherits_a_reference_through_other_offset_planes() {
+    use super::inherit_plane_references;
+    use crate::design_read::nodes::{Node, Plane, PlaneReference, Role};
+    use cadmpeg_ir::features::{FeatureId, PrincipalPlane};
+    use cadmpeg_ir::scalar::Length;
+
+    let feature = |key: &str| FeatureId::mint(format!("synthetic:test:id#{key}")).unwrap();
+    let node = |key: &str, plane| Node {
+        id: feature(key),
+        name: None,
+        suppressed: false,
+        native_ref: key.to_owned(),
+        role: Role::Plane(plane),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
+    };
+    let offset = |key: &str, reference: Option<PlaneReference>| {
+        let distance = Length::new(5.0).unwrap();
+        let plane = Plane::Offset {
+            reference,
+            distance,
+            stored: None,
+        };
+        node(key, plane)
+    };
+    let of = |key: &str| Some(PlaneReference::Feature(feature(key)));
+    let base = [
+        node("top", Plane::Principal(PrincipalPlane::Top)),
+        offset("first", of("top")),
+        offset("second", of("first")),
+        offset("third", of("second")),
+        offset("round", of("back")),
+        offset("back", of("round")),
+    ];
+    let mut own = ["third", "second", "round", "back"].map(|key| offset(key, None));
+    inherit_plane_references(&mut own, &base);
+    let references = own.map(|node| match node.role {
+        Role::Plane(Plane::Offset { reference, .. }) => reference,
+        role => panic!("an offset plane: {role:?}"),
+    });
+    assert_eq!(references, [of("second"), of("first"), None, None]);
+}

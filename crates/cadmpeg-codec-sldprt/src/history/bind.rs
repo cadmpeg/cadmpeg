@@ -117,6 +117,7 @@ pub(crate) fn bind_unique_sketch_feature(
         let dependency = nodes[base].id.clone();
         nodes[index].references.push(dependency);
         if let Some(&(_, sketch)) = bound.iter().find(|(index, _)| *index == base) {
+            nodes[index].repeats = Some(nodes[base].id.clone());
             bindings.push(binding(base, &nodes[index].native_ref, sketch, nodes));
         }
     }

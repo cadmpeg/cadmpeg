@@ -579,7 +579,14 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
     };
 
     let bindings = crate::test_support::design_read::on_nodes(&mut features, |nodes| {
-        crate::history::bind::bind_unique_sketch_feature(nodes, &[sketch], &[history])
+        let bindings =
+            crate::history::bind::bind_unique_sketch_feature(nodes, &[sketch], &[history]);
+        let repeats = nodes.iter().map(|node| node.repeats.as_ref());
+        assert_eq!(
+            repeats.collect::<Vec<_>>(),
+            [None, Some(&nodes[0].id), None, None]
+        );
+        bindings
     });
     crate::history::bind::bind_sketch_consumers(&mut features, &bindings);
 

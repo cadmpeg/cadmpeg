@@ -415,3 +415,31 @@ fn open_crossing_or_touching_curves_are_no_whole_chains() {
     repeated.push(("twin", line([0.0, 0.0], [50.0, 0.0])));
     assert_eq!(chains(&repeated), None, "a repeated curve");
 }
+
+#[test]
+fn a_profile_that_the_sketch_holds_no_curve_of_is_only_missing() {
+    assert_eq!(
+        check(&rectangle(), &[&["hole"]]),
+        Ok(vec![Difference::Missing])
+    );
+}
+
+/// More curves than an arrangement holds.
+const MANY_CURVES: usize = 2049;
+
+#[test]
+fn state_zero_curves_of_a_sketch_too_large_to_compare_are_needed() {
+    let many = (0..MANY_CURVES)
+        .map(|index| {
+            let at = f64::from(u32::try_from(index).unwrap());
+            (id(&format!("c{index}")), circle([3.0 * at, 0.0], 1.0))
+        })
+        .collect::<Vec<_>>();
+    let zero = [(id("zero"), circle([0.0, 9.0], 1.0))];
+    let all = map(&zero).keys().copied().collect::<HashSet<_>>();
+    assert_eq!(needed(&sketch(), &map(&many), &map(&zero)), all);
+    assert_eq!(
+        needed(&sketch(), &map(&many[..4]), &map(&zero)),
+        HashSet::new()
+    );
+}

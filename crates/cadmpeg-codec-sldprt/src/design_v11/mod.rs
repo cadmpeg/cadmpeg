@@ -280,7 +280,20 @@ pub(crate) fn project(
             ),
         ));
     }
-    if configured.len() < 2 {
+    if let [(id, _)] = &configured[..] {
+        if configurations
+            .active
+            .as_ref()
+            .is_some_and(|active| active != id)
+        {
+            losses.push(
+                SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
+                    "The features state what the lane of {} states, since no lane of the active \
+                     configuration is read.",
+                    id.as_str()
+                )),
+            );
+        }
         configured.clear();
     }
     let operands = read::Read::new(
@@ -389,7 +402,7 @@ pub(crate) fn project(
         &timeline.features,
     ));
     losses.extend(configurations::definitions::project(
-        &mut configurations,
+        &configurations,
         &mut timeline.features,
         &typed.configured,
         read,

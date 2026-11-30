@@ -551,9 +551,9 @@ pub(crate) enum SldprtLossCode {
     /// own: the decoder reads one suppression per feature, from the feature
     /// tree, which every configuration shares (DI-110).
     DesignConfigurationSuppressionUnread,
-    /// Features whose definition the lane of a configuration that is not
-    /// active states otherwise, with an operand the decoder does not read or
-    /// another sketch, state no definition override.
+    /// Features whose definition or sketch the lane of a configuration that
+    /// is not active states otherwise state no definition override. A part
+    /// whose only lane is of such a configuration states its definitions.
     DesignConfigurationDefinitionUnstated,
     /// A configuration parameter sample lacks a stated expression or identity.
     DesignConfigurationParameterUnread,

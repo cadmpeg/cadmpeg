@@ -44,6 +44,9 @@ pub(crate) struct Node {
     pub(crate) component: Option<PrincipalPlane>,
     /// The features that the record's reference properties name.
     pub(crate) references: Vec<FeatureId>,
+    /// The sketch feature that binds a sketch, which a sketch feature that
+    /// binds none repeats.
+    pub(crate) repeats: Option<FeatureId>,
 }
 
 /// What a node is to the sketch passes.
@@ -200,6 +203,7 @@ pub(crate) fn read(
                 role,
                 component: None,
                 references,
+                repeats: None,
             });
         }
     }

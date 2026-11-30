@@ -41,6 +41,8 @@ pub(super) struct Context<'a> {
     /// What the solid says of an extrude's travel.
     pub(super) solid: Evidence<'a>,
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
+    /// The profile of each sketch, for a solid and for a sheet.
+    pub(super) profiles: RefCell<HashMap<(SketchId, bool), Profiled>>,
 }
 
 impl Context<'_> {
@@ -81,16 +83,25 @@ pub(super) fn suppressed(feature: &Feature) -> bool {
     matches!(feature.suppressed, Some(Dimension::Literal(true)))
 }
 
+type Profiled = Result<Profile, &'static str>;
+
+#[derive(Clone)]
 pub(super) struct Profile {
     pub(super) picks: OrderedSelection,
     pub(super) differences: Result<Vec<Difference>, Unchecked>,
 }
 
-pub(super) fn profile(
-    sketch: &SketchId,
-    context: &Context<'_>,
-    solid: bool,
-) -> Result<Profile, &'static str> {
+/// The pick of the profile `sketch` of a solid or a sheet, and what the check
+/// of it finds.
+pub(super) fn profile(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
+    let mut profiles = context.profiles.borrow_mut();
+    profiles
+        .entry((sketch.clone(), solid))
+        .or_insert_with(|| check(sketch, context, solid))
+        .clone()
+}
+
+fn check(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
     let stored = context.stored.get(sketch);
     let loops = stored.map_or(&[][..], |stored| &stored.loops[..]);
     let inspection = (|| {

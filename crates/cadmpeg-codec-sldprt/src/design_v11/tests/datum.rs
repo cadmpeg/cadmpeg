@@ -129,17 +129,12 @@ fn configuration_id(key: &str) -> ConfigurationId {
     ConfigurationId::mint(format!("sldprt:model:configuration#{key}")).unwrap()
 }
 
-/// The configuration `Other` of the part, beside the active one, whose lane
-/// states the datums `other`, with the features and the note of its
-/// definitions.
+/// The features of the part, with the configuration `Other` beside the active
+/// one, whose lane states the datums `other`, and the note of its definitions.
 fn stated_otherwise(
     part: &Part,
     other: &Datums,
-) -> (
-    DesignConfiguration,
-    Vec<Feature>,
-    Option<cadmpeg_ir::report::loss::LossNote>,
-) {
+) -> (Vec<Feature>, Option<cadmpeg_ir::report::loss::LossNote>) {
     let (mut timeline, _, typed) = part.typed_with(&[("Active", &part.datums), ("Other", other)]);
     let record = |key: &str| DesignConfiguration {
         id: configuration_id(key),
@@ -154,18 +149,17 @@ fn stated_otherwise(
         native_ref: None,
         unstated: None,
     };
-    let mut configurations = Configurations {
+    let configurations = Configurations {
         records: vec![record("Active"), record("Other")],
         active: Some(configuration_id("Active")),
     };
     let note = super::super::configurations::definitions::project(
-        &mut configurations,
+        &configurations,
         &mut timeline.features,
         &typed.configured,
         &super::read_of(&part.ir),
     );
-    let other = configurations.records.pop().unwrap();
-    (other, timeline.features, note)
+    (timeline.features, note)
 }
 
 /// The datums of the part, in which the plane `name` stores `plane`.
@@ -536,8 +530,7 @@ fn a_plane_with_an_angular_d1_is_typed_and_named() {
 fn a_datum_states_its_geometry_in_a_configuration() {
     let part = part();
     let moved = configuration("Plane1", plane_at(10.0));
-    let (other, features, note) = stated_otherwise(&part, &moved);
-    assert!(other.overrides.features.is_empty());
+    let (features, note) = stated_otherwise(&part, &moved);
     assert!(note.is_none(), "{note:#?}");
     let resolved = |name: &str| {
         let feature = features
@@ -553,7 +546,10 @@ fn a_datum_states_its_geometry_in_a_configuration() {
         let origin = |plane: &PlaneValue| Point3::from(plane.origin).z;
         (
             plane.resolved.as_ref().map(origin),
-            plane.resolved_in.get(&other.id).map(origin),
+            plane
+                .resolved_in
+                .get(&configuration_id("Other"))
+                .map(origin),
         )
     };
     assert_eq!(resolved("Plane1"), (Some(5.0), Some(10.0)));
@@ -564,8 +560,7 @@ fn a_datum_states_its_geometry_in_a_configuration() {
 fn a_datum_with_no_geometry_in_a_configuration_is_named() {
     let part = part();
     let unread = configuration("Plane1", Plane::default());
-    let (other, features, note) = stated_otherwise(&part, &unread);
-    assert!(other.overrides.features.is_empty());
+    let (features, note) = stated_otherwise(&part, &unread);
     let note = note.unwrap();
     assert_eq!(
         note.code,
@@ -583,7 +578,7 @@ fn a_datum_with_no_geometry_in_a_configuration_is_named() {
 
 /// A configuration's lane can store no reference of an offset plane, or the
 /// frame of the plane the document names: the plane has the document's
-/// reference in both. A lane that stores another reference overrides it.
+/// reference in both. A plane whose lane stores another reference is named.
 #[test]
 fn an_offset_plane_with_the_frame_of_its_reference_in_a_configuration_is_the_same() {
     let part = part();
@@ -596,32 +591,20 @@ fn an_offset_plane_with_the_frame_of_its_reference_in_a_configuration_is_the_sam
     let support = frame([7.0, 0.0, 5.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
     let same = configuration("Plane3", offset(Some(support)));
     for datums in [&unstated, &same] {
-        let (other, _, note) = stated_otherwise(&part, datums);
-        assert!(other.overrides.features.is_empty(), "{other:#?}");
+        let (_, note) = stated_otherwise(&part, datums);
         assert!(note.is_none(), "{note:#?}");
     }
 
     let support = frame([0.0, 0.0, 8.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
     let datums = configuration("Plane3", offset(Some(support)));
-    let (other, _, note) = stated_otherwise(&part, &datums);
-    assert!(note.is_none(), "{note:#?}");
-    let [state] = other.overrides.features.values().collect::<Vec<_>>()[..] else {
-        panic!("one override: {other:#?}");
-    };
-    let Some(FeatureOperation::Datum(datum)) = state
-        .definition
-        .as_ref()
-        .map(|definition| &definition.operation)
-    else {
-        panic!("a datum: {state:#?}");
-    };
-    let DatumElement::Plane(plane) = &datum.element else {
-        panic!("a plane: {datum:#?}");
-    };
-    assert!(matches!(
-        plane.inputs[0].reference,
-        Some(InputReference::Built(_))
-    ));
+    let (_, note) = stated_otherwise(&part, &datums);
+    let mut features = part.ir.model.features.iter();
+    let plane = features.find(|feature| feature.name.as_deref() == Some("Plane3"));
+    let note = note.unwrap();
+    assert!(
+        note.message.contains(plane.unwrap().id.as_str()),
+        "{note:#?}"
+    );
 }
 
 #[test]
