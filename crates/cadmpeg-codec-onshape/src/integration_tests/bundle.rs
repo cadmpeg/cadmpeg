@@ -1080,8 +1080,10 @@ fn thin_extrusions_refuse_unscoped_design_construction() {
                     .unwrap();
                 let (ir, report, fidelity) = result.into_parts();
                 assert_eq!(
-                    crate::test_support::review::design_operation(&ir, "Plate"),
-                    crate::test_support::review::unresolved("extrude")
+                    crate::test_support::review::family(
+                        &crate::test_support::review::design_operation(&ir, "Plate")
+                    ),
+                    Some("extrude")
                 );
                 assert!(ir.design.sketches.iter().all(|sketch| ir
                     .design
