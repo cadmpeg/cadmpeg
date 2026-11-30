@@ -8,7 +8,10 @@
 //! record resolves to a face only where one face of the body carries it and
 //! both states agree. The edge a fillet rounds is not an edge of the finished
 //! body, because the fillet replaces it with its own face, so it is named by
-//! the two faces beside it.
+//! the two faces beside it. A face that a later feature split is carried by
+//! several faces of the body, each with the piece records of the split: the
+//! record then names no single face, and each piece is named as a piece of the
+//! face it came from.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,8 +28,8 @@ use cadmpeg_ir::ids::FaceId;
 
 use cadmpeg_core::text::NonBlankString;
 
-use crate::autograph::{Autograph, FaceCode, Target};
-use crate::history::{Frame, History};
+use crate::autograph::{Autograph, FaceCode, FaceRecord, Target, EXTRUSION_KIND};
+use crate::history::{Frame, History, Operation};
 
 const AUTOGRAPH_ATTRIBUTE: &str = "Autograph-Alibre-attrib";
 const STATE_ATTRIBUTE: &str = "StateID-Alibre-attrib";
@@ -36,10 +39,12 @@ const PLANE_TOLERANCE: f64 = 1.0e-6;
 /// below 1 in magnitude.
 const NORMAL_TOLERANCE: f64 = 1.0e-9;
 
-/// One face of the body that a face record names.
+/// One face of the body that its records name.
 struct Named {
     face: FaceId,
     name: TopoName,
+    /// The text of the records, as `#<n>` for each.
+    native: String,
     /// The origin and normal of the face, where the face is planar.
     plane: Option<([f64; 3], [f64; 3])>,
 }
@@ -47,12 +52,22 @@ struct Named {
 /// The face records that name one face of the body each.
 pub(crate) struct Selections {
     autograph: Autograph,
-    named: BTreeMap<u32, Named>,
+    /// The faces by the records they carry: the face record, then the piece
+    /// records of the splits that made the face.
+    named: BTreeMap<Vec<u32>, Named>,
+    /// For each face record that a later feature split: the number of faces
+    /// that carry it as the face they were split from.
+    split: BTreeMap<u32, usize>,
 }
 
-/// The text `[#<n>]` of an `Autograph-Alibre-attrib` value.
-fn record_of(text: &str) -> Option<u32> {
-    text.strip_prefix("[#")?.strip_suffix(']')?.parse().ok()
+/// The records of an `Autograph-Alibre-attrib` value `[#<n>(#<p>)*]`: the face
+/// record, then a piece record for each split that made the face.
+fn records_of(text: &str) -> Option<Vec<u32>> {
+    text.strip_prefix("[#")?
+        .strip_suffix(']')?
+        .split('#')
+        .map(|record| record.parse().ok())
+        .collect()
 }
 
 fn native(text: &str) -> Option<NativeName> {
@@ -62,12 +77,80 @@ fn native(text: &str) -> Option<NativeName> {
     })
 }
 
-fn role(code: FaceCode) -> GenerationRole {
-    GenerationRole::Other(match code {
-        FaceCode::Lateral => cadmpeg_ir::codec_name!("alibre:LF"),
-        FaceCode::Front => cadmpeg_ir::codec_name!("alibre:FF"),
-        FaceCode::Back => cadmpeg_ir::codec_name!("alibre:BF"),
+/// The role of a face of `record`, made by `operation`. For an extrusion, the
+/// front face is the cap on the plane of the sketch, whichever way the
+/// extrusion runs, the back face is the cap at the far end of the span, and a
+/// lateral face is swept from a sketch entity. The records of the other
+/// operations keep their code.
+fn role(record: &FaceRecord, operation: &Operation) -> GenerationRole {
+    match (operation, record.kind, record.code) {
+        (Operation::Extrude { .. }, EXTRUSION_KIND, FaceCode::Front) => GenerationRole::Start,
+        (Operation::Extrude { .. }, EXTRUSION_KIND, FaceCode::Back) => GenerationRole::End,
+        (Operation::Extrude { .. }, EXTRUSION_KIND, FaceCode::Lateral) => GenerationRole::Side,
+        (_, _, code) => GenerationRole::Other(match code {
+            FaceCode::Lateral => cadmpeg_ir::codec_name!("alibre:LF"),
+            FaceCode::Front => cadmpeg_ir::codec_name!("alibre:FF"),
+            FaceCode::Back => cadmpeg_ir::codec_name!("alibre:BF"),
+        }),
+    }
+}
+
+/// The discriminator of a face record, where it states exactly one.
+fn discriminator(record: &FaceRecord) -> Option<u32> {
+    match record.numbers.as_slice() {
+        [number] => Some(*number),
+        _ => None,
+    }
+}
+
+/// The name that the face record `record` gives to its face, where the state
+/// of the record is a state of `history` whose feature is `features` at that
+/// position and the record holds at most one discriminator.
+fn generated(
+    autograph: &Autograph,
+    history: &History,
+    features: &[FeatureId],
+    record: u32,
+) -> Option<TopoName> {
+    let entry = autograph.face(record)?;
+    if entry.numbers.len() > 1 {
+        return None;
+    }
+    let at = *history.indexed.get(&entry.state)?;
+    Some(TopoName::Generated {
+        kind: NameKind::Face,
+        feature: features.get(at)?.clone(),
+        role: Some(role(entry, &history.features.get(at)?.operation)),
+        generator: None,
+        index: discriminator(entry),
     })
+}
+
+/// The name of the face that the records `records` give: the name of the first
+/// record, split by the feature of each piece record in turn. A piece record
+/// names the piece by the face of the splitting feature that bounds it.
+fn name_of(
+    autograph: &Autograph,
+    history: &History,
+    features: &[FeatureId],
+    records: &[u32],
+) -> Option<TopoName> {
+    let (first, pieces) = records.split_first()?;
+    let mut name = generated(autograph, history, features, *first)?;
+    for record in pieces {
+        let piece = autograph.piece(*record)?;
+        let wall = autograph.face(piece.wall)?;
+        if wall.state != piece.state {
+            return None;
+        }
+        let feature = features.get(*history.indexed.get(&piece.state)?)?;
+        name = TopoName::Split {
+            feature: Some(feature.clone()),
+            from: Box::new(name),
+            piece: discriminator(wall),
+        };
+    }
+    Some(name)
 }
 
 /// The value of the last position of the attribute `name` of each face.
@@ -98,13 +181,13 @@ impl Selections {
         history: &History,
         features: &[FeatureId],
     ) -> Self {
-        let mut claims: BTreeMap<u32, Vec<&FaceId>> = BTreeMap::new();
+        let mut claims: BTreeMap<Vec<u32>, Vec<&FaceId>> = BTreeMap::new();
         for (face, value) in face_attributes(ir, AUTOGRAPH_ATTRIBUTE) {
-            if let Some(record) = match value {
-                AttributeValue::String(text) => record_of(text),
+            if let Some(records) = match value {
+                AttributeValue::String(text) => records_of(text),
                 _ => None,
             } {
-                claims.entry(record).or_default().push(face);
+                claims.entry(records).or_default().push(face);
             }
         }
         let states: BTreeMap<&FaceId, i64> = face_attributes(ir, STATE_ATTRIBUTE)
@@ -115,36 +198,33 @@ impl Selections {
             .collect();
         let planes = Self::planes(ir);
         let mut named = BTreeMap::new();
-        for (record, faces) in claims {
-            let ([face], Some(entry)) = (faces.as_slice(), autograph.face(record)) else {
+        let mut split = BTreeMap::new();
+        for (records, faces) in claims {
+            if let [first, _, ..] = records.as_slice() {
+                *split.entry(*first).or_insert(0) += faces.len();
+            }
+            let ([face], Some(entry)) = (faces.as_slice(), autograph.face(records[0])) else {
                 continue;
             };
             if states.get(face) != Some(&i64::from(entry.state)) {
                 continue;
             }
-            let index = match entry.numbers.as_slice() {
-                [] => None,
-                [number] => Some(*number),
-                _ => continue,
-            };
-            let Some(feature) = history
-                .indexed
-                .get(&entry.state)
-                .and_then(|at| features.get(*at))
-            else {
+            let Some(name) = name_of(&autograph, history, features, &records) else {
                 continue;
             };
             named.insert(
-                record,
+                records.clone(),
                 Named {
                     face: (*face).clone(),
-                    name: TopoName::Generated {
-                        kind: NameKind::Face,
-                        feature: feature.clone(),
-                        role: Some(role(entry.code)),
-                        generator: None,
-                        index,
-                    },
+                    name,
+                    native: format!(
+                        "#{}",
+                        records
+                            .iter()
+                            .map(u32::to_string)
+                            .collect::<Vec<_>>()
+                            .join("#")
+                    ),
                     plane: planes.get(*face).copied(),
                 },
             );
@@ -158,7 +238,29 @@ impl Selections {
             }
         }
         named.retain(|_, entry| !repeated.contains(&entry.name));
-        Self { autograph, named }
+        Self {
+            autograph,
+            named,
+            split,
+        }
+    }
+
+    /// The face that the face record `record` names, where no later feature
+    /// split it.
+    fn whole(&self, record: u32) -> Option<&Named> {
+        if self.split.contains_key(&record) {
+            return None;
+        }
+        self.named.get(&[record][..])
+    }
+
+    /// The number of faces of the body that the face which `signature` selects
+    /// was split into by a later feature, where it was.
+    pub(crate) fn split_into(&self, signature: &str) -> Option<usize> {
+        let Target::Face(record) = self.autograph.target(signature)? else {
+            return None;
+        };
+        self.split.get(&record).copied()
     }
 
     /// The origin and normal of each planar face of the body.
@@ -193,13 +295,13 @@ impl Selections {
     /// The name table entries of the faces that have a name.
     pub(crate) fn entries(&self) -> BTreeMap<EntityRef, NameEntry> {
         self.named
-            .iter()
-            .map(|(record, entry)| {
+            .values()
+            .map(|entry| {
                 (
                     EntityRef::Face(entry.face.clone()),
                     NameEntry {
                         name: Some(entry.name.clone()),
-                        native: native(&format!("#{record}")),
+                        native: native(&entry.native),
                     },
                 )
             })
@@ -216,7 +318,7 @@ impl Selections {
         let Target::Face(record) = self.autograph.target(signature)? else {
             return None;
         };
-        let entry = self.named.get(&record)?;
+        let entry = self.whole(record)?;
         if let Some(frame) = frame {
             let (origin, normal) = entry.plane?;
             let distance: f64 = (0..3)
@@ -243,7 +345,7 @@ impl Selections {
         let Target::Edge(first, second) = self.autograph.target(signature)? else {
             return None;
         };
-        let (first, second) = (self.named.get(&first)?, self.named.get(&second)?);
+        let (first, second) = (self.whole(first)?, self.whole(second)?);
         if first.face == second.face {
             return None;
         }

@@ -95,7 +95,7 @@ fn blind_end(ir: &CadIr, span: Option<&Span<cadmpeg_ir::scalar::Length>>) -> f64
     parameter(ir, id)
 }
 
-fn operation<'a>(ir: &'a CadIr, name: &str) -> &'a FeatureOperation {
+pub(super) fn operation<'a>(ir: &'a CadIr, name: &str) -> &'a FeatureOperation {
     &timeline(ir)
         .into_iter()
         .find(|feature| feature.name.as_deref() == Some(name))
@@ -299,7 +299,7 @@ fn fillet_history_adds_a_constant_radius() {
 }
 
 /// The face of the body that the name table gives `name` to.
-fn face_of_name<'a>(ir: &'a CadIr, name: &TopoName) -> Option<&'a FaceId> {
+pub(super) fn face_of_name<'a>(ir: &'a CadIr, name: &TopoName) -> Option<&'a FaceId> {
     ir.design
         .names
         .entries()
@@ -423,7 +423,7 @@ fn loft_history_joins_a_square_and_a_circle_on_an_offset_plane() {
     assert_eq!(sections, [first.as_str(), second.as_str()]);
 }
 
-fn has_loss(result: &cadmpeg_ir::codec::DecodeResult, code: AlibreLossCode) -> bool {
+pub(super) fn has_loss(result: &cadmpeg_ir::codec::DecodeResult, code: AlibreLossCode) -> bool {
     result
         .report()
         .losses

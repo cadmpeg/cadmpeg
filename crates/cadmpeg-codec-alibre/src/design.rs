@@ -965,10 +965,20 @@ pub(crate) fn project(
             Operation::Sketch(sketch) => {
                 if let Support::Face(signature) = &sketch.support {
                     if projection.face_pick(signature, &sketch.frame).is_none() {
-                        notes.push(AlibreLossCode::HistoryFaceSelectionUnresolved.note(format!(
-                            "sketch {} lies on the face that topology signature {signature} names, which no single face of the body carries in the plane of the sketch",
-                            sketch.name
-                        )));
+                        let split = projection
+                            .selections
+                            .as_ref()
+                            .and_then(|selections| selections.split_into(signature));
+                        notes.push(AlibreLossCode::HistoryFaceSelectionUnresolved.note(match split {
+                            Some(pieces) => format!(
+                                "sketch {} lies on the face that topology signature {signature} names, which a later feature split into {pieces} faces of the body",
+                                sketch.name
+                            ),
+                            None => format!(
+                                "sketch {} lies on the face that topology signature {signature} names, which no single face of the body carries in the plane of the sketch",
+                                sketch.name
+                            ),
+                        }));
                     }
                 }
             }

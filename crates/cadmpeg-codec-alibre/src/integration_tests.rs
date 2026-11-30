@@ -21,6 +21,7 @@ use crate::loss::AlibreLossCode;
 use crate::AlibreCodec;
 
 mod history;
+mod selections;
 
 /// Allowance of a measured value beyond its stated numeric error, relative to
 /// the expected magnitude.

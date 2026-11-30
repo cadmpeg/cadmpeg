@@ -7,7 +7,12 @@
 //! and an edge record inside a signature reads `{513,0,0[#<a>][#<b>]}`. A
 //! signature record reads `#<n>[<target>]`, where the target is a face record
 //! `#<f>` or an edge record. The `Autograph-Alibre-attrib` attribute of a
-//! `SAB_DATA` face holds `[#<n>]`, the face record that names the face.
+//! `SAB_DATA` face holds `[#<n>]`, the face record that names the face, and the
+//! face that a later feature split from another holds `[#<n>#<p>...]`: the
+//! record of the face it was split from, then a piece record for each split.
+//! A piece record reads `#<p>{512,0,<state>,0,1[#<w>]}`: its state is the
+//! state of the feature that split the face, and `w` is the face record of
+//! that feature which bounds the piece.
 
 use std::collections::BTreeMap;
 
@@ -17,6 +22,11 @@ use cadmpeg_core::decode::View;
 const FACE_CLASS: &str = "512";
 /// The record class of an edge record.
 const EDGE_CLASS: &str = "513";
+/// The kind of the face records of an extrusion, a cut, and a hole. The face
+/// records of a revolution state 5, those of a fillet 7, and those of a loft 9.
+pub(crate) const EXTRUSION_KIND: u32 = 3;
+/// The kind of a piece record.
+const PIECE_KIND: &str = "1";
 
 /// The code a face record states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,9 +45,20 @@ pub(crate) struct FaceRecord {
     /// The state of the face: the index of the `DESIGNSTATE` of the feature that
     /// made the face, and the `StateID-Alibre-attrib` of the face.
     pub(crate) state: u32,
+    /// The kind of the feature that made the face.
+    pub(crate) kind: u32,
     pub(crate) code: FaceCode,
     /// The numbers that follow the code.
     pub(crate) numbers: Vec<u32>,
+}
+
+/// One piece record: a face that a later feature split from another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PieceRecord {
+    /// The state of the feature that split the face.
+    pub(crate) state: u32,
+    /// The face record of that feature which bounds the piece.
+    pub(crate) wall: u32,
 }
 
 /// What a signature record selects.
@@ -53,6 +74,7 @@ pub(crate) enum Target {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Autograph {
     faces: BTreeMap<u32, FaceRecord>,
+    pieces: BTreeMap<u32, PieceRecord>,
     signatures: BTreeMap<u32, Target>,
 }
 
@@ -88,9 +110,7 @@ fn face(body: &str) -> Option<FaceRecord> {
     if fields.next()? != "0" {
         return None;
     }
-    // The count of the feature's faces or edges, which the decoder does not
-    // read.
-    fields.next()?.parse::<u32>().ok()?;
+    let kind = fields.next()?.parse().ok()?;
     let code = match fields.next()? {
         "LF" => FaceCode::Lateral,
         "FF" => FaceCode::Front,
@@ -102,8 +122,26 @@ fn face(body: &str) -> Option<FaceRecord> {
         .collect::<Option<Vec<u32>>>()?;
     Some(FaceRecord {
         state,
+        kind,
         code,
         numbers,
+    })
+}
+
+/// The piece record of the text `512,0,<state>,0,1` and the text `#<w>` that
+/// follows its bracket.
+fn piece(head: &str, wall: &str) -> Option<PieceRecord> {
+    let mut fields = head.split(',');
+    if fields.next()? != FACE_CLASS || fields.next()? != "0" {
+        return None;
+    }
+    let state = fields.next()?.parse().ok()?;
+    if fields.next()? != "0" || fields.next()? != PIECE_KIND || fields.next().is_some() {
+        return None;
+    }
+    Some(PieceRecord {
+        state,
+        wall: number(wall.strip_suffix(']')?)?,
     })
 }
 
@@ -123,8 +161,11 @@ impl Autograph {
             let opener = text.as_bytes().get(open)?;
             if *opener == b'{' {
                 let body = body.strip_suffix('}')?;
-                if let Some(record) = face(body.split('[').next()?) {
+                let (head, tail) = body.split_once('[').unwrap_or((body, ""));
+                if let Some(record) = face(head) {
                     parsed.faces.insert(id, record);
+                } else if let Some(record) = piece(head, tail) {
+                    parsed.pieces.insert(id, record);
                 }
             } else {
                 let body = body.strip_suffix(']')?;
@@ -140,6 +181,11 @@ impl Autograph {
     /// The face record `record`.
     pub(crate) fn face(&self, record: u32) -> Option<&FaceRecord> {
         self.faces.get(&record)
+    }
+
+    /// The piece record `record`.
+    pub(crate) fn piece(&self, record: u32) -> Option<&PieceRecord> {
+        self.pieces.get(&record)
     }
 
     /// What the topology signature `signature`, of the form `#<n>`, selects.
@@ -176,6 +222,7 @@ mod tests {
             parsed.face(0),
             Some(&FaceRecord {
                 state: 1,
+                kind: 3,
                 code: FaceCode::Lateral,
                 numbers: vec![1],
             })
@@ -188,6 +235,23 @@ mod tests {
         assert_eq!(parsed.target("#1"), Some(Target::Face(2)));
         assert_eq!(parsed.target("#2"), None);
         assert_eq!(parsed.target("0"), None);
+    }
+
+    #[test]
+    fn piece_records_parse() {
+        let bytes = stream(&[
+            "#10{512,0,4,0,3,LF,1}",
+            "#16{512,0,4,0,1[#10]}",
+            "#17{512,0,4,0,1}",
+            "#18{512,0,4,0,2[#10]}",
+        ]);
+        let parsed = Autograph::parse(View::over_retained(&bytes)).unwrap();
+        assert_eq!(parsed.piece(16), Some(&PieceRecord { state: 4, wall: 10 }));
+        // A piece record without the face it is bounded by, and a record of
+        // another kind, are not piece records.
+        assert_eq!(parsed.piece(17), None);
+        assert_eq!(parsed.piece(18), None);
+        assert_eq!(parsed.face(16), None);
     }
 
     #[test]
