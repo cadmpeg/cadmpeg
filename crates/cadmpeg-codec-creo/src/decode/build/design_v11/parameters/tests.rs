@@ -1,48 +1,50 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchConstraint};
-use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 
 use super::*;
+use crate::curve::CurveExpressionQuantity;
+use crate::decode::parameter::test_support::{assignment, dimension};
+use crate::feature::definitions::DimensionValue;
 
-fn parameter(
-    key: &str,
-    name: &str,
-    expression: &str,
-    value: Option<LegacyValue>,
-) -> LegacyParameter {
-    LegacyParameter {
-        product_definition: None,
-        id: ParameterId::mint(format!("creo:featdefs:parameter#{key}")).expect("parameter id"),
-        owner: Some(FeatureId::mint("creo:model:feature#40").expect("owner id")),
-        ordinal: 0,
-        name: name.to_owned(),
-        expression: expression.to_owned(),
-        display: None,
-        value,
-        dependencies: DistinctMembers::default(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: Some("creo:featdefs:sketch#917".to_owned()),
+fn length(value: f64) -> Option<ParameterReading> {
+    Length::new(value).map(ParameterReading::Length)
+}
+
+fn angle(value: f64) -> Option<ParameterReading> {
+    Angle::new(value).map(ParameterReading::Angle)
+}
+
+fn real(value: f64) -> Option<ParameterReading> {
+    FiniteReal::new(value).map(ParameterReading::Real)
+}
+
+/// A section dimension of a type with a reading.
+fn read(key: u32, dimension_type: u32, reading: Option<ParameterReading>) -> Parameter {
+    let mut parameter = dimension(key, DimensionValue::Undefined);
+    parameter.reading = reading;
+    if let ParameterSource::Dimension { dimension, .. } = &mut parameter.source {
+        dimension.dimension_type = dimension_type;
     }
+    parameter
 }
 
-fn length(value: f64) -> LegacyValue {
-    LegacyValue::Length(Length::new(value).expect("length"))
+/// An assignment whose dependencies are `targets`.
+fn depends(mut parameter: Parameter, targets: &[&Parameter]) -> Parameter {
+    parameter.dependencies = targets.iter().map(|target| target.id.clone()).collect();
+    parameter
 }
 
-fn angle(value: f64) -> LegacyValue {
-    LegacyValue::Angle(Angle::new(value).expect("angle"))
-}
-
-fn with_property(mut parameter: LegacyParameter, key: &str, value: &str) -> LegacyParameter {
-    parameter.properties.insert(
-        NonBlankString::new(key.to_owned()).expect("key"),
-        value.to_owned(),
-    );
+fn declared(mut parameter: Parameter, unit: &str) -> Parameter {
+    if let ParameterSource::Assignment { assignment, .. } = &mut parameter.source {
+        assignment.target = crate::curve::CurveExpressionTarget::Parameter {
+            name: parameter.name.clone(),
+            declared_unit: Some(unit.to_owned()),
+        };
+    }
     parameter
 }
 
@@ -50,20 +52,43 @@ fn scope() -> ProductDefinitionId {
     ProductDefinitionId::mint("creo:model:product_definition#root").expect("scope id")
 }
 
-fn project_one(parameter: &LegacyParameter) -> DesignParameter {
-    project_with(parameter, &[parameter])
+fn project_all(
+    parameters: &[Parameter],
+    length_unit: UnitSymbol,
+) -> (Vec<DesignParameter>, Vec<LossNote>) {
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        project(ctx, &mut ir, parameters, length_unit, &scope(), &mut losses)
+    })
+    .expect("projection");
+    (ir.design.parameters, losses)
 }
 
-fn project_with(parameter: &LegacyParameter, all: &[&LegacyParameter]) -> DesignParameter {
-    let names = all
+fn project_one(parameter: &Parameter) -> DesignParameter {
+    project_in(parameter, UnitSymbol::Mm)
+}
+
+fn project_in(parameter: &Parameter, length_unit: UnitSymbol) -> DesignParameter {
+    let (projected, _) = project_all(std::slice::from_ref(parameter), length_unit);
+    projected.into_iter().next().expect("one parameter")
+}
+
+/// The design parameter of the last of `parameters`.
+fn project_last(parameters: &[&Parameter]) -> DesignParameter {
+    let owned = parameters
         .iter()
-        .map(|parameter| (parameter.id.clone(), parameter.name.as_str()))
-        .collect();
-    let kinds = all
-        .iter()
-        .map(|parameter| (parameter.id.clone(), kind_and_value(parameter).0))
-        .collect();
-    project_parameter(parameter, &scope(), &names, &kinds)
+        .map(|parameter| (*parameter).clone())
+        .collect::<Vec<_>>();
+    let (projected, _) = project_all(&owned, UnitSymbol::Mm);
+    projected.into_iter().next_back().expect("one parameter")
+}
+
+fn reference(parameter: &Parameter) -> ParameterRef {
+    ParameterRef {
+        target: RefTarget::Parameter(parameter.id.clone()),
+        through: None,
+    }
 }
 
 fn neutral_text(parameter: &DesignParameter) -> String {
@@ -83,25 +108,33 @@ fn source_tokens(parameter: &DesignParameter) -> &[ExpressionToken<ParameterRef>
         ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::Creo,
             tokens,
+            ..
         }) => tokens,
         other => panic!("not a Creo source expression: {other:?}"),
     }
 }
 
+fn source_unplaced(parameter: &DesignParameter) -> &[ParameterRef] {
+    match &parameter.definition {
+        ParameterDefinition::Expression(Expression::Source { unplaced, .. }) => unplaced,
+        other => panic!("not a source expression: {other:?}"),
+    }
+}
+
+/// §5.12: a value stored with no text is a literal in the definition's
+/// authoring unit, the shortest decimal of the stored value at 15 digits.
 #[test]
-fn a_bare_literal_with_no_declared_unit_stays_source_text() {
-    let projected = project_one(&parameter("1", "d1", "1", Some(length(25.4))));
-    assert_eq!(
-        source_tokens(&projected),
-        [ExpressionToken::Text("1".to_owned())]
-    );
+fn a_section_dimension_is_the_literal_of_its_stored_number() {
+    let projected = project_in(&read(1, 1, length(7.62)), UnitSymbol::In);
+    assert_eq!(neutral_text(&projected), "0.3[in]");
     assert_eq!(projected.kind, ValueKind::Quantity(Quantity::LENGTH));
     assert_eq!(
         projected.value,
         Some(ParameterValue::Number(
-            FiniteReal::new(25.4).expect("value")
+            FiniteReal::new(7.62).expect("value")
         ))
     );
+    assert_eq!(projected.unit, None);
     assert_eq!(projected.scope, scope());
     assert_eq!(
         projected.owner,
@@ -109,96 +142,165 @@ fn a_bare_literal_with_no_declared_unit_stays_source_text() {
             FeatureId::mint("creo:model:feature#40").expect("owner")
         ))
     );
-    let projected = project_one(&parameter("2", "d2", "30", Some(angle(30f64.to_radians()))));
+    assert_eq!(
+        neutral_text(&project_one(&read(2, 1, length(25.4)))),
+        "25.4[mm]"
+    );
+    assert_eq!(
+        neutral_text(&project_in(&read(3, 1, length(12.5)), UnitSymbol::Cm)),
+        "1.25[cm]"
+    );
+    assert_eq!(
+        neutral_text(&project_one(&read(4, 10, angle(0.5)))),
+        "0.5[rad]"
+    );
+    assert_eq!(neutral_text(&project_one(&read(5, 99, real(3.0)))), "3");
+    assert_eq!(
+        neutral_text(&project_one(&read(6, 1, length(0.0)))),
+        "0[mm]"
+    );
+}
+
+#[test]
+fn a_negative_stored_number_is_a_negated_literal() {
+    let projected = project_one(&read(1, 1, length(-2.5)));
+    let ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Unary {
+        op: UnaryOp::Negate,
+        operand,
+    }))) = &projected.definition
+    else {
+        panic!("a negated literal");
+    };
+    assert_eq!(
+        **operand,
+        Node::Number {
+            value: NonNegativeReal::new(2.5).expect("magnitude"),
+            unit: single(UnitSymbol::Mm),
+        }
+    );
+}
+
+/// §3.3: an unread value is text of which nothing is read, and the kind is
+/// the quantity the dimension's type measures.
+#[test]
+fn an_unread_dimension_states_its_kind_and_no_value() {
+    for (dimension_type, quantity) in [
+        (1, Quantity::LENGTH),
+        (10, Quantity::ANGLE),
+        (99, Quantity::REAL),
+    ] {
+        let projected = project_one(&read(1, dimension_type, None));
+        assert!(source_tokens(&projected).is_empty());
+        assert_eq!(projected.kind, ValueKind::Quantity(quantity));
+        assert_eq!(projected.value, None);
+    }
+}
+
+#[test]
+fn a_bare_relation_literal_with_no_declared_unit_stays_source_text() {
+    let projected = project_one(&assignment(1, "span", "1", length(25.4)));
     assert_eq!(
         source_tokens(&projected),
-        [ExpressionToken::Text("30".to_owned())]
+        [ExpressionToken::Text("1".to_owned())]
     );
+    assert_eq!(projected.kind, ValueKind::Quantity(Quantity::LENGTH));
 }
 
 #[test]
 fn a_bracketed_unit_and_a_declared_unit_name_the_literal_unit() {
-    let projected = project_one(&parameter("1", "copy", "25.4[mm]", Some(length(25.4))));
+    let projected = project_one(&assignment(1, "copy", "25.4[mm]", length(25.4)));
     assert_eq!(neutral_text(&projected), "25.4[mm]");
-    let projected = project_one(&parameter("3", "copy", "1[in]", Some(length(25.0))));
+    let projected = project_one(&assignment(3, "copy", "1[in]", length(25.0)));
     assert_eq!(
         source_tokens(&projected),
         [ExpressionToken::Text("1[in]".to_owned())],
-        "a written unit the stored value does not confirm stays source text"
+        "a written unit the value does not confirm stays source text"
     );
-    let declared = with_property(
-        parameter("2", "span", "2", Some(length(50.8))),
-        "declared_unit",
-        "inch",
-    );
-    let projected = project_one(&declared);
+    let projected = project_one(&declared(assignment(2, "span", "2", length(50.8)), "inch"));
     assert_eq!(neutral_text(&projected), "2[in]");
     assert_eq!(projected.unit, Some(single(UnitSymbol::In)));
 }
 
+/// §5.12: the kind is the declared quantity, also where no value is read.
 #[test]
-fn an_unread_value_keeps_its_empty_text_and_states_no_cache() {
-    let projected = project_one(&parameter("1", "d1", "", None));
-    assert!(source_tokens(&projected).is_empty());
+fn a_relation_without_a_value_has_the_quantity_of_its_declared_unit() {
+    let projected = project_one(&declared(assignment(1, "span", "x+1", None), "inch"));
+    assert_eq!(projected.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(projected.unit, Some(single(UnitSymbol::In)));
     assert_eq!(projected.value, None);
+    let projected = project_one(&assignment(2, "count", "x+1", None));
+    assert_eq!(projected.kind, ValueKind::Quantity(Quantity::REAL));
 }
 
 #[test]
 fn resolved_dependencies_are_references_matched_without_case() {
-    let target = parameter("1", "span", "2", Some(length(2.0)));
-    let mut relation = parameter("2", "copy", "SPAN+d3:1+1[span]", Some(length(3.0)));
-    relation.dependencies = DistinctMembers::try_from(vec![target.id.clone()]).expect("deps");
-    let projected = project_with(&relation, &[&target, &relation]);
+    let target = assignment(1, "span", "2", length(2.0));
+    let relation = depends(
+        assignment(2, "copy", "SPAN+d3:1+1[span]", length(3.0)),
+        &[&target],
+    );
+    let projected = project_last(&[&target, &relation]);
     assert_eq!(
         source_tokens(&projected),
         [
-            ExpressionToken::Reference(ParameterRef {
-                target: RefTarget::Parameter(target.id.clone()),
-                through: None,
-            }),
+            ExpressionToken::Reference(reference(&target)),
             ExpressionToken::Text("+d3:1+1[span]".to_owned()),
         ]
     );
+    assert!(source_unplaced(&projected).is_empty());
 }
 
 #[test]
 fn a_relation_that_is_one_reference_is_neutral_where_the_kinds_agree() {
-    let target = parameter("1", "span", "2", Some(length(2.0)));
-    let mut copy = parameter("2", "copy", "SPAN", Some(length(2.0)));
-    copy.dependencies = DistinctMembers::try_from(vec![target.id.clone()]).expect("deps");
-    let projected = project_with(&copy, &[&target, &copy]);
+    let target = assignment(1, "span", "2", length(2.0));
+    let copy = depends(assignment(2, "copy", "SPAN", length(2.0)), &[&target]);
+    let projected = project_last(&[&target, &copy]);
     assert_eq!(
         projected.definition,
-        ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Reference(
-            ParameterRef {
-                target: RefTarget::Parameter(target.id.clone()),
-                through: None,
-            }
-        ))))
+        ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Reference(reference(
+            &target
+        )))))
     );
 
-    let mut turn = parameter("3", "turn", "SPAN", Some(angle(2.0)));
-    turn.dependencies = DistinctMembers::try_from(vec![target.id.clone()]).expect("deps");
-    let projected = project_with(&turn, &[&target, &turn]);
+    let turn = depends(assignment(3, "turn", "SPAN", angle(2.0)), &[&target]);
+    let projected = project_last(&[&target, &turn]);
     assert_eq!(
         source_tokens(&projected),
         [ExpressionToken::Text("SPAN".to_owned())],
         "a reference of another kind stays text, so the source holds a text token"
     );
+    assert_eq!(source_unplaced(&projected), [reference(&target)]);
+}
+
+/// §5.13: a dependency whose place in the text is not read is stated beside
+/// the text.
+#[test]
+fn a_dependency_the_text_does_not_place_is_unplaced() {
+    let one = assignment(1, "x", "1", real(1.0));
+    let two = assignment(2, "X", "2", real(2.0));
+    let sum = depends(assignment(3, "sum", "x+1", real(3.0)), &[&one, &two]);
+    let projected = project_last(&[&one, &two, &sum]);
+    assert_eq!(
+        source_tokens(&projected),
+        [ExpressionToken::Text("x+1".to_owned())],
+        "a name two dependencies have places neither"
+    );
+    assert_eq!(
+        source_unplaced(&projected),
+        [reference(&one), reference(&two)]
+    );
 }
 
 #[test]
 fn an_evaluated_quantity_states_its_exponents_and_a_temperature_is_native() {
-    let stress = with_property(
-        with_property(
-            parameter("1", "stress", "2", None),
-            "evaluated_dimension",
-            "length:-1,mass:1,time:-2,angle:0,temperature:0",
-        ),
-        "evaluated_canonical_value",
-        "2000",
-    );
-    let projected = project_one(&stress);
+    let quantity =
+        |value, powers| CurveExpressionQuantity::new(value, powers).map(ParameterReading::Quantity);
+    let projected = project_one(&assignment(
+        1,
+        "stress",
+        "2",
+        quantity(2000.0, [-1, 1, -2, 0, 0]),
+    ));
     assert_eq!(
         projected.kind,
         ValueKind::Quantity(Quantity {
@@ -214,12 +316,12 @@ fn an_evaluated_quantity_states_its_exponents_and_a_temperature_is_native() {
             FiniteReal::new(2000.0).expect("value")
         ))
     );
-    let freezing = with_property(
-        parameter("2", "freezing", "0", None),
-        "evaluated_dimension",
-        "length:0,mass:0,time:0,angle:0,temperature:1",
-    );
-    let projected = project_one(&freezing);
+    let projected = project_one(&assignment(
+        2,
+        "freezing",
+        "0",
+        quantity(0.0, [0, 0, 0, 0, 1]),
+    ));
     assert!(matches!(projected.kind, ValueKind::Native(_)));
     assert_eq!(projected.value, None);
     assert!(matches!(
@@ -248,17 +350,13 @@ fn radial(key: &str, measure: RadialMeasure, parameter: &ParameterId) -> SketchC
 
 #[test]
 fn a_radial_dimension_presentation_is_stated_only_where_the_dimension_differs() {
-    let displayed = |key: &str, display| {
-        let mut parameter = parameter(key, &format!("d{key}"), "5", Some(length(5.0)));
-        parameter.display = Some(display);
-        project_one(&parameter)
-    };
+    let displayed = |key, dimension_type| project_one(&read(key, dimension_type, length(5.0)));
     let mut ir = CadIr::empty();
     ir.design.parameters = vec![
-        displayed("1", LegacyDisplay::Radius),
-        displayed("2", LegacyDisplay::Diameter),
-        displayed("3", LegacyDisplay::Diameter),
-        displayed("4", LegacyDisplay::Radius),
+        displayed(1, 3),
+        displayed(2, 4),
+        displayed(3, 4),
+        displayed(4, 3),
     ];
     let ids = ir
         .design
@@ -289,35 +387,18 @@ fn a_radial_dimension_presentation_is_stated_only_where_the_dimension_differs() 
     );
 }
 
+fn cyclic(key: u32) -> Parameter {
+    let mut parameter = assignment(key, &format!("turn{key}"), "SPAN", angle(2.0));
+    if let ParameterSource::Assignment { cyclic, .. } = &mut parameter.source {
+        cyclic.push("SPAN".to_owned());
+    }
+    parameter
+}
+
 #[test]
-fn the_parameters_that_drop_a_dependency_are_named_in_one_note() {
-    let target = parameter("1", "span", "2", Some(length(2.0)));
-    let depends = |mut parameter: LegacyParameter| {
-        parameter.dependencies = DistinctMembers::try_from(vec![target.id.clone()]).expect("deps");
-        parameter
-    };
-    let turns = (2..=10)
-        .map(|key| {
-            depends(parameter(
-                &key.to_string(),
-                &format!("turn{key}"),
-                "SPAN",
-                Some(angle(2.0)),
-            ))
-        })
-        .collect::<Vec<_>>();
-    let mut ir = CadIr::empty();
-    ir.model.parameters = [target.clone()]
-        .into_iter()
-        .chain(turns.iter().cloned())
-        .chain([
-            depends(parameter("11", "copy", "SPAN", Some(length(2.0)))),
-            depends(parameter("12", "sum", "span+1[mm]", Some(length(3.0)))),
-        ])
-        .collect();
-    let mut losses = Vec::new();
-    crate::decode::with_service_context(|ctx| project(ctx, &mut ir, &scope(), &mut losses))
-        .expect("projection");
+fn the_parameters_that_hold_a_cycle_as_text_are_named_in_one_note() {
+    let turns = (2..=10).map(cyclic).collect::<Vec<_>>();
+    let (_, losses) = project_all(&turns, UnitSymbol::Mm);
     let [note] = losses.as_slice() else {
         panic!("one note: {losses:?}");
     };
@@ -327,15 +408,14 @@ fn the_parameters_that_drop_a_dependency_are_named_in_one_note() {
     );
     let named = turns[..8]
         .iter()
-        .map(|turn| format!("{} ({})", turn.id, target.id))
+        .map(|turn| format!("{} (cyclic SPAN)", turn.id))
         .collect::<Vec<_>>()
         .join(", ");
     assert_eq!(
         note.message,
         format!(
-            "9 parameters hold a parameter the decoder resolved as their dependency as text, \
-             or omit it, and state no dependency on it (each with the dependencies it loses): \
-             {named}, ..."
+            "9 parameters hold a parameter that closes a cycle of their relation as text and \
+             state no dependency on it (each with the names it holds as text): {named}, ..."
         )
     );
 }
@@ -366,8 +446,8 @@ fn the_names_a_relation_leaves_out_as_a_cycle_are_named_in_the_note() {
     assert_eq!(
         note.message,
         format!(
-            "2 parameters hold a parameter the decoder resolved as their dependency as text, \
-             or omit it, and state no dependency on it (each with the dependencies it loses): \
+            "2 parameters hold a parameter that closes a cycle of their relation as text and \
+             state no dependency on it (each with the names it holds as text): \
              {} (cyclic a), {} (cyclic r)",
             r.id, a.id
         )
@@ -375,15 +455,11 @@ fn the_names_a_relation_leaves_out_as_a_cycle_are_named_in_the_note() {
 }
 
 #[test]
-fn a_model_whose_parameters_hold_every_dependency_has_no_note() {
-    let target = parameter("1", "span", "2", Some(length(2.0)));
-    let mut copy = parameter("2", "copy", "SPAN", Some(length(2.0)));
-    copy.dependencies = DistinctMembers::try_from(vec![target.id.clone()]).expect("deps");
-    let mut ir = CadIr::empty();
-    ir.model.parameters = vec![target, copy];
-    let mut losses = Vec::new();
-    crate::decode::with_service_context(|ctx| project(ctx, &mut ir, &scope(), &mut losses))
-        .expect("projection");
+fn a_relation_that_states_every_dependency_has_no_note() {
+    let target = assignment(1, "span", "2", length(2.0));
+    let copy = depends(assignment(2, "copy", "SPAN", length(2.0)), &[&target]);
+    let turn = depends(assignment(3, "turn", "SPAN", angle(2.0)), &[&target]);
+    let (_, losses) = project_all(&[target, copy, turn], UnitSymbol::Mm);
     assert!(losses.is_empty(), "{losses:?}");
 }
 
@@ -391,31 +467,27 @@ fn a_model_whose_parameters_hold_every_dependency_has_no_note() {
 /// and the dimensions of an owner fed by two tables state no position.
 #[test]
 fn a_section_dimension_is_placed_by_its_table_row() {
-    let dimension = |key: &str, table: &str, row: &str| {
-        let parameter = parameter(key, &format!("d{key}"), "1", Some(length(1.0)));
-        with_property(
-            with_property(parameter, "definition_id", table),
-            "source_ordinal",
-            row,
-        )
+    let placed = |key, table, place| {
+        let mut parameter = read(key, 1, length(1.0));
+        if let ParameterSource::Dimension {
+            definition, row, ..
+        } = &mut parameter.source
+        {
+            *definition = table;
+            *row = place;
+        }
+        parameter
     };
-    let positions = |parameters: Vec<LegacyParameter>| {
-        let mut ir = CadIr::empty();
-        ir.model.parameters = parameters;
-        crate::decode::with_service_context(|ctx| project(ctx, &mut ir, &scope(), &mut Vec::new()))
-            .expect("projection");
-        ir.design
-            .parameters
+    let positions = |parameters: &[Parameter]| {
+        let (projected, _) = project_all(parameters, UnitSymbol::Mm);
+        projected
             .iter()
             .map(|parameter| parameter.position)
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        positions(vec![dimension("1", "t", "1"), dimension("2", "t", "0")]),
+        positions(&[placed(1, 7, 1), placed(2, 7, 0)]),
         [Some(1), Some(0)]
     );
-    assert_eq!(
-        positions(vec![dimension("1", "t", "1"), dimension("2", "u", "0")]),
-        [None, None]
-    );
+    assert_eq!(positions(&[placed(1, 7, 1), placed(2, 8, 0)]), [None, None]);
 }

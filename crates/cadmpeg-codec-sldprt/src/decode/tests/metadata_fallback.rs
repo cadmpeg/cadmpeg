@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Metadata-only fallback and retained-source-image decode tests.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -200,7 +199,7 @@ fn metadata_fallback_binds_resolved_feature_scalars() {
     let mut source = synthetic_sldprt();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Fillet Name="Round1" Type="Fillet"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -249,7 +248,7 @@ fn metadata_fallback_binds_resolved_extrusion_operation() {
     ));
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss" Type="Localized" id="7"><Dimension Name="Depth">10mm</Dimension></Extrusion></Keywords>"#,
     ));
     source.extend(make_block(

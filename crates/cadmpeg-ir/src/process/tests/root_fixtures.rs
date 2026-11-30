@@ -74,7 +74,7 @@ pub(super) fn toolpaths() -> Vec<Toolpath> {
             feature: None,
             configuration: None,
             status: EvaluationStatus::Stale,
-            content: ToolpathContent::Native("toolpath-2".to_owned()),
+            content: ToolpathContent::Native(text("toolpath-2")),
         },
     ]
 }

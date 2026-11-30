@@ -421,14 +421,22 @@ fn a_rectangular_feature_pattern_keeps_its_direction_in_the_v11_record() {
         json!({"x": 1.0, "y": 0.0, "z": 0.0})
     );
     assert_eq!(run["run"]["spacing"]["kind"], "span");
-    assert_eq!(
-        run["run"]["spacing"]["value"]["count"],
-        json!({"kind": "literal", "value": 3})
-    );
-    assert_eq!(
-        run["run"]["spacing"]["value"]["span"],
-        json!({"kind": "literal", "value": 20.0})
-    );
+    let dimensions = &run["run"]["spacing"]["value"];
+    let parameters = ir["design"]["parameters"].as_array().expect("parameters");
+    for (field, kind, value) in [
+        ("count", "integer", json!(3)),
+        ("span", "number", json!(20.0)),
+    ] {
+        let dimension = &dimensions[field];
+        assert_eq!(dimension["kind"], "parameter");
+        let parameter = parameters
+            .iter()
+            .find(|parameter| parameter["id"] == dimension["value"])
+            .expect("bound parameter");
+        assert_eq!(parameter["owner"]["value"], feature["id"]);
+        assert_eq!(parameter["value"]["kind"], kind);
+        assert_eq!(parameter["value"]["value"], value);
+    }
     let mut centers = ir["geometry"]["surfaces"]
         .as_array()
         .expect("final surfaces")
@@ -482,9 +490,7 @@ fn an_unproved_body_seed_keeps_its_native_record_and_final_geometry() {
     };
     assert!(picks.as_slice()[0].native.is_some());
     assert!(feature.native_ref.is_some());
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == crate::loss::F3dLossCode::FeatureRectangularPatternDesignNative.kind()
-    }));
+    assert!(feature.unstated.is_none());
 }
 
 #[test]

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests: numbered intersect.
 
+use crate::decode::operation::{Edges, ExtrudeExtent, RevolutionAxis};
 use crate::decode::sketch::axis::SectionAxis;
 use crate::vecmath::normalize;
+use cadmpeg_ir::scalar::NonZeroLength;
 
 use crate::decode::build::report::has_transferred_geometry;
 use crate::decode::feature_history::axes::{
@@ -21,6 +23,7 @@ use crate::decode::feature_history::selections::{
 };
 use crate::decode::holes::placement::{cylinder_from_complementary_outline_bounds, hole_placement};
 use crate::decode::holes::sweep::extrusion_extent_and_direction;
+use crate::decode::section::{SectionGeometry, SectionUse};
 use crate::decode::sketch::coordinates::section_linear_distance_coordinate;
 use crate::decode::sketch::equations_coordinate::{
     solve_section_coordinate_equations, solve_unsigned_dimension_coordinates,
@@ -31,13 +34,7 @@ use crate::decode::sweep::surfaces::{
     extruded_section_line, revolved_section_circle, revolved_section_surface,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-use cadmpeg_ir::features::revolve::RevolutionAxis;
-use cadmpeg_ir::features::selections::{EdgeSelection, GeneratedEdgeRef, GeneratedFaceRef};
-use cadmpeg_ir::features::Feature;
-use cadmpeg_ir::features::FeatureDefinition as IrFeatureDefinition;
 use cadmpeg_ir::features::FeatureId as IrFeatureId;
-use cadmpeg_ir::features::FeatureOperation as IrFeatureOperation;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -46,9 +43,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    SketchEntityId, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
-};
+use cadmpeg_ir::sketches::SketchEntityId;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn service_feature_plane_equations(
@@ -70,7 +65,7 @@ fn feature_edge_selection_with_service(
     scan: &crate::container::ContainerScan<'_>,
     ir: &CadIr,
     feature_id: u32,
-) -> Option<EdgeSelection> {
+) -> Option<Edges> {
     (feature_edge_selection(scan, ir, feature_id)).expect("compute the feature edge selection")
 }
 
@@ -79,7 +74,7 @@ fn generated_curve_edge_refs_with_service(
     rows: &[crate::curve::CurveTopologyRow],
     available_features: &BTreeSet<IrFeatureId>,
     result_edge_ids: &BTreeMap<u32, Vec<u32>>,
-) -> Option<Vec<GeneratedEdgeRef>> {
+) -> Option<Vec<(IrFeatureId, u32)>> {
     generated_curve_edge_refs(curve_ids, rows, available_features, result_edge_ids)
         .expect("compute the generated curve edge refs")
 }
@@ -89,7 +84,7 @@ fn generated_surface_face_refs_with_service(
     rows: &[crate::surface::SurfaceRow],
     result_surface_ids: &BTreeMap<u32, Vec<u32>>,
     available_features: &BTreeSet<IrFeatureId>,
-) -> Option<Vec<GeneratedFaceRef>> {
+) -> Option<Vec<(IrFeatureId, u32)>> {
     generated_surface_face_refs(source_ids, rows, result_surface_ids, available_features)
         .expect("compute the generated surface face refs")
 }
@@ -291,15 +286,7 @@ fn linear_plane_extent_requires_complete_generated_plane_evidence() {
             extrusion_extent_and_direction([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], planes)
         }),
         Some((
-            ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: cadmpeg_ir::scalar::NonZeroLength::new(8.0)
-                            .expect("nonzero length fixture"),
-                    },
-                    draft: None,
-                },
-            },
+            ExtrudeExtent::OneSided(NonZeroLength::new(8.0).expect("nonzero length fixture")),
             [0.0, 0.0, 1.0],
         ))
     );
@@ -384,10 +371,7 @@ fn hole_outline_placement_preserves_stored_plane_order() {
         Some((
             902,
             [0.0, 0.0, 1.0],
-            LinearTermination::Blind {
-                length: cadmpeg_ir::scalar::NonZeroLength::new(6.5)
-                    .expect("nonzero length fixture"),
-            },
+            NonZeroLength::new(6.5).expect("nonzero length fixture"),
         ))
     );
 }
@@ -810,16 +794,14 @@ fn generated_surface_faces_require_unique_rows_and_materialized_producers() {
             &producers
         ),
         Some(vec![
-            GeneratedFaceRef::new(
+            (
                 IrFeatureId::mint("creo:model:feature#97".to_string()).expect("identity grammar"),
-                "surface#98".to_string()
-            )
-            .expect("valid test fixture"),
-            GeneratedFaceRef::new(
+                98
+            ),
+            (
                 IrFeatureId::mint("creo:model:feature#144".to_string()).expect("identity grammar"),
-                "surface#145".to_string()
-            )
-            .expect("valid test fixture"),
+                145
+            ),
         ])
     );
     assert_eq!(
@@ -939,16 +921,14 @@ fn generated_curve_edges_require_unique_rows_and_materialized_producers() {
     assert_eq!(
         generated_curve_edge_refs_with_service(&[45, 46], &rows, &producers, &result_edge_ids),
         Some(vec![
-            GeneratedEdgeRef::new(
+            (
                 IrFeatureId::mint("creo:model:feature#12".to_string()).expect("identity grammar"),
-                "curve#45".to_string()
-            )
-            .expect("valid test fixture"),
-            GeneratedEdgeRef::new(
+                45
+            ),
+            (
                 IrFeatureId::mint("creo:model:feature#18".to_string()).expect("identity grammar"),
-                "curve#46".to_string()
-            )
-            .expect("valid test fixture"),
+                46
+            ),
         ])
     );
     assert_eq!(
@@ -1002,26 +982,6 @@ fn mixed_current_and_generated_edges_remain_native() {
         },
     ]);
     let mut ir = CadIr::empty();
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: IrFeatureId::mint("creo:model:feature#97".to_string()).expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            IrFeatureDefinition::Operation(IrFeatureOperation::Native {
-                kind: "producer".into(),
-                parameters: std::collections::BTreeMap::new(),
-            }),
-        ),
-        native_ref: None,
-    });
     ir.geometry.edges.push(cadmpeg_ir::topology::Edge {
         id: EdgeId::mint("creo:visibgeom:edge#45".to_string()).expect("identity grammar"),
         carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(None),
@@ -1037,7 +997,7 @@ fn mixed_current_and_generated_edges_remain_native() {
 
     assert_eq!(
         feature_edge_selection_with_service(&scan, &ir, 10),
-        Some(EdgeSelection::Native(
+        Some(Edges::Native(
             "creo:allfeatur:edgs_affected#10:45,46".to_string()
         ))
     );
@@ -1063,8 +1023,8 @@ fn agreed_empty_edge_selection_is_resolved() {
 
     assert_eq!(
         feature_edge_selection_with_service(&scan, &CadIr::empty(), 10),
-        Some(EdgeSelection::Resolved {
-            edges: Vec::new(),
+        Some(Edges::Current {
+            entities: Vec::new(),
             native: "creo:allfeatur:edgs_affected#10:".to_string(),
         })
     );
@@ -1083,8 +1043,8 @@ fn agreed_empty_edge_selection_is_resolved() {
         });
     assert_eq!(
         feature_edge_selection_with_service(&replay_scan, &CadIr::empty(), 10),
-        Some(EdgeSelection::Resolved {
-            edges: Vec::new(),
+        Some(Edges::Current {
+            entities: Vec::new(),
             native: "creo:allfeatur:replay_edgs_affected#10:".to_string(),
         })
     );
@@ -1195,11 +1155,10 @@ fn model_feature_ids_include_row_backed_generated_producers() {
             &BTreeMap::from([(50, vec![61])]),
             &available_features,
         ),
-        Some(vec![GeneratedFaceRef::new(
+        Some(vec![(
             IrFeatureId::mint("creo:model:feature#50".to_string()).expect("identity grammar"),
-            "surface#61".to_string()
-        )
-        .expect("valid test fixture")])
+            61
+        )])
     );
     assert_eq!(
         generated_curve_edge_refs_with_service(
@@ -1208,11 +1167,10 @@ fn model_feature_ids_include_row_backed_generated_producers() {
             &available_features,
             &BTreeMap::from([(50, vec![59])]),
         ),
-        Some(vec![GeneratedEdgeRef::new(
+        Some(vec![(
             IrFeatureId::mint("creo:model:feature#50".to_string()).expect("identity grammar"),
-            "curve#59".to_string()
-        )
-        .expect("valid test fixture")])
+            59
+        )])
     );
     scan.features
         .affected_ids
@@ -1224,18 +1182,13 @@ fn model_feature_ids_include_row_backed_generated_producers() {
         });
     assert_eq!(
         feature_edge_selection_with_service(&scan, &CadIr::empty(), 10),
-        Some(
-            EdgeSelection::generated(
-                vec![GeneratedEdgeRef::new(
-                    IrFeatureId::mint("creo:model:feature#50".to_string())
-                        .expect("identity grammar"),
-                    "curve#59".to_string()
-                )
-                .expect("valid test fixture")],
-                "creo:allfeatur:edgs_affected#10:59".to_string()
-            )
-            .expect("valid test fixture")
-        )
+        Some(Edges::generated(
+            vec![(
+                IrFeatureId::mint("creo:model:feature#50".to_string()).expect("identity grammar"),
+                59
+            )],
+            "creo:allfeatur:edgs_affected#10:59".to_string()
+        ))
     );
 }
 
@@ -1255,12 +1208,12 @@ fn closed_fallback_profile_selects_revolution_segments() {
     };
     let segments = [segment(9), segment(10), segment(11)];
     let profiles = vec![vec![
-        SketchEntityUse {
+        SectionUse {
             entity: SketchEntityId::mint("creo:featdefs:sketch_entity#2:9".to_string())
                 .expect("valid test fixture"),
             reversed: false,
         },
-        SketchEntityUse {
+        SectionUse {
             entity: SketchEntityId::mint("creo:featdefs:sketch_entity#2:11".to_string())
                 .expect("valid test fixture"),
             reversed: true,
@@ -1420,13 +1373,12 @@ fn full_turn_section_carriers_classify_analytic_revolution_surfaces() {
             0.0, 1.0, 0.0,
         ))
         .expect("valid direction fixture"),
-        reference: None,
     };
     let line = |start: [f64; 2], end: [f64; 2]| {
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: cadmpeg_ir::math::Point2::new(start[0], start[1]),
-            end: cadmpeg_ir::math::Point2::new(end[0], end[1]),
-        })
+        SectionGeometry::line(
+            cadmpeg_ir::math::Point2::new(start[0], start[1]),
+            cadmpeg_ir::math::Point2::new(end[0], end[1]),
+        )
         .expect("valid test fixture")
     };
 
@@ -1488,12 +1440,12 @@ fn full_turn_section_carriers_classify_analytic_revolution_surfaces() {
                     && radius == 4.0
                     && (half_angle - std::f64::consts::FRAC_PI_4).abs() < EPS_REVOLUTION_CONE_ANGLE
             }));
-    let centered_arc = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center: cadmpeg_ir::math::Point2::new(0.0, 3.0),
-        radius: Length::new(2.0).expect("finite length fixture"),
-        start_angle: Angle::new(0.0).expect("finite angle fixture"),
-        end_angle: Angle::new(std::f64::consts::PI).expect("finite angle fixture"),
-    })
+    let centered_arc = SectionGeometry::arc(
+        cadmpeg_ir::math::Point2::new(0.0, 3.0),
+        Length::new(2.0).expect("finite length fixture"),
+        Angle::new(0.0).expect("finite angle fixture"),
+        Angle::new(std::f64::consts::PI).expect("finite angle fixture"),
+    )
     .expect("valid sketch fixture");
     assert!(
         matches!(revolved_section_surface(&transform, &centered_arc, &axis), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)))
@@ -1502,12 +1454,12 @@ fn full_turn_section_carriers_classify_analytic_revolution_surfaces() {
             radius == 2.0
         })
     );
-    let offset_arc = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center: cadmpeg_ir::math::Point2::new(5.0, 3.0),
-        radius: Length::new(2.0).expect("finite length fixture"),
-        start_angle: Angle::new(0.0).expect("finite angle fixture"),
-        end_angle: Angle::new(std::f64::consts::PI).expect("finite angle fixture"),
-    })
+    let offset_arc = SectionGeometry::arc(
+        cadmpeg_ir::math::Point2::new(5.0, 3.0),
+        Length::new(2.0).expect("finite length fixture"),
+        Angle::new(0.0).expect("finite angle fixture"),
+        Angle::new(std::f64::consts::PI).expect("finite angle fixture"),
+    )
     .expect("valid sketch fixture");
     assert!(
         matches!(revolved_section_surface(&transform, &offset_arc, &axis), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)))
@@ -1517,10 +1469,10 @@ fn full_turn_section_carriers_classify_analytic_revolution_surfaces() {
                     major_radius == 5.0 && minor_radius == 2.0
                 })
     );
-    let offset_circle = SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-        center: Point2::new(5.0, 3.0),
-        radius: Length::new(2.0).expect("finite length fixture"),
-    })
+    let offset_circle = SectionGeometry::circle(
+        Point2::new(5.0, 3.0),
+        Length::new(2.0).expect("finite length fixture"),
+    )
     .expect("valid sketch fixture");
     assert!(
         matches!(revolved_section_surface(&transform, &offset_circle, &axis), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)))

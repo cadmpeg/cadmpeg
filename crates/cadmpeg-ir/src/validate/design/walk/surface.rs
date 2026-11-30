@@ -60,7 +60,7 @@ impl Walk for CircleMode {
             Self::ThreeGuides { guides } => guides.walk(into),
             Self::TwoGuidesRadius { guides, radius } => {
                 guides.walk(into)?;
-                radius.walk(into)?;
+                into.operand(radius.as_ref(), "CircleMode::TwoGuidesRadius.radius")?;
                 Ok(())
             }
             Self::CenterAngles {
@@ -76,7 +76,7 @@ impl Walk for CircleMode {
             }
             Self::CenterRadius { center, radius } => {
                 center.walk(into)?;
-                radius.walk(into)?;
+                into.operand(radius.as_ref(), "CircleMode::CenterRadius.radius")?;
                 Ok(())
             }
             Self::TangentTwoGuides {
@@ -98,7 +98,7 @@ impl Walk for CircleMode {
                 trim.walk(into)?;
                 passing.walk(into)?;
                 surface.walk(into)?;
-                radius.walk(into)?;
+                into.operand(radius.as_ref(), "CircleMode::TangentGuideRadius.radius")?;
                 Ok(())
             }
             Self::TangentLimitRadius {
@@ -109,7 +109,7 @@ impl Walk for CircleMode {
             } => {
                 limit.walk(into)?;
                 surface.walk(into)?;
-                radius.walk(into)?;
+                into.operand(radius.as_ref(), "CircleMode::TangentLimitRadius.radius")?;
                 angles.walk(into)?;
                 Ok(())
             }
@@ -159,8 +159,11 @@ impl Walk for CurveDefinition {
                 sides,
                 circumradius,
             } => {
-                sides.walk(into)?;
-                circumradius.walk(into)?;
+                into.operand(sides.as_ref(), "CurveDefinition::Polygon.sides")?;
+                into.operand(
+                    circumradius.as_ref(),
+                    "CurveDefinition::Polygon.circumradius",
+                )?;
                 placement.walk(into)
             }
             Self::Point(f0) => f0.walk(into),
@@ -189,7 +192,7 @@ impl Walk for CurveDefinition {
             } => {
                 curve.walk(into)?;
                 support.walk(into)?;
-                offset.walk(into)?;
+                into.operand(offset.as_ref(), "CurveDefinition::Offset.offset")?;
                 Ok(())
             }
             Self::Smoothed {

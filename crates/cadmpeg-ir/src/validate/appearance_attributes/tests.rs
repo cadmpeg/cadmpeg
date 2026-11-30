@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
 
@@ -51,7 +50,6 @@ fn binding(target: AppearanceTarget) -> AppearanceBinding {
         appearance: appearance().id,
         precedence: None,
         source_entity_id: None,
-        object_type: None,
         visible: None,
         channels: BTreeMap::new(),
         native_ref: None,
@@ -155,11 +153,6 @@ fn each_target_arm_names_a_record_of_its_kind() {
             AttributeTarget::Drawing(id("drawing").as_str().try_into().unwrap()),
             "drawing",
             id("drawing"),
-        ),
-        (
-            AttributeTarget::ViewPresentation(id("view").as_str().try_into().unwrap()),
-            "view presentation",
-            id("view"),
         ),
     ];
     for (target, kind, id) in cases {

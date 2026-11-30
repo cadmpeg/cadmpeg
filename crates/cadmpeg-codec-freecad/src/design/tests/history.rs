@@ -91,13 +91,6 @@ fn distinguishes_stored_base_and_application_owned_features() {
     assert!(objects
         .iter()
         .any(|object| object.type_name == "PartDesign::FeaturePython"));
-    let census = namespace
-        .arena_as::<crate::native::DesignCensusRecord>("design_census")
-        .expect("design census");
-    assert_eq!(census.len(), 2);
-    assert!(census
-        .iter()
-        .all(crate::native::DesignCensusRecord::neutral));
     assert!(result.report().losses.is_empty());
     assert_valid_document(result.ir());
     let mut corrupted = result.ir().clone();
@@ -402,12 +395,12 @@ fn rejects_ambiguous_body_history_carriers() {
             FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "PartDesign::Body"
         ));
     }
-    assert_eq!(result.report().losses.len(), 2);
-    assert!(result.report().losses.iter().all(|loss| {
-        loss.code.namespace() == "fcstd"
-            && loss.code.local_code() == "feature.native-kind-retained"
-            && loss.severity == cadmpeg_ir::report::Severity::Blocking
-    }));
+    crate::test_support::assert_native_feature_losses(
+        &result,
+        &["TipList", "MembershipAliases"],
+        "feature.native-kind-retained",
+        false,
+    );
     assert_valid_document(result.ir());
 }
 
@@ -495,17 +488,6 @@ fn transfers_stored_and_external_part_feature_families() {
         .features
         .iter()
         .all(|feature| feature.name.as_deref() != Some("PlanarExtension")));
-    let census = result
-        .ir()
-        .native
-        .namespace("fcstd")
-        .expect("namespace")
-        .arena_as::<crate::native::DesignCensusRecord>("design_census")
-        .expect("design census");
-    assert_eq!(census.len(), 8);
-    assert!(census
-        .iter()
-        .all(crate::native::DesignCensusRecord::neutral));
     assert!(result.report().losses.is_empty());
     assert_valid_document(result.ir());
 }

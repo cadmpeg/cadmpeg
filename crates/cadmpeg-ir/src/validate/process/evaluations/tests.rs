@@ -339,6 +339,8 @@ fn a_removal_states_feature_is_a_material_removal_feature() {
     assert_error(
         &removal(FeatureOperation::Unresolved {
             family: crate::design::feature::OperationFamily::Extrude,
+            native_options: crate::design::options::NativeOptions::new(),
+            source_settings: crate::design::options::NativeOptions::new(),
         }),
         "which is no `MaterialRemoval` feature",
     );

@@ -38,8 +38,13 @@ pub struct DesignConfiguration {
     pub id: ConfigurationId,
     /// The product definition whose scope holds the configuration.
     pub scope: ProductDefinitionId,
-    /// The configuration's name, which identifies it.
-    pub name: String,
+    /// The configuration's name. Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_name"
+    )]
+    pub name: Option<NonBlankString>,
     /// The configuration's place, from 0, in the one list where the source
     /// lists the configurations of its scope. It orders display only. `None`
     /// where the source lists none.
@@ -72,6 +77,14 @@ pub struct DesignConfiguration {
     pub active_arrangements: BTreeSet<ArrangementId>,
     /// The materials that override the base material in this configuration.
     pub materials: Vec<MaterialOverride>,
+    /// Marks a configuration a record or value of which the document does not
+    /// state (§5.11).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// The configuration's native record.
     #[serde(
         default,
@@ -225,8 +238,9 @@ pub struct Overrides {
     pub definitions: BTreeMap<ProductDefinitionId, DefinitionOverride>,
 }
 
-/// A configuration's own values of a definition's identity fields; `None`
-/// leaves the resolved value.
+/// A configuration's own values of a definition's identity fields. A `None`
+/// field leaves the resolved value, and an absent `bom_properties` key leaves
+/// that property's resolved value.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -260,6 +274,13 @@ pub struct DefinitionOverride {
         deserialize_with = "deserialize_part_number"
     )]
     pub part_number: Option<PartNumber>,
+    /// The definition's summary title, where this configuration states one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_title"
+    )]
+    pub title: Option<String>,
     /// The definition's source-defined bill-of-materials fields; an absent key
     /// leaves the resolved value.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
@@ -390,13 +411,6 @@ pub struct OccurrenceOverride {
         deserialize_with = "deserialize_flexible"
     )]
     pub flexible: Option<bool>,
-    /// The representation of its prototype that the occurrence shows.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_representation"
-    )]
-    pub representation: Option<NonBlankString>,
     /// The configuration's nested overrides of the occurrences below this
     /// one.
     pub nested: Vec<NestedOverride>,
@@ -460,10 +474,20 @@ pub struct Arrangement {
     pub id: ArrangementId,
     /// The product definition whose scope holds the arrangement.
     pub scope: ProductDefinitionId,
-    /// The arrangement's name.
-    pub name: NonBlankString,
-    /// What the arrangement overrides.
-    pub kind: ArrangementKind,
+    /// The arrangement's name. Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_name"
+    )]
+    pub name: Option<NonBlankString>,
+    /// What the arrangement overrides. Absent when the source states no kind.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_kind"
+    )]
+    pub kind: Option<ArrangementKind>,
     /// The configuration the arrangement belongs to. `None` is an arrangement
     /// available in every configuration.
     #[serde(
@@ -482,6 +506,14 @@ pub struct Arrangement {
     /// For an instance of a sub-assembly, the arrangement of its prototype it
     /// shows while this arrangement is in force.
     pub nested: Vec<NestedArrangement>,
+    /// Marks an arrangement a record or value of which the document does not
+    /// state (§5.11).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// The arrangement's native record.
     #[serde(
         default,
@@ -489,6 +521,14 @@ pub struct Arrangement {
         deserialize_with = "deserialize_native_ref"
     )]
     pub native_ref: Option<String>,
+}
+
+impl Arrangement {
+    /// Whether this arrangement stands in for `other` because both state the same kind.
+    /// An arrangement that states no kind replaces nothing.
+    pub(crate) fn replaces(&self, other: &Self) -> bool {
+        self.kind.is_some() && self.kind == other.kind
+    }
 }
 
 /// What an arrangement overrides.
@@ -590,6 +630,7 @@ pub enum ArrangementRef {
     Named(NonBlankString),
 }
 
+cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");
 cadmpeg_core::named_optional_field!(deserialize_appearance<T>, T, "appearance");
 cadmpeg_core::named_optional_field!(deserialize_comment<T>, T, "comment");
 cadmpeg_core::named_optional_field!(deserialize_configuration<T>, T, "configuration");
@@ -599,12 +640,14 @@ cadmpeg_core::named_optional_field!(deserialize_expression<T>, T, "expression");
 cadmpeg_core::named_optional_field!(deserialize_flexible<T>, T, "flexible");
 cadmpeg_core::named_optional_field!(deserialize_grounded<T>, T, "grounded");
 cadmpeg_core::named_optional_field!(deserialize_label<T>, T, "label");
+cadmpeg_core::named_optional_field!(deserialize_kind<T>, T, "kind");
+cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_parent<T>, T, "parent");
 cadmpeg_core::named_optional_field!(deserialize_position<T>, T, "position");
 cadmpeg_core::named_optional_field!(deserialize_part_number<T>, T, "part_number");
+cadmpeg_core::named_optional_field!(deserialize_title<T>, T, "title");
 cadmpeg_core::named_optional_field!(deserialize_prototype<T>, T, "prototype");
-cadmpeg_core::named_optional_field!(deserialize_representation<T>, T, "representation");
 cadmpeg_core::named_optional_field!(deserialize_source_name<T>, T, "source_name");
 cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_target<T>, T, "target");

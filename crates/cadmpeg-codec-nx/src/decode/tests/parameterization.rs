@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use cadmpeg_core::serde_erase::json;
@@ -561,7 +560,7 @@ fn decode_lifts_pcurve_only_fin_carrier_to_its_surface() {
     let context = cadmpeg_core::decode::DecodeContext::new(
         &arena,
         &cadmpeg_core::decode::DecodePolicy::default(),
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     );
     let mut approximator =
         cadmpeg_ir::codec::write::approximation::Approximator::new(result.ir(), &context);

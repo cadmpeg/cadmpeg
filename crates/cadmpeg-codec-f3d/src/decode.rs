@@ -2161,6 +2161,60 @@ fn refresh_incomplete_feature_loss(
     ));
 }
 
+fn refresh_parameter_unit_loss(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(), CodecError> {
+    let Some(at) = losses
+        .iter()
+        .position(|loss| loss.code == F3dLossCode::ParameterUnitUntyped.kind())
+    else {
+        return Ok(());
+    };
+    let Some(namespace) = ir.native.namespace("f3d") else {
+        return Ok(());
+    };
+    let typed = ir
+        .design
+        .parameters
+        .iter()
+        .filter(|parameter| {
+            matches!(
+                parameter.kind,
+                cadmpeg_ir::design::units::ValueKind::Integer
+            ) || (parameter.unit.is_some()
+                && matches!(
+                    parameter.kind,
+                    cadmpeg_ir::design::units::ValueKind::Quantity(_)
+                ))
+        })
+        .filter_map(|parameter| parameter.native_ref.as_deref())
+        .collect::<std::collections::HashSet<_>>();
+    let mut count = 0;
+    for parameter in namespace
+        .arena_iter_as_for_decode::<crate::records::parameters::DesignParameter>(
+            ctx,
+            "design_parameters",
+        )
+    {
+        let parameter = parameter?;
+        if !typed.contains(parameter.id.as_str())
+            && crate::design::feature_project::untyped_parameter_unit_count(std::slice::from_ref(
+                &parameter,
+            )) != 0
+        {
+            count += 1;
+        }
+    }
+    if count == 0 {
+        losses.remove(at);
+    } else {
+        losses[at] = F3dLossCode::ParameterUnitUntyped.note(format!("{count} decoded Design parameter(s) retain unit tokens without a settled neutral quantity kind."));
+    }
+    Ok(())
+}
+
 fn push_loss_vec(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     code: F3dLossCode,
@@ -3681,6 +3735,10 @@ impl<'a> F3dDecodeSession<'a> {
     ) -> Result<DesignState, CodecError> {
         if self.ctx.depth() < DecodeDepth::Design {
             if self.cuts_design_intent(path, prereqs) {
+                if !self.ir.model.assembly_joints.is_empty() {
+                    self.report.source_holds(ArenaClass::Design);
+                    self.ir.model.assembly_joints.clear();
+                }
                 self.note_undecoded_design()?;
                 return Ok(DesignState::Absent);
             }
@@ -4498,6 +4556,7 @@ pub(crate) fn decode_scanned(
             crate::design::owners::release_unbound(&mut decoded.ir.model);
             let root_identity = crate::tree::state_root_definition(ctx, &mut decoded.ir)?;
             decoded.body.losses.extend(root_identity);
+            crate::design::decode::units::state_document_units(scan, &mut decoded.ir);
             let depth = decoded.body.transfer.depth();
             let mut carried = Vec::new();
             let sources = crate::design_v11::StoredStates {
@@ -4523,6 +4582,7 @@ pub(crate) fn decode_scanned(
                     Ok(())
                 },
             )?;
+            refresh_parameter_unit_loss(ctx, &decoded.ir, &mut decoded.body.losses)?;
             decoded.source_fidelity.attach_native_unknown_records(
                 &mut decoded.ir,
                 "f3d",
@@ -5322,6 +5382,23 @@ fn mesh_texture_assignments(
     Ok(assignments)
 }
 
+/// The channel's codec-qualified kind: the registry role and element code.
+///
+/// The element code is the layout of the bytes, not a flag word, so it is
+/// part of the kind.
+fn mesh_attribute_kind(
+    attribute: &crate::paramesh::MeshAttribute,
+) -> Option<cadmpeg_ir::design::names::CodecName> {
+    cadmpeg_ir::design::names::CodecName::new(
+        &cadmpeg_ir::codec_id!("f3d"),
+        &format!(
+            "role-{}-element-{}",
+            attribute.role,
+            attribute.element_code()
+        ),
+    )
+}
+
 /// Project channels with a settled element layout and count unresolved channels
 /// by domain.
 ///
@@ -5339,6 +5416,10 @@ fn mesh_attribute_channels(
 
     let mut channels = Vec::new();
     for attribute in attributes {
+        let Some(kind) = mesh_attribute_kind(attribute) else {
+            *unresolved.entry(attribute.addressing.domain()).or_default() += 1;
+            continue;
+        };
         match (
             attribute.addressing.domain(),
             attribute.item_size(),
@@ -5348,8 +5429,8 @@ fn mesh_attribute_channels(
                 match cadmpeg_ir::tessellation::TessellationChannel::new(
                     cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
                     item_size,
-                    attribute.role,
-                    attribute.element_code(),
+                    kind.clone(),
+                    None,
                     attribute.values().to_vec(),
                 ) {
                     Ok(channel) => {
@@ -5366,8 +5447,8 @@ fn mesh_attribute_channels(
                 match cadmpeg_ir::tessellation::TessellationChannel::new(
                     cadmpeg_ir::tessellation::ChannelAddressing::Corner { indices: selectors },
                     item_size,
-                    attribute.role,
-                    attribute.element_code(),
+                    kind.clone(),
+                    None,
                     attribute.values().to_vec(),
                 ) {
                     Ok(channel) => {
@@ -5394,8 +5475,8 @@ fn mesh_attribute_channels(
                 match cadmpeg_ir::tessellation::TessellationChannel::new(
                     cadmpeg_ir::tessellation::ChannelAddressing::Triangle { indices },
                     item_size,
-                    attribute.role,
-                    attribute.element_code(),
+                    kind.clone(),
+                    None,
                     attribute.values().to_vec(),
                 ) {
                     Ok(channel) => {
@@ -5876,6 +5957,7 @@ fn decode_result(
         report
             .losses
             .extend(crate::tree::state_root_definition(ctx, &mut ir)?);
+        crate::design::decode::units::state_document_units(scan, &mut ir);
     }
     let source = crate::report::classify_document(
         scan,
@@ -7048,7 +7130,6 @@ pub(crate) fn resolve_face_appearance_bindings(
                 appearance: appearance_id,
                 precedence: None,
                 source_entity_id: None,
-                object_type: None,
                 visible: None,
                 channels: std::collections::BTreeMap::new(),
                 native_ref: None,

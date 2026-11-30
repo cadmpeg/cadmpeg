@@ -18,10 +18,11 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::{
-    Feature as LegacyFeature, FeatureDefinition as LegacyDefinition,
-    FeatureOperation as LegacyOperation, UnresolvedFamily,
+    Feature as LegacyFeature, FeatureDefinition as LegacyDefinition, FeatureId,
+    FeatureOperation as LegacyOperation, SketchFeatureBinding, UnresolvedFamily,
 };
 use cadmpeg_ir::ids::{BodyId, IdentityNamespace, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
@@ -29,6 +30,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::SketchId;
 
 use crate::container::ContainerScan;
+use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::decode::uniqueness::exactly_one;
+use crate::legacy::PrincipalUnitSystem;
 
 mod names;
 mod operations;
@@ -43,6 +47,7 @@ const TIMELINE: IdentityNamespace = cadmpeg_ir::identity_namespace!("creo", "mod
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
+    carriers: &SourceUnitCarriers,
     ir: &mut CadIr,
     definition: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
@@ -51,8 +56,20 @@ pub(super) fn project(
         return Ok(());
     }
     let definition = definition.clone();
-    parameters::project(ctx, ir, &definition, losses)?;
-    let sketches = sketches::project(ctx, scan, ir)?;
+    let length_unit = scan
+        .framing
+        .principal_unit
+        .and_then(PrincipalUnitSystem::length_unit)
+        .unwrap_or(UnitSymbol::Mm);
+    parameters::project(
+        ctx,
+        ir,
+        carriers.parameters(),
+        length_unit,
+        &definition,
+        losses,
+    )?;
+    let sketches = sketches::project(ctx, scan, carriers.sections(), ir)?;
     parameters::omit_measured_display(ir);
     let names = names::Names::new(scan, regeneration_order(ir).map(|feature| &feature.id));
     project_timeline(ctx, ir, &definition, &sketches, &names)?;
@@ -138,7 +155,7 @@ fn project_timeline(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     definition: &ProductDefinitionId,
-    sketches: &BTreeSet<SketchId>,
+    sketches: &BTreeMap<SketchId, FeatureId>,
     names: &names::Names,
 ) -> Result<(), CodecError> {
     let ordered = regeneration_order(ir).collect::<Vec<_>>();
@@ -184,6 +201,7 @@ fn project_timeline(
         occurrences: BTreeMap::new(),
         current: vec![current],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     Ok(())
 }
@@ -192,7 +210,7 @@ fn project_timeline(
 /// suppression state, so `suppressed` is unstated.
 fn project_feature(
     feature: &LegacyFeature,
-    sketches: &BTreeSet<SketchId>,
+    sketches: &BTreeMap<SketchId, FeatureId>,
     stated: &operations::Stated<'_>,
 ) -> Result<Feature, CodecError> {
     let (operation, refine) = match feature.evaluation.definition() {
@@ -202,13 +220,14 @@ fn project_feature(
         } => (operation, Some(*refine)),
     };
     Ok(Feature {
+        unstated: None,
         id: feature.id.clone(),
         name: feature.name.clone(),
         suppressed: None,
         definition: FeatureDefinition {
             operation: match operations::typed(operation, &feature.id, stated) {
                 Some(typed) => typed,
-                None => self::operation(operation, sketches)?,
+                None => self::operation(operation, &feature.id, sketches)?,
             },
             assembly: None,
             refine,
@@ -216,7 +235,6 @@ fn project_feature(
         },
         placement: None,
         component: None,
-        driven_by: None,
         native_ref: feature.native_ref.clone(),
     })
 }
@@ -230,18 +248,24 @@ fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
     })
 }
 
-/// The family of a model operation. A sketch feature whose sketch is stated
-/// names it; every other operation keeps its family and no operands in this
-/// projection, and an operation the decoder keeps native stays native under
-/// its Creo kind.
+/// The family of the operation of `feature`. A sketch feature states the one
+/// sketch it owns; every other operation keeps its family and no
+/// operands in this projection, and an operation the decoder keeps native
+/// stays native under its Creo kind.
 fn operation(
     operation: &LegacyOperation,
-    sketches: &BTreeSet<SketchId>,
+    feature: &FeatureId,
+    sketches: &BTreeMap<SketchId, FeatureId>,
 ) -> Result<FeatureOperation, CodecError> {
-    if let Some(sketch) =
-        self::sketches::sketch_of(operation).filter(|sketch| sketches.contains(*sketch))
+    if let LegacyOperation::Sketch {
+        sketch: SketchFeatureBinding::Planar(_),
+        ..
+    } = operation
     {
-        return Ok(FeatureOperation::Sketch(sketch.clone()));
+        let owned = sketches.iter().filter(|(_, owner)| *owner == feature);
+        if let Some((sketch, _)) = exactly_one(owned) {
+            return Ok(FeatureOperation::Sketch(sketch.clone()));
+        }
     }
     let family = match operation {
         LegacyOperation::TreeNode { .. } => return native("tree_node"),
@@ -368,7 +392,7 @@ fn operation(
         LegacyOperation::Unresolved { family } => return unresolved_family(*family),
         LegacyOperation::Native { kind, .. } => return native(kind.as_str()),
     };
-    Ok(FeatureOperation::Unresolved { family })
+    Ok(FeatureOperation::unresolved(family))
 }
 
 fn unresolved_family(family: UnresolvedFamily) -> Result<FeatureOperation, CodecError> {
@@ -402,7 +426,7 @@ fn unresolved_family(family: UnresolvedFamily) -> Result<FeatureOperation, Codec
         UnresolvedFamily::TopologyOptimization => return native("topology_optimization"),
         UnresolvedFamily::MoveObject => OperationFamily::TransformBodies,
     };
-    Ok(FeatureOperation::Unresolved { family })
+    Ok(FeatureOperation::unresolved(family))
 }
 
 #[cfg(test)]

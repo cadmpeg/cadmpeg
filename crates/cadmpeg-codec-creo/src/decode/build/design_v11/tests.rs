@@ -80,7 +80,7 @@ fn timeline_follows_regeneration_order_and_leaves_the_model_unchanged() {
     let model = ir.model.clone();
     let names = no_names(&ir);
     crate::decode::with_service_context(|ctx| {
-        project_timeline(ctx, &mut ir, &definition, &BTreeSet::new(), &names)
+        project_timeline(ctx, &mut ir, &definition, &BTreeMap::new(), &names)
     })
     .expect("timeline");
     let (members, rollback) = timeline(&ir);
@@ -120,7 +120,7 @@ fn an_empty_timeline_holds_its_current_state_at_its_start() {
     let (mut ir, definition) = part(Vec::new(), &[]);
     let names = no_names(&ir);
     crate::decode::with_service_context(|ctx| {
-        project_timeline(ctx, &mut ir, &definition, &BTreeSet::new(), &names)
+        project_timeline(ctx, &mut ir, &definition, &BTreeMap::new(), &names)
     })
     .expect("timeline");
     let (_, rollback) = timeline(&ir);
@@ -138,7 +138,14 @@ fn a_model_with_no_feature_list_states_no_design_records() {
     let (mut ir, definition) = part(Vec::new(), &["1", "2"]);
     let scan = crate::test_support::empty_container_scan();
     crate::decode::with_service_context(|ctx| {
-        project(ctx, &scan, &mut ir, &definition, &mut Vec::new())
+        project(
+            ctx,
+            &scan,
+            &SourceUnitCarriers::default(),
+            &mut ir,
+            &definition,
+            &mut Vec::new(),
+        )
     })
     .expect("projection");
     assert_eq!(ir.design, CadIr::empty().design);
@@ -167,11 +174,15 @@ fn the_root_definition_is_stated_once_and_owns_every_body() {
 
 #[test]
 fn operations_keep_their_family_or_their_native_kind() {
+    let owner = FeatureId::mint("creo:model:feature#40").expect("feature id");
     assert_eq!(
-        operation(&unresolved(UnresolvedFamily::Fillet), &BTreeSet::new()).expect("family"),
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Fillet
-        }
+        operation(
+            &unresolved(UnresolvedFamily::Fillet),
+            &owner,
+            &BTreeMap::new()
+        )
+        .expect("family"),
+        FeatureOperation::unresolved(OperationFamily::Fillet)
     );
     assert_eq!(
         operation(
@@ -179,13 +190,19 @@ fn operations_keep_their_family_or_their_native_kind() {
                 kind: cadmpeg_ir::features::NativeFeatureKind::Other("Future Feature".to_owned()),
                 parameters: BTreeMap::new(),
             },
-            &BTreeSet::new()
+            &owner,
+            &BTreeMap::new()
         )
         .expect("native"),
         native("Future Feature").expect("native")
     );
     assert_eq!(
-        operation(&LegacyOperation::StoredGeometry {}, &BTreeSet::new()).expect("stored"),
+        operation(
+            &LegacyOperation::StoredGeometry {},
+            &owner,
+            &BTreeMap::new()
+        )
+        .expect("stored"),
         native("stored_geometry").expect("native")
     );
     assert_eq!(
@@ -196,7 +213,8 @@ fn operations_keep_their_family_or_their_native_kind() {
                 create_solid: Some(false),
                 gap_tolerance: None,
             },
-            &BTreeSet::new()
+            &owner,
+            &BTreeMap::new()
         )
         .expect("merge"),
         native("merge").expect("native")
@@ -204,20 +222,32 @@ fn operations_keep_their_family_or_their_native_kind() {
 }
 
 #[test]
-fn a_sketch_feature_names_its_sketch_only_where_the_sketch_is_stated() {
+fn a_sketch_feature_states_the_stated_sketch_it_owns() {
     let sketch = SketchId::mint("creo:model:sketch#917").expect("sketch id");
+    let owner = FeatureId::mint("creo:model:sketch_feature#917").expect("feature id");
+    let other = FeatureId::mint("creo:model:feature#40").expect("feature id");
     let feature = LegacyOperation::Sketch {
         sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch.clone())),
     };
+    let stated = BTreeMap::from([(sketch.clone(), owner.clone())]);
     assert_eq!(
-        operation(&feature, &BTreeSet::from([sketch.clone()])).expect("sketch"),
+        operation(&feature, &owner, &stated).expect("sketch"),
+        FeatureOperation::Sketch(sketch.clone())
+    );
+    let unnamed = LegacyOperation::Sketch {
+        sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
+    };
+    assert_eq!(
+        operation(&unnamed, &owner, &stated).expect("sketch"),
         FeatureOperation::Sketch(sketch)
     );
     assert_eq!(
-        operation(&feature, &BTreeSet::new()).expect("sketch"),
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Sketch
-        }
+        operation(&feature, &other, &stated).expect("sketch"),
+        FeatureOperation::unresolved(OperationFamily::Sketch)
+    );
+    assert_eq!(
+        operation(&feature, &owner, &BTreeMap::new()).expect("sketch"),
+        FeatureOperation::unresolved(OperationFamily::Sketch)
     );
 }
 

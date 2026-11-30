@@ -726,7 +726,10 @@ pub(crate) fn build_geometry_report(
     );
 
     DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        ),
         coverage: cadmpeg_ir::report::decode::Coverage::default(),
         losses,
         notes: Vec::new(),
@@ -869,7 +872,10 @@ pub(crate) fn build_container_report(scan: &ContainerScan) -> DecodeBody {
     );
 
     DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(false),
+        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            false,
+        ),
         coverage: cadmpeg_ir::report::decode::Coverage::default(),
         losses,
         notes: Vec::new(),
@@ -1358,7 +1364,6 @@ mod route_tests {
 
     #[test]
     // These checked constructors must accept the explicit test fixtures.
-    #[allow(clippy::unwrap_used)]
     fn neutral_model_admissibility_includes_pending_unknown_records() {
         let record_id = UnknownId::mint("catia:test:unknown#0").expect("identity grammar");
         let mut ir = CadIr::empty();

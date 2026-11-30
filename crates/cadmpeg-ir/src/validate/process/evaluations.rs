@@ -37,22 +37,17 @@ pub(super) fn check_evaluations(
     Ok(())
 }
 
-/// Whether `configuration` names a configuration of `scope`. A configuration
-/// of the v10 model arena, which states no scope, is taken as one.
+/// Whether `configuration` names a configuration of `scope`.
 fn configuration_of(
     records: &ProcessRecords<'_>,
     configuration: &str,
     scope: Option<&str>,
 ) -> bool {
-    match records.design.configurations.get(configuration) {
-        Some(listed) => scope.is_none_or(|scope| listed.scope.as_str() == scope),
-        None => records
-            .ir
-            .model
-            .configurations
-            .iter()
-            .any(|listed| listed.id.as_str() == configuration),
-    }
+    records
+        .design
+        .configurations
+        .get(configuration)
+        .is_some_and(|listed| scope.is_none_or(|scope| listed.scope.as_str() == scope))
 }
 
 /// `Operation.configuration_states` keys name configurations of the setup's
@@ -289,17 +284,10 @@ fn check_state_feature(
             ),
         );
     }
-    let in_scope = if records.design.features.contains_key(feature) {
-        scope
-            .is_none_or(|scope| records.design.scope_of(MemberKey::Feature(feature)) == Some(scope))
-    } else {
-        records
-            .ir
-            .model
-            .features
-            .iter()
-            .any(|listed| listed.id.as_str() == feature)
-    };
+    let in_scope = records.design.features.contains_key(feature)
+        && scope.is_none_or(|scope| {
+            records.design.scope_of(MemberKey::Feature(feature)) == Some(scope)
+        });
     if !in_scope {
         super::error(
             findings,
@@ -312,14 +300,15 @@ fn check_state_feature(
     }
     if let Some(record) = records.design.features.get(feature) {
         let configuration = state.configuration.as_ref().map(ConfigurationId::as_str);
+        let Some(definition) = records.design.definition_in(record, configuration, None) else {
+            return;
+        };
         let removal = matches!(
-            records
-                .design
-                .definition_in(record, configuration, None)
-                .operation,
+            &definition.operation,
             FeatureOperation::MaterialRemoval
                 | FeatureOperation::Unresolved {
                     family: OperationFamily::MaterialRemoval,
+                    ..
                 }
         );
         if !removal {

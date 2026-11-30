@@ -382,6 +382,8 @@ token even when it emits more than one channel.
 `_principal_sys_units_id` is a complete compact integer that identifies the
 active coordinate unit system. All declarations must agree on the complete
 integer value. A two-byte selector is not identified by its first byte alone.
+When the length unit is unread, transferred geometry uses millimetres and
+reports `geometry.length-unit-assumed`.
 
 | Value | Unit system                         |
 | ----: | ----------------------------------- |
@@ -3912,6 +3914,13 @@ schema-defined selected dimension does not define a neutral distance. The more
 specific operand-vector and `verhor` forms below refine that distance to
 horizontal or vertical endpoint loci; incomplete operand vectors do not discard
 the incidence-backed distance.
+A linear endpoint binding is rejected when its resolved parameter value differs
+from the solved operand distance by more than `1e-9 * max(1, abs(value), distance)`.
+An axis distance uses the absolute difference on its selected axis. A two-locus
+distance uses the Euclidean distance. A rejected binding retains the native
+relation and operands without a parameter and charges
+`section.dimension-binding-contradiction`. This test only rejects the selected
+parameter; it does not select a replacement parameter.
 When the selected dimension is schema-defined with stored value zero, the same
 type-zero linear operand vectors instead replay an orientation incidence only
 when the relation joins exactly one active unary type-one or type-two incidence
@@ -4488,7 +4497,8 @@ does not assign an owner.
 internal sketch-datum chain. A procedural recipe feature
 `F` immediately followed in feature-state order by a non-recipe feature
 `F + 1` owns the unique section definition whose `gsec3d_ptr.sketch_plane`
-entity is `F + 2`. The intermediate feature is the section datum. When more
+entity is `F + 2`. The intermediate feature is the section datum. Its plane frame is the resolved
+section placement frame: origin, section normal, and section u axis. When more
 than one definition within the same complete source-owner range selects the
 same sketch-plane entity, the chain alone does not select one definition.
 Repeated sketch-plane identifiers across distinct physical `AllFeatur` rows
@@ -5632,26 +5642,21 @@ second geometry operand, and zero membership selectors places the section at
 zero offset from the standard datum parallel to the generated cap. Repeated
 identical rows are identical regeneration states of one placement.
 
-In `gsec3d` placement, project the referenced datum normal into the sketch
-plane to obtain the in-plane type-2 direction `v`, then derive the type-1
-direction as `u = v × n`. The resulting section-to-model transform is a proper
-right-handed rigid transform and is not a stored global matrix.
-
-When the sketch plane resolves to a placed plane carrier or axis-aligned
-`ActDatums` plane and the reference plane is perpendicular, their section
-transform is:
+In `gsec3d` placement, the reference-derived section frame follows the
+orientation rule in §8.2. The section-to-model transform is a proper
+right-handed rigid transform. For perpendicular sketch and reference planes:
 
 ```text
 n      = sketch_plane.normal
-v      = reference_plane.normal
-u      = cross(v, n)
-origin = sketch_plane.offset * n + reference_plane.offset * v
+u      = reference_plane.normal
+v      = cross(n, u)
+origin = sketch_plane.offset * n + reference_plane.offset * u
 model([s, t, 0]) = origin + s*u + t*v
 ```
 
-A set `plane_flip` or section `flip` negates `n` and its plane offset. A set
-reference `flip_flag` negates `u` and its plane offset. Apply the two sketch
-normal flips independently before deriving `v`.
+A set `plane_flip` or section `flip` negates `n` and its plane offset. Apply
+these flips independently. A set reference `flip_flag` negates the reference
+normal and its plane offset before projection.
 
 For the blind class-917 `204, 203, 200, 200` layout, the type-20127 placement
 selects the unique construction datum parallel to the materialized cap and
@@ -5896,8 +5901,8 @@ The `S2D<N>` header, complete placement fields, and complete reference rows
 remain present when a later field or row is incomplete.
 The in-plane orientation is the unique referenced plane not parallel to the
 resolved sketch plane. Its normal projected into the sketch plane defines the
-section `u` axis, and the intersection of the two plane equations defines the
-section origin. Parallel support planes and non-plane references do not define
+positive section `u` axis; `v = n × u`. The intersection of the two plane
+equations defines the section origin. Parallel support planes and non-plane references do not define
 the section axis. The selected reference row supplies its own `ref_type`,
 `seg_id`, and `flip_flag`; fields from another row do not orient the section.
 A positional reference-plane selection requires exactly one complete
@@ -6035,6 +6040,13 @@ later populated buckets store the count immediately after their bucket index.
 The named schema prototype is one entry in the first bucket. A bucket is
 complete only when its decoded prototype and positional entry bodies equal its
 declared entry count exactly; missing and extra bodies both make it incomplete.
+
+The `f2 f7 <class>` close of the named entity-entry schema precedes the
+positional bodies in the first bucket. The `f4 04 f7 <table_class> e2` close
+ends that bucket. Bodies between these closes are entries of the first bucket.
+The named vertex entry stores its incident entity identifiers in `ent_ids` and
+its vertex identifier in `vertex_id`. Vertex identifier zero is an incidence
+identity.
 
 `vert_tab` chains bind a solved trim-vertex identifier to its incident `segtab` external identifiers. This vertex namespace is the namespace used by `ent_tab.start_vtx` and `ent_tab.end_vtx`. A trim vertex with exactly two incident carriers can be solved as their intersection evaluated from `var_arr` or the joined saved-section geometry; its identifier differs from a `segtab` point identifier. A neutral sketch line uses its `ent_tab` start and end intersections, not the untrimmed carrier endpoints.
 Both intersections must lie on an independently solved line carrier. A neutral

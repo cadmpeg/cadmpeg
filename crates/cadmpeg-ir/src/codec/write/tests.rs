@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 mod encode_sets;
 
@@ -161,7 +160,6 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
             value: None,
             display: None,
             tolerance: None,
-            decimals: None,
             comment: None,
             native_options: std::collections::BTreeMap::new(),
             source_settings: std::collections::BTreeMap::new(),
@@ -395,7 +393,7 @@ struct NeutralEncoder;
 impl EncoderBackend for NeutralEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -551,11 +549,7 @@ fn depth_notes(plan: &super::ExportPlan) -> Vec<&String> {
 
 #[test]
 fn plan_never_refuses_on_scope_and_notes_a_shortfall() {
-    for recorded in [
-        DecodeDepth::Container,
-        DecodeDepth::Geometry,
-        DecodeDepth::Design,
-    ] {
+    for recorded in [DecodeDepth::Container, DecodeDepth::Geometry] {
         let ir = recorded_at(recorded);
         let plan = F3dCoverageEncoder(ArenaCoverage::Complete)
             .plan(EncodeInput::new(&ir, None))
@@ -563,12 +557,12 @@ fn plan_never_refuses_on_scope_and_notes_a_shortfall() {
         assert_eq!(
             depth_notes(&plan),
             [&format!(
-                "the document records {recorded} depth; the f3d writer plans from full, so it \
+                "the document records {recorded} depth; the f3d writer plans from design, so it \
                  wrote what the document holds"
             )]
         );
     }
-    let full = recorded_at(DecodeDepth::Full);
+    let full = recorded_at(DecodeDepth::Design);
     let plan = F3dCoverageEncoder(ArenaCoverage::Complete)
         .plan(EncodeInput::new(&full, None))
         .unwrap();
@@ -591,12 +585,12 @@ fn a_geometry_request_encoder_plans_a_container_document_with_a_note() {
 
 #[test]
 fn the_cadir_encoder_writes_the_depth_a_document_records() {
-    assert_eq!(CadirEncoder.request(), DecodeDepth::Full);
+    assert_eq!(CadirEncoder.request(), DecodeDepth::Design);
     for depth in [
         DecodeDepth::Container,
         DecodeDepth::Geometry,
         DecodeDepth::Design,
-        DecodeDepth::Full,
+        DecodeDepth::Design,
     ] {
         let ir = recorded_at(depth);
         let plan = CadirEncoder.plan(EncodeInput::new(&ir, None)).unwrap();
@@ -698,7 +692,7 @@ struct CoverageEncoder(ArenaCoverage);
 impl EncoderBackend for CoverageEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -790,6 +784,30 @@ fn an_omitted_design_arena_is_charged_only_without_v10_design_records() {
     let losses = coverage_losses(&ir, omitted);
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(losses[0].message.contains("`spreadsheets`"), "{losses:?}");
+}
+
+/// A payload that reads no arena the CADIR wire omits writes none of what a
+/// v10 design record restates, so it is charged as the document read from
+/// CADIR JSON is.
+#[test]
+fn a_payload_that_reads_no_wire_omitted_arena_charges_the_design_home_alone() {
+    let mut ir = CadIr::empty();
+    ir.design.spreadsheets.push(design_sheet("v11"));
+    let mut dispositions = uniform_dispositions(ArenaDisposition::Omitted);
+    macro_rules! ignore {
+        ($($field:ident: $ty:ty, $class:ident, $home:ident;)*) => {
+            |dispositions: &mut ArenaDispositions| {
+                $(dispositions.$field = ArenaDisposition::Ignored;)*
+            }
+        };
+    }
+    (crate::document::wire_omitted_arenas!(ignore))(&mut dispositions);
+    let coverage = ArenaCoverage::Declared(dispositions);
+    let read = coverage_losses(&ir, coverage);
+    assert_eq!(read.len(), 1, "{read:?}");
+
+    ir.model.spreadsheets.push(v10_sheet());
+    assert_eq!(coverage_losses(&ir, coverage), read);
 }
 
 /// No v10 record restates an evaluation, so an omitted `design.evaluations`
@@ -1059,7 +1077,7 @@ struct F3dCoverageEncoder(ArenaCoverage);
 impl EncoderBackend for F3dCoverageEncoder {
     const FORMAT: FormatId = FormatId::new("f3d");
     const NAME: &'static str = "F3D";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -1287,7 +1305,7 @@ struct LossyEncoder(Vec<crate::report::loss::LossNote>);
 impl EncoderBackend for LossyEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -1456,7 +1474,7 @@ struct LimitsEncoder(std::cell::Cell<Option<cadmpeg_core::decode::ResourceLimits
 impl EncoderBackend for LimitsEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -1494,7 +1512,7 @@ struct NestingEncoder;
 impl EncoderBackend for NestingEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -1544,7 +1562,7 @@ struct ReusingEncoder {
 impl EncoderBackend for ReusingEncoder {
     const FORMAT: FormatId = FormatId::new("test");
     const NAME: &'static str = "test";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = true;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -1624,7 +1642,7 @@ struct ReusingCatalogEncoder;
 impl EncoderBackend for ReusingCatalogEncoder {
     const FORMAT: FormatId = FormatId::new("test");
     const NAME: &'static str = "test";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(CATALOG_WRITE_TARGETS, Some(1));
@@ -1701,7 +1719,7 @@ struct ScratchFailureEncoder;
 impl EncoderBackend for ScratchFailureEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;
@@ -1767,7 +1785,6 @@ fn negated_parameter(key: &str, depth: usize) -> crate::design::parameter::Desig
         value: None,
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: std::collections::BTreeMap::default(),
         source_settings: std::collections::BTreeMap::default(),
@@ -1837,48 +1854,4 @@ fn the_cadir_writer_restates_an_expression_past_its_bound() {
             crate::design::expr::Expression::Source { tokens, .. }
         ) if tokens.is_empty()
     ));
-}
-
-/// `repro` outside every record is written unstated where it passes the
-/// document bound.
-#[test]
-fn the_cadir_writer_writes_repro_past_the_document_bound_unstated() {
-    let mut ir = unit_cube().unwrap();
-    let finding = Finding {
-        rule: crate::rule_name!("test.unresolved-link"),
-        check: Check::NativeLinks,
-        severity: Severity::Error,
-        entity: None,
-        related: Vec::new(),
-        message: "unresolved link".into(),
-    };
-    ir.repro = Some(Box::new(crate::repro::BundleMetadata {
-        signature: crate::repro::Signature::new(
-            &finding,
-            crate::codec_id!("cadir"),
-            crate::repro::Stage::Check,
-        ),
-        roots: Vec::new(),
-        context: (0..crate::bounds::MAX_DOCUMENT_DEPTH)
-            .fold(crate::attributes::AttributeJson::Null, |inner, _| {
-                crate::attributes::AttributeJson::Array(vec![inner])
-            }),
-        manifest: Vec::new(),
-        incomplete_reason: None,
-    }));
-    let plan = CadirEncoder
-        .plan(EncodeInput::new(&ir, None))
-        .expect("repro past the bound does not refuse the write");
-    assert!(
-        plan.report()
-            .losses
-            .iter()
-            .any(|loss| loss.code.local_code() == "value.unwritable"
-                && loss.message.contains("repro"))
-    );
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    let read = CadIr::from_json(std::str::from_utf8(&written).unwrap())
-        .expect("the written bytes read back");
-    assert!(read.repro.is_none());
 }

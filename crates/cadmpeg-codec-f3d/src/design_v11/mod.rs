@@ -30,20 +30,30 @@
 //! parameters and configuration rows of a referenced design without a scope
 //! of its own belong to no scope here, and a loss names each of them.
 
+mod body;
 pub(crate) mod configurations;
 mod datum;
+mod hole;
 pub(crate) mod joint;
+mod native_values;
 mod operation;
 pub(crate) mod parameters;
-mod pattern;
+pub(crate) mod pattern;
+mod pattern_layouts;
+mod read;
+mod revolve;
+mod selections;
 mod sheet_metal;
 mod sketch;
 mod split;
 mod states;
+mod sweep;
+mod swept;
 #[cfg(test)]
 mod tests;
 mod thread;
 mod timeline;
+mod treatment;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -161,6 +171,17 @@ pub(crate) fn project(
             ctx,
             "design_parameter_scopes",
         )?;
+    let treatment_groups = if ir.model.features.iter().any(|feature| {
+        matches!(
+            feature.evaluation.definition().operation(),
+            cadmpeg_ir::features::FeatureOperation::Fillet { .. }
+                | cadmpeg_ir::features::FeatureOperation::Chamfer { .. }
+        )
+    }) {
+        namespace.arena_as_for_decode::<crate::records::topology::construction::DesignConstructionOperandGroup>(ctx, "design_construction_operand_groups")?
+    } else {
+        Vec::new()
+    };
     let joint_records = if ir.model.assembly_joints.is_empty() {
         None
     } else {
@@ -261,16 +282,16 @@ pub(crate) fn project(
     );
     let mut scoped_parameters;
     let scoped_configurations;
+    let places = match ir.native.namespace("f3d") {
+        Some(namespace) => parameters::owner_places(ctx, namespace)?,
+        None => HashMap::new(),
+    };
     {
         let features = scopes
             .values()
             .flat_map(|(_, projected)| &projected.features)
             .map(|feature| feature.id.as_str())
             .collect::<BTreeSet<_>>();
-        let places = match ir.native.namespace("f3d") {
-            Some(namespace) => parameters::owner_places(ctx, namespace)?,
-            None => HashMap::new(),
-        };
         scoped_parameters = parameters::project(
             &ir.model.parameters,
             &places,
@@ -279,6 +300,20 @@ pub(crate) fn project(
             &features,
             losses,
         );
+        drop(features);
+        pattern::type_counts(
+            scopes
+                .values()
+                .flat_map(|(_, projected)| &projected.features),
+            &scope_records,
+            &mut scoped_parameters,
+            &places,
+        );
+        let features = scopes
+            .values()
+            .flat_map(|(_, projected)| &projected.features)
+            .map(|feature| feature.id.as_str())
+            .collect::<BTreeSet<_>>();
         scoped_configurations = configurations::project(
             &ir.model.configurations,
             &definitions,
@@ -297,6 +332,11 @@ pub(crate) fn project(
         ctx,
         "sketch_points",
     )?;
+    let operands = if scope_records.iter().any(|scope| read::reads(&scope.kind())) {
+        read::Records::load(ctx, namespace)?
+    } else {
+        read::Records::default()
+    };
     let incidence = sketch::Incidence::from_records(&curves, &points);
     let mut spans = span(&ir.model.product_definitions, &placers, &scopes);
     let mut sketches = sketch::Sketches::default();
@@ -375,7 +415,7 @@ pub(crate) fn project(
                     .collect();
                 (current, BTreeSet::new())
             }
-            Some(Container::Unordered { .. }) => (Vec::new(), bodies),
+            Some(Container::Unordered { .. } | Container::Unstated { .. }) => (Vec::new(), bodies),
             None => continue,
         };
         let unordered = projected
@@ -383,7 +423,7 @@ pub(crate) fn project(
             .iter()
             .filter_map(|container| match container {
                 Container::Unordered { members, .. } => Some(members),
-                Container::Ordered { .. } => None,
+                Container::Ordered { .. } | Container::Unstated { .. } => None,
             })
             .flatten()
             .filter_map(|member| match member {
@@ -409,6 +449,39 @@ pub(crate) fn project(
             &mut sketches,
             losses,
         )?;
+        let features = projected
+            .features
+            .iter()
+            .map(|feature| feature.id.clone())
+            .collect::<BTreeSet<_>>();
+        let read = read::Read::new(&operands, &scope_records, &curves, ir, &sketches, &features);
+        swept::project(
+            &mut projected.features,
+            &ir.model,
+            &sketches,
+            &in_scope,
+            &scope_records,
+            &|scope| read.swept_profile(scope),
+            losses,
+        );
+        body::project(
+            ctx,
+            &mut projected.features,
+            &read,
+            &in_scope,
+            &scope_records,
+            &places,
+            losses,
+        )?;
+        treatment::project(
+            &mut projected.features,
+            &ir.model,
+            &in_scope,
+            &scope_records,
+            &treatment_groups,
+            &places,
+            losses,
+        );
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
             active_configuration: scoped_configurations.active.get(&definition).cloned(),
@@ -422,6 +495,7 @@ pub(crate) fn project(
             occurrences: BTreeMap::new(),
             current,
             unproduced,
+            unstated: None,
         });
         let first_container = ir.design.containers.len();
         ir.design.containers.extend(projected.containers);
@@ -489,6 +563,12 @@ pub(crate) fn project(
         .extend(scoped_configurations.records);
     sheet_metal::project(ctx, ir, &definitions, losses)?;
     thread::project(ctx, ir, losses)?;
+    native_values::project(
+        &mut ir.design.features,
+        &ir.design.parameters,
+        &ir.model,
+        losses,
+    );
     for (definition, prefix, bodiless, range) in unwalked {
         unread_scope(
             ir,

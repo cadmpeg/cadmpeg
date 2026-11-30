@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
 //! Format-neutral CAD documents and the codec interfaces that produce them.
 //!
 //! [`CadIr`] stores units, tolerances, and flat entity arenas connected by
@@ -117,10 +116,6 @@ pub use pmi::{
     DatumReference, DatumTargetForm, DimensionModifier, FitStandard, FitZone,
     GeometricToleranceKind, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension,
     PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
-};
-pub use presentation::{
-    CameraState, PresentationDocument, PresentationId, PresentationState, PresentationStateKind,
-    ViewPresentation,
 };
 pub use presentation::{PresentationItem, PresentationLayer};
 pub use products::{

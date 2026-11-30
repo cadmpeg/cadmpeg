@@ -53,6 +53,7 @@ pub type ProcessDimension<T> = Dimension<T, ParamRef>;
 /// `value` is present.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "Choice_{T}"))]
 #[serde(
     deny_unknown_fields,
     bound(
@@ -104,6 +105,7 @@ pub struct WorkpieceSelection {
 /// workpiece's `placement`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "Process{K}Construction"))]
 #[cfg_attr(
     feature = "schema",
     schemars(bound = "K: JsonSchema, K::Value: JsonSchema")

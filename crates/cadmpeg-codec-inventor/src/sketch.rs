@@ -6,14 +6,13 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::parameters::DesignParameter;
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveReal};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
 use cadmpeg_ir::sketches::{
-    NativeOperandField, Sketch, SketchConstraint, SketchConstraintDefinitionInput,
-    SketchConstraintId, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchLocus, SketchNativeOperand, SketchPlacement,
+    NativeOperandField, Sketch, SketchConstraint, SketchConstraintId, SketchEntity, SketchEntityId,
+    SketchEntityUse, SketchGeometry, SketchGeometryDefinition, SketchId, SketchNativeOperand,
+    SketchPlacement,
 };
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
@@ -31,6 +30,7 @@ pub(crate) mod box_member;
 pub(crate) mod circle_parameter;
 pub(crate) mod curve;
 pub(crate) mod point_tail;
+pub(crate) mod read;
 pub(crate) mod text;
 
 use point_tail::PointPairedAssociation;
@@ -471,6 +471,8 @@ pub(crate) struct SketchProjection {
     pub(crate) sketches: Vec<Sketch>,
     pub(crate) entities: Vec<SketchEntity>,
     pub(crate) constraints: Vec<SketchConstraint>,
+    /// The same sketches, entities, and constraints, typed at the record read.
+    pub(crate) reads: read::SketchReads,
     pub(crate) unresolved_sketches: usize,
     pub(crate) unresolved_entities: usize,
     pub(crate) unresolved_constraints: usize,
@@ -1657,7 +1659,7 @@ fn count_removed(unresolved: usize, before: usize, after: usize) -> Result<usize
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     inventory: &SketchInventory,
-    parameters: &[DesignParameter],
+    parameters: &[crate::design::ReadParameter],
 ) -> Result<SketchProjection, CodecError> {
     let raw_sketches = unique_index(inventory.sketches.iter().map(|record| {
         (
@@ -1766,13 +1768,15 @@ pub(crate) fn project(
         .collect::<HashSet<_>>();
     let mut parameter_index = HashMap::new();
     for parameter in parameters {
-        if let Some(native) = &parameter.native_ref {
-            let id = parameter.id.clone();
-            parameter_index.insert(native.clone(), id);
-        }
+        parameter_index.insert(parameter.native_ref.clone(), parameter.id.clone());
     }
+    let parameter_kinds = parameters
+        .iter()
+        .map(|parameter| (parameter.id.clone(), read::quantity(parameter.dimension)))
+        .collect::<std::collections::BTreeMap<_, _>>();
 
     let mut projected_entities = Vec::new();
+    let mut read_entities = Vec::new();
     let mut block_curves = Vec::new();
     let mut unresolved_entities = 0usize;
     let mut carrier_conflicts = Vec::new();
@@ -1822,22 +1826,30 @@ pub(crate) fn project(
             }
             continue;
         }
-        if native_lines.contains(&key) {
-            // The line stays native: no neutral geometry and no guessed line.
-            unresolved_entities += 1;
-            if let Some(id) = sketch_id(sketch) {
-                if degenerate_lines.contains(&key) {
-                    if rounded_lines.contains(&key) {
+        match read::line_decision(&key, &conflicted_lines, &degenerate_lines, &rounded_lines) {
+            read::LineDecision::Project => {}
+            read::LineDecision::CarrierConflict => {
+                // The line stays native: no neutral geometry and no guessed line.
+                unresolved_entities += 1;
+                if let Some(id) = sketch_id(sketch) {
+                    carrier_conflicts.push(id);
+                }
+                continue;
+            }
+            read::LineDecision::Degenerate {
+                rounded: is_rounded,
+            } => {
+                unresolved_entities += 1;
+                if let Some(id) = sketch_id(sketch) {
+                    if is_rounded {
                         rounded.push(id.clone());
                     }
                     degenerate.push(id);
-                } else {
-                    carrier_conflicts.push(id);
                 }
+                continue;
             }
-            continue;
         }
-        let Some(geometry) = project_geometry(entity, &raw_entities) else {
+        let Some(curve) = read_geometry(entity, &raw_entities) else {
             unresolved_entities += 1;
             continue;
         };
@@ -1845,13 +1857,21 @@ pub(crate) fn project(
             unresolved_entities += 1;
             continue;
         };
+        let read_entity = read::ReadEntity {
+            id: entity_id,
+            sketch: sketch_id,
+            curve,
+            construction: marks_construction(entity),
+            native_ref: Some(entity.id()),
+            endpoint_refs: entity_endpoint_refs(entity, &raw_entities),
+        };
+        let Some(projected) = read::arena_entity(&read_entity) else {
+            unresolved_entities += 1;
+            continue;
+        };
         ctx.charge_entities(1, "project Inventor sketch entity")?;
-        projected_entities.push(
-            SketchEntity::new(entity_id, sketch_id, geometry)
-                .with_construction(marks_construction(entity))
-                .with_native_ref(Some(entity.id()))
-                .with_endpoint_refs(entity_endpoint_refs(entity, &raw_entities)),
-        );
+        projected_entities.push(projected);
+        read_entities.push(read_entity);
     }
 
     let projected_by_native = projected_entities
@@ -1865,6 +1885,7 @@ pub(crate) fn project(
         .map(Located::id)
         .collect::<HashSet<_>>();
     let mut sketches = Vec::new();
+    let mut read_sketches = Vec::new();
     let mut unresolved_sketches = 0usize;
     for sketch in &inventory.sketches {
         let key = (
@@ -1904,7 +1925,13 @@ pub(crate) fn project(
             unresolved_sketches += 1;
             continue;
         }
-        let Some(placement) = project_placement(sketch, &transforms, &directions) else {
+        let Some(axes) = placement_axes(sketch, &transforms, &directions) else {
+            unresolved_sketches += 1;
+            continue;
+        };
+        let Some(placement) =
+            SketchPlacement::try_resolved(axes.origin, axes.normal, axes.u_axis).ok()
+        else {
             unresolved_sketches += 1;
             continue;
         };
@@ -1928,8 +1955,12 @@ pub(crate) fn project(
             .iter()
             .filter(|placed| placed.first().is_some_and(|curve| curve.sketch == id))
         {
+            let arena = placed
+                .iter()
+                .filter_map(read::arena_entity)
+                .collect::<Vec<_>>();
             loops.extend(build_profiles(
-                &placed
+                &arena
                     .iter()
                     .filter(|entity| !construction_unknown(entity))
                     .collect::<Vec<_>>(),
@@ -1940,15 +1971,16 @@ pub(crate) fn project(
             continue;
         };
         ctx.charge_entities(1, "project Inventor sketch")?;
-        sketches.push(Sketch {
-            id,
+        let read_sketch = read::ReadSketch {
+            id: id.clone(),
             name: None,
-            configuration: None,
-            visible: None,
-            placement,
-            profiles,
+            frame: read::frame_from_vectors(axes.origin, axes.normal, axes.u_axis),
             native_ref: Some(sketch.id()),
-        });
+        };
+        let mut projected = read::arena_sketch(&read_sketch, placement);
+        projected.profiles = profiles;
+        sketches.push(projected);
+        read_sketches.push(read_sketch);
     }
     drop(projected_by_native);
     let projected_sketch_ids = sketches
@@ -1956,25 +1988,27 @@ pub(crate) fn project(
         .map(|sketch| &sketch.id)
         .collect::<HashSet<_>>();
     let previous_entity_count = projected_entities.len();
-    projected_entities.retain(|entity| projected_sketch_ids.contains(&entity.sketch));
+    retain_aligned(&mut projected_entities, &mut read_entities, |entity| {
+        projected_sketch_ids.contains(&entity.sketch)
+    });
     unresolved_entities = count_removed(
         unresolved_entities,
         previous_entity_count,
         projected_entities.len(),
     )?;
-    let projected_by_native = projected_entities
+    let read_by_native = read_entities
         .iter()
         .filter_map(|entity| entity.native_ref.as_deref().map(|native| (native, entity)))
         .collect::<HashMap<_, _>>();
-    let mut projected_entity_by_key = HashMap::new();
+    let mut read_by_key = HashMap::new();
     for raw in &inventory.entities {
-        if let Some(projected) = projected_by_native.get(raw.id().as_str()) {
-            projected_entity_by_key.insert(
+        if let Some(read) = read_by_native.get(raw.id().as_str()) {
+            read_by_key.insert(
                 (
                     raw.identity.segment_token.as_str(),
                     raw.identity.record_ordinal,
                 ),
-                *projected,
+                *read,
             );
         }
     }
@@ -1986,6 +2020,7 @@ pub(crate) fn project(
         .collect::<HashSet<_>>();
     let mut native_axis_distances = 0usize;
     let mut constraints = Vec::new();
+    let mut pending_constraints = Vec::new();
     let mut projected_constraint_keys = HashSet::new();
     for constraint in &inventory.constraints {
         if native_constraint_keys.contains(&(
@@ -2002,32 +2037,17 @@ pub(crate) fn project(
             .and_then(Option::as_ref)
             .is_some()
         {
-            if let Some(projected) = project_constraint(
-                ctx,
-                constraint,
-                &projected_entity_by_key,
-                &parameter_index,
-                &axis_lines,
-            )
-            .transpose()?
+            if let Some(projected) =
+                project_constraint(ctx, constraint, &read_by_key, &parameter_index, &axis_lines)
+                    .transpose()?
             {
                 projected_constraint_keys.insert((
                     constraint.identity.segment_token.as_str(),
                     constraint.identity.record_ordinal,
                 ));
-                if let PmDcSketchConstraintKind::Distance { first, second, .. } = constraint.kind {
-                    let operands = [first, second].map(|operand| {
-                        let ordinal = operand.index().checked_sub(1)?;
-                        projected_entity_by_key
-                            .get(&(constraint.identity.segment_token.as_str(), ordinal))
-                            .copied()
-                    });
-                    if let [Some(first), Some(second)] = operands {
-                        native_axis_distances +=
-                            usize::from(measures_axis_line(&[first, second], &axis_lines));
-                    }
-                }
-                constraints.push(projected);
+                native_axis_distances += usize::from(projected.axis_distance);
+                constraints.push(projected.arena);
+                pending_constraints.push(projected.pending);
             }
         }
     }
@@ -2036,43 +2056,55 @@ pub(crate) fn project(
         .len()
         .checked_sub(constraints.len())
         .ok_or_else(|| CodecError::malformed("Inventor constraints exceed inventory"))?;
-    let projected_entity_keys = projected_entity_by_key
-        .keys()
-        .copied()
-        .collect::<HashSet<_>>();
+    let projected_entity_keys = read_by_key.keys().copied().collect::<HashSet<_>>();
     let mut raw_sketch_by_native = HashMap::new();
     for sketch in &inventory.sketches {
         raw_sketch_by_native.insert(sketch.id(), sketch);
     }
     let previous_sketch_count = sketches.len();
-    sketches.retain(|projected| {
-        let Some(raw) = projected
-            .native_ref
-            .as_deref()
-            .and_then(|native| raw_sketch_by_native.get(native).copied())
-        else {
-            return false;
-        };
-        let mut seen = HashSet::new();
-        raw.entities.references().iter().all(|reference| {
-            let Some(ordinal) = reference.index().checked_sub(1) else {
+    let sketch_kept = sketches
+        .iter()
+        .map(|projected| {
+            let Some(raw) = projected
+                .native_ref
+                .as_deref()
+                .and_then(|native| raw_sketch_by_native.get(native).copied())
+            else {
                 return false;
             };
-            if !seen.insert(ordinal) {
-                return false;
-            }
-            let key = (raw.identity.segment_token.as_str(), ordinal);
-            projected_entity_keys.contains(&key)
-                || projected_constraint_keys.contains(&key)
-                || raw_entities
-                    .get(&key)
-                    .and_then(Option::as_ref)
-                    .is_some_and(|source| curve::is_non_geometric(source))
-                || native_lines.contains(&key)
-                || native_constraint_keys.contains(&key)
-                || circle_parameter_keys.contains(&key)
-                || text_keys.contains(&key)
+            let mut seen = HashSet::new();
+            raw.entities.references().iter().all(|reference| {
+                let Some(ordinal) = reference.index().checked_sub(1) else {
+                    return false;
+                };
+                if !seen.insert(ordinal) {
+                    return false;
+                }
+                let key = (raw.identity.segment_token.as_str(), ordinal);
+                projected_entity_keys.contains(&key)
+                    || projected_constraint_keys.contains(&key)
+                    || raw_entities
+                        .get(&key)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|source| curve::is_non_geometric(source))
+                    || native_lines.contains(&key)
+                    || native_constraint_keys.contains(&key)
+                    || circle_parameter_keys.contains(&key)
+                    || text_keys.contains(&key)
+            })
         })
+        .collect::<Vec<_>>();
+    let mut kept_index = 0;
+    sketches.retain(|_| {
+        let kept = sketch_kept[kept_index];
+        kept_index += 1;
+        kept
+    });
+    kept_index = 0;
+    read_sketches.retain(|_| {
+        let kept = sketch_kept[kept_index];
+        kept_index += 1;
+        kept
     });
     unresolved_sketches =
         count_removed(unresolved_sketches, previous_sketch_count, sketches.len())?;
@@ -2081,18 +2113,23 @@ pub(crate) fn project(
         .map(|sketch| &sketch.id)
         .collect::<HashSet<_>>();
     let previous_entity_count = projected_entities.len();
-    projected_entities.retain(|entity| closed_sketch_ids.contains(&entity.sketch));
+    retain_aligned(&mut projected_entities, &mut read_entities, |entity| {
+        closed_sketch_ids.contains(&entity.sketch)
+    });
     unresolved_entities = count_removed(
         unresolved_entities,
         previous_entity_count,
         projected_entities.len(),
     )?;
-    projected_entities.extend(
-        block_curves
-            .into_iter()
-            .flatten()
-            .filter(|curve| closed_sketch_ids.contains(&curve.sketch)),
-    );
+    for curve in block_curves.into_iter().flatten() {
+        if !closed_sketch_ids.contains(&curve.sketch) {
+            continue;
+        }
+        if let Some(entity) = read::arena_entity(&curve) {
+            projected_entities.push(entity);
+            read_entities.push(curve);
+        }
+    }
     let mut raw_constraint_by_native = HashMap::new();
     for constraint in &inventory.constraints {
         raw_constraint_by_native.insert(constraint.id(), constraint);
@@ -2104,28 +2141,43 @@ pub(crate) fn project(
         }
     }
     let previous_constraint_count = constraints.len();
-    constraints.retain(|constraint| {
-        if !closed_sketch_ids.contains(&constraint.sketch) {
-            return false;
-        }
-        let Some(raw_constraint) = constraint
-            .native_ref
-            .as_deref()
-            .and_then(|native| raw_constraint_by_native.get(native).copied())
-        else {
-            return false;
-        };
-        raw_sketch_by_id
-            .get(&constraint.sketch)
-            .is_some_and(|sketch| {
-                sketch.entities.references().iter().any(|reference| {
-                    raw_constraint
-                        .identity
-                        .record_ordinal
-                        .checked_add(1)
-                        .is_some_and(|next| reference.index() == next)
+    let constraint_kept = constraints
+        .iter()
+        .map(|constraint| {
+            if !closed_sketch_ids.contains(&constraint.sketch) {
+                return false;
+            }
+            let Some(raw_constraint) = constraint
+                .native_ref
+                .as_deref()
+                .and_then(|native| raw_constraint_by_native.get(native).copied())
+            else {
+                return false;
+            };
+            raw_sketch_by_id
+                .get(&constraint.sketch)
+                .is_some_and(|sketch| {
+                    sketch.entities.references().iter().any(|reference| {
+                        raw_constraint
+                            .identity
+                            .record_ordinal
+                            .checked_add(1)
+                            .is_some_and(|next| reference.index() == next)
+                    })
                 })
-            })
+        })
+        .collect::<Vec<_>>();
+    let mut kept_index = 0;
+    constraints.retain(|_| {
+        let kept = constraint_kept[kept_index];
+        kept_index += 1;
+        kept
+    });
+    kept_index = 0;
+    pending_constraints.retain(|_| {
+        let kept = constraint_kept[kept_index];
+        kept_index += 1;
+        kept
     });
     unresolved_constraints = count_removed(
         unresolved_constraints,
@@ -2153,10 +2205,19 @@ pub(crate) fn project(
                 .is_some_and(|native| construction_unresolved.contains(native))
         })
         .count();
+    let read_constraints = pending_constraints
+        .iter()
+        .filter_map(|pending| read::design_constraint(pending, &read_entities, &parameter_kinds))
+        .collect();
     Ok(SketchProjection {
         sketches,
         entities: projected_entities,
         constraints,
+        reads: read::SketchReads {
+            sketches: read_sketches,
+            entities: read_entities,
+            constraints: read_constraints,
+        },
         unresolved_sketches,
         unresolved_entities,
         unresolved_constraints,
@@ -2166,6 +2227,22 @@ pub(crate) fn project(
         native_degenerate_lines,
         native_rounded_lines,
     })
+}
+
+fn retain_aligned<T, U>(left: &mut Vec<T>, right: &mut Vec<U>, mut keep: impl FnMut(&T) -> bool) {
+    let kept = left.iter().map(&mut keep).collect::<Vec<_>>();
+    let mut index = 0;
+    left.retain(|_| {
+        let kept = kept[index];
+        index += 1;
+        kept
+    });
+    index = 0;
+    right.retain(|_| {
+        let kept = kept[index];
+        index += 1;
+        kept
+    });
 }
 
 /// The loss for construction lines whose stored carrier and endpoints
@@ -2244,13 +2321,19 @@ pub(crate) fn axis_distance_loss(count: usize) -> Option<cadmpeg_ir::report::los
 
 /// Whether a distance dimension has an axis line as an operand. Its
 /// parameter is then twice the distance between the operands.
-fn measures_axis_line(members: &[&SketchEntity; 2], axis_lines: &HashSet<String>) -> bool {
+fn measures_axis_line(members: &[&read::ReadEntity; 2], axis_lines: &HashSet<String>) -> bool {
     members.iter().any(|member| {
         member
             .native_ref
             .as_deref()
             .is_some_and(|native| axis_lines.contains(native))
     })
+}
+
+struct BuiltConstraint {
+    arena: SketchConstraint,
+    pending: read::PendingConstraint,
+    axis_distance: bool,
 }
 
 pub(crate) fn constraint_maps_supported(constraint: &PmDcSketchConstraint) -> bool {
@@ -2264,10 +2347,10 @@ pub(crate) fn constraint_maps_supported(constraint: &PmDcSketchConstraint) -> bo
 fn project_constraint(
     ctx: &DecodeContext<'_>,
     constraint: &PmDcSketchConstraint,
-    entities: &HashMap<(&str, u32), &SketchEntity>,
+    entities: &HashMap<(&str, u32), &read::ReadEntity>,
     parameters: &HashMap<String, ParameterId>,
     axis_lines: &HashSet<String>,
-) -> Option<Result<SketchConstraint, CodecError>> {
+) -> Option<Result<BuiltConstraint, CodecError>> {
     macro_rules! admit {
         ($result:expr) => {
             if let Err(error) = $result {
@@ -2279,6 +2362,8 @@ fn project_constraint(
     if !constraint_maps_supported(constraint) {
         return None;
     }
+    let state = u64::from(constraint.header.state.cast_unsigned());
+    let header_flags = u64::from(constraint.header.content.flags);
     let resolve = |reference: PmDcReference| {
         entities
             .get(&(
@@ -2287,18 +2372,29 @@ fn project_constraint(
             ))
             .copied()
     };
-    let (definition, orientation, members) = match constraint.kind {
+    let native = |kind: cadmpeg_core::text::NonBlankString,
+                  members: [&read::ReadEntity; 2],
+                  parameter: Option<ParameterId>,
+                  operands: Vec<SketchNativeOperand>,
+                  flags: u64| {
+        read::RelationDecision::Native {
+            native_kind: kind,
+            native_state: Some(state),
+            native_flags: Some(flags),
+            entities: members.iter().map(|entity| entity.id.clone()).collect(),
+            parameter,
+            operands,
+        }
+    };
+    let (decision, orientation, members) = match constraint.kind {
         PmDcSketchConstraintKind::SplinePoint { spline, point } => {
             let members = [resolve(spline)?, resolve(point)?];
             (
-                SketchConstraintDefinitionInput::Native {
-                    native_kind: cadmpeg_core::nonblank_literal!("spline_point"),
-                    native_state: Some(u64::from(constraint.header.state.cast_unsigned())),
-                    native_flags: Some(u64::from(constraint.header.content.flags)),
-                    native_properties: std::collections::BTreeMap::new(),
-                    entities: members.iter().map(|entity| entity.id().clone()).collect(),
-                    parameter: None,
-                    operands: vec![
+                native(
+                    cadmpeg_core::nonblank_literal!("spline_point"),
+                    members,
+                    None,
+                    vec![
                         native_operand(
                             constraint,
                             cadmpeg_core::nonblank_literal!("spline"),
@@ -2306,7 +2402,8 @@ fn project_constraint(
                         ),
                         native_operand(constraint, cadmpeg_core::nonblank_literal!("point"), point),
                     ],
-                },
+                    header_flags,
+                ),
                 None,
                 members,
             )
@@ -2314,9 +2411,7 @@ fn project_constraint(
         PmDcSketchConstraintKind::Coincident { first, second } => {
             let members = [resolve(first)?, resolve(second)?];
             (
-                SketchConstraintDefinitionInput::Coincident {
-                    entities: members.iter().map(|entity| entity.id().clone()).collect(),
-                },
+                read::RelationDecision::Coincident([members[0].id.clone(), members[1].id.clone()]),
                 None,
                 members,
             )
@@ -2328,10 +2423,7 @@ fn project_constraint(
         } => {
             let members = [resolve(first)?, resolve(second)?];
             (
-                SketchConstraintDefinitionInput::Parallel {
-                    first: members[0].id().clone(),
-                    second: members[1].id().clone(),
-                },
+                read::RelationDecision::Parallel([members[0].id.clone(), members[1].id.clone()]),
                 Some(u32::from(orientation)),
                 members,
             )
@@ -2343,10 +2435,10 @@ fn project_constraint(
         } => {
             let members = [resolve(first)?, resolve(second)?];
             (
-                SketchConstraintDefinitionInput::Perpendicular {
-                    first: members[0].id().clone(),
-                    second: members[1].id().clone(),
-                },
+                read::RelationDecision::Perpendicular([
+                    members[0].id.clone(),
+                    members[1].id.clone(),
+                ]),
                 Some(u32::from(orientation)),
                 members,
             )
@@ -2359,10 +2451,7 @@ fn project_constraint(
             // The solver hint locates the tangency; it does not change the relation.
             let members = [resolve(first)?, resolve(second)?];
             (
-                SketchConstraintDefinitionInput::Tangent {
-                    first: members[0].id().clone(),
-                    second: members[1].id().clone(),
-                },
+                read::RelationDecision::Tangent([members[0].id.clone(), members[1].id.clone()]),
                 extension,
                 members,
             )
@@ -2370,9 +2459,7 @@ fn project_constraint(
         PmDcSketchConstraintKind::Horizontal { entity, state } => {
             let member = resolve(entity)?;
             (
-                SketchConstraintDefinitionInput::Horizontal {
-                    entity: member.id().clone(),
-                },
+                read::RelationDecision::Horizontal(member.id.clone()),
                 Some(u32::from(state)),
                 [member, member],
             )
@@ -2380,9 +2467,7 @@ fn project_constraint(
         PmDcSketchConstraintKind::Vertical { entity, state } => {
             let member = resolve(entity)?;
             (
-                SketchConstraintDefinitionInput::Vertical {
-                    entity: member.id().clone(),
-                },
+                read::RelationDecision::Vertical(member.id.clone()),
                 Some(u32::from(state)),
                 [member, member],
             )
@@ -2396,9 +2481,9 @@ fn project_constraint(
             let members = [resolve(first)?, resolve(second)?];
             let parameter = resolve_parameter(constraint, parameter, parameters)?;
             (
-                SketchConstraintDefinitionInput::HorizontalDistance {
-                    first: SketchLocus::Entity(members[0].id().clone()),
-                    second: SketchLocus::Entity(members[1].id().clone()),
+                read::RelationDecision::HorizontalDistance {
+                    first: members[0].id.clone(),
+                    second: members[1].id.clone(),
                     parameter,
                 },
                 None,
@@ -2414,9 +2499,9 @@ fn project_constraint(
             let members = [resolve(first)?, resolve(second)?];
             let parameter = resolve_parameter(constraint, parameter, parameters)?;
             (
-                SketchConstraintDefinitionInput::VerticalDistance {
-                    first: SketchLocus::Entity(members[0].id().clone()),
-                    second: SketchLocus::Entity(members[1].id().clone()),
+                read::RelationDecision::VerticalDistance {
+                    first: members[0].id.clone(),
+                    second: members[1].id.clone(),
                     parameter,
                 },
                 None,
@@ -2428,8 +2513,8 @@ fn project_constraint(
             let parameter =
                 resolve_parameter(constraint, constraint.header.parameter?, parameters)?;
             (
-                SketchConstraintDefinitionInput::Radius {
-                    entity: member.id().clone(),
+                read::RelationDecision::Radius {
+                    entity: member.id.clone(),
                     parameter,
                 },
                 None,
@@ -2441,8 +2526,8 @@ fn project_constraint(
             let parameter =
                 resolve_parameter(constraint, constraint.header.parameter?, parameters)?;
             (
-                SketchConstraintDefinitionInput::Diameter {
-                    entity: member.id().clone(),
+                read::RelationDecision::Diameter {
+                    entity: member.id.clone(),
                     parameter,
                 },
                 None,
@@ -2452,16 +2537,11 @@ fn project_constraint(
         PmDcSketchConstraintKind::CircleCenter { entity, center } => {
             let members = [resolve(entity)?, resolve(center)?];
             (
-                SketchConstraintDefinitionInput::Native {
-                    native_kind: cadmpeg_core::text::NonBlankString::new(
-                        "circle_center_alignment",
-                    )?,
-                    native_state: Some(u64::from(constraint.header.state.cast_unsigned())),
-                    native_flags: Some(u64::from(constraint.header.content.flags)),
-                    native_properties: std::collections::BTreeMap::new(),
-                    entities: members.iter().map(|entity| entity.id().clone()).collect(),
-                    parameter: None,
-                    operands: vec![
+                native(
+                    cadmpeg_core::text::NonBlankString::new("circle_center_alignment")?,
+                    members,
+                    None,
+                    vec![
                         native_operand(
                             constraint,
                             cadmpeg_core::nonblank_literal!("entity"),
@@ -2473,7 +2553,8 @@ fn project_constraint(
                             center,
                         ),
                     ],
-                },
+                    header_flags,
+                ),
                 None,
                 members,
             )
@@ -2482,17 +2563,17 @@ fn project_constraint(
             let members = [resolve(first)?, resolve(second)?];
             if !members.iter().all(|member| {
                 matches!(
-                    *member.geometry.definition(),
-                    SketchGeometryDefinition::Circle { .. } | SketchGeometryDefinition::Arc { .. }
+                    member.curve.planar,
+                    Some(
+                        cadmpeg_ir::design::ops::sketch::PlanarCurve::Circle { .. }
+                            | cadmpeg_ir::design::ops::sketch::PlanarCurve::Arc { .. }
+                    )
                 )
             }) {
                 return None;
             }
             (
-                SketchConstraintDefinitionInput::Equal {
-                    first: members[0].id().clone(),
-                    second: members[1].id().clone(),
-                },
+                read::RelationDecision::Equal([members[0].id.clone(), members[1].id.clone()]),
                 None,
                 members,
             )
@@ -2501,17 +2582,14 @@ fn project_constraint(
             let members = [resolve(first)?, resolve(second)?];
             if !members.iter().all(|member| {
                 matches!(
-                    *member.geometry.definition(),
-                    SketchGeometryDefinition::Line { .. }
+                    member.curve.planar,
+                    Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { .. })
                 )
             }) {
                 return None;
             }
             (
-                SketchConstraintDefinitionInput::Equal {
-                    first: members[0].id().clone(),
-                    second: members[1].id().clone(),
-                },
+                read::RelationDecision::Equal([members[0].id.clone(), members[1].id.clone()]),
                 None,
                 members,
             )
@@ -2520,15 +2598,12 @@ fn project_constraint(
             let members = [resolve(first)?, resolve(second)?];
             let parameter =
                 resolve_parameter(constraint, constraint.header.parameter?, parameters)?;
-            let definition = if measures_axis_line(&members, axis_lines) {
-                SketchConstraintDefinitionInput::Native {
-                    native_kind: cadmpeg_core::nonblank_literal!("axis_distance_dimension"),
-                    native_state: Some(u64::from(constraint.header.state.cast_unsigned())),
-                    native_flags: Some(u64::from(constraint.header.content.flags)),
-                    native_properties: std::collections::BTreeMap::new(),
-                    entities: members.iter().map(|entity| entity.id().clone()).collect(),
-                    parameter: Some(parameter),
-                    operands: vec![
+            let decision = if measures_axis_line(&members, axis_lines) {
+                native(
+                    cadmpeg_core::nonblank_literal!("axis_distance_dimension"),
+                    members,
+                    Some(parameter),
+                    vec![
                         native_operand(constraint, cadmpeg_core::nonblank_literal!("first"), first),
                         native_operand(
                             constraint,
@@ -2536,15 +2611,16 @@ fn project_constraint(
                             second,
                         ),
                     ],
-                }
+                    header_flags,
+                )
             } else {
-                SketchConstraintDefinitionInput::DistanceLoci {
-                    first: SketchLocus::Entity(members[0].id().clone()),
-                    second: SketchLocus::Entity(members[1].id().clone()),
+                read::RelationDecision::Distance {
+                    first: members[0].id.clone(),
+                    second: members[1].id.clone(),
                     parameter,
                 }
             };
-            (definition, None, members)
+            (decision, None, members)
         }
         PmDcSketchConstraintKind::Angle {
             first,
@@ -2556,15 +2632,11 @@ fn project_constraint(
             let parameter =
                 resolve_parameter(constraint, constraint.header.parameter?, parameters)?;
             (
-                SketchConstraintDefinitionInput::Native {
-                    native_kind: cadmpeg_core::text::NonBlankString::new("angle_dimension")?,
-                    native_state: Some(u64::from(constraint.header.state.cast_unsigned())),
-                    // The record's own flags hold the supplement selection.
-                    native_flags: Some(u64::from(flags)),
-                    native_properties: std::collections::BTreeMap::new(),
-                    entities: members.iter().map(|entity| entity.id().clone()).collect(),
-                    parameter: Some(parameter),
-                    operands: vec![
+                native(
+                    cadmpeg_core::text::NonBlankString::new("angle_dimension")?,
+                    members,
+                    Some(parameter),
+                    vec![
                         native_operand(constraint, cadmpeg_core::nonblank_literal!("first"), first),
                         native_operand(
                             constraint,
@@ -2572,25 +2644,47 @@ fn project_constraint(
                             second,
                         ),
                     ],
-                },
+                    // The record's own flags hold the supplement selection.
+                    u64::from(flags),
+                ),
                 None,
                 members,
             )
         }
         PmDcSketchConstraintKind::Midpoint { entity, point, .. } => {
             let members = [resolve(point)?, resolve(entity)?];
-            (
-                curve::midpoint_definition(constraint, entity, point, members[0], members[1]),
-                None,
-                members,
-            )
+            let decision =
+                if curve::midpoint_supported(constraint, members[1].curve.planar.as_ref()) {
+                    read::RelationDecision::Midpoint {
+                        point: members[0].id.clone(),
+                        of: members[1].id.clone(),
+                    }
+                } else {
+                    native(
+                        cadmpeg_core::nonblank_literal!("midpoint"),
+                        [members[1], members[0]],
+                        None,
+                        vec![
+                            native_operand(
+                                constraint,
+                                cadmpeg_core::nonblank_literal!("entity"),
+                                entity,
+                            ),
+                            native_operand(
+                                constraint,
+                                cadmpeg_core::nonblank_literal!("point"),
+                                point,
+                            ),
+                        ],
+                        header_flags,
+                    )
+                };
+            (decision, None, members)
         }
         PmDcSketchConstraintKind::Fix { entity } => {
             let member = resolve(entity)?;
             (
-                SketchConstraintDefinitionInput::Fixed {
-                    entity: member.id().clone(),
-                },
+                read::RelationDecision::Fixed(member.id.clone()),
                 None,
                 [member, member],
             )
@@ -2607,13 +2701,10 @@ fn project_constraint(
                 cadmpeg_ir::sketches::SketchCoordinateAxis::U
             };
             (
-                SketchConstraintDefinitionInput::SameCoordinate {
-                    relation: cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
-                        SketchLocus::Entity(members[0].id().clone()),
-                        SketchLocus::Entity(members[1].id().clone()),
-                        axis,
-                    )
-                    .ok()?,
+                read::RelationDecision::SameCoordinate {
+                    first: members[0].id.clone(),
+                    second: members[1].id.clone(),
+                    axis,
                 },
                 None,
                 members,
@@ -2626,10 +2717,7 @@ fn project_constraint(
         } => {
             let members = [resolve(first)?, resolve(second)?];
             (
-                SketchConstraintDefinitionInput::Collinear {
-                    first: members[0].id().clone(),
-                    second: members[1].id().clone(),
-                },
+                read::RelationDecision::Collinear([members[0].id.clone(), members[1].id.clone()]),
                 Some(u32::from(state)),
                 members,
             )
@@ -2644,17 +2732,10 @@ fn project_constraint(
             {
                 return None;
             }
-            let locus = |entity: &SketchEntity| SketchLocus::Entity(entity.id().clone());
             (
-                SketchConstraintDefinitionInput::EqualDistance {
-                    first: cadmpeg_ir::sketches::SketchDistancePair {
-                        first: locus(first[0]),
-                        second: locus(first[1]),
-                    },
-                    second: cadmpeg_ir::sketches::SketchDistancePair {
-                        first: locus(second[0]),
-                        second: locus(second[1]),
-                    },
+                read::RelationDecision::EqualDistance {
+                    first: [first[0].id.clone(), first[1].id.clone()],
+                    second: [second[0].id.clone(), second[1].id.clone()],
                 },
                 None,
                 first,
@@ -2675,10 +2756,10 @@ fn project_constraint(
                 return None;
             }
             (
-                SketchConstraintDefinitionInput::Symmetric {
-                    first: SketchLocus::Entity(members[0].id().clone()),
-                    second: SketchLocus::Entity(members[1].id().clone()),
-                    axis: axis.id().clone(),
+                read::RelationDecision::Symmetric {
+                    first: members[0].id.clone(),
+                    second: members[1].id.clone(),
+                    axis: axis.id.clone(),
                 },
                 None,
                 members,
@@ -2688,25 +2769,36 @@ fn project_constraint(
     if members[0].sketch != members[1].sketch {
         return None;
     }
-    admit!(ctx.charge_entities(1, "project Inventor sketch constraint"));
-    Some(Ok(SketchConstraint {
-        id: SketchConstraintId::mint(format!(
-            "inventor:design:sketch-constraint#{}-{}",
-            constraint.identity.segment_token, constraint.identity.record_ordinal
-        ))
-        .ok()?,
-        sketch: members[0].sketch.clone(),
-        definition: cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(definition).ok()?,
-        name: None,
-        driving: None,
-        active: None,
-        virtual_space: None,
-        visible: None,
+    let native_ref = constraint.id();
+    let id = SketchConstraintId::mint(format!(
+        "inventor:design:sketch-constraint#{}-{}",
+        constraint.identity.segment_token, constraint.identity.record_ordinal
+    ))
+    .ok()?;
+    let sketch = members[0].sketch.clone();
+    let arena = read::arena_constraint(
+        &decision,
         orientation,
-        label_distance: None,
-        label_position: None,
-        metadata: None,
-        native_ref: Some(constraint.id()),
+        id.clone(),
+        sketch.clone(),
+        native_ref.clone(),
+    )?;
+    admit!(ctx.charge_entities(1, "project Inventor sketch constraint"));
+    let axis_distance = matches!(
+        &decision,
+        read::RelationDecision::Native { native_kind, .. }
+            if native_kind.as_str() == "axis_distance_dimension"
+    );
+    Some(Ok(BuiltConstraint {
+        arena,
+        pending: read::PendingConstraint {
+            decision,
+            orientation,
+            id,
+            sketch,
+            native_ref,
+        },
+        axis_distance,
     }))
 }
 
@@ -2798,21 +2890,38 @@ pub(crate) fn project_geometry(
     entity: &PmDcSketchEntity,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Option<SketchGeometry> {
-    project_placed_geometry(entity, entities, &BlockPlacement::IDENTITY)
+    read::arena_geometry(&read_geometry(entity, entities)?)
+}
+
+pub(crate) fn read_geometry(
+    entity: &PmDcSketchEntity,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+) -> Option<read::ReadCurve> {
+    read_placed_geometry(entity, entities, &BlockPlacement::IDENTITY)
 }
 
 /// The solved geometry of an entity, moved by a block placement.
+#[cfg(test)]
 fn project_placed_geometry(
     entity: &PmDcSketchEntity,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
     placement: &BlockPlacement,
 ) -> Option<SketchGeometry> {
+    read::arena_geometry(&read_placed_geometry(entity, entities, placement)?)
+}
+
+/// The curve read from an entity record, moved by a block placement.
+fn read_placed_geometry(
+    entity: &PmDcSketchEntity,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+    placement: &BlockPlacement,
+) -> Option<read::ReadCurve> {
     let resolve_point =
         |token: &str, reference: u32| placement.point(resolve_point(token, reference, entities)?);
     match &entity.kind {
         PmDcSketchEntityKind::Spline { .. } => {
             let Some(mut curve) = spline::resolved_curve(entity, entities) else {
-                return Some(SketchGeometry::native(cadmpeg_core::nonblank_literal!(
+                return Some(read::ReadCurve::native(cadmpeg_core::nonblank_literal!(
                     "spline"
                 )));
             };
@@ -2832,17 +2941,18 @@ fn project_placed_geometry(
                     .ok_or(())
                 })
                 .ok()?;
-            Some(SketchGeometry::nurbs(curve))
+            Some(read::ReadCurve::geometric(
+                cadmpeg_ir::design::ops::sketch::PlanarCurve::Nurbs(curve),
+            ))
         }
-        PmDcSketchEntityKind::MemberCurve { .. } => Some(SketchGeometry::native(
+        PmDcSketchEntityKind::MemberCurve { .. } => Some(read::ReadCurve::native(
             cadmpeg_core::nonblank_literal!("member_curve"),
         )),
-        PmDcSketchEntityKind::Point { position, .. } => Some(
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: neutral_point(placement.point(*position)?),
-            })
-            .ok()?,
-        ),
+        PmDcSketchEntityKind::Point { position, .. } => Some(read::ReadCurve::geometric(
+            cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(
+                cadmpeg_ir::units::FinitePoint2::new(neutral_point(placement.point(*position)?))?,
+            ),
+        )),
         PmDcSketchEntityKind::Line {
             points,
             origin,
@@ -2862,13 +2972,12 @@ fn project_placed_geometry(
             ) {
                 return None;
             }
-            Some(
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: neutral_point(start),
-                    end: neutral_point(end),
-                })
-                .ok()?,
-            )
+            Some(read::ReadCurve::geometric(
+                cadmpeg_ir::design::ops::sketch::PlanarCurve::Line {
+                    start: cadmpeg_ir::units::FinitePoint2::new(neutral_point(start))?,
+                    end: cadmpeg_ir::units::FinitePoint2::new(neutral_point(end))?,
+                },
+            ))
         }
         PmDcSketchEntityKind::Circle {
             points,
@@ -2878,12 +2987,14 @@ fn project_placed_geometry(
             ..
         } => {
             let token = entity.identity.segment_token.as_str();
-            let center = resolve_point(token, center.index())?;
-            let definition = match (curve_ends(points)?, *state) {
-                (CurveEnds::Closed, CIRCLE_STATE_FULL) => SketchGeometryDefinition::Circle {
-                    center: neutral_point(center),
-                    radius: Length::new(radius.get() * 10.0)?,
-                },
+            let center_cm = resolve_point(token, center.index())?;
+            let stored_radius = radius.get();
+            let center = cadmpeg_ir::units::FinitePoint2::new(neutral_point(center_cm))?;
+            let radius = cadmpeg_ir::scalar::PositiveLength::new(stored_radius * 10.0)?;
+            let curve = match (curve_ends(points)?, *state) {
+                (CurveEnds::Closed, CIRCLE_STATE_FULL) => {
+                    cadmpeg_ir::design::ops::sketch::PlanarCurve::Circle { center, radius }
+                }
                 (CurveEnds::Bounded(start, end), CIRCLE_STATE_ARC) => {
                     let start = resolve_point(token, start.index())?;
                     let end = resolve_point(token, end.index())?;
@@ -2893,22 +3004,22 @@ fn project_placed_geometry(
                     } else {
                         (start, end)
                     };
-                    let start_angle = arc_end_angle(center, radius.get(), start)?;
-                    let end_angle = arc_end_angle(center, radius.get(), end)?;
+                    let start_angle = arc_end_angle(center_cm, stored_radius, start)?;
+                    let end_angle = arc_end_angle(center_cm, stored_radius, end)?;
                     let sweep = (end_angle - start_angle).rem_euclid(std::f64::consts::TAU);
                     if sweep == 0.0 {
                         return None;
                     }
-                    SketchGeometryDefinition::Arc {
-                        center: neutral_point(center),
-                        radius: Length::new(radius.get() * 10.0)?,
-                        start_angle: Angle::new(start_angle)?,
-                        end_angle: Angle::new(start_angle + sweep)?,
+                    cadmpeg_ir::design::ops::sketch::PlanarCurve::Arc {
+                        center,
+                        radius,
+                        start: Angle::new(start_angle)?,
+                        end: Angle::new(start_angle + sweep)?,
                     }
                 }
                 _ => return None,
             };
-            SketchGeometry::try_from(definition).ok()
+            Some(read::ReadCurve::geometric(curve))
         }
         PmDcSketchEntityKind::Ellipse {
             center,
@@ -2918,7 +3029,7 @@ fn project_placed_geometry(
             ..
         } => {
             if !curve::closed_ellipse(entity) {
-                return Some(SketchGeometry::native(cadmpeg_core::nonblank_literal!(
+                return Some(read::ReadCurve::native(cadmpeg_core::nonblank_literal!(
                     "ellipse"
                 )));
             }
@@ -2928,20 +3039,22 @@ fn project_placed_geometry(
             if !norm.is_finite() || norm <= f64::EPSILON {
                 return None;
             }
-            Some(
-                SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
-                    center: neutral_point(center),
-                    major_angle: Angle::new(
-                        major_direction[1].get().atan2(major_direction[0].get()),
-                    )?,
-                    radii: cadmpeg_ir::sketches::EllipseRadii {
-                        major_radius: Length::new(major_radius.get() * 10.0)?,
-                        minor_radius: Length::new(minor_radius.get() * 10.0)?,
-                    },
-                    bounds: None,
-                })
-                .ok()?,
-            )
+            let major_angle = Angle::new(major_direction[1].get().atan2(major_direction[0].get()))?;
+            let (sin, cos) =
+                cadmpeg_ir::math::portable::Portable::portable_sin_cos(major_angle.get());
+            let major = cadmpeg_ir::units::UnitVector2::new([cos, sin])?;
+            Some(read::ReadCurve::ellipse(
+                cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse {
+                    center: cadmpeg_ir::units::FinitePoint2::new(neutral_point(center))?,
+                    major,
+                    radii: [
+                        cadmpeg_ir::scalar::PositiveLength::new(major_radius.get() * 10.0)?,
+                        cadmpeg_ir::scalar::PositiveLength::new(minor_radius.get() * 10.0)?,
+                    ],
+                    range: None,
+                },
+                major_angle,
+            ))
         }
         PmDcSketchEntityKind::BlockInstance { .. }
         | PmDcSketchEntityKind::BlockMember { .. }
@@ -3113,11 +3226,17 @@ fn placed_endpoint_refs(
     endpoint_refs
 }
 
-pub(crate) fn project_placement(
+struct PlacementAxes {
+    origin: Point3,
+    normal: Vector3,
+    u_axis: Vector3,
+}
+
+fn placement_axes(
     sketch: &PmDcSketch,
     transforms: &HashMap<(&str, u32), Option<&PmDcTransform>>,
     directions: &HashMap<(&str, u32), Option<&PmDcDirection>>,
-) -> Option<SketchPlacement> {
+) -> Option<PlacementAxes> {
     let transform = transforms
         .get(&(
             sketch.identity.segment_token.as_str(),
@@ -3155,16 +3274,24 @@ pub(crate) fn project_placement(
     {
         return None;
     }
-    SketchPlacement::try_resolved(
-        Point3::new(
+    Some(PlacementAxes {
+        origin: Point3::new(
             matrix[0][3] * 10.0,
             matrix[1][3] * 10.0,
             matrix[2][3] * 10.0,
         ),
         normal,
         u_axis,
-    )
-    .ok()
+    })
+}
+
+pub(crate) fn project_placement(
+    sketch: &PmDcSketch,
+    transforms: &HashMap<(&str, u32), Option<&PmDcTransform>>,
+    directions: &HashMap<(&str, u32), Option<&PmDcDirection>>,
+) -> Option<SketchPlacement> {
+    let axes = placement_axes(sketch, transforms, directions)?;
+    SketchPlacement::try_resolved(axes.origin, axes.normal, axes.u_axis).ok()
 }
 
 fn build_profiles(entities: &[&SketchEntity]) -> Vec<Vec<SketchEntityUse>> {
@@ -3463,26 +3590,26 @@ fn place_block_curves(
     sketch: &SketchId,
     inventory: &SketchInventory,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
-) -> Option<Vec<SketchEntity>> {
+) -> Option<Vec<read::ReadEntity>> {
     let PmDcSketchEntityKind::BlockInstance { placement, .. } = &instance.kind else {
         return None;
     };
     let placement = BlockPlacement::new(placement)?;
-    block_definition_curves(instance, &inventory.entities)
-        .into_iter()
-        .map(|curve| {
-            Some(
-                SketchEntity::new(
-                    block_curve_id(instance, curve)?,
-                    sketch.clone(),
-                    project_placed_geometry(curve, entities, &placement)?,
-                )
-                .with_construction(marks_construction(curve))
-                .with_native_ref(Some(curve.id()))
-                .with_endpoint_refs(placed_endpoint_refs(curve, entities, &placement)),
-            )
-        })
-        .collect()
+    let mut placed = Vec::new();
+    for curve in block_definition_curves(instance, &inventory.entities) {
+        let read_curve = read_placed_geometry(curve, entities, &placement)?;
+        let read_entity = read::ReadEntity {
+            id: block_curve_id(instance, curve)?,
+            sketch: sketch.clone(),
+            curve: read_curve,
+            construction: marks_construction(curve),
+            native_ref: Some(curve.id()),
+            endpoint_refs: placed_endpoint_refs(curve, entities, &placement),
+        };
+        read::arena_entity(&read_entity)?;
+        placed.push(read_entity);
+    }
+    Some(placed)
 }
 
 fn sketch_id(sketch: &PmDcSketch) -> Option<SketchId> {
@@ -3875,6 +4002,7 @@ pub(crate) mod tests {
             )
             .expect("point geometry"),
         );
+        let entity = super::read::entity_read(&entity);
         let entities = std::collections::HashMap::from([(("segment", 0), &entity)]);
         let parameters = std::collections::HashMap::new();
         let arena = DecodeArena::new();
@@ -5180,8 +5308,8 @@ pub(crate) mod tests {
         first: cadmpeg_ir::sketches::SketchGeometryDefinition,
         second: cadmpeg_ir::sketches::SketchGeometryDefinition,
     ) -> bool {
-        let first = test_entity(7, first);
-        let second = test_entity(3, second);
+        let first = super::read::entity_read(&test_entity(7, first));
+        let second = super::read::entity_read(&test_entity(3, second));
         let entities =
             std::collections::HashMap::from([(("segment", 7), &first), (("segment", 3), &second)]);
         let arena = DecodeArena::new();

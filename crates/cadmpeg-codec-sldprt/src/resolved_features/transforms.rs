@@ -817,47 +817,6 @@ fn unique_transform_translation(
     })
 }
 
-/// A sketch entity's marker loci beside the marker kind they are written as.
-///
-/// Minted only by [`sketch_entity_marker_loci`], which returns nothing for an
-/// entity that has no marker loci, so an empty locus list has no spelling.
-pub(super) struct SketchEntityMarkerLoci {
-    kind: SketchInputKind,
-    loci: Vec<(Point2, SketchLocus)>,
-}
-
-impl SketchEntityMarkerLoci {
-    /// The marker kind every locus in this set is written as.
-    pub(super) const fn kind(&self) -> SketchInputKind {
-        self.kind
-    }
-
-    /// The marker loci, at least one.
-    pub(super) fn loci(&self) -> &[(Point2, SketchLocus)] {
-        &self.loci
-    }
-}
-
-/// The marker loci of `entity`, absent when it contributes no marker.
-pub(super) fn sketch_entity_marker_loci(entity: &SketchEntity) -> Option<SketchEntityMarkerLoci> {
-    let kind = match entity.geometry.definition() {
-        SketchGeometryDefinition::Point { .. } => SketchInputKind::Point,
-        SketchGeometryDefinition::Arc { .. } => SketchInputKind::Arc,
-        SketchGeometryDefinition::Line { .. }
-        | SketchGeometryDefinition::ReferenceLine { .. }
-        | SketchGeometryDefinition::Circle { .. }
-        | SketchGeometryDefinition::Ellipse { .. }
-        | SketchGeometryDefinition::Hyperbola { .. }
-        | SketchGeometryDefinition::Parabola { .. }
-        | SketchGeometryDefinition::Nurbs { .. }
-        | SketchGeometryDefinition::ExternalReference { .. }
-        | SketchGeometryDefinition::Native { .. }
-        | SketchGeometryDefinition::Text { .. } => SketchInputKind::LineOrCircle,
-    };
-    let loci = sketch_entity_loci(entity);
-    (!loci.is_empty()).then_some(SketchEntityMarkerLoci { kind, loci })
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum SketchLocusRole {
     Entity,
@@ -889,23 +848,6 @@ impl SketchLocusRole {
     pub(super) fn matches(self, locus: &SketchLocus) -> bool {
         self == Self::of_locus(locus)
     }
-}
-
-pub(super) fn sketch_entity_loci(entity: &SketchEntity) -> Vec<(Point2, SketchLocus)> {
-    sketch_entity_locus_points(entity)
-        .into_iter()
-        .flatten()
-        .map(|(point, role)| {
-            let id = entity.id().clone();
-            let locus = match role {
-                SketchLocusRole::Entity => SketchLocus::Entity(id),
-                SketchLocusRole::Start => SketchLocus::Start(id),
-                SketchLocusRole::End => SketchLocus::End(id),
-                SketchLocusRole::Center => SketchLocus::Center(id),
-            };
-            (point, locus)
-        })
-        .collect()
 }
 
 pub(super) fn sketch_entity_locus_points(

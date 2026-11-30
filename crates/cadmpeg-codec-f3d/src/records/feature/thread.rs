@@ -449,10 +449,6 @@ impl DesignThreadAngle {
     }
 }
 
-fn default_thread_angle() -> f64 {
-    DesignThreadAngle::SIXTY.degrees()
-}
-
 impl Serialize for DesignThreadConstruction {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let nominal_size = self
@@ -480,9 +476,8 @@ impl Serialize for DesignThreadConstruction {
         };
         let mut fields = serializer.serialize_struct(
             "DesignThreadConstructionWire",
-            12 + if trailing_reference.is_some() { 2 } else { 0 }
-                + usize::from(self.extended.is_some())
-                + usize::from(!self.angle.is_sixty()),
+            13 + if trailing_reference.is_some() { 2 } else { 0 }
+                + usize::from(self.extended.is_some()),
         )?;
         fields.serialize_field("form", &form)?;
         fields.serialize_field("designation_offset", &self.designation_offset)?;
@@ -495,9 +490,7 @@ impl Serialize for DesignThreadConstruction {
         fields.serialize_field("pitch", &self.pitch.get())?;
         fields.serialize_field("pitch_diameter", &self.diameters.pitch())?;
         fields.serialize_field("modeled", &self.modeled)?;
-        if !self.angle.is_sixty() {
-            fields.serialize_field("angle", &self.angle.degrees())?;
-        }
+        fields.serialize_field("angle", &self.angle.degrees())?;
         if let Some(reference) = trailing_reference {
             fields.serialize_field("trailing_reference_record_index", &reference.value.get())?;
             fields.serialize_field("trailing_reference_offset", &reference.offset)?;
@@ -554,7 +547,6 @@ struct DesignThreadConstructionWire {
     /// Whether the body geometry contains the helical form.
     modeled: bool,
     /// Thread profile angle between the flanks, in degrees.
-    #[serde(default = "default_thread_angle")]
     angle: f64,
     /// Record named by the reference-bearing compact trailer.
     #[serde(

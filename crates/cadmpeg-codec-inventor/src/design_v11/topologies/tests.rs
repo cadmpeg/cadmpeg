@@ -108,6 +108,7 @@ fn project_part(ir: &mut CadIr) {
         &crate::feature::FeatureInventory::default(),
         &sketches,
         super::super::ParameterRecords::default(),
+        super::super::Reads::EMPTY,
         &mut losses,
     )
     .expect("projection");
@@ -203,10 +204,11 @@ fn a_native_operation_leaves_its_input_state_omitted() {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     super::super::project_history(&ctx, &mut ir, &BTreeMap::default(), false).expect("history");
-    super::super::operations::project(&ctx, &mut ir, &mut Vec::new()).expect("operations");
+    super::super::operations::project(&ctx, &mut ir, &[], &[], &mut Vec::new())
+        .expect("operations");
     assert!(matches!(
         ir.design.features[0].definition.operation,
-        FeatureOperation::Native { .. }
+        FeatureOperation::Unresolved { .. }
     ));
     restate(&ctx, &mut ir, &BTreeSet::new()).expect("restate");
     assert!(ir.model.restated().get(STATE).is_none());
@@ -279,7 +281,7 @@ fn restate_part(ir: &mut CadIr, properties: &[&str]) {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     super::super::project_history(&ctx, ir, &BTreeMap::default(), false).expect("history");
-    super::super::operations::project(&ctx, ir, &mut Vec::new()).expect("operations");
+    super::super::operations::project(&ctx, ir, &[], &[], &mut Vec::new()).expect("operations");
     assert!(matches!(
         ir.design.features[1].definition.operation,
         FeatureOperation::Fillet(_)

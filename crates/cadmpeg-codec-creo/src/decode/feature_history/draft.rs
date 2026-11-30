@@ -5,13 +5,12 @@ use super::super::holes::counterbore::{
     counterbore_axis_placement, counterbore_dimensions, counterbore_directed_placement,
 };
 use super::super::holes::drilled::{
-    simple_drilled_hole_axis_placement, simple_drilled_hole_dimensions,
+    is_counterbore_hole, simple_drilled_hole_axis_placement, simple_drilled_hole_dimensions,
     simple_drilled_hole_envelope_spans, simple_drilled_hole_placement, simple_drilled_hole_recipe,
-    stepped_hole_form,
 };
 use super::super::holes::placement::hole_placement;
 use super::super::holes::sweep::{
-    circular_sweep_feature_definition, circular_sweep_geometry, compact_simple_hole_cylinder_id,
+    circular_sweep_geometry, circular_sweep_operation, compact_simple_hole_cylinder_id,
     compact_simple_hole_geometry, extrusion_extent_and_direction, simple_hole_geometry,
 };
 use super::super::sketch::equations_coordinate::approximately_equal;
@@ -26,24 +25,20 @@ use super::super::sweep::planes::{
 };
 use super::super::uniqueness::{
     exactly_one, unique_feature_datum_plane, unique_feature_definition_for_transform,
-    unique_feature_profile_ref, unique_feature_section_transform, unique_owned_feature_definition,
+    unique_feature_section_transform, unique_owned_feature_definition,
 };
-use super::axes::{
-    feature_revolution_axis_for_transfer, model_feature_ids, section_profile_ref,
-    unresolved_feature_profile_ref,
-};
+use super::axes::{model_feature_ids, section_profile_ref};
 use super::knit::{
     draft_neutral_plane_selection, feature_result_surface_ids_by_feature,
-    feature_surface_transitions, filled_surface_feature_definition, generated_surface_face_refs,
-    knit_surface_feature_definition, thicken_plane_offset,
+    feature_surface_transitions, fill_operation, generated_surface_face_refs, merge_operation,
+    thicken_plane_offset,
 };
 use super::named::{
-    extrude_feature_definition_with_profile, named_or_referenced_feature_definition,
-    reference_named_feature_definition, unresolved_extrude_extent,
+    extrude_operation, named_or_referenced_operation, reference_named_operation, revolve_operation,
 };
 use super::outputs::{
-    feature_parameters, feature_reference_name, schema_operation_kind,
-    section_definition_for_history_feature, sweep_output_kind, sweep_solid, CommaList,
+    feature_reference_name, schema_operation_kind, section_definition_for_history_feature,
+    sweep_output_kind, sweep_solid, CommaList,
 };
 use super::round::{chamfer_constant_distance, round_constant_radius};
 use super::selections::feature_edge_selection;
@@ -51,29 +46,24 @@ use crate::container::ContainerScan;
 use crate::decode::analytic::planes::{
     placed_plane_surfaces, placed_planes, reconciled_model_plane,
 };
+use crate::decode::feature_record::FeatureRecord;
+use crate::decode::operation::{
+    Chamfer, CoordinateFrame, Edges, Effect, Extrude, ExtrudeExtent, Faces, Hole, HoleForm,
+    HolePlacement, Operation, PlaneFrame, Profile, Revolve, Round, Thicken,
+};
 use crate::decode::sketch_transfer::recipe::{
-    feature_recipe, feature_recipe_effect, feature_revolution_extent,
-    feature_section_sweep_semantics_conflict, FeatureSchemaClasses,
+    feature_recipe, feature_recipe_effect, feature_section_sweep_semantics_conflict,
+    FeatureSchemaClasses,
 };
 use crate::feature::schema::SchemaClass;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::edge_treatments::{ChamferSpec, RadiusSpec};
-use cadmpeg_ir::features::extents::{ExtrudeExtent, LinearTermination};
-use cadmpeg_ir::features::holes::{HoleBottom, HoleForm, HoleKind, HolePlacement};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::revolve::{PartialRevolveConstruction, RevolveConstruction};
-use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
-use cadmpeg_ir::features::{
-    FeatureDefinition as IrFeatureDefinition, FeatureOperation as IrFeatureOperation,
-    UnresolvedFamily,
-};
+use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveLength};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The tolerance a feature definition's `local_sys` parameter frame is written to.
@@ -84,16 +74,16 @@ use std::collections::{BTreeMap, BTreeSet};
 /// This bound gates both: each pairwise dot against zero, and the determinant against one.
 /// `placement.rs` reads the same record at the same value under `EPS_PLACEMENT_EXACT_GEOMETRY`.
 ///
-/// `FeatureDatumPlaneFrame::new` and `FeatureCoordinateFrame::new` restate these conditions at
+/// [`PlaneFrame::new`] and [`CoordinateFrame::new`] restate these conditions at
 /// `1.0e-9`, in the one-sided determinant form used below, so this narrower bound is what
 /// decides which matrices become a datum plane or a coordinate system.
 const EPS_FEATURE_LOCAL_SYSTEM_ORTHOGONAL: f64 = 1.0e-12;
 
-pub(super) fn thicken_feature_definition(
+pub(super) fn thicken_operation(
     scan: &ContainerScan,
     ir: &CadIr,
     feature_id: u32,
-) -> Result<IrFeatureDefinition, cadmpeg_core::CodecError> {
+) -> Result<Operation, cadmpeg_core::CodecError> {
     let transitions = feature_surface_transitions(
         feature_id,
         &scan.features.entity_tables,
@@ -123,19 +113,22 @@ pub(super) fn thicken_feature_definition(
                 .iter()
                 .any(|candidate| candidate.id == *face)
         }) {
-            FaceSelection::Resolved { faces, native }
+            Faces::Current {
+                entities: faces,
+                native,
+            }
         } else if let Some(faces) = generated_surface_face_refs(
             &source_ids,
             &scan.surfaces.rows,
             &result_surface_ids,
             &available_features,
         )? {
-            FaceSelection::generated(faces, native.clone()).unwrap_or(FaceSelection::Native(native))
+            Faces::generated(faces, native)
         } else {
-            FaceSelection::Native(native)
+            Faces::Native(native)
         }
     } else {
-        FaceSelection::Unresolved
+        Faces::Unread
     };
     let offset = match transitions.as_deref() {
         Some(transitions) => {
@@ -143,11 +136,7 @@ pub(super) fn thicken_feature_definition(
         }
         None => None,
     };
-    Ok(IrFeatureDefinition::Operation(IrFeatureOperation::thicken(
-        faces,
-        offset.and_then(|(magnitude, _)| cadmpeg_ir::scalar::PositiveLength::new(magnitude)),
-        offset.map(|(_, side)| side),
-    )))
+    Ok(Operation::Thicken(Thicken { faces, offset }))
 }
 
 fn hole_face_selection(
@@ -157,7 +146,7 @@ fn hole_face_selection(
     surface_id: u32,
     result_surface_ids: &BTreeMap<u32, Vec<u32>>,
     available_features: &BTreeSet<cadmpeg_ir::features::FeatureId>,
-) -> Result<FaceSelection, cadmpeg_core::CodecError> {
+) -> Result<Faces, cadmpeg_core::CodecError> {
     let native = format!("creo:visibgeom:surface#{surface_id}");
     let candidate_id = format!("creo:visibgeom:face#{surface_id}");
     let resolved = ir
@@ -170,13 +159,16 @@ fn hole_face_selection(
             FaceId::mint(candidate_id.clone()).map_err(cadmpeg_core::CodecError::malformed)?;
         drop(candidate_id);
         let faces = vec![face];
-        return Ok(FaceSelection::Resolved { faces, native });
+        return Ok(Faces::Current {
+            entities: faces,
+            native,
+        });
     }
     drop(candidate_id);
     if crate::surface::unique_surface_row(&scan.surfaces.rows, surface_id)
         .is_some_and(|row| row.feature_id == feature_id)
     {
-        return Ok(FaceSelection::Native(native));
+        return Ok(Faces::Native(native));
     }
     if let Some(faces) = generated_surface_face_refs(
         &[surface_id],
@@ -184,20 +176,9 @@ fn hole_face_selection(
         result_surface_ids,
         available_features,
     )? {
-        return Ok(FaceSelection::generated(faces, native.clone())
-            .unwrap_or(FaceSelection::Native(native)));
+        return Ok(Faces::generated(faces, native));
     }
-    Ok(FaceSelection::Native(native))
-}
-
-fn admitted_hole_placements(
-    candidates: impl IntoIterator<Item = HolePlacement>,
-) -> Vec<HolePlacement> {
-    let mut placements = Vec::new();
-    for placement in candidates {
-        placements.push(placement);
-    }
-    placements
+    Ok(Faces::Native(native))
 }
 
 pub(super) fn linear_extrusion_extent_and_direction(
@@ -268,7 +249,56 @@ pub(super) fn linear_extrusion_extent_and_direction(
     Ok(extent)
 }
 
-pub(in super::super) fn schema_feature_definition(
+fn section_datum_frame(
+    features: &crate::container::FeatureScan,
+    feature_id: u32,
+) -> Option<PlaneFrame> {
+    let owner_id = feature_id.checked_sub(1)?;
+    let plane_id = feature_id.checked_add(1)?;
+    let mut operations = features.operations.iter().collect::<Vec<_>>();
+    operations.sort_by_key(|operation| operation.offset);
+    exactly_one(operations.windows(2).filter(|pair| {
+        pair[0].feature_id == owner_id
+            && pair[0].offset < pair[1].offset
+            && pair[0].recipe.resolved().is_some()
+            && pair[1].feature_id == feature_id
+            && pair[1].recipe.resolved().is_none()
+    }))?;
+    let definition = exactly_one(features.definitions.iter().filter(|definition| {
+        definition
+            .section_3d
+            .as_ref()
+            .is_some_and(|section| section.sketch_plane_entity_id == Some(plane_id))
+    }))?;
+    if definition.identity.owner_feature_id() != Some(owner_id) {
+        return None;
+    }
+    let table = exactly_one(
+        features
+            .entity_tables
+            .iter()
+            .filter(|table| table.feature_id == feature_id),
+    )?;
+    if table.table_class_id != 29
+        || table.entries.len() != 1
+        || table.entries[0].entity_id != plane_id
+    {
+        return None;
+    }
+    let section = definition.section_3d.as_ref()?;
+    let transform = unique_feature_section_transform(
+        &features.section_transforms,
+        definition.identity.id(),
+        section.offset,
+    )?;
+    PlaneFrame::new(
+        Point3::from(transform.origin()),
+        transform.normal_vector(),
+        transform.u_axis_vector(),
+    )
+}
+
+pub(in super::super) fn schema_operation(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     ir: &CadIr,
@@ -276,17 +306,17 @@ pub(in super::super) fn schema_feature_definition(
     feature_id: u32,
     schema_class: Option<SchemaClass>,
     kind: &str,
-) -> Result<IrFeatureDefinition, cadmpeg_core::CodecError> {
+) -> Result<Operation, cadmpeg_core::CodecError> {
     if numbered_feature_name_has_family(kind, "Fill") {
-        return Ok(filled_surface_feature_definition(scan, ir, feature_id));
+        return Ok(fill_operation(scan, source_carriers, feature_id));
     }
     if numbered_feature_name_has_family(kind, "Thicken") {
-        return thicken_feature_definition(scan, ir, feature_id);
+        return thicken_operation(scan, ir, feature_id);
     }
     if numbered_feature_name_has_family(kind, "Merge") {
-        return knit_surface_feature_definition(scan, feature_id);
+        return merge_operation(scan, feature_id);
     }
-    if let Some(definition) = reference_named_feature_definition(kind) {
+    if let Some(definition) = reference_named_operation(kind) {
         return Ok(definition);
     }
     if schema_class == Some(SchemaClass::Section) {
@@ -307,40 +337,33 @@ pub(in super::super) fn schema_feature_definition(
             None => None,
         };
         let sketch = match definition {
-            Some(definition) => model_sketch_id(scan, definition).filter(|sketch| {
-                ir.model
-                    .sketches
-                    .iter()
-                    .any(|candidate| candidate.id == *sketch)
-            }),
+            Some(definition) => model_sketch_id(scan, definition)
+                .filter(|sketch| source_carriers.section(sketch).is_some()),
             None => None,
         };
-        return Ok(IrFeatureDefinition::Operation(IrFeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(sketch),
-        }));
+        return Ok(Operation::Sketch(sketch));
     }
     if schema_class == Some(SchemaClass::Hole) {
-        let stepped_form = stepped_hole_form(
+        let counterbore = is_counterbore_hole(
             feature_id,
             &scan.features.entity_tables,
             &scan.surfaces.rows,
         );
-        let stepped_dimensions = if stepped_form == Some(HoleForm::Counterbore) {
+        let stepped_dimensions = if counterbore {
             counterbore_dimensions(scan, ir, feature_id)
         } else {
             None
         };
-        let stepped_directed = if stepped_form == Some(HoleForm::Counterbore) {
+        let stepped_directed = if counterbore {
             counterbore_directed_placement(scan, ir, source_carriers, feature_id)?
         } else {
             None
         };
-        let stepped_axis =
-            if stepped_form == Some(HoleForm::Counterbore) && stepped_directed.is_none() {
-                counterbore_axis_placement(scan, ir, feature_id)
-            } else {
-                None
-            };
+        let stepped_axis = if counterbore && stepped_directed.is_none() {
+            counterbore_axis_placement(scan, ir, feature_id)
+        } else {
+            None
+        };
         let drilled_recipe = simple_drilled_hole_recipe(
             feature_id,
             &scan.features.entity_tables,
@@ -412,26 +435,22 @@ pub(in super::super) fn schema_feature_definition(
                 &available_features,
             )
         };
-        let (face, position, direction, diameter, extent, bottom) = solved.map_or_else(
+        let (entry, position, direction, diameter, depth, flat_bottom) = solved.map_or_else(
             || {
                 stepped_directed.map_or_else(
                     || {
                         placement.map_or_else(
                             || {
                                 drilled_placement.map_or(
-                                    (None, None, None, None, None, None),
+                                    (None, None, None, None, None, false),
                                     |(position, direction)| {
                                         (
                                             None,
-                                            cadmpeg_ir::features::geometry::FinitePoint3::new(
-                                                position,
-                                            ),
-                                            cadmpeg_ir::features::geometry::FeatureDirection3::new(
-                                                direction,
-                                            ),
+                                            FinitePoint3::new(position),
+                                            FeatureDirection3::new(direction),
                                             None,
                                             None,
-                                            None,
+                                            false,
                                         )
                                     },
                                 )
@@ -440,12 +459,10 @@ pub(in super::super) fn schema_feature_definition(
                                 (
                                     Some(face_selection(entry_surface_id)),
                                     None,
-                                    cadmpeg_ir::features::geometry::FeatureDirection3::new(
-                                        Vector3::from(direction),
-                                    ),
+                                    FeatureDirection3::new(Vector3::from(direction)),
                                     None,
                                     Some(extent),
-                                    None,
+                                    false,
                                 )
                             },
                         )
@@ -458,11 +475,11 @@ pub(in super::super) fn schema_feature_definition(
                      }| {
                         (
                             entry_surface_id.map(face_selection),
-                            cadmpeg_ir::features::geometry::FinitePoint3::new(position),
-                            cadmpeg_ir::features::geometry::FeatureDirection3::new(direction),
+                            FinitePoint3::new(position),
+                            FeatureDirection3::new(direction),
                             None,
                             Some(extent),
-                            None,
+                            false,
                         )
                     },
                 )
@@ -471,33 +488,28 @@ pub(in super::super) fn schema_feature_definition(
                 (
                     hole.entry_surface_id.map(face_selection),
                     Some(hole.geometry.origin()),
-                    Some(cadmpeg_ir::features::geometry::FeatureDirection3::from(
-                        *hole.geometry.frame().axis(),
-                    )),
+                    Some(FeatureDirection3::from(*hole.geometry.frame().axis())),
                     Length::new(2.0 * hole.geometry.radius().get()),
                     Some(hole.extent),
-                    Some(HoleBottom::Flat),
+                    true,
                 )
             },
         );
-        let face = face.transpose()?;
+        let entry = entry.transpose()?;
         let drilled_dimensions =
             drilled_dimensions.filter(|(drilled_diameter, _, drilled_depth)| {
                 !simple_form
-                    && stepped_form.is_none()
+                    && !counterbore
                     && stepped_dimensions.is_none()
                     && diameter.as_ref().is_none_or(|diameter| {
                         (FiniteReal::new(diameter.get()))
                             .zip(FiniteReal::new(*drilled_diameter))
                             .is_some_and(|(first, second)| approximately_equal(first, second))
                     })
-                    && extent.as_ref().is_none_or(|extent| {
-                        matches!(extent, LinearTermination::Blind { length }
-                        if (FiniteReal::new(length.get())).zip(
-                            FiniteReal::new(*drilled_depth)
-                        ).is_some_and(
-                            |(first, second)| approximately_equal(first, second)
-                        ))
+                    && depth.as_ref().is_none_or(|depth: &NonZeroLength| {
+                        FiniteReal::new(depth.get())
+                            .zip(FiniteReal::new(*drilled_depth))
+                            .is_some_and(|(first, second)| approximately_equal(first, second))
                     })
             });
         let drilled_axis = if drilled_placement.is_none() {
@@ -510,7 +522,7 @@ pub(in super::super) fn schema_feature_definition(
         } else {
             None
         };
-        let placement_candidates = position
+        let placements = position
             .zip(direction)
             .map(|(position, direction)| HolePlacement::Directed {
                 position,
@@ -518,128 +530,57 @@ pub(in super::super) fn schema_feature_definition(
             })
             .into_iter()
             .chain(stepped_axis)
-            .chain(drilled_axis);
-        let placements = admitted_hole_placements(placement_candidates);
-        return Ok(IrFeatureDefinition::Operation(IrFeatureOperation::Hole {
-            profile: None,
-            profile_filter: None,
-            face,
-            direction: None,
-            placements: (!placements.is_empty()).then_some(placements),
-            shape: cadmpeg_ir::features::holes::HoleShape::new(
-                cadmpeg_ir::features::holes::HoleConstruction::Form {
-                    kind: match (
-                        drilled_dimensions,
-                        simple_form,
-                        stepped_form,
-                        stepped_dimensions,
-                    ) {
-                        (Some((_, drill_point_angle, _)), false, None, None) => {
-                            cadmpeg_ir::scalar::InteriorAngle::new(drill_point_angle)
-                                .map_or(HoleKind::Unresolved(None), |drill_point_angle| {
-                                    HoleKind::SimpleDrilled { drill_point_angle }
-                                })
-                        }
-                        (None, true, None, None) => HoleKind::Simple,
-                        (_, _, Some(HoleForm::Counterbore), dimensions) if dimensions.is_some() => {
-                            match (
-                                dimensions.and_then(|(_, diameter, _)| {
-                                    cadmpeg_ir::scalar::PositiveLength::new(diameter)
-                                }),
-                                dimensions.and_then(|(_, _, depth)| {
-                                    cadmpeg_ir::scalar::PositiveLength::new(depth)
-                                }),
-                            ) {
-                                (Some(diameter), Some(depth)) => {
-                                    HoleKind::Counterbore { diameter, depth }
-                                }
-                                (Some(diameter), None) => HoleKind::PartialCounterbore(
-                                    cadmpeg_ir::features::holes::PartialPair::First(diameter),
-                                ),
-                                (None, Some(depth)) => HoleKind::PartialCounterbore(
-                                    cadmpeg_ir::features::holes::PartialPair::Second(depth),
-                                ),
-                                (None, None) => HoleKind::Unresolved(Some(HoleForm::Counterbore)),
-                            }
-                        }
-                        (_, _, form, _) => HoleKind::Unresolved(form),
-                    },
-                    specification: None,
-                },
-                None,
-                diameter
-                    .or_else(|| {
-                        drilled_dimensions.and_then(|(diameter, _, _)| Length::new(diameter))
-                    })
-                    .or_else(|| {
-                        stepped_dimensions.and_then(|(diameter, _, _)| Length::new(diameter))
-                    })
-                    .and_then(|diameter| {
-                        cadmpeg_ir::scalar::PositiveLength::try_from(diameter).ok()
-                    }),
-            )
-            .map_err(cadmpeg_core::CodecError::malformed)?,
-
-            extent: extent.or_else(|| {
-                drilled_dimensions
-                    .and_then(|(_, _, depth)| cadmpeg_ir::scalar::NonZeroLength::new(depth))
-                    .map(|length| LinearTermination::Blind { length })
-            }),
-            bottom,
-            taper_angle: None,
-            allow_multi_profile_faces: None,
+            .chain(drilled_axis)
+            .collect();
+        let form = match (
+            drilled_dimensions,
+            simple_form,
+            counterbore,
+            stepped_dimensions,
+        ) {
+            (Some((_, point_angle, _)), false, false, None) => InteriorAngle::new(point_angle)
+                .map_or(HoleForm::Unread, |point_angle| HoleForm::Drilled {
+                    point_angle,
+                }),
+            (None, true, false, None) => HoleForm::Simple,
+            (_, _, true, dimensions) => HoleForm::Counterbore {
+                diameter: dimensions.and_then(|(_, diameter, _)| PositiveLength::new(diameter)),
+                depth: dimensions.and_then(|(_, _, depth)| PositiveLength::new(depth)),
+            },
+            (_, _, false, _) => HoleForm::Unread,
+        };
+        let diameter = diameter
+            .or_else(|| drilled_dimensions.and_then(|(diameter, _, _)| Length::new(diameter)))
+            .or_else(|| stepped_dimensions.and_then(|(diameter, _, _)| Length::new(diameter)))
+            .and_then(|diameter| PositiveLength::try_from(diameter).ok());
+        return Ok(Operation::Hole(Hole {
+            entry,
+            placements,
+            form,
+            diameter,
+            depth: depth
+                .or_else(|| drilled_dimensions.and_then(|(_, _, depth)| NonZeroLength::new(depth))),
+            flat_bottom,
         }));
     }
     if schema_class == Some(SchemaClass::Round) {
-        let radius = round_constant_radius(ctx, scan, ir, source_carriers, feature_id)?
-            .and_then(cadmpeg_ir::scalar::PositiveLength::new)
-            .map_or_else(
-                || RadiusSpec::Unresolved { form: None },
-                |radius| RadiusSpec::Constant { radius },
-            );
-        return Ok(IrFeatureDefinition::Operation(IrFeatureOperation::Fillet {
-            groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(
-                cadmpeg_ir::features::edge_treatments::FilletGroup {
-                    edges: feature_edge_selection(scan, ir, feature_id)?
-                        .unwrap_or(EdgeSelection::Unresolved),
-                    radius,
-                    tangency_weight: None,
-                },
-            ),
+        return Ok(Operation::Round(Round {
+            edges: feature_edge_selection(scan, ir, feature_id)?.unwrap_or(Edges::Unread),
+            radius: round_constant_radius(ctx, scan, ir, source_carriers, feature_id)?
+                .and_then(PositiveLength::new),
         }));
     }
     if schema_class == Some(SchemaClass::Chamfer) {
-        return Ok(IrFeatureDefinition::Operation(
-            IrFeatureOperation::Chamfer {
-                groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(
-                    cadmpeg_ir::features::edge_treatments::ChamferGroup {
-                        edges: feature_edge_selection(scan, ir, feature_id)?
-                            .unwrap_or(EdgeSelection::Unresolved),
-                        spec: chamfer_constant_distance(scan, ir, source_carriers, feature_id)?
-                            .and_then(cadmpeg_ir::scalar::PositiveLength::new)
-                            .map_or_else(
-                                || ChamferSpec::Unresolved { form: None },
-                                |distance| ChamferSpec::Distance { distance },
-                            ),
-                    },
-                ),
-                flip_direction: false,
-            },
-        ));
+        return Ok(Operation::Chamfer(Chamfer {
+            edges: feature_edge_selection(scan, ir, feature_id)?.unwrap_or(Edges::Unread),
+            distance: chamfer_constant_distance(scan, ir, source_carriers, feature_id)?
+                .and_then(PositiveLength::new),
+        }));
     }
     if schema_class == Some(SchemaClass::Draft) {
-        let neutral_plane = draft_neutral_plane_selection(scan, feature_id);
-        let anchor = cadmpeg_ir::features::direct_edit::DraftAnchor::NeutralPlane {
-            plane: neutral_plane,
-            pull: None,
-        };
-        return Ok(IrFeatureDefinition::Operation(IrFeatureOperation::Draft {
-            faces: FaceSelection::Unresolved,
-            anchor,
-            angle: None,
-            outward: None,
-            second_side: None,
-        }));
+        return Ok(Operation::Draft {
+            neutral: draft_neutral_plane_selection(scan, feature_id),
+        });
     }
     let recipe = feature_recipe(scan, feature_id);
     let generic_sweep_without_recipe = matches!(kind, "Protrusion" | "Cut") && recipe.is_none();
@@ -658,161 +599,56 @@ pub(in super::super) fn schema_feature_definition(
                     },
                 );
             let profile = match definition {
-                Some(definition) => {
-                    section_profile_ref(ir, feature_sketch_record_id_in_scan(scan, definition))
-                }
-                None => unresolved_feature_profile_ref(feature_id),
+                Some(definition) => section_profile_ref(
+                    source_carriers,
+                    feature_sketch_record_id_in_scan(scan, definition),
+                ),
+                None => Profile::Unread,
             };
             let output_kind = sweep_output_kind(scan, ir, "extrusion", feature_id);
-            return Ok(circular_sweep_feature_definition(
+            return Ok(circular_sweep_operation(
                 profile,
                 &sweep,
                 section_sweep_boolean_operation(
                     feature_recipe_effect(scan, feature_id),
                     kind,
                     output_kind.is_some(),
-                    preceding_features_establish_body(ir),
+                    preceding_features_establish_body(source_carriers.features()),
                 ),
                 sweep_solid(output_kind),
             ));
         }
     }
     if recipe == Some(crate::feature::operations::FeatureRecipeKind::Revolve) {
-        let extent = feature_revolution_extent(scan, feature_id);
-        let profile = unique_feature_profile_ref(scan, ir, feature_id);
-        let axis = feature_revolution_axis_for_transfer(
-            ctx,
-            scan,
-            ir,
-            source_carriers,
-            feature_id,
-            extent.as_ref(),
-        )?;
         let output_kind = sweep_output_kind(scan, ir, "revolution", feature_id);
-        let profile = profile.and_then(|profile| match profile {
-            cadmpeg_ir::features::profiles::ProfileRef::Planar(profile) => Some(profile),
-            _ => None,
-        });
-        let solid = sweep_solid(output_kind);
-        return Ok(IrFeatureDefinition::Operation(
-            IrFeatureOperation::Revolve {
-                construction: match (profile, axis, extent) {
-                    (None, axis, extent) => {
-                        RevolveConstruction::Unresolved(PartialRevolveConstruction::Profile {
-                            axis,
-                            extent,
-                            solid,
-                            face_maker: None,
-                            fuse_order: None,
-                            allow_multi_profile_faces: None,
-                        })
-                    }
-                    (Some(profile), None, extent) => {
-                        RevolveConstruction::Unresolved(PartialRevolveConstruction::Axis {
-                            profile,
-                            extent,
-                            solid,
-                            face_maker: None,
-                            fuse_order: None,
-                            allow_multi_profile_faces: None,
-                        })
-                    }
-                    (Some(profile), Some(axis), None) => {
-                        RevolveConstruction::Unresolved(PartialRevolveConstruction::Extent {
-                            profile,
-                            axis,
-                            solid,
-                            face_maker: None,
-                            fuse_order: None,
-                            allow_multi_profile_faces: None,
-                        })
-                    }
-                    (Some(profile), Some(axis), Some(extent)) => RevolveConstruction::Resolved {
-                        profile,
-                        axis,
-                        extent,
-                        solid,
-                        face_maker: None,
-                        fuse_order: None,
-                        allow_multi_profile_faces: None,
-                    },
-                },
-                op: section_sweep_boolean_operation(
-                    feature_recipe_effect(scan, feature_id),
-                    kind,
-                    output_kind.is_some(),
-                    preceding_features_establish_body(ir),
-                ),
-            },
-        ));
+        let effect = section_sweep_boolean_operation(
+            feature_recipe_effect(scan, feature_id),
+            kind,
+            output_kind.is_some(),
+            preceding_features_establish_body(source_carriers.features()),
+        );
+        return revolve_operation(ctx, scan, ir, source_carriers, feature_id, effect);
     }
     if (!generic_sweep_without_recipe
         && !feature_section_sweep_semantics_conflict(scan, feature_id)
         && section_sweep_allows_linear_extrusion(schema_class, recipe))
         || feature_is_sheet_extrusion(scan, feature_id)
     {
-        let mut transforms = scan
-            .features
-            .section_transforms
-            .iter()
-            .filter(|transform| transform.feature_id == Some(feature_id));
-        let first = transforms.next();
-        let unique_transform = transforms.next().is_none().then_some(first);
-        let definition = match unique_transform {
-            Some(Some(transform)) => {
-                unique_feature_definition_for_transform(&scan.features.definitions, transform)
-            }
-            Some(None) => unique_owned_feature_definition(&scan.features.definitions, feature_id),
-            None => None,
-        };
-        let profile = definition.map(|definition| {
-            section_profile_ref(ir, feature_sketch_record_id_in_scan(scan, definition))
-        });
         let output_kind = sweep_output_kind(scan, ir, "extrusion", feature_id);
-        let op = section_sweep_boolean_operation(
+        let effect = section_sweep_boolean_operation(
             feature_recipe_effect(scan, feature_id),
             kind,
             output_kind.is_some(),
-            preceding_features_establish_body(ir),
+            preceding_features_establish_body(source_carriers.features()),
         );
-        let extent_and_direction =
-            linear_extrusion_extent_and_direction(scan, ir, source_carriers, feature_id)?;
-        let construction = extent_and_direction
-            .map(|(extent, direction)| (Some(Vector3::from(direction)), extent));
-        let (direction, extent) = construction.unwrap_or((None, unresolved_extrude_extent()));
-        let profile = match profile {
-            Some(profile) => profile,
-            None => unresolved_feature_profile_ref(feature_id),
-        };
-        return Ok(IrFeatureDefinition::Operation(
-            IrFeatureOperation::Extrude {
-                profile,
-                direction: direction.map_or(
-                    cadmpeg_ir::features::extents::ExtrudeDirection::ProfileNormal {},
-                    |vector| {
-                        cadmpeg_ir::features::geometry::FeatureDirection3::new(vector).map_or(
-                            cadmpeg_ir::features::extents::ExtrudeDirection::Unresolved {},
-                            |vector| cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-                                vector,
-                                source: None,
-                            },
-                        )
-                    },
-                ),
-                start: cadmpeg_ir::features::extents::ExtrudeStart::default(),
-                extent,
-                op,
-                solid: sweep_solid(output_kind),
-                face_maker: None,
-                inner_wire_taper: None,
-                length_along_profile_normal: None,
-                allow_multi_profile_faces: None,
-            },
-        ));
+        return extrude_operation(scan, ir, source_carriers, feature_id, effect);
     }
     if schema_class == Some(SchemaClass::DatumPlane) {
+        if let Some(frame) = section_datum_frame(&scan.features, feature_id) {
+            return Ok(Operation::DatumPlane(Some(frame)));
+        }
         if let Some(datum) = unique_feature_datum_plane(&scan.planes.datums, feature_id) {
-            return Ok(datum_plane_feature_definition(&datum.plane()));
+            return Ok(datum_plane_operation(&datum.plane()));
         }
         if scan
             .planes
@@ -820,11 +656,7 @@ pub(in super::super) fn schema_feature_definition(
             .iter()
             .any(|datum| datum.feature_id == feature_id)
         {
-            return Ok(IrFeatureDefinition::Operation(
-                IrFeatureOperation::Unresolved {
-                    family: UnresolvedFamily::DatumPlane,
-                },
-            ));
+            return Ok(Operation::DatumPlane(None));
         }
         let mut plane_ids = scan
             .surfaces
@@ -838,22 +670,14 @@ pub(in super::super) fn schema_feature_definition(
             if plane_ids.any(|id| id != surface_id)
                 || crate::surface::unique_surface_row(&scan.surfaces.rows, surface_id).is_none()
             {
-                return Ok(IrFeatureDefinition::Operation(
-                    IrFeatureOperation::Unresolved {
-                        family: UnresolvedFamily::DatumPlane,
-                    },
-                ));
+                return Ok(Operation::DatumPlane(None));
             }
             if let Some(definition) =
-                reconciled_datum_plane_definition(scan, ir, source_carriers, surface_id)?
+                reconciled_datum_plane_operation(scan, ir, source_carriers, surface_id)?
             {
                 return Ok(definition);
             }
-            return Ok(IrFeatureDefinition::Operation(
-                IrFeatureOperation::Unresolved {
-                    family: UnresolvedFamily::DatumPlane,
-                },
-            ));
+            return Ok(Operation::DatumPlane(None));
         }
         if let Some(definition) = exactly_one(
             scan.features
@@ -869,29 +693,21 @@ pub(in super::super) fn schema_feature_definition(
                 {
                     if dot(normal, u_axis).abs() <= EPS_FEATURE_LOCAL_SYSTEM_ORTHOGONAL {
                         let origin = [values[9], values[10], values[11]];
-                        if let Some(frame) =
-                            cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
-                                Point3::from(origin),
-                                Vector3::from(normal),
-                                Vector3::from(u_axis),
-                            )
-                        {
-                            return Ok(IrFeatureDefinition::Operation(
-                                IrFeatureOperation::DatumPlane { frame },
-                            ));
+                        if let Some(frame) = PlaneFrame::new(
+                            Point3::from(origin),
+                            Vector3::from(normal),
+                            Vector3::from(u_axis),
+                        ) {
+                            return Ok(Operation::DatumPlane(Some(frame)));
                         }
                     }
                 }
             }
         }
-        return Ok(IrFeatureDefinition::Operation(
-            IrFeatureOperation::Unresolved {
-                family: UnresolvedFamily::DatumPlane,
-            },
-        ));
+        return Ok(Operation::DatumPlane(None));
     }
     if schema_class == Some(SchemaClass::SurfaceMerge) {
-        return knit_surface_feature_definition(scan, feature_id);
+        return merge_operation(scan, feature_id);
     }
     if schema_class == Some(SchemaClass::CoordinateSystem) && kind == "PRT_CSYS_DEF" {
         if let Some(definition) = exactly_one(
@@ -919,39 +735,31 @@ pub(in super::super) fn schema_feature_definition(
                         && dot(x_axis, z_axis).abs() <= EPS_FEATURE_LOCAL_SYSTEM_ORTHOGONAL
                         && dot(y_axis, z_axis).abs() <= EPS_FEATURE_LOCAL_SYSTEM_ORTHOGONAL;
                     if orthogonal && right_handed {
-                        if let Some(frame) =
-                            cadmpeg_ir::features::geometry::FeatureCoordinateFrame::new(
-                                Point3::from(origin),
-                                Vector3::from(x_axis),
-                                Vector3::from(y_axis),
-                                Vector3::from(z_axis),
-                            )
-                        {
-                            return Ok(IrFeatureDefinition::Operation(
-                                IrFeatureOperation::DatumCoordinateSystem { frame },
-                            ));
+                        if let Some(frame) = CoordinateFrame::new(
+                            Point3::from(origin),
+                            Vector3::from(x_axis),
+                            Vector3::from(y_axis),
+                            Vector3::from(z_axis),
+                        ) {
+                            return Ok(Operation::CoordinateSystem(Some(frame)));
                         }
                     }
                 }
             }
         }
-        return Ok(IrFeatureDefinition::Operation(
-            IrFeatureOperation::Unresolved {
-                family: UnresolvedFamily::DatumCoordinateSystem,
-            },
-        ));
+        return Ok(Operation::CoordinateSystem(None));
     }
     if numbered_feature_name_has_family(kind, "Extrude")
         && !feature_is_sheet_extrusion(scan, feature_id)
     {
         let output_kind = sweep_output_kind(scan, ir, "extrusion", feature_id);
-        let op = section_sweep_boolean_operation(
+        let effect = section_sweep_boolean_operation(
             feature_recipe_effect(scan, feature_id),
             kind,
             output_kind.is_some(),
-            preceding_features_establish_body(ir),
+            preceding_features_establish_body(source_carriers.features()),
         );
-        return extrude_feature_definition_with_profile(scan, ir, source_carriers, feature_id, op);
+        return extrude_operation(scan, ir, source_carriers, feature_id, effect);
     }
     if schema_class == Some(SchemaClass::Surface)
         && class_942_boundary_surface_entity_graph(
@@ -960,43 +768,28 @@ pub(in super::super) fn schema_feature_definition(
             &scan.surfaces.rows,
         )
     {
-        return Ok(IrFeatureDefinition::Operation(
-            IrFeatureOperation::Unresolved {
-                family: UnresolvedFamily::BoundarySurface,
-            },
-        ));
+        return Ok(Operation::BoundaryBlend);
     }
     if schema_class.and_then(schema_operation_kind).is_none() {
-        if let Some(definition) = named_or_referenced_feature_definition(
-            ctx,
-            scan,
-            ir,
-            source_carriers,
-            feature_id,
-            kind,
-        )? {
+        if let Some(definition) =
+            named_or_referenced_operation(ctx, scan, ir, source_carriers, feature_id, kind)?
+        {
             return Ok(definition);
         }
         if let Some(definition) =
-            unbounded_feature_plane_definition(scan, ir, source_carriers, feature_id)?
+            unbounded_feature_plane_operation(scan, ir, source_carriers, feature_id)?
         {
             return Ok(definition);
         }
     }
-    Ok(IrFeatureDefinition::Operation(IrFeatureOperation::Native {
-        kind: kind.into(),
-        parameters: cadmpeg_core::text::named_entries(
-            format_args!("creo:model:feature#{feature_id}"),
-            feature_parameters(scan, feature_id),
-        )?,
-    }))
+    Ok(Operation::Native {
+        kind: kind.to_owned(),
+    })
 }
 
-pub(in super::super) fn datum_plane_feature_definition(
-    datum: &crate::datum::DatumPlane,
-) -> IrFeatureDefinition {
+pub(in super::super) fn datum_plane_operation(datum: &crate::datum::DatumPlane) -> Operation {
     let normal = datum.normal();
-    cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
+    Operation::DatumPlane(PlaneFrame::new(
         Point3::new(
             normal[0] * datum.offset(),
             normal[1] * datum.offset(),
@@ -1004,23 +797,15 @@ pub(in super::super) fn datum_plane_feature_definition(
         ),
         Vector3::from(normal),
         cadmpeg_ir::geometry::derive_reference_direction(Vector3::from(normal)),
-    )
-    .map_or_else(
-        || {
-            IrFeatureDefinition::Operation(IrFeatureOperation::Unresolved {
-                family: UnresolvedFamily::DatumPlane,
-            })
-        },
-        |frame| IrFeatureDefinition::Operation(IrFeatureOperation::DatumPlane { frame }),
-    )
+    ))
 }
 
-fn reconciled_datum_plane_definition(
+fn reconciled_datum_plane_operation(
     scan: &ContainerScan,
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     surface_id: u32,
-) -> Result<Option<IrFeatureDefinition>, cadmpeg_core::CodecError> {
+) -> Result<Option<Operation>, cadmpeg_core::CodecError> {
     let local_planes = placed_planes(scan)?;
     let Some(plane) = reconciled_model_plane(&local_planes, ir, source_carriers, surface_id) else {
         return Ok(None);
@@ -1047,20 +832,16 @@ fn reconciled_datum_plane_definition(
             }
         })
         .unwrap_or_else(|| cadmpeg_ir::geometry::derive_reference_direction(normal));
-    Ok(cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
-        Point3::from(plane.origin),
-        normal,
-        u_axis,
-    )
-    .map(|frame| IrFeatureDefinition::Operation(IrFeatureOperation::DatumPlane { frame })))
+    Ok(PlaneFrame::new(Point3::from(plane.origin), normal, u_axis)
+        .map(|frame| Operation::DatumPlane(Some(frame))))
 }
 
-pub(in super::super) fn unbounded_feature_plane_definition(
+pub(in super::super) fn unbounded_feature_plane_operation(
     scan: &ContainerScan,
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
-) -> Result<Option<IrFeatureDefinition>, cadmpeg_core::CodecError> {
+) -> Result<Option<Operation>, cadmpeg_core::CodecError> {
     let Some(row) = exactly_one(scan.surfaces.rows.iter().filter(|row| {
         row.feature_id == feature_id && row.kind == crate::surface::SurfaceKind::Plane
     })) else {
@@ -1072,7 +853,7 @@ pub(in super::super) fn unbounded_feature_plane_definition(
     {
         return Ok(None);
     }
-    reconciled_datum_plane_definition(scan, ir, source_carriers, row.id)
+    reconciled_datum_plane_operation(scan, ir, source_carriers, row.id)
 }
 
 pub(in super::super) fn numbered_feature_name_has_family(name: &str, family: &str) -> bool {
@@ -1160,22 +941,20 @@ pub(in super::super) fn feature_allows_additive_linear_extrusion_with(
         })
 }
 
-pub(in super::super) fn preceding_features_establish_body(ir: &CadIr) -> bool {
-    ir.model.features.iter().any(|feature| {
-        feature.suppressed != Some(true)
-            && (!feature.evaluation.outputs().is_empty()
-                || matches!(
-                    feature.evaluation.definition(),
-                    IrFeatureDefinition::Operation(
-                        IrFeatureOperation::Extrude {
-                            op: BooleanOp::NewBody,
-                            ..
-                        } | IrFeatureOperation::Revolve {
-                            op: BooleanOp::NewBody,
-                            ..
-                        }
-                    )
-                ))
+/// Whether a feature before the next one is read to leave a body.
+pub(in super::super) fn preceding_features_establish_body(features: &[FeatureRecord]) -> bool {
+    features.iter().any(|feature| {
+        !feature.outputs.is_empty()
+            || matches!(
+                feature.operation,
+                Operation::Extrude(Extrude {
+                    effect: Effect::NewBody,
+                    ..
+                }) | Operation::Revolve(Revolve {
+                    effect: Effect::NewBody,
+                    ..
+                })
+            )
     })
 }
 
@@ -1184,18 +963,18 @@ pub(in super::super) fn section_sweep_boolean_operation(
     kind: &str,
     has_evaluated_body: bool,
     prior_body: bool,
-) -> BooleanOp {
+) -> Effect {
     match recipe_effect {
         Some(crate::feature::operations::FeatureRecipeEffect::Protrude) if prior_body => {
-            BooleanOp::Join
+            Effect::Join
         }
-        Some(crate::feature::operations::FeatureRecipeEffect::Protrude) => BooleanOp::NewBody,
-        Some(crate::feature::operations::FeatureRecipeEffect::Cut) => BooleanOp::Cut,
-        None if kind == "Protrusion" && prior_body => BooleanOp::Join,
-        None if kind == "Protrusion" => BooleanOp::NewBody,
-        None if kind == "Cut" => BooleanOp::Cut,
-        None if has_evaluated_body => BooleanOp::NewBody,
-        _ => BooleanOp::Unresolved,
+        Some(crate::feature::operations::FeatureRecipeEffect::Protrude) => Effect::NewBody,
+        Some(crate::feature::operations::FeatureRecipeEffect::Cut) => Effect::Cut,
+        None if kind == "Protrusion" && prior_body => Effect::Join,
+        None if kind == "Protrusion" => Effect::NewBody,
+        None if kind == "Cut" => Effect::Cut,
+        None if has_evaluated_body => Effect::NewBody,
+        _ => Effect::Unread,
     }
 }
 

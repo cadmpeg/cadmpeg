@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Materials-module unit tests and appearance suites.
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -485,7 +484,6 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
     let projected = super::bind_bodies(
         &[appearance],
         &[assignment],
-        &std::collections::HashMap::new(),
         &std::collections::HashMap::new(),
         &[first, second],
     )
@@ -1699,7 +1697,10 @@ fn protein_revision_suffix_distinguishes_visual_record_identity() {
 /// decoding runs.
 fn appearance_loss_report() -> cadmpeg_ir::codec::DecodeBody {
     cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(false),
+        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            false,
+        ),
         coverage: cadmpeg_ir::report::decode::Coverage::default(),
         losses: vec![F3dLossCode::MaterialNotTransferred.note(
             "Materials/appearances (.protein assets, ACT/design assignments) were not \

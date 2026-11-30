@@ -131,8 +131,8 @@ pub enum FeatureField {
     Placement,
     /// `component`
     Component,
-    /// `driven_by`
-    DrivenBy,
+    /// `unstated`
+    Unstated,
     /// `native_ref`
     NativeRef,
 }
@@ -144,7 +144,7 @@ design_fields! {
         definition => Definition,
         placement => Placement,
         component => Component,
-        driven_by => DrivenBy,
+        unstated => Unstated,
         native_ref => NativeRef,
     }
 }
@@ -172,8 +172,6 @@ pub enum ParameterField {
     Display,
     /// `tolerance`
     Tolerance,
-    /// `decimals`
-    Decimals,
     /// `comment`
     Comment,
     /// `native_options`
@@ -196,7 +194,6 @@ design_fields! {
         value => Value,
         display => Display,
         tolerance => Tolerance,
-        decimals => Decimals,
         comment => Comment,
         native_options => NativeOptions,
         source_settings => SourceSettings,
@@ -223,6 +220,8 @@ pub enum ArrangementField {
     Moves,
     /// `nested`
     Nested,
+    /// `unstated`
+    Unstated,
     /// `native_ref`
     NativeRef,
 }
@@ -237,6 +236,7 @@ design_fields! {
         appearances => Appearances,
         moves => Moves,
         nested => Nested,
+        unstated => Unstated,
         native_ref => NativeRef,
     }
 }

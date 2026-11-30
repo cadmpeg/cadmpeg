@@ -899,7 +899,7 @@ retain native geometry instead of selecting a same-valued datum or class ID.
 
 **Question.** How does a section select its sketch datum when the generated-datum parent-table remainder is not unique?
 
-**Known.** `creo_prt.md` §6 "`dtm_id_tab [f1|f2] f8 <count> f7 <class> fb e2` is followed by exactly" through `creo_prt.md` §6 "When the sketch plane resolves to a placed plane carrier" define the unique remainder rule and the nested `plane_id` join.
+**Known.** `creo_prt.md` §6 "`dtm_id_tab [f1|f2] f8 <count> f7 <class> fb e2` is followed by exactly" through `creo_prt.md` §6 "In `gsec3d` placement, the reference-derived section frame follows" define the unique remainder rule and the nested `plane_id` join.
 
 **Need.** We must know the selection rule to place the sketch.
 

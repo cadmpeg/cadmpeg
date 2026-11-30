@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::decode::{ArenaClass, ContentScope};
 use cadmpeg_core::serde_erase::json;
@@ -782,32 +781,24 @@ fn a_geometry_document_without_design_records_round_trips() {
 #[test]
 fn a_scope_missing_a_required_class_reads_and_writes_as_stated() {
     let ir = CadIr::empty();
-    for (held, required) in [
-        (ArenaClass::Design, ArenaClass::Model),
-        (ArenaClass::Process, ArenaClass::Design),
-    ] {
-        let scope = ContentScope::full()
-            .with(required, false)
-            .with(ArenaClass::Process, held == ArenaClass::Process);
-        let mut set = ir.clone();
-        set.set_scope(scope);
-        assert_eq!(set.scope(), scope);
-        let violation = ScopeViolation::Unmet { held, required };
-        assert_eq!(set.scope_violations(), [violation]);
-        assert_eq!(
-            violation.to_string(),
-            format!(
-                "the document's scope holds {held} but excludes {required}, which {held} requires"
-            )
-        );
-        let read = CadIr::from_json(&with_scope(&ir, json::to_value(scope).unwrap())).unwrap();
-        assert_eq!(read.scope(), scope);
-        assert_eq!(read.scope_violations(), [violation]);
-        assert_eq!(
-            json::to_value(&read).unwrap()["scope"],
-            json::to_value(scope).unwrap()
-        );
-    }
+    let (held, required) = (ArenaClass::Design, ArenaClass::Model);
+    let scope = ContentScope::full().with(required, false);
+    let mut set = ir.clone();
+    set.set_scope(scope);
+    assert_eq!(set.scope(), scope);
+    let violation = ScopeViolation::Unmet { held, required };
+    assert_eq!(set.scope_violations(), [violation]);
+    assert_eq!(
+        violation.to_string(),
+        format!("the document's scope holds {held} but excludes {required}, which {held} requires")
+    );
+    let read = CadIr::from_json(&with_scope(&ir, json::to_value(scope).unwrap())).unwrap();
+    assert_eq!(read.scope(), scope);
+    assert_eq!(read.scope_violations(), [violation]);
+    assert_eq!(
+        json::to_value(&read).unwrap()["scope"],
+        json::to_value(scope).unwrap()
+    );
 }
 
 #[test]
@@ -822,6 +813,7 @@ fn a_document_with_records_of_an_excluded_class_reads_and_names_each_arena() {
         occurrences: std::collections::BTreeMap::new(),
         current: Vec::new(),
         unproduced: std::collections::BTreeSet::new(),
+        unstated: None,
     });
     assert_eq!(
         ir.populated_arena(ArenaClass::Design)

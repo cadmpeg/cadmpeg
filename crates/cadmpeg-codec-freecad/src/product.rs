@@ -1269,6 +1269,9 @@ fn project(
                 let mut occurrence = Occurrence::new(id, prototype.clone(), transform);
                 occurrence.name = Some(record.object.clone());
                 occurrence.native_ref = Some(record.object.clone());
+                if is_array && record.element_visibility().get(index) == Some(&false) {
+                    occurrence.visible = Some(false);
+                }
                 occurrences.push(occurrence);
                 containers.push(container);
             }
@@ -1322,17 +1325,15 @@ fn project(
             description: metadata_string(ctx, owned, "Description")?,
             part_number: metadata_string(ctx, owned, part_number_carrier)?
                 .filter(|value| !value.is_empty()),
+            title: None,
             bom_properties,
             bodies: definition_bodies,
             native_ref: Some((*object).to_owned()),
-            generated_from: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
-            representations: Vec::new(),
             units: None,
-            general_tolerance: None,
-            active: None,
+            unstated: None,
         });
     }
 

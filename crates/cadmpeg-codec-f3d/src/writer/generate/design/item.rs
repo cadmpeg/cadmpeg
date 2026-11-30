@@ -6,6 +6,8 @@
 //! otherwise. The rows every sketch-driven item shares are here; each family
 //! adds its own.
 
+use std::collections::BTreeSet;
+
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, TopoName};
@@ -14,7 +16,7 @@ use cadmpeg_ir::design::options::ProfileRef;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::BodyId;
@@ -220,6 +222,9 @@ impl Typed<'_> {
 
 fn typed<'a>(target: &'a CadIr, feature: &FeatureId) -> Option<Typed<'a>> {
     let record = target.design.features.iter().find(|f| &f.id == feature)?;
+    if record.unstated.is_some() {
+        return None;
+    }
     match &record.definition.operation {
         FeatureOperation::Extrude(extrude) => Some(Typed::Extrude(extrude.as_ref())),
         FeatureOperation::Revolve(revolve) => Some(Typed::Revolve(revolve.as_ref())),
@@ -494,6 +499,9 @@ impl<'a, 'p> Rows<'a, 'p> {
         }
         let linear = target.tolerances.linear.get().max(MIN_LINEAR_TOLERANCE);
         let loops = profile(planned, linear / MM_PER_CM)?;
+        if !picks_loops(selection, planned, &loops) {
+            return Err("its profile is a part of its sketch's regions");
+        }
         if planned.mirrored {
             return Err("its sketch is written mirrored on its origin plane");
         }
@@ -554,7 +562,7 @@ impl<'a, 'p> Rows<'a, 'p> {
             .iter()
             .find(|container| match container {
                 Container::Ordered { members, .. } => members.contains(&member),
-                Container::Unordered { .. } => false,
+                Container::Unordered { .. } | Container::Unstated { .. } => false,
             })
             .ok_or("it is in no ordered timeline")?;
         match container {
@@ -566,9 +574,9 @@ impl<'a, 'p> Rows<'a, 'p> {
                 rollback: Some(Rollback::Before(Member::Feature(before))),
                 ..
             } if self.ends && !self.features.contains(&before) => Ok(()),
-            Container::Ordered { .. } | Container::Unordered { .. } => {
-                Err("its timeline's rollback is not at the end")
-            }
+            Container::Ordered { .. }
+            | Container::Unordered { .. }
+            | Container::Unstated { .. } => Err("its timeline's rollback is not at the end"),
         }
     }
 
@@ -649,7 +657,8 @@ fn sketch_owner<'a>(target: &'a CadIr, selection: &ProfileRef) -> Option<&'a Fea
     let [picked] = members.as_slice() else {
         return None;
     };
-    let PickTarget::Sketch(sketch) = &picked.target else {
+    let (PickTarget::Sketch(sketch) | PickTarget::SketchRegion { sketch, .. }) = &picked.target
+    else {
         return None;
     };
     target
@@ -658,6 +667,44 @@ fn sketch_owner<'a>(target: &'a CadIr, selection: &ProfileRef) -> Option<&'a Fea
         .iter()
         .find(|record| &record.id == sketch)
         .map(|record| &record.owner)
+}
+
+/// Whether the profile `selection` is the region that `loops` bound.
+fn picks_loops(selection: &ProfileRef, planned: &PlannedSketch<'_>, loops: &[ProfileLoop]) -> bool {
+    let Picks::Named(members) = &selection.picks else {
+        return false;
+    };
+    let [picked] = members.as_slice() else {
+        return false;
+    };
+    let PickTarget::SketchRegion { region, .. } = &picked.target else {
+        return true;
+    };
+    let curves = |ring: &Vec<BoundaryUse>| {
+        ring.iter()
+            .map(|usage| match planned.entities.get(&usage.entity) {
+                Some(Entity::Curve(curve)) if usage.fragment.is_none() => Some(*curve),
+                _ => None,
+            })
+            .collect::<Option<BTreeSet<_>>>()
+    };
+    let Some(picked) = std::iter::once(&region.outer)
+        .map(|ring| Some((true, curves(ring)?)))
+        .chain(region.holes.iter().map(|ring| Some((false, curves(ring)?))))
+        .collect::<Option<BTreeSet<_>>>()
+    else {
+        return false;
+    };
+    let planned = loops
+        .iter()
+        .map(|bound| {
+            (
+                bound.exterior,
+                bound.entries.iter().map(|entry| entry.curve).collect(),
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    picked == planned
 }
 
 /// The feature of the sketch the profile of `feature` lies on, where the

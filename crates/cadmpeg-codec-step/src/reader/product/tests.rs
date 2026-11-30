@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP product, occurrence, and assembly tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 mod assembly_bodies;
@@ -14,7 +13,6 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::products::{self, Occurrence, ProductDefinition};
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 use crate::export::write_step;
@@ -91,17 +89,15 @@ fn product_descriptions_transfer_from_product_and_definition() {
         label: Some("Described part".into()),
         description: Some("Round-tripped description".into()),
         part_number: Some("DESCRIBED".into()),
+        title: None,
         bom_properties: std::collections::BTreeMap::new(),
         bodies: vec![ir.geometry.bodies[0].id.clone()],
         native_ref: None,
-        generated_from: None,
         storage: cadmpeg_ir::products::Storage::Embedded,
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
-        representations: Vec::new(),
         units: None,
-        general_tolerance: None,
-        active: None,
+        unstated: None,
     }];
     let mut output = Vec::new();
     write_step(
@@ -322,7 +318,7 @@ fn occurrence_transform_requires_direct_definition_representation_endpoints() {
         .iter()
         .find(|occurrence| occurrence.name.as_deref() == Some("Placed child"))
         .expect("unresolved child occurrence remains represented");
-    assert_eq!(child.transform, Some(Transform::identity()));
+    assert_eq!(child.transform, None);
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == StepLossCode::NauoPlacementUnresolved.kind()
             && loss.severity == cadmpeg_ir::report::Severity::Error
@@ -1036,10 +1032,7 @@ fn unrelated_representation_mapping_does_not_place_an_occurrence() {
         .iter()
         .find(|occurrence| occurrence.id.as_str().contains("#16"))
         .expect("child occurrence");
-    assert_eq!(
-        occurrence.transform,
-        Some(cadmpeg_ir::transform::Transform::identity())
-    );
+    assert_eq!(occurrence.transform, None);
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == StepLossCode::NauoPlacementUnresolved.kind()
             && loss.severity == cadmpeg_ir::report::Severity::Error
@@ -1095,7 +1088,7 @@ fn repeated_child_uses_without_owned_placements_remain_unresolved() {
     assert_eq!(children.len(), 2);
     assert!(children
         .iter()
-        .all(|occurrence| occurrence.transform == Some(Transform::identity())));
+        .all(|occurrence| occurrence.transform.is_none()));
     for usage_id in [16, 17] {
         assert!(result.report().losses.iter().any(|loss| {
             loss.code == StepLossCode::NauoPlacementUnresolved.kind()
@@ -1148,7 +1141,7 @@ fn ps01_repeated_child_binding_requires_occurrence_identity() {
         assert_eq!(children.len(), 2);
         assert!(children
             .iter()
-            .all(|occurrence| occurrence.transform == Some(Transform::identity())));
+            .all(|occurrence| occurrence.transform.is_none()));
         for usage_id in [12, 13] {
             assert!(repeated.report().losses.iter().any(|loss| {
                 loss.code == StepLossCode::NauoPlacementUnresolved.kind()
@@ -1607,4 +1600,17 @@ fn an_assembly_shape_with_no_body_of_its_own_is_not_reported() {
     };
     assert!(!reported("PRODUCT_DEFINITION #6"));
     assert!(reported("PRODUCT_DEFINITION #10"));
+}
+
+#[test]
+fn missing_product_identifier_does_not_become_a_part_number() {
+    let decoded = decode_inline("#1=PRODUCT($,'Part','',());");
+    let product = decoded
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find(|product| product.label.as_deref() == Some("Part"))
+        .expect("product");
+    assert_eq!(product.part_number, None);
 }

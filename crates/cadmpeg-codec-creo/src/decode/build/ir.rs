@@ -779,7 +779,7 @@ pub(in super::super) fn build_ir(
     )?;
     let mut given_up = super::super::assembly::give_up_unread_tables(ctx, scan)?;
     let geometry_generator_feature_count =
-        emit_model_features(ctx, scan, &mut ir, &mut annotations, &source_carriers)?;
+        emit_model_features(ctx, scan, &ir, &mut annotations, &mut source_carriers)?;
     let dimension_targets = super::super::pmi::transfer(
         ctx,
         scan,
@@ -814,6 +814,24 @@ pub(in super::super) fn build_ir(
         &brep_diagnostics,
         &mut transfer_losses,
     )?;
+    if length_scale_mm.is_none()
+        && (!ir.geometry.vertices.is_empty()
+            || !ir.geometry.curves.is_empty()
+            || !ir.geometry.surfaces.is_empty()
+            || !ir.model.tessellations.is_empty()
+            || !source_carriers.sections().is_empty()
+            || ir
+                .model
+                .occurrences
+                .iter()
+                .any(|occurrence| occurrence.transform.is_some()))
+    {
+        transfer_losses.push(
+            crate::loss::CreoLossCode::GeometryLengthUnitAssumed.note(
+                "The model length unit is unread; length values are interpreted as millimetres",
+            ),
+        );
+    }
     collect_feature_coverage(
         scan,
         &ir,
@@ -830,7 +848,9 @@ pub(in super::super) fn build_ir(
             "creo",
             &mut ir,
             &mut transfer_losses,
-            |ir, losses| super::design_v11::project(ctx, scan, ir, &definition, losses),
+            |ir, losses| {
+                super::design_v11::project(ctx, scan, &source_carriers, ir, &definition, losses)
+            },
         )?;
     }
     Ok(BuiltIr {

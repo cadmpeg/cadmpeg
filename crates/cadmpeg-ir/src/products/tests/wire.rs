@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
@@ -8,8 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::products::{
-    ExternalDocument, GeneralTolerance, MemberAction, Occurrence, ProductDefinition,
-    ProductDefinitionKind, Representation, RepresentationContent, Storage,
+    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 
 /// The value reads, and writes back as the same JSON.
@@ -35,11 +33,8 @@ fn definition() -> Value {
         "id": "test:model:product#root",
         "kind": "assembly",
         "source_name": "root",
-        "bom_properties": {"Title": "Root"},
-        "generated_from": {
-            "definition": "test:model:product#factory",
-            "configuration": {"kind": "named", "value": "Default"}
-        },
+        "title": "Root",
+        "bom_properties": {},
         "storage": {"kind": "file", "document": {"document_id": "uid-1"}},
         "bodies": ["test:model:body#0"],
         "occurrences": ["test:model:occurrence#0"],
@@ -47,27 +42,7 @@ fn definition() -> Value {
             "occurrence": path("test:model:occurrence#0"),
             "bodies": ["test:model:body#1"]
         }],
-        "representations": [{
-            "name": "Simplified",
-            "content": {"kind": "members", "value": {
-                "unlisted": {"kind": "exclude"},
-                "members": [
-                    {"path": path("test:model:occurrence#0"), "action": {"kind": "include"}},
-                    {"path": path("test:model:occurrence#0"), "action": {"kind": "detail", "value": "bounding_box"}}
-                ]
-            }},
-            "features": [],
-            "default": true
-        }],
-        "units": {"length": "mm", "angle": "deg"},
-        "general_tolerance": {
-            "linear": {"kind": "iso2768", "value": "medium"},
-            "angular": {"kind": "by_decimals", "value": [
-                [1, {"lower": -0.01, "upper": 0.01}],
-                [2, {"lower": -0.005, "upper": 0.005}]
-            ]}
-        },
-        "active": false
+        "units": {"length": "mm", "angle": "deg"}
     })
 }
 
@@ -82,8 +57,7 @@ fn a_definition_reads_back_with_every_field_stated() {
         "storage": {"kind": "embedded"},
         "bodies": [],
         "occurrences": [],
-        "instance_bodies": [],
-        "representations": []
+        "instance_bodies": []
     });
     let read: ProductDefinition = reads_back(&minimal);
     assert_eq!(read.kind, None);
@@ -92,14 +66,7 @@ fn a_definition_reads_back_with_every_field_stated() {
 
 #[test]
 fn an_unstated_definition_field_has_one_spelling() {
-    for key in [
-        "kind",
-        "source_name",
-        "generated_from",
-        "units",
-        "general_tolerance",
-        "active",
-    ] {
+    for key in ["kind", "source_name", "title", "units"] {
         let mut wire = definition();
         wire[key] = Value::Null;
         refused::<ProductDefinition>(wire, key);
@@ -109,7 +76,6 @@ fn an_unstated_definition_field_has_one_spelling() {
         "bodies",
         "occurrences",
         "instance_bodies",
-        "representations",
         "bom_properties",
     ] {
         let mut wire = definition();
@@ -184,7 +150,6 @@ fn an_occurrence_names_its_prototype_and_states_only_what_the_source_does() {
         "transform": [[1.0, 0.0, 0.0, 5.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
         "suppressed": false,
         "visible": true,
-        "representation": "Simplified",
         "overrides": [{"path": path("test:model:occurrence#1"), "visible": false}],
         "name": "Part<1>",
         "native_ref": "native#0"
@@ -197,14 +162,7 @@ fn an_occurrence_names_its_prototype_and_states_only_what_the_source_does() {
     });
     let read: Occurrence = reads_back(&minimal);
     assert_eq!(read.transform, None);
-    for key in [
-        "transform",
-        "suppressed",
-        "visible",
-        "representation",
-        "name",
-        "native_ref",
-    ] {
+    for key in ["transform", "suppressed", "visible", "name", "native_ref"] {
         let mut wire = full.clone();
         wire[key] = Value::Null;
         refused::<Occurrence>(wire, key);
@@ -217,53 +175,4 @@ fn an_occurrence_names_its_prototype_and_states_only_what_the_source_does() {
     let mut wire = full;
     wire["prototype"] = json!({"kind": "local", "definition": "test:model:product#part"});
     refused::<Occurrence>(wire, "invalid type");
-}
-
-#[test]
-fn a_tag_only_arm_refuses_a_value() {
-    reads_back::<RepresentationContent>(&json!({"kind": "unread"}));
-    refused::<RepresentationContent>(json!({"kind": "unread", "value": null}), "value");
-    for kind in ["include", "exclude"] {
-        reads_back::<MemberAction>(&json!({"kind": kind}));
-        refused::<MemberAction>(json!({"kind": kind, "value": null}), "value");
-    }
-    reads_back::<MemberAction>(&json!({"kind": "substitute", "value": "Light"}));
-    reads_back::<MemberAction>(&json!({
-        "kind": "replace_by", "value": [path("test:model:occurrence#2")]
-    }));
-    reads_back::<MemberAction>(&json!({"kind": "native", "value": "creo:simprep_status:9"}));
-    refused::<MemberAction>(json!({"kind": "substitute", "value": " "}), "blank");
-    let representation = json!({
-        "name": "Bodies",
-        "content": {"kind": "bodies", "value": ["test:model:body#0"]},
-        "features": []
-    });
-    reads_back::<Representation>(&representation);
-    let mut wire = representation;
-    wire["default"] = Value::Null;
-    refused::<Representation>(wire, "default");
-}
-
-#[test]
-fn a_general_tolerance_map_is_sorted_pairs_with_one_entry_per_key() {
-    reads_back::<GeneralTolerance>(&json!({}));
-    reads_back::<GeneralTolerance>(&json!({
-        "linear": {"kind": "uniform", "value": {"lower": -0.1, "upper": 0.1}}
-    }));
-    refused::<GeneralTolerance>(json!({"linear": null}), "linear");
-    refused::<GeneralTolerance>(
-        json!({"angular": {"kind": "by_decimals", "value": [
-            [2, {"lower": -0.1, "upper": 0.1}],
-            [2, {"lower": -0.2, "upper": 0.2}]
-        ]}}),
-        "",
-    );
-    refused::<GeneralTolerance>(
-        json!({"linear": {"kind": "iso2768", "value": "extra_fine"}}),
-        "extra_fine",
-    );
-    refused::<GeneralTolerance>(
-        json!({"linear": {"kind": "by_decimals", "value": {"2": {"lower": -0.1, "upper": 0.1}}}}),
-        "",
-    );
 }

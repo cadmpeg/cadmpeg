@@ -47,6 +47,18 @@ pub(super) fn check<'a>(index: &DesignIndex<'a>, held: &[Held<'a>], findings: &m
     let current = OnceCell::new();
     for record in held {
         let at = record.holder.record();
+        for frame in &record.native_frames {
+            if !frame_ok(frame, geometry) {
+                super::error(
+                    findings,
+                    at,
+                    crate::rule!(
+                        "design.native-option-frame-orthonormal",
+                        "a native option frame is not right-handed and orthonormal"
+                    ),
+                );
+            }
+        }
         let feature = record.holder.feature();
         let frame = |configuration: Option<&str>| match feature {
             Some(feature) => values_frame(&index.records, feature, configuration),

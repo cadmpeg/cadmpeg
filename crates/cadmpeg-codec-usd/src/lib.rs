@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
 //! Decode and encode `OpenUSD` layers.
 //!
 //! A layer is a USDA text file or a USDC binary file, alone or as the root
@@ -16,6 +15,7 @@
 //! <!-- /generated: capability usd -->
 
 mod brep;
+mod color;
 mod decode;
 mod detect;
 mod dialect;
@@ -121,7 +121,7 @@ impl EncoderBackend for UsdCodec {
     const NAME: &'static str = "USD";
     /// Writes topology, geometry, tessellations, appearances, and placements;
     /// design arenas are not read.
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(TARGETS, Some(0));

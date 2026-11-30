@@ -2,12 +2,10 @@
 //! Rewrite the identities owned by these fields.
 
 use super::{
-    AngularGeneral, AssemblyJoint, DriveAxis, DriveMode, ExternalDocument, FrameAxis,
-    GeneralTolerance, GeneratedFrom, InstanceBodies, JointConnector, JointDrive, JointLimitRange,
-    JointLimits, JointOperand, JointOperands, LinearGeneral, LinearGeneralClass, MemberAction,
-    MemberRule, NestedOverride, Occurrence, OperandContainer, PairedJointKind, PlaneSense,
-    ProductDefinition, ProductDefinitionKind, Representation, RepresentationContent,
-    RepresentationDetail, RepresentationMember, Storage, TangentContact,
+    AssemblyJoint, DriveAxis, DriveMode, ExternalDocument, FrameAxis, InstanceBodies,
+    JointConnector, JointDrive, JointLimitRange, JointLimits, JointOperand, JointOperands,
+    NestedOverride, Occurrence, OperandContainer, PairedJointKind, PlaneSense, ProductDefinition,
+    ProductDefinitionKind, Storage, TangentContact,
 };
 
 rewrite_record!(AssemblyJoint, []; {id, operands, suppressed, driving_parameter, drives, native_ref});
@@ -28,8 +26,8 @@ rewrite_enum!(JointOperands, []; {
     Grounded {connector, offset_frame},
     Pair {kind, connectors, offset_frames, frame_sense},
 });
-rewrite_record!(Occurrence, []; {id, prototype, transform, suppressed, visible, representation, overrides, name, native_ref});
-rewrite_record!(NestedOverride, []; {path, transform, suppressed, visible, representation});
+rewrite_record!(Occurrence, []; {id, prototype, transform, suppressed, visible, overrides, name, native_ref});
+rewrite_record!(NestedOverride, []; {path, transform, suppressed, visible});
 rewrite_record!(InstanceBodies, []; {occurrence, bodies});
 rewrite_enum!(OperandContainer, []; {
     Root {},
@@ -65,33 +63,10 @@ rewrite_enum!(TangentContact, []; {
     Outside,
     Inside,
 });
-rewrite_record!(ProductDefinition, []; {id, kind, source_name, label, description, part_number, bom_properties, generated_from, storage, bodies, occurrences, instance_bodies, representations, sketches, units, general_tolerance, active, native_ref});
+rewrite_record!(ProductDefinition, []; {id, kind, source_name, label, description, part_number, title, bom_properties, storage, bodies, occurrences, instance_bodies, sketches, units, unstated, native_ref});
 rewrite_scalar!(ProductDefinitionKind);
-rewrite_record!(GeneratedFrom, []; {definition, configuration});
 rewrite_enum!(Storage, []; {
     Embedded,
     File {document, source},
     External(field0),
 });
-rewrite_scalar!(GeneralTolerance);
-rewrite_scalar!(LinearGeneral);
-rewrite_scalar!(AngularGeneral);
-rewrite_scalar!(LinearGeneralClass);
-rewrite_record!(Representation, []; {name, content, features, default, native_ref});
-rewrite_enum!(RepresentationContent, []; {
-    Bodies(field0),
-    Members(field0),
-    Document(field0),
-    Unread,
-});
-rewrite_record!(MemberRule, []; {unlisted, members});
-rewrite_record!(RepresentationMember, []; {path, action});
-rewrite_enum!(MemberAction, []; {
-    Include,
-    Exclude,
-    Substitute(field0),
-    ReplaceBy(field0),
-    Detail(field0),
-    Native(field0),
-});
-rewrite_scalar!(RepresentationDetail);

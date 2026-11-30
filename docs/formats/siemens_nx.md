@@ -2156,8 +2156,8 @@ A `BLOCK` operation projects as a neutral rectangular block. A complete typed
 dimension set supplies its ordered local x, y, and z dimensions. The feature
 depends on every equations feature owning those dimensions, even when no direct
 operation-input binding repeats the expression. Each parameter names the
-dimension-set identity and block feature as a consumer. The dimension
-references do not become block-owned source content. Placement transfers only
+dimension-set identity. The dimension references do not become block-owned
+source content. Placement transfers only
 when the planar extents uniquely map to that ordered dimension set; absent
 placement does not imply the identity transform.
 
@@ -2317,6 +2317,8 @@ content retains its ordered payload strings.
 Each expression table is one equations feature; equations features follow their first physical expression-record offsets and precede operation features. The equations feature owns each table parameter and contains each owned parameter exactly once in neutral parameter order. Within an acyclic table, neutral parameter order is a stable dependency order with physical record order as its tie-breaker. A cyclic table retains exact formula text without neutral dependency edges. An operation depends once on each equations feature owning a parameter referenced by its parameter uses or typed construction fields, in first-reference order. Parameter consumer metadata follows the first physical use occurrence.
 
 A source-native feature definition retains every resolved parameter use as `parameter_name -> exact_expression_text` when all referenced expression records exist and their names are unique within the operation. A missing expression record or duplicate parameter name rejects the definition-level parameter map atomically without rejecting the exact parameter-use relations. Typed neutral feature definitions retain their operation-specific parameter fields instead of this source-native map.
+
+A version 11 native operation uses `nx:<parameter use id>`, the id without its leading `nx:`, for each representable parameter use, bound to the expression parameter in its Rule N(a) native options.
 
 The `Container` label identifies an object-model grouping record, not a modeling operation. Its bounded native record and payload remain retained, and it does not create a neutral feature. Later feature ordinals retain their physical label positions.
 

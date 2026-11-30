@@ -881,7 +881,7 @@ fn nx_extract_string_projects_as_history_only_without_semantic_lanes() {
 
 #[test]
 fn nx_text_payload_projects_semantic_text_and_font_family() {
-    let annotation = text_semantic_annotation("nx:test:text#1", 7, &["plate label", "Arial"])
+    let annotation = text_semantic_annotation("nx:test:text#1", &["plate label", "Arial"])
         .expect("annotation admission")
         .expect("valid text annotation");
     assert_eq!(annotation.object.as_str(), "nx:test:text#1");
@@ -891,17 +891,16 @@ fn nx_text_payload_projects_semantic_text_and_font_family() {
     );
     assert_eq!(annotation.text, ["plate label"]);
     assert_eq!(annotation.parameters["font_family"], "Arial");
-    assert_eq!(annotation.native_ref, "nx:test:text#1");
-    assert_eq!(annotation.order, 7);
+    assert_eq!(annotation.native_ref.as_deref(), Some("nx:test:text#1"));
 
-    let empty = text_semantic_annotation("nx:test:text#empty", 8, &["", ""])
+    let empty = text_semantic_annotation("nx:test:text#empty", &["", ""])
         .expect("annotation admission")
         .expect("empty text fields remain a valid annotation");
     assert_eq!(empty.text, [""]);
     assert_eq!(empty.parameters["font_family"], "");
 
     assert!(
-        text_semantic_annotation("nx:test:text#2", 0, &["ambiguous", "Arial", "extra"],)
+        text_semantic_annotation("nx:test:text#2", &["ambiguous", "Arial", "extra"])
             .unwrap()
             .is_none()
     );

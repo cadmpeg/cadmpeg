@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
 //! Read and write ZIP-packaged `FreeCAD` `.FCStd` documents.
 //!
 //! [`FcstdCodec`] implements [`cadmpeg_ir::codec::Codec`] and
@@ -34,6 +33,7 @@ mod persistence;
 mod placement;
 mod product;
 mod topology_transfer;
+mod visibility;
 mod writer;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -142,8 +142,6 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
         arena!(namespace.arena_as_for_decode::<brep::ShapePayloadRecord>(ctx, "shape_payloads"));
     let carrier_census =
         arena!(namespace.arena_as_for_decode::<native::CarrierCensusRecord>(ctx, "carrier_census"));
-    let design_census =
-        arena!(namespace.arena_as_for_decode::<native::DesignCensusRecord>(ctx, "design_census"));
 
     let mut findings = Vec::new();
     if carrier_census != brep::carrier_census(ctx, &shape_payloads)? {
@@ -152,38 +150,6 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
             "FCStd carrier census does not match parsed shape payloads",
             None,
         ));
-    }
-    let derived_census = (ir.scope().design && ir.model.omitted_arenas_held())
-        .then(|| design::census(&objects, &ir.model.features));
-    match derived_census {
-        None => {}
-        Some(Ok(expected)) if design_census == expected => {}
-        Some(Ok(expected)) => {
-            let detail = design_census
-                .iter()
-                .zip(&expected)
-                .find(|(stored, derived)| stored != derived)
-                .map_or_else(
-                    || {
-                        format!(
-                            "stored {} records and derived {} records",
-                            design_census.len(),
-                            expected.len()
-                        )
-                    },
-                    |(stored, derived)| format!("stored {stored:?} but derived {derived:?}"),
-                );
-            findings.push(finding(
-                Check::ReferentialIntegrity,
-                format!("FCStd design census does not match projected feature semantics: {detail}"),
-                None,
-            ));
-        }
-        Some(Err(error)) => findings.push(finding(
-            Check::ReferentialIntegrity,
-            error.to_string(),
-            None,
-        )),
     }
     let object_ids = objects
         .iter()
@@ -906,6 +872,7 @@ impl CodecBackend for FcstdCodec {
         let mut stored_sketches = design::v11::sketches::StoredSketches::default();
         let mut gui_losses = Vec::new();
         let mut transfer_losses = Vec::new();
+        let mut joints_beyond_depth = false;
         // One `classify` call feeds the report identity, loss, and notes. A
         // given-up `Document.xml` declares no dialect, so the source is not
         // stated.
@@ -1079,8 +1046,12 @@ impl CodecBackend for FcstdCodec {
             )?;
             let intermediate =
                 design::intermediate_payloads(&graph.objects, &graph.properties, &shape_payloads);
+            let mut read = design::FileParameters {
+                parameters: Vec::new(),
+                sheets: Vec::new(),
+            };
             if ctx.depth() >= DecodeDepth::Design {
-                let (cycle_affected, design_losses, sketches) = design::transfer(
+                let (cycle_affected, design_losses, sketches, stated) = design::transfer(
                     ctx,
                     &mut ir,
                     design::DesignObjects {
@@ -1095,6 +1066,7 @@ impl CodecBackend for FcstdCodec {
                 )?;
                 cycle_affected_design_objects = cycle_affected;
                 stored_sketches = sketches;
+                read = stated;
                 transfer_losses.extend(design_losses);
                 design::resolve_operation_selections(
                     ctx,
@@ -1177,19 +1149,11 @@ impl CodecBackend for FcstdCodec {
                 &mut transfer_losses,
                 &mut admitted_entities,
             )?;
-            ir.model.assembly_joints =
-                joint::transfer_neutral(&joint_records, &ir.model.occurrences)?;
             ctx.admit_entities(
                 cadmpeg_core::decode::u64_from_index(ir.entity_count()),
                 &mut admitted_entities,
                 "admit FCStd entities",
             )?;
-            if ctx.depth() >= DecodeDepth::Design {
-                let design_census = design::census(&graph.objects, &ir.model.features)?;
-                ir.native
-                    .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
-                    .set_arena(ctx, "design_census", &design_census)?;
-            }
             let mut gui_graph = if let Some(gui_view) = scan.data.get("GuiDocument.xml") {
                 gui::transfer(
                     ctx,
@@ -1209,13 +1173,21 @@ impl CodecBackend for FcstdCodec {
             } else {
                 gui::Graph::default()
             };
+            visibility::project(&mut ir, &gui_graph, &products.parents);
             design::hide_intermediate_bodies(&mut ir, &intermediate);
+            if ctx.depth() < DecodeDepth::Design && !joint_records.is_empty() {
+                joints_beyond_depth = true;
+            }
             if ctx.depth() >= DecodeDepth::Design {
                 design::v11::project(
                     ctx,
                     &mut ir,
                     product::document_definition_id()?,
-                    &graph,
+                    &design::v11::Document {
+                        graph: &graph,
+                        entries: &entry_records,
+                        read: &read,
+                    },
                     &design::v11::Assembly {
                         nodes: &product_layer,
                         joints: &joint_records,
@@ -1377,25 +1349,29 @@ impl CodecBackend for FcstdCodec {
         // Only the FCStd writer reads this digest. Below `Full` it patches
         // without one and reports the edits unverified, so the serialization and
         // hash are not paid there.
-        if ctx.depth() == DecodeDepth::Full {
+        if ctx.depth() == DecodeDepth::Design {
             let digest = writer::target::uncarried_digest(ctx, &ir)?;
             source_fidelity.codec_digests.insert(
                 cadmpeg_core::nonblank_const!(writer::target::UNCARRIED_DIGEST),
                 digest,
             );
         }
+        let mut body = DecodeBody {
+            transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+                ctx.depth(),
+                geometry_transferred,
+            ),
+            coverage: cadmpeg_ir::report::decode::Coverage::default(),
+            losses,
+            notes: summary_notes,
+            transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        };
+        if joints_beyond_depth {
+            body.source_holds(cadmpeg_core::decode::ArenaClass::Design);
+        }
         Ok(Decoded {
             ir,
-            body: DecodeBody {
-                transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
-                    ctx.depth(),
-                    geometry_transferred,
-                ),
-                coverage: cadmpeg_ir::report::decode::Coverage::default(),
-                losses,
-                notes: summary_notes,
-                transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
-            },
+            body,
             source_fidelity,
         })
     }
@@ -1406,8 +1382,9 @@ impl EncoderBackend for FcstdCodec {
     const NAME: &'static str = "FCStd";
     /// Writes the feature tree and patches retained sources, so it plans from
     /// the design records.
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = true;
+    const REPORT_STALE_CURRENT: bool = false;
     type Target = Catalog;
     const TARGET: Catalog =
         Catalog::new(dialect::TARGETS, None).with_replay_rows(dialect::REPLAY_ROWS);

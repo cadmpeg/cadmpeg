@@ -77,8 +77,11 @@ fn sweep_lane(code: u32) -> FeatureInputLane {
 
 fn projected_mode(lanes: &[FeatureInputLane]) -> SweepMode {
     let histories = [sweep_history()];
-    let mut features = crate::history::project::project_features(&histories)
-        .expect("authored sweep history projects");
+    let mut features = crate::history::project::project_features(
+        &histories,
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .expect("authored sweep history projects");
     super::super::bind_sweep_operations(&mut features, &histories, lanes, Some(8));
     let FeatureDefinition::Operation(FeatureOperation::Sweep { shape, .. }) =
         features[0].evaluation.definition()

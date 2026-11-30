@@ -17,7 +17,7 @@ use crate::schema::ArenaRecord;
 /// configuration, a feature, a sketch, or a parameter, or an attribute's
 /// parameter value or expression.
 pub(super) fn holders(model: &Model) -> Vec<(ArenaName, Vec<&str>)> {
-    let arenas: [(&str, Vec<&str>); 14] = [
+    let arenas: [(&str, Vec<&str>); 13] = [
         (
             "appearance_bindings",
             reading(&model.appearance_bindings, |binding| {
@@ -67,15 +67,6 @@ pub(super) fn holders(model: &Model) -> Vec<(ArenaName, Vec<&str>)> {
                         matches!(value, SolverValue::Targets { targets }
                             if targets.iter().any(solver_target_reads_design))
                     })
-            }),
-        ),
-        (
-            "product_definitions",
-            reading(&model.product_definitions, |definition| {
-                definition
-                    .representations
-                    .iter()
-                    .any(|representation| !representation.features.is_empty())
             }),
         ),
         (
@@ -212,7 +203,9 @@ pub(super) fn leave_out(model: &mut Model) -> (Vec<String>, Vec<(ArenaName, Stri
     each(
         "presentation_layers",
         fates(&mut model.presentation_layers, |layer| {
-            kept_if(targets(&mut layer.items))
+            let mut changed = false;
+            layer.each_item_mut(|item| changed |= target(item));
+            kept_if(changed)
         }),
     );
     each(
@@ -253,17 +246,6 @@ pub(super) fn leave_out(model: &mut Model) -> (Vec<String>, Vec<(ArenaName, Stri
                     changed |= listed.len() != before;
                     changed |= targets(listed);
                 }
-            }
-            kept_if(changed)
-        }),
-    );
-    each(
-        "product_definitions",
-        fates(&mut model.product_definitions, |definition| {
-            let mut changed = false;
-            for representation in &mut definition.representations {
-                changed |= !representation.features.is_empty();
-                representation.features.clear();
             }
             kept_if(changed)
         }),

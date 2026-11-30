@@ -329,7 +329,7 @@ pub(super) fn selection_indices_native(indices: impl Iterator<Item = u32>) -> St
     text
 }
 
-pub(super) fn parameter_consumer_identity(operation_label: &str) -> String {
+pub(in crate::native) fn parameter_consumer_identity(operation_label: &str) -> String {
     match operation_label.split_once("operation-label") {
         Some((prefix, suffix)) => format!("{prefix}feature{suffix}"),
         None => operation_label.to_owned(),
