@@ -1306,7 +1306,6 @@ fn whole_profile_regions_keep_outer_and_hole_members() {
             sketches: &[source],
             entities: &[],
             arrangements: None,
-            operands: None,
         },
     );
     assert!(reason.is_none(), "{}", reason.unwrap_or("reason"));

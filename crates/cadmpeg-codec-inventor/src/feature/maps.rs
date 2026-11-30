@@ -275,18 +275,15 @@ impl ProfileRead {
     }
 }
 
-/// Profiles and stored bodies keyed by the feature record id, except
-/// [`Maps::stored`], which is keyed by the feature id both copies use.
+/// Stored bodies keyed by the feature id both copies use.
 /// Operation records live beside this map: they are not an operand list.
 #[derive(Clone, Default)]
 pub(crate) struct Maps {
-    pub(crate) profiles: BTreeMap<String, Vec<ProfileRead>>,
     pub(crate) stored: BTreeMap<FeatureId, Vec<BodyId>>,
 }
 
 impl Maps {
     pub(crate) const EMPTY: Self = Self {
-        profiles: BTreeMap::new(),
         stored: BTreeMap::new(),
     };
 }
@@ -314,20 +311,5 @@ impl ProjectionIndex<'_> {
         self.operations
             .borrow_mut()
             .insert(id.to_owned(), operation);
-    }
-
-    pub(crate) fn note_profile(&self, id: &str, read: ProfileRead) {
-        self.profile_reads
-            .borrow_mut()
-            .entry(id.to_owned())
-            .or_default()
-            .push(read);
-    }
-
-    /// Notes the profile read the latest selection stored, when that selection is kept.
-    pub(crate) fn keep_profile(&self, id: &str) {
-        if let Some(read) = self.profiles.take_stated() {
-            self.note_profile(id, read);
-        }
     }
 }

@@ -227,14 +227,10 @@ pub(super) fn project(
             .profiles
             .circle(token, *ordinal, sketch, links.section.record_ordinal()?)
     });
-    let first = circles.next();
-    let section_read = index.profiles.take_stated();
+    let (profile, radius, name) = circles.next().ok_or(NativeReason::CircularSection)?;
     if circles.next().is_some() {
-        // discarded-value: refused, so this profile read is cleared and not noted.
-        let _ = index.profiles.take_stated();
         return Err(NativeReason::CircularSection);
     }
-    let (_profile, radius, name) = first.ok_or(NativeReason::CircularSection)?;
     let path_property =
         crate::feature::slot_property(source, 1, index).ok_or(NativeReason::PathSelection)?;
     let path = index
@@ -260,7 +256,6 @@ pub(super) fn project(
         path.endpoints,
     )
     .ok_or(NativeReason::ResultTopology)?;
-    let profile = section_read.ok_or(NativeReason::CircularSection)?;
     let path_read =
         super::super::operation::Operation::path_of(&path.reference).ok_or(NativeReason::Path)?;
     let operation = super::super::operation::Operation::Sweep {

@@ -221,17 +221,17 @@ fn surface_loft<'a>(
     if sketch_link == loop_link {
         return Err(NativeReason::Profile);
     }
-    let profile = index
+    let regions = index
         .profiles
         .regions(token, *ordinal, sketch, &[sketch_link])
         .ok_or(NativeReason::Profile)?;
-    let _regions_read = index.profiles.take_stated();
-    if index.profiles.whole_sketch(token, *ordinal, sketch) != Some(profile.clone()) {
-        // discarded-value: refused, so this profile read is cleared and not noted.
-        let _ = index.profiles.take_stated();
+    let sketch_read = index
+        .profiles
+        .whole_sketch(token, *ordinal, sketch)
+        .ok_or(NativeReason::Profile)?;
+    if sketch_read.arena_planar() != regions.arena_planar() {
         return Err(NativeReason::Profile);
     }
-    let sketch_read = index.profiles.take_stated();
     index
         .profiles
         .numbered_edge_count(token, loop_link)
@@ -239,7 +239,6 @@ fn surface_loft<'a>(
     let section = resolve_property(token, admitted.face_loop.record.index(), index)
         .ok_or(NativeReason::SectionRecord)?;
     let native_read = super::super::maps::ProfileRead::Native(section.id());
-    let sketch_read = sketch_read.ok_or(NativeReason::Profile)?;
     let sections = if admitted.sketch_first {
         vec![sketch_read, native_read]
     } else {
@@ -269,37 +268,34 @@ fn loft(
     let mut section_sources = Vec::new();
     let mut section_reads = Vec::new();
     for entity_link in links {
-        let profiles = sketches
+        let mut profiles = sketches
             .iter()
             .filter_map(|(ordinal, sketch)| {
-                Some((
+                let read = index.profiles.regions(
+                    token,
                     *ordinal,
-                    *sketch,
-                    index.profiles.regions(
-                        token,
-                        *ordinal,
-                        sketch,
-                        &[entity_link.record_ordinal()?],
-                    )?,
-                ))
+                    sketch,
+                    &[entity_link.record_ordinal()?],
+                )?;
+                let profile = read.arena_planar()?;
+                Some((*ordinal, *sketch, profile, read))
             })
             .collect::<Vec<_>>();
-        let [(ordinal, sketch, profile)] = profiles.as_slice() else {
-            // discarded-value: refused, so this profile read is cleared and not noted.
-            let _ = index.profiles.take_stated();
+        if profiles.len() != 1 {
             return Err(NativeReason::Profile.into());
-        };
-        section_reads.push(index.profiles.take_stated());
+        }
+        let (ordinal, sketch, profile, read) = profiles.pop().ok_or(NativeReason::Profile)?;
+        section_reads.push(read);
         section_sources.push(
             index
                 .sketches
-                .get(&(token, *ordinal))
+                .get(&(token, ordinal))
                 .and_then(Option::as_ref)
                 .ok_or(NativeReason::Profile)?
                 .header
                 .source_index,
         );
-        selected.push((*ordinal, *sketch, profile.clone()));
+        selected.push((ordinal, sketch, profile));
     }
     let section_sources: [u32; 2] = section_sources
         .try_into()
@@ -337,11 +333,7 @@ fn loft(
         }
         evidence::Unproved::Codec(error) => Refusal::Codec(error),
     })?;
-    let sections = section_reads
-        .into_iter()
-        .collect::<Option<Vec<_>>>()
-        .ok_or(NativeReason::Profile)?;
-    let operation = super::super::operation::Operation::loft(sections, op, true)
+    let operation = super::super::operation::Operation::loft(section_reads, op, true)
         .ok_or(NativeReason::Profile)?;
     let arena = operation.arena().ok_or(NativeReason::Profile)?;
     index.note_operation(&source.id(), operation);

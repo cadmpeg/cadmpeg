@@ -20,62 +20,14 @@ use cadmpeg_ir::design::regions;
 
 use crate::feature::maps::{BodyDecision, BodyOperand, BoundaryPiece, ProfileRead, RegionRead};
 
-/// Body and profile operands of one feature, in the order its operation reads them.
-///
-/// A missing operand is absent. It is not replaced from the arena selection.
-#[derive(Clone, Copy)]
-pub(super) struct ReadOperands<'a> {
-    bodies: &'a [BodyOperand],
-    profiles: &'a [ProfileRead],
-    body_at: usize,
-    profile_at: usize,
-    pub(super) missed: bool,
-}
-
-impl<'a> ReadOperands<'a> {
-    pub(super) fn new(bodies: &'a [BodyOperand], profiles: &'a [ProfileRead]) -> Self {
-        Self {
-            bodies,
-            profiles,
-            body_at: 0,
-            profile_at: 0,
-            missed: false,
-        }
-    }
-
-    fn next_body(&mut self) -> Option<BodyOperand> {
-        let item = self.bodies.get(self.body_at).cloned();
-        if item.is_some() {
-            self.body_at += 1;
-        } else {
-            self.missed = true;
-        }
-        item
-    }
-
-    fn next_profile(&mut self) -> Option<ProfileRead> {
-        let item = self.profiles.get(self.profile_at).cloned();
-        if item.is_some() {
-            self.profile_at += 1;
-        } else {
-            self.missed = true;
-        }
-        item
-    }
-}
-
 /// The planar sketches of the feature layer and their entities, and the
 /// arrangements built from them so far. Without a cache, each use builds its
 /// own.
-///
-/// `operands` is the record read. Tests that still state an arena selection
-/// pass `None`.
 #[derive(Clone, Copy, Default)]
 pub(super) struct SketchData<'a> {
     pub(super) sketches: &'a [Sketch],
     pub(super) entities: &'a [SketchEntity],
     pub(super) arrangements: Option<&'a regions::Arrangements>,
-    pub(super) operands: Option<&'a std::cell::RefCell<ReadOperands<'a>>>,
 }
 
 impl SketchData<'_> {
@@ -345,18 +297,6 @@ pub(super) fn state_body(operand: Option<&BodyOperand>) -> Projected<OrderedSele
     }
 }
 
-/// The next body operand of the record read, or the arena selection when the
-/// caller is a test that has no read.
-pub(super) fn take_body(
-    cursor: Option<&std::cell::RefCell<ReadOperands<'_>>>,
-    arena: &BodySelection,
-) -> Projected<OrderedSelection> {
-    match cursor {
-        Some(cursor) => state_body(cursor.borrow_mut().next_body().as_ref()),
-        None => bodies(arena),
-    }
-}
-
 pub(super) fn bodies(value: &BodySelection) -> Projected<OrderedSelection> {
     match value {
         BodySelection::Native(text) => native(text),
@@ -464,22 +404,6 @@ pub(super) fn state_profile(
             selection(picks)
         }
     }
-}
-
-fn take_read(data: SketchData<'_>) -> Option<ProfileRead> {
-    data.operands
-        .and_then(|cursor| cursor.borrow_mut().next_profile())
-}
-
-pub(super) fn take_planar(
-    value: &PlanarProfileRef,
-    data: SketchData<'_>,
-) -> Projected<OrderedSelection> {
-    if data.operands.is_some() {
-        let read = take_read(data);
-        return state_profile(read.as_ref(), data);
-    }
-    planar(value, data)
 }
 
 pub(super) fn planar(

@@ -1821,7 +1821,6 @@ fn decode_container<'a>(
                 sketches: &projected.sketches.reads,
                 maps: &projected.maps,
                 operations: &projected.operations,
-                recorded: true,
             },
             // A container delivery never ran the record read. Design then
             // states no parameters and no sketches.
@@ -2039,7 +2038,6 @@ fn project_design(
         parameters: parameters.reads,
         sketches,
         maps: crate::feature::maps::Maps {
-            profiles: features.profile_reads,
             stored: std::collections::BTreeMap::new(),
         },
         operations: features.operations,

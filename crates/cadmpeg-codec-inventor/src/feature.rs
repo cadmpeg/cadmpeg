@@ -252,8 +252,6 @@ pub(crate) struct FeatureProjection {
     pub(crate) added_profiles: HashMap<String, Vec<Vec<cadmpeg_ir::sketches::SketchEntityUse>>>,
     /// Operation records, before the body map resolves their operands.
     pub(crate) operations: BTreeMap<String, operation::Operation>,
-    /// Profiles noted where each selection is decided, in feature operand order.
-    pub(crate) profile_reads: BTreeMap<String, Vec<maps::ProfileRead>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2277,8 +2275,6 @@ pub(crate) struct ProjectionIndex<'a> {
     plate_sketches: HashMap<(&'a str, u32), u32>,
     /// Operation records, before the body map resolves their operands.
     operations: std::cell::RefCell<BTreeMap<String, operation::Operation>>,
-    /// Profiles noted where each selection is decided.
-    profile_reads: std::cell::RefCell<BTreeMap<String, Vec<maps::ProfileRead>>>,
 }
 
 /// The projected sketch model that features consume.
@@ -2348,7 +2344,6 @@ pub(crate) fn project(
             mirror_losses: mirror::native_losses(&inventory.pattern_features, &[], &[]),
             added_profiles: HashMap::new(),
             operations: BTreeMap::new(),
-            profile_reads: BTreeMap::new(),
         });
     }
 
@@ -2511,7 +2506,6 @@ pub(crate) fn project(
         ),
         plate_sketches: plate_sketches(inventory, sketch),
         operations: std::cell::RefCell::new(BTreeMap::new()),
-        profile_reads: std::cell::RefCell::new(BTreeMap::new()),
     };
     // The label owner is a one-based reference. Keying on the optional record
     // ordinal keeps the null reference out of the ordinal space, so a label
@@ -3066,7 +3060,6 @@ pub(crate) fn project(
         input_topologies,
         added_profiles: index.profiles.into_added_profiles(),
         operations: index.operations.into_inner(),
-        profile_reads: index.profile_reads.into_inner(),
     })
 }
 
@@ -3551,21 +3544,18 @@ impl<'a> BoundaryProfile<'a> {
 
     /// The native selection of the profile curves. A surface extrusion keeps
     /// the selection: it does not state whether a closed ring is filled.
-    fn selection(self, index: &ProjectionIndex<'_>) -> Option<PlanarProfileRef> {
-        let profile =
-            PlanarProfileRef::sketch_selection(self.sketch_id.clone(), self.selections.clone())
-                .ok()?;
-        index.profiles.store(maps::ProfileRead::Selection {
+    fn selection(self) -> Option<maps::ProfileRead> {
+        PlanarProfileRef::sketch_selection(self.sketch_id.clone(), self.selections.clone()).ok()?;
+        Some(maps::ProfileRead::Selection {
             sketch: self.sketch_id,
             names: self.selections,
-        });
-        Some(profile)
+        })
     }
 
     /// The selected sketch regions, or the native selection when they do not
     /// resolve. Resolution can append loops to the sketch profile table, so a
     /// projection resolves its profile after every other check.
-    fn resolve(self, index: &ProjectionIndex<'_>) -> Option<PlanarProfileRef> {
+    fn resolve(self, index: &ProjectionIndex<'_>) -> Option<maps::ProfileRead> {
         let regions = index
             .sketches_by_id
             .get(self.sketch_id.as_str())
@@ -3578,18 +3568,14 @@ impl<'a> BoundaryProfile<'a> {
                 )
             });
         match regions {
-            Some(profile) => Some(profile),
+            Some(read) => Some(read),
             None => {
-                let profile = PlanarProfileRef::sketch_selection(
-                    self.sketch_id.clone(),
-                    self.selections.clone(),
-                )
-                .ok()?;
-                index.profiles.store(maps::ProfileRead::Selection {
+                PlanarProfileRef::sketch_selection(self.sketch_id.clone(), self.selections.clone())
+                    .ok()?;
+                Some(maps::ProfileRead::Selection {
                     sketch: self.sketch_id,
                     names: self.selections,
-                });
-                Some(profile)
+                })
             }
         }
     }
@@ -3606,8 +3592,7 @@ fn project_extrusion(
     }
     let boundary = BoundaryProfile::new(source, label, 1, index);
     let native_profile = if boundary.is_none() {
-        let profile = extrusion::native_profile(source, label, index)?;
-        Some((profile, index.profiles.take_stated()))
+        Some(extrusion::native_profile(source, label, index)?)
     } else {
         None
     };
@@ -3626,14 +3611,8 @@ fn project_extrusion(
         return Some(Err(error));
     }
     let profile = match boundary {
-        Some(boundary) => {
-            boundary.resolve(index)?;
-            index.profiles.take_stated()?
-        }
-        None => {
-            let (_profile, read) = native_profile?;
-            read?
-        }
+        Some(boundary) => boundary.resolve(index)?,
+        None => native_profile?,
     };
     let operation = operation::Operation::extrude(profile, direction, &start, &extent, op, true)?;
     let arena = operation.arena()?;
@@ -3693,10 +3672,9 @@ fn surface_extrusion_profile(
         return None;
     }
     match BoundaryProfile::new(source, label, 1, index) {
-        Some(boundary) => boundary.selection(index)?,
-        None => extrusion::native_profile(source, label, index)?,
-    };
-    index.profiles.take_stated()
+        Some(boundary) => boundary.selection(),
+        None => extrusion::native_profile(source, label, index),
+    }
 }
 
 fn project_surface_extrusion(
@@ -3762,8 +3740,7 @@ fn project_revolve(
     if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
         return Some(Err(error));
     }
-    boundary.resolve(index)?;
-    let profile = index.profiles.take_stated()?;
+    let profile = boundary.resolve(index)?;
     let planar = profile.arena_planar()?;
     if revolve::profile_crosses_axis(
         &planar,
@@ -3979,8 +3956,8 @@ fn plate_profile(
     let neutral_sketch = index.sketches_by_id.get(sketch_id.as_str())?;
     let profile = index
         .profiles
-        .material(token, sketch_ordinal, neutral_sketch, &[link])?;
-    index.keep_profile(&source.id());
+        .material(token, sketch_ordinal, neutral_sketch, &[link])?
+        .arena_planar()?;
     let (_, normal, _) = neutral_sketch.resolved_placement()?;
     Some((profile, normal))
 }
@@ -5847,7 +5824,6 @@ pub(crate) mod tests {
             profiles: super::profile::ProfileIndex::new(&[], &[], entity_style_links, &[], &[]),
             plate_sketches: std::collections::HashMap::new(),
             operations: std::cell::RefCell::new(BTreeMap::new()),
-            profile_reads: std::cell::RefCell::new(BTreeMap::new()),
         }
     }
 

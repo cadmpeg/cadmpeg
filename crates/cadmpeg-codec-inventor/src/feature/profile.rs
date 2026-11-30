@@ -407,9 +407,6 @@ pub(super) struct ProfileIndex<'a> {
     non_curves: std::collections::HashSet<String>,
     /// Loops that resolved selections append to sketch profile tables.
     added: RefCell<HashMap<String, Vec<Vec<SketchEntityUse>>>>,
-    /// The profile read of the latest successful selection. The caller that
-    /// keeps the profile takes it before the next selection.
-    stated: RefCell<Option<ProfileRead>>,
 }
 
 impl<'a> ProfileIndex<'a> {
@@ -586,24 +583,14 @@ impl<'a> ProfileIndex<'a> {
                 .map(|entity| (entity.id().as_str(), entity))
                 .collect(),
             added: RefCell::default(),
-            stated: RefCell::new(None),
         }
     }
 
-    pub(super) fn store(&self, read: ProfileRead) {
-        *self.stated.borrow_mut() = Some(read);
-    }
-
-    pub(super) fn take_stated(&self) -> Option<ProfileRead> {
-        self.stated.borrow_mut().take()
-    }
-
     fn remember_regions(
-        &self,
         sketch: &cadmpeg_ir::sketches::SketchId,
         regions: &[SketchProfileRegion],
         table: &[Vec<SketchEntityUse>],
-    ) -> Option<()> {
+    ) -> Option<ProfileRead> {
         let ring = |index: u32| -> Option<Vec<SketchEntityId>> {
             Some(
                 table
@@ -639,11 +626,10 @@ impl<'a> ProfileIndex<'a> {
                 }),
             })
             .collect::<Option<_>>()?;
-        self.store(ProfileRead::Regions {
+        Some(ProfileRead::Regions {
             sketch: sketch.clone(),
             regions,
-        });
-        Some(())
+        })
     }
 
     /// The regions that the profile selections of one extrusion select.
@@ -660,7 +646,7 @@ impl<'a> ProfileIndex<'a> {
         sketch_ordinal: u32,
         sketch: &Sketch,
         links: &[u32],
-    ) -> Option<PlanarProfileRef> {
+    ) -> Option<ProfileRead> {
         self.select(token, sketch_ordinal, sketch, links, false)
     }
 
@@ -678,7 +664,7 @@ impl<'a> ProfileIndex<'a> {
         sketch_ordinal: u32,
         sketch: &Sketch,
         links: &[u32],
-    ) -> Option<PlanarProfileRef> {
+    ) -> Option<ProfileRead> {
         self.select(token, sketch_ordinal, sketch, links, true)
     }
 
@@ -689,16 +675,15 @@ impl<'a> ProfileIndex<'a> {
         sketch: &Sketch,
         links: &[u32],
         material: bool,
-    ) -> Option<PlanarProfileRef> {
+    ) -> Option<ProfileRead> {
         let incomplete = self
             .incomplete_sketches
             .get(&(token, sketch_ordinal))
             .map_or(&[][..], Vec::as_slice);
         let frame = SketchFrame::new(sketch)?;
-        if let Some(profile) =
-            self.closed_spline_region(token, sketch_ordinal, sketch, &frame, links)
+        if let Some(read) = self.closed_spline_region(token, sketch_ordinal, sketch, &frame, links)
         {
-            return Some(profile);
+            return Some(read);
         }
         let mut rings = Vec::new();
         for ordinal in links {
@@ -728,9 +713,7 @@ impl<'a> ProfileIndex<'a> {
         {
             self.loop_regions(sketch, &rings, material, incomplete)
         } else {
-            let (profile, read) = trimmed_regions(sketch, &rings)?;
-            self.store(read);
-            Some(profile)
+            trimmed_regions(sketch, &rings)
         }
     }
 
@@ -741,7 +724,7 @@ impl<'a> ProfileIndex<'a> {
         sketch: &Sketch,
         frame: &SketchFrame,
         links: &[u32],
-    ) -> Option<PlanarProfileRef> {
+    ) -> Option<ProfileRead> {
         let [ordinal] = links else {
             return None;
         };
@@ -788,12 +771,12 @@ impl<'a> ProfileIndex<'a> {
             |profile| matches!(profile.as_slice(), [use_] if use_.entity == *entity.id()),
         )?;
         let table_outer = u32::try_from(profile).ok()?;
-        let profile = PlanarProfileRef::sketch_regions(
+        PlanarProfileRef::sketch_regions(
             sketch.id.clone(),
             vec![SketchProfileRegion::loops(table_outer, Vec::new()).ok()?],
         )
         .ok()?;
-        self.store(ProfileRead::Regions {
+        Some(ProfileRead::Regions {
             sketch: sketch.id.clone(),
             regions: vec![RegionRead::Loops {
                 outer: vec![entity.id().clone()],
@@ -801,8 +784,7 @@ impl<'a> ProfileIndex<'a> {
                 table_outer,
                 table_holes: Vec::new(),
             }],
-        });
-        Some(profile)
+        })
     }
 
     /// Whole-curve rings as regions over loops of the sketch profile table.
@@ -812,7 +794,7 @@ impl<'a> ProfileIndex<'a> {
         rings: &[Vec<Piece<'a>>],
         material: bool,
         incomplete: &[Option<LoopCurve>],
-    ) -> Option<PlanarProfileRef> {
+    ) -> Option<ProfileRead> {
         let mut table = sketch.profiles.iter().cloned().collect::<Vec<_>>();
         if let Some(added) = self.added.borrow().get(sketch.id.as_str()) {
             table.extend(added.iter().cloned());
@@ -865,8 +847,8 @@ impl<'a> ProfileIndex<'a> {
         if let Some(faces) = faces {
             regions = faces;
         }
-        let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), regions.clone()).ok()?;
-        self.remember_regions(&sketch.id, &regions, &table)?;
+        PlanarProfileRef::sketch_regions(sketch.id.clone(), regions.clone()).ok()?;
+        let read = Self::remember_regions(&sketch.id, &regions, &table)?;
         if table.len() > known {
             self.added
                 .borrow_mut()
@@ -874,7 +856,7 @@ impl<'a> ProfileIndex<'a> {
                 .or_default()
                 .extend(table.drain(known..));
         }
-        Some(profile)
+        Some(read)
     }
 
     /// Loops appended to sketch profile tables, by sketch id, in table order.
@@ -999,10 +981,7 @@ impl From<&SketchProfileBoundaryUse> for BoundaryPiece {
 }
 
 /// Rings that use parts of curves as regions with trimmed boundary rings.
-fn trimmed_regions(
-    sketch: &Sketch,
-    rings: &[Vec<Piece<'_>>],
-) -> Option<(PlanarProfileRef, ProfileRead)> {
+fn trimmed_regions(sketch: &Sketch, rings: &[Vec<Piece<'_>>]) -> Option<ProfileRead> {
     let geometry = rings
         .iter()
         .map(|ring| ring.iter().map(Piece::loop_curve).collect::<Vec<_>>())
@@ -1034,13 +1013,11 @@ fn trimmed_regions(
             holes: hole_pieces,
         });
     }
-    Some((
-        PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok()?,
-        ProfileRead::Regions {
-            sketch: sketch.id.clone(),
-            regions: reads,
-        },
-    ))
+    PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok()?;
+    Some(ProfileRead::Regions {
+        sketch: sketch.id.clone(),
+        regions: reads,
+    })
 }
 
 /// Selected rings nested by containment: a ring inside an odd number of

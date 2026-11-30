@@ -19,7 +19,7 @@ pub(super) fn operation(
     let kind = match value {
         LegacyOperation::SheetMetalBaseFlange { profile, thickness, side } => (|| {
             Ok(SheetMetalKind::Wall {
-                profile: selections::take_planar(profile, sketches)?,
+                profile: selections::planar(profile, sketches)?,
                 thickness: thickness.map(Dimension::Literal),
                 side: side.map(|side| match side {
                     SheetMetalThicknessSide::Forward => NormalSide::Along,

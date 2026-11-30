@@ -12,10 +12,7 @@ use super::{selections, swept, Projected};
 
 pub(super) mod patterns;
 
-pub(super) fn operation(
-    value: &LegacyOperation,
-    _cursor: Option<&std::cell::RefCell<selections::ReadOperands<'_>>>,
-) -> Option<Projected<FeatureOperation>> {
+pub(super) fn operation(value: &LegacyOperation) -> Option<Projected<FeatureOperation>> {
     if !matches!(
         value,
         LegacyOperation::MoveFace { .. }

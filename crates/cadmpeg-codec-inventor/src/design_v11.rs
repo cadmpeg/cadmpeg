@@ -41,13 +41,11 @@ pub(crate) struct ParameterRecords<'a> {
 pub(crate) struct Reads<'a> {
     pub(crate) parameters: &'a [crate::design::ReadParameter],
     pub(crate) sketches: &'a crate::sketch::read::SketchReads,
-    /// Profiles and stored bodies read from the feature records.
+    /// Stored bodies read from the feature records.
     pub(crate) maps: &'a crate::feature::maps::Maps,
     /// Operation records, keyed by the feature record id.
     pub(crate) operations:
         &'a std::collections::BTreeMap<String, crate::feature::operation::Operation>,
-    /// The decode path. A test that states arena selections passes `false`.
-    pub(crate) recorded: bool,
 }
 
 impl Reads<'static> {
@@ -57,7 +55,6 @@ impl Reads<'static> {
         sketches: &crate::sketch::read::SketchReads::EMPTY,
         maps: &crate::feature::maps::Maps::EMPTY,
         operations: &crate::feature::operation::NO_OPERATIONS,
-        recorded: false,
     };
 }
 

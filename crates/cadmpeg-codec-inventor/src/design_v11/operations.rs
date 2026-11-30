@@ -78,11 +78,6 @@ pub(super) fn project(
             })?;
         let target = &mut ir.design.features[index];
         ctx.charge_entities(1, "project Inventor v11 operation")?;
-        let key = source.native_ref.as_deref().unwrap_or("");
-        let cursor = std::cell::RefCell::new(selections::ReadOperands::new(
-            &[],
-            reads.maps.profiles.get(key).map_or(&[], Vec::as_slice),
-        ));
         let recorded = source
             .native_ref
             .as_deref()
@@ -93,15 +88,9 @@ pub(super) fn project(
                 sketches: ir.model.sketches.as_slice(),
                 entities,
                 arrangements: Some(&arrangements),
-                operands: reads.recorded.then_some(&cursor),
             },
             &ir.model.feature_input_topologies,
-            reads
-                .recorded
-                .then(|| match reads.maps.stored.get(&source.id) {
-                    Some(ids) => ids.as_slice(),
-                    None => &[],
-                }),
+            reads.maps.stored.get(&source.id).map(Vec::as_slice),
             recorded,
         )?;
         if let Some(record) = source
@@ -149,7 +138,7 @@ pub(super) fn project(
             );
         }
         target.definition = definition;
-        if partial || (reads.recorded && cursor.borrow().missed) {
+        if partial {
             target.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
         }
         if let Some(reason) = reason {
@@ -249,12 +238,6 @@ fn projects(operation: &LegacyOperation) -> bool {
     )
 }
 
-fn restore<'a>(sketches: selections::SketchData<'a>, saved: Option<selections::ReadOperands<'a>>) {
-    if let (Some(cursor), Some(saved)) = (sketches.operands, saved) {
-        *cursor.borrow_mut() = saved;
-    }
-}
-
 fn definition(
     source: &cadmpeg_ir::features::Feature,
     sketches: selections::SketchData<'_>,
@@ -278,11 +261,9 @@ fn definition(
             false,
         ));
     }
-    let saved = sketches.operands.map(|cursor| *cursor.borrow());
     let (operation, reason, partial) = match typed(operation, sketches, inputs) {
         Ok(value) => (value, None, false),
         Err(reason) => {
-            restore(sketches, saved);
             let mut partial_operation = operation.clone();
             if let LegacyOperation::Extrude {
                 extent,
@@ -305,10 +286,7 @@ fn definition(
                     Ok(value) if reason == "the extrusion draft sign and neutral plane require a source reading" => {
                         (value, Some(reason), true)
                     }
-                    _ => {
-                        restore(sketches, saved);
-                        (super::operation(operation)?, Some(reason), false)
-                    }
+                    _ => (super::operation(operation)?, Some(reason), false),
                 }
             } else {
                 let removed = match &mut partial_operation {
@@ -325,10 +303,7 @@ fn definition(
                 };
                 match (removed, typed(&partial_operation, sketches, inputs)) {
                     (true, Ok(value)) => (value, Some(reason), true),
-                    _ => {
-                        restore(sketches, saved);
-                        (super::operation(operation)?, Some(reason), false)
-                    }
+                    _ => (super::operation(operation)?, Some(reason), false),
                 }
             }
         }
@@ -395,7 +370,7 @@ fn typed(
     if let Some(value) = dressup::operation(operation, sketches, inputs) {
         return value;
     }
-    if let Some(value) = body::operation(operation, sketches.operands) {
+    if let Some(value) = body::operation(operation) {
         return value;
     }
     if let Some(value) = sheet_metal::operation(operation, sketches) {
