@@ -490,9 +490,7 @@ fn an_unproved_body_seed_keeps_its_native_record_and_final_geometry() {
     };
     assert!(picks.as_slice()[0].native.is_some());
     assert!(feature.native_ref.is_some());
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == crate::loss::F3dLossCode::FeatureRectangularPatternDesignNative.kind()
-    }));
+    assert!(feature.unstated.is_none());
 }
 
 #[test]

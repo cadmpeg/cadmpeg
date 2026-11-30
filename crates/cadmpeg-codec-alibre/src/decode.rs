@@ -289,7 +289,8 @@ fn from_kernel(
     let mut body = DecodeBody {
         coverage,
         losses,
-        ..DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::full(
+        ..DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
             geometry_transferred,
         ))
     };
