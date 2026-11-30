@@ -165,7 +165,7 @@ pub struct CodecName(String);
 pub struct Base64Bytes(Vec<u8>);
 // The root's own types.
 pub struct IrVersion;
-pub struct ContentScope { pub model: bool, pub design: bool }
+pub struct ContentScope { pub model: bool, pub design: bool, pub process: bool }
 pub struct Tolerances { pub linear: PositiveLength, pub angular: PositiveAngle }
 pub struct SourceMeta { pub identity: FormatIdentity, pub attributes: BTreeMap<NonBlankString, String> }
 pub enum FormatIdentity { Classified { dialects: DialectLayers }, Unclassified { format: CodecId } }
@@ -3911,7 +3911,7 @@ A component that places another design without copying its geometry is an occurr
 
 ## 7. The process layer
 
-The `process` class holds manufacturing definitions and their evaluations. Its shapes follow what six CAM data models store: Fusion, FreeCAD, Creo NC, CAMWorks, and the NX and Mastercam documentation. A shared concept takes its ISO 14649 (STEP-NC) name. No source's catalogue is the vocabulary: Rule N (§3.1) decides what is typed, so a typed variant names a manufacturing concept whose meaning stored files, ISO 14649, or the vendor's documentation establishes, however many sources store it, and the source's own kind name is kept verbatim beside every classification.
+The `process` class holds manufacturing definitions and their evaluations. A shared concept takes its ISO 14649 (STEP-NC) name. No source's catalogue is the vocabulary: Rule N (§3.1) decides what is typed, so a typed variant names a manufacturing concept whose meaning stored files, ISO 14649, or the vendor's documentation establishes, and the source's own kind name is kept verbatim beside every classification.
 
 ```rust
 pub struct Process {
@@ -5242,13 +5242,12 @@ Validation uses reference lookup and in-IR arithmetic and never refuses a decode
 - A `RadiusFrom::SelectionMin`, `SelectionMax`, or `Positions` or a `HeightFrom::Selection` names by its `slot` only a `ProcessGeometry` of the same operation whose role is `Reference` and whose source is a `Selection`, or a `Points` for `Positions`, holding at least one selection, or for `Positions` at least one point (§7.3). The `slot`s of one operation's geometry are unique.
 - `Operation.configuration_states` keys name configurations of the setup's scope; there is no entry for an operation whose `suppressed` binds a parameter.
 - `Toolpath.configuration` and `ProcessState.configuration`, where present, name configurations of the setup's scope. For one operation, toolpaths keyed `None` and toolpaths keyed `Some` do not both occur; for one `of`, process states keyed `None` and keyed `Some` do not both occur.
-- `Motions.frame`, every motion coordinate, and every `Cycle` length and duration are finite (`export:value.unwritable`, §3.4).
 - Units named outside expressions are `UnitSymbol`s of the matching quantity.
 - Every `Operation.groups` entry resolves, and an operation lists at most one group of each `GroupKind` variant. Group `parent`s resolve and form no cycle, a group's parent is of its kind, and a `ProcessOwner::Group` names an existing group. `ProcessGeometry.combine` occurs only on an operation's own geometry, of an operation that lists a `Geometry` group.
 - The `Removal` process states whose `feature` names one `MaterialRemoval` feature are states of one operation.
 - A `ProfileCurve` whose carrier is a line, a parabola, or a hyperbola, or a `Transformed` placement of one, states its `range`.
 
-- A tool's literal cutter and insert lengths are positive, except corner radii and tip diameter, which are nonnegative. A literal flute count is positive. An insert's designation letters follow ISO 1832:2012; a cutter does not repeat a dimension stated by its insert. Holder section dimensions are positive.
+- A tool's literal cutter and insert lengths are positive, except corner radii and tip diameter, which are nonnegative. A literal flute count is positive. An insert's designation letters follow ISO 1832:2012; a cutter does not repeat a dimension stated by its insert.
 
 **Caches (K2).** Where reference lookup, adjacency, or in-IR arithmetic decides it, and, for a cache of a state, a sketch, or a toolpath, where that record's status is `Current`. Each rule in this list is a Warning. Where a rule states no tolerance, it compares lengths within the linear tolerance, angles within the angular tolerance, and other numbers within a relative 1e-9; an angle between directions that the end points of segments give is compared within the angular tolerance plus, for each such segment, twice the linear tolerance over its length, since each end point is known within the linear tolerance. No cache check evaluates geometry the IR does not hold in closed form: a tangent plane, a curvature, a projection, or an intersection with a curved carrier.
 - a parameter value against a literal expression; a neutral expression that depends on no measure, in its own tree or through the parameters it references, against its cached value where its evaluation has a value (§5.13), within the linear tolerance for lengths, the angular tolerance for angles, and a relative 1e-9 otherwise; an angle parameter that at least one dimension binds, and that every dimension binding it binds as the angle of a rotation step (`PostStep::Rotate`, `PostStep::AxisRotate`), agrees modulo whole turns: a value any whole number of turns from the other is the same rotation (a cached −90° against an expression of 270° or of 630°). No value that depends on a measure is checked: the source evaluates a measure with a kernel and stores it at its own precision (§5.13);

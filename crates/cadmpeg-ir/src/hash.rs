@@ -909,6 +909,66 @@ mod tests {
         ctx.finish_session().unwrap();
     }
 
+    /// A change in a process arena, a parameter program, or a publication
+    /// changes both the machine-local digest and the document digest.
+    #[test]
+    fn process_programs_and_publications_change_both_digests() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        use cadmpeg_core::text::NonBlankString;
+
+        use crate::design::configuration::Publication;
+        use crate::design::program::{ParameterProgram, ProgramBody};
+        use crate::design::selection::{PickTarget, Picked};
+        use crate::validate::design::fixture as design;
+
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let local = |ir: &CadIr| {
+            document_local_sha256(&ctx, ir, None, "test", "test:file:source#0").unwrap()
+        };
+        let content = |ir: &CadIr| super::content_digest(&ctx, ir).unwrap().to_string();
+        let base = crate::validate::process::fixture::document();
+        let base_local = local(&base);
+        let base_content = content(&base);
+
+        let mut process = base.clone();
+        process.process.setups.clear();
+        assert_ne!(local(&process), base_local);
+        assert_ne!(content(&process), base_content);
+
+        let mut programs = base.clone();
+        programs.design.programs.push(ParameterProgram {
+            id: design::id("program", "relations"),
+            scope: design::id("definition", "part"),
+            owner: None,
+            stage: None,
+            name: None,
+            body: ProgramBody::Neutral(Vec::new()),
+            native_ref: None,
+        });
+        assert_ne!(local(&programs), base_local);
+        assert_ne!(content(&programs), base_content);
+
+        let mut publications = base.clone();
+        publications.design.publications.push(Publication {
+            id: design::id("publication", "entry"),
+            scope: design::id("definition", "part"),
+            name: NonBlankString::new("entry").unwrap(),
+            target: Picked {
+                target: PickTarget::Native { within: None },
+                context: None,
+                native: None,
+                domain: None,
+                witness: None,
+                resolved: None,
+            },
+        });
+        assert_ne!(local(&publications), base_local);
+        assert_ne!(content(&publications), base_content);
+        ctx.finish_session().unwrap();
+    }
+
     #[test]
     fn canonical_json_sha256_matches_json_larger_than_the_buffer() {
         let value: Vec<String> = (0..6_000).map(|index| format!("entry-{index}")).collect();

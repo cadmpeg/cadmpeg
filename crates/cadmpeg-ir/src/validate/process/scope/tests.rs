@@ -333,6 +333,77 @@ fn resolved_process_faces_must_belong_to_the_selected_workpiece() {
 }
 
 #[test]
+fn a_setup_wcs_pick_resolves_to_an_entity_of_the_selected_workpiece() {
+    use crate::design::construction::{Construction, ConstructionInput, InputReference};
+    use crate::process::stock::WcsOrientation;
+    use crate::process::ProcessConstruction;
+    use crate::validate::process::fixture::{constant, process_findings};
+
+    let mut ir = document();
+    let first_body = ir.geometry.bodies[0].id.clone();
+    let face = EntityRef::Face(ir.geometry.faces[0].id.clone());
+    let mut other = ir.geometry.bodies[0].clone();
+    other.id = design::id("body", "other");
+    let other_body = other.id.clone();
+    ir.geometry.bodies.push(other);
+    ir.model.product_definitions[0]
+        .bodies
+        .push(other_body.clone());
+    ir.design.scopes[0].current[0]
+        .bodies
+        .push(other_body.clone());
+    let body = |id| Picked {
+        target: PickTarget::Native { within: None },
+        context: None,
+        native: None,
+        domain: None,
+        witness: None,
+        resolved: Some(vec![EntityRef::Body(id)]),
+    };
+    let bodies = |id| Selection {
+        at: Anchor::Current,
+        picks: Picks::Named(Members::new(vec![body(id)]).unwrap()),
+        native: None,
+    };
+    ir.process.setups[0].workpieces[0].workpiece = bodies(other_body.clone());
+    let face_pick = named("extrude", Some(vec![face]));
+    let frame = |workpiece| ProcessConstruction {
+        workpiece,
+        construction: Construction {
+            inputs: vec![ConstructionInput {
+                role: None,
+                reference: Some(InputReference::Picks(Selection {
+                    at: Anchor::Current,
+                    picks: Picks::Named(Members::new(vec![face_pick.clone()]).unwrap()),
+                    native: None,
+                })),
+                value: None,
+                reversed: None,
+            }],
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved: None,
+            resolved_in: BTreeMap::new(),
+        },
+    };
+    ir.process.setups[0].wcs.orientation = Some(constant(WcsOrientation::Frame(frame(Some(0)))));
+    let outside = |ir: &CadIr| {
+        process_findings(ir)
+            .iter()
+            .any(|finding| finding.message.contains("outside its selected workpiece"))
+    };
+    assert!(outside(&ir));
+    ir.process.setups[0].workpieces[0].workpiece.picks = Picks::Unread;
+    assert!(!outside(&ir));
+    ir.process.setups[0].workpieces[0].workpiece = bodies(first_body);
+    assert!(!outside(&ir));
+    ir.process.setups[0].wcs.orientation = Some(constant(WcsOrientation::Frame(frame(None))));
+    ir.process.setups[0].workpieces[0].workpiece = bodies(other_body.clone());
+    assert!(!outside(&ir));
+}
+
+#[test]
 fn names_can_establish_that_a_pick_is_outside_the_workpiece() {
     use crate::validate::process::fixture::process_findings;
 
