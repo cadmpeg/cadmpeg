@@ -1421,6 +1421,7 @@ pub(in crate::writer) fn printed_expression<'a>(
         }) if unplaced.is_empty() => expression::print_tokens(tokens, name),
         ParameterDefinition::Expression(Expression::Source { .. })
         | ParameterDefinition::Driven
+        | ParameterDefinition::Assigned(_)
         | ParameterDefinition::Unset => None,
     }
 }
@@ -1451,7 +1452,9 @@ fn references(definition: &ParameterDefinition) -> Vec<&ParameterRef> {
                     .chain(unplaced),
             );
         }
-        ParameterDefinition::Driven | ParameterDefinition::Unset => {}
+        ParameterDefinition::Driven
+        | ParameterDefinition::Assigned(_)
+        | ParameterDefinition::Unset => {}
     }
     out
 }
