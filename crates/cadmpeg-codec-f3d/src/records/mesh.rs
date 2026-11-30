@@ -2184,7 +2184,7 @@ impl DesignMeshFeature {
     pub(crate) fn collection(&self) -> &DesignMeshCollection {
         &self.collection
     }
-    #[cfg(test)]
+    /// The bodies that the collection lists.
     pub(crate) fn bodies(&self) -> &[DesignMeshBody] {
         &self.bodies
     }
