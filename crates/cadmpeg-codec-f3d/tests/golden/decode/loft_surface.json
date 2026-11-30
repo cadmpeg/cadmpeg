@@ -869,10 +869,7 @@
                 }
               ],
               "cache": {
-                "kind": "legacy",
-                "cache": {
-                  "fit_tolerance": 0.085
-                }
+                "fit_tolerance": 0.085
               }
             }
           }
