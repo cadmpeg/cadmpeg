@@ -85,6 +85,8 @@ cadmpeg_ir::loss_codes! {
     FeatureOutputLineageIncomplete => ("feature.output-lineage-incomplete", Warning, FeatureHistoryRetained),
     /// Typed feature operations have incomplete neutral construction fields.
     FeatureConstructionIncomplete => ("feature.construction-incomplete", Warning, FeatureHistoryRetained),
+    /// A text operation's placement is unread, and the text curve is stated on a plane.
+    FeatureTextPlacementAssumed => ("feature.text-placement-assumed", Warning, FeatureHistoryRetained),
     /// A combine tool resolves to a current body, so its disposition is unstated.
     CombineToolDispositionUnresolved => ("feature.combine-tool-disposition-unresolved", Warning, FeatureHistoryRetained),
     /// Sketch geometry or constraint records remain native-only.
@@ -238,6 +240,7 @@ mod tests {
                 "feature.family-construction-unresolved",
                 "feature.output-lineage-incomplete",
                 "feature.construction-incomplete",
+                "feature.text-placement-assumed",
                 "feature.combine-tool-disposition-unresolved",
                 "sketch.native-semantics",
                 "container.offset-store-control-untyped",
