@@ -40,13 +40,11 @@ fn semantic_writer_reclassifies_the_final_retained_envelope() {
     ));
     let records = crate::source_records(&ir, &fidelity).expect("source records join");
     let mut written = Vec::new();
-    let dialect = crate::writer::write_semantic_with_records(
+    let dialect = crate::test_support::write_records(
         &ir,
-        &fidelity.annotations,
-        &fidelity.codec_digests,
+        &fidelity,
         &records,
-        &[],
-        &[],
+        &cadmpeg_core::decode::test_support::service_decode_context(),
         &mut written,
     )
     .expect("semantic write succeeds")

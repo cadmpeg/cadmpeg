@@ -1,53 +1,74 @@
 //! Sketch record patching in native streams.
 
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::document::Model;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
+use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 use std::collections::BTreeMap;
 use std::io::Write;
 
 const EPS_SKETCH_WRITE_GEOMETRY: f64 = 1.0e-9;
 
-pub(super) fn patch_line_profiles(
-    ir: &cadmpeg_ir::CadIr,
+/// Writes the entities of the planar sketch `id` of `model` to the records of
+/// `native` that hold them.
+pub(crate) fn patch_line_profile(
+    model: &Model,
+    id: &SketchId,
     native: &mut crate::native::SldprtNative,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     source: Option<&crate::container::ContainerScan<'_>>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut requested = BTreeMap::<(String, usize, u32), Point3>::new();
     let mut streams = BTreeMap::<(String, usize), StreamPatches>::new();
-    for sketch in &ir.model.sketches {
-        let lane_id = sketch.native_ref.as_ref().ok_or_else(|| {
-            cadmpeg_core::CodecError::NotImplemented(
-                "SLDPRT sketch write-back requires native sketch provenance".into(),
-            )
-        })?;
-        let (origin, normal, u_axis) = sketch.resolved_placement().ok_or_else(|| {
-            cadmpeg_core::CodecError::NotImplemented(format!(
-                "SLDPRT sketch write-back requires resolved placement for {}",
-                sketch.id.as_str()
-            ))
-        })?;
-        let v_axis = normal.get().cross(u_axis.get());
-        for entity in ir
-            .model
-            .sketch_entities
-            .iter()
-            .filter(|entity| entity.sketch == sketch.id)
-        {
-            if entity.endpoint_refs.len() != 2 {
-                return Err(cadmpeg_core::CodecError::malformed(format_args!(
-                    "SLDPRT sketch entity {} lacks two endpoint references",
-                    entity.id()
-                )));
+    let sketch = model
+        .sketches
+        .iter()
+        .find(|sketch| sketch.id == *id)
+        .ok_or_else(|| CodecError::malformed(format_args!("SLDPRT sketch {id} is missing")))?;
+    let lane_id = sketch.native_ref.as_ref().ok_or_else(|| {
+        cadmpeg_core::CodecError::NotImplemented(
+            "SLDPRT sketch write-back requires native sketch provenance".into(),
+        )
+    })?;
+    let (origin, normal, u_axis) = sketch.resolved_placement().ok_or_else(|| {
+        cadmpeg_core::CodecError::NotImplemented(format!(
+            "SLDPRT sketch write-back requires resolved placement for {}",
+            sketch.id.as_str()
+        ))
+    })?;
+    let v_axis = normal.get().cross(u_axis.get());
+    for entity in model
+        .sketch_entities
+        .iter()
+        .filter(|entity| entity.sketch == sketch.id)
+    {
+        if entity.endpoint_refs.len() != 2 {
+            return Err(cadmpeg_core::CodecError::malformed(format_args!(
+                "SLDPRT sketch entity {} lacks two endpoint references",
+                entity.id()
+            )));
+        }
+        match entity.geometry.definition() {
+            SketchGeometryDefinition::Point { position } => {
+                let reference = &entity.endpoint_refs[0];
+                let (stream, attr) = parse_point_ref(reference)?;
+                let point = lift_point(position.get(), origin.get(), u_axis.get(), v_axis);
+                let key = (lane_id.clone(), stream, attr);
+                if let Some(previous) = requested.insert(key, point) {
+                    if Point3::distance(previous, point) > EPS_SKETCH_WRITE_GEOMETRY {
+                        return Err(cadmpeg_core::CodecError::malformed(format_args!(
+                            "SLDPRT shared sketch point {reference} has conflicting positions"
+                        )));
+                    }
+                }
             }
-            match entity.geometry.definition() {
-                SketchGeometryDefinition::Point { position } => {
-                    let reference = &entity.endpoint_refs[0];
+            SketchGeometryDefinition::Line { start, end } => {
+                for (reference, point) in entity.endpoint_refs.iter().zip([start, end]) {
                     let (stream, attr) = parse_point_ref(reference)?;
-                    let point = lift_point(position.get(), origin.get(), u_axis.get(), v_axis);
+                    let point = lift_point(point.get(), origin.get(), u_axis.get(), v_axis);
                     let key = (lane_id.clone(), stream, attr);
                     if let Some(previous) = requested.insert(key, point) {
                         if Point3::distance(previous, point) > EPS_SKETCH_WRITE_GEOMETRY {
@@ -57,11 +78,23 @@ pub(super) fn patch_line_profiles(
                         }
                     }
                 }
-                SketchGeometryDefinition::Line { start, end } => {
-                    for (reference, point) in entity.endpoint_refs.iter().zip([start, end]) {
-                        let (stream, attr) = parse_point_ref(reference)?;
-                        let point = lift_point(point.get(), origin.get(), u_axis.get(), v_axis);
-                        let key = (lane_id.clone(), stream, attr);
+            }
+            _ => {
+                let geometry = &entity.geometry;
+                let patch_geometry = PatchCurve::try_from(geometry)?;
+                let geometry_ref = entity.geometry_ref.as_deref().ok_or_else(|| {
+                    cadmpeg_core::CodecError::Malformed(
+                        "SLDPRT sketch curve lacks native carrier provenance".into(),
+                    )
+                })?;
+                let (stream, carrier_attr) = parse_point_ref(geometry_ref)?;
+                let (_, start_attr) = parse_point_ref(&entity.endpoint_refs[0])?;
+                let (_, end_attr) = parse_point_ref(&entity.endpoint_refs[1])?;
+                if let Some(endpoints) = bounded_endpoints(geometry) {
+                    for (reference, point) in entity.endpoint_refs.iter().zip(endpoints) {
+                        let (point_stream, attr) = parse_point_ref(reference)?;
+                        let point = lift_point(point, origin.get(), u_axis.get(), v_axis);
+                        let key = (lane_id.clone(), point_stream, attr);
                         if let Some(previous) = requested.insert(key, point) {
                             if Point3::distance(previous, point) > EPS_SKETCH_WRITE_GEOMETRY {
                                 return Err(cadmpeg_core::CodecError::malformed(format_args!(
@@ -71,45 +104,19 @@ pub(super) fn patch_line_profiles(
                         }
                     }
                 }
-                _ => {
-                    let geometry = &entity.geometry;
-                    let patch_geometry = PatchCurve::try_from(geometry)?;
-                    let geometry_ref = entity.geometry_ref.as_deref().ok_or_else(|| {
-                        cadmpeg_core::CodecError::Malformed(
-                            "SLDPRT sketch curve lacks native carrier provenance".into(),
-                        )
-                    })?;
-                    let (stream, carrier_attr) = parse_point_ref(geometry_ref)?;
-                    let (_, start_attr) = parse_point_ref(&entity.endpoint_refs[0])?;
-                    let (_, end_attr) = parse_point_ref(&entity.endpoint_refs[1])?;
-                    if let Some(endpoints) = bounded_endpoints(geometry) {
-                        for (reference, point) in entity.endpoint_refs.iter().zip(endpoints) {
-                            let (point_stream, attr) = parse_point_ref(reference)?;
-                            let point = lift_point(point, origin.get(), u_axis.get(), v_axis);
-                            let key = (lane_id.clone(), point_stream, attr);
-                            if let Some(previous) = requested.insert(key, point) {
-                                if Point3::distance(previous, point) > EPS_SKETCH_WRITE_GEOMETRY {
-                                    return Err(cadmpeg_core::CodecError::malformed(format_args!(
-                                        "SLDPRT shared sketch point {reference} has conflicting positions"
-                                    )));
-                                }
-                            }
-                        }
-                    }
-                    streams
-                        .entry((lane_id.clone(), stream))
-                        .or_default()
-                        .curves
-                        .push(CurvePatch {
-                            carrier_attr,
-                            start_attr,
-                            end_attr,
-                            geometry: patch_geometry,
-                            origin,
-                            u_axis,
-                            v_axis,
-                        });
-                }
+                streams
+                    .entry((lane_id.clone(), stream))
+                    .or_default()
+                    .curves
+                    .push(CurvePatch {
+                        carrier_attr,
+                        start_attr,
+                        end_attr,
+                        geometry: patch_geometry,
+                        origin,
+                        u_axis,
+                        v_axis,
+                    });
             }
         }
     }
