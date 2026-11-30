@@ -930,7 +930,13 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     .unwrap();
     let typed = super::typed::project(
         &ir.model,
-        &super::read::Read::new(&native.feature_histories, &[]),
+        &super::read::Read::new(
+            &native.feature_histories,
+            &[],
+            &crate::resolved_features::datums::Datums::default(),
+            Vec::new(),
+            ir.tolerances.angular.get(),
+        ),
         &mut timeline,
         &entries,
         &super::typed::Scope {
@@ -939,7 +945,6 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             outside_profile: &std::collections::HashSet::new(),
             surfaces: &ir.geometry.surfaces,
             linear: ir.tolerances.linear.get(),
-            angular: ir.tolerances.angular.get(),
         },
     )
     .expect("the session admits the evaluation");
@@ -1100,7 +1105,13 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
     .unwrap();
     let typed = super::typed::project(
         &ir.model,
-        &super::read::Read::new(&native.feature_histories, &[]),
+        &super::read::Read::new(
+            &native.feature_histories,
+            &[],
+            &crate::resolved_features::datums::Datums::default(),
+            Vec::new(),
+            ir.tolerances.angular.get(),
+        ),
         &mut timeline,
         &entries,
         &super::typed::Scope {
@@ -1109,7 +1120,6 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
             outside_profile: &std::collections::HashSet::new(),
             surfaces: &ir.geometry.surfaces,
             linear: ir.tolerances.linear.get(),
-            angular: ir.tolerances.angular.get(),
         },
     )
     .expect("the session admits the evaluation");
@@ -1148,7 +1158,13 @@ fn typed_timeline<'a>(
     .unwrap();
     let typed = super::typed::project(
         &ir.model,
-        &super::read::Read::new(&native.feature_histories, &[]),
+        &super::read::Read::new(
+            &native.feature_histories,
+            &[],
+            &crate::resolved_features::datums::Datums::default(),
+            Vec::new(),
+            ir.tolerances.angular.get(),
+        ),
         &mut timeline,
         &entries,
         &super::typed::Scope {
@@ -1157,7 +1173,6 @@ fn typed_timeline<'a>(
             outside_profile: &std::collections::HashSet::new(),
             surfaces: &ir.geometry.surfaces,
             linear: ir.tolerances.linear.get(),
-            angular: ir.tolerances.angular.get(),
         },
     )
     .expect("the session admits the evaluation");
@@ -1640,7 +1655,13 @@ fn members_follow_the_features_they_depend_on() {
     .unwrap();
     let typed = super::typed::project(
         &ir.model,
-        &super::read::Read::new(&native.feature_histories, &[]),
+        &super::read::Read::new(
+            &native.feature_histories,
+            &[],
+            &crate::resolved_features::datums::Datums::default(),
+            Vec::new(),
+            ir.tolerances.angular.get(),
+        ),
         &mut timeline,
         &entries,
         &super::typed::Scope {
@@ -1649,7 +1670,6 @@ fn members_follow_the_features_they_depend_on() {
             outside_profile: &std::collections::HashSet::new(),
             surfaces: &ir.geometry.surfaces,
             linear: ir.tolerances.linear.get(),
-            angular: ir.tolerances.angular.get(),
         },
     )
     .expect("the session admits the evaluation");
@@ -1842,7 +1862,7 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
     );
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let mut losses = Vec::new();
     let states = super::states::configuration_states(
         &ctx,

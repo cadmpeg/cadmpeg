@@ -66,15 +66,41 @@ fn an_unreadable_name_entry_leaves_the_other_names() {
     assert_eq!(codes(&result.report), ["decode/record.undecoded"]);
 }
 
+/// A process home that states one arena is completed to the empty process.
+/// Each omitted arena is a spelling the reader normalizes, and the written
+/// document keeps the home.
 #[test]
-fn a_removed_root_member_is_ignored_and_reported() {
+fn a_partial_process_is_completed() {
     let (ir, mut value) = wire();
     value["process"] = json!({"setups": []});
     let read = read(value.to_string().as_bytes());
     assert_eq!(read.document, ir);
+    let omitted = json::to_value(&ir.process)
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|key| key.as_str() != "setups")
+        .count();
+    assert_eq!(
+        codes(&read.report),
+        vec!["read/spelling.normalized"; omitted]
+    );
+    let written = json::to_value(&read.document).unwrap();
+    assert_eq!(written["process"], json::to_value(&ir.process).unwrap());
+    assert_eq!(written["scope"]["process"], json!(true));
+}
+
+/// A root member the reader does not know is not stated (§3.3).
+#[test]
+fn a_removed_root_member_is_ignored_and_reported() {
+    let (ir, mut value) = wire();
+    value["future"] = json!({"setups": []});
+    let read = read(value.to_string().as_bytes());
+    assert_eq!(read.document, ir);
     assert_eq!(codes(&read.report), ["read/member.ignored"]);
     let written = json::to_value(&read.document).unwrap();
-    assert!(written.get("process").is_none());
+    assert!(written.get("future").is_none());
 }
 
 #[test]
@@ -106,8 +132,8 @@ fn removed_product_members_give_the_definition_up() {
 fn a_scope_that_breaks_its_rules_is_read_as_written() {
     let (_, mut value) = wire();
     for scope in [
-        json!({"model": false, "design": true}),
-        json!({"model": false, "design": false}),
+        json!({"model": false, "design": true, "process": false}),
+        json!({"model": false, "design": false, "process": false}),
     ] {
         value["scope"] = scope.clone();
         let read = read(value.to_string().as_bytes());

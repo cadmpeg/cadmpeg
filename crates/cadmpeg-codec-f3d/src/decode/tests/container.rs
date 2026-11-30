@@ -360,7 +360,7 @@ fn docstruct_metadata_distinguishes_absent_and_empty_subtype() {
         zip.write_all(properties.as_bytes()).unwrap();
         let archive = zip.finish().unwrap().into_inner();
         for depth in [
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
             cadmpeg_core::decode::DecodeDepth::Container,
         ] {
             let decoded = F3dCodec

@@ -12,7 +12,6 @@ use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 use cadmpeg_test_support::EditableDecodeResult;
 
-use crate::container;
 use crate::test_support::container::make_block;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::history::resolved_feature_classes_with_ids;
@@ -29,48 +28,6 @@ const EPS_REVERSED_REVOLUTION_ANGLE: f64 = 1.0e-12;
 const EPS_SYMMETRIC_REVOLUTION_ANGLE: f64 = 1.0e-12;
 const EPS_TWO_SIDED_REVOLUTION_FIRST_ANGLE: f64 = 1.0e-12;
 const EPS_TWO_SIDED_REVOLUTION_SECOND_ANGLE: f64 = 1.0e-12;
-
-#[test]
-fn decode_reads_reference_coordinate_system() {
-    use cadmpeg_ir::math::{Point3, Vector3};
-
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><CoordinateSystem Name="Fixture" Type="ReferenceCoordinateSystem" id="28" Origin="1mm,2mm,3mm" XAxis="1,0,0" YAxis="0,1,0" ZAxis="0,0,1"/></Keywords>"#,
-    ));
-    let _source_partition =
-        container::select_active_parasolid_site(&crate::test_support::container::scan(&source))
-            .unwrap()
-            .section
-            .payload()
-            .to_vec();
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let decoded = EditableDecodeResult::from(decoded);
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumCoordinateSystem { frame }) if matches!(frame.origin().get(), Point3 {
-                x: 1.0,
-                y: 2.0,
-                z: 3.0
-            }) && matches!(*frame.x_axis().as_raw(), Vector3 {
-                x: 1.0,
-                y: 0.0,
-                z: 0.0
-            }) && matches!(*frame.y_axis().as_raw(), Vector3 {
-                x: 0.0,
-                y: 1.0,
-                z: 0.0
-            }) && matches!(*frame.z_axis().as_raw(), Vector3 {
-                x: 0.0,
-                y: 0.0,
-                z: 1.0
-            })
-    ));
-}
 
 #[test]
 fn decode_reads_equation_driven_curve() {

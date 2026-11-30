@@ -12,7 +12,7 @@ const EPS_LITERALS_PARSE_LENGTH_MM_E6: f64 = 1.0e-6;
 const EPS_LITERALS_PARSE_LENGTH_MM_E7: f64 = 1.0e-7;
 const EPS_LITERALS_FORMAT_F64_LITERAL_E6: f64 = 1.0e-6;
 
-pub(super) fn valid_plane_frame(normal: Vector3, u_axis: Vector3) -> bool {
+pub(crate) fn valid_plane_frame(normal: Vector3, u_axis: Vector3) -> bool {
     let normal_length = normal.norm();
     let u_length = u_axis.norm();
     normal_length.is_finite()
@@ -22,7 +22,7 @@ pub(super) fn valid_plane_frame(normal: Vector3, u_axis: Vector3) -> bool {
         && normal.dot(u_axis).abs() <= EPS_LITERALS_VALID_PLANE_FRAME_E9 * normal_length * u_length
 }
 
-pub(super) fn valid_direction(direction: Vector3) -> bool {
+pub(crate) fn valid_direction(direction: Vector3) -> bool {
     direction.norm().is_finite() && direction.norm() > f64::EPSILON
 }
 

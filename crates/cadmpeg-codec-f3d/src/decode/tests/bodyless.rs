@@ -18,7 +18,10 @@ use crate::loss::F3dLossCode;
 /// states before the design segment is classified.
 fn brep_less_geometry_report() -> cadmpeg_ir::codec::DecodeBody {
     cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(false),
+        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            false,
+        ),
         coverage: cadmpeg_ir::report::decode::Coverage::default(),
         losses: vec![
             F3dLossCode::GeometryNotTransferred.note("stated before classification"),

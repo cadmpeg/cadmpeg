@@ -460,7 +460,7 @@ pub(super) fn project(
             .iter()
             .filter_map(|name| source.property(target, name))
             .collect::<Vec<_>>();
-        crate::design::sketch_frame(&frame).map(|(_, normal, _)| normal)
+        crate::design::sketch_frame(&frame).map(|frame| frame.normal)
     });
     let (profile, partial) = profile(old_profile, sketches, &anchor);
     if partial {

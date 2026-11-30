@@ -45,7 +45,7 @@ fn source_fidelity_retains_the_source_image_within_the_retained_limit() {
 #[test]
 fn the_source_image_is_untyped_model_content_while_it_holds_undecoded_geometry() {
     for (depth, untyped) in [
-        (cadmpeg_core::decode::DecodeDepth::Full, vec![]),
+        (cadmpeg_core::decode::DecodeDepth::Design, vec![]),
         (
             cadmpeg_core::decode::DecodeDepth::Container,
             vec![cadmpeg_core::decode::ArenaClass::Model],
@@ -104,12 +104,12 @@ fn the_source_image_is_untyped_model_content_while_it_holds_an_undecoded_copious
         ),
         (
             copious(11, "106,1,0,0;"),
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
             model,
         ),
         (
             copious(40, "106,1,3,0,0,0,1,0,1,1;"),
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
             vec![],
         ),
     ] {
@@ -184,7 +184,7 @@ fn container_and_semantic_decode_retain_an_unknown_flag_three_name_without_geome
     let bytes = point_file_with_global(global);
 
     for depth in [
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
         cadmpeg_core::decode::DecodeDepth::Container,
     ] {
         let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;

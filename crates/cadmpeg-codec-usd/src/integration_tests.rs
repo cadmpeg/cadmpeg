@@ -344,7 +344,7 @@ fn a_refused_encode_session_refuses_the_meshed_write() {
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();
     policy.limits.max_entities = 0;
-    let refused = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let refused = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     assert!(refused
         .charge_entities(1, "a record past the ceiling")
         .is_err());
@@ -353,7 +353,7 @@ fn a_refused_encode_session_refuses_the_meshed_write() {
     };
     assert_eq!(limit.scope, LimitScope::Session);
     assert_eq!(limit.operation, "a record past the ceiling");
-    let open = DecodeContext::new(&arena, &DecodePolicy::service(), DecodeDepth::Full);
+    let open = DecodeContext::new(&arena, &DecodePolicy::service(), DecodeDepth::Design);
     let body = plan(&open).expect("an open session writes the mesh");
     assert!(
         String::from_utf8_lossy(&body.bytes).contains("def Mesh"),

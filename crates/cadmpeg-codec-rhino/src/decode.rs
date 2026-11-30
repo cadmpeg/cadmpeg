@@ -3016,7 +3016,8 @@ impl<'a> DecodeContext<'a> {
         Ok(Decoded {
             ir,
             body: DecodeBody {
-                transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(
+                transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+                    cadmpeg_core::decode::DecodeDepth::Design,
                     self.geometry_transferred,
                 ),
                 coverage: cadmpeg_ir::report::decode::Coverage::default(),
@@ -6748,7 +6749,7 @@ pub(crate) fn seal_for_test(
             depth: if container_only {
                 cadmpeg_core::decode::DecodeDepth::Container
             } else {
-                cadmpeg_core::decode::DecodeDepth::Full
+                cadmpeg_core::decode::DecodeDepth::Design
             },
             ..DecodeOptions::default()
         },

@@ -57,7 +57,7 @@ impl<'a> DecodeContext<'a> {
         policy: &DecodePolicy,
         input_bytes: u64,
     ) -> Result<Self, CodecError> {
-        let ctx = Self::new(arena, policy, DecodeDepth::Full);
+        let ctx = Self::new(arena, policy, DecodeDepth::Design);
         ctx.budget
             .charge_input(input_bytes, "admit loaded input length")?;
         Ok(ctx)
@@ -90,7 +90,7 @@ impl<'a> DecodeContext<'a> {
         arena: &'a DecodeArena,
         policy: &DecodePolicy,
     ) -> Result<(Self, View<'a>), CodecError> {
-        Self::from_root_bytes_at(bytes, arena, policy, DecodeDepth::Full)
+        Self::from_root_bytes_at(bytes, arena, policy, DecodeDepth::Design)
     }
 
     /// Builds a context over caller-owned root bytes that requests `depth`.
@@ -109,7 +109,7 @@ impl<'a> DecodeContext<'a> {
         arena: &'a DecodeArena,
         policy: &DecodePolicy,
     ) -> Result<(Self, View<'a>), ResourceLimit> {
-        Self::from_bytes_limit(bytes, arena, policy, DecodeDepth::Full)
+        Self::from_bytes_limit(bytes, arena, policy, DecodeDepth::Design)
     }
 
     fn from_bytes_limit(
@@ -669,7 +669,7 @@ mod tests {
             &mut reader,
             &arena,
             &DecodePolicy::default(),
-            DecodeDepth::Full,
+            DecodeDepth::Design,
         )
         .expect("root is admitted");
         assert_eq!(root.window(), bytes.as_slice());
@@ -684,7 +684,7 @@ mod tests {
                 &mut reader,
                 &arena,
                 &DecodePolicy::default(),
-                DecodeDepth::Full
+                DecodeDepth::Design
             ),
             Err(crate::CodecError::Io(error)) if error.kind() == io::ErrorKind::PermissionDenied
         ));

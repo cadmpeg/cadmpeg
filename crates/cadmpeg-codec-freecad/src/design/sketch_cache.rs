@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Atomic projection of optional cached external sketch geometry.
 
+use super::sketch_curve::{ReadEntity, ReadGeometry};
 use super::{
     design_identity_text, direct_counted_records, external_geometry_metadata,
     external_link_indices, sketch_attributes, sketch_carrier, sketch_geometry, sketch_nurbs,
@@ -9,14 +10,11 @@ use super::{
 };
 use crate::native::{ObjectRecord, PropertyRecord};
 use cadmpeg_core::{decode::DecodeContext, CodecError};
-use cadmpeg_ir::{
-    report::loss::LossNote,
-    sketches::{SketchEntity, SketchEntityId, SketchId},
-};
+use cadmpeg_ir::{report::loss::LossNote, sketches::SketchEntityId};
 use std::collections::BTreeSet;
 
 pub(super) struct CachedSketchGeometry {
-    pub(super) entities: Vec<SketchEntity>,
+    pub(super) entities: Vec<ReadEntity>,
     pub(super) externals: Vec<(SketchEntityId, StoredExternal)>,
     pub(super) matched_references: BTreeSet<usize>,
     pub(super) losses: Vec<LossNote>,
@@ -25,7 +23,6 @@ pub(super) struct CachedSketchGeometry {
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     object: &ObjectRecord,
-    id: &SketchId,
     external_geometry: &PropertyRecord,
     references: Option<&PropertyRecord>,
 ) -> Result<CachedSketchGeometry, CodecError> {
@@ -108,7 +105,7 @@ pub(super) fn project(
             .unwrap_or("unknown");
         let native_kind = native_kind.to_owned();
         let attributes = sketch_attributes(carrier);
-        let geometry = match carrier
+        let curve = match carrier
             .map(|carrier| sketch_nurbs(&native_kind, carrier))
             .transpose()?
             .flatten()
@@ -134,20 +131,18 @@ pub(super) fn project(
                 }),
             },
         ));
-        entities.push(
-            SketchEntity::new(entity_id, id.clone(), geometry)
-                .with_construction(true)
-                .with_native_ref(Some(external_geometry.id.clone()))
-                .with_geometry_ref(
-                    references
-                        .filter(|_| reference_index.is_some())
-                        .map(|property| property.id.clone()),
-                )
-                .with_endpoint_refs(
-                    link.map(|reference| reference.subelements().to_vec())
-                        .unwrap_or_default(),
-                ),
-        );
+        entities.push(ReadEntity {
+            id: entity_id,
+            geometry: ReadGeometry::Curve(curve),
+            construction: true,
+            native_ref: Some(external_geometry.id.clone()),
+            geometry_ref: references
+                .filter(|_| reference_index.is_some())
+                .map(|property| property.id.clone()),
+            endpoint_refs: link
+                .map(|reference| reference.subelements().to_vec())
+                .unwrap_or_default(),
+        });
     }
     Ok(CachedSketchGeometry {
         entities,
