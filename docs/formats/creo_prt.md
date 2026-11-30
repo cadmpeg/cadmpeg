@@ -6982,6 +6982,73 @@ that occurs more than once has the list of its values in row order.
 A parent that the stored order puts after the feature is not in `creo:parents`.
 `feature.parent-after-feature` reports it.
 
+### 8.11 General tolerance record
+
+The `tol_default_ptr` object holds the tolerances of the dimensions that state
+no tolerance of their own. A model stores it at most once. A legacy ASCII model
+stores it in its `Solid` object or in the `Sld_BasicData` object of its
+`BasicData` section. A binary model stores it in its `BasicData` section. A
+null object states no record.
+
+| Field | Value |
+|---|---|
+| `type` | `10` |
+| `value` | Seven linear deviations, in model length units. |
+| `ang_value` | Seven angular deviations, in degrees. |
+| `lin_digits`, `ang_digits` | Seven integers each. An older record omits the two fields. |
+| `standard` | `0` for no standard, `1` for ISO 2768. |
+| `iso_tol_tbls_ptr` | The ISO tables, or null. |
+
+Entry `n` of an array is the symmetric deviation of a dimension with `n`
+decimal places. A zero entry states no deviation.
+
+In a binary record each array is `f8 07` and its elements. An element of
+`value` and of `ang_value` is one scalar of the attribute real lane (§8.9),
+and `07` is 0.001. An element of `lin_digits` and of `ang_digits` is one compact
+integer, and `f6` is none. `e4`, `e5`, and `e6` repeat the preceding element one, two,
+or three times. `e7 <count>` repeats the preceding element `count` times. The
+record opens with `e3`. Its fields follow in the order of the table, each with
+its named header:
+
+```text
+e0 00 tol_default_ptr\0 e3
+e0 01 type\0 0a
+e0 02 value\0      f8 07 <elements>
+e0 02 ang_value\0  f8 07 <elements>
+e0 01 lin_digits\0 f8 07 <elements>
+e0 01 ang_digits\0 f8 07 <elements>
+e0 01 standard\0   <byte>
+```
+
+The ISO tables hold the integer `class` and the object `p_general`. `class` is
+the zero-based class in force: fine, medium, coarse, or very coarse. The value
+`-1` is no class. `p_general` is the table of linear deviations. It holds
+`unit` and `range_unit`, which are `11` for millimetres, and the array `class`
+of five rows. Each row holds the array `class_array` of eight cells, and each
+cell holds the array `tbl_entr` of two values. The first row holds the lower
+and the upper limit of each nominal range. Each other row holds the upper and
+the lower deviation of one class for each range. An empty cell holds two zeros.
+
+A user can edit the table. The decoder states the class only where `unit` and
+`range_unit` are `11`, the eight ranges equal the ranges of ISO 2768-1 table 1,
+and the cells of the class equal the cells of that table. A cell is stored as a
+rounded binary fraction, so a difference of 1e-12 mm or less is equality.
+
+The decoder states the record as the `general_tolerance` of the model's
+definition:
+
+- The angular rule is `ang_value` by decimal places, in radians.
+- The linear rule is the class in force where `standard` is `1` and a class is
+  set. Otherwise it is `value` by decimal places, in millimetres.
+- An array with no entry other than zero states no rule.
+
+`product.general-tolerance-unresolved` reports each part that the record stores
+and the decoder does not state: a record that does not read or that occurs more
+than once, a class table that is not ISO 2768-1 table 1, a `standard` other
+than `0` in a binary record, a `standard` other than `0` and `1` in a legacy
+ASCII record, an array with a negative entry, and a linear array in a model
+whose length unit is unread.
+
 ## 9. Assembly component table
 
 The second token of the `#UGC:2` header line is the model kind: `PART`,

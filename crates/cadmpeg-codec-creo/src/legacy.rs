@@ -872,7 +872,8 @@ impl Persistence {
         cadmpeg_ir::scalar::PositiveReal::new(scale_mm).map(PrincipalUnitSystem::LegacyLengthScale)
     }
 
-    fn unique_integer_scalar(&self, parent: usize, name: &str) -> Option<i32> {
+    /// The one integer scalar `name` of the object at `parent`.
+    pub(crate) fn unique_integer_scalar(&self, parent: usize, name: &str) -> Option<i32> {
         let mut matches = self
             .integer_values
             .rows

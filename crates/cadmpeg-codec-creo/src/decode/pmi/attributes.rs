@@ -7,7 +7,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::Cause;
 
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Value<'a> {
+pub(crate) enum Value<'a> {
     Text(&'a [u8]),
     Real(Option<f64>),
     Logical(Option<bool>),
@@ -205,7 +205,8 @@ fn typed_value<'a>(view: &mut View<'a>, kind: u32, labeled: bool) -> Option<Valu
     })
 }
 
-fn real(view: &mut View<'_>) -> Option<Value<'static>> {
+/// One scalar of the attribute real lane.
+pub(crate) fn real(view: &mut View<'_>) -> Option<Value<'static>> {
     let mut probe = *view;
     let head = probe.u8()?;
     let decoded = match head {
