@@ -54,6 +54,9 @@ pub(in crate::design) fn resolve_rings(
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<cadmpeg_ir::features::profiles::SketchProfileRegion>>, CodecError> {
     use cadmpeg_ir::features::profiles::SketchProfileRegion;
+    if !supports_entities(sketch, entities) {
+        return Ok(None);
+    }
     if let [program] = rings {
         return resolve(sketch, entities, program, tolerance, work, ctx);
     }
@@ -206,15 +209,7 @@ pub(in crate::design) fn resolve(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<cadmpeg_ir::features::profiles::SketchProfileRegion>>, CodecError> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-    if entities.iter().any(|entity| {
-        entity.sketch == sketch.id
-            && !entity.construction
-            && !matches!(
-                entity.geometry.definition(),
-                SketchGeometryDefinition::Line { .. } | SketchGeometryDefinition::Point { .. }
-            )
-    }) {
+    if !supports_entities(sketch, entities) {
         return Ok(None);
     }
     let members = program
@@ -287,6 +282,21 @@ pub(in crate::design) fn resolve(
         }
     }
     Ok((!regions.is_empty()).then_some(regions))
+}
+
+fn supports_entities(
+    sketch: &cadmpeg_ir::sketches::Sketch,
+    entities: &[cadmpeg_ir::sketches::SketchEntity],
+) -> bool {
+    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+    entities.iter().all(|entity| {
+        entity.sketch != sketch.id
+            || entity.construction
+            || matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Line { .. } | SketchGeometryDefinition::Point { .. }
+            )
+    })
 }
 
 fn interior_side(

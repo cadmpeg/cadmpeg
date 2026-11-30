@@ -298,3 +298,35 @@ fn split_exterior_keeps_a_hole_in_its_containing_half() {
 fn hole_crossing_the_split_is_refused() {
     assert!(selected_with_hole(1.5, 2.5).is_none());
 }
+
+#[test]
+fn mixed_curve_rings_refuse_before_spending_the_shared_arrangement_budget() {
+    let (sketch, mut entities, members) = divided_rectangle();
+    let circle = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#circle").unwrap(),
+        sketch.id.clone(),
+        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
+            center: Point2::new(1.0, 1.0),
+            radius: cadmpeg_ir::scalar::Length::new(0.25).unwrap(),
+        })
+        .unwrap(),
+    );
+    let rings = vec![
+        members.into_iter().map(|member| (member, [1, 1])).collect(),
+        vec![(
+            SketchEntityUse {
+                entity: circle.id().clone(),
+                reversed: false,
+            },
+            [1, 1],
+        )],
+    ];
+    entities.push(circle);
+    let work = ProfileGeometryWork::with_arrangement_work(1);
+    assert!(crate::test_support::with_decode_context(|ctx| {
+        resolve_rings(&sketch, &entities, &rings, LOOP_UNION_TOLERANCE, &work, ctx)
+    })
+    .unwrap()
+    .is_none());
+    assert!(work.arrangement.charge_by(1));
+}
