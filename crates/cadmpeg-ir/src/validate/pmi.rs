@@ -2,6 +2,8 @@
 //! Product-manufacturing information reference validation.
 
 mod context;
+
+pub use context::general_tolerance_contexts;
 mod nominals;
 mod tolerances;
 

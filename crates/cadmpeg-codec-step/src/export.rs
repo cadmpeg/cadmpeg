@@ -5206,6 +5206,17 @@ impl<'a> Builder<'a> {
             return;
         }
         let annotations = self.ir.model.pmi.clone();
+        let general_definitions = if self.ir.model.pmi.iter().any(|annotation| {
+            matches!(
+                &annotation.definition,
+                PmiDefinition::Dimension(dimension)
+                    if matches!(dimension.tolerance, Some(Tolerance::General))
+            )
+        }) {
+            cadmpeg_ir::validate::general_tolerance_contexts(self.ir)
+        } else {
+            HashMap::new()
+        };
         let Some(pds) = self.default_product_definition_shape else {
             return;
         };
@@ -5783,6 +5794,14 @@ impl<'a> Builder<'a> {
                         );
                         self.emitter
                             .emit("PLUS_MINUS_TOLERANCE", &format!("{fit},{characteristic}"));
+                    }
+                    if let Some(Tolerance::General) = tolerance {
+                        self.losses
+                            .push(cadmpeg_ir::codec::write::general_tolerance_dropped(
+                                "STEP",
+                                annotation.id.as_str(),
+                                general_definitions.get(annotation.id.as_str()).copied(),
+                            ));
                     }
                     annotation_refs.insert(annotation.id.clone(), characteristic);
                     let nominal_exact = relation.nominal.is_none() || nominal.is_some();

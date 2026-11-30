@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::document::CadIr;
-use crate::pmi::{PmiAnnotation, PmiDimension, PmiDimensionKind, PmiTarget};
+use crate::pmi::{PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiTarget};
 use crate::products::ProductDefinition;
 use crate::references::InstanceTarget;
 use crate::topology::{LoopBoundary, ShellMember};
@@ -344,6 +344,30 @@ impl<'a> Context<'a> {
             .get(feature)
             .copied()
     }
+}
+
+/// The context definition of each dimension that states `Tolerance::General`.
+///
+/// The key is the annotation id. An entry exists where the targets name one
+/// definition.
+pub fn general_tolerance_contexts(ir: &CadIr) -> HashMap<&str, &str> {
+    let context = Context::new(ir);
+    let mut found = HashMap::new();
+    for annotation in &ir.model.pmi {
+        let PmiDefinition::Dimension(dimension) = &annotation.definition else {
+            continue;
+        };
+        if !matches!(
+            dimension.tolerance,
+            Some(crate::design::parameter::Tolerance::General)
+        ) {
+            continue;
+        }
+        if let Agreement::One(definition) = context.of_dimension(annotation, dimension) {
+            found.insert(annotation.id.as_str(), definition);
+        }
+    }
+    found
 }
 
 /// Record `value` as `key`'s owner. A second, different owner is no owner.
