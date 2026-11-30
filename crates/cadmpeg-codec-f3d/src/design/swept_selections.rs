@@ -180,8 +180,7 @@ pub(crate) fn bind_operand_regions(
         let stream = native_stream(&scope.id);
         let grouped = grouped.get(&(stream, scope.record_index));
         let operands = scope
-            .extrude_profile()
-            .into_iter()
+            .sketch_profiles()
             .chain(grouped.into_iter().flatten().copied());
         let mut bound = Vec::<DesignProfileRegions>::new();
         for operand in operands {

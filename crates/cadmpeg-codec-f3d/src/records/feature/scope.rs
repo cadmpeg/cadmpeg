@@ -4419,6 +4419,19 @@ impl DesignParameterScope {
             .and_then(|extrude| extrude.extrude_profile.as_ref())
     }
 
+    /// The sketch profile operands that the scope holds outside its groups.
+    pub(crate) fn sketch_profiles(&self) -> impl Iterator<Item = &DesignSketchProfileOperand> {
+        let emboss = self.emboss_construction();
+        [
+            self.extrude_profile(),
+            self.base_flange_profile(),
+            self.sweep_profile(),
+            emboss.and_then(|emboss| emboss.sketch_profile.as_ref()),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
     /// Hidden browser nodes of the participant bodies that a join `Extrude`
     /// merges into its target.
     pub(crate) fn join_consumed_bodies(&self) -> &[DesignCombineBodyNode] {
