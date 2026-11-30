@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Typed holes projected from decoded `FreeCAD` operations.
+//! A hole stated from the record its properties stored.
 
 use std::collections::BTreeMap;
 
+use cadmpeg_ir::design::construction::{InputRole, PostStep, Relation, Subject};
+use cadmpeg_ir::design::ops::dressup::{
+    Bore, CenterSource, Cone, DepthTo, Hole, HoleBottom, HoleHead, HolePositions, HoleShape,
+    StandardSize, ThreadLength, ThreadSpec,
+};
+use cadmpeg_ir::design::options::{Hand, NativeOptions};
+use cadmpeg_ir::scalar::{Angle, InteriorAngle, PositiveLength, SlopeAngle};
+
+use crate::design::hole::{ReadBottom, ReadCut, ReadFit, ReadHole, ReadThread, ReadThreadDepth};
+
 use super::{
-    dimension, flag, kinds, linear, profile, unread, Anchor, Construction, ConstructionInput,
-    Context, Dimension, Feature, FeatureOperation, FreecadLossCode, InputReference, Length,
-    LossNote, NativeOption, OldOperation, ProfileRef, UnitVector3,
+    kinds, Construction, ConstructionInput, Dimension, FeatureOperation, InputReference, Length,
+    Limit, LossNote, NativeOption, Stating,
 };
 
 fn hole_label(
@@ -25,327 +34,98 @@ fn hole_label(
     }
 }
 
-pub(super) fn project(
-    feature: &Feature,
-    value: &OldOperation,
-    context: &Context<'_>,
-    ordered: bool,
+/// The design hole of `read`, and whether a stored operand is not in it.
+pub(super) fn state(
+    read: &ReadHole,
+    stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
-) -> Option<FeatureOperation> {
-    use cadmpeg_ir::design::construction::{InputRole, PostStep, Relation, Subject};
-    use cadmpeg_ir::design::ops::dressup::{
-        Bore, CenterSource, Cone, DepthTo, Hole, HoleBottom as Bottom, HoleHead, HolePositions,
-        HoleShape as Shape, StandardSize, ThreadLength, ThreadSpec,
-    };
-    use cadmpeg_ir::design::options::Hand;
-    use cadmpeg_ir::features::holes::{
-        HoleBottom, HoleConstruction, HoleKind, HoleProfileFilter, HoleSpecification,
-        HoleThreadDepth, ThreadHand,
-    };
-    use cadmpeg_ir::scalar::{Angle, SlopeAngle};
-    let OldOperation::Hole {
-        profile: old_profile,
-        profile_filter,
-        face: old_face,
-        direction,
-        placements,
-        shape,
-        extent,
-        bottom,
-        taper_angle,
-        allow_multi_profile_faces,
-    } = value
-    else {
-        return None;
-    };
-    if old_face.is_some() || placements.is_some() || shape.exit_kind().is_some() {
-        return None;
-    }
-    let HoleConstruction::Form {
-        kind,
-        specification,
-    } = shape.construction()
-    else {
-        return None;
-    };
-    let parameters = context.parameters;
-    let anchor = if ordered {
-        Anchor::Input
-    } else {
-        Anchor::Current
-    };
+) -> (FeatureOperation, bool) {
     let mut dropped = Vec::new();
-    let points = old_profile.as_ref().map_or_else(
-        || unread(None, &anchor),
-        |profile_ref| {
-            let (picks, partial) = profile(
-                &ProfileRef::Planar(profile_ref.clone()),
-                context.sketches,
-                &anchor,
-            );
-            if partial {
-                dropped.push("hole profile");
-            }
-            picks
+    let (points, partial) = stating.profile(&read.profile);
+    if partial {
+        dropped.push("hole profile");
+    }
+    let centers = [
+        (read.centers.points, CenterSource::Points),
+        (read.centers.circles, CenterSource::Circles),
+        (read.centers.arcs, CenterSource::Arcs),
+    ]
+    .into_iter()
+    .filter_map(|(selected, source)| selected.then_some(source))
+    .collect();
+    let positive = |name: &str, v: PositiveLength| stating.dimension(name, v, v.get());
+    let interior = |name: &str, v: InteriorAngle| stating.dimension(name, v, v.get());
+    let head = match read.cut {
+        ReadCut::Plain => HoleHead::Plain,
+        ReadCut::Counterbore { diameter, depth } => HoleHead::Counterbore {
+            diameter: Some(positive("HoleCutDiameter", diameter)),
+            depth: Some(positive("HoleCutDepth", depth)),
         },
-    );
-    let centers = profile_filter.map(|filter| {
-        let sources = match filter {
-            HoleProfileFilter::Points => &[CenterSource::Points][..],
-            HoleProfileFilter::Circles => &[CenterSource::Circles][..],
-            HoleProfileFilter::Arcs => &[CenterSource::Arcs][..],
-            HoleProfileFilter::PointsAndCircles => {
-                &[CenterSource::Points, CenterSource::Circles][..]
-            }
-            HoleProfileFilter::PointsAndArcs => &[CenterSource::Points, CenterSource::Arcs][..],
-            HoleProfileFilter::CirclesAndArcs => &[CenterSource::Circles, CenterSource::Arcs][..],
-            HoleProfileFilter::All => &[
-                CenterSource::Points,
-                CenterSource::Circles,
-                CenterSource::Arcs,
-            ][..],
-        };
-        sources.iter().copied().collect()
-    });
-    let positions = HolePositions::Points {
-        points: points.clone(),
-        centers,
-    };
-    let positive = |name: &str, v: cadmpeg_ir::scalar::PositiveLength| {
-        dimension(&feature.id, parameters, name, v, v.get())
-    };
-    let interior = |name: &str, v: cadmpeg_ir::scalar::InteriorAngle| {
-        dimension(&feature.id, parameters, name, v, v.get())
-    };
-    let head = match kind {
-        HoleKind::Simple => Some(HoleHead::Plain),
-        HoleKind::Counterbore { diameter, depth } => Some(HoleHead::Counterbore {
-            diameter: Some(positive("HoleCutDiameter", *diameter)),
-            depth: Some(positive("HoleCutDepth", *depth)),
-        }),
-        HoleKind::Countersink { diameter, angle } => Some(HoleHead::Countersink(Cone {
-            diameter: Some(positive("HoleCutDiameter", *diameter)),
+        ReadCut::Countersink { diameter, angle } => HoleHead::Countersink(Cone {
+            diameter: Some(positive("HoleCutDiameter", diameter)),
             depth: None,
-            angle: Some(interior("HoleCutCountersinkAngle", *angle)),
-        })),
-        HoleKind::Counterdrill {
-            diameters,
+            angle: Some(interior("HoleCutCountersinkAngle", angle)),
+        }),
+        ReadCut::Counterdrill {
+            diameter,
             depth,
             angle,
-        } if diameters.entry_diameter().is_none() => Some(HoleHead::Counterdrill {
-            diameter: Some(positive("HoleCutDiameter", diameters.diameter())),
-            depth: Some(positive("HoleCutDepth", *depth)),
-            angle: Some(interior("HoleCutCountersinkAngle", *angle)),
-        }),
-        _ => return None,
+        } => HoleHead::Counterdrill {
+            diameter: Some(positive("HoleCutDiameter", diameter)),
+            depth: Some(positive("HoleCutDepth", depth)),
+            angle: Some(interior("HoleCutCountersinkAngle", angle)),
+        },
     };
-    let bottom = bottom.map(|bottom| match bottom {
-        HoleBottom::Flat => Bottom::Flat,
-        HoleBottom::Angled {
-            included_angle,
-            depth_to_tip,
-        } => Bottom::DrillPoint {
-            angle: Some(interior("DrillPointAngle", included_angle)),
-            depth_to: Some(if depth_to_tip {
+    let bottom = match read.bottom {
+        ReadBottom::Flat => HoleBottom::Flat,
+        ReadBottom::Angled { angle, to_tip } => HoleBottom::DrillPoint {
+            angle: Some(interior("DrillPointAngle", angle)),
+            depth_to: Some(if to_tip {
                 DepthTo::Tip
             } else {
                 DepthTo::Shoulder
             }),
         },
-    });
+    };
     let mut native_options = BTreeMap::new();
-    let taper = taper_angle.and_then(|angle| {
+    let taper = read.taper.and_then(|angle| {
         let slope = SlopeAngle::new(std::f64::consts::FRAC_PI_2 - angle.get())?;
         let source = Angle::new(angle.get())?;
         native_options.insert(
             cadmpeg_ir::codec_name!("fcstd:TaperedAngle"),
-            NativeOption::Angle(dimension(
-                &feature.id,
-                parameters,
-                "TaperedAngle",
-                source,
-                source.get(),
-            )),
+            NativeOption::Angle(stating.dimension("TaperedAngle", source, source.get())),
         );
         dropped.push("hole taper parameter relationship");
         Some(Dimension::Literal(slope))
     });
-    let (standard, thread) = match specification.as_deref() {
+    let (standard, thread) = match &read.thread {
         None => (None, None),
-        Some(HoleSpecification::Clearance {
-            standard,
-            designation,
-            fit,
-            modeled,
-            cosmetic,
-            hand,
-            depth,
-            clearance,
-        }) => {
-            native_options.insert(
-                cadmpeg_ir::codec_name!("fcstd:ModelThread"),
-                NativeOption::Bool(flag(&feature.id, parameters, "ModelThread", *modeled)),
-            );
-            native_options.insert(
-                cadmpeg_ir::codec_name!("fcstd:CosmeticThread"),
-                NativeOption::Bool(flag(&feature.id, parameters, "CosmeticThread", *cosmetic)),
-            );
-            if let Some(clearance) = clearance {
-                native_options.insert(
-                    cadmpeg_ir::codec_name!("fcstd:CustomThreadClearance"),
-                    NativeOption::Length(dimension(
-                        &feature.id,
-                        parameters,
-                        "CustomThreadClearance",
-                        *clearance,
-                        clearance.get(),
-                    )),
-                );
-            }
-            let hand_code = match hand {
-                ThreadHand::Right => 0,
-                ThreadHand::Left => 1,
-            };
-            native_options.insert(
-                cadmpeg_ir::codec_name!("fcstd:ThreadDirection"),
-                NativeOption::Integer(Dimension::Literal(hand_code)),
-            );
-            let depth_code = match depth {
-                HoleThreadDepth::HoleDepth => 0,
-                HoleThreadDepth::Blind { depth } => {
-                    native_options.insert(
-                        cadmpeg_ir::codec_name!("fcstd:ThreadDepth"),
-                        NativeOption::Length(dimension(
-                            &feature.id,
-                            parameters,
-                            "ThreadDepth",
-                            Length::from(*depth),
-                            depth.get(),
-                        )),
-                    );
-                    1
-                }
-                HoleThreadDepth::TappedStandard => 2,
-            };
-            native_options.insert(
-                cadmpeg_ir::codec_name!("fcstd:ThreadDepthType"),
-                NativeOption::Integer(Dimension::Literal(depth_code)),
-            );
-            (
-                Some(StandardSize {
-                    standard: standard.clone(),
-                    kind: None,
-                    size: hole_label(
-                        designation.as_deref(),
-                        cadmpeg_ir::codec_name!("fcstd:ThreadSize"),
-                        &mut native_options,
-                    )
-                    .map(Dimension::Literal),
-                    class: hole_label(
-                        fit.as_deref(),
-                        cadmpeg_ir::codec_name!("fcstd:ThreadFit"),
-                        &mut native_options,
-                    ),
-                }),
-                None,
-            )
-        }
-        Some(HoleSpecification::Threaded {
-            standard,
-            designation,
-            class,
-            modeled,
-            cosmetic,
-            pitch,
-            major_diameter,
-            hand,
-            depth,
-            clearance,
-        }) => {
-            native_options.insert(
-                cadmpeg_ir::codec_name!("fcstd:CosmeticThread"),
-                NativeOption::Bool(flag(&feature.id, parameters, "CosmeticThread", *cosmetic)),
-            );
-            if let Some(clearance) = clearance {
-                native_options.insert(
-                    cadmpeg_ir::codec_name!("fcstd:CustomThreadClearance"),
-                    NativeOption::Length(dimension(
-                        &feature.id,
-                        parameters,
-                        "CustomThreadClearance",
-                        *clearance,
-                        clearance.get(),
-                    )),
-                );
-            }
-            let size = StandardSize {
-                standard: standard.clone(),
-                kind: None,
-                size: hole_label(
-                    designation.as_deref(),
-                    cadmpeg_ir::codec_name!("fcstd:ThreadSize"),
-                    &mut native_options,
-                )
-                .map(Dimension::Literal),
-                class: hole_label(
-                    class.as_deref(),
-                    cadmpeg_ir::codec_name!("fcstd:ThreadClass"),
-                    &mut native_options,
-                ),
-            };
-            let length = match depth {
-                HoleThreadDepth::HoleDepth => ThreadLength::Full,
-                HoleThreadDepth::Blind { depth } => {
-                    ThreadLength::Blind(positive("ThreadDepth", *depth))
-                }
-                HoleThreadDepth::TappedStandard => ThreadLength::Standard,
-            };
-            (
-                None,
-                Some(ThreadSpec {
-                    standard: Some(size),
-                    major_diameter: major_diameter.map(|v| positive("ThreadDiameter", v)),
-                    minor_diameter: None,
-                    pitch_diameter: None,
-                    pitch: pitch.map(|v| positive("ThreadPitch", v)),
-                    hand: Some(match hand {
-                        ThreadHand::Right => Hand::Right,
-                        ThreadHand::Left => Hand::Left,
-                    }),
-                    length: Some(length),
-                    modeled: Some(flag(&feature.id, parameters, "ModelThread", *modeled)),
-                }),
-            )
-        }
+        Some(read) => thread(read, stating, &mut native_options),
     };
-    if let Some(allow) = allow_multi_profile_faces {
-        native_options.insert(
-            cadmpeg_ir::codec_name!("fcstd:AllowMultiFace"),
-            NativeOption::Bool(flag(&feature.id, parameters, "AllowMultiFace", *allow)),
-        );
-    }
-    let extent = extent
-        .as_ref()
-        .and_then(|limit| linear(limit, feature, parameters, "Depth", &anchor, &mut dropped));
-    let direction = direction.and_then(|direction| {
-        let resolved = UnitVector3::normalized_nonzero(direction.into())?;
-        let owner = feature.native_ref.as_deref()?;
-        let property = context.source.property(owner, "Reversed");
-        let reversed = property
-            .and_then(|p| p.values().iter().find(|v| v.tag == "Bool"))
-            .and_then(|v| v.attributes.get("value"))
-            .is_some_and(|v| v == "true" || v == "1");
-        Some(Construction::<kinds::Direction> {
+    native_options.insert(
+        cadmpeg_ir::codec_name!("fcstd:AllowMultiFace"),
+        NativeOption::Bool(stating.flag("AllowMultiFace", read.allow_multi)),
+    );
+    let extent = match read.depth {
+        Some(depth) => {
+            let depth = Length::from(depth);
+            Limit::Amount(stating.dimension("Depth", depth, depth.get()))
+        }
+        None => Limit::ThroughAll,
+    };
+    let direction = read
+        .direction
+        .map(|resolved| Construction::<kinds::Direction> {
             inputs: vec![ConstructionInput {
                 role: Some(InputRole {
                     subject: Subject::Whole,
                     relation: Relation::Perpendicular,
                 }),
-                reference: Some(InputReference::Picks(points)),
+                reference: Some(InputReference::Picks(points.clone())),
                 value: None,
                 reversed: None,
             }],
-            after: if reversed {
+            after: if read.reversed {
                 Vec::new()
             } else {
                 vec![PostStep::Flip(Dimension::Literal(true))]
@@ -354,33 +134,130 @@ pub(super) fn project(
             mode: None,
             resolved: Some(resolved),
             resolved_in: BTreeMap::new(),
-        })
-    });
-    for item in dropped {
-        losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
-            "{}: {item} has no complete design projection",
-            feature.id
-        )));
-    }
-    Some(FeatureOperation::Hole(Box::new(Hole {
-        positions,
+        });
+    stating.note(&dropped, losses);
+    let operation = FeatureOperation::Hole(Box::new(Hole {
+        positions: HolePositions::Points {
+            points,
+            centers: Some(centers),
+        },
         start: None,
         direction,
-        shape: Shape::Bore(Bore {
-            diameter: shape.diameter().map(|v| positive("Diameter", v)),
-            head,
+        shape: HoleShape::Bore(Bore {
+            diameter: Some(positive("Diameter", read.diameter)),
+            head: Some(head),
             taper,
-            bottom,
+            bottom: Some(bottom),
             near_chamfer: None,
             neck_chamfer: None,
             far_chamfer: None,
         }),
-        extent,
+        extent: Some(extent),
         standard,
         thread,
-        targets: super::targets(&anchor),
+        targets: super::targets(&stating.anchor),
         series: Vec::new(),
         native_options,
         source_settings: BTreeMap::new(),
-    })))
+    }));
+    (operation, false)
+}
+
+/// The size or the thread `read` states of the bore. The thread properties a
+/// clearance hole keeps are native options.
+fn thread(
+    read: &ReadThread,
+    stating: &Stating<'_>,
+    native_options: &mut NativeOptions,
+) -> (Option<StandardSize>, Option<ThreadSpec>) {
+    native_options.insert(
+        cadmpeg_ir::codec_name!("fcstd:CosmeticThread"),
+        NativeOption::Bool(stating.flag("CosmeticThread", read.cosmetic)),
+    );
+    if let Some(clearance) = read.clearance {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:CustomThreadClearance"),
+            NativeOption::Length(stating.dimension(
+                "CustomThreadClearance",
+                clearance,
+                clearance.get(),
+            )),
+        );
+    }
+    let size = hole_label(
+        read.designation.as_deref(),
+        cadmpeg_ir::codec_name!("fcstd:ThreadSize"),
+        native_options,
+    )
+    .map(Dimension::Literal);
+    let modeled = stating.flag("ModelThread", read.modeled);
+    let mut standard = |class: &Option<String>, key| StandardSize {
+        standard: read.standard.clone(),
+        kind: None,
+        size: size.clone(),
+        class: hole_label(class.as_deref(), key, native_options),
+    };
+    match &read.fit {
+        ReadFit::Threaded {
+            class,
+            pitch,
+            major_diameter,
+        } => {
+            let length = |name: &str, v: PositiveLength| stating.dimension(name, v, v.get());
+            (
+                None,
+                Some(ThreadSpec {
+                    standard: Some(standard(
+                        class,
+                        cadmpeg_ir::codec_name!("fcstd:ThreadClass"),
+                    )),
+                    major_diameter: major_diameter.map(|v| length("ThreadDiameter", v)),
+                    minor_diameter: None,
+                    pitch_diameter: None,
+                    pitch: pitch.map(|v| length("ThreadPitch", v)),
+                    hand: Some(if read.left_handed {
+                        Hand::Left
+                    } else {
+                        Hand::Right
+                    }),
+                    length: Some(match read.depth {
+                        ReadThreadDepth::HoleDepth => ThreadLength::Full,
+                        ReadThreadDepth::Blind(depth) => {
+                            ThreadLength::Blind(length("ThreadDepth", depth))
+                        }
+                        ReadThreadDepth::Standard => ThreadLength::Standard,
+                    }),
+                    modeled: Some(modeled),
+                }),
+            )
+        }
+        ReadFit::Clearance { fit } => {
+            let size = standard(fit, cadmpeg_ir::codec_name!("fcstd:ThreadFit"));
+            native_options.insert(
+                cadmpeg_ir::codec_name!("fcstd:ModelThread"),
+                NativeOption::Bool(modeled),
+            );
+            native_options.insert(
+                cadmpeg_ir::codec_name!("fcstd:ThreadDirection"),
+                NativeOption::Integer(Dimension::Literal(i64::from(read.left_handed))),
+            );
+            let depth = match read.depth {
+                ReadThreadDepth::HoleDepth => 0,
+                ReadThreadDepth::Blind(depth) => {
+                    let depth = Length::from(depth);
+                    native_options.insert(
+                        cadmpeg_ir::codec_name!("fcstd:ThreadDepth"),
+                        NativeOption::Length(stating.dimension("ThreadDepth", depth, depth.get())),
+                    );
+                    1
+                }
+                ReadThreadDepth::Standard => 2,
+            };
+            native_options.insert(
+                cadmpeg_ir::codec_name!("fcstd:ThreadDepthType"),
+                NativeOption::Integer(Dimension::Literal(depth)),
+            );
+            (Some(size), None)
+        }
+    }
 }

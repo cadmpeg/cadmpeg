@@ -1077,18 +1077,17 @@ impl CodecBackend for FcstdCodec {
                 read_operations = operations;
                 feature_native_losses = native_losses;
                 transfer_losses.extend(design_losses);
-                design::resolve_operation_selections(
-                    ctx,
+                design::resolve::resolve_operation_selections(
                     &mut ir,
+                    &mut read_operations,
                     &graph.properties,
-                    &entry_records,
                     &topology_occurrences,
                     &cycle_affected,
                     &intermediate
                         .iter()
                         .map(|intermediate| crate::native::id_key(&intermediate.payload.id))
                         .collect(),
-                )?;
+                );
             }
             transfer_losses.extend(drawing_content::transfer(
                 ctx,
@@ -1194,7 +1193,6 @@ impl CodecBackend for FcstdCodec {
                     product::document_definition_id()?,
                     &design::v11::Document {
                         graph: &graph,
-                        entries: &entry_records,
                         read: &read,
                         operations: &read_operations,
                     },

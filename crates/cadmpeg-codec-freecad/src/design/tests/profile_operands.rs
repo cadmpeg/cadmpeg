@@ -19,6 +19,8 @@ fn sections(
 ) -> Vec<ReadProfile> {
     Links {
         sketch_ids,
+        feature_ids: &HashMap::new(),
+        kinds: &HashMap::new(),
         dependencies,
         starts_body: false,
     }
@@ -32,6 +34,8 @@ fn read_profile(
 ) -> ReadProfile {
     Links {
         sketch_ids: &HashMap::new(),
+        feature_ids: &HashMap::new(),
+        kinds: &HashMap::new(),
         dependencies,
         starts_body: false,
     }

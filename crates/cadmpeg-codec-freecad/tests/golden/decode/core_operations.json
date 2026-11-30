@@ -8547,11 +8547,92 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "shell",
               "value": {
-                "family": "shell",
+                "bodies": {
+                  "at": {
+                    "kind": "current"
+                  },
+                  "native": [
+                    "fcstd:native:property#Thickness:Faces"
+                  ],
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "feature_result",
+                          "value": "fcstd:design:feature#ThicknessBase"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "face_meeting": "all",
+                "faces": [],
+                "join": {
+                  "kind": "round"
+                },
                 "native_options": {},
-                "source_settings": {}
+                "removed": {
+                  "at": {
+                    "kind": "current"
+                  },
+                  "native": [
+                    "fcstd:native:property#Thickness:Faces"
+                  ],
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "native": {
+                          "codec": "fcstd",
+                          "value": {
+                            "kind": "text",
+                            "value": "Face6"
+                          }
+                        },
+                        "target": {
+                          "kind": "native",
+                          "value": {
+                            "within": {
+                              "kind": "feature",
+                              "value": "fcstd:design:feature#ThicknessBase"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {
+                  "fcstd:Mode": {
+                    "kind": "integer",
+                    "value": {
+                      "kind": "literal",
+                      "value": 0
+                    }
+                  },
+                  "fcstd:SelfIntersection": {
+                    "kind": "bool",
+                    "value": {
+                      "kind": "literal",
+                      "value": false
+                    }
+                  }
+                },
+                "thickness": {
+                  "kind": "one_side",
+                  "value": {
+                    "side": {
+                      "kind": "outside"
+                    },
+                    "value": {
+                      "kind": "parameter",
+                      "value": "fcstd:design:parameter#Thickness:Value"
+                    }
+                  }
+                }
               }
             }
           },

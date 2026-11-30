@@ -72,7 +72,6 @@ pub(crate) struct Assembly<'a> {
 
 pub(crate) struct Document<'a> {
     pub(crate) graph: &'a crate::persistence::Graph,
-    pub(crate) entries: &'a [crate::native::EntryRecord],
     /// Parameters and sheets read from the document's properties, before
     /// dependency ordering of the parameter arena.
     pub(crate) read: &'a crate::design::FileParameters,
@@ -246,25 +245,6 @@ pub(crate) fn project(
         &mut features,
         losses,
     )?;
-    let part_edges = history
-        .features
-        .values()
-        .filter_map(|feature| {
-            if !matches!(
-                feature.source_tag.as_deref(),
-                Some("Part::Fillet" | "Part::Chamfer")
-            ) {
-                return None;
-            }
-            let object = feature.native_ref.as_deref()?;
-            let property = source.property(object, "Edges")?;
-            Some((feature.id.clone(), property))
-        })
-        .map(|(id, property)| {
-            crate::design::part_fillet_edge_values(ctx, &[property], document.entries)
-                .map(|values| (id, values))
-        })
-        .collect::<Result<BTreeMap<_, _>, _>>()?;
     let stated_features = features
         .iter()
         .map(|feature| feature.id.clone())
@@ -275,7 +255,6 @@ pub(crate) fn project(
         source: &source,
         model_features: &ir.model.features,
         stated_features: &stated_features,
-        part_edges: &part_edges,
         operations: document.operations,
     };
     for feature in &mut features {

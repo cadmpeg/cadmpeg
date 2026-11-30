@@ -100,7 +100,7 @@ pub(super) fn state(
             );
             unstated = true;
         }
-        let path = unread(Some(read.path.as_str()), &stating.anchor);
+        let path = unread(Some(read.path.property.as_str()), &stating.anchor);
         FeatureOperation::Loft(Box::new(Loft {
             start: None,
             sections: sections
@@ -147,7 +147,7 @@ pub(super) fn state(
             .unwrap_or_else(|| unread(None, &stating.anchor));
         FeatureOperation::Sweep(Box::new(Sweep {
             section: SweepSection::Profile(section),
-            path: unread(Some(read.path.as_str()), &stating.anchor),
+            path: unread(Some(read.path.property.as_str()), &stating.anchor),
             controls: SweepControls {
                 orientation,
                 twist: None,
@@ -189,11 +189,11 @@ fn orientation(stored: &ReadOrientation, stating: &Stating<'_>) -> SweepOrientat
             })
         }
         ReadOrientation::Auxiliary {
-            property,
+            path,
             tangent,
             curvilinear,
         } => SweepOrientation::Curve {
-            path: unread(Some(property.as_str()), &stating.anchor),
+            path: unread(Some(path.property.as_str()), &stating.anchor),
             tangent: Some(stating.flag("AuxiliarySpineTangent", *tangent)),
             curvilinear: Some(stating.flag("AuxiliaryCurvilinear", *curvilinear)),
         },

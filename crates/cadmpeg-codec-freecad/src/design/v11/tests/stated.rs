@@ -215,3 +215,128 @@ fn a_pipe_uses_its_sections_only_where_its_transformation_does() {
     assert_eq!(operation(&linear, "Pipe")["kind"], json!("sweep"));
     assert!(feature(&linear, "Pipe").unstated.is_some());
 }
+
+fn faces(name: &str, object: &str, subelements: &[&str]) -> String {
+    let count = subelements.len();
+    let subelements = subelements
+        .iter()
+        .map(|sub| format!("<Sub value=\"{sub}\"/>"))
+        .collect::<Vec<_>>()
+        .concat();
+    property(
+        name,
+        "LinkSub",
+        &format!("<LinkSub value=\"{object}\" count=\"{count}\">{subelements}</LinkSub>"),
+    )
+}
+
+fn thickness(kind: &str, value: f64, rest: &str) -> Value {
+    let ir = document(&[
+        ("Box", "Part::Box", ""),
+        (
+            "Wall",
+            kind,
+            &[
+                float("Value", "Quantity", value),
+                integer("Mode", "Enumeration", 2),
+                integer("Join", "Enumeration", 1),
+                boolean("Intersection", true),
+                rest.to_owned(),
+            ]
+            .concat(),
+        ),
+    ]);
+    let shell = operation(&ir, "Wall");
+    assert_eq!(shell["kind"], json!("shell"));
+    shell["value"].clone()
+}
+
+#[test]
+fn a_thickness_states_its_shell() {
+    let shell = thickness(
+        "PartDesign::Thickness",
+        1.5,
+        &[
+            faces("Base", "Box", &["Face2", "Face5"]),
+            boolean("Reversed", true),
+        ]
+        .concat(),
+    );
+    let picks = shell["removed"]["picks"]["value"].as_array().unwrap();
+    let names = picks
+        .iter()
+        .map(|pick| pick["native"]["value"]["value"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(names, [json!("Face2"), json!("Face5")]);
+    assert_eq!(shell["thickness"]["kind"], json!("one_side"));
+    assert_eq!(shell["thickness"]["value"]["side"]["kind"], json!("inside"));
+    assert_eq!(shell["join"]["kind"], json!("sharp"));
+    assert_eq!(shell["face_meeting"], json!("all"));
+    assert_eq!(
+        shell["source_settings"]["fcstd:Mode"]["value"]["value"],
+        json!(2)
+    );
+    assert_eq!(shell.get("bodies"), None);
+}
+
+#[test]
+fn a_thickness_grows_to_the_side_its_sign_and_reversal_state() {
+    let side = |kind, value, reversed| {
+        let faces = faces(
+            if kind == "Part::Thickness" {
+                "Faces"
+            } else {
+                "Base"
+            },
+            "Box",
+            &["Face2"],
+        );
+        let shell = thickness(
+            kind,
+            value,
+            &[faces, boolean("Reversed", reversed)].concat(),
+        );
+        shell["thickness"]["value"]["side"]["kind"].clone()
+    };
+    assert_eq!(side("Part::Thickness", 1.0, false), json!("outside"));
+    assert_eq!(side("Part::Thickness", -1.0, false), json!("inside"));
+    assert_eq!(side("PartDesign::Thickness", 1.0, false), json!("outside"));
+    assert_eq!(side("PartDesign::Thickness", 1.0, true), json!("inside"));
+    assert_eq!(side("PartDesign::Thickness", -1.0, true), json!("outside"));
+}
+
+#[test]
+fn a_thickness_of_no_face_leaves_the_opened_faces_unread() {
+    let shell = thickness("Part::Thickness", 1.0, &faces("Faces", "Box", &[]));
+    assert_eq!(shell["removed"]["picks"]["kind"], json!("unread"));
+    assert_eq!(
+        shell["bodies"]["picks"]["value"][0]["target"]["kind"],
+        json!("feature_result")
+    );
+}
+
+#[test]
+fn a_hole_of_a_cut_no_wider_than_its_bore_stays_native() {
+    let hole = |diameter| {
+        let ir = document(&[
+            SKETCH,
+            (
+                "Hole",
+                "PartDesign::Hole",
+                &[
+                    link("Profile", "Sketch"),
+                    float("Diameter", "Length", 6.0),
+                    float("Depth", "Length", 10.0),
+                    integer("DrillPoint", "Enumeration", 0),
+                    integer("HoleCutType", "Enumeration", 1),
+                    float("HoleCutDiameter", "Length", diameter),
+                    float("HoleCutDepth", "Length", 2.0),
+                ]
+                .concat(),
+            ),
+        ]);
+        operation(&ir, "Hole")["kind"].clone()
+    };
+    assert_eq!(hole(9.0), json!("hole"));
+    assert_eq!(hole(6.0), json!("native"));
+}

@@ -17,12 +17,6 @@ use cadmpeg_ir::features::binders::{
     BinderPlacement, BinderSource, BinderTarget,
 };
 use cadmpeg_ir::features::direct_edit::{ScaleCenter, ScaleFactors};
-use cadmpeg_ir::features::edge_treatments::{ChamferSpec, RadiusSpec};
-use cadmpeg_ir::features::extents::LinearTermination;
-use cadmpeg_ir::features::holes::{
-    HoleBottom, HoleConstruction, HoleKind, HoleProfileFilter, HoleSpecification, HoleThreadDepth,
-    ThreadHand,
-};
 use cadmpeg_ir::features::operation_settings::{
     BooleanOp, FuzzyTolerance, GeometryImportFormat, RuledCurveOrientation, ShellJoin, ShellMode,
 };
@@ -31,10 +25,10 @@ use cadmpeg_ir::features::patterns::{
     PatternKind, PatternScaleCenter, PatternSeed, PatternStage, PatternTransform,
 };
 use cadmpeg_ir::features::primitives::{PrimitiveSolid, PrimitiveSolidKind};
-use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers, EdgeSelection};
+use cadmpeg_ir::features::profiles::PathRef;
+use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers};
 use cadmpeg_ir::features::surface_inputs::SurfaceProjectionMode;
-use cadmpeg_ir::features::sweeps::{FaceMaker, HelixConstructionStyle, SweepOrientation};
+use cadmpeg_ir::features::sweeps::{FaceMaker, HelixConstructionStyle};
 use cadmpeg_ir::features::tree::{FeatureTreeNodeRole, TreeChildren};
 use cadmpeg_ir::features::{
     Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
@@ -58,8 +52,6 @@ use sketch_curve::{codec_kind, ReadEntity, ReadGeometry, SketchCurve};
 use operand::Links;
 use operation::ReadOperation;
 
-use crate::layout::fillet_edge_item;
-
 use self::v11::sketches::{
     OperandTarget, StoredAlignment, StoredConstraint, StoredEntity, StoredExternal, StoredOperand,
     StoredSketch, StoredSketches,
@@ -77,15 +69,18 @@ macro_rules! required {
 }
 
 mod cell_content;
+mod dressup;
 mod extrude;
 mod first_feature;
 mod helical_sweep;
+mod hole;
 mod loft;
 mod offset_parameters;
 mod operand;
 mod operation;
 mod pipe;
 pub(crate) mod primitive_placement;
+pub(crate) mod resolve;
 mod revolve;
 mod sketch_cache;
 mod sketch_curve;
@@ -296,6 +291,10 @@ pub(crate) fn transfer(
         &attachment_owners,
     );
     let starts_body = first_feature::starting_members(objects, &properties_by_owner);
+    let kinds = objects
+        .iter()
+        .map(|object| (object.id().as_str(), object.type_name.as_str()))
+        .collect::<HashMap<_, _>>();
     let mut operations = BTreeMap::new();
 
     for object in objects {
@@ -310,6 +309,8 @@ pub(crate) fn transfer(
         let id = feature_id(object)?;
         let links = Links {
             sketch_ids: &sketch_ids,
+            feature_ids: &feature_ids,
+            kinds: &kinds,
             dependencies: &profile_dependencies,
             starts_body: starts_body
                 .get(object.id().as_str())
@@ -408,16 +409,16 @@ pub(crate) fn transfer(
         } else if is_loft(&object.type_name) {
             read = loft::read(ctx, &object.type_name, object.id(), &owned, &links)?
                 .map(ReadOperation::Loft);
-            match &read {
-                Some(read) => FeatureDefinition::Operation(read.arena()),
+            match read.as_ref().and_then(ReadOperation::arena) {
+                Some(operation) => FeatureDefinition::Operation(operation),
                 None => cached_shape_definition(&owned)
                     .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?,
             }
         } else if is_sweep(&object.type_name) {
             read = pipe::read(ctx, &object.type_name, object.id(), &owned, &links)?
                 .map(ReadOperation::Pipe);
-            match &read {
-                Some(read) => FeatureDefinition::Operation(read.arena()),
+            match read.as_ref().and_then(ReadOperation::arena) {
+                Some(operation) => FeatureDefinition::Operation(operation),
                 None => native_definition(ctx, &object.type_name, &owned)?,
             }
         } else if is_helical_sweep(&object.type_name) {
@@ -430,8 +431,8 @@ pub(crate) fn transfer(
                 reference_graph,
             )?
             .map(ReadOperation::HelicalSweep);
-            match &read {
-                Some(read) => FeatureDefinition::Operation(read.arena()),
+            match read.as_ref().and_then(ReadOperation::arena) {
+                Some(operation) => FeatureDefinition::Operation(operation),
                 None => native_definition(ctx, &object.type_name, &owned)?,
             }
         } else if matches!(object.type_name.as_str(), "Part::Helix" | "Part::Spiral") {
@@ -458,7 +459,7 @@ pub(crate) fn transfer(
             scale_definition(ctx, &owned)?
                 .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
         } else if is_hole(&object.type_name) {
-            hole_definition(
+            read = hole::read(
                 ctx,
                 object.id(),
                 &owned,
@@ -466,7 +467,11 @@ pub(crate) fn transfer(
                 reference_graph,
                 program_version,
             )?
-            .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
+            .map(ReadOperation::Hole);
+            match read.as_ref().and_then(ReadOperation::arena) {
+                Some(operation) => FeatureDefinition::Operation(operation),
+                None => native_definition(ctx, &object.type_name, &owned)?,
+            }
         } else if is_extrusion(&object.type_name) {
             let profile_normal = profile_target(&owned)
                 .and_then(|(_, target)| {
@@ -488,23 +493,27 @@ pub(crate) fn transfer(
                 profile_normal,
             )?
             .map(ReadOperation::Extrude);
-            match &read {
-                Some(read) => FeatureDefinition::Operation(read.arena()),
+            match read.as_ref().and_then(ReadOperation::arena) {
+                Some(operation) => FeatureDefinition::Operation(operation),
                 None => native_definition(ctx, &object.type_name, &owned)?,
             }
         } else if is_revolution(&object.type_name) {
             read = revolve::read(ctx, &object.type_name, object.id(), &owned, &links)?
                 .map(ReadOperation::Revolve);
-            match &read {
-                Some(read) => FeatureDefinition::Operation(read.arena()),
+            match read.as_ref().and_then(ReadOperation::arena) {
+                Some(operation) => FeatureDefinition::Operation(operation),
                 None => native_definition(ctx, &object.type_name, &owned)?,
             }
         } else if matches!(
             object.type_name.as_str(),
             "PartDesign::Thickness" | "Part::Thickness"
         ) {
-            thickness_definition(ctx, &object.type_name, &owned)?
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
+            read = dressup::read_thickness(ctx, &object.type_name, &owned, &links)?
+                .map(ReadOperation::Thickness);
+            match read.as_ref().and_then(ReadOperation::arena) {
+                Some(operation) => FeatureDefinition::Operation(operation),
+                None => native_definition(ctx, &object.type_name, &owned)?,
+            }
         } else if matches!(object.type_name.as_str(), "Part::Offset" | "Part::Offset2D") {
             offset_shape_definition(ctx, &object.type_name, &owned)?
                 .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
@@ -527,16 +536,35 @@ pub(crate) fn transfer(
             project_on_surface_definition(ctx, &owned)?
                 .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
         } else if object.type_name == "PartDesign::Draft" {
-            draft_definition(ctx, &owned, objects, &properties_by_owner)?
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
+            read = dressup::read_draft(ctx, &owned, &links, reference_graph)?
+                .map(ReadOperation::Draft);
+            match read.as_ref().and_then(ReadOperation::arena) {
+                Some(operation) => FeatureDefinition::Operation(operation),
+                None => native_definition(ctx, &object.type_name, &owned)?,
+            }
         } else if is_fillet(&object.type_name) {
-            fillet_definition(ctx, &object.type_name, &owned, entries)?
-                .or_else(|| cached_shape_definition(&owned))
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
+            read = dressup::read_fillet(ctx, &object.type_name, &owned, entries, &links)?
+                .map(ReadOperation::Fillet);
+            match read.as_ref().and_then(ReadOperation::arena) {
+                Some(operation) => FeatureDefinition::Operation(operation),
+                None => cached_shape_definition(&owned)
+                    .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?,
+            }
         } else if is_chamfer(&object.type_name) {
-            chamfer_definition(ctx, &object.type_name, &owned, entries, program_version)?
-                .or_else(|| cached_shape_definition(&owned))
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
+            read = dressup::read_chamfer(
+                ctx,
+                &object.type_name,
+                &owned,
+                entries,
+                program_version,
+                &links,
+            )?
+            .map(ReadOperation::Chamfer);
+            match read.as_ref().and_then(ReadOperation::arena) {
+                Some(operation) => FeatureDefinition::Operation(operation),
+                None => cached_shape_definition(&owned)
+                    .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?,
+            }
         } else {
             native_definition(ctx, &object.type_name, &owned)?
         };
@@ -5453,420 +5481,6 @@ fn parametric_helix_definition(
     )))
 }
 
-pub(crate) fn resolve_operation_selections(
-    ctx: &DecodeContext<'_>,
-    ir: &mut cadmpeg_ir::CadIr,
-    properties: &[PropertyRecord],
-    entries: &[EntryRecord],
-    occurrences: &[crate::topology_transfer::TopologyOccurrence],
-    cycle_affected: &BTreeSet<String>,
-    intermediate: &HashSet<&str>,
-) -> Result<(), CodecError> {
-    let mut dress_up_bases = HashSet::new();
-    let mut face_selection = false;
-    let mut body_selection = false;
-    let mut path_selection = false;
-    for feature in &ir.model.features {
-        let (FeatureDefinition::Operation(operation)
-        | FeatureDefinition::PostProcess { operation, .. }) = feature.evaluation.definition();
-        match operation {
-            FeatureOperation::Shell { removed_faces, .. }
-            | FeatureOperation::Draft {
-                faces: removed_faces,
-                ..
-            } => {
-                face_selection |= matches!(
-                    removed_faces,
-                    cadmpeg_ir::features::selections::FaceSelection::Native(_)
-                );
-            }
-            FeatureOperation::MirrorShape { source, .. } => {
-                body_selection |= matches!(source, BodySelection::Native(_));
-            }
-            FeatureOperation::Sweep {
-                path, orientation, ..
-            } => {
-                path_selection |= matches!(path, Some(PathRef::Native(_)))
-                    || matches!(
-                        orientation,
-                        Some(SweepOrientation::Auxiliary {
-                            path: PathRef::Native(_),
-                            ..
-                        })
-                    );
-            }
-            FeatureOperation::Fillet { groups } => {
-                for group in groups.as_slice() {
-                    if let EdgeSelection::Native(native) = &group.edges {
-                        dress_up_bases.insert(native.clone());
-                    }
-                }
-            }
-            FeatureOperation::Chamfer { groups, .. } => {
-                for group in groups.as_slice() {
-                    if let EdgeSelection::Native(native) = &group.edges {
-                        dress_up_bases.insert(native.clone());
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    if dress_up_bases.is_empty() && !face_selection && !body_selection && !path_selection {
-        return Ok(());
-    }
-    let features_by_native = ir
-        .model
-        .features
-        .iter()
-        .filter_map(|feature| {
-            feature.native_ref.as_deref().map(|native| {
-                (
-                    native.to_owned(),
-                    (
-                        feature.id.clone(),
-                        feature.ordinal,
-                        feature.evaluation.outputs().clone(),
-                        feature.dependencies.iter().cloned().collect::<Vec<_>>(),
-                    ),
-                )
-            })
-        })
-        .collect::<HashMap<_, _>>();
-    let precedes = |owner: &str, target: &str| {
-        if cycle_affected.contains(owner) || cycle_affected.contains(target) {
-            return false;
-        }
-        let Some(owner_feature) = features_by_native.get(owner) else {
-            return false;
-        };
-        let Some(target_feature) = features_by_native.get(target) else {
-            return false;
-        };
-        target_feature.1 < owner_feature.1
-            && owner_feature
-                .3
-                .iter()
-                .any(|dependency| dependency == &target_feature.0)
-    };
-    let occurrence_index = index_occurrences(occurrences);
-    let mut bases = HashMap::new();
-    for base in properties.iter().filter(|property| property.name == "Base") {
-        match bases.entry(base.owner.as_str()) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(base));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
-    }
-    let mut part_indices = HashMap::new();
-    for property in properties.iter().filter(|property| {
-        property.name == "Edges" && property.type_name == "Part::PropertyFilletEdges"
-    }) {
-        if !bases
-            .get(property.owner.as_str())
-            .copied()
-            .flatten()
-            .is_some_and(|base| dress_up_bases.contains(&base.id))
-        {
-            continue;
-        }
-        let indices = part_fillet_edge_values(ctx, &[property], entries)?.and_then(|values| {
-            let distinct = values
-                .iter()
-                .map(|value| value.index)
-                .collect::<BTreeSet<_>>();
-            (!values.is_empty()
-                && distinct.len() == values.len()
-                && values.iter().all(|value| value.index > 0))
-            .then_some(values)
-        });
-        match part_indices.entry(property.owner.as_str()) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(indices);
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
-    }
-    let resolve = |native: &str, indexed_name: &str| -> Option<Vec<String>> {
-        let selection = properties.iter().find(|property| property.id == native)?;
-        let mut ids = Vec::new();
-        for link in selection.links() {
-            let link = link.as_ref()?;
-            let object = link.object()?;
-            if link.document().is_some()
-                || link.subelements().is_empty()
-                || !precedes(selection.owner.as_str(), object)
-            {
-                return None;
-            }
-            let shape = properties
-                .iter()
-                .find(|property| property.owner == object && property.name == "Shape")?;
-            for subelement in link.subelements() {
-                // A mapped name ends with its indexed name after the last `.`.
-                let indexed = subelement.rsplit('.').next()?;
-                let index = indexed.strip_prefix(indexed_name)?.parse::<usize>().ok()?;
-                ids.push(
-                    occurrence_index
-                        .get(&(shape.id.as_str(), indexed_name, index))?
-                        .as_ref()?
-                        .to_string(),
-                );
-            }
-        }
-        (!ids.is_empty()).then_some(ids)
-    };
-    // A selection resolves only into the current model: the records of an
-    // intermediate payload belong to a state of its Body or to the object's
-    // native record, not to the geometry (§5.4, §5.5).
-    let current =
-        |id: &str| crate::native::payload_of(id, |key| intermediate.contains(key)).is_none();
-    let face_ids = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|face| face.id.as_str())
-        .filter(|id| current(id))
-        .map(str::to_owned)
-        .collect::<HashSet<_>>();
-    let edge_ids = ir
-        .geometry
-        .edges
-        .iter()
-        .map(|edge| edge.id.as_str())
-        .filter(|id| current(id))
-        .map(str::to_owned)
-        .collect::<HashSet<_>>();
-    let faces = |selection: &mut cadmpeg_ir::features::selections::FaceSelection| {
-        let cadmpeg_ir::features::selections::FaceSelection::Native(native) = selection else {
-            return;
-        };
-        let Some(faces) = resolve(native, "Face")
-            .filter(|ids| ids.iter().all(|id| face_ids.contains(id)))
-            .and_then(|ids| {
-                ids.into_iter()
-                    .map(|id| cadmpeg_ir::ids::FaceId::mint(id).ok())
-                    .collect::<Option<Vec<_>>>()
-            })
-        else {
-            return;
-        };
-        *selection = cadmpeg_ir::features::selections::FaceSelection::Resolved {
-            faces,
-            native: native.clone(),
-        };
-    };
-    let edges = |selection: &mut EdgeSelection| {
-        let EdgeSelection::Native(native) = selection else {
-            return;
-        };
-        let part_edges = || -> Option<Vec<String>> {
-            let base = properties.iter().find(|property| property.id == *native)?;
-            if base.name != "Base" || base.type_name != "App::PropertyLink" {
-                return None;
-            }
-            let indices = part_indices.get(base.owner.as_str())?.as_ref()?;
-            let [Some(link)] = base.links() else {
-                return None;
-            };
-            let target = link.object()?;
-            if link.document().is_some()
-                || !link.subelements().is_empty()
-                || !precedes(base.owner.as_str(), target)
-            {
-                return None;
-            }
-            let shape = crate::native::unique_property(properties.iter(), |property| {
-                Some(property.owner.as_str()) == Some(target) && property.name == "Shape"
-            })
-            .ok()
-            .flatten()?;
-            indices
-                .iter()
-                .map(|edge| {
-                    occurrence_index
-                        .get(&(shape.id.as_str(), "Edge", usize::try_from(edge.index).ok()?))?
-                        .as_ref()
-                        .map(ToString::to_string)
-                })
-                .collect()
-        };
-        let Some(edges) = resolve(native, "Edge")
-            .or_else(part_edges)
-            .filter(|ids| ids.iter().all(|id| edge_ids.contains(id)))
-            .and_then(|ids| {
-                ids.into_iter()
-                    .map(|id| cadmpeg_ir::ids::EdgeId::mint(id).ok())
-                    .collect::<Option<Vec<_>>>()
-            })
-        else {
-            return;
-        };
-        *selection = EdgeSelection::Resolved {
-            edges,
-            native: native.clone(),
-        };
-    };
-    let body_ids = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.as_str())
-        .filter(|id| current(id))
-        .collect::<HashSet<_>>();
-    let bodies = |selection: &mut BodySelection, owner: &str| {
-        let BodySelection::Native(native) = selection else {
-            return;
-        };
-        let Some(property) = properties
-            .iter()
-            .find(|property| property.id == *native && property.owner.as_str() == owner)
-        else {
-            return;
-        };
-        let mut resolved = Vec::new();
-        for link in property.links() {
-            let Some(link) = link.as_ref() else {
-                return;
-            };
-            let Some(target) = link.object() else {
-                return;
-            };
-            if link.document().is_some()
-                || !link.subelements().is_empty()
-                || !precedes(owner, target)
-            {
-                return;
-            }
-            let Some((_, _, outputs, _)) = features_by_native.get(target) else {
-                return;
-            };
-            if outputs.is_empty() || outputs.iter().any(|body| !body_ids.contains(body.as_str())) {
-                return;
-            }
-            resolved.extend(outputs.iter().cloned());
-        }
-        let Ok(bodies) = DistinctMembers::try_from(resolved) else {
-            return;
-        };
-        *selection = BodySelection::Resolved {
-            bodies,
-            native: native.clone(),
-        };
-    };
-    let paths = |path: &mut PathRef| {
-        let PathRef::Native(native) = path else {
-            return;
-        };
-        let Some(edges) = resolve(native, "Edge")
-            .filter(|ids| ids.iter().all(|id| edge_ids.contains(id)))
-            .and_then(|ids| {
-                ids.into_iter()
-                    .map(|id| cadmpeg_ir::ids::EdgeId::mint(id).ok())
-                    .collect::<Option<Vec<_>>>()
-            })
-        else {
-            return;
-        };
-        *path = PathRef::Edges(edges);
-    };
-    for feature in &mut ir.model.features {
-        let owner = feature.native_ref.clone();
-        feature.evaluation.edit(|definition, _| {
-            let operation = match definition {
-                FeatureDefinition::PostProcess { operation, .. }
-                | FeatureDefinition::Operation(operation) => operation,
-            };
-            match operation {
-                FeatureOperation::Shell { removed_faces, .. } => faces(removed_faces),
-                FeatureOperation::Draft {
-                    faces: selection, ..
-                } => faces(selection),
-                FeatureOperation::Fillet { groups, .. } => {
-                    *groups = groups.clone().map(|mut group| {
-                        edges(&mut group.edges);
-                        group
-                    });
-                }
-                FeatureOperation::Chamfer { groups, .. } => {
-                    *groups = groups.clone().map(|mut group| {
-                        edges(&mut group.edges);
-                        group
-                    });
-                }
-                FeatureOperation::Sweep {
-                    path, orientation, ..
-                } => {
-                    if let Some(path) = path {
-                        paths(path);
-                    }
-                    if let Some(SweepOrientation::Auxiliary { path, .. }) = orientation {
-                        paths(path);
-                    }
-                }
-                FeatureOperation::MirrorShape { source, .. } => {
-                    if let Some(owner) = owner.as_deref() {
-                        bodies(source, owner);
-                    }
-                }
-                _ => {}
-            }
-        });
-    }
-    Ok(())
-}
-
-fn index_occurrences(
-    occurrences: &[crate::topology_transfer::TopologyOccurrence],
-) -> HashMap<(&str, &str, usize), Option<&str>> {
-    let mut index = HashMap::new();
-    for occurrence in occurrences {
-        let key = (
-            occurrence.property.as_str(),
-            occurrence.indexed_name,
-            occurrence.source_index,
-        );
-        let id = occurrence.topology_id.as_str();
-        match index.entry(key) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(id));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) if *entry.get() != Some(id) => {
-                entry.insert(None);
-            }
-            std::collections::hash_map::Entry::Occupied(_) => {}
-        }
-    }
-    index
-}
-
-fn dress_up_edge_selection(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-) -> Result<Option<EdgeSelection>, CodecError> {
-    let use_all_edges = if matches!(kind, "PartDesign::Fillet" | "PartDesign::Chamfer") {
-        let Some(value) = bool_selector(ctx, properties, "UseAllEdges", false)? else {
-            return Ok(None);
-        };
-        value
-    } else {
-        false
-    };
-    if use_all_edges {
-        return Ok(Some(EdgeSelection::All));
-    }
-    Ok(Some(match property(properties, "Base") {
-        Some(property) => EdgeSelection::Native(property.id.clone()),
-        None => EdgeSelection::Unresolved,
-    }))
-}
-
 fn scale_definition(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
@@ -5907,175 +5521,6 @@ fn scale_definition(
     )))
 }
 
-fn fillet_definition(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-    entries: &[EntryRecord],
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let Some(edges) = dress_up_edge_selection(ctx, kind, properties)? else {
-        return Ok(None);
-    };
-    if matches!(edges, EdgeSelection::Unresolved) {
-        return Ok(None);
-    }
-    let part_values = if kind == "Part::Fillet" {
-        part_fillet_edge_values(ctx, properties, entries)?
-    } else {
-        None
-    };
-    let radius = if kind == "Part::Fillet" {
-        let values = required!(part_values);
-        let radius = required!(cadmpeg_ir::scalar::PositiveLength::new(
-            required!(values.first()).values[0]
-        ));
-        required!(values
-            .iter()
-            .all(|edge| edge.values[0] == radius.get() && edge.values[1] == radius.get())
-            .then_some(()));
-        radius
-    } else {
-        required!(cadmpeg_ir::scalar::PositiveLength::from_assigned_real(
-            required!(scalar_named(ctx, properties, "Radius",)?)
-        ))
-    };
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::Fillet {
-            groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(
-                cadmpeg_ir::features::edge_treatments::FilletGroup {
-                    edges,
-                    radius: RadiusSpec::Constant { radius },
-                    tangency_weight: None,
-                },
-            ),
-        },
-    )))
-}
-
-fn chamfer_definition(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-    entries: &[EntryRecord],
-    program_version: Option<&str>,
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let Some(edges) = dress_up_edge_selection(ctx, kind, properties)? else {
-        return Ok(None);
-    };
-    if matches!(edges, EdgeSelection::Unresolved) {
-        return Ok(None);
-    }
-    let part_values = if kind == "Part::Chamfer" {
-        part_fillet_edge_values(ctx, properties, entries)?
-    } else {
-        None
-    };
-    let spec = if kind == "Part::Chamfer" {
-        let values = required!(part_values);
-        let [first_raw, second_raw] = required!(values.first()).values;
-        let first = required!(cadmpeg_ir::scalar::PositiveLength::new(first_raw));
-        let second = required!(cadmpeg_ir::scalar::PositiveLength::new(second_raw));
-        if !values
-            .iter()
-            .all(|edge| edge.values[0] == first.get() && edge.values[1] == second.get())
-        {
-            return Ok(None);
-        }
-        if first == second {
-            ChamferSpec::Distance { distance: first }
-        } else {
-            ChamferSpec::TwoDistances { first, second }
-        }
-    } else {
-        required!(chamfer_spec(ctx, properties)?)
-    };
-    let flip_direction = if kind == "PartDesign::Chamfer" {
-        required!(bool_selector(ctx, properties, "FlipDirection", false)?)
-    } else {
-        false
-    };
-    let legacy_flip = kind == "PartDesign::Chamfer"
-        && program_version.is_some_and(|version| version.starts_with('0'))
-        && property(properties, "ChamferType")
-            .map(|property| scalar_value(ctx, property))
-            .transpose()?
-            .flatten()
-            .is_some_and(|value| value.get() == 1.0 || value.get() == 2.0);
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::Chamfer {
-            groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(
-                cadmpeg_ir::features::edge_treatments::ChamferGroup { edges, spec },
-            ),
-            flip_direction: if legacy_flip {
-                !flip_direction
-            } else {
-                flip_direction
-            },
-        },
-    )))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct PartFilletEdge {
-    index: i32,
-    values: [f64; 2],
-}
-
-fn part_fillet_edge_values(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    entries: &[EntryRecord],
-) -> Result<Option<Vec<PartFilletEdge>>, CodecError> {
-    let Some(property) = property(properties, "Edges") else {
-        return Ok(None);
-    };
-    let Some(entry_name) = property.side_entries().first() else {
-        return Ok(None);
-    };
-    let Some(data) = entries
-        .iter()
-        .find(|entry| entry.name() == *entry_name)
-        .map(crate::native::EntryRecord::data)
-    else {
-        return Ok(None);
-    };
-    let mut view = View::over_retained(data);
-    let Some(count) = view.u32_le() else {
-        return Ok(None);
-    };
-    let count_usize = usize::try_from(count)
-        .map_err(|_| CodecError::malformed(format_args!("FreeCAD count {count} exceeds usize")))?;
-    if count_usize > MAX_SKETCH_RECORDS {
-        return Ok(None);
-    }
-    if view
-        .counted(u64::from(count), fillet_edge_item::LEN)
-        .is_none()
-    {
-        return Ok(None);
-    }
-    let mut values = ctx.alloc_filled(
-        count_usize,
-        PartFilletEdge {
-            index: 0,
-            values: [0.0; 2],
-        },
-        "freecad fillet edges",
-    )?;
-    for value in &mut values {
-        let Some((index, first, second)) =
-            (|| Some((view.i32_le()?, view.f64_le()?, view.f64_le()?)))()
-        else {
-            return Ok(None);
-        };
-        *value = PartFilletEdge {
-            index,
-            values: [first, second],
-        };
-    }
-    Ok(view.is_empty().then_some(values))
-}
-
 fn shell_mode(
     ctx: &DecodeContext<'_>,
     kind: &str,
@@ -6111,63 +5556,6 @@ fn shell_join(
             _ => None,
         },
     )
-}
-
-fn thickness_definition(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let Some(thickness) = scalar_named(ctx, properties, "Value")? else {
-        return Ok(None);
-    };
-    if thickness.get() == 0.0 {
-        return Ok(None);
-    }
-    let source_name = if kind == "Part::Thickness" {
-        "Faces"
-    } else {
-        "Base"
-    };
-    let Some(selection) = property(properties, source_name) else {
-        return Ok(None);
-    };
-    if selection.links().is_empty() {
-        return Ok(None);
-    }
-    let outward = thickness.get() > 0.0;
-    let Some(thickness) = cadmpeg_ir::scalar::PositiveLength::from_assigned_real(thickness.abs())
-    else {
-        return Ok(None);
-    };
-    let Some(mode) = shell_mode(ctx, kind, properties)? else {
-        return Ok(None);
-    };
-    let Some(join) = shell_join(ctx, kind, properties)? else {
-        return Ok(None);
-    };
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::Shell {
-            bodies: None,
-            removed_faces: cadmpeg_ir::features::selections::FaceSelection::Native(
-                selection.id.clone(),
-            ),
-            thickness: Some(thickness),
-            outward: Some(if kind == "Part::Thickness" {
-                outward
-            } else {
-                !bool_property(ctx, properties, "Reversed")?.unwrap_or(false)
-            }),
-            mode: Some(mode),
-            join: Some(join),
-            resolve_intersections: Some(
-                bool_property(ctx, properties, "Intersection")?.unwrap_or(false),
-            ),
-            allow_self_intersections: Some(
-                bool_property(ctx, properties, "SelfIntersection")?.unwrap_or(false),
-            ),
-        },
-    )))
 }
 
 fn offset_shape_definition(
@@ -6400,112 +5788,6 @@ fn project_on_surface_definition(
             offset,
         },
     )))
-}
-
-fn draft_definition(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    objects: &[ObjectRecord],
-    properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let Some(faces) = property(properties, "Base") else {
-        return Ok(None);
-    };
-    let Some(neutral_plane) = property(properties, "NeutralPlane") else {
-        return Ok(None);
-    };
-    let plane_normal = plane_reference(properties, "NeutralPlane", objects, properties_by_owner)
-        .map(|(_, normal)| normal);
-    let pull_direction = if property(properties, "PullDirection").is_some_and(|property| {
-        property
-            .links()
-            .iter()
-            .any(|link| nonempty_link(link.as_ref()))
-    }) {
-        axis_reference(
-            ctx,
-            properties,
-            "PullDirection",
-            objects,
-            properties_by_owner,
-        )?
-        .map(|(_, direction)| direction)
-    } else {
-        plane_normal
-    };
-    let reversed = bool_property(ctx, properties, "Reversed")?.unwrap_or(false);
-    let Some(angle) = scalar_named(ctx, properties, "Angle")? else {
-        return Ok(None);
-    };
-    let Some(angle) = cadmpeg_ir::scalar::SlopeAngle::new(
-        if reversed { -angle.get() } else { angle.get() }.to_radians(),
-    ) else {
-        return Ok(None);
-    };
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::Draft {
-            faces: cadmpeg_ir::features::selections::FaceSelection::Native(faces.id.clone()),
-            anchor: cadmpeg_ir::features::direct_edit::DraftAnchor::NeutralPlane {
-                plane: cadmpeg_ir::features::selections::FaceSelection::Native(
-                    neutral_plane.id.clone(),
-                ),
-                pull: pull_direction.map(|direction| {
-                    cadmpeg_ir::features::direct_edit::DraftPull::new(
-                        cadmpeg_ir::features::geometry::FeatureDirection3::from(direction),
-                        None,
-                    )
-                }),
-            },
-            angle: Some(angle),
-            outward: Some(reversed),
-            second_side: None,
-        },
-    )))
-}
-
-fn chamfer_spec(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<Option<ChamferSpec>, CodecError> {
-    let mode = required!(property(properties, "ChamferType")
-        .map(|property| -> Result<_, CodecError> {
-            Ok(
-                scalar_value(ctx, property)?.and_then(|value| match value.get() {
-                    value if value > -1.0 && value < 1.0 => Some(0),
-                    value if (1.0..2.0).contains(&value) => Some(1),
-                    value if (2.0..3.0).contains(&value) => Some(2),
-                    _ => None,
-                }),
-            )
-        })
-        .transpose()?
-        .unwrap_or(Some(0)));
-    let first = property(properties, "Size")
-        .map(|property| scalar_value(ctx, property))
-        .transpose()?
-        .flatten()
-        .and_then(cadmpeg_ir::scalar::PositiveLength::from_assigned_real);
-    Ok(match (mode, first) {
-        (0, Some(distance)) => Some(ChamferSpec::Distance { distance }),
-        (1, Some(first)) => property(properties, "Size2")
-            .map(|property| scalar_value(ctx, property))
-            .transpose()?
-            .flatten()
-            .and_then(cadmpeg_ir::scalar::PositiveLength::from_assigned_real)
-            .map(|second| ChamferSpec::TwoDistances { first, second }),
-        (2, Some(distance)) => property(properties, "Angle")
-            .map(|property| scalar_value(ctx, property))
-            .transpose()?
-            .flatten()
-            .filter(|angle| angle.get() > 0.0 && angle.get() < 180.0)
-            .and_then(|angle| {
-                Some(ChamferSpec::DistanceAngle {
-                    distance,
-                    angle: cadmpeg_ir::scalar::InteriorAngle::new(angle.get().to_radians())?,
-                })
-            }),
-        _ => None,
-    })
 }
 
 fn property<'a>(properties: &'a [&PropertyRecord], name: &str) -> Option<&'a PropertyRecord> {
@@ -6954,296 +6236,6 @@ fn boolean_definition(
             destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(),
         },
     )))
-}
-
-fn hole_definition(
-    ctx: &DecodeContext<'_>,
-    owner: &str,
-    properties: &[&PropertyRecord],
-    links: &Links<'_>,
-    references: DesignReferenceGraph<'_>,
-    program_version: Option<&str>,
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let profile = links.profile(owner, properties).arena();
-    let (designation_label, class_label, fit_label) = if enumeration_selector(
-        ctx,
-        properties,
-        "ThreadType",
-        0,
-    )?
-    .is_some_and(|value| value != 0)
-    {
-        let designation = enumeration_label(ctx, properties, "ThreadSize")?;
-        match bool_selector(ctx, properties, "Threaded", false)? {
-            Some(true) => (
-                designation,
-                enumeration_label(ctx, properties, "ThreadClass")?,
-                None,
-            ),
-            Some(false) => (
-                designation,
-                None,
-                enumeration_label(ctx, properties, "ThreadFit")?,
-            ),
-            None => (designation, None, None),
-        }
-    } else {
-        (None, None, None)
-    };
-    let ProfileRef::Planar(planar_profile) = profile else {
-        return Ok(None);
-    };
-    if matches!(&planar_profile, PlanarProfileRef::Unresolved(_)) {
-        return Ok(None);
-    }
-    let filter_bits = required!(integer_selector(ctx, properties, "BaseProfileType", 6)?);
-    let profile_filter = match filter_bits & 7 {
-        1 => HoleProfileFilter::Points,
-        2 => HoleProfileFilter::Circles,
-        3 => HoleProfileFilter::PointsAndCircles,
-        4 => HoleProfileFilter::Arcs,
-        5 => HoleProfileFilter::PointsAndArcs,
-        6 => HoleProfileFilter::CirclesAndArcs,
-        7 => HoleProfileFilter::All,
-        _ => return Ok(None),
-    };
-    let positive = |name| -> Result<_, CodecError> {
-        Ok(scalar_named(ctx, properties, name)?.and_then(PositiveReal::from_finite))
-    };
-    let diameter = required!(positive("Diameter")?);
-    let cut_angle = || -> Result<_, CodecError> {
-        Ok(positive("HoleCutCountersinkAngle")?
-            .filter(|value| value.get() < 180.0)
-            .and_then(|value| cadmpeg_ir::scalar::InteriorAngle::new(value.get().to_radians())))
-    };
-    let legacy_cut_types = program_version
-        .and_then(freecad_program_version)
-        .is_some_and(|version| version < (0, 21));
-    let kind = match required!(enumeration_selector(ctx, properties, "HoleCutType", 0)?) {
-        0 => HoleKind::Simple,
-        1 => HoleKind::Counterbore {
-            diameter: cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real(required!(
-                positive("HoleCutDiameter")?
-            )),
-            depth: cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real(required!(
-                positive("HoleCutDepth",)?
-            )),
-        },
-        2 => HoleKind::Countersink {
-            diameter: cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real(required!(
-                positive("HoleCutDiameter")?
-            )),
-            angle: required!(cut_angle()?),
-        },
-        3 if !legacy_cut_types => HoleKind::Counterdrill {
-            diameters: required!(cadmpeg_ir::features::holes::CounterdrillDiameters::new(
-                cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real(required!(
-                    positive("HoleCutDiameter",)?
-                )),
-                None,
-            )
-            .ok()),
-
-            depth: cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real(required!(
-                positive("HoleCutDepth",)?
-            )),
-            angle: required!(cut_angle()?),
-        },
-        3 | 5 if legacy_cut_types => HoleKind::Counterbore {
-            diameter: cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real(required!(
-                positive("HoleCutDiameter")?
-            )),
-            depth: cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real(required!(
-                positive("HoleCutDepth",)?
-            )),
-        },
-        4 if legacy_cut_types => HoleKind::Countersink {
-            diameter: cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real(required!(
-                positive("HoleCutDiameter")?
-            )),
-            angle: required!(cut_angle()?),
-        },
-        _ => return Ok(None),
-    };
-    let extent = match required!(enumeration_selector(ctx, properties, "DepthType", 0)?) {
-        0 => LinearTermination::Blind {
-            length: cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real(required!(
-                positive("Depth",)?
-            ))
-            .into(),
-        },
-        1 => LinearTermination::ThroughAll {},
-        _ => return Ok(None),
-    };
-    let bottom = match required!(enumeration_selector(ctx, properties, "DrillPoint", 1)?) {
-        0 => HoleBottom::Flat,
-        1 => HoleBottom::Angled {
-            included_angle: required!(cadmpeg_ir::scalar::InteriorAngle::new(
-                required!(positive("DrillPointAngle")?).get().to_radians(),
-            )),
-            depth_to_tip: required!(bool_selector(ctx, properties, "DrillForDepth", false)?),
-        },
-        _ => return Ok(None),
-    };
-    let tapered = required!(bool_selector(ctx, properties, "Tapered", false)?);
-    let taper_angle = tapered
-        .then(|| -> Result<_, CodecError> {
-            Ok(positive("TaperedAngle")?
-                .filter(|value| value.get() < 180.0)
-                .and_then(|value| cadmpeg_ir::scalar::InteriorAngle::new(value.get().to_radians())))
-        })
-        .transpose()?
-        .flatten();
-    if tapered && taper_angle.is_none() {
-        return Ok(None);
-    }
-    let thread_type = required!(enumeration_selector(ctx, properties, "ThreadType", 0)?);
-    let specification = if thread_type == 0 {
-        None
-    } else {
-        let threaded = required!(bool_selector(ctx, properties, "Threaded", false)?);
-        let standard = required!(cadmpeg_core::text::NonBlankString::new(required!(
-            thread_standard(thread_type)
-        )));
-        let designation = designation_label;
-        let modeled = if property(properties, "ModelThread").is_some() {
-            required!(bool_selector(ctx, properties, "ModelThread", false)?)
-        } else {
-            required!(bool_selector(ctx, properties, "ModelActualThread", false)?)
-        };
-        let cosmetic = required!(bool_selector(ctx, properties, "CosmeticThread", false)?);
-        let hand = match required!(enumeration_selector(ctx, properties, "ThreadDirection", 0)?) {
-            0 => ThreadHand::Right,
-            1 => ThreadHand::Left,
-            _ => return Ok(None),
-        };
-        let depth = match required!(enumeration_selector(ctx, properties, "ThreadDepthType", 0)?) {
-            0 => HoleThreadDepth::HoleDepth,
-            1 => HoleThreadDepth::Blind {
-                depth: cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real(required!(
-                    positive("ThreadDepth")?
-                )),
-            },
-            2 => HoleThreadDepth::TappedStandard,
-            _ => return Ok(None),
-        };
-        let clearance = if required!(bool_selector(
-            ctx,
-            properties,
-            "UseCustomThreadClearance",
-            false
-        )?) {
-            Some(Length::from_assigned_real(required!(scalar_named(
-                ctx,
-                properties,
-                "CustomThreadClearance",
-            )?)))
-        } else {
-            None
-        };
-        Some(Box::new(if threaded {
-            HoleSpecification::Threaded {
-                standard,
-                designation,
-                class: class_label,
-                modeled,
-                cosmetic,
-                pitch: positive("ThreadPitch")?
-                    .map(cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real),
-                major_diameter: positive("ThreadDiameter")?
-                    .map(cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real),
-                hand,
-                depth,
-                clearance,
-            }
-        } else {
-            HoleSpecification::Clearance {
-                standard,
-                designation,
-                fit: fit_label,
-                modeled,
-                cosmetic,
-                hand,
-                depth,
-                clearance,
-            }
-        }))
-    };
-    // A hole drills against its profile's normal, into the support; `Reversed`
-    // drills along the normal.
-    let reversed = required!(bool_selector(ctx, properties, "Reversed", false)?);
-    let direction = axis_reference(
-        ctx,
-        properties,
-        "Profile",
-        references.objects,
-        references.properties_by_owner,
-    )?
-    .map(|(_, direction)| {
-        let normal = cadmpeg_ir::features::geometry::FeatureDirection3::from(direction);
-        if reversed {
-            normal
-        } else {
-            normal.reversed()
-        }
-    });
-    Ok(Some(FeatureDefinition::Operation(FeatureOperation::Hole {
-        profile: Some(planar_profile),
-        profile_filter: Some(profile_filter),
-        face: None,
-        direction,
-        placements: None,
-        shape: required!(cadmpeg_ir::features::holes::HoleShape::new(
-            HoleConstruction::Form {
-                kind,
-                specification,
-            },
-            None,
-            Some(cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real(diameter)),
-        )
-        .ok()),
-
-        extent: Some(extent),
-        bottom: Some(bottom),
-        taper_angle,
-        allow_multi_profile_faces: Some(required!(bool_selector(
-            ctx,
-            properties,
-            "AllowMultiFace",
-            false
-        )?)),
-    })))
-}
-
-fn freecad_program_version(value: &str) -> Option<(u64, u64)> {
-    value
-        .split(|character: char| !character.is_ascii_digit() && character != '.')
-        .filter(|part| part.contains('.'))
-        .find_map(|part| {
-            let mut components = part.split('.');
-            Some((
-                components.next()?.parse().ok()?,
-                components.next()?.parse().ok()?,
-            ))
-        })
-}
-
-fn thread_standard(value: u64) -> Option<&'static str> {
-    [
-        "None",
-        "ISO metric",
-        "ISO metric fine",
-        "UNC",
-        "UNF",
-        "UNEF",
-        "NPT",
-        "BSP",
-        "BSW",
-        "BSF",
-        "ISO tyre",
-    ]
-    .get(usize::try_from(value).ok()?)
-    .copied()
 }
 
 fn binder_definition(

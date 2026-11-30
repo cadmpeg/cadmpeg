@@ -7,7 +7,6 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::profiles::PathRef;
 use cadmpeg_ir::features::sweeps::{
     SolidSweepOperation, SweepOrientation, SweepSection, SweepShape, SweepTransformation,
     SweepTransition,
@@ -15,7 +14,7 @@ use cadmpeg_ir::features::sweeps::{
 use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::operand::{Links, ReadBoolean, ReadProfile};
+use super::operand::{Links, ReadBoolean, ReadPath, ReadProfile};
 use super::PropertyRecord;
 
 /// How the section is held to the path.
@@ -26,7 +25,7 @@ pub(super) enum ReadOrientation {
     Frenet,
     Auxiliary {
         /// The `AuxiliarySpine` property.
-        property: String,
+        path: ReadPath,
         tangent: bool,
         curvilinear: bool,
     },
@@ -70,7 +69,7 @@ pub(crate) struct ReadPipe {
     /// transformation does not use. The pipe then sweeps the first section.
     pub(super) unused_sections: Option<String>,
     /// The `Spine` or `Path` property.
-    pub(super) path: String,
+    pub(super) path: ReadPath,
     pub(super) solid: bool,
     /// `SpineTangent` after the family's default. `true` only when the
     /// property is stored and set.
@@ -118,17 +117,17 @@ impl ReadPipe {
         });
         FeatureOperation::Sweep {
             shape,
-            path: Some(PathRef::Native(self.path.clone())),
+            path: Some(self.path.arena()),
             orientation: Some(match orientation {
                 ReadOrientation::CorrectedFrenet => SweepOrientation::CorrectedFrenet {},
                 ReadOrientation::Fixed => SweepOrientation::Fixed {},
                 ReadOrientation::Frenet => SweepOrientation::Frenet {},
                 ReadOrientation::Auxiliary {
-                    property,
+                    path,
                     tangent,
                     curvilinear,
                 } => SweepOrientation::Auxiliary {
-                    path: PathRef::Native(property),
+                    path: path.arena(),
                     tangent,
                     curvilinear,
                 },
@@ -257,7 +256,7 @@ pub(super) fn read(
                     let auxiliary =
                         required!(super::singular_operand(properties, "AuxiliarySpine"));
                     ReadOrientation::Auxiliary {
-                        property: auxiliary.id.clone(),
+                        path: ReadPath::unresolved(auxiliary.id.clone()),
                         tangent: auxiliary_spine_tangent,
                         curvilinear: auxiliary_curvilinear,
                     }
@@ -313,7 +312,7 @@ pub(super) fn read(
     Ok(Some(ReadPipe {
         sections,
         unused_sections,
-        path: path.id.clone(),
+        path: ReadPath::unresolved(path.id.clone()),
         solid,
         path_tangent,
         orientation,
