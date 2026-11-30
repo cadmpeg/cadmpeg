@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::design::names::NameKind;
+use cadmpeg_ir::design::ops::dressup::FilletSet;
+use cadmpeg_ir::design::selection::SelectionRule;
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 
 use super::*;
+use crate::design_v11::body::ruled;
 use crate::design_v11::body::tests::{edge_at, group, scope, state, Document, Stated};
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::construction::DesignGroupEntity;
@@ -85,6 +89,8 @@ fn a_set_that_the_operation_leaves_out_is_charged() {
     let alike = fillet(&[7, 8], false, &[(7, 1.0), (8, 1.0)]);
     assert!(alike.marks.is_empty());
     assert!(omits(&alike));
+    // Members that select no set are picks of their own.
+    assert!(!omits(&fillet(&[], false, HELD)));
 }
 
 #[test]
@@ -106,4 +112,34 @@ fn a_mark_names_the_field_of_the_feature() {
             Exactness::Derived
         )]
     );
+}
+
+/// A fillet of the edges of its picks states the same set under another rule.
+#[test]
+fn the_set_is_marked_under_each_rule_of_its_members() {
+    let mut operation = fillet(&[7, 8], false, HELD).operation;
+    let FeatureOperation::Fillet(stated) = &mut operation else {
+        panic!("expected a fillet")
+    };
+    let FilletSet::Edges { edges, .. } = &mut stated.sets[0] else {
+        panic!("expected a set of edges")
+    };
+    let of = SelectionRule::Of {
+        kind: NameKind::Edge,
+    };
+    *edges = ruled(edges.clone(), &of);
+    let mut members = group(0, 100, &[101], DesignOperandRole::BODIES_B);
+    members.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 4,
+        member_slots: vec![Some(7)],
+        slots: vec![7, 8],
+        inferred: true,
+    });
+    let found = selected(&operation, &[&members]).unwrap();
+    assert!(!found.omitted);
+    let resolved = |(field, exactness): &(String, Exactness)| {
+        field.ends_with("resolved") && *exactness == Exactness::Inferred
+    };
+    assert!(found.marks.iter().any(resolved));
 }

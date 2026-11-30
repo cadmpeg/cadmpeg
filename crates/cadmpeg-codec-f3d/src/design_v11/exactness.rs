@@ -8,7 +8,7 @@ use cadmpeg_core::serde_erase::json::to_value;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations};
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::selection::{PickTarget, SelectionRule};
+use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::Exactness;
 use serde_json::Value;
@@ -55,8 +55,6 @@ pub(super) fn selected(
 ) -> Result<Selected, CodecError> {
     let mut walk = Walk {
         members: BTreeMap::new(),
-        rule: to_value(SelectionRule::Native(read::operand_group()))
-            .map_err(CodecError::malformed)?,
         stated: BTreeSet::new(),
         named: BTreeSet::new(),
         marks: Vec::new(),
@@ -85,8 +83,6 @@ pub(super) fn selected(
 struct Walk<'a> {
     /// The group of each member, by its serialized name.
     members: BTreeMap<String, (u32, &'a DesignGroupSelection)>,
-    /// The rule of the members of a group, serialized.
-    rule: Value,
     /// The groups whose set the operation states.
     stated: BTreeSet<u32>,
     /// The groups whose members select more together, of which the operation
@@ -111,9 +107,8 @@ impl<'a> Walk<'a> {
             }
         }
         let seed = value
-            .pointer("/terms/0")
-            .filter(|term| term.get("rule") == Some(&self.rule))
-            .and_then(|term| self.group(term.pointer("/seeds/0")?));
+            .pointer("/terms/0/seeds/0")
+            .and_then(|seed| self.group(seed));
         if let (Some((record, selected)), Some(_)) = (seed, value.get("resolved")) {
             let exactness = if selected.inferred {
                 Exactness::Inferred

@@ -747,7 +747,7 @@ impl<'a> Read<'a> {
             None => Picks::Named(seeds),
             Some(together) => Picks::Rule {
                 terms: vec![RuleTerm {
-                    rule: SelectionRule::Native(operand_group()),
+                    rule: SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:operand_group")),
                     seeds,
                     propagation: None,
                 }],
@@ -1225,16 +1225,11 @@ impl<'a> Read<'a> {
 }
 
 /// A pick of `target`, named by the index of its operand record.
-/// The rule whose seeds are the members of an operand group.
-pub(super) fn operand_group() -> cadmpeg_ir::design::names::CodecName {
-    cadmpeg_ir::codec_name!("f3d:operand_group")
-}
-
 /// Whether the members of a group select more together than each on its own.
 pub(super) fn selects_together(selected: &DesignGroupSelection) -> bool {
     let own = selected.member_slots.iter().copied();
     let together = selected.slots.iter().copied().map(Some);
-    own.collect::<BTreeSet<_>>() != together.collect()
+    !selected.slots.is_empty() && own.collect::<BTreeSet<_>>() != together.collect()
 }
 
 pub(super) fn named(target: PickTarget, record: impl Into<i64>) -> Picked {
