@@ -8,24 +8,27 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::value_unwritable;
 use cadmpeg_ir::design::configuration::PartNumber;
-use cadmpeg_ir::features::parameters::DesignConfiguration as Configuration;
-use cadmpeg_ir::features::{ConfigurationId, ParameterId};
-use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::design::parameter::ParameterDefinition;
+use cadmpeg_ir::features::parameters::{DesignConfiguration as Configuration, ParameterValue};
+use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use super::{compare, DestinationParameters, Written};
-use crate::design::configurations::{root_document, ConfigurationTargets, Projection};
+use super::columns::Columns;
+use super::{Destinations, Written};
+use crate::design::configurations::root_document;
+use crate::design_v11::configurations::{agree, legacy_value};
 use crate::ids::{neutral_configuration_id, neutral_parameter_id_parts};
 use crate::loss::F3dLossCode;
 use crate::records::configuration::table::{test_row_differences, TestRowTarget};
 use crate::records::configuration::{DesignConfiguration, DesignConfigurationActiveRow};
-use crate::writer::primitives::bases;
+use crate::writer::generate::design::root_scope;
 
 struct ParameterPlacement {
     id: ParameterId,
     name: String,
     expression: String,
+    value: Option<ParameterValue>,
 }
 
 struct NativeComparison {
@@ -36,28 +39,28 @@ struct NativeComparison {
 /// Final placement and the configuration facts requested at that placement.
 pub(in crate::writer) struct Destination<'a> {
     pub(in crate::writer) documents: Cow<'a, [DesignConfiguration]>,
+    /// The configuration of each written row, with the values that the row's
+    /// cells state, keyed by the configuration id the row reads back as.
     rows: BTreeMap<String, Configuration>,
-    assigned_ids: BTreeSet<String>,
-    stored_active: Option<Configuration>,
     test_rows: Option<(usize, BTreeMap<String, TestRowTarget>)>,
     parameters: BTreeMap<ParameterId, ParameterPlacement>,
-    original_parameters: BTreeMap<ParameterId, ParameterId>,
+    features: BTreeMap<FeatureId, FeatureId>,
     configured_parameters: BTreeSet<ParameterId>,
     part_numbers: BTreeMap<ConfigurationId, PartNumber>,
-    source_root: Option<ProductDefinitionId>,
     generated: bool,
 }
 
 impl<'a> Destination<'a> {
     pub(super) fn retained(
         written: Written<'a, '_>,
+        columns: &Columns<'_>,
         part_numbers: BTreeMap<ConfigurationId, PartNumber>,
     ) -> Self {
         Self::new(
             written,
+            columns,
             None,
             part_numbers,
-            None,
             None,
             None,
             super::super::DESIGN_BULK,
@@ -66,11 +69,11 @@ impl<'a> Destination<'a> {
 
     pub(in crate::writer::generate) fn synthesized(
         written: Written<'a, '_>,
+        columns: &Columns<'_>,
         mut documents: Vec<DesignConfiguration>,
         root: &super::Plan,
         part_numbers: BTreeMap<ConfigurationId, PartNumber>,
-        targets: &DestinationParameters<'_>,
-        source_root: Option<ProductDefinitionId>,
+        destinations: &Destinations<'_>,
         bulk_stream: &str,
     ) -> Result<Self, CodecError> {
         if let Some((table, row)) = root.active_ids() {
@@ -84,11 +87,11 @@ impl<'a> Destination<'a> {
         }
         Ok(Self::new(
             written,
+            columns,
             Some(documents),
             part_numbers,
             Some(root),
-            Some(targets),
-            source_root,
+            Some(destinations),
             bulk_stream,
         ))
     }
@@ -102,17 +105,17 @@ impl<'a> Destination<'a> {
 
     fn new(
         written: Written<'a, '_>,
+        columns: &Columns<'_>,
         placed: Option<Vec<DesignConfiguration>>,
         part_numbers: BTreeMap<ConfigurationId, PartNumber>,
         root: Option<&super::Plan>,
-        destinations: Option<&DestinationParameters<'_>>,
-        source_root: Option<ProductDefinitionId>,
+        destinations: Option<&Destinations<'_>>,
         bulk_stream: &str,
     ) -> Self {
         let stream = crate::ids::native_scope(bulk_stream);
         let parameters: BTreeMap<_, _> = destinations
             .into_iter()
-            .flatten()
+            .flat_map(|destinations| &destinations.parameters)
             .map(|(source, place)| {
                 (
                     source.clone(),
@@ -120,14 +123,28 @@ impl<'a> Destination<'a> {
                         id: neutral_parameter_id_parts(&stream, place.index),
                         name: place.name.to_owned(),
                         expression: place.expression.to_owned(),
+                        value: columns
+                            .own
+                            .iter()
+                            .find(|own| own.id == *source)
+                            .and_then(|own| own.value.clone()),
                     },
                 )
             })
             .collect();
-        let original_parameters = parameters
-            .iter()
-            .map(|(source, destination)| (destination.id.clone(), source.clone()))
+        let features = destinations
+            .and_then(|destinations| destinations.features.as_ref())
+            .into_iter()
+            .flatten()
+            .map(|(source, (_, placed))| (source.clone(), placed.clone()))
             .collect();
+        let bases = columns.bases();
+        let planned = written
+            .projection
+            .configurations
+            .iter()
+            .map(|row| (row.id.as_str(), row))
+            .collect::<BTreeMap<_, _>>();
         let documents = placed.as_deref().unwrap_or(&written.documents);
         let rules = written
             .documents
@@ -142,12 +159,14 @@ impl<'a> Destination<'a> {
             })
             .collect::<BTreeMap<_, _>>();
         let mut rows = BTreeMap::new();
-        let mut assigned_ids = BTreeSet::new();
         for (index, (before, after)) in written.documents.iter().zip(documents.iter()).enumerate() {
             for table in before.tables() {
                 for row in &table.rows {
                     let source = neutral_configuration_id(before.entry_name(), &row.id);
-                    let Some(requested) = written.expected.get(source.as_str()) else {
+                    let (Some(requested), Some(planned)) = (
+                        written.expected.get(source.as_str()),
+                        planned.get(source.as_str()),
+                    ) else {
                         continue;
                     };
                     let row = root.map_or(row.id.as_str(), |root| {
@@ -155,6 +174,21 @@ impl<'a> Destination<'a> {
                     });
                     let id = neutral_configuration_id(after.entry_name(), row).to_string();
                     let mut requested = (*requested).clone();
+                    requested.parameter_overrides.retain(|id, text| {
+                        bases.expression(planned, id) == Some(&*text)
+                            && requested
+                                .parameter_values
+                                .get(id)
+                                .is_none_or(|value| bases.value(planned, id) == Some(value))
+                    });
+                    requested.feature_states.retain(|id, state| {
+                        bases.feature(planned, id).is_some_and(|planned| {
+                            planned.evaluation.is_suppressed() == state.evaluation.is_suppressed()
+                        })
+                    });
+                    requested
+                        .properties
+                        .retain(|key, text| planned.properties.get(key) == Some(text));
                     requested.native_ref = Some(after.id());
                     requested.active = root.map_or(requested.active, |root| {
                         root.active() == Some(requested.id.as_str())
@@ -164,9 +198,6 @@ impl<'a> Destination<'a> {
                         .into_iter()
                         .map(|(key, value)| (rules.get(&key).cloned().unwrap_or(key), value))
                         .collect();
-                    if written.generated.contains_key(source.as_str()) {
-                        assigned_ids.insert(id.clone());
-                    }
                     rows.insert(id, requested);
                 }
             }
@@ -174,14 +205,11 @@ impl<'a> Destination<'a> {
         Self {
             documents: placed.map_or(written.documents, Cow::Owned),
             rows,
-            assigned_ids,
-            stored_active: written.stored_active,
             test_rows: written.test_rows,
             parameters,
-            original_parameters,
-            configured_parameters: written.bindings.into_values().collect(),
+            features,
+            configured_parameters: written.bindings.parameters.into_values().collect(),
             part_numbers,
-            source_root,
             generated: root.is_some(),
         }
     }
@@ -191,8 +219,6 @@ impl<'a> Destination<'a> {
         policy: &DecodePolicy,
         archive: &[u8],
         target: &CadIr,
-        expected_parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
-        scopes: &[crate::records::feature::scope::DesignParameterScope],
         losses: &mut Vec<LossNote>,
     ) {
         if self.documents.is_empty() {
@@ -229,7 +255,8 @@ impl<'a> Destination<'a> {
                         matches_plan,
                     } = self.compare_wire(&documents);
                     if matches_plan {
-                        self.compare_cadir(target, expected_parameters, scopes, read, &mut losses);
+                        self.compare_parameters(target, &read, &mut losses);
+                        self.compare_v11(target, &read, &mut losses);
                     }
                     losses
                 };
@@ -251,129 +278,63 @@ impl<'a> Destination<'a> {
         }
     }
 
-    fn compare_cadir(
-        &self,
-        target: &CadIr,
-        expected_parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
-        scopes: &[crate::records::feature::scope::DesignParameterScope],
-        read: CadIr,
-        losses: &mut Vec<LossNote>,
-    ) {
-        self.compare_own(
-            expected_parameters,
-            &read.model.parameters,
-            &target.tolerances,
-            losses,
-        );
-        self.compare_v11(target, &read, losses);
-        let mut projection = Projection {
-            configurations: read.model.configurations,
-            ..Projection::default()
-        };
-        let mut own = read.model.parameters;
-        let original = |id: ParameterId| self.original_parameters.get(&id).cloned().unwrap_or(id);
-        for row in &mut projection.configurations {
-            row.parameter_overrides = std::mem::take(&mut row.parameter_overrides)
-                .into_iter()
-                .map(|(id, value)| (original(id), value))
-                .collect();
-            row.parameter_values = std::mem::take(&mut row.parameter_values)
-                .into_iter()
-                .map(|(id, value)| (original(id), value))
-                .collect();
+    /// Compare the Design record of each configured parameter the write
+    /// places with what the write states for it.
+    fn compare_parameters(&self, target: &CadIr, read: &CadIr, losses: &mut Vec<LossNote>) {
+        if read.design.scopes.is_empty() {
+            return;
         }
-        for parameter in &mut own {
-            if let Some(source) = self.original_parameters.get(&parameter.id) {
-                parameter.id = source.clone();
-            }
-        }
-        let configured = read
-            .model
-            .features
+        let actual = read
+            .design
+            .parameters
             .iter()
-            .filter(|feature| {
-                projection
-                    .configurations
-                    .iter()
-                    .any(|row| row.active && row.feature_states.contains_key(&feature.id))
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        let neutral = target
-            .model
-            .features
+            .map(|parameter| (&parameter.id, parameter))
+            .collect::<BTreeMap<_, _>>();
+        let vocabulary = read
+            .design
+            .parameters
             .iter()
-            .filter(|feature| {
-                configured
-                    .iter()
-                    .any(|configured| feature.id == configured.id)
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        losses.extend(Written::compare_projected_features(
-            self.stored_active.as_ref(),
-            &projection,
-            &ConfigurationTargets {
-                parameters: &[],
-                owners: &[],
-                scopes,
-                neutral_parameters: &[],
-                neutral_features: &neutral,
-                bindings: None,
-            },
-            &configured,
-        ));
-        let expected = self
-            .rows
-            .iter()
-            .map(|(id, row)| (id.as_str(), row))
+            .filter_map(|parameter| Some((parameter.name.as_ref()?.as_str(), &parameter.id)))
             .collect();
-        let bases = bases(&read.model.features, &own);
-        let assigned_ids = self.assigned_ids.iter().map(String::as_str).collect();
-        losses.extend(compare(
-            &expected,
-            &projection.configurations,
-            &bases,
-            &assigned_ids,
-        ));
-    }
-
-    fn compare_own(
-        &self,
-        expected: &[cadmpeg_ir::features::parameters::DesignParameter],
-        read: &[cadmpeg_ir::features::parameters::DesignParameter],
-        tolerances: &cadmpeg_ir::units::Tolerances,
-        losses: &mut Vec<LossNote>,
-    ) {
-        let read = read
-            .iter()
-            .map(|parameter| (&parameter.id, parameter))
-            .collect::<BTreeMap<_, _>>();
-        let mut named = self.configured_parameters.iter().collect::<BTreeSet<_>>();
-        for row in self.rows.values() {
-            named.extend(row.parameter_overrides.keys());
-        }
-        let expected = expected
-            .iter()
-            .map(|parameter| (&parameter.id, parameter))
-            .collect::<BTreeMap<_, _>>();
+        let named = self
+            .rows
+            .values()
+            .flat_map(|row| row.parameter_overrides.keys())
+            .chain(&self.configured_parameters)
+            .collect::<BTreeSet<_>>();
         losses.extend(value_unwritable(
             "F3D",
             "reads these configuration parameters from Design with a different name, own expression or value",
             named.into_iter().filter_map(|id| {
-                let destination = self.parameters.get(id);
-                let authored = expected.get(id).copied();
-                let (name, expression) = destination.map(|p| (p.name.as_str(), p.expression.as_str()))
-                    .or_else(|| authored.map(|p| (p.name.as_str(), p.expression.as_str())))?;
-                let Some(actual) = read.get(destination.map_or(id, |p| &p.id)) else {
+                let ParameterPlacement { id: placed, name, expression, value } =
+                    self.parameters.get(id)?;
+                let Some(actual) = actual.get(placed) else {
                     return Some(format!("{id}: expected Design parameter {name:?}"));
                 };
-                let agrees = authored.is_none_or(|authored| match (&authored.value, &actual.value) {
-                    (Some(want), Some(got)) => crate::design_v11::configurations::agree(want, got, tolerances),
-                    (want, got) => want == got,
-                });
-                (actual.name != name || actual.expression != expression || !agrees)
-                    .then(|| format!("{id}: expected {name:?} {expression:?} {:?}, reads {:?} {:?} {:?}", authored.and_then(|p| p.value.as_ref()), actual.name, actual.expression, actual.value))
+                let value_agrees = match (
+                    value,
+                    actual.value.as_ref().and_then(|value| legacy_value(value, &actual.kind)),
+                ) {
+                    (Some(want), Some(got)) => agree(want, &got, &target.tolerances),
+                    (want, got) => want.as_ref() == got.as_ref(),
+                };
+                let agrees = actual.name.as_ref().is_some_and(|read| read.as_str() == name)
+                    && (matches!(actual.definition, ParameterDefinition::Driven)
+                        || actual.definition
+                            == ParameterDefinition::Expression(
+                                crate::design_v11::parameters::expression(
+                                    expression,
+                                    &actual.kind,
+                                    &vocabulary,
+                                ),
+                            ))
+                    && value_agrees;
+                (!agrees).then(|| {
+                    format!(
+                        "{id}: expected {name:?} {expression:?} {value:?}, reads {:?} {:?} {:?}",
+                        actual.name, actual.definition, actual.value
+                    )
+                })
             }),
         ));
     }
@@ -568,18 +529,9 @@ impl<'a> Destination<'a> {
             .iter()
             .map(|row| (row.id.as_str(), row))
             .collect::<BTreeMap<_, _>>();
-        let legacy = actual
-            .model
-            .configurations
-            .iter()
-            .map(|row| (row.id.as_str(), row))
-            .collect::<BTreeMap<_, _>>();
-        let bases = bases(&actual.model.features, &actual.model.parameters);
         let mut missing = Vec::new();
         for (id, expected) in &self.rows {
-            let (Some(authored_row), Some(legacy)) =
-                (authored.get(&expected.id), legacy.get(id.as_str()))
-            else {
+            let Some(authored_row) = authored.get(&expected.id) else {
                 continue;
             };
             let path = format!("design.configurations[{}]", authored_row.id);
@@ -589,7 +541,8 @@ impl<'a> Destination<'a> {
                 ));
                 continue;
             };
-            let scope = if self.generated && self.source_root.as_ref() == Some(&authored_row.scope)
+            let scope = if self.generated
+                && root_scope(target).is_some_and(|root| root.definition == authored_row.scope)
             {
                 crate::tree::file_root_id()
             } else {
@@ -637,14 +590,9 @@ impl<'a> Destination<'a> {
                         .parameters
                         .get(parameter)
                         .map_or(parameter, |bound| &bound.id);
-                    let requested_value = expected.parameter_values.get(parameter);
-                    if bases.expression(legacy, id) != Some(text)
-                        || requested_value
-                            .is_some_and(|value| bases.value(legacy, id) != Some(value))
-                    {
-                        continue;
-                    }
-                    let value = requested_value
+                    let value = expected
+                        .parameter_values
+                        .get(parameter)
                         .and_then(|value| crate::design_v11::parameters::cache(value).1);
                     let expression = parameters.get(id).map(|parameter| {
                         crate::design_v11::parameters::expression(
@@ -661,17 +609,10 @@ impl<'a> Destination<'a> {
                 }
                 for (feature, state) in &expected.feature_states {
                     let suppressed = state.evaluation.is_suppressed();
-                    if bases
-                        .feature(legacy, feature)
-                        .map(|state| state.evaluation.is_suppressed())
-                        != Some(suppressed)
-                    {
-                        continue;
-                    }
                     let back = actual
                         .overrides
                         .features
-                        .get(feature)
+                        .get(self.features.get(feature).unwrap_or(feature))
                         .and_then(|state| state.suppressed);
                     if back != Some(suppressed) {
                         missing.push(format!("{path}.overrides.features[{feature}].suppressed: {suppressed}, reads {back:?}"));
@@ -679,12 +620,10 @@ impl<'a> Destination<'a> {
                 }
             }
             let identity = actual.overrides.definitions.get(&actual.scope);
-            let property_preserved =
-                |key: &str| expected.properties.get(key) == legacy.properties.get(key);
             if let Some(part_number) = self
                 .part_numbers
                 .get(&expected.id)
-                .filter(|_| property_preserved("property:Part Number"))
+                .filter(|_| expected.properties.contains_key("property:Part Number"))
             {
                 let back = identity.and_then(|identity| identity.part_number.as_ref());
                 if back != Some(part_number) {
@@ -697,7 +636,7 @@ impl<'a> Destination<'a> {
             if let Some(text) = expected
                 .properties
                 .get("property:Description")
-                .filter(|_| description && property_preserved("property:Description"))
+                .filter(|_| description)
             {
                 let back = identity.and_then(|identity| identity.description.as_ref());
                 if back != Some(text) {
