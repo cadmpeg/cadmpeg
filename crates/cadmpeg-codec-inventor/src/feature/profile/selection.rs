@@ -74,6 +74,8 @@ impl ProfileIndex<'_> {
             regions: vec![crate::feature::maps::RegionRead::Loops {
                 outer: curves.iter().map(|curve| curve.id().clone()).collect(),
                 holes: Vec::new(),
+                table_outer: 0,
+                table_holes: Vec::new(),
             }],
         });
         Some(profile)

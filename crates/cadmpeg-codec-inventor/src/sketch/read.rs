@@ -18,7 +18,7 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, Members, OrderedSelection, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -96,6 +96,8 @@ pub(crate) struct ReadEntity {
 #[derive(Clone)]
 pub(crate) struct ReadSketch {
     pub(crate) id: SketchId,
+    /// The history feature this sketch record owns.
+    pub(crate) owner: FeatureId,
     pub(crate) name: Option<String>,
     pub(crate) frame: Option<FrameValue>,
     pub(crate) native_ref: Option<String>,

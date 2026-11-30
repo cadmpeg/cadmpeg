@@ -872,7 +872,7 @@ fn decode_container<'a>(
                 &mut ir,
                 &joined,
                 &feature_inventory,
-                &mut projected.maps.selections,
+                &mut projected.operations,
             );
         } else {
             crate::feature::body_selection::project(
@@ -899,6 +899,11 @@ fn decode_container<'a>(
                         kernel_links: &feature_inventory.kernel_entity_links,
                         wrapper_links: &links,
                         properties: &feature_inventory.properties,
+                        operations: projected
+                            .as_ref()
+                            .map_or(&crate::feature::operation::NO_OPERATIONS, |projected| {
+                                &projected.operations
+                            }),
                     },
                 )?;
                 if !history.records.is_empty() {
@@ -1815,6 +1820,7 @@ fn decode_container<'a>(
                 parameters: projected.parameters.as_slice(),
                 sketches: &projected.sketches.reads,
                 maps: &projected.maps,
+                operations: &projected.operations,
                 recorded: true,
             },
             // A container delivery never ran the record read. Design then
@@ -1932,6 +1938,7 @@ struct ProjectedDesign {
     parameters: Vec<crate::design::ReadParameter>,
     sketches: crate::sketch::SketchProjection,
     maps: crate::feature::maps::Maps,
+    operations: std::collections::BTreeMap<String, crate::feature::operation::Operation>,
 }
 
 /// Projects the design inventories into the document's design arenas and
@@ -2032,10 +2039,10 @@ fn project_design(
         parameters: parameters.reads,
         sketches,
         maps: crate::feature::maps::Maps {
-            selections: features.body_reads,
             profiles: features.profile_reads,
             stored: std::collections::BTreeMap::new(),
         },
+        operations: features.operations,
     })
 }
 

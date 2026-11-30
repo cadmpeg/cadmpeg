@@ -130,12 +130,14 @@ fn reads_of(
     sketches: &[cadmpeg_ir::sketches::Sketch],
     entities: &[cadmpeg_ir::sketches::SketchEntity],
     constraints: Vec<crate::sketch::read::ReadConstraint>,
+    owner: &cadmpeg_ir::features::FeatureId,
 ) -> crate::sketch::read::SketchReads {
     crate::sketch::read::SketchReads {
         sketches: sketches
             .iter()
             .map(|sketch| crate::sketch::read::ReadSketch {
                 id: sketch.id.clone(),
+                owner: owner.clone(),
                 name: sketch.name.clone(),
                 frame: sketch
                     .placement
@@ -160,7 +162,8 @@ fn project_reads(ir: &mut CadIr, constraints: Vec<crate::sketch::read::ReadConst
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    let reads = reads_of(&model.sketches, &model.sketch_entities, constraints);
+    let owner = model.features[0].id.clone();
+    let reads = reads_of(&model.sketches, &model.sketch_entities, constraints, &owner);
     crate::design_v11::project_history(&ctx, ir, &BTreeMap::default(), false).expect("history");
     project(&ctx, ir, &reads).expect("sketches");
     cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "inventor");

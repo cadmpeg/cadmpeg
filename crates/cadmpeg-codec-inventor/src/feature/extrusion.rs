@@ -672,8 +672,11 @@ pub(super) fn matches(
         return false;
     }
     if output == Output::Surface {
-        return super::surface_extrusion_profile(source, label, index)
-            .is_some_and(|expected| *profile == ProfileRef::Planar(expected));
+        return super::surface_extrusion_profile(source, label, index).is_some_and(|expected| {
+            expected
+                .arena_planar()
+                .is_some_and(|planar| *profile == ProfileRef::Planar(planar))
+        });
     }
     if matches!(profile, ProfileRef::Planar(PlanarProfileRef::Native(_))) {
         return native_profile(source, label, index)

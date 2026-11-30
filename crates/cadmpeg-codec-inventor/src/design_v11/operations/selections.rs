@@ -326,7 +326,7 @@ fn absent() -> OrderedSelection {
     }
 }
 
-fn state_body(operand: Option<&BodyOperand>) -> Projected<OrderedSelection> {
+pub(super) fn state_body(operand: Option<&BodyOperand>) -> Projected<OrderedSelection> {
     let Some(operand) = operand else {
         return Ok(absent());
     };
@@ -377,36 +377,15 @@ pub(super) fn bodies(value: &BodySelection) -> Projected<OrderedSelection> {
     }
 }
 
-pub(super) fn path(value: &cadmpeg_ir::features::profiles::PathRef) -> Projected<OrderedSelection> {
-    match value {
-        cadmpeg_ir::features::profiles::PathRef::Native(text) => native(text),
-        cadmpeg_ir::features::profiles::PathRef::Sketch(id) => {
-            selection(vec![picked(PickTarget::Sketch(id.clone()))])
-        }
-        cadmpeg_ir::features::profiles::PathRef::SketchCurves { curves, .. } => selection(
+pub(super) fn path_read(path: &crate::feature::operation::PathRead) -> Projected<OrderedSelection> {
+    match path {
+        crate::feature::operation::PathRead::Native(text) => native(text),
+        crate::feature::operation::PathRead::Curves { curves, .. } => selection(
             curves
                 .iter()
                 .map(|id| picked(PickTarget::SketchEntity(id.clone())))
                 .collect(),
         ),
-        cadmpeg_ir::features::profiles::PathRef::SpatialSketchCurves { curves, .. } => selection(
-            curves
-                .iter()
-                .map(|id| picked(PickTarget::SpatialSketchEntity(id.clone())))
-                .collect(),
-        ),
-        cadmpeg_ir::features::profiles::PathRef::SpatialSketchSelection { sketch, selections } => {
-            selection(
-                selections
-                    .iter()
-                    .map(|text| named(text, Some(NativeOwner::SpatialSketch(sketch.clone()))))
-                    .collect::<Projected<_>>()?,
-            )
-        }
-        cadmpeg_ir::features::profiles::PathRef::HistoricalEdges { native: text, .. } => {
-            native(text.as_str())
-        }
-        _ => Err("the path selection has unresolved members"),
     }
 }
 
@@ -427,7 +406,10 @@ fn piece_use(piece: &BoundaryPiece) -> SketchProfileBoundaryUse {
     }
 }
 
-fn state_profile(read: Option<&ProfileRead>, data: SketchData<'_>) -> Projected<OrderedSelection> {
+pub(super) fn state_profile(
+    read: Option<&ProfileRead>,
+    data: SketchData<'_>,
+) -> Projected<OrderedSelection> {
     let Some(read) = read else {
         return Ok(absent());
     };
@@ -439,7 +421,7 @@ fn state_profile(read: Option<&ProfileRead>, data: SketchData<'_>) -> Projected<
                 .map(|text| named(text, Some(NativeOwner::Sketch(sketch.clone()))))
                 .collect::<Projected<_>>()?,
         ),
-        ProfileRead::Entities { entities } => selection(
+        ProfileRead::Entities { entities, .. } => selection(
             entities
                 .iter()
                 .map(|id| picked(PickTarget::SketchEntity(id.clone())))
@@ -450,7 +432,7 @@ fn state_profile(read: Option<&ProfileRead>, data: SketchData<'_>) -> Projected<
             let mut picks = Vec::new();
             for region in regions {
                 picks.push(match region {
-                    RegionRead::Loops { outer, holes } => picked(PickTarget::SketchRegion {
+                    RegionRead::Loops { outer, holes, .. } => picked(PickTarget::SketchRegion {
                         sketch: sketch.clone(),
                         region: SketchRegion {
                             outer: boundary_of(outer),
@@ -489,19 +471,6 @@ fn take_read(data: SketchData<'_>) -> Option<ProfileRead> {
         .and_then(|cursor| cursor.borrow_mut().next_profile())
 }
 
-/// The next profile of the record read, or the arena profile when the caller
-/// is a test that has no read.
-pub(super) fn take_profile(
-    value: &cadmpeg_ir::features::profiles::ProfileRef,
-    data: SketchData<'_>,
-) -> Projected<OrderedSelection> {
-    if data.operands.is_some() {
-        let read = take_read(data);
-        return state_profile(read.as_ref(), data);
-    }
-    profile(value, data)
-}
-
 pub(super) fn take_planar(
     value: &PlanarProfileRef,
     data: SketchData<'_>,
@@ -511,16 +480,6 @@ pub(super) fn take_planar(
         return state_profile(read.as_ref(), data);
     }
     planar(value, data)
-}
-
-pub(super) fn profile(
-    value: &cadmpeg_ir::features::profiles::ProfileRef,
-    sketches: SketchData<'_>,
-) -> Projected<OrderedSelection> {
-    match value {
-        cadmpeg_ir::features::profiles::ProfileRef::Planar(value) => planar(value, sketches),
-        _ => Err("the spatial profile has no v11 sketch"),
-    }
 }
 
 pub(super) fn planar(

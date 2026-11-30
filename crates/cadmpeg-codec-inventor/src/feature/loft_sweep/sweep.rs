@@ -234,7 +234,7 @@ pub(super) fn project(
         let _ = index.profiles.take_stated();
         return Err(NativeReason::CircularSection);
     }
-    let (profile, radius, name) = first.ok_or(NativeReason::CircularSection)?;
+    let (_profile, radius, name) = first.ok_or(NativeReason::CircularSection)?;
     let path_property =
         crate::feature::slot_property(source, 1, index).ok_or(NativeReason::PathSelection)?;
     let path = index
@@ -260,28 +260,16 @@ pub(super) fn project(
         path.endpoints,
     )
     .ok_or(NativeReason::ResultTopology)?;
-    if let Some(read) = section_read {
-        index.note_profile(&source.id(), read);
-    }
-    Ok(FeatureOperation::Sweep {
-        shape: SweepShape::Solid {
-            op: SolidSweepOperation::NewBody,
-            section: SweepSection::Profile(profile),
-            sections: Vec::new(),
-        },
-        path: Some(path.reference),
-        orientation: None,
-        transition: None,
-        transformation: None,
-        path_tangent: false,
-        linearize: false,
-        twist: None,
-        path_extent: None,
-        guide_rail: None,
-        taper: None,
-        scale: None,
-        allow_multi_profile_faces: None,
-    })
+    let profile = section_read.ok_or(NativeReason::CircularSection)?;
+    let path_read =
+        super::super::operation::Operation::path_of(&path.reference).ok_or(NativeReason::Path)?;
+    let operation = super::super::operation::Operation::Sweep {
+        profile,
+        path: path_read,
+    };
+    let arena = operation.arena().ok_or(NativeReason::Path)?;
+    index.note_operation(&source.id(), operation);
+    Ok(arena)
 }
 
 pub(crate) fn validates<'a>(

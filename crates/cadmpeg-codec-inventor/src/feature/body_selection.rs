@@ -8,7 +8,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{Model, Topology};
 use cadmpeg_ir::features::patterns::PatternSeed;
-use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers};
+use cadmpeg_ir::features::selections::BodySelection;
 use cadmpeg_ir::features::{
     CombineOperands, FeatureDefinition, FeatureOperation, TrimBodyOperands,
 };
@@ -621,289 +621,11 @@ pub(crate) fn outputs_match(
     }
 }
 
-fn form_wrappers(
-    form: &super::maps::BodyForm,
-    group: Option<&str>,
-) -> Option<(Vec<String>, String)> {
-    match form {
-        super::maps::BodyForm::One(native) => Some((vec![native.clone()], native.clone())),
-        super::maps::BodyForm::Set { names } => Some((names.clone(), group?.to_owned())),
-        super::maps::BodyForm::Local { native, names } => Some((names.clone(), native.clone())),
-    }
-}
-
-fn named_decision(
-    operand: &super::maps::BodyOperand,
-    bodies: &HashMap<String, BodyId>,
-    group: Option<&str>,
-) -> Option<super::maps::BodyDecision> {
-    let (wrappers, native) = form_wrappers(&operand.form, group)?;
-    let resolved = wrappers
-        .iter()
-        .map(|id| bodies.get(id).cloned())
-        .collect::<Option<Vec<_>>>()?;
-    let members = DistinctMembers::<BodyId>::try_from(resolved).ok()?;
-    Some(super::maps::BodyDecision::Named {
-        native,
-        bodies: members.as_slice().to_vec(),
-    })
-}
-
-fn local_decision(
-    operand: &super::maps::BodyOperand,
-    earlier: &HashSet<String>,
-    group: Option<&str>,
-) -> Option<super::maps::BodyDecision> {
-    if matches!(operand.form, super::maps::BodyForm::Local { .. }) {
-        return None;
-    }
-    let (wrappers, native) = form_wrappers(&operand.form, group)?;
-    if !wrappers.iter().all(|wrapper| earlier.contains(wrapper)) {
-        return None;
-    }
-    BodySelection::local(wrappers.clone(), native.clone()).ok()?;
-    Some(super::maps::BodyDecision::Local {
-        native,
-        names: wrappers,
-    })
-}
-
-fn still_unresolved(decision: &super::maps::BodyDecision) -> bool {
-    matches!(
-        decision,
-        super::maps::BodyDecision::Unread { .. } | super::maps::BodyDecision::Set { .. }
-    )
-}
-
-fn decided(
-    operand: &super::maps::BodyOperand,
-    decision: super::maps::BodyDecision,
-) -> super::maps::BodyOperand {
-    super::maps::BodyOperand {
-        form: operand.form.clone(),
-        decision,
-    }
-}
-
-fn install_pair(
-    definition: &mut FeatureDefinition,
-    first: &super::maps::BodyDecision,
-    second: &super::maps::BodyDecision,
-    kind: PairKind,
-) -> bool {
-    let (Some(first), Some(second)) = (arena_selection(first), arena_selection(second)) else {
-        return false;
-    };
-    match (kind, definition) {
-        (
-            PairKind::Combine,
-            FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. }),
-        ) => {
-            let Ok(resolved) = CombineOperands::new(first, second) else {
-                return false;
-            };
-            *operands = resolved;
-            true
-        }
-        (
-            PairKind::Trim,
-            FeatureDefinition::Operation(FeatureOperation::TrimBodies { operands, .. }),
-        ) => {
-            let Ok(resolved) = TrimBodyOperands::new(first, second) else {
-                return false;
-            };
-            *operands = resolved;
-            true
-        }
-        _ => false,
-    }
-}
-
-fn arena_selection(decision: &super::maps::BodyDecision) -> Option<BodySelection> {
-    super::maps::BodyOperand {
-        form: match decision {
-            super::maps::BodyDecision::Unread { native } => {
-                super::maps::BodyForm::One(native.clone())
-            }
-            super::maps::BodyDecision::Named { native, .. } => {
-                super::maps::BodyForm::One(native.clone())
-            }
-            super::maps::BodyDecision::Set { names } => super::maps::BodyForm::Set {
-                names: names.clone(),
-            },
-            super::maps::BodyDecision::Local { native, names } => super::maps::BodyForm::Local {
-                native: native.clone(),
-                names: names.clone(),
-            },
-        },
-        decision: decision.clone(),
-    }
-    .arena()
-}
-
-#[derive(Clone, Copy)]
-enum PairKind {
-    Combine,
-    Trim,
-}
-
-fn phase_named(
-    operand: &super::maps::BodyOperand,
-    bodies: &HashMap<String, BodyId>,
-    group: Option<&str>,
-) -> super::maps::BodyDecision {
-    named_decision(operand, bodies, group).unwrap_or_else(|| operand.decision.clone())
-}
-
-fn local_upgrade(
-    operand: &super::maps::BodyOperand,
-    earlier: &HashSet<String>,
-    group: Option<&str>,
-) -> super::maps::BodyDecision {
-    local_decision(operand, earlier, group).unwrap_or_else(|| operand.decision.clone())
-}
-
-/// Resolves noted operands the way [`definition`], [`combine_local`], and
-/// [`split_local`] resolve the arena, and writes the arena from that decision.
-/// `None` leaves both copies unchanged.
-fn apply_notes(
-    definition: &mut FeatureDefinition,
-    operands: &[super::maps::BodyOperand],
-    bodies: &HashMap<String, BodyId>,
-    earlier: &HashSet<String>,
-    group: Option<&str>,
-    qualified_target: bool,
-) -> Option<Vec<super::maps::BodyOperand>> {
-    let single_local = match definition {
-        FeatureDefinition::Operation(FeatureOperation::TrimBodiesAtPlane { .. }) => true,
-        FeatureDefinition::Operation(FeatureOperation::SplitBody { .. }) => qualified_target,
-        _ => false,
-    };
-    match definition {
-        FeatureDefinition::Operation(FeatureOperation::Combine { .. }) => {
-            let [target, tools] = operands else {
-                return None;
-            };
-            let target_named = phase_named(target, bodies, None);
-            let tools_named = phase_named(tools, bodies, group);
-            if install_pair(definition, &target_named, &tools_named, PairKind::Combine) {
-                let target_local = if still_unresolved(&target_named) {
-                    local_upgrade(target, earlier, None)
-                } else {
-                    target_named.clone()
-                };
-                let tools_local = if still_unresolved(&tools_named) {
-                    local_upgrade(tools, earlier, group)
-                } else {
-                    tools_named.clone()
-                };
-                if (still_unresolved(&target_named) || still_unresolved(&tools_named))
-                    && install_pair(definition, &target_local, &tools_local, PairKind::Combine)
-                {
-                    return Some(vec![
-                        decided(target, target_local),
-                        decided(tools, tools_local),
-                    ]);
-                }
-                return Some(vec![
-                    decided(target, target_named),
-                    decided(tools, tools_named),
-                ]);
-            }
-            let target_local = local_upgrade(target, earlier, None);
-            let tools_local = local_upgrade(tools, earlier, group);
-            if install_pair(definition, &target_local, &tools_local, PairKind::Combine) {
-                return Some(vec![
-                    decided(target, target_local),
-                    decided(tools, tools_local),
-                ]);
-            }
-            Some(operands.to_vec())
-        }
-        FeatureDefinition::Operation(FeatureOperation::TrimBodies { .. }) => {
-            let [target, tools] = operands else {
-                return None;
-            };
-            let target_named = phase_named(target, bodies, None);
-            let tools_named = phase_named(tools, bodies, None);
-            if install_pair(definition, &target_named, &tools_named, PairKind::Trim) {
-                let target_local = if still_unresolved(&target_named) {
-                    local_upgrade(target, earlier, None)
-                } else {
-                    target_named.clone()
-                };
-                if still_unresolved(&target_named)
-                    && install_pair(definition, &target_local, &tools_named, PairKind::Trim)
-                {
-                    return Some(vec![
-                        decided(target, target_local),
-                        decided(tools, tools_named),
-                    ]);
-                }
-                return Some(vec![
-                    decided(target, target_named),
-                    decided(tools, tools_named),
-                ]);
-            }
-            let target_local = local_upgrade(target, earlier, None);
-            if install_pair(definition, &target_local, &tools.decision, PairKind::Trim) {
-                return Some(vec![
-                    decided(target, target_local),
-                    decided(tools, tools.decision.clone()),
-                ]);
-            }
-            Some(operands.to_vec())
-        }
-        FeatureDefinition::Operation(
-            FeatureOperation::SplitBody { targets, .. }
-            | FeatureOperation::TrimBodiesAtPlane { targets, .. }
-            | FeatureOperation::MoveBody {
-                bodies: targets, ..
-            },
-        ) => {
-            let [operand] = operands else {
-                return None;
-            };
-            let named = phase_named(operand, bodies, None);
-            if !still_unresolved(&named) {
-                let selection = arena_selection(&named)?;
-                *targets = selection;
-                return Some(vec![decided(operand, named)]);
-            }
-            let decision = if single_local {
-                local_upgrade(operand, earlier, None)
-            } else {
-                operand.decision.clone()
-            };
-            if let Some(selection) = arena_selection(&decision) {
-                *targets = selection;
-            }
-            Some(vec![decided(operand, decision)])
-        }
-        FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) => {
-            let [operand] = operands else {
-                return None;
-            };
-            let decision = phase_named(operand, bodies, None);
-            let selection = arena_selection(&decision)?;
-            let mut wrote = false;
-            for seed in seeds.iter_mut() {
-                if let PatternSeed::Bodies(bodies) = seed {
-                    *bodies = selection.clone();
-                    wrote = true;
-                }
-            }
-            wrote.then(|| vec![decided(operand, decision)])
-        }
-        _ => None,
-    }
-}
-
 pub(crate) fn project(
     ir: &mut cadmpeg_ir::CadIr,
     bodies: &HashMap<String, BodyId>,
     inventory: &FeatureInventory,
-    notes: &mut std::collections::BTreeMap<String, Vec<super::maps::BodyOperand>>,
+    operations: &mut std::collections::BTreeMap<String, super::operation::Operation>,
 ) {
     let records = ProducerRecords::new(
         &inventory.features,
@@ -912,75 +634,75 @@ pub(crate) fn project(
     );
     let features = ir.model.features.clone();
     for feature in &mut ir.model.features {
-        let group = matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Combine { .. })
-        )
-        .then(|| {
-            feature
-                .native_ref
-                .as_deref()
-                .and_then(|native| records.sources.get(native))
+        let source = feature.native_ref.as_deref().and_then(|native| {
+            records
+                .sources
+                .get(native)
                 .and_then(Option::as_ref)
-                .and_then(|source| tools_group(source, &inventory.properties))
-        })
-        .flatten();
-        let earlier = if matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(
-                FeatureOperation::Combine { .. }
-                    | FeatureOperation::TrimBodies { .. }
-                    | FeatureOperation::TrimBodiesAtPlane { .. }
-                    | FeatureOperation::SplitBody { .. }
-            )
-        ) {
-            produced_before(
-                &features,
-                &ir.model.feature_result_topologies,
-                feature,
-                &records,
-            )
-        } else {
-            HashSet::new()
+                .copied()
+        });
+        let migrated = match feature.evaluation.definition() {
+            FeatureDefinition::Operation(operation) => super::operation::migrated(operation),
+            FeatureDefinition::PostProcess { .. } => false,
         };
-        let qualified_target = matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::SplitBody { .. })
-        ) && feature
+        if let Some(operation) = feature
             .native_ref
             .as_deref()
-            .and_then(|native| records.sources.get(native))
-            .and_then(Option::as_ref)
-            .is_some_and(|source| qualified_split_target(source, &inventory.properties));
-        let noted = feature
-            .native_ref
-            .as_deref()
-            .and_then(|id| notes.get(id))
-            .cloned();
-        let applied = if let Some(operands) = noted {
-            let mut updated = None;
-            feature.evaluation.edit(|value, _| {
-                updated = apply_notes(
-                    value,
-                    &operands,
-                    bodies,
-                    &earlier,
-                    group.as_deref(),
-                    qualified_target,
-                );
-            });
-            if let Some(updated) = updated {
-                if let Some(id) = feature.native_ref.clone() {
-                    notes.insert(id, updated);
-                }
-                true
+            .and_then(|id| operations.get_mut(id))
+        {
+            let group = operation
+                .is_combine()
+                .then(|| source.and_then(|source| tools_group(source, &inventory.properties)))
+                .flatten();
+            let earlier = if operation.needs_produced_before() {
+                produced_before(
+                    &features,
+                    &ir.model.feature_result_topologies,
+                    feature,
+                    &records,
+                )
             } else {
-                false
+                HashSet::new()
+            };
+            let qualified_target = operation.is_split_body()
+                && source
+                    .is_some_and(|source| qualified_split_target(source, &inventory.properties));
+            operation.resolve(bodies, &earlier, group.as_deref(), qualified_target);
+            if let Some(copied) = operation.arena() {
+                feature
+                    .evaluation
+                    .set_definition(FeatureDefinition::Operation(copied));
             }
-        } else {
-            false
-        };
-        if !applied {
+        } else if !migrated {
+            let group = matches!(
+                feature.evaluation.definition(),
+                FeatureDefinition::Operation(FeatureOperation::Combine { .. })
+            )
+            .then(|| source.and_then(|source| tools_group(source, &inventory.properties)))
+            .flatten();
+            let earlier = if matches!(
+                feature.evaluation.definition(),
+                FeatureDefinition::Operation(
+                    FeatureOperation::Combine { .. }
+                        | FeatureOperation::TrimBodies { .. }
+                        | FeatureOperation::TrimBodiesAtPlane { .. }
+                        | FeatureOperation::SplitBody { .. }
+                )
+            ) {
+                produced_before(
+                    &features,
+                    &ir.model.feature_result_topologies,
+                    feature,
+                    &records,
+                )
+            } else {
+                HashSet::new()
+            };
+            let qualified_target = matches!(
+                feature.evaluation.definition(),
+                FeatureDefinition::Operation(FeatureOperation::SplitBody { .. })
+            ) && source
+                .is_some_and(|source| qualified_split_target(source, &inventory.properties));
             feature.evaluation.edit(|value, _| {
                 definition(value, bodies, group.as_deref());
                 combine_local(value, &earlier, group.as_deref());

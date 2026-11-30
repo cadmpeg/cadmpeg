@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Surface-tool body-trim operands.
 
-use cadmpeg_ir::features::operation_settings::BodyTrimSide;
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, TrimBodyOperands};
-
 use crate::{
     feature::{
         motion::BODY_SELECTION_TYPE, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
@@ -18,7 +14,7 @@ use crate::{
 pub(super) fn definition<'a>(
     source: &PmDcFeature,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
-) -> Option<(FeatureDefinition, Vec<super::super::maps::BodyOperand>)> {
+) -> Option<super::super::operation::Operation> {
     if source.save_version_major != 19
         || source.properties.marker() != 2
         || source.identity.type_id != RecordTypeId::from_bytes(FEATURE_TYPE)
@@ -115,20 +111,12 @@ pub(super) fn definition<'a>(
     if target == surface {
         return None;
     }
-    Some((
-        FeatureDefinition::Operation(FeatureOperation::TrimBodies {
-            operands: TrimBodyOperands::new(
-                BodySelection::Native(target.clone()),
-                BodySelection::Native(surface.clone()),
-            )
-            .ok()?,
-            keep: BodyTrimSide::Unresolved,
-        }),
-        vec![
-            super::super::maps::BodyOperand::one(target),
-            super::super::maps::BodyOperand::one(surface),
-        ],
-    ))
+    let operation = super::super::operation::Operation::Trim {
+        targets: super::super::maps::BodyOperand::one(target),
+        tools: super::super::maps::BodyOperand::one(surface),
+        keep: super::super::operation::TrimSide::Unread,
+    };
+    Some(operation)
 }
 
 #[cfg(test)]

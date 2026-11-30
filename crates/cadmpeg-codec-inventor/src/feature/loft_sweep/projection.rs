@@ -4,7 +4,6 @@
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::features::evaluation::FeatureResultTopology;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::sketches::Sketch;
@@ -13,8 +12,6 @@ use super::super::{
     body_result, boolean_properties, feature_result, resolve_property, FeatureFamily, PmDcFeature,
     PmDcFeatureLabel, ProjectionIndex,
 };
-use cadmpeg_ir::features::profiles::LoftSection;
-use cadmpeg_ir::features::LoftGuidance;
 
 pub(super) mod evidence;
 
@@ -241,37 +238,18 @@ fn surface_loft<'a>(
         .ok_or(NativeReason::Profile)?;
     let section = resolve_property(token, admitted.face_loop.record.index(), index)
         .ok_or(NativeReason::SectionRecord)?;
-    let sketch_section = LoftSection::Profile(ProfileRef::Planar(profile));
-    let loop_section =
-        LoftSection::Profile(ProfileRef::Planar(PlanarProfileRef::native(section.id())));
-    let sections = if admitted.sketch_first {
-        vec![sketch_section, loop_section]
-    } else {
-        vec![loop_section, sketch_section]
-    };
     let native_read = super::super::maps::ProfileRead::Native(section.id());
-    if admitted.sketch_first {
-        if let Some(read) = sketch_read {
-            index.note_profile(&source.id(), read);
-        }
-        index.note_profile(&source.id(), native_read);
+    let sketch_read = sketch_read.ok_or(NativeReason::Profile)?;
+    let sections = if admitted.sketch_first {
+        vec![sketch_read, native_read]
     } else {
-        index.note_profile(&source.id(), native_read);
-        if let Some(read) = sketch_read {
-            index.note_profile(&source.id(), read);
-        }
-    }
-    Ok(FeatureOperation::Loft {
-        sections,
-        guidance: LoftGuidance::default(),
-        op: BooleanOp::NewBody,
-        closed: false,
-        solid: false,
-        ruled: false,
-        linearize: false,
-        max_degree: None,
-        allow_multi_profile_faces: None,
-    })
+        vec![native_read, sketch_read]
+    };
+    let operation = super::super::operation::Operation::loft(sections, BooleanOp::NewBody, false)
+        .ok_or(NativeReason::Profile)?;
+    let arena = operation.arena().ok_or(NativeReason::Profile)?;
+    index.note_operation(&source.id(), operation);
+    Ok(arena)
 }
 
 fn loft(
@@ -359,25 +337,15 @@ fn loft(
         }
         evidence::Unproved::Codec(error) => Refusal::Codec(error),
     })?;
-    let sections = selected
+    let sections = section_reads
         .into_iter()
-        .map(|entry| LoftSection::Profile(ProfileRef::Planar(entry.2)))
-        .collect();
-    for read in section_reads.into_iter().flatten() {
-        index.note_profile(&source.id(), read);
-    }
-
-    Ok(FeatureOperation::Loft {
-        sections,
-        guidance: LoftGuidance::default(),
-        op,
-        closed: false,
-        solid: true,
-        ruled: false,
-        linearize: false,
-        max_degree: None,
-        allow_multi_profile_faces: None,
-    })
+        .collect::<Option<Vec<_>>>()
+        .ok_or(NativeReason::Profile)?;
+    let operation = super::super::operation::Operation::loft(sections, op, true)
+        .ok_or(NativeReason::Profile)?;
+    let arena = operation.arena().ok_or(NativeReason::Profile)?;
+    index.note_operation(&source.id(), operation);
+    Ok(arena)
 }
 
 pub(super) fn participant_sketches<'a>(

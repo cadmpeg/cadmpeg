@@ -624,6 +624,8 @@ impl<'a> ProfileIndex<'a> {
                         .copied()
                         .map(ring)
                         .collect::<Option<_>>()?,
+                    table_outer: loops.outer(),
+                    table_holes: loops.holes().to_vec(),
                 }),
                 SketchProfileRegion::Trimmed {
                     outer_boundary,
@@ -785,9 +787,10 @@ impl<'a> ProfileIndex<'a> {
         let profile = sketch.profiles.iter().position(
             |profile| matches!(profile.as_slice(), [use_] if use_.entity == *entity.id()),
         )?;
+        let table_outer = u32::try_from(profile).ok()?;
         let profile = PlanarProfileRef::sketch_regions(
             sketch.id.clone(),
-            vec![SketchProfileRegion::loops(u32::try_from(profile).ok()?, Vec::new()).ok()?],
+            vec![SketchProfileRegion::loops(table_outer, Vec::new()).ok()?],
         )
         .ok()?;
         self.store(ProfileRead::Regions {
@@ -795,6 +798,8 @@ impl<'a> ProfileIndex<'a> {
             regions: vec![RegionRead::Loops {
                 outer: vec![entity.id().clone()],
                 holes: Vec::new(),
+                table_outer,
+                table_holes: Vec::new(),
             }],
         });
         Some(profile)

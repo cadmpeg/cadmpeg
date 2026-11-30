@@ -13,6 +13,7 @@ use crate::loss::InventorLossCode;
 
 mod body;
 mod dressup;
+mod recorded;
 mod selections;
 mod sheet_metal;
 mod swept;
@@ -30,17 +31,17 @@ pub(super) fn project(
     }
     // One arrangement per sketch serves every feature that cuts it.
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
-    let stated_entities = reads.recorded.then(|| {
-        reads
-            .sketches
-            .entities
-            .iter()
-            .filter_map(crate::sketch::read::arena_entity)
-            .collect::<Vec<_>>()
-    });
-    let entities = stated_entities
-        .as_deref()
-        .unwrap_or(ir.model.sketch_entities.as_slice());
+    let from_reads = reads
+        .sketches
+        .entities
+        .iter()
+        .filter_map(crate::sketch::read::arena_entity)
+        .collect::<Vec<_>>();
+    let entities = if from_reads.is_empty() {
+        ir.model.sketch_entities.as_slice()
+    } else {
+        from_reads.as_slice()
+    };
     let records = cadmpeg_core::decode::unique_index(records.iter().map(|r| (r.id(), r)));
     let parameters = cadmpeg_core::decode::unique_index(parameters.iter().map(|p| {
         (
@@ -79,9 +80,13 @@ pub(super) fn project(
         ctx.charge_entities(1, "project Inventor v11 operation")?;
         let key = source.native_ref.as_deref().unwrap_or("");
         let cursor = std::cell::RefCell::new(selections::ReadOperands::new(
-            reads.maps.selections.get(key).map_or(&[], Vec::as_slice),
+            &[],
             reads.maps.profiles.get(key).map_or(&[], Vec::as_slice),
         ));
+        let recorded = source
+            .native_ref
+            .as_deref()
+            .and_then(|id| reads.operations.get(id));
         let (mut definition, reason, partial) = definition(
             source,
             selections::SketchData {
@@ -97,6 +102,7 @@ pub(super) fn project(
                     Some(ids) => ids.as_slice(),
                     None => &[],
                 }),
+            recorded,
         )?;
         if let Some(record) = source
             .native_ref
@@ -254,10 +260,26 @@ fn definition(
     sketches: selections::SketchData<'_>,
     inputs: &[cadmpeg_ir::features::evaluation::FeatureInputTopology],
     stored: Option<&[cadmpeg_ir::ids::BodyId]>,
+    recorded: Option<&crate::feature::operation::Operation>,
 ) -> Result<(FeatureDefinition, Option<&'static str>, bool), CodecError> {
     let operation = source.evaluation.definition().operation();
+    if let Some(recorded) = recorded {
+        let (operation, reason, partial) = recorded::stated(recorded, sketches);
+        return Ok((finish(source, operation, stored), reason, partial));
+    }
+    if let Some(family) = crate::feature::operation::family_of(operation) {
+        return Ok((
+            finish(
+                source,
+                cadmpeg_ir::design::feature::FeatureOperation::unresolved(family),
+                stored,
+            ),
+            Some("the operation has operands outside the v11 operation contract"),
+            false,
+        ));
+    }
     let saved = sketches.operands.map(|cursor| *cursor.borrow());
-    let (mut operation, reason, partial) = match typed(operation, sketches, inputs) {
+    let (operation, reason, partial) = match typed(operation, sketches, inputs) {
         Ok(value) => (value, None, false),
         Err(reason) => {
             restore(sketches, saved);
@@ -311,12 +333,28 @@ fn definition(
             }
         }
     };
+    Ok((finish(source, operation, stored), reason, partial))
+}
+
+fn stored_bodies(
+    source: &cadmpeg_ir::features::Feature,
+    stored: Option<&[cadmpeg_ir::ids::BodyId]>,
+) -> Option<Vec<cadmpeg_ir::ids::BodyId>> {
+    match stored {
+        Some(ids) => (!ids.is_empty()).then(|| ids.to_vec()),
+        None => {
+            (!source.evaluation.outputs().is_empty()).then(|| source.evaluation.outputs().clone())
+        }
+    }
+}
+
+fn finish(
+    source: &cadmpeg_ir::features::Feature,
+    mut operation: FeatureOperation,
+    stored: Option<&[cadmpeg_ir::ids::BodyId]>,
+) -> FeatureDefinition {
     if let FeatureOperation::Stored { bodies, .. } = &mut operation {
-        *bodies = match stored {
-            Some(ids) => (!ids.is_empty()).then(|| ids.to_vec()),
-            None => (!source.evaluation.outputs().is_empty())
-                .then(|| source.evaluation.outputs().clone()),
-        };
+        *bodies = stored_bodies(source, stored);
     }
     let mut result = FeatureDefinition {
         operation,
@@ -344,7 +382,7 @@ fn definition(
             }
         });
     }
-    Ok((result, reason, partial))
+    result
 }
 
 type Projected<T> = Result<T, &'static str>;
@@ -354,9 +392,6 @@ fn typed(
     sketches: selections::SketchData<'_>,
     inputs: &[cadmpeg_ir::features::evaluation::FeatureInputTopology],
 ) -> Projected<FeatureOperation> {
-    if let Some(value) = swept::operation(operation, sketches) {
-        return value;
-    }
     if let Some(value) = dressup::operation(operation, sketches, inputs) {
         return value;
     }

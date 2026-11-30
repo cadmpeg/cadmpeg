@@ -6,6 +6,8 @@ use crate::feature::tests::{
 };
 use crate::feature::PmDcFeatureProperty;
 use crate::test_support::test_fixtures::parse;
+use cadmpeg_ir::features::selections::{BodySelection, NativeSelections};
+use cadmpeg_ir::features::SewBodySelection;
 
 fn boolean(ordinal: u32, value: bool) -> PmDcFeatureProperty {
     test_property(

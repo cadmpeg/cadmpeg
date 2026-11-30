@@ -1938,6 +1938,10 @@ pub(crate) fn project(
             unresolved_sketches += 1;
             continue;
         };
+        let Ok(owner) = crate::feature::history_feature_id(&sketch.identity) else {
+            unresolved_sketches += 1;
+            continue;
+        };
         let construction_unknown = |entity: &&SketchEntity| {
             entity
                 .native_ref
@@ -1972,6 +1976,7 @@ pub(crate) fn project(
         ctx.charge_entities(1, "project Inventor sketch")?;
         let read_sketch = read::ReadSketch {
             id: id.clone(),
+            owner,
             name: None,
             frame: read::frame_from_vectors(axes.origin, axes.normal, axes.u_axis),
             native_ref: Some(sketch.id()),
