@@ -211,6 +211,7 @@ pub(crate) fn enrich_history_parameters_with_nodes(
 /// value or display text because the record cannot state the edit.
 pub(crate) fn patch_payload(
     ir: &cadmpeg_ir::CadIr,
+    parameters: &[crate::design_read::parameters::Parameter],
     block_id: &str,
     payload: &mut [u8],
     edited: &dyn Fn(&cadmpeg_ir::features::ParameterId) -> bool,
@@ -239,7 +240,6 @@ pub(crate) fn patch_payload(
         .iter()
         .map(|record| (record.id.as_str(), record))
         .collect::<HashMap<_, _>>();
-    let stated = crate::arenas::parameters::values_read(&ir.model).parameters;
     for record in native
         .pmi_dimensions
         .iter()
@@ -248,7 +248,7 @@ pub(crate) fn patch_payload(
         if record.item_count.get() != 1 {
             continue;
         }
-        let mut parameters = stated.iter().filter_map(|parameter| {
+        let mut bound = parameters.iter().filter_map(|parameter| {
             let semantic = parameter.pmi.as_ref()?;
             (semantic.native_ref == record.id
                 || records_by_id
@@ -256,10 +256,10 @@ pub(crate) fn patch_payload(
                     .is_some_and(|bound| equivalent_dimensions(record, bound)))
             .then_some((parameter, semantic))
         });
-        let Some((parameter, semantic)) = parameters.next() else {
+        let Some((parameter, semantic)) = bound.next() else {
             continue;
         };
-        if parameters.next().is_some() {
+        if bound.next().is_some() {
             return Err(cadmpeg_core::CodecError::malformed(format_args!(
                 "multiple parameters reference PMI record {}",
                 record.id

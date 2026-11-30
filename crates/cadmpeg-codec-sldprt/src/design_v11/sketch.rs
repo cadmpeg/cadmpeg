@@ -66,25 +66,27 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId, SpatialSketchId};
+use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 
 use super::parameters::Entries;
 use super::profile_check;
 
 mod curves;
 mod points;
+pub(super) mod records;
 mod relations;
 pub(super) mod spatial;
 
 use curves::{ends, frame, planar_curve};
 use points::Points;
-use relations::{native_name, native_options, Relations};
+use records::{first, only, Records};
+use relations::{native_name, native_options, Minted, Relations};
 
 use crate::brep::graph::LINEAR_RESOLUTION_MM;
 use crate::design_read::nodes::Node;
 use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
 use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
-use crate::design_read::{spatial_sketches, DesignRead};
+use crate::design_read::spatial_sketches;
 use crate::resolved_features::transforms::Frame;
 use crate::resolved_features::RELATION_INSTANCE_ID_PREFIX;
 
@@ -271,7 +273,7 @@ impl DimensionCircle {
 /// What the projection reads besides the sketch records.
 pub(super) struct Context<'a> {
     pub(super) ctx: &'a cadmpeg_core::decode::DecodeContext<'a>,
-    pub(super) stated: &'a DesignRead,
+    pub(super) records: &'a Records<'a>,
     pub(super) entries: &'a Entries<'a>,
     pub(super) scope: &'a ProductDefinitionId,
     /// The datum feature of the built-in plane each sketch feature's profile
@@ -294,7 +296,7 @@ pub(super) fn project(
     let mut out = Sketches::default();
     let mut preceding = HashSet::new();
     for feature in features.iter_mut() {
-        match timeline_sketch(feature, context.stated) {
+        match timeline_sketch(feature, context.records) {
             TimelineSketch::Spatial(record) => {
                 spatial::restate(&feature.id, record, context, &Anchor::Input, &mut out);
                 feature.definition.operation = FeatureOperation::SpatialSketch(record.id.clone());
@@ -323,7 +325,8 @@ pub(super) fn project(
 }
 
 /// The nodes that become members of the root sketch group.
-pub(super) fn owners_outside(stated: &DesignRead, features: &[Feature]) -> HashSet<FeatureId> {
+pub(super) fn owners_outside(records: &Records<'_>, features: &[Feature]) -> HashSet<FeatureId> {
+    let stated = records.read;
     if stated.sketches.is_empty() && stated.spatial_sketches.is_empty() {
         return HashSet::new();
     }
@@ -332,7 +335,7 @@ pub(super) fn owners_outside(stated: &DesignRead, features: &[Feature]) -> HashS
     let mut timeline = HashSet::new();
     for feature in features {
         timeline.insert(&feature.id);
-        match timeline_sketch(feature, stated) {
+        match timeline_sketch(feature, records) {
             TimelineSketch::Planar(record, _) => {
                 planar.insert(&record.id);
             }
@@ -346,13 +349,13 @@ pub(super) fn owners_outside(stated: &DesignRead, features: &[Feature]) -> HashS
         .sketches
         .iter()
         .filter(|record| !planar.contains(&record.id))
-        .filter_map(|record| first_planar_owner(stated, &record.id).map(|(owner, _)| owner))
+        .filter_map(|record| records.planar(&record.id)?.owner.map(|(owner, _)| owner))
         .chain(
             stated
                 .spatial_sketches
                 .iter()
                 .filter(|record| !spatial.contains(&record.id))
-                .filter_map(|record| first_spatial_owner(stated, &record.id)),
+                .filter_map(|record| records.spatial(&record.id)?.owner),
         )
         .filter(|owner| !timeline.contains(&owner.id))
         .map(|owner| owner.id.clone())
@@ -368,21 +371,28 @@ fn outside(
     context: &Context<'_>,
     out: &mut Sketches,
 ) -> Result<Vec<Feature>, ResourceLimit> {
+    let timeline = features
+        .iter()
+        .map(|feature| &feature.id)
+        .collect::<HashSet<_>>();
+    let records = context.records;
     let restated = out
         .records
         .iter()
         .map(|sketch| sketch.id.clone())
         .collect::<HashSet<_>>();
     let mut owners = Vec::new();
-    for record in &context.stated.sketches {
+    for record in &records.read.sketches {
         if restated.contains(&record.id) {
             continue;
         }
-        let (source, block) = first_planar_owner(context.stated, &record.id)
+        let (source, block) = records
+            .planar(&record.id)
+            .and_then(|sketch| sketch.owner)
             .map_or((None, false), |(owner, block)| (Some(owner), block));
         let id = source
             .map(|node| node.id.clone())
-            .filter(|id| features.iter().all(|feature| &feature.id != id))
+            .filter(|id| !timeline.contains(id))
             .unwrap_or_else(|| {
                 minted_owner(
                     &cadmpeg_ir::identity_namespace!("sldprt", "design", "sketch-owner"),
@@ -419,14 +429,14 @@ fn outside(
         .iter()
         .map(|restated| restated.sketch.id.clone())
         .collect::<HashSet<_>>();
-    for record in &context.stated.spatial_sketches {
+    for record in &records.read.spatial_sketches {
         if restated.contains(&record.id) {
             continue;
         }
-        let source = first_spatial_owner(context.stated, &record.id);
+        let source = records.spatial(&record.id).and_then(|sketch| sketch.owner);
         let id = source
             .map(|node| node.id.clone())
-            .filter(|id| features.iter().all(|feature| &feature.id != id))
+            .filter(|id| !timeline.contains(id))
             .unwrap_or_else(|| {
                 minted_owner(
                     &cadmpeg_ir::identity_namespace!("sldprt", "design", "spatial-sketch-owner"),
@@ -456,17 +466,6 @@ fn outside(
     Ok(owners)
 }
 
-/// The spatial sketch record `id` of `stated`.
-fn spatial_record<'a>(
-    stated: &'a DesignRead,
-    id: &SpatialSketchId,
-) -> Option<&'a spatial_sketches::SpatialSketch> {
-    stated
-        .spatial_sketches
-        .iter()
-        .find(|record| &record.id == id)
-}
-
 /// The id of the feature minted in `namespace` to own the sketch `sketch`.
 fn minted_owner(namespace: &cadmpeg_ir::ids::IdentityNamespace, sketch: &str) -> FeatureId {
     FeatureId::compose(
@@ -484,28 +483,30 @@ enum TimelineSketch<'a> {
     Other,
 }
 
-fn timeline_sketch<'a>(feature: &Feature, stated: &'a DesignRead) -> TimelineSketch<'a> {
+fn timeline_sketch<'a>(feature: &Feature, records: &Records<'a>) -> TimelineSketch<'a> {
     let node = match &feature.definition.operation {
         FeatureOperation::Unresolved {
             family: OperationFamily::SpatialSketch,
             ..
         } => {
-            return node(stated, &feature.id)
+            return records
+                .node(&feature.id)
                 .and_then(Node::spatial_sketch)
-                .and_then(|id| spatial_record(stated, id))
+                .and_then(|id| records.spatial(id)?.record)
                 .map_or(TimelineSketch::Other, TimelineSketch::Spatial);
         }
         FeatureOperation::Unresolved {
             family: OperationFamily::Sketch,
             ..
         } => {
-            let Some(node) = node(stated, &feature.id) else {
+            let Some(node) = records.node(&feature.id) else {
                 return TimelineSketch::Unread("the sketch feature has no decoded record");
             };
             node
         }
         FeatureOperation::Native { .. } => {
-            let Some(node) = node(stated, &feature.id)
+            let Some(node) = records
+                .node(&feature.id)
                 .filter(|node| node.owned_sketch().is_some_and(|(_, block)| block))
             else {
                 return TimelineSketch::Other;
@@ -521,33 +522,10 @@ fn timeline_sketch<'a>(feature: &Feature, stated: &'a DesignRead) -> TimelineSke
             "the sketch feature has no decoded sketch"
         });
     };
-    stated
-        .sketches
-        .iter()
-        .find(|record| &record.id == id)
-        .map_or(
-            TimelineSketch::Unread("the sketch record is missing"),
-            |record| TimelineSketch::Planar(record, block),
-        )
-}
-
-fn first_planar_owner<'a>(stated: &'a DesignRead, id: &SketchId) -> Option<(&'a Node, bool)> {
-    stated.nodes.iter().find_map(|node| {
-        let (sketch, block) = node.owned_sketch()?;
-        (sketch == id).then_some((node, block))
-    })
-}
-
-fn first_spatial_owner<'a>(stated: &'a DesignRead, id: &SpatialSketchId) -> Option<&'a Node> {
-    stated
-        .nodes
-        .iter()
-        .find(|node| node.spatial_sketch() == Some(id))
-}
-
-/// The node `id` of `stated`.
-fn node<'a>(stated: &'a DesignRead, id: &FeatureId) -> Option<&'a Node> {
-    stated.nodes.iter().find(|node| &node.id == id)
+    records.planar(id).and_then(|sketch| sketch.record).map_or(
+        TimelineSketch::Unread("the sketch record is missing"),
+        |record| TimelineSketch::Planar(record, block),
+    )
 }
 
 /// The container member that owns a sketch: a feature of the timeline, with
@@ -570,12 +548,12 @@ fn restate(
     holder: Holder<'_>,
     out: &mut Sketches,
 ) -> Result<(), ResourceLimit> {
-    let entities = context
-        .stated
-        .sketch_entities
-        .iter()
-        .filter(|entity| entity.sketch == record.id)
-        .collect::<Vec<_>>();
+    let unread = records::Planar::default();
+    let records::Planar {
+        entities,
+        constraints: relations,
+        ..
+    } = context.records.planar(&record.id).unwrap_or(&unread);
     let mut sketch_entities = Vec::with_capacity(entities.len());
     let mut outside_profile = Vec::new();
     let forms = entities
@@ -584,12 +562,12 @@ fn restate(
         .collect::<Vec<_>>();
     let mut readings = Vec::with_capacity(entities.len());
     for index in 0..entities.len() {
-        let reading = reading(index, &entities, &readings, record, context.surfaces);
+        let reading = reading(index, entities, &readings, record, context.surfaces);
         readings.push(reading);
     }
     let needed = needed_state_zero(
         &record.id,
-        &entities,
+        entities,
         &forms,
         &readings,
         context.outside_profile,
@@ -604,12 +582,6 @@ fn restate(
     let stored = stored
         .into_iter()
         .chain(&endpoint_points)
-        .collect::<Vec<_>>();
-    let relations = context
-        .stated
-        .sketch_constraints
-        .iter()
-        .filter(|constraint| constraint.sketch == record.id)
         .collect::<Vec<_>>();
     let kinds = relations
         .iter()
@@ -673,22 +645,33 @@ fn restate(
     sketch_entities.extend(points.minted(&record.id));
     let mut constraints = Vec::new();
     let mut coincidences = Vec::new();
-    let mut driven = Vec::new();
+    let mut minted = Minted::default();
     let mut references = Vec::new();
     let mut bound = Vec::new();
     let at = match holder {
         Holder::Ordered(_) => Anchor::Input,
         Holder::Unordered | Holder::Block => Anchor::Current,
     };
-    let statement = Relations {
-        context,
-        owner,
-        points: &points,
-        entities: &entities,
-        at: &at,
-    };
+    let statement =
+        Relations {
+            context,
+            owner,
+            points: &points,
+            positions: first(entities.iter().filter_map(
+                |entity| match entity.geometry.definition() {
+                    Geometry::Point { position } => Some((entity.id(), [position.u, position.v])),
+                    _ => None,
+                },
+            )),
+            records: only(
+                entities
+                    .iter()
+                    .filter_map(|entity| Some((entity.native_ref.as_deref()?, entity.id()))),
+            ),
+            at: &at,
+        };
     for constraint in relations {
-        let (relation, binding, unbound) = statement.relation(constraint, &driven);
+        let (relation, binding, unbound) = statement.relation(constraint, &minted);
         if let SketchRelation::Coincident {
             a: Operand::Entity(a),
             b: Operand::Entity(b),
@@ -708,12 +691,14 @@ fn restate(
         if points.unplaced(constraint.definition.kind()) {
             out.unplaced.push(constraint.id.clone());
         }
-        if let Some((parameter, quantity, minted)) = binding {
+        if let Some((parameter, quantity, parameter_minted)) = binding {
             if constraint.driving == Some(false) && context.entries.contains(&parameter) {
                 references.push(parameter.clone());
             }
             bound.push((parameter, quantity));
-            driven.extend(minted);
+            if let Some(parameter) = parameter_minted {
+                minted.push(parameter);
+            }
         }
         constraints.push(SketchConstraint {
             id: constraint.id.clone(),
@@ -727,14 +712,15 @@ fn restate(
         });
     }
     out.bound.extend(bound);
-    out.driven.extend(driven);
+    out.driven.extend(minted.parameters);
     out.references.extend(references);
-    let dimension_circles = settle(&entities, readings, &mut constraints);
-    sketch_entities.retain(|kept| {
-        dimension_circles
-            .iter()
-            .all(|(_, circle)| !circle.outcome.left_out() || circle.entity != kept.id)
-    });
+    let dimension_circles = settle(entities, readings, &mut constraints);
+    let left_out = dimension_circles
+        .iter()
+        .filter(|(_, circle)| circle.outcome.left_out())
+        .map(|(_, circle)| &circle.entity)
+        .collect::<HashSet<_>>();
+    sketch_entities.retain(|kept| !left_out.contains(&kept.id));
     out.records.push(Sketch {
         id: record.id.clone(),
         owner: owner.clone(),
@@ -917,10 +903,14 @@ pub(super) fn selection(picks: Vec<Picked>) -> Result<OrderedSelection, &'static
 /// that no point entity of them carries, at the first curve end that names
 /// the record.
 fn endpoint_points(entities: &[&sketches::SketchEntity]) -> Vec<sketches::SketchEntity> {
-    let carried = entities
+    let mut carried = entities
         .iter()
         .filter(|entity| matches!(entity.geometry.definition(), Geometry::Point { .. }))
         .filter_map(|entity| Some((entity.projection_instance(), entity.native_ref.as_deref()?)))
+        .collect::<HashSet<_>>();
+    let mut ids = entities
+        .iter()
+        .map(|entity| entity.id().clone())
         .collect::<HashSet<_>>();
     let mut points = Vec::<sketches::SketchEntity>::new();
     for curve in entities {
@@ -931,20 +921,13 @@ fn endpoint_points(entities: &[&sketches::SketchEntity]) -> Vec<sketches::Sketch
             continue;
         };
         for (native, [u, v], side) in [(first, start, "start"), (second, end, "end")] {
-            if carried.contains(&(curve.projection_instance(), native.as_str()))
-                || points.iter().any(|point| {
-                    point.projection_instance() == curve.projection_instance()
-                        && point.native_ref.as_ref() == Some(native)
-                })
-            {
+            if carried.contains(&(curve.projection_instance(), native.as_str())) {
                 continue;
             }
             let Ok(id) = SketchEntityId::mint(format!("{}/{side}-point", curve.id())) else {
                 continue;
             };
-            if entities.iter().any(|entity| entity.id() == &id)
-                || points.iter().any(|point| point.id() == &id)
-            {
+            if ids.contains(&id) {
                 continue;
             }
             let Ok(geometry) = sketches::SketchGeometry::try_from(Geometry::Point {
@@ -952,6 +935,8 @@ fn endpoint_points(entities: &[&sketches::SketchEntity]) -> Vec<sketches::Sketch
             }) else {
                 continue;
             };
+            carried.insert((curve.projection_instance(), native.as_str()));
+            ids.insert(id.clone());
             points.push(
                 sketches::SketchEntity::new(id, curve.sketch.clone(), geometry)
                     .with_projection_instance(curve.projection_instance().map(str::to_owned))

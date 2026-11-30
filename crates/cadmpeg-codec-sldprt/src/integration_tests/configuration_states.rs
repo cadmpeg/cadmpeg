@@ -179,8 +179,11 @@ fn a_stored_configuration_state_writes_its_partition() {
     let stored = &evaluation.content.as_ref().unwrap().delta.records;
     let sections = crate::writer::configuration_partitions(
         ir,
-        0.001,
-        cadmpeg_parasolid::precision::DEFAULT_LINEAR_RESOLUTION,
+        &crate::test_support::design_read::read_of(ir).configurations,
+        (
+            0.001,
+            cadmpeg_parasolid::precision::DEFAULT_LINEAR_RESOLUTION,
+        ),
     )
     .unwrap()
     .sections;
