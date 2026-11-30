@@ -28,6 +28,11 @@
 //!   When the recurring tags name one index other than the counter's, the
 //!   counter moves to it, and every class declared since the last confirmed
 //!   declaration moves with it when its own recurrences favour the move.
+//! - The `ResolvedFeatures` stream writes objects of the declared classes by
+//!   their map indices. A tag of the counter's index in it, followed by the
+//!   unique body opening of the declaration, confirms the declaration at that
+//!   index, and a reference site moves a class only to an index with at least
+//!   as many such objects as the class's current index.
 //! - A tag naming an index the map does not hold, followed by the unique body
 //!   opening of a declared class, names that class's index. The class and the
 //!   classes declared after it move to it on the same evidence.
@@ -107,6 +112,8 @@ const AMBIGUOUS_OPENING_CLASSES: [&str; 4] = [
     "moFaceRef_c",
     "moSketchRegion_c",
 ];
+/// Bit 15 of a class tag word.
+const CLASS_TAG_BIT: u16 = 0x8000;
 /// Distinct 15-bit tag indices.
 const TAG_INDICES: usize = 1 << 15;
 /// Bytes of class-map tag index charged as one work unit.
@@ -156,15 +163,15 @@ pub(crate) fn coverage(
         if !is_configuration_object_stream(name) {
             continue;
         }
-        let Some(resolved_count) = streams
-            .get(&format!("{name}-resolvedfeatures"))
-            .and_then(|resolved| resolved_count(resolved))
-        else {
+        let Some(features) = streams.get(&format!("{name}-resolvedfeatures")).copied() else {
             continue;
         };
-        let map = walk(payload, Some(resolved_count), ctx)?;
+        let Some(count) = resolved_count(features) else {
+            continue;
+        };
+        let map = walk(payload, Some(count), features, ctx)?;
         walked = walked.checked_add(1).ok_or_else(count_overflow)?;
-        if map.reconciles(resolved_count) {
+        if map.reconciles(count) {
             reconciled = reconciled.checked_add(1).ok_or_else(count_overflow)?;
         }
         declarations = declarations
@@ -214,12 +221,16 @@ fn count_overflow() -> CodecError {
 /// Walks the class map of one configuration object stream.
 ///
 /// `resolved_count`, when known, bounds the indices a reference site can name.
+/// `features` is the configuration's `ResolvedFeatures` stream: it writes
+/// objects of the classes `payload` declares by their map indices, and so
+/// states which index a declared class holds.
 pub(crate) fn walk(
     payload: &[u8],
     resolved_count: Option<u32>,
+    features: &[u8],
     ctx: &DecodeContext<'_>,
 ) -> Result<ClassMap, CodecError> {
-    let walker = walked(payload, resolved_count.map(i64::from), ctx)?;
+    let walker = walked(payload, resolved_count.map(i64::from), features, ctx)?;
     Ok(ClassMap {
         end: walker.next,
         declarations: walker.declarations.len(),
@@ -235,9 +246,10 @@ pub(crate) fn walk(
 pub(crate) fn class_index_map(
     payload: &[u8],
     resolved_count: u32,
+    features: &[u8],
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<std::collections::BTreeMap<u32, String>>, CodecError> {
-    let walker = walked(payload, Some(i64::from(resolved_count)), ctx)?;
+    let walker = walked(payload, Some(i64::from(resolved_count)), features, ctx)?;
     if !walker.reaches(i64::from(resolved_count))? {
         return Ok(None);
     }
@@ -256,6 +268,7 @@ pub(crate) fn class_index_map(
 fn walked<'p, 'a, 'c>(
     payload: &'p [u8],
     bound: Option<i64>,
+    features: &'p [u8],
     ctx: &'c DecodeContext<'a>,
 ) -> Result<Walker<'p, 'a, 'c>, CodecError> {
     let (first, alternate) = match name_tag_first_index(payload) {
@@ -265,11 +278,11 @@ fn walked<'p, 'a, 'c>(
             None => (FALLBACK_FIRST_INDEX, None),
         },
     };
-    let mut walker = Walker::new(payload, bound, first, ctx)?;
+    let mut walker = Walker::new(payload, features, bound, first, ctx)?;
     walker.run()?;
     if let (Some(alternate), Some(bound)) = (alternate, bound) {
         if !walker.reaches(bound)? {
-            let mut other = Walker::new(payload, Some(bound), alternate, ctx)?;
+            let mut other = Walker::new(payload, features, Some(bound), alternate, ctx)?;
             other.run()?;
             if other.reaches(bound)? {
                 walker = other;
@@ -319,6 +332,8 @@ struct Class {
 
 struct Walker<'p, 'a, 'c> {
     payload: &'p [u8],
+    /// The configuration's `ResolvedFeatures` stream.
+    features: &'p [u8],
     /// Charges the class-map work and its retained index.
     ctx: &'c DecodeContext<'a>,
     declarations: Vec<Declaration<'p>>,
@@ -326,6 +341,8 @@ struct Walker<'p, 'a, 'c> {
     tags: Vec<Vec<usize>>,
     /// Occurrences of each unique body opening, in stream order.
     openings: HashMap<&'p [u8], Vec<usize>>,
+    /// Occurrences of each unique body opening in the feature stream, in stream order.
+    feature_openings: HashMap<&'p [u8], Vec<usize>>,
     /// How many declarations open with each body opening.
     opening_counts: HashMap<&'p [u8], usize>,
     /// Unique body openings that a reference site reads, by class.
@@ -346,6 +363,7 @@ struct Walker<'p, 'a, 'c> {
 impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
     fn new(
         payload: &'p [u8],
+        features: &'p [u8],
         bound: Option<i64>,
         first: i64,
         ctx: &'c DecodeContext<'a>,
@@ -376,9 +394,18 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
                 }
             }
         }
+        let mut feature_openings = HashMap::<&[u8], Vec<usize>>::new();
+        if !openings.is_empty() {
+            for (at, window) in features.windows(OPENING_LEN).enumerate() {
+                if openings.contains_key(window) {
+                    feature_openings.entry(window).or_default().push(at);
+                }
+            }
+        }
         let index_bytes = TAG_INDICES
             .checked_mul(std::mem::size_of::<Vec<usize>>())
             .and_then(|bytes| bytes.checked_add(payload.len()))
+            .and_then(|bytes| bytes.checked_add(features.len()))
             .ok_or_else(count_overflow)?;
         let index_charges = index_bytes / CLASS_MAP_INDEX_BYTES_PER_CHARGE
             + usize::from(index_bytes % CLASS_MAP_INDEX_BYTES_PER_CHARGE != 0);
@@ -396,10 +423,12 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         }
         Ok(Self {
             payload,
+            features,
             ctx,
             declarations,
             tags,
             openings,
+            feature_openings,
             opening_counts,
             site_openings,
             bound,
@@ -567,6 +596,10 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         if self.site_occurrences(at)? < MIN_REFERENCE_SITE_OCCURRENCES {
             return Ok(false);
         }
+        let bytes = clipped(payload, at + 2, OPENING_LEN);
+        if self.feature_support(held, bytes)? > self.feature_support(index, bytes)? {
+            return Ok(false);
+        }
         self.known.remove(&held);
         self.released.insert(held, at);
         self.known.insert(index, name);
@@ -693,6 +726,10 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         let Some(occurrences) = self.openings.get(bytes) else {
             return Ok(readings);
         };
+        let supported = self.feature_support(index, bytes)?;
+        if supported > 0 {
+            readings.insert(0, supported);
+        }
         let first = occurrences.partition_point(|&at| at < body);
         let considered = occurrences[first..].len().min(MAX_OPENING_OCCURRENCES);
         self.charge(u64_from_index(considered))?;
@@ -720,17 +757,46 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
 
     /// Tags `0x8000 | index` after `body` followed by `bytes`.
     fn recurrences(&self, index: i64, body: usize, bytes: &[u8]) -> Result<usize, CodecError> {
+        let in_features = self.feature_support(index, bytes)?;
         let Some(sites) = usize::try_from(index)
             .ok()
             .and_then(|key| self.tags.get(key))
         else {
-            return Ok(0);
+            return Ok(in_features);
         };
         let first = sites.partition_point(|&at| at <= body);
         self.charge(u64_from_index(sites.len() - first))?;
-        Ok(sites[first..]
+        let in_payload = sites[first..]
             .iter()
             .filter(|&&at| clipped(self.payload, at + 2, OPENING_LEN) == bytes)
+            .count();
+        in_features
+            .checked_add(in_payload)
+            .ok_or_else(count_overflow)
+    }
+
+    /// Tags `0x8000 | index` in the feature stream that are followed by the unique
+    /// opening `bytes`: objects of the class that holds `index`.
+    fn feature_support(&self, index: i64, bytes: &[u8]) -> Result<usize, CodecError> {
+        let Some(sites) = self.feature_openings.get(bytes) else {
+            return Ok(0);
+        };
+        let Some(tag) = u16::try_from(index)
+            .ok()
+            .filter(|index| index & CLASS_TAG_BIT == 0)
+            .map(|index| index | CLASS_TAG_BIT)
+        else {
+            return Ok(0);
+        };
+        let considered = sites.len().min(MAX_OPENING_OCCURRENCES);
+        self.charge(u64_from_index(considered))?;
+        Ok(sites
+            .iter()
+            .take(MAX_OPENING_OCCURRENCES)
+            .filter(|&&at| {
+                at.checked_sub(2)
+                    .is_some_and(|tag_at| View::u16_le_at(self.features, tag_at) == Some(tag))
+            })
             .count())
     }
 

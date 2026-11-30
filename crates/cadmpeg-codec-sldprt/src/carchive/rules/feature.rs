@@ -2333,24 +2333,14 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         && reader.eq(reader.p + 4, &[0, 1, 0, 0])
         && objat(reader, reader.p + 40)
     {
-        // A drafted extrusion: the block's pointer slot at +40 holds the draft
-        // angle's display dimension, then the block's last 34 bytes.
-        reader.skip(40);
-        reader.ptr(None)?;
-        let t = reader.slice(reader.p, 34);
-        let sub = |a: usize, b: usize| t.get(a.min(t.len())..b.min(t.len())).unwrap_or(&[]);
-        if sub(0, 22) != [0; 22]
-            || !(sub(22, 26) == [1, 0, 0, 0] || sub(22, 26) == [0, 0, 0, 0])
-            || sub(26, 34) != [0; 8]
-        {
-            return Err(bad("drafted extrusion block tail"));
-        }
-        reader.skip(34);
+        drafted_block(reader)?;
     } else if !is76(reader, reader.p) {
         let mut joined = reader.slice(reader.p, 4).to_vec();
         joined.extend_from_slice(reader.slice(reader.p + 6, 74));
         if reader.eq(reader.p + 4, &[0, 0]) && is76_bytes(&joined) && objat(reader, reader.p + 78) {
             reader.skip(78);
+        } else if drafted_block_behind(reader)? || short_block_behind(reader) {
+            // The reader stands inside the block's first bytes.
         } else {
             return Err(bad("extrusion 76-byte block"));
         }
@@ -2366,6 +2356,68 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         reader.ptr(None)?;
     }
     Ok(V::map([("n", count), ("dims", V::from(dims))]))
+}
+
+/// Length of the short extrusion block of older files.
+const SHORT_BLOCK: usize = 72;
+/// Bytes that a drafted extrusion's block leads with before the reader's position, in files that
+/// write two zero bytes more than the favourite handle's tail accounts for.
+const DRAFTED_BLOCK_LEAD: usize = 2;
+/// Bytes that a short extrusion block leads with before the reader's position.
+const SHORT_BLOCK_LEAD: usize = 4;
+
+/// The rest of a drafted extrusion's block from its start: the pointer slot at +40 holds the draft
+/// angle's display dimension, then the block's last 34 bytes.
+fn drafted_block(reader: &mut Reader<'_>) -> Res<()> {
+    reader.skip(40);
+    reader.ptr(None)?;
+    let t = reader.slice(reader.p, 34);
+    let sub = |a: usize, b: usize| t.get(a.min(t.len())..b.min(t.len())).unwrap_or(&[]);
+    if sub(0, 22) != [0; 22]
+        || !(sub(22, 26) == [1, 0, 0, 0] || sub(22, 26) == [0, 0, 0, 0])
+        || sub(26, 34) != [0; 8]
+    {
+        return Err(bad("drafted extrusion block tail"));
+    }
+    reader.skip(34);
+    Ok(())
+}
+
+/// A drafted extrusion's block that starts [`DRAFTED_BLOCK_LEAD`] bytes behind the reader: its
+/// first two bytes are zero and the draft angle's display object stands at +40. Reads the block
+/// and returns whether it was there.
+fn drafted_block_behind(reader: &mut Reader<'_>) -> Res<bool> {
+    let Some(start) = reader.p.checked_sub(DRAFTED_BLOCK_LEAD) else {
+        return Ok(false);
+    };
+    if !(reader.zeros(start, DRAFTED_BLOCK_LEAD)
+        && reader.eq(start + 4, &[0, 1, 0, 0])
+        && objat(reader, start + 40))
+    {
+        return Ok(false);
+    }
+    reader.p = start;
+    drafted_block(reader)?;
+    Ok(true)
+}
+
+/// A 72-byte extrusion block that starts [`SHORT_BLOCK_LEAD`] bytes behind the reader and ends at
+/// an object: u32 `0x10000`, `00 01 00 00`, zero bytes, u32 `1` or `0` at +64 and four zero bytes.
+/// Moves the reader behind it and returns whether it was there.
+fn short_block_behind(reader: &mut Reader<'_>) -> bool {
+    let Some(start) = reader.p.checked_sub(SHORT_BLOCK_LEAD) else {
+        return false;
+    };
+    let found = reader.eq(start, &[0, 0, 1, 0])
+        && reader.eq(start + 4, &[0, 1, 0, 0])
+        && reader.zeros(start + 8, 56)
+        && (reader.eq(start + 64, &[1, 0, 0, 0]) || reader.zeros(start + 64, 4))
+        && reader.zeros(start + 68, 4)
+        && objat(reader, start + SHORT_BLOCK);
+    if found {
+        reader.p = start + SHORT_BLOCK;
+    }
+    found
 }
 
 /// `moCompSolidBody_c`, `moCompSurfaceBody_c`.

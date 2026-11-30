@@ -306,7 +306,7 @@ fn a_parameter_holds_its_identifier_after_its_tolerance() {
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let resolved = toleranced_and_integer_parameters_stream(41, 42);
     let count = crate::archive::resolved_count(&resolved).expect("the leading count");
-    let map = crate::archive::class_index_map(&config_object_stream(), count, &ctx)
+    let map = crate::archive::class_index_map(&config_object_stream(), count, &resolved, &ctx)
         .expect("the class walk succeeds")
         .expect("the map reconciles with the leading count");
     let walk = super::walk_configuration(&ctx, &map, &resolved, Some(17_000))
@@ -389,7 +389,7 @@ fn a_reconciled_configuration_map_types_the_parameter_object() {
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let resolved = resolved_features_stream();
     let count = crate::archive::resolved_count(&resolved).expect("the leading count");
-    let map = crate::archive::class_index_map(&config_object_stream(), count, &ctx)
+    let map = crate::archive::class_index_map(&config_object_stream(), count, &resolved, &ctx)
         .expect("the class walk succeeds")
         .expect("the map reconciles with the leading count");
     let walk = super::walk_configuration(&ctx, &map, &resolved, Some(17_000))

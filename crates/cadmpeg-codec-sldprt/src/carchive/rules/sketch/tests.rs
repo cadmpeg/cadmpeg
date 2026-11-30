@@ -5,7 +5,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::{
     core, cseh_tail, line, listed_point_follows, planetrailer, settings_zeros_behind, sketchextref,
-    Rel,
+    zero_settings_block, Rel,
 };
 use crate::carchive::reader::{Reader, Stop, V};
 use crate::carchive::rules::feature::M12345;
@@ -524,4 +524,37 @@ fn a_zero_word_behind_the_reader_needs_four_zero_bytes_there() {
     assert!(!zeros_behind_at(&bytes, 4));
     let short = [0, 0, 0xff, 0xfe, 0xff, 0];
     assert!(!zeros_behind_at(&short, 2));
+}
+
+/// The length of the zero-byte settings block at position `at` of `bytes`.
+fn zero_block_at(bytes: &[u8], at: usize) -> Option<usize> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(9000));
+    reader.p = at;
+    zero_settings_block(&reader)
+}
+
+#[test]
+fn a_settings_block_of_zero_bytes_ends_at_its_string() {
+    for run in [1, 28, 38, 77] {
+        let mut bytes = vec![5, 5];
+        bytes.extend(vec![0; run]);
+        bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+        assert_eq!(zero_block_at(&bytes, 2), Some(run), "{run}");
+    }
+}
+
+#[test]
+fn a_run_of_zero_bytes_needs_a_string_at_its_end_and_a_block_length() {
+    let mut other = vec![0; 30];
+    other.extend([0x11, 0xff, 0xfe, 0xff, 0x00]);
+    assert_eq!(zero_block_at(&other, 0), None);
+    let mut at_reader = vec![0xff, 0xfe, 0xff, 0x00];
+    at_reader.extend([0; 4]);
+    assert_eq!(zero_block_at(&at_reader, 0), None);
+    let mut long = vec![0; 79];
+    long.extend([0xff, 0xfe, 0xff, 0x00]);
+    assert_eq!(zero_block_at(&long, 0), None);
 }

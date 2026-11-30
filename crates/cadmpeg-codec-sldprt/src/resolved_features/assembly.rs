@@ -168,7 +168,7 @@ fn type_scalars_from_archive(
     let Some(count) = crate::archive::resolved_count(resolved) else {
         return Ok((Vec::new(), None, Vec::new()));
     };
-    let Some(map) = crate::archive::class_index_map(config, count, ctx)? else {
+    let Some(map) = crate::archive::class_index_map(config, count, resolved, ctx)? else {
         return Ok((Vec::new(), None, Vec::new()));
     };
     let configuration = Some(ConfigurationMap::reconciled(count, &map));

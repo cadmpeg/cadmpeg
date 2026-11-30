@@ -1,10 +1,11 @@
 use super::{
     at_cut_list_tail, axistail, bend_displays_at, bend_later_tail, bend_trailer_end, cut_item_lead,
     cut_item_properties, cut_list_sort_head, cutlist, cutlistsort, declared_class_start,
-    detailcabinet, dimtol, display_object_at, displaydim, favhandle, featdimhandle, feature,
-    fromendspec, histitem, is_turn_block, long_head_zeros, named_object_has_id, named_object_start,
-    next_display_object, next_named_object, scaled_bodies, sheet_metal_flags, solidfolder,
-    turn_block_after_zeros, weldment, zero12, BASE_FLANGE_TAILS, M12345,
+    detailcabinet, dimtol, display_object_at, displaydim, drafted_block_behind, favhandle,
+    featdimhandle, feature, fromendspec, histitem, is_turn_block, long_head_zeros,
+    named_object_has_id, named_object_start, next_display_object, next_named_object, scaled_bodies,
+    sheet_metal_flags, short_block_behind, solidfolder, turn_block_after_zeros, weldment, zero12,
+    BASE_FLANGE_TAILS, M12345,
 };
 use crate::carchive::reader::Reader;
 use crate::carchive::reader::Stop;
@@ -1909,4 +1910,64 @@ fn a_plane_by_references_with_another_tail_is_refused() {
             "{changed}"
         );
     }
+}
+
+/// `lead` bytes, the 72-byte short extrusion block (u32 `0x10000`, `00 01 00 00`, zero bytes and
+/// u32 `1` at +64) and a declared `suObList`.
+fn short_extrusion_block(lead: usize) -> Vec<u8> {
+    let mut bytes = vec![7; lead];
+    bytes.extend([0, 0, 1, 0, 0, 1, 0, 0]);
+    bytes.resize(lead + 64, 0);
+    bytes.extend([1, 0, 0, 0, 0, 0, 0, 0]);
+    bytes.extend(LIST);
+    bytes
+}
+
+/// The reader's position after `short_block_behind` at position `at` of `bytes`, with whether it
+/// found a block.
+fn short_block_end(bytes: &[u8], at: usize) -> (bool, usize) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
+    reader.p = at;
+    let found = short_block_behind(&mut reader);
+    (found, reader.p)
+}
+
+#[test]
+fn a_short_extrusion_block_can_start_four_bytes_behind_the_reader() {
+    let bytes = short_extrusion_block(6);
+    assert_eq!(short_block_end(&bytes, 10), (true, 6 + 72));
+}
+
+#[test]
+fn a_short_extrusion_block_needs_its_head_zeros_and_object() {
+    let mut head = short_extrusion_block(6);
+    head[11] = 0;
+    assert_eq!(short_block_end(&head, 10), (false, 10));
+    let mut middle = short_extrusion_block(6);
+    middle[40] = 1;
+    assert_eq!(short_block_end(&middle, 10), (false, 10));
+    let mut tail = short_extrusion_block(6);
+    tail[6 + 70] = 1;
+    assert_eq!(short_block_end(&tail, 10), (false, 10));
+    let mut object = short_extrusion_block(6);
+    object[6 + 72] = 0;
+    assert_eq!(short_block_end(&object, 10), (false, 10));
+    assert_eq!(short_block_end(&short_extrusion_block(6), 2), (false, 2));
+}
+
+#[test]
+fn a_drafted_extrusion_block_behind_the_reader_needs_a_display_object_at_plus_40() {
+    let arena = DecodeArena::new();
+    let mut bytes = vec![7, 7, 0, 0, 7, 7, 0, 1, 0, 0];
+    bytes.resize(2 + 40, 0);
+    bytes.extend([0, 0]);
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    reader.p = 4;
+    assert!(!drafted_block_behind(&mut reader).expect("no block"));
+    assert_eq!(reader.p, 4);
 }
