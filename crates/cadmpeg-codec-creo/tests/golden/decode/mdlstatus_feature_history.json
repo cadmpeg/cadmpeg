@@ -42,7 +42,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "fillet"
+                "family": "fillet",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -68,7 +70,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "datum"
+                "family": "datum",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -80,7 +84,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "draft"
+                "family": "draft",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },

@@ -212,9 +212,7 @@ fn operations_keep_the_family_and_native_class() {
             family: UnresolvedFamily::Extrude
         })
         .expect("family"),
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Extrude
-        }
+        FeatureOperation::unresolved(OperationFamily::Extrude)
     );
     let native_operation = LegacyOperation::Native {
         kind: cadmpeg_ir::features::NativeFeatureKind::Other("CustomClass".to_owned()),

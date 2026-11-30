@@ -60,13 +60,12 @@ fn fixture(ctx: &DecodeContext<'_>, rule_thickness: Option<f64>) -> CadIr {
         native_ref: Some(scope.id.clone()),
     });
     ir.design.features.push(Feature {
+        unstated: None,
         id,
         name: Some("BaseFlange".into()),
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::SheetMetal,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::SheetMetal),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,
@@ -241,9 +240,8 @@ fn base_flange_profile_binds_its_preceding_sketch_feature() {
             );
             let mut projected_owner = ir.design.features[0].clone();
             projected_owner.id = owner.id.clone();
-            projected_owner.definition.operation = FeatureOperation::Unresolved {
-                family: OperationFamily::Sketch,
-            };
+            projected_owner.definition.operation =
+                FeatureOperation::unresolved(OperationFamily::Sketch);
             ir.design.features.insert(0, projected_owner);
             ir.model.features.push(owner.clone());
             let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
@@ -305,7 +303,8 @@ fn native_region_profiles_keep_owned_rules_and_unresolved_sides() {
         assert!(matches!(
             ir.design.features[0].definition.operation,
             FeatureOperation::Unresolved {
-                family: OperationFamily::SheetMetal
+                family: OperationFamily::SheetMetal,
+                ..
             }
         ));
         let [rule] = ir.design.sheet_metal_rules.as_slice() else {
@@ -376,7 +375,8 @@ fn unread_required_thickness_keeps_the_v11_operation_unresolved() {
         assert!(matches!(
             ir.design.features[0].definition.operation,
             FeatureOperation::Unresolved {
-                family: OperationFamily::SheetMetal
+                family: OperationFamily::SheetMetal,
+                ..
             }
         ));
         assert!(ir.design.sheet_metal_rules.is_empty());

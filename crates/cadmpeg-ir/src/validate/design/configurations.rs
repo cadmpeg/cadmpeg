@@ -298,7 +298,11 @@ pub(super) fn check_configuration_ref(
             let local = prototype
                 .and_then(|prototype| index.scope_configurations.get(prototype))
                 .is_some_and(|configurations| {
-                    configurations.iter().any(|c| c.name == name.as_str())
+                    configurations.iter().any(|c| {
+                        c.name
+                            .as_ref()
+                            .is_some_and(|stored| stored == name.as_str())
+                    })
                 });
             if local {
                 super::error(
@@ -330,7 +334,10 @@ fn check_arrangement_refs(
         };
         match index.arrangements.get(local.as_str()) {
             Some(record) if Some(record.scope.as_str()) == prototype => {
-                if kinds.contains(&&record.kind) {
+                let Some(kind) = record.kind.as_ref() else {
+                    continue;
+                };
+                if kinds.contains(&kind) {
                     super::error(
                         findings,
                         entity,
@@ -340,7 +347,7 @@ fn check_arrangement_refs(
                         ),
                     );
                 }
-                kinds.push(&record.kind);
+                kinds.push(kind);
             }
             _ => super::error(
                 findings,
@@ -368,7 +375,10 @@ fn check_active_arrangements(
     for arrangement in active {
         match index.arrangements.get(arrangement.as_str()) {
             Some(record) if record.scope.as_str() == scope => {
-                if kinds.contains(&&record.kind) {
+                let Some(kind) = record.kind.as_ref() else {
+                    continue;
+                };
+                if kinds.contains(&kind) {
                     super::error(
                         findings,
                         entity,
@@ -378,7 +388,7 @@ fn check_active_arrangements(
                         ),
                     );
                 }
-                kinds.push(&record.kind);
+                kinds.push(kind);
             }
             _ => super::error(
                 findings,
@@ -412,7 +422,7 @@ fn check_arrangements_in_force(index: &DesignRecords<'_>, findings: &mut Vec<Fin
                 .iter()
                 .filter_map(|id| index.arrangements.get(id.as_str()))
             {
-                if !in_force.iter().any(|held| held.kind == arrangement.kind) {
+                if !in_force.iter().any(|held| held.replaces(arrangement)) {
                     in_force.push(arrangement);
                 }
             }
@@ -478,7 +488,7 @@ fn check_arrangement(
         Holder::Arrangement,
         findings,
     );
-    if arrangement.kind == ArrangementKind::Explode
+    if arrangement.kind == Some(ArrangementKind::Explode)
         && !(arrangement.overrides.parameters.is_empty()
             && arrangement.overrides.features.is_empty())
     {
@@ -493,7 +503,7 @@ fn check_arrangement(
     }
     if matches!(
         arrangement.kind,
-        ArrangementKind::Positional | ArrangementKind::Display
+        Some(ArrangementKind::Positional | ArrangementKind::Display)
     ) && !arrangement.moves.is_empty()
     {
         super::error(

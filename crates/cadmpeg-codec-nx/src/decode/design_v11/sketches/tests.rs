@@ -270,9 +270,7 @@ fn a_later_feature_naming_a_held_sketch_keeps_its_family() {
             ),
             (
                 "nx:feature-history:feature#b",
-                &DesignOperation::Unresolved {
-                    family: OperationFamily::Sketch
-                }
+                &DesignOperation::unresolved(OperationFamily::Sketch)
             ),
         ]
     );

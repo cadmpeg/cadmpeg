@@ -2,8 +2,8 @@
 //! Rewrite the identities owned by these fields.
 
 use super::{
-    Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget, BumpMap, TextureMap2d,
-    TextureRef,
+    Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget, BumpMap, TextureAssetId,
+    TextureMap2d, TextureRef,
 };
 
 rewrite_record!(Appearance, []; {id, name, asset_guid, library_id, visual_guid, physical_token, schema, category, base_color, properties, textures, native_ref});
@@ -24,6 +24,10 @@ rewrite_enum!(AppearanceTarget, []; {
     Unresolved,
 });
 rewrite_scalar!(AppearancePrecedence);
+rewrite_enum!(TextureAssetId, []; {
+    Guid(field0),
+    Asset(field0),
+});
 rewrite_record!(BumpMap, []; {normal_map, depth, normal_scale});
 rewrite_record!(TextureMap2d, []; {map_channel, uvw_source, u_offset, v_offset, u_scale, v_scale, rotation, repeat_u, repeat_v, real_world_offset_x, real_world_offset_y, real_world_scale_x, real_world_scale_y, coordinates});
 rewrite_record!(TextureRef, []; {asset_guid, slot, schema, paths, urn, mapping, bump});

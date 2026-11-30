@@ -434,7 +434,12 @@ pub(crate) fn named<'a>(ir: &'a CadIr, name: &str) -> &'a DesignConfiguration {
     ir.design
         .configurations
         .iter()
-        .find(|configuration| configuration.name == name)
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|stored| stored == name)
+        })
         .unwrap_or_else(|| panic!("configuration {name}"))
 }
 
@@ -443,7 +448,12 @@ pub(crate) fn named_mut<'a>(ir: &'a mut CadIr, name: &str) -> &'a mut DesignConf
     ir.design
         .configurations
         .iter_mut()
-        .find(|configuration| configuration.name == name)
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|stored| stored == name)
+        })
         .unwrap_or_else(|| panic!("configuration {name}"))
 }
 
@@ -620,7 +630,7 @@ fn a_configuration_added_through_cadir_is_a_row_of_the_written_table() {
     let mut read = saved(decoded.ir());
     let mut added = named(&read, "B").clone();
     added.id = cadmpeg_ir::features::ConfigurationId::mint("test:configuration:variant#d").unwrap();
-    added.name = "D".into();
+    added.name = cadmpeg_core::text::NonBlankString::new("D");
     added.position = None;
     added.native_ref = None;
     added
@@ -1070,7 +1080,7 @@ fn every_other_configuration_keeps_its_value_when_the_base_takes_the_active_one(
     ] {
         let mut added = named(&ir, "C").clone();
         added.id = ConfigurationId::mint(format!("test:configuration:role#{name}")).unwrap();
-        added.name = name.into();
+        added.name = cadmpeg_core::text::NonBlankString::new(name.to_owned());
         added.position = None;
         added.native_ref = None;
         added.parent = parent.cloned();

@@ -113,7 +113,7 @@ fn a_full_turn_circular_pattern_of_features_fits_its_count_in_the_turn() {
     assert_eq!(
         layout.angular.spacing,
         Spacing::Fit {
-            count: Dimension::Literal(6)
+            count: Some(Dimension::Literal(6))
         }
     );
     assert_eq!(layout.radial, None);
@@ -152,8 +152,6 @@ fn a_partial_turn_circular_pattern_stays_unresolved() {
         timeline_feature(&timeline, "CirPattern1")
             .definition
             .operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Pattern
-        }
+        FeatureOperation::unresolved(OperationFamily::Pattern)
     );
 }

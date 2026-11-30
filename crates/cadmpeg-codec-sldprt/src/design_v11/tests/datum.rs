@@ -394,9 +394,7 @@ fn a_datum_with_no_decoded_geometry_stays_unresolved_and_is_named() {
     let plane2 = timeline_feature(&timeline, "Plane2");
     assert_eq!(
         plane2.definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Datum
-        }
+        FeatureOperation::unresolved(OperationFamily::Datum)
     );
     let message = note(&typed, SldprtLossCode::DesignDatumUnresolved);
     assert!(message.contains(plane2.id.as_str()), "{message}");
@@ -535,9 +533,7 @@ fn a_plane_or_frame_off_square_beyond_the_angular_tolerance_stays_unresolved() {
     for name in ["Plane1", "Csys1"] {
         assert_eq!(
             timeline_feature(&timeline, name).definition.operation,
-            FeatureOperation::Unresolved {
-                family: OperationFamily::Datum
-            },
+            FeatureOperation::unresolved(OperationFamily::Datum),
             "{name}"
         );
         assert!(message.contains(&format!("\"{name}\"")), "{message}");
@@ -631,9 +627,7 @@ fn an_offset_plane_from_a_surface_component_face_stays_unresolved() {
     let plane2 = timeline_feature(&timeline, "Plane2");
     assert_eq!(
         plane2.definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Datum
-        }
+        FeatureOperation::unresolved(OperationFamily::Datum)
     );
     let message = note(&typed, SldprtLossCode::DesignDatumUnresolved);
     assert!(message.contains(plane2.id.as_str()), "{message}");

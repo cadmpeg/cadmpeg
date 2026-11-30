@@ -267,6 +267,7 @@ fn typed(ir: &CadIr, native: &SldprtNative, name: &str) -> Result<Revolve, Strin
         FeatureOperation::Revolve(revolve) => Ok(revolve.as_ref().clone()),
         FeatureOperation::Unresolved {
             family: OperationFamily::Revolve,
+            ..
         } => Err(typed.loss.map_or_else(String::new, |note| note.message)),
         other => panic!("{name} is {other:?}"),
     }
@@ -523,7 +524,9 @@ fn a_mid_plane_angle_is_a_symmetric_total() {
     assert_eq!(
         revolve.span,
         Some(Span::Symmetric {
-            amount: Dimension::Parameter(entries.owned(&feature.id, "Angle").unwrap().clone()),
+            amount: Some(Dimension::Parameter(
+                entries.owned(&feature.id, "Angle").unwrap().clone()
+            )),
             measure: Some(SymmetricMeasure::Total),
         })
     );

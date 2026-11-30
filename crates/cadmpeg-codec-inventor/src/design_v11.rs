@@ -348,6 +348,7 @@ fn project_history(
     for feature in ordered {
         ctx.charge_entities(1, "project Inventor v11 feature")?;
         ir.design.features.push(Feature {
+            unstated: None,
             id: feature.id.clone(),
             name: feature.name.clone(),
             suppressed: feature
@@ -608,7 +609,7 @@ fn operation(operation: &LegacyOperation) -> Result<FeatureOperation, CodecError
         LegacyOperation::Extrude { .. } => OperationFamily::Extrude,
         LegacyOperation::Loft { .. } => OperationFamily::Loft,
     };
-    Ok(FeatureOperation::Unresolved { family })
+    Ok(FeatureOperation::unresolved(family))
 }
 
 #[cfg(test)]

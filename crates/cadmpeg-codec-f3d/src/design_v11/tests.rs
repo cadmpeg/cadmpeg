@@ -507,6 +507,7 @@ fn source(tokens: Vec<ExpressionToken<ParameterRef>>) -> Expression {
     Expression::Source {
         dialect: ExpressionDialect::Fusion,
         tokens,
+        unplaced: Vec::new(),
     }
 }
 
@@ -1037,7 +1038,7 @@ fn the_active_row_is_the_base_and_other_rows_state_their_cells() {
     let [wide, narrow] = projected.records.as_slice() else {
         panic!("two configurations")
     };
-    assert_eq!(wide.name, "wide");
+    assert!(wide.name.as_ref().is_some_and(|name| name == "wide"));
     assert_eq!((wide.position, narrow.position), (Some(0), Some(1)));
     assert_eq!(
         wide.overrides,

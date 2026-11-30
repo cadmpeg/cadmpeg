@@ -41,9 +41,7 @@ pub(super) fn project(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), Cod
             target.definition.operation = FeatureOperation::Datum(Box::new(datum));
         } else if matches!(operation, LegacyOperation::Native { kind, .. } if kind.as_str() == crate::feature::work_plane::NATIVE_KIND)
         {
-            target.definition.operation = FeatureOperation::Unresolved {
-                family: OperationFamily::Datum,
-            };
+            target.definition.operation = FeatureOperation::unresolved(OperationFamily::Datum);
         }
     }
     Ok(())

@@ -145,9 +145,6 @@ cadmpeg_ir::loss_codes! {
     DisplayJtTessellationsDropped => ("carrier.display-jt-tessellations-dropped", Warning, ObjectRecordsUntransferred),
     /// A sketch record has no design record.
     SketchDesignUnprojected => ("sketch.design-unprojected", Warning, ParametricRecordOmitted),
-    /// An arrangement stores no name or a blank name, and a design
-    /// arrangement requires a name.
-    ArrangementUnnamed => ("configuration.arrangement-unnamed", Warning, ParametricRecordOmitted),
     /// An expression stores a blank name, and a design parameter requires a
     /// name.
     ParameterUnnamed => ("expression.parameter-unnamed", Warning, ParametricRecordOmitted),
@@ -268,7 +265,6 @@ mod tests {
                 "container.display-jt-arithmetic-lane-bounded",
                 "carrier.display-jt-tessellations-dropped",
                 "sketch.design-unprojected",
-                "configuration.arrangement-unnamed",
                 "expression.parameter-unnamed",
                 "body.resolution-invalid",
                 "body.resolution-unread",

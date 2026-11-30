@@ -28,7 +28,9 @@ fn appearance_asset_and_binding_round_trip() {
         base_color: Some(crate::topology::Color::new(0.1, 0.2, 0.3, 1.0).expect("valid color")),
         properties: std::collections::BTreeMap::new(),
         textures: vec![TextureRef {
-            asset_guid: "texture-guid".into(),
+            asset_guid: crate::appearance::TextureAssetId::Guid(
+                cadmpeg_core::text::NonBlankString::new("texture-guid".to_owned()).expect("guid"),
+            ),
             slot: "generic_bump_map".into(),
             schema: "BumpMapSchema".into(),
             paths: vec!["cloud/resource/texture.png".into()],
@@ -50,7 +52,7 @@ fn appearance_asset_and_binding_round_trip() {
                 coordinates: None,
             },
             bump: Some(BumpMap {
-                normal_map: true,
+                normal_map: Some(true),
                 depth: Some(length(2.54)),
                 normal_scale: Some(real(0.75)),
             }),
@@ -337,7 +339,7 @@ fn unstated_texture_controls_are_omitted_and_null_is_refused() {
     let bump = cadmpeg_core::json!({"normal_map": true});
     let read = json::from_value::<BumpMap>(bump.clone()).unwrap();
     assert_eq!(json::to_value(read).unwrap(), bump);
-    for key in ["depth", "normal_scale"] {
+    for key in ["normal_map", "depth", "normal_scale"] {
         let mut invalid = bump.clone();
         invalid[key] = serde_json::Value::Null;
         assert!(json::from_value::<BumpMap>(invalid).is_err(), "{key}");
