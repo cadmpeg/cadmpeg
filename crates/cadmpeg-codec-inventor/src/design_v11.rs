@@ -30,8 +30,32 @@ mod topologies;
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ParameterRecords<'a> {
     pub(crate) parameters: &'a [crate::design::PmDcParameter],
-    pub(crate) units: &'a [crate::design::PmDcUnit],
     pub(crate) tables: &'a [crate::design::scope::PmDcParameterTable],
+}
+
+/// Parameters and sketches just read from the part's records.
+///
+/// The old arenas are filled from this same read. Design does not read them
+/// back.
+#[derive(Clone, Copy)]
+pub(crate) struct Reads<'a> {
+    pub(crate) parameters: &'a [crate::design::ReadParameter],
+    pub(crate) sketches: &'a crate::sketch::read::SketchReads,
+    /// Stored bodies read from the feature records.
+    pub(crate) maps: &'a crate::feature::maps::Maps,
+    /// Operation records, keyed by the feature record id.
+    pub(crate) operations:
+        &'a std::collections::BTreeMap<String, crate::feature::operation::Operation>,
+}
+
+impl Reads<'static> {
+    /// No parameters and no sketches. A test that builds neither passes this.
+    pub(crate) const EMPTY: Self = Self {
+        parameters: &[],
+        sketches: &crate::sketch::read::SketchReads::EMPTY,
+        maps: &crate::feature::maps::Maps::EMPTY,
+        operations: &crate::feature::operation::NO_OPERATIONS,
+    };
 }
 
 pub(crate) fn project(
@@ -40,10 +64,22 @@ pub(crate) fn project(
     features: &crate::feature::FeatureInventory,
     sketches: &crate::sketch::SketchInventory,
     records: ParameterRecords<'_>,
+    reads: Reads<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let parameters = records.parameters;
-    let flags = features
+    let flags = record_flags(features, sketches);
+    project_history(ctx, ir, &flags, !features.sheet_metal_styles.is_empty())?;
+    parameters::project(ctx, ir, reads.parameters, records)?;
+    losses.extend(sketches::project(ctx, ir, reads.sketches)?);
+    finish(ctx, ir, features, parameters, reads, losses)
+}
+
+fn record_flags(
+    features: &crate::feature::FeatureInventory,
+    sketches: &crate::sketch::SketchInventory,
+) -> BTreeMap<String, u32> {
+    features
         .features
         .iter()
         .map(|record| (record.id(), record.header.flags))
@@ -65,13 +101,20 @@ pub(crate) fn project(
                 .iter()
                 .map(|record| (record.id(), record.header.flags)),
         )
-        .collect();
-    project_history(ctx, ir, &flags, !features.sheet_metal_styles.is_empty())?;
-    parameters::project(ctx, ir, records)?;
-    losses.extend(sketches::project(ctx, ir)?);
+        .collect()
+}
+
+fn finish(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    features: &crate::feature::FeatureInventory,
+    parameters: &[crate::design::PmDcParameter],
+    reads: Reads<'_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(), CodecError> {
     datums::project(ctx, ir)?;
     sheet_metal::project(ctx, ir, features, parameters, losses)?;
-    operations::project(ctx, ir, &features.features, parameters, losses)?;
+    operations::project(ctx, ir, &features.features, parameters, reads, losses)?;
     sheet_metal::attachments::project(ir, features)?;
     losses.extend(sheet_metal::feature_reliefs(ir, features, parameters));
     place_current_bodies(ir)?;
@@ -212,14 +255,79 @@ pub(crate) fn validate_operations(
         .feature_input_topologies
         .clone_from(&ir.model.feature_input_topologies);
     expected.geometry.bodies.clone_from(&ir.geometry.bodies);
-    project(
+    // Parameters, sketches, and constraints are the records this decode
+    // already stated. The mirror copies those records and the sketch
+    // operation, then runs the rest of the projection. Deleting the copy
+    // removes the comparison and leaves the statement unchanged.
+    let flags = record_flags(features, sketches);
+    project_history(
+        ctx,
+        &mut expected,
+        &flags,
+        !features.sheet_metal_styles.is_empty(),
+    )?;
+    expected.design.parameters.clone_from(&ir.design.parameters);
+    expected.design.sketches.clone_from(&ir.design.sketches);
+    expected
+        .design
+        .sketch_entities
+        .clone_from(&ir.design.sketch_entities);
+    expected
+        .design
+        .sketch_constraints
+        .clone_from(&ir.design.sketch_constraints);
+    for source in &ir.design.features {
+        let FeatureOperation::Sketch(sketch) = &source.definition.operation else {
+            continue;
+        };
+        let Some(target) = expected
+            .design
+            .features
+            .iter_mut()
+            .find(|item| item.id == source.id)
+        else {
+            continue;
+        };
+        target.definition.operation = FeatureOperation::Sketch(sketch.clone());
+        target.name = target.name.take().or_else(|| source.name.clone());
+    }
+    let charge = |count: usize, operation: &'static str| -> Result<(), CodecError> {
+        ctx.charge_entities(
+            u64::try_from(count).map_err(|_| {
+                CodecError::malformed("Inventor v11 design record count exceeds u64")
+            })?,
+            operation,
+        )
+    };
+    charge(
+        expected.design.parameters.len(),
+        "project Inventor v11 parameter",
+    )?;
+    charge(
+        expected.design.sketches.len(),
+        "project Inventor v11 sketch",
+    )?;
+    charge(
+        expected.design.sketch_entities.len(),
+        "project Inventor v11 sketch entity",
+    )?;
+    charge(
+        expected.design.sketch_constraints.len(),
+        "project Inventor v11 sketch constraint",
+    )?;
+    finish(
         ctx,
         &mut expected,
         features,
-        sketches,
-        records,
+        records.parameters,
+        Reads::EMPTY,
         &mut Vec::new(),
     )?;
+    // A migrated kind is stated from its operation record, which the wire
+    // does not carry, so the projection above cannot rebuild it. The mirror
+    // keeps the decoded statement. U13d removes the comparison. A kind the
+    // record does not own stays as that projection wrote it.
+    copy_stated_operations(ir, &mut expected);
     // The evaluations and the current states' native records come from the
     // decoded history states, which this check does not rebuild; the state
     // check resolves each one.
@@ -253,6 +361,29 @@ pub(crate) fn validate_operations(
         entity: None,
         related: Vec::new(),
     }])
+}
+
+fn copy_stated_operations(ir: &CadIr, expected: &mut CadIr) {
+    for source in &ir.model.features {
+        if crate::feature::operation::family_of(source.evaluation.definition().operation())
+            .is_none()
+        {
+            continue;
+        }
+        let Some(decoded) = ir.design.features.iter().find(|item| item.id == source.id) else {
+            continue;
+        };
+        let Some(target) = expected
+            .design
+            .features
+            .iter_mut()
+            .find(|item| item.id == source.id)
+        else {
+            continue;
+        };
+        target.definition.operation = decoded.definition.operation.clone();
+        target.unstated = decoded.unstated;
+    }
 }
 
 fn project_history(
@@ -381,6 +512,7 @@ fn project_history(
         occurrences: BTreeMap::default(),
         current,
         unproduced,
+        unstated: None,
     });
     Ok(())
 }

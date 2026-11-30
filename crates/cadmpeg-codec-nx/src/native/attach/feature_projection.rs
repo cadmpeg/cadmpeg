@@ -1,25 +1,18 @@
-use super::{extrude_feature_definition, feature_body_outputs};
+use super::feature_body_outputs;
+use crate::native::features::holes::{SimpleHoleEndTreatment, SimpleHoleExtent, SimpleHoleForm};
+use crate::native::features::FeatureBooleanKind;
 use crate::native::history::BodyWriterHistory;
+use crate::native::operation::{
+    Block, BodyOperand, ChamferSize, Counterbore, DatumKind, Definition, Extrude, FaceOperand,
+    Hole, HoleChamfer, HoleExtent, HoleHead, HolePosition, PrimitiveMode, Sphere, SymbolicThread,
+    ThickenSide, WaveSource,
+};
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::direct_edit::ThickenSide;
-use cadmpeg_ir::features::edge_treatments::{ChamferSpec, RadiusSpec};
-use cadmpeg_ir::features::extents::LinearTermination;
-use cadmpeg_ir::features::geometry::FiniteVector3;
-use cadmpeg_ir::features::holes::{HoleForm, HoleKind, HolePlacement};
-use cadmpeg_ir::features::operation_settings::{BodyTrimSide, BooleanOp};
-use cadmpeg_ir::features::patterns::PatternKind;
-use cadmpeg_ir::features::profiles::PathRef;
-use cadmpeg_ir::features::revolve::{RibConstruction, RibDraft};
-use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
-use cadmpeg_ir::features::surface_inputs::{
-    CurveProjectionDirection, CurveProjectionDirectionState, SurfaceExtension, TrimRegion,
-};
-use cadmpeg_ir::features::tree::{FeatureTreeNodeRole, TreeChildren};
-use cadmpeg_ir::features::{
-    FeatureDefinition, FeatureId, FeatureOperation, FeatureSourceContent, UnresolvedFamily,
-};
+use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3, FiniteVector3};
+use cadmpeg_ir::features::{FeatureId, FeatureSourceContent};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -29,7 +22,9 @@ use cadmpeg_ir::ids::{
     BodyId, CurveId, EdgeId, LoopId, ProceduralSurfaceId, RegionId, ShellId, SurfaceId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroLength, PositiveAngle, PositiveLength};
+use cadmpeg_ir::scalar::{
+    FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveAngle, PositiveLength,
+};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, FaceBoundary, Region, Sense, Shell,
 };
@@ -329,13 +324,6 @@ pub(super) fn selection_indices_native(indices: impl Iterator<Item = u32>) -> St
     text
 }
 
-pub(in crate::native) fn parameter_consumer_identity(operation_label: &str) -> String {
-    match operation_label.split_once("operation-label") {
-        Some((prefix, suffix)) => format!("{prefix}feature{suffix}"),
-        None => operation_label.to_owned(),
-    }
-}
-
 pub(super) fn insert_parameter_property(
     properties: &mut BTreeMap<cadmpeg_core::text::NonBlankString, String>,
     key: std::fmt::Arguments<'_>,
@@ -348,10 +336,10 @@ pub(super) fn insert_parameter_property(
     Ok(())
 }
 
-pub(super) fn offset_surface_feature_definition(
+pub(super) fn offset_surface_definition(
     index: &FeatureProjectionIndex<'_>,
     outputs: &[BodyId],
-) -> Option<(FeatureDefinition, Vec<SurfaceId>)> {
+) -> Option<(Definition, Vec<SurfaceId>)> {
     let OwnedOffsetSurfaceData {
         body,
         distance,
@@ -367,10 +355,10 @@ pub(super) fn offset_surface_feature_definition(
             Sense::Reversed => distance.negated(),
         });
     Some((
-        FeatureDefinition::Operation(FeatureOperation::OffsetSurface {
+        Definition::Offset {
             faces,
             distance: distance.map(Length::from_assigned_real),
-        }),
+        },
         supports,
     ))
 }
@@ -439,10 +427,10 @@ pub(super) fn owned_offset_carriers<'a>(
     (!carriers.is_empty()).then_some((body, carriers))
 }
 
-pub(super) fn thicken_feature_definition(
+pub(super) fn thicken_definition(
     index: &FeatureProjectionIndex<'_>,
     outputs: &[BodyId],
-) -> Option<(FeatureDefinition, Vec<SurfaceId>)> {
+) -> Option<(Definition, Vec<SurfaceId>)> {
     let OwnedThickenSurfaceData {
         body,
         thickness,
@@ -459,7 +447,11 @@ pub(super) fn thicken_feature_definition(
             .map(|sense| thicken_side(distance, sense)),
     };
     Some((
-        FeatureDefinition::Operation(FeatureOperation::thicken(faces, Some(thickness), side)),
+        Definition::Thicken {
+            faces,
+            thickness: Some(thickness),
+            side,
+        },
         supports,
     ))
 }
@@ -542,30 +534,27 @@ pub(super) fn support_face_projection(
     index: &FeatureProjectionIndex<'_>,
     supports: &[SurfaceId],
     native: String,
-) -> (
-    cadmpeg_ir::features::selections::FaceSelection,
-    std::option::Option<std::vec::Vec<cadmpeg_ir::topology::Sense>>,
-) {
+) -> (FaceOperand, Option<Vec<Sense>>) {
     let mut selected = Vec::new();
     let mut selected_ids = BTreeSet::new();
     for support in supports {
         let Some(&Some(face)) = index.sole_faces.get(support) else {
-            return (FaceSelection::Native(native), None);
+            return (FaceOperand::Native(native), None);
         };
         if !selected_ids.insert(&face.id) {
-            return (FaceSelection::Native(native), None);
+            return (FaceOperand::Native(native), None);
         }
 
         selected.push((face.id.clone(), face.sense));
     }
     let (faces, senses): (Vec<_>, Vec<_>) = selected.into_iter().unzip();
-    (FaceSelection::Resolved { faces, native }, Some(senses))
+    (FaceOperand::Resolved { faces, native }, Some(senses))
 }
 
 pub(super) fn thicken_side(distance: NonZeroLength, sense: Sense) -> ThickenSide {
     match (distance.get().is_sign_positive(), sense) {
-        (true, Sense::Forward) | (false, Sense::Reversed) => ThickenSide::Forward,
-        (true, Sense::Reversed) | (false, Sense::Forward) => ThickenSide::Reverse,
+        (true, Sense::Forward) | (false, Sense::Reversed) => ThickenSide::Outside,
+        (true, Sense::Reversed) | (false, Sense::Forward) => ThickenSide::Inside,
     }
 }
 
@@ -880,11 +869,7 @@ pub(super) fn block_placement(
 pub(super) fn sphere_body_projection(
     index: &FeatureProjectionIndex<'_>,
     outputs: &[BodyId],
-) -> Option<(
-    BodyId,
-    cadmpeg_ir::features::geometry::FinitePoint3,
-    cadmpeg_ir::scalar::PositiveLength,
-)> {
+) -> Option<(BodyId, Sphere)> {
     let solid_bodies = &index.solid_bodies;
     let body = match outputs {
         [body] => body,
@@ -920,11 +905,11 @@ pub(super) fn sphere_body_projection(
         return None;
     };
     let center = sphere_surface.center();
-    let Ok(radius) = cadmpeg_ir::scalar::PositiveLength::try_from(sphere_surface.radius()) else {
+    let Ok(radius) = PositiveLength::try_from(sphere_surface.radius()) else {
         return None;
     };
 
-    Some((body.clone(), center, radius))
+    Some((body.clone(), Sphere { center, radius }))
 }
 
 pub(super) struct NewBodyEvidence<'a> {
@@ -938,7 +923,8 @@ pub(super) struct NewBodyEvidence<'a> {
     pub(super) history: &'a BodyWriterHistory,
 }
 
-pub(super) fn new_body_boolean_op(evidence: &NewBodyEvidence<'_>) -> BooleanOp {
+/// Whether the operation makes the one body that its result is.
+pub(super) fn makes_new_body(evidence: &NewBodyEvidence<'_>) -> bool {
     // A unique offset-store body field proves the operation's local writer
     // namespace, but the fallback body selected for placement is not that
     // writer. Likewise, multiple body fields have no primary role until the
@@ -949,9 +935,9 @@ pub(super) fn new_body_boolean_op(evidence: &NewBodyEvidence<'_>) -> BooleanOp {
         && evidence.offset_store_primary_body.is_none()
         && !evidence.has_complete_primitive_construction
     {
-        return BooleanOp::Unresolved;
+        return false;
     }
-    if evidence.has_complete_projection
+    evidence.has_complete_projection
         && matches!(evidence.outputs, [_])
         && !evidence.history.has_preceding_writer(
             evidence.provisional_feature,
@@ -959,103 +945,35 @@ pub(super) fn new_body_boolean_op(evidence: &NewBodyEvidence<'_>) -> BooleanOp {
             evidence.offset_store_primary_body,
             evidence.outputs,
         )
-    {
-        BooleanOp::NewBody
-    } else {
-        BooleanOp::Unresolved
-    }
 }
 
-pub(super) fn body_writing_unresolved_feature_definition(
+/// The definition of an operation whose label identifies its construction
+/// only where the operation writes a body.
+pub(super) fn body_writing_definition(
     kind: &str,
     source_properties: &BTreeMap<String, String>,
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let mut body_write = false;
-    for key in source_properties.keys() {
-        if key.len() < "body_write.".len() {
-            continue;
-        }
-
-        if key.starts_with("body_write.") {
-            body_write = true;
-            break;
-        }
+    mode: Option<PrimitiveMode>,
+) -> Option<Definition> {
+    if !source_properties
+        .keys()
+        .any(|key| key.starts_with("body_write."))
+    {
+        return None;
     }
-    if !body_write {
-        return Ok(None);
-    }
-    Ok(match kind {
-        "BREP" => Some(FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::Brep,
-        })),
-        "CONE" => Some(FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::Cone,
-        })),
-        "SPHERE" => Some(FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::Sphere,
-        })),
-        "BLEND" => Some(FeatureDefinition::Operation(FeatureOperation::Fillet {
-            groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(
-                cadmpeg_ir::features::edge_treatments::FilletGroup {
-                    edges: EdgeSelection::Unresolved,
-                    radius: RadiusSpec::Unresolved { form: None },
-                    tangency_weight: None,
-                },
-            ),
-        })),
-        "FACE_BLEND" => Some(FeatureDefinition::Operation(FeatureOperation::FaceBlend {
-            operands: cadmpeg_ir::features::FaceBlendOperands::new(
-                FaceSelection::Unresolved,
-                FaceSelection::Unresolved,
-            )
-            .map_err(CodecError::malformed)?,
-
-            radius: RadiusSpec::Unresolved { form: None },
-        })),
-        "DELETE FACE" => Some(FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::DeleteFace,
-        })),
-        "MIRROR_FACE" => Some(FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::MirrorFace,
-        })),
-        "SUBDIVISION_BODY" => Some(FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::SubdivisionBody,
-        })),
-        "TOPOLOGY_OPTIMIZATION" => {
-            Some(FeatureDefinition::Operation(FeatureOperation::Unresolved {
-                family: UnresolvedFamily::TopologyOptimization,
-            }))
-        }
-        "THREADS" => Some(FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::Thread,
-        })),
-        "DETAILED_THREAD" => Some(FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::DetailedThread,
-        })),
-        _ => None,
+    Some(match kind {
+        "BREP" => Definition::Brep,
+        "CONE" => Definition::Cone { mode },
+        "SPHERE" => Definition::UnreadSphere { mode },
+        "BLEND" => Definition::EdgeBlend,
+        "FACE_BLEND" => Definition::FaceBlend,
+        "DELETE FACE" => Definition::DeleteFace,
+        "MIRROR_FACE" => Definition::MirrorFace,
+        "SUBDIVISION_BODY" => Definition::Subdivision,
+        "TOPOLOGY_OPTIMIZATION" => Definition::TopologyOptimization,
+        "THREADS" => Definition::Thread,
+        "DETAILED_THREAD" => Definition::DetailedThread,
+        _ => return None,
     })
-}
-
-#[cfg(test)]
-pub(super) fn non_boolean_feature_definition(
-    kind: &str,
-    payload_strings: &[&str],
-    block_dimensions: Option<[f64; 3]>,
-    block_placement: Option<Transform>,
-    hole_diameter: Option<Length>,
-) -> FeatureDefinition {
-    non_boolean_feature_definition_with_parameters(
-        kind,
-        payload_strings,
-        block_dimensions,
-        block_placement,
-        HoleProjection {
-            diameter: hole_diameter,
-            ..HoleProjection::default()
-        },
-        BTreeMap::new(),
-    )
-    .unwrap()
 }
 
 /// Project one operation as a history node only when its bounded record has
@@ -1068,7 +986,7 @@ pub(super) fn non_modeling_history_definition(
     body_operand_count: usize,
     payload_string_count: usize,
     source_properties: &BTreeMap<String, String>,
-) -> Option<FeatureDefinition> {
+) -> Option<Definition> {
     let operation_identity_only = source_properties.keys().all(|key| {
         matches!(
             key.as_str(),
@@ -1086,437 +1004,179 @@ pub(super) fn non_modeling_history_definition(
         && source_properties.contains_key("operation_record")
         && source_properties.contains_key("operation_terminal_frame")
         && operation_identity_only)
-        .then_some(FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role: FeatureTreeNodeRole::History,
-            children: TreeChildren::default(),
-        }))
+        .then_some(Definition::HistoryNode)
 }
 
 /// Permutation-invariant hole properties derived from one complete body partition.
 #[derive(Default)]
 pub(super) struct HoleProjection {
-    pub(super) placements: Vec<HolePlacement>,
+    pub(super) positions: Vec<HolePosition>,
     pub(super) diameter: Option<Length>,
-    pub(super) extent: Option<LinearTermination>,
-    pub(super) counterbore: Option<CounterboreDimensions>,
-    pub(super) chamfer: Option<HoleKind>,
+    pub(super) blind_depth: Option<NonZeroLength>,
+    pub(super) counterbore: Option<Counterbore>,
+    pub(super) chamfer: Option<ChamferSize>,
     pub(super) grouped_simple_through: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct CounterboreDimensions {
-    pub(super) diameter: cadmpeg_ir::scalar::PositiveLength,
-    pub(super) depth: cadmpeg_ir::scalar::PositiveLength,
+/// What the operation label and the recognized operands state of an operation
+/// that no operand relation of its own defines.
+#[derive(Default)]
+pub(super) struct LabelSources<'a> {
+    pub(super) payload_strings: &'a [&'a str],
+    pub(super) block: Block,
+    pub(super) hole: HoleProjection,
+    pub(super) mode: Option<PrimitiveMode>,
+    pub(super) wave_source: Option<WaveSource>,
+    pub(super) native_parameters: BTreeMap<NonBlankString, String>,
 }
 
-pub(super) fn non_boolean_feature_definition_with_parameters(
-    kind: &str,
-    payload_strings: &[&str],
-    block_dimensions: Option<[f64; 3]>,
-    block_placement: Option<Transform>,
-    hole: HoleProjection,
-    native_parameters: BTreeMap<cadmpeg_core::text::NonBlankString, String>,
-) -> Result<FeatureDefinition, CodecError> {
-    let hole_template = unique_simple_hole_template(payload_strings);
-    if matches!(kind, "BLEND" | "FACE_BLEND") {
-        return Ok(FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: kind.into(),
-            parameters: native_parameters,
-        }));
-    }
-    if let ("BLOCK", Some([Some(length), Some(width), Some(height)])) = (
-        kind,
-        block_dimensions.map(|dimensions| dimensions.map(cadmpeg_ir::scalar::PositiveLength::new)),
-    ) {
-        return Ok(FeatureDefinition::Operation(FeatureOperation::Block {
-            dimensions: Some([length, width, height]),
-            placement: block_placement
-                .and_then(cadmpeg_ir::features::geometry::FeatureRigidPlacement::new),
-            op: BooleanOp::Unresolved,
-        }));
-    }
-    if let Some(op) = match kind {
-        "UNITE" => Some(cadmpeg_ir::features::operation_settings::BooleanKind::Join),
-        "SUBTRACT" => Some(cadmpeg_ir::features::operation_settings::BooleanKind::Cut),
-        "INTERSECT" => Some(cadmpeg_ir::features::operation_settings::BooleanKind::Intersect),
-        _ => None,
-    } {
-        return Ok(FeatureDefinition::Operation(FeatureOperation::Combine {
-            operands: cadmpeg_ir::features::CombineOperands::new(
-                BodySelection::Unresolved,
-                BodySelection::Unresolved,
-            )
-            .map_err(cadmpeg_core::CodecError::malformed)?,
-
-            op,
-            keep_tools: false,
-
-            destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(),
-        }));
-    }
-    Ok(match kind {
-        "DATUM_PLANE" | "EXTRACT_DATUM_PLANE" => {
-            FeatureDefinition::Operation(FeatureOperation::Unresolved {
-                family: UnresolvedFamily::DatumPlane,
-            })
-        }
-        "DATUM_AXIS" | "EXTRACT_DATUM_AXIS" => {
-            FeatureDefinition::Operation(FeatureOperation::Unresolved {
-                family: UnresolvedFamily::DatumAxis,
-            })
-        }
-        "BRIDGE_CURVE" => FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::BridgeCurve,
-        }),
-        "POINT" => FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::DatumPoint,
-        }),
-        "DATUM_CSYS" => FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::DatumCoordinateSystem,
-        }),
-        "BLOCK" => FeatureDefinition::Operation(FeatureOperation::Block {
-            dimensions: None,
-            placement: None,
-            op: BooleanOp::Unresolved,
-        }),
-        "SKETCH" => FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Unresolved,
-        }),
-        "EXTRACT_BODY" => FeatureDefinition::Operation(FeatureOperation::ExtractBody {
-            source: BodySelection::Unresolved,
-        }),
-        "MASTER SNAPSHOT BODY" => FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: BodySelection::Unresolved,
-        }),
-        "SKIN" | "THRU_CURVE" => FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::Loft,
-        }),
-        "THRU_CURVE_MESH" => FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::ThroughCurveMesh,
-        }),
-        "Studio Surface" => FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::FreeformSurface,
-        }),
-        "DRAFT" => FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::Draft,
-        }),
-        "CPROJ" => FeatureDefinition::Operation(FeatureOperation::ProjectedCurve {
-            source: PathRef::Unresolved("nx:unresolved".into()),
-            target_faces: FaceSelection::Unresolved,
-            direction: CurveProjectionDirection::State(CurveProjectionDirectionState::Unresolved),
-            bidirectional: None,
-        }),
-        "TRIMMED_SH" => FeatureDefinition::Operation(FeatureOperation::TrimSurface {
-            faces: FaceSelection::Unresolved,
-            tool: PathRef::Unresolved("nx:unresolved".into()),
-            keep: TrimRegion::Unresolved,
-        }),
-        "EXTRACT_FACE" => FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::ExtractFace,
-        }),
-        "COPY_FACE" => FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::CopyFace,
-        }),
-        "LINKED_FACE" => FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::LinkedFace,
-        }),
-        "FILL_HOLE" => FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::FillHole,
-        }),
-        "MOVE_FACE" => FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::MoveFace,
-        }),
-        "MOVE_OBJECT" => FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::MoveObject,
-        }),
-        "CYLINDER" => FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::Cylinder,
-        }),
-        "SYMBOLIC_THREAD" => symbolic_thread_feature_definition(),
-        "EXTEND_SHEET" => FeatureDefinition::Operation(FeatureOperation::ExtendSurface {
-            faces: FaceSelection::Unresolved,
-            distance: None,
-            method: cadmpeg_ir::features::surface_inputs::SurfaceExtension::Unresolved,
-        }),
+pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definition {
+    match kind {
+        "BLOCK" => Definition::Block(sources.block),
+        "UNITE" => unread_combine(FeatureBooleanKind::Unite),
+        "SUBTRACT" => unread_combine(FeatureBooleanKind::Subtract),
+        "INTERSECT" => unread_combine(FeatureBooleanKind::Intersect),
+        "DATUM_PLANE" | "EXTRACT_DATUM_PLANE" => Definition::Datum(DatumKind::Plane),
+        "DATUM_AXIS" | "EXTRACT_DATUM_AXIS" => Definition::Datum(DatumKind::Axis),
+        "POINT" => Definition::Datum(DatumKind::Point),
+        "DATUM_CSYS" => Definition::Datum(DatumKind::CoordinateSystem),
+        "BRIDGE_CURVE" => Definition::BridgeCurve,
+        "EXTRACT_BODY" => Definition::ExtractBody {
+            source: BodyOperand::Unread,
+        },
+        "MASTER SNAPSHOT BODY" => Definition::Snapshot,
+        "SKIN" | "THRU_CURVE" => Definition::Loft,
+        "THRU_CURVE_MESH" => Definition::CurveMesh,
+        "Studio Surface" => Definition::FreeformSurface,
+        "DRAFT" => Definition::Draft,
+        "CPROJ" => Definition::ProjectedCurve,
+        "TRIMMED_SH" => Definition::TrimSheet,
+        "EXTRACT_FACE" => Definition::ExtractFace,
+        "COPY_FACE" => Definition::CopyFace,
+        "LINKED_FACE" => Definition::LinkedFace(sources.wave_source),
+        "FILL_HOLE" => Definition::FillHole,
+        "MOVE_FACE" => Definition::MoveFace,
+        "MOVE_OBJECT" => Definition::MoveObject,
+        "CYLINDER" => Definition::Cylinder { mode: sources.mode },
+        "SYMBOLIC_THREAD" => Definition::SymbolicThread(SymbolicThread::default()),
+        "EXTEND_SHEET" | "ENLARGE" => Definition::ExtendSheet,
         "SIMPLE HOLE" | "CBORE_HOLE" | "CSUNK_HOLE" => {
-            let measured_chamfer = hole.chamfer;
-            let (template_kind, template_exit_kind, template_extent) = hole_template.map_or(
-                (
-                    if matches!(kind, "CBORE_HOLE" | "CSUNK_HOLE") {
-                        HoleKind::Unresolved(None)
-                    } else {
-                        HoleKind::Simple
-                    },
-                    None,
-                    None,
-                ),
-                |(form, extent, start_treatment, end_treatment)| {
-                    let kind = match start_treatment {
-                        crate::native::features::holes::SimpleHoleEndTreatment::Chamfer => {
-                            HoleKind::Unresolved(Some(HoleForm::Chamfer))
-                        }
-                        crate::native::features::holes::SimpleHoleEndTreatment::None => {
-                            match form {
-                                crate::native::features::holes::SimpleHoleForm::Simple => {
-                                    HoleKind::Simple
-                                }
-                                crate::native::features::holes::SimpleHoleForm::Counterbored => {
-                                    HoleKind::Unresolved(Some(HoleForm::Counterbore))
-                                }
-                                crate::native::features::holes::SimpleHoleForm::Countersunk => {
-                                    HoleKind::Unresolved(Some(HoleForm::Countersink))
-                                }
-                            }
-                        }
-                    };
-                    let exit_kind = match end_treatment {
-                        crate::native::features::holes::SimpleHoleEndTreatment::Chamfer => {
-                            Some(HoleKind::Unresolved(Some(HoleForm::Chamfer)))
-                        }
-                        crate::native::features::holes::SimpleHoleEndTreatment::None => None,
-                    };
-                    let extent = match extent {
-                        crate::native::features::holes::SimpleHoleExtent::Through => {
-                            Some(cadmpeg_ir::features::extents::LinearTermination::ThroughAll {})
-                        }
-                        crate::native::features::holes::SimpleHoleExtent::Blind => None,
-                    };
-                    (kind, exit_kind, extent)
-                },
-            );
-            let template_kind = match (
-                hole.counterbore,
-                matches!(
-                    &template_kind,
-                    HoleKind::Unresolved(Some(HoleForm::Counterbore))
-                        | HoleKind::PartialCounterbore(..)
-                ),
-            ) {
-                (Some(dimensions), true) => HoleKind::Counterbore {
-                    diameter: dimensions.diameter,
-                    depth: dimensions.depth,
-                },
-                _ => template_kind,
-            };
-            FeatureDefinition::Operation(FeatureOperation::Hole {
-                profile: None,
-                profile_filter: None,
-                face: None,
-                direction: None,
-                placements: Some(hole.placements).filter(|placements| !placements.is_empty()),
-                shape: cadmpeg_ir::features::holes::HoleShape::new(
-                    cadmpeg_ir::features::holes::HoleConstruction::Form {
-                        kind: match (measured_chamfer, hole_template) {
-                            (
-                                Some(chamfer),
-                                Some((
-                                    crate::native::features::holes::SimpleHoleForm::Simple,
-                                    crate::native::features::holes::SimpleHoleExtent::Through,
-                                    crate::native::features::holes::SimpleHoleEndTreatment::Chamfer,
-                                    crate::native::features::holes::SimpleHoleEndTreatment::Chamfer,
-                                )),
-                            ) => chamfer,
-                            _ => template_kind,
-                        },
-                        specification: None,
-                    },
-                    match (measured_chamfer, hole_template) {
-                        (
-                            Some(chamfer),
-                            Some((
-                                crate::native::features::holes::SimpleHoleForm::Simple,
-                                crate::native::features::holes::SimpleHoleExtent::Through,
-                                crate::native::features::holes::SimpleHoleEndTreatment::Chamfer,
-                                crate::native::features::holes::SimpleHoleEndTreatment::Chamfer,
-                            )),
-                        ) => Some(chamfer),
-                        _ => template_exit_kind,
-                    },
-                    hole.diameter.and_then(|diameter| {
-                        cadmpeg_ir::scalar::PositiveLength::try_from(diameter).ok()
-                    }),
-                )
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-
-                extent: hole.extent.or(template_extent),
-                bottom: None,
-                taper_angle: None,
-                allow_multi_profile_faces: None,
-            })
+            Definition::Hole(hole(kind, sources.payload_strings, sources.hole))
         }
-        "HOLE PACKAGE" => FeatureDefinition::Operation(FeatureOperation::Hole {
-            profile: None,
-            profile_filter: None,
-            face: None,
-            direction: None,
-            placements: Some(hole.placements).filter(|placements| !placements.is_empty()),
-            shape: cadmpeg_ir::features::holes::HoleShape::new(
-                cadmpeg_ir::features::holes::HoleConstruction::Form {
-                    kind: if hole.grouped_simple_through {
-                        hole.chamfer.unwrap_or(HoleKind::Simple)
-                    } else {
-                        HoleKind::Unresolved(None)
-                    },
-                    specification: None,
-                },
-                hole.grouped_simple_through
-                    .then_some(hole.chamfer)
-                    .flatten(),
-                hole.diameter.and_then(|diameter| {
-                    cadmpeg_ir::scalar::PositiveLength::try_from(diameter).ok()
-                }),
-            )
-            .map_err(cadmpeg_core::CodecError::malformed)?,
-
-            extent: hole
-                .grouped_simple_through
-                .then_some(cadmpeg_ir::features::extents::LinearTermination::ThroughAll {}),
-            bottom: None,
-            taper_angle: None,
-            allow_multi_profile_faces: None,
-        }),
-        "RIB" => FeatureDefinition::Operation(FeatureOperation::Rib {
-            construction: RibConstruction {
-                profile: None,
-                direction: None,
-                thickness: None,
-                side: None,
-                draft: RibDraft::Unresolved,
-            },
-            op: BooleanOp::Unresolved,
-        }),
-        "SHELL" => shell_feature_definition(),
-        "ENLARGE" => enlarge_feature_definition(),
-        "CHAMFER" => FeatureDefinition::Operation(FeatureOperation::Chamfer {
-            groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(
-                cadmpeg_ir::features::edge_treatments::ChamferGroup {
-                    edges: EdgeSelection::Unresolved,
-                    spec: ChamferSpec::Unresolved { form: None },
-                },
-            ),
-            flip_direction: false,
-        }),
-        "BLEND" => FeatureDefinition::Operation(FeatureOperation::Fillet {
-            groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(
-                cadmpeg_ir::features::edge_treatments::FilletGroup {
-                    edges: EdgeSelection::Unresolved,
-                    radius: RadiusSpec::Unresolved { form: None },
-                    tangency_weight: None,
-                },
-            ),
-        }),
-        "FACE_BLEND" => FeatureDefinition::Operation(FeatureOperation::FaceBlend {
-            operands: cadmpeg_ir::features::FaceBlendOperands::new(
-                FaceSelection::Unresolved,
-                FaceSelection::Unresolved,
-            )
-            .map_err(cadmpeg_core::CodecError::malformed)?,
-
-            radius: RadiusSpec::Unresolved { form: None },
-        }),
-        "SEW" => FeatureDefinition::Operation(FeatureOperation::SewBodies {
-            bodies: BodySelection::Unresolved
-                .try_into()
-                .map_err(CodecError::malformed)?,
-            gap_tolerance: None,
-        }),
-        "TRIM BODY" => FeatureDefinition::Operation(FeatureOperation::TrimBodies {
-            operands: cadmpeg_ir::features::TrimBodyOperands::new(
-                BodySelection::Unresolved,
-                BodySelection::Unresolved,
-            )
-            .map_err(cadmpeg_core::CodecError::malformed)?,
-
-            keep: BodyTrimSide::Unresolved,
-        }),
-        "EXTRUDE" => extrude_feature_definition(None, None, BooleanOp::Unresolved, &[]),
-        "OFFSET" => FeatureDefinition::Operation(FeatureOperation::OffsetSurface {
-            faces: FaceSelection::Unresolved,
+        "HOLE PACKAGE" => Definition::Hole(hole_package(sources.hole)),
+        "RIB" => Definition::Rib,
+        "SHELL" => Definition::Shell,
+        "CHAMFER" => Definition::Chamfer,
+        "SEW" => Definition::Sew {
+            bodies: BodyOperand::Unread,
+        },
+        "TRIM BODY" => Definition::TrimBody {
+            target: BodyOperand::Unread,
+            tools: BodyOperand::Unread,
+        },
+        "EXTRUDE" => Definition::Extrude(Extrude::default()),
+        "OFFSET" => Definition::Offset {
+            faces: FaceOperand::Unread,
             distance: None,
-        }),
-        "THICKEN_SHEET" => FeatureDefinition::Operation(FeatureOperation::thicken(
-            FaceSelection::Unresolved,
-            None,
-            None,
-        )),
+        },
+        "THICKEN_SHEET" => Definition::Thicken {
+            faces: FaceOperand::Unread,
+            thickness: None,
+            side: None,
+        },
         "Pattern Feature"
         | "Pattern Geometry"
         | "Geometry Instance"
         | "Multi Instance Output"
         | "IDENTICAL INSTANCE OUTPUT"
-        | "Instance Feature" => FeatureDefinition::Operation(FeatureOperation::Pattern {
-            seeds: Vec::new(),
-            pattern: PatternKind::UNRESOLVED,
-        }),
-        "ASSOCIATIVE_INTERSECTION" | "Intersection Curve" => {
-            FeatureDefinition::Operation(FeatureOperation::SectionShape {
-                operands: cadmpeg_ir::features::SectionOperands::new(
-                    BodySelection::Unresolved,
-                    BodySelection::Unresolved,
-                )
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-
-                approximate: None,
-            })
-        }
-        _ => FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: kind.into(),
-            parameters: native_parameters,
-        }),
-    })
-}
-
-/// Project a BREP operation as direct stored geometry when its result bodies
-/// are resolved. A BREP record carries boundary representation rather than a
-/// replayable parametric construction; without a closed result-body relation,
-/// retaining the native definition preserves the unresolved history edge.
-pub(super) fn brep_feature_definition(outputs: &[BodyId]) -> Option<FeatureDefinition> {
-    if !super::all_distinct(outputs) {
-        return None;
+        | "Instance Feature" => Definition::Pattern,
+        "CPROJ_CMB" => Definition::CombinedProjection {
+            parameters: sources.native_parameters,
+        },
+        "ASSOCIATIVE_INTERSECTION" | "Intersection Curve" => Definition::IntersectionCurve,
+        _ => Definition::Native {
+            parameters: sources.native_parameters,
+        },
     }
-    (!outputs.is_empty()).then_some(FeatureDefinition::Operation(
-        FeatureOperation::StoredGeometry {},
-    ))
 }
 
-/// Preserve a SHELL operation as a typed neutral family while its construction roles remain
-/// unresolved. The operation label identifies the family, but does not assign bodies, opening
-/// faces, thickness, side, offset mode, corner join, or intersection policy.
-pub(super) fn shell_feature_definition() -> FeatureDefinition {
-    FeatureDefinition::Operation(FeatureOperation::Shell {
-        bodies: None,
-        removed_faces: FaceSelection::Unresolved,
-        thickness: None,
-        outward: None,
-        mode: None,
-        join: None,
-        resolve_intersections: None,
-        allow_self_intersections: None,
-    })
+const fn unread_combine(kind: FeatureBooleanKind) -> Definition {
+    Definition::Combine {
+        kind,
+        target: BodyOperand::Unread,
+        tools: BodyOperand::Unread,
+    }
 }
 
-/// Preserve an ENLARGE operation as a typed surface-extension family while its selected faces,
-/// extension law, and extent remain unresolved.
-pub(super) fn enlarge_feature_definition() -> FeatureDefinition {
-    FeatureDefinition::Operation(FeatureOperation::ExtendSurface {
-        faces: FaceSelection::Unresolved,
-        distance: None,
-        method: SurfaceExtension::Unresolved,
-    })
+/// A hole whose payload template states its form, extent and end treatments.
+fn hole(kind: &str, payload_strings: &[&str], measured: HoleProjection) -> Hole {
+    let template = unique_simple_hole_template(payload_strings);
+    let head = match template {
+        Some((SimpleHoleForm::Simple, ..)) => HoleHead::Plain,
+        Some((SimpleHoleForm::Counterbored, ..)) => HoleHead::Counterbore(measured.counterbore),
+        Some((SimpleHoleForm::Countersunk, ..)) => HoleHead::Countersink,
+        None if matches!(kind, "CBORE_HOLE" | "CSUNK_HOLE") => HoleHead::Unread,
+        None => HoleHead::Plain,
+    };
+    let measured_chamfer = match template {
+        Some((
+            SimpleHoleForm::Simple,
+            SimpleHoleExtent::Through,
+            SimpleHoleEndTreatment::Chamfer,
+            SimpleHoleEndTreatment::Chamfer,
+        )) => measured.chamfer,
+        _ => None,
+    };
+    let chamfer = |treatment| match treatment {
+        SimpleHoleEndTreatment::Chamfer => {
+            Some(measured_chamfer.map_or(HoleChamfer::Unread, HoleChamfer::Measured))
+        }
+        SimpleHoleEndTreatment::None => None,
+    };
+    let through = matches!(template, Some((_, SimpleHoleExtent::Through, _, _)));
+    Hole {
+        head,
+        near_chamfer: template.and_then(|(_, _, start, _)| chamfer(start)),
+        far_chamfer: template.and_then(|(_, _, _, end)| chamfer(end)),
+        diameter: measured
+            .diameter
+            .and_then(|diameter| PositiveLength::try_from(diameter).ok()),
+        extent: measured
+            .blind_depth
+            .map(HoleExtent::Blind)
+            .or_else(|| through.then_some(HoleExtent::Through)),
+        positions: measured.positions,
+    }
 }
 
-/// Preserve a `SYMBOLIC_THREAD` operation as a cosmetic-thread family while its cylindrical face,
-/// nominal diameter, and axial extent remain unresolved.
-pub(super) fn symbolic_thread_feature_definition() -> FeatureDefinition {
-    FeatureDefinition::Operation(FeatureOperation::CosmeticThread {
-        face: FaceSelection::Unresolved,
-        diameter: None,
-        extent: None,
-        standard: None,
-        designation: None,
-        pitch: None,
-        modeled: None,
-    })
+/// A hole package. Its construction group holds plain through holes.
+fn hole_package(measured: HoleProjection) -> Hole {
+    let grouped = measured.grouped_simple_through;
+    let chamfer = measured
+        .chamfer
+        .filter(|_| grouped)
+        .map(HoleChamfer::Measured);
+    Hole {
+        head: if grouped {
+            HoleHead::Plain
+        } else {
+            HoleHead::Unread
+        },
+        near_chamfer: chamfer,
+        far_chamfer: chamfer,
+        diameter: measured
+            .diameter
+            .and_then(|diameter| PositiveLength::try_from(diameter).ok()),
+        extent: grouped.then_some(HoleExtent::Through),
+        positions: measured.positions,
+    }
+}
+
+/// Stored boundary geometry whose result bodies are resolved. A BREP record
+/// carries boundary representation rather than a replayable construction;
+/// without a closed result-body relation it is not typed.
+pub(super) fn stored_brep_definition(outputs: &[BodyId]) -> Option<Definition> {
+    (!outputs.is_empty() && super::all_distinct(outputs)).then_some(Definition::StoredBrep)
 }
 
 /// The last expression of each identity.
@@ -1710,15 +1370,15 @@ pub(super) struct HolePackageProjection {
     pub(super) internal_operations: BTreeSet<String>,
     pub(super) outputs: BTreeMap<String, Vec<BodyId>>,
     pub(super) diameters: BTreeMap<String, Length>,
-    pub(super) chamfers: BTreeMap<String, HoleKind>,
-    pub(super) placements: BTreeMap<String, Vec<HolePlacement>>,
+    pub(super) chamfers: BTreeMap<String, ChamferSize>,
+    pub(super) placements: BTreeMap<String, Vec<HolePosition>>,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct HolePackageSources<'a> {
     pub(super) outputs: &'a BTreeMap<String, Vec<BodyId>>,
     pub(super) diameters: &'a BTreeMap<String, Length>,
-    pub(super) chamfers: &'a BTreeMap<String, HoleKind>,
+    pub(super) chamfers: &'a BTreeMap<String, ChamferSize>,
 }
 
 pub(super) fn hole_package_projection(
@@ -1756,7 +1416,7 @@ pub(super) fn hole_package_projection(
     }
     let solid_bodies = SolidBodyIndex::new(ir);
     let carriers = CarrierIndex::new(ir);
-    let mut axis_placements = BTreeMap::<&BodyId, Vec<HolePlacement>>::new();
+    let mut axis_placements = BTreeMap::<&BodyId, Vec<HolePosition>>::new();
     let mut projection = HolePackageProjection::default();
     for use_ in uses {
         if uses_per_operation.get(use_.operation_label.as_str()) != Some(&1)
@@ -1898,8 +1558,8 @@ pub(super) fn hole_package_projection(
 pub(super) struct HoleBodyProjection {
     pub(super) outputs: BTreeMap<String, Vec<BodyId>>,
     pub(super) diameters: BTreeMap<String, Length>,
-    pub(super) blind_depths: BTreeMap<String, cadmpeg_ir::scalar::NonZeroLength>,
-    pub(super) counterbores: BTreeMap<String, CounterboreDimensions>,
+    pub(super) blind_depths: BTreeMap<String, NonZeroLength>,
+    pub(super) counterbores: BTreeMap<String, Counterbore>,
 }
 
 fn hole_templates_per_operation(
@@ -2003,12 +1663,12 @@ pub(super) fn counterbore_body_projection(
         };
         diameters.insert(operation.clone(), diameter);
         let (Some(diameter), Some(depth)) = (
-            cadmpeg_ir::scalar::PositiveLength::new(witness.counterbore_radius * 2.0),
-            cadmpeg_ir::scalar::PositiveLength::new(witness.depth),
+            PositiveLength::new(witness.counterbore_radius * 2.0),
+            PositiveLength::new(witness.depth),
         ) else {
             return Ok(None);
         };
-        counterbores.insert(operation.clone(), CounterboreDimensions { diameter, depth });
+        counterbores.insert(operation.clone(), Counterbore { diameter, depth });
     }
     Ok(Some(HoleBodyProjection {
         outputs: projected_outputs,
@@ -2044,7 +1704,7 @@ pub(super) fn blind_hole_body_projection(
         insert_hole_output_body(&mut projected_outputs, operation, &body);
         let diameter = Length::new(witness.bore_radius * 2.0)?;
         diameters.insert(operation.clone(), diameter);
-        let depth = cadmpeg_ir::scalar::NonZeroLength::new(witness.depth)?;
+        let depth = NonZeroLength::new(witness.depth)?;
         blind_depths.insert(operation.clone(), depth);
     }
     Some(HoleBodyProjection {
@@ -2063,7 +1723,7 @@ pub(super) fn hole_axis_placements_for_operations(
     ir: &CadIr,
     operations: &[String],
     outputs: &BTreeMap<String, Vec<BodyId>>,
-) -> BTreeMap<String, HolePlacement> {
+) -> BTreeMap<String, HolePosition> {
     if operations.is_empty() || !hole_operations_are_unique(operations) {
         return BTreeMap::new();
     }
@@ -2093,7 +1753,7 @@ pub(super) fn counterbore_axis_placements_for_operations(
     ir: &CadIr,
     operations: &[String],
     outputs: &BTreeMap<String, Vec<BodyId>>,
-) -> Result<BTreeMap<String, HolePlacement>, CodecError> {
+) -> Result<BTreeMap<String, HolePosition>, CodecError> {
     if operations.is_empty() || !hole_operations_are_unique(operations) {
         return Ok(BTreeMap::new());
     }
@@ -2117,14 +1777,14 @@ pub(super) fn counterbore_axis_placements_for_operations(
             return Ok(BTreeMap::new());
         };
         let (Some(point), Some(direction)) = (
-            cadmpeg_ir::features::geometry::FinitePoint3::new(witness.line_origin),
-            cadmpeg_ir::features::geometry::FeatureDirection3::new(witness.axis),
+            FinitePoint3::new(witness.line_origin),
+            FeatureDirection3::new(witness.axis),
         ) else {
             return Ok(BTreeMap::new());
         };
         placements.insert(
             operation.clone(),
-            HolePlacement::Axis {
+            HolePosition::Axis {
                 origin: point,
                 axis: direction,
             },
@@ -2137,7 +1797,7 @@ pub(super) fn blind_hole_axis_placements_for_operations(
     ir: &CadIr,
     operations: &[String],
     outputs: &BTreeMap<String, Vec<BodyId>>,
-) -> BTreeMap<String, HolePlacement> {
+) -> BTreeMap<String, HolePosition> {
     if operations.is_empty() || !hole_operations_are_unique(operations) {
         return BTreeMap::new();
     }
@@ -2161,14 +1821,14 @@ pub(super) fn blind_hole_axis_placements_for_operations(
             return BTreeMap::new();
         };
         let (Some(point), Some(direction)) = (
-            cadmpeg_ir::features::geometry::FinitePoint3::new(witness.position),
-            cadmpeg_ir::features::geometry::FeatureDirection3::new(witness.direction),
+            FinitePoint3::new(witness.position),
+            FeatureDirection3::new(witness.direction),
         ) else {
             return BTreeMap::new();
         };
         placements.insert(
             operation.clone(),
-            HolePlacement::Directed {
+            HolePosition::Directed {
                 position: point,
                 direction,
             },
@@ -2182,7 +1842,7 @@ pub(super) fn hole_axis_placements_for_body(
     solid_bodies: &SolidBodyIndex<'_>,
     carriers: &CarrierIndex<'_>,
     body: &BodyId,
-) -> Vec<HolePlacement> {
+) -> Vec<HolePosition> {
     let Some(body_faces) = solid_bodies.connected_solid_body_faces(body) else {
         return Vec::new();
     };
@@ -2212,21 +1872,19 @@ pub(super) fn hole_axis_placements_for_body(
             origin.y - axial_offset * axis.y,
             origin.z - axial_offset * axis.z,
         );
-        let (Some(origin), Some(axis)) = (
-            cadmpeg_ir::features::geometry::FinitePoint3::new(origin),
-            cadmpeg_ir::features::geometry::FeatureDirection3::new(axis),
-        ) else {
+        let (Some(origin), Some(axis)) = (FinitePoint3::new(origin), FeatureDirection3::new(axis))
+        else {
             return Vec::new();
         };
 
-        placements.push(HolePlacement::Axis { origin, axis });
+        placements.push(HolePosition::Axis { origin, axis });
     }
     placements.sort_by_key(hole_placement_key);
     placements
 }
 
-pub(super) fn hole_placement_key(placement: &HolePlacement) -> [u64; 6] {
-    let HolePlacement::Axis { origin, axis } = placement else {
+pub(super) fn hole_placement_key(placement: &HolePosition) -> [u64; 6] {
+    let HolePosition::Axis { origin, axis } = placement else {
         return [0; 6];
     };
     [
@@ -2809,7 +2467,7 @@ pub(super) fn simple_hole_chamfers(
     ir: &CadIr,
     templates: &[crate::native::features::holes::FeatureSimpleHoleTemplate],
     outputs: &BTreeMap<String, Vec<BodyId>>,
-) -> Result<BTreeMap<String, HoleKind>, CodecError> {
+) -> Result<BTreeMap<String, ChamferSize>, CodecError> {
     let templates_per_operation = hole_templates_per_operation(templates);
     let mut operations = Vec::new();
     for template in templates {
@@ -2970,16 +2628,12 @@ pub(super) fn simple_hole_chamfers(
             return Ok(BTreeMap::new());
         };
         let (Some(diameter), Some(angle)) = (
-            cadmpeg_ir::scalar::PositiveLength::new(
-                2.0 * outer_radii.iter().sum::<f64>() / radius_count,
-            ),
-            cadmpeg_ir::scalar::InteriorAngle::new(
-                included_angles.iter().sum::<f64>() / angle_count,
-            ),
+            PositiveLength::new(2.0 * outer_radii.iter().sum::<f64>() / radius_count),
+            InteriorAngle::new(included_angles.iter().sum::<f64>() / angle_count),
         ) else {
             return Ok(BTreeMap::new());
         };
-        let treatment = HoleKind::Chamfer { diameter, angle };
+        let treatment = ChamferSize { diameter, angle };
         for operation in operations {
             treatments.insert(operation, treatment);
         }

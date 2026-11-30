@@ -20,6 +20,7 @@ fn typed_reference_walk_ignores_id_shaped_plain_strings() {
         label: None,
         description: None,
         part_number: None,
+        title: None,
         bom_properties: std::collections::BTreeMap::new(),
         bodies: vec![target.clone()],
         native_ref: None,
@@ -27,6 +28,7 @@ fn typed_reference_walk_ignores_id_shaped_plain_strings() {
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
         units: None,
+        unstated: None,
     });
 
     let mut references = Vec::new();
@@ -223,6 +225,7 @@ fn borrowed_reference_walk_refuses_at_the_depth_limit() {
         label: None,
         description: None,
         part_number: None,
+        title: None,
         bom_properties: std::collections::BTreeMap::new(),
         bodies: vec!["test:model:body#target".try_into().unwrap()],
         native_ref: None,
@@ -230,6 +233,7 @@ fn borrowed_reference_walk_refuses_at_the_depth_limit() {
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
         units: None,
+        unstated: None,
     };
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();

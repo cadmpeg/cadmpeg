@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Length, angle, vector, and parameter-literal parse/format helpers.
 
-use cadmpeg_ir::features::direct_edit::FaceMotion;
-use cadmpeg_ir::features::edge_treatments::ChamferSpec;
 use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::parameters::{DimensionDisplay, ParameterValue};
-use cadmpeg_ir::features::patterns::PatternTransform;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, InteriorAngle, Length, PositiveAngle, PositiveLength};
 
@@ -16,7 +12,7 @@ const EPS_LITERALS_PARSE_LENGTH_MM_E6: f64 = 1.0e-6;
 const EPS_LITERALS_PARSE_LENGTH_MM_E7: f64 = 1.0e-7;
 const EPS_LITERALS_FORMAT_F64_LITERAL_E6: f64 = 1.0e-6;
 
-pub(super) fn valid_plane_frame(normal: Vector3, u_axis: Vector3) -> bool {
+pub(crate) fn valid_plane_frame(normal: Vector3, u_axis: Vector3) -> bool {
     let normal_length = normal.norm();
     let u_length = u_axis.norm();
     normal_length.is_finite()
@@ -26,7 +22,7 @@ pub(super) fn valid_plane_frame(normal: Vector3, u_axis: Vector3) -> bool {
         && normal.dot(u_axis).abs() <= EPS_LITERALS_VALID_PLANE_FRAME_E9 * normal_length * u_length
 }
 
-pub(super) fn valid_direction(direction: Vector3) -> bool {
+pub(crate) fn valid_direction(direction: Vector3) -> bool {
     direction.norm().is_finite() && direction.norm() > f64::EPSILON
 }
 
@@ -137,7 +133,7 @@ pub(crate) fn format_angle_rad(value: Angle) -> String {
     format!("{}rad", finite_literal(value.get()))
 }
 
-pub(super) fn format_f64_literal(value: FiniteReal) -> String {
+pub(crate) fn format_f64_literal(value: FiniteReal) -> String {
     finite_literal(value.get())
 }
 
@@ -329,48 +325,6 @@ fn strip_radius_modifier(expression: &str) -> Option<&str> {
     expression
         .strip_prefix("<MOD-RHO>")
         .or_else(|| expression.strip_prefix("&lt;MOD-RHO&gt;"))
-}
-
-pub(super) fn parse_neutral_parameter_literal(
-    feature: &cadmpeg_ir::features::Feature,
-    name: &str,
-    expression: &str,
-) -> Option<ParameterValue> {
-    let positional_length = match name {
-        "D1" => matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(
-                FeatureOperation::Extrude { .. }
-                    | FeatureOperation::Fillet { .. }
-                    | FeatureOperation::Chamfer { .. }
-                    | FeatureOperation::Shell { .. }
-                    | FeatureOperation::Thicken { .. }
-                    | FeatureOperation::DatumOffsetPlane { .. }
-                    | FeatureOperation::MoveFace {
-                        motion: FaceMotion::Offset { .. } | FaceMotion::Translate { .. },
-                        ..
-                    }
-            )
-        ),
-        "D2" => matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. })
-                if groups.iter().any(|group| matches!(group.spec, ChamferSpec::TwoDistances { .. }))
-        ),
-        "D3" => matches!(&(feature.evaluation.definition()),
-            FeatureDefinition::Operation(FeatureOperation::Pattern {
-                pattern: admitted_pattern,
-                ..
-            }) if matches!(admitted_pattern.definition(), PatternTransform::Linear { .. } | PatternTransform::CurveDriven { .. })
-        ),
-        _ => false,
-    };
-    if positional_length {
-        return parse_positive_dimension_length_mm(expression)
-            .map(Length::from)
-            .map(ParameterValue::Length);
-    }
-    parse_parameter_literal(expression)
 }
 
 pub(crate) fn format_parameter_value(value: &ParameterValue) -> String {

@@ -119,6 +119,8 @@
           }
         }
       ],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -367,9 +369,23 @@
         ]
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -580,7 +596,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -676,18 +692,7 @@
     },
     "codec_digests": {
       "brep_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_configuration_feature_states_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_configuration_parameter_values_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_linear_tolerance_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_native_configuration_sha256": "609f15b8532c19ff5da703897d24d8e29aedcaba23d099a07e68cc49cbb8129c",
-      "sldprt_native_history_sha256": "ddb04a031e60fc450bd8957cb90ee34fb6d086b3f345393623df4339cc15d63a",
-      "sldprt_native_parameter_sha256": "1269173203e9b534703f9d9bdd7ab433dbd9e1ebe660d240782ee509b6ec3898",
-      "sldprt_native_sketch_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-      "sldprt_neutral_configuration_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_feature_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_parameter_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_sketch_constraint_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_sketch_local_sha256": "<elided: digest over tolerantly compared geometry>"
+      "sldprt_linear_tolerance_local_sha256": "<elided: digest over tolerantly compared geometry>"
     },
     "content_digest": "<elided: digest over tolerantly compared geometry>",
     "decode_digest": "d9dc00a8be70342bd733833ce1f5fa6a7b93c0a2563a8f4cd847e9be5c12f112",

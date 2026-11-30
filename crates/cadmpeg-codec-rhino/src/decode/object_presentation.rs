@@ -209,7 +209,6 @@ pub(super) fn state(
             appearance,
             precedence: None,
             source_entity_id: None,
-            object_type: None,
             visible: display.visible,
             channels: BTreeMap::new(),
             native_ref: None,

@@ -5,6 +5,7 @@ use super::super::holes::placement::ExtrusionSpan;
 use super::super::sketch::intersect::{section_point_in_model, section_xyz_in_model};
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
 use crate::decode::analytic::planes::valid_positive_nurbs_curve;
+use crate::decode::section::SectionGeometry;
 use crate::vecmath::normalize;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -14,7 +15,6 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
 
 const EPS_TABULATED_ENDPOINT_ROUNDING: f64 = 1e-4;
 const EPS_TABULATED_FRAME_EXACT: f64 = 1.0e-9;
@@ -78,10 +78,10 @@ fn saved_spline_record(
 
 pub(in super::super) fn extruded_geometry_surface(
     transform: &crate::placement::FeatureSectionTransform,
-    geometry: &SketchGeometry,
+    geometry: &SectionGeometry,
 ) -> Option<SurfaceGeometry> {
-    match geometry.definition() {
-        SketchGeometryDefinition::Line { start, end } => {
+    match geometry {
+        SectionGeometry::Line { start, end } => {
             let start = section_point_in_model(transform, [start.u, start.v]);
             let end = section_point_in_model(transform, [end.u, end.v]);
             let line = normalize(std::array::from_fn(|axis| end[axis] - start[axis]))?;
@@ -98,8 +98,8 @@ pub(in super::super) fn extruded_geometry_surface(
                 .ok()?,
             )))
         }
-        SketchGeometryDefinition::Arc { center, radius, .. }
-        | SketchGeometryDefinition::Circle { center, radius } => {
+        SectionGeometry::Arc { center, radius, .. }
+        | SectionGeometry::Circle { center, radius } => {
             let center = section_point_in_model(transform, [center.u, center.v]);
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
@@ -419,7 +419,7 @@ pub(in super::super) fn saved_spline_sketch_geometry(
     ctx: &DecodeContext<'_>,
     spline: &crate::feature::definitions::FeatureSavedSpline,
     refusal: &mut crate::lane_refusal::LaneRefusals,
-) -> Result<Option<SketchGeometry>, CodecError> {
+) -> Result<Option<SectionGeometry>, CodecError> {
     if let Some((subject, z)) = saved_spline_off_plane_input(spline) {
         refusal.note(
             format_args!("{} sketch geometry record", saved_spline_record(spline)),
@@ -466,7 +466,7 @@ pub(in super::super) fn saved_spline_sketch_geometry(
         poles,
         nurbs.periodic(),
     ) {
-        Ok(pcurve) => Ok(Some(SketchGeometry::nurbs(pcurve))),
+        Ok(pcurve) => Ok(Some(SectionGeometry::Nurbs { curve: pcurve })),
         Err(error) => {
             refusal.note(
                 format_args!("{} sketch geometry record", saved_spline_record(spline)),
@@ -736,13 +736,13 @@ pub(in super::super) fn extruded_nurbs_surface(
     }
 }
 
-pub(super) fn sketch_nurbs_curve(geometry: &SketchGeometry) -> Option<NurbsCurve> {
+pub(super) fn sketch_nurbs_curve(geometry: &SectionGeometry) -> Option<NurbsCurve> {
     use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::nurbs::{NurbsPoles3, WeightedPole3};
     use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
     use cadmpeg_ir::scalar::FiniteReal;
 
-    let SketchGeometryDefinition::Nurbs { curve } = geometry.definition() else {
+    let SectionGeometry::Nurbs { curve } = geometry else {
         return None;
     };
     let knots = curve.knots().clone();
@@ -772,7 +772,7 @@ pub(super) fn sketch_nurbs_curve(geometry: &SketchGeometry) -> Option<NurbsCurve
 }
 
 pub(super) fn oriented_sketch_nurbs_curve(
-    geometry: &SketchGeometry,
+    geometry: &SectionGeometry,
     reversed: bool,
 ) -> Option<NurbsCurve> {
     let mut nurbs = sketch_nurbs_curve(geometry)?;
@@ -786,7 +786,7 @@ pub(super) fn oriented_sketch_nurbs_curve(
 }
 
 pub(super) fn sketch_nurbs_pcurve(
-    geometry: &SketchGeometry,
+    geometry: &SectionGeometry,
     reversed: bool,
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
@@ -831,7 +831,7 @@ pub(super) fn sketch_nurbs_pcurve(
 
 pub(in super::super) fn extrusion_brep_side_surface(
     transform: &crate::placement::FeatureSectionTransform,
-    geometry: &SketchGeometry,
+    geometry: &SectionGeometry,
     reversed: bool,
     endpoints: [[f64; 2]; 2],
     span: ExtrusionSpan,
@@ -839,10 +839,7 @@ pub(in super::super) fn extrusion_brep_side_surface(
 ) -> Option<SurfaceGeometry> {
     let [start, end] = endpoints;
 
-    if matches!(
-        geometry.definition(),
-        SketchGeometryDefinition::Nurbs { .. }
-    ) {
+    if matches!(geometry, SectionGeometry::Nurbs { .. }) {
         let directrix = oriented_sketch_nurbs_curve(geometry, reversed)?;
         let lower_translation = transform.normal().map(|value| value * span.lower());
         let sweep = transform
@@ -856,19 +853,17 @@ pub(in super::super) fn extrusion_brep_side_surface(
             surface,
         )));
     }
-    let surface = match geometry.definition() {
-        SketchGeometryDefinition::Line { .. } => {
-            let Ok(line) = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start[0], start[1]),
-                end: Point2::new(end[0], end[1]),
-            }) else {
+    match geometry {
+        SectionGeometry::Line { .. } => {
+            let Ok(line) =
+                SectionGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))
+            else {
                 return None;
             };
             extruded_geometry_surface(transform, &line)
         }
         _ => extruded_geometry_surface(transform, geometry),
-    };
-    surface
+    }
 }
 
 pub(in super::super) fn signed_unit_chart(
@@ -1177,10 +1172,10 @@ mod tests {
         extruded_nurbs_surface, oriented_sketch_nurbs_curve, placed_section_nurbs,
         signed_unit_chart, translated_nurbs_curve,
     };
+    use crate::decode::section::SectionGeometry;
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::math::{Point2, Point3};
-    use cadmpeg_ir::sketches::SketchGeometry;
 
     #[test]
     fn interpolation_dense_solver_solves_two_row_system() {
@@ -1197,8 +1192,8 @@ mod tests {
     fn reversed_sketch_nurbs_keeps_finite_knots_when_endpoint_sum_overflows() {
         let lower = 9.0e307;
         let upper = f64::MAX;
-        let geometry = SketchGeometry::nurbs(
-            PcurveNurbs::from_lanes(
+        let geometry = SectionGeometry::Nurbs {
+            curve: PcurveNurbs::from_lanes(
                 1,
                 vec![lower, lower, upper, upper],
                 vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
@@ -1206,7 +1201,7 @@ mod tests {
                 false,
             )
             .expect("wide finite sketch NURBS"),
-        );
+        };
         let reversed =
             oriented_sketch_nurbs_curve(&geometry, true).expect("finite reversed sketch NURBS");
         assert_eq!(reversed.knots().as_slice(), [lower, lower, upper, upper]);

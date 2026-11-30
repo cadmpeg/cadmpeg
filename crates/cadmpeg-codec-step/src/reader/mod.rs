@@ -55,11 +55,9 @@ mod validation;
 pub(crate) enum Packaging {
     /// A bare ISO 10303-21 exchange.
     Bare,
-    /// A ZIP-packaged exchange and its selected root entry.
-    Zip {
-        entry_count: usize,
-        root_data_offset: u64,
-    },
+    /// A ZIP-packaged exchange. The archive root and the container kind are
+    /// the packaging facts the exchange states.
+    Zip,
 }
 
 #[derive(Clone, Copy)]
@@ -70,11 +68,7 @@ enum DecodeMode {
 
 impl Packaging {
     fn add_source_attributes(self, attributes: &mut BTreeMap<NonBlankString, String>) {
-        let Self::Zip {
-            entry_count,
-            root_data_offset,
-        } = self
-        else {
+        let Self::Zip = self else {
             return;
         };
         attributes.insert(
@@ -84,14 +78,6 @@ impl Packaging {
         attributes.insert(
             cadmpeg_core::nonblank_literal!("archive_root"),
             crate::archive::ROOT_NAME.into(),
-        );
-        attributes.insert(
-            cadmpeg_core::nonblank_literal!("archive_entries"),
-            entry_count.to_string(),
-        );
-        attributes.insert(
-            cadmpeg_core::nonblank_literal!("archive_root_data_offset"),
-            root_data_offset.to_string(),
         );
     }
 }
@@ -163,7 +149,10 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
         let mut body = DecodeBody::new(if ctx.container_only() {
             cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {}
         } else {
-            cadmpeg_ir::report::decode::DecodeTransfer::full(false)
+            cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                false,
+            )
         });
         body.coverage
             .record(crate::coverage::DATA_SECTIONS, exchange.data().len());
@@ -520,7 +509,10 @@ fn decode_exchange_mode(
         || !session.ir.geometry.bodies.is_empty()
         || !session.ir.model.tessellations.is_empty()
     {
-        session.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::full(true);
+        session.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        );
     }
 
     // Keep the established report order while every pass contributes through

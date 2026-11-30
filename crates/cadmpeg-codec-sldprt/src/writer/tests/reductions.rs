@@ -367,15 +367,17 @@ fn pmi_added_to_a_native_part_is_named_on_the_patched_path() {
     assert!(decoded.ir().model.pmi.is_empty());
     let id = "sldprt:model:pmi#added";
     decoded.ir_mut().model.pmi.push(cadmpeg_ir::PmiAnnotation {
+        unstated: None,
         id: cadmpeg_ir::ids::PmiId::mint(id).unwrap(),
         name: Some("datum A".into()),
         visible: None,
-        targets: vec![cadmpeg_ir::PmiTarget::ShapeAspect {
-            source_id: cadmpeg_core::text::NonBlankString::new("F1").unwrap(),
-        }
+        targets: vec![cadmpeg_ir::PmiTarget::unresolved(
+            cadmpeg_ir::codec_id!("sldprt"),
+            cadmpeg_core::text::NonBlankString::new("F1").unwrap(),
+        )
         .into()],
         definition: cadmpeg_ir::PmiDefinition::Datum {
-            identification: "A".into(),
+            identification: cadmpeg_core::text::NonBlankString::new("A"),
         },
         native_ref: None,
         native_options: cadmpeg_ir::design::options::NativeOptions::new(),

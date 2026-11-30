@@ -22,7 +22,7 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LimitOffset, NativeOptions, SolidOutput, SymmetricMeasure,
     Targets,
 };
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
 use cadmpeg_ir::features as v10;
 use cadmpeg_ir::features::datums::DatumPlaneReference;
 use cadmpeg_ir::features::geometry::FinitePoint3;
@@ -152,7 +152,7 @@ pub(super) fn thin(
     }
     match &mut extrude.output.boolean {
         Some(Boolean::Apply { targets: scope, .. }) => {
-            *scope = targets(source, "defaultScope", "booleanScope")?;
+            *scope = Some(targets(source, "defaultScope", "booleanScope")?);
         }
         Some(Boolean::NewBody) => source.usage.account(&["defaultScope", "booleanScope"]),
         _ => {}
@@ -322,7 +322,7 @@ fn boolean(source: &Source<'_>) -> SourceMapping<Boolean> {
     };
     Ok(Boolean::Apply {
         op,
-        targets: targets(source, "defaultScope", "booleanScope")?,
+        targets: Some(targets(source, "defaultScope", "booleanScope")?),
     })
 }
 
@@ -330,19 +330,19 @@ fn targets(
     source: &Source<'_>,
     default: &'static str,
     key: &'static str,
-) -> SourceMapping<Option<Targets>> {
+) -> SourceMapping<Targets> {
     if source.flag(default)? || features::parameter(source.record, default).is_err() {
         source.usage.account(&[key]);
-        return Ok(Some(Targets::All));
+        return Ok(Targets::All);
     }
     let Ok(parameter) = features::parameter(source.record, key) else {
-        return Ok(None);
+        return Ok(Targets::unread(Anchor::Input));
     };
     let ids = picks::ids(source, key)?;
     if ids.is_empty() && crate::reader::query::has_unresolved_ids(parameter) {
-        return Ok(None);
+        return Ok(Targets::unread(Anchor::Input));
     }
-    Ok(Some(Targets::Selected(picks::named_ids(ids)?)))
+    Ok(Targets::Selected(picks::named_ids(ids)?))
 }
 
 fn source_profile(
@@ -622,7 +622,11 @@ fn extrude(
             }
             Some("ADD") => Boolean::Apply {
                 op: BooleanOp::Join,
-                targets: targets(source, "defaultSurfaceScope", "booleanSurfaceScope")?,
+                targets: Some(targets(
+                    source,
+                    "defaultSurfaceScope",
+                    "booleanSurfaceScope",
+                )?),
             },
             _ => return Err("surfaceOperationType does not name a supported operation".into()),
         }

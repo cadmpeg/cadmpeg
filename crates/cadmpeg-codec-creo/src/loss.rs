@@ -240,10 +240,13 @@ pub(crate) enum CreoLossCode {
     /// and leaves the features of a dependency cycle in storage order; the
     /// edge is dropped.
     FeatureRegenerationParentDropped,
+    /// A feature builds on a feature that the stored order puts after it; the
+    /// design states the order and not the dependency.
+    FeatureParentAfterFeature,
     /// Typed history features retain an explicitly unresolved construction.
     FeatureConstructionUnresolved,
-    /// Parameters that hold a parameter the decoder resolved as their
-    /// dependency as text, or omit it, and state no dependency on it.
+    /// Parameters whose text names a parameter that closes a cycle of their
+    /// relation, and that state no dependency on it.
     DesignParameterReferenceAsText,
     /// Declared section segment rows did not decode.
     SectionSegmentMissing,
@@ -437,6 +440,7 @@ impl CreoLossCode {
             Self::FeatureNativeSemantics => "feature.native-semantics",
             Self::FeatureStateSelectionUnresolved => "feature.state-selection-unresolved",
             Self::FeatureRegenerationParentDropped => "feature.regeneration-parent-dropped",
+            Self::FeatureParentAfterFeature => "feature.parent-after-feature",
             Self::FeatureConstructionUnresolved => "feature.construction-unresolved",
             Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::SectionSegmentMissing => "section.segment-missing",
@@ -584,6 +588,7 @@ impl CreoLossCode {
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
             | Self::FeatureRegenerationParentDropped
+            | Self::FeatureParentAfterFeature
             | Self::FeatureConstructionUnresolved
             | Self::SectionSegmentMissing
             | Self::SectionRelationMissing
@@ -731,6 +736,7 @@ impl CreoLossCode {
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
             | Self::FeatureRegenerationParentDropped
+            | Self::FeatureParentAfterFeature
             | Self::FeatureConstructionUnresolved
             | Self::SectionSegmentMissing
             | Self::SectionRelationMissing
@@ -929,6 +935,7 @@ mod tests {
                 "feature.native-semantics",
                 "feature.state-selection-unresolved",
                 "feature.regeneration-parent-dropped",
+                "feature.parent-after-feature",
                 "feature.construction-unresolved",
                 "design.parameter-reference-as-text",
                 "section.segment-missing",

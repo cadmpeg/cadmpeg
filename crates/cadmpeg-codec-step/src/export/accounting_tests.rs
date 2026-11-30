@@ -69,6 +69,7 @@ fn product(ir: &mut cadmpeg_ir::CadIr) {
         label: None,
         description: None,
         part_number: None,
+        title: None,
         bom_properties: std::collections::BTreeMap::default(),
         bodies: Vec::new(),
         native_ref: None,
@@ -76,6 +77,7 @@ fn product(ir: &mut cadmpeg_ir::CadIr) {
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
         units: None,
+        unstated: None,
     }];
 }
 

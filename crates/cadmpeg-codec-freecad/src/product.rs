@@ -1325,6 +1325,7 @@ fn project(
             description: metadata_string(ctx, owned, "Description")?,
             part_number: metadata_string(ctx, owned, part_number_carrier)?
                 .filter(|value| !value.is_empty()),
+            title: None,
             bom_properties,
             bodies: definition_bodies,
             native_ref: Some((*object).to_owned()),
@@ -1332,6 +1333,7 @@ fn project(
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
             units: None,
+            unstated: None,
         });
     }
 

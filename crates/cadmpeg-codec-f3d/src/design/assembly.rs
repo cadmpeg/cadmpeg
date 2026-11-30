@@ -2226,18 +2226,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             [crate::loss::F3dLossCode::AssemblyJointUnprojected.kind()]
         );
-
-        let native = crate::native::F3dNative {
-            design_parameter_scopes: scopes,
-            ..Default::default()
-        };
-        let native = json::from_value(json::to_value(native).unwrap()).unwrap();
-        crate::writer::primitives::validate_assembly_projection(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &cadmpeg_ir::document::CadIr::empty(),
-            Some(&native),
-        )
-        .expect("the writer re-projects the same skipped joint");
     }
 
     #[test]

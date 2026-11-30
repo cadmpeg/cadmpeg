@@ -2599,11 +2599,6 @@ pub(super) fn source_meta(
         };
         insert_source_attribute(
             &mut attributes,
-            format_args!("deltas.{index}.selection"),
-            "unresolved",
-        );
-        insert_source_attribute(
-            &mut attributes,
             format_args!("deltas.{index}.grammar"),
             "sequential_owned_records",
         );

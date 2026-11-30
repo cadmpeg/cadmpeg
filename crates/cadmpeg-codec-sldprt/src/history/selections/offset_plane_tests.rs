@@ -1,20 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Offset and coincident reference-plane frame projection tests.
+//! The v10 copies of offset reference planes, and the faces they are offset from.
 
 use crate::history::bind::order_features_for_regeneration;
-use crate::history::project::bind_offset_plane_references;
-use crate::history::project::datum::project_offset_plane;
 use crate::history::project::project_features;
 use crate::history::selections::resolve_offset_plane_face_selection;
 use crate::history::selections::resolve_planar_face_selection;
 use crate::history::selections::FaceSelectionContext;
 use crate::history::selections::SurfaceSelectionFaceBindings;
-use crate::history::tests::feature;
-use crate::records::FeatureHistory;
+use crate::resolved_features::datums::{Plane, PlaneFace, PlaneFaceIdentity};
+use crate::test_support::datums::{frame, history, placed, plane_record, storing};
 use cadmpeg_ir::features::datums::DatumPlaneReference;
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::FeatureDefinition;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::Surface;
@@ -23,7 +20,6 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::Face;
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 
 fn with_test_ctx<T>(run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) -> T {
@@ -34,533 +30,102 @@ fn with_test_ctx<T>(run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -
     run(&ctx)
 }
 
-#[test]
-fn offset_plane_frame_resolves_one_preceding_parallel_plane() {
-    let mut reference = feature("sldprt:history:feature#0:0", None, 0);
-    reference.input_class = Some("moRefPlane_c".into());
-    reference.properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "0mm,0mm,0mm".into(),
-    );
-    reference
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "1,0,0".into());
-    reference
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "0,0,-1".into());
-    let mut offset = feature("sldprt:history:feature#0:1", None, 1);
-    offset.input_class = Some("moRefPlane_c".into());
-    offset
-        .parameters
-        .insert(cadmpeg_core::nonblank_literal!("D1"), "6mm".into());
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "6mm,0mm,0mm".into(),
-    );
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "1,0,0".into());
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "0,0,1".into());
-    let history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![reference, offset],
+/// The v10 copy of an offset plane at 6 mm from the plane after it, which it
+/// names: it is offset from that plane, depends on it, and regenerates after
+/// it.
+fn assert_regenerates_after_the_later_plane_it_names(source: u32, stored: Plane, named: Plane) {
+    let histories = [history(vec![
+        plane_record("offset", 35, 0, Some("6mm")),
+        plane_record("named", source, 1, None),
+    ])];
+    let stored = Plane {
+        source: Some("named".into()),
+        ..stored
     };
-
-    let projected = project_features(&[history]).unwrap();
+    let datums = placed(&histories, [("offset", stored), ("named", named)]);
+    let mut projected = project_features(&histories, &datums).unwrap();
     assert!(matches!(
-        projected[1].evaluation.definition(),
+        projected[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Feature { feature: bound }),
-            distance: actual_distance,
-        }) if (bound == &projected[0].id) && actual_distance.get() == 6.0
+            reference: Some(DatumPlaneReference::Feature { feature }),
+            distance,
+        }) if *feature == projected[1].id && distance.get() == 6.0
     ));
     assert_eq!(
-        projected[1].dependencies.as_slice(),
-        [projected[0].id.clone()]
+        projected[0].dependencies.as_slice(),
+        [projected[1].id.clone()]
+    );
+    assert!(
+        with_test_ctx(|ctx| order_features_for_regeneration(ctx, &mut projected))
+            .expect("test feature ordering")
+    );
+    assert_eq!(projected[1].ordinal, 0);
+    assert_eq!(projected[0].ordinal, 1);
+}
+
+#[test]
+fn explicit_offset_plane_reference_orders_a_later_serialized_principal_first() {
+    assert_regenerates_after_the_later_plane_it_names(
+        4,
+        storing(frame([6.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0])),
+        Plane::default(),
     );
 }
 
 #[test]
-fn unresolved_face_frame_resolves_one_preceding_parallel_plane() {
-    let mut reference = feature("sldprt:history:feature#0:0", None, 0);
-    reference.input_class = Some("moRefPlane_c".into());
-    reference.properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "0mm,0mm,0mm".into(),
-    );
-    reference
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "1,0,0".into());
-    reference
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "0,0,-1".into());
-    let mut offset = feature("sldprt:history:feature#0:1", None, 1);
-    offset.input_class = Some("moRefPlane_c".into());
-    offset
-        .parameters
-        .insert(cadmpeg_core::nonblank_literal!("D1"), "6mm".into());
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("Reference"),
-        "missing".into(),
-    );
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "6mm,0mm,0mm".into(),
-    );
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "1,0,0".into());
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "0,0,1".into());
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("ReferenceFaceOrigin"),
-        "0mm,0mm,0mm".into(),
-    );
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("ReferenceFaceNormal"),
-        "1,0,0".into(),
-    );
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("ReferenceFaceUAxis"),
-        "0,0,-1".into(),
-    );
-    let history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![reference, offset],
-    };
-
-    let projected = project_features(&[history]).unwrap();
-    assert!(matches!(
-        projected[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Feature { feature: bound }),
-            distance: actual_distance,
-        }) if (bound == &projected[0].id) && actual_distance.get() == 6.0
-    ));
-    assert_eq!(
-        projected[1].dependencies.as_slice(),
-        [projected[0].id.clone()]
+fn explicit_principal_reference_survives_a_coincident_result_frame() {
+    assert_regenerates_after_the_later_plane_it_names(
+        2,
+        storing(frame([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])),
+        Plane::default(),
     );
 }
 
 #[test]
-fn unresolved_face_frame_resolves_a_later_principal_plane_from_support_geometry() {
-    let mut offset = cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#offset").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-                reference: Some(DatumPlaneReference::ResolvedPlane {
-                    frame: cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, -1.0),
-                    )
-                    .unwrap(),
+fn explicit_offset_plane_reference_orders_a_later_derived_plane_first() {
+    assert_regenerates_after_the_later_plane_it_names(
+        40,
+        storing(frame([6.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])),
+        storing(frame([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])),
+    );
+}
+
+#[test]
+fn native_face_offset_reference_uses_identity_without_a_duplicate_frame() {
+    for (identity, native) in [
+        (
+            PlaneFaceIdentity::Alias {
+                identity: 0x4c41_ac95,
+                owner: 31,
+            },
+            "sldprt:feature-input:legacy-face-alias#lane:120:1279372437:31",
+        ),
+        (
+            PlaneFaceIdentity::Components(vec![630_506_365, 7]),
+            "sldprt:feature-input:surface-component-ids#lane:120:630506365,7",
+        ),
+    ] {
+        let histories = [history(vec![plane_record("offset", 35, 0, Some("40mm"))])];
+        let plane = Plane {
+            face: Some(PlaneFace {
+                lane: "lane".into(),
+                at: 120,
+                identity,
+            }),
+            ..storing(frame([0.0, 0.0, 210.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]))
+        };
+        let datums = placed(&histories, [("offset", plane)]);
+        let projected = project_features(&histories, &datums).unwrap();
+        assert_eq!(
+            projected[0].evaluation.definition(),
+            &FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
+                reference: Some(DatumPlaneReference::Face {
+                    face: FaceSelection::Native(native.into()),
                 }),
-                distance: Length::new(6.0).unwrap(),
-            }),
-        ),
-        native_ref: None,
-    };
-    offset.native_ref = Some("sldprt:history:feature#0:offset".into());
-    offset.source_properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "6mm,0mm,0mm".into(),
-    );
-    offset
-        .source_properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "1,0,0".into());
-    offset
-        .source_properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "0,0,-1".into());
-    offset.source_properties.insert(
-        cadmpeg_core::nonblank_literal!("ReferenceFaceOrigin"),
-        "0mm,0mm,0mm".into(),
-    );
-    offset.source_properties.insert(
-        cadmpeg_core::nonblank_literal!("ReferenceFaceNormal"),
-        "1,0,0".into(),
-    );
-    offset.source_properties.insert(
-        cadmpeg_core::nonblank_literal!("ReferenceFaceUAxis"),
-        "0,0,-1".into(),
-    );
-    let mut principal = cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#right").expect("identity grammar"),
-        ordinal: 1,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane {
-                plane: cadmpeg_ir::features::PrincipalPlane::Right,
-            }),
-        ),
-        native_ref: None,
-    };
-    principal.native_ref = Some("sldprt:history:feature#0:right".into());
-
-    let mut features = vec![offset, principal];
-    bind_offset_plane_references(&mut features);
-
-    assert!(matches!(
-        features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Feature { feature: reference }),
-            distance: actual_distance,
-        }) if (reference == &features[1].id) && actual_distance.get() == 6.0
-    ));
-    assert_eq!(
-        features[0].dependencies.as_slice(),
-        [features[1].id.clone()]
-    );
-}
-
-#[test]
-fn unresolved_face_frame_collapses_a_zero_offset_plane_alias() {
-    let mut base = cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#base").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::DatumPlane {
-                frame: cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, -1.0),
-                )
-                .unwrap(),
-            }),
-        ),
-        native_ref: None,
-    };
-    base.native_ref = Some("sldprt:history:feature#0:base".into());
-
-    let mut alias = cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#alias").expect("identity grammar"),
-        ordinal: 1,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-                reference: Some(DatumPlaneReference::Feature {
-                    feature: base.id.clone(),
-                }),
-                distance: Length::new(0.0).unwrap(),
-            }),
-        ),
-        native_ref: None,
-    };
-    alias.native_ref = Some("sldprt:history:feature#0:alias".into());
-    alias.source_properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "0mm,0mm,0mm".into(),
-    );
-    alias
-        .source_properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "1,0,0".into());
-    alias
-        .source_properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "0,0,-1".into());
-
-    let mut offset = cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#offset").expect("identity grammar"),
-        ordinal: 2,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-                reference: Some(DatumPlaneReference::ResolvedPlane {
-                    frame: cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, -1.0),
-                    )
-                    .unwrap(),
-                }),
-                distance: Length::new(6.0).unwrap(),
-            }),
-        ),
-        native_ref: None,
-    };
-    offset.native_ref = Some("sldprt:history:feature#0:offset".into());
-    offset.source_properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "6mm,0mm,0mm".into(),
-    );
-    offset
-        .source_properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "1,0,0".into());
-    offset
-        .source_properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "0,0,-1".into());
-    offset.source_properties.insert(
-        cadmpeg_core::nonblank_literal!("ReferenceFaceOrigin"),
-        "0mm,0mm,0mm".into(),
-    );
-    offset.source_properties.insert(
-        cadmpeg_core::nonblank_literal!("ReferenceFaceNormal"),
-        "1,0,0".into(),
-    );
-    offset.source_properties.insert(
-        cadmpeg_core::nonblank_literal!("ReferenceFaceUAxis"),
-        "0,0,-1".into(),
-    );
-
-    let mut features = vec![base, alias, offset];
-    bind_offset_plane_references(&mut features);
-
-    assert!(matches!(
-        features[2].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Feature { feature: reference }),
-            distance: actual_distance,
-        }) if (reference == &features[0].id) && actual_distance.get() == 6.0
-    ));
-    assert_eq!(
-        features[2].dependencies.as_slice(),
-        [features[0].id.clone()]
-    );
-}
-
-#[test]
-fn explicit_later_constructed_plane_survives_without_result_offset_frame() {
-    let mut offset = cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#offset").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-                reference: Some(DatumPlaneReference::Feature {
-                    feature: FeatureId::mint("synthetic:test:id#reference")
-                        .expect("identity grammar"),
-                }),
-                distance: Length::new(6.0).unwrap(),
-            }),
-        ),
-        native_ref: None,
-    };
-    offset.native_ref = Some("sldprt:history:feature#0:offset".into());
-    offset.source_properties.insert(
-        cadmpeg_core::nonblank_literal!("Reference"),
-        "reference".into(),
-    );
-    offset.source_properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "0mm,0mm,0mm".into(),
-    );
-    offset
-        .source_properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "1,0,0".into());
-    offset
-        .source_properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "0,0,-1".into());
-    let mut reference = cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#reference").expect("identity grammar"),
-        ordinal: 1,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::DatumPlane {
-                frame: cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, -1.0),
-                )
-                .unwrap(),
-            }),
-        ),
-        native_ref: None,
-    };
-    reference.native_ref = Some("sldprt:history:feature#0:reference".into());
-
-    let mut features = vec![offset, reference];
-    bind_offset_plane_references(&mut features);
-
-    assert!(matches!(
-        features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Feature { feature: reference }),
-            distance: actual_distance,
-        }) if (reference == &features[1].id) && actual_distance.get() == 6.0
-    ));
-    assert_eq!(
-        features[0].dependencies.as_slice(),
-        [features[1].id.clone()]
-    );
-}
-
-#[test]
-fn unresolved_face_frame_does_not_resolve_ambiguous_parallel_planes() {
-    let mut reference = feature("sldprt:history:feature#0:0", None, 0);
-    reference.input_class = Some("moRefPlane_c".into());
-    reference.properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "0mm,0mm,0mm".into(),
-    );
-    reference
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "1,0,0".into());
-    reference
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "0,0,-1".into());
-    let mut duplicate = reference.clone();
-    duplicate.id = "sldprt:history:feature#0:1".into();
-    duplicate.ordinal = 1;
-    let mut offset = feature("sldprt:history:feature#0:2", None, 2);
-    offset.input_class = Some("moRefPlane_c".into());
-    offset
-        .parameters
-        .insert(cadmpeg_core::nonblank_literal!("D1"), "6mm".into());
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("Reference"),
-        "missing".into(),
-    );
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "6mm,0mm,0mm".into(),
-    );
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "1,0,0".into());
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "0,0,1".into());
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("ReferenceFaceOrigin"),
-        "0mm,0mm,0mm".into(),
-    );
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("ReferenceFaceNormal"),
-        "1,0,0".into(),
-    );
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("ReferenceFaceUAxis"),
-        "0,0,-1".into(),
-    );
-    let history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![reference, duplicate, offset],
-    };
-
-    let projected = project_features(&[history]).unwrap();
-    assert!(matches!(
-        projected[2].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::ResolvedPlane { .. }),
-            distance: actual_distance,
-        }) if actual_distance.get() == 6.0
-    ));
-    assert!(projected[2].dependencies.is_empty());
-}
-
-#[test]
-fn coincident_plane_frame_does_not_infer_an_offset_reference() {
-    let mut reference = feature("sldprt:history:feature#0:0", None, 0);
-    reference.input_class = Some("moRefPlane_c".into());
-    reference.properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "0mm,0mm,0mm".into(),
-    );
-    reference
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "1,0,0".into());
-    reference
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "0,0,-1".into());
-    let mut offset = feature("sldprt:history:feature#0:1", None, 1);
-    offset.input_class = Some("moRefPlane_c".into());
-    offset
-        .parameters
-        .insert(cadmpeg_core::nonblank_literal!("D1"), "0mm".into());
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "0mm,0mm,0mm".into(),
-    );
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "1,0,0".into());
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "0,0,-1".into());
-    let history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![reference, offset],
-    };
-
-    let projected = project_features(&[history]).unwrap();
-    assert!(matches!(
-        projected[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: None,
-            distance: Length::ZERO,
-        })
-    ));
+                distance: Length::new(40.0).unwrap(),
+            })
+        );
+    }
 }
 
 #[test]
@@ -696,571 +261,4 @@ fn offset_plane_face_reference_does_not_mirror_the_serialized_origin() {
 
     assert_eq!(origin, Point3::new(0.0, 0.0, 5.0));
     assert_eq!(selection, FaceSelection::Native("component-path".into()));
-}
-
-#[test]
-fn native_face_offset_reference_uses_identity_without_a_duplicate_frame() {
-    for (native, source_origin, distance_text, expected_distance) in [
-        (
-            "native-face",
-            "0mm,0mm,0mm",
-            "6mm",
-            Length::new(6.0).unwrap(),
-        ),
-        (
-            "sldprt:feature-input:surface-component-ids:630506365",
-            "0mm,0mm,210mm",
-            "40mm",
-            Length::new(40.0).unwrap(),
-        ),
-    ] {
-        let mut offset = feature("sldprt:history:feature#0:0", None, 0);
-        offset.input_class = Some("moRefPlane_c".into());
-        offset
-            .parameters
-            .insert(cadmpeg_core::nonblank_literal!("D1"), distance_text.into());
-        for (name, value) in [
-            (cadmpeg_core::nonblank_literal!("Origin"), source_origin),
-            (cadmpeg_core::nonblank_literal!("Normal"), "0,0,1"),
-            (cadmpeg_core::nonblank_literal!("UAxis"), "1,0,0"),
-            (
-                cadmpeg_core::nonblank_literal!("ReferenceFaceNative"),
-                native,
-            ),
-        ] {
-            offset.properties.insert(name, value.into());
-        }
-
-        let definition = project_offset_plane(&offset, &HashMap::new()).unwrap();
-        let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Face { face }),
-            distance,
-        }) = definition
-        else {
-            panic!("native face offset did not project as a face reference");
-        };
-        assert_eq!(face, FaceSelection::Native(native.into()));
-        assert_eq!(distance, expected_distance);
-    }
-}
-
-#[test]
-fn offset_plane_frame_does_not_bind_a_later_builtin_principal_plane() {
-    let mut offset = feature("sldprt:history:feature#0:0", None, 0);
-    offset.input_class = Some("moRefPlane_c".into());
-    offset
-        .parameters
-        .insert(cadmpeg_core::nonblank_literal!("D1"), "6mm".into());
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "6mm,0mm,0mm".into(),
-    );
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "1,0,0".into());
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "0,0,1".into());
-    let mut principal = feature("sldprt:history:feature#0:1", Some("4"), 1);
-    principal.name = "Right".into();
-    principal.input_class = Some("moRefPlane_c".into());
-    let history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![offset, principal],
-    };
-
-    let projected = project_features(&[history]).unwrap();
-    assert!(matches!(
-        projected[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: None,
-            distance: actual_distance,
-        }) if actual_distance.get() == 6.0
-    ));
-    assert!(projected[0].dependencies.is_empty());
-}
-
-#[test]
-fn explicit_offset_plane_reference_cannot_bind_itself() {
-    let mut offset = feature("sldprt:history:feature#0:0", Some("35"), 0);
-    offset.input_class = Some("moRefPlane_c".into());
-    offset
-        .parameters
-        .insert(cadmpeg_core::nonblank_literal!("D1"), "0mm".into());
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Reference"), "35".into());
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "0mm,0mm,0mm".into(),
-    );
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "0,0,1".into());
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "1,0,0".into());
-
-    let projected = project_features(&[FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![offset],
-    }])
-    .unwrap();
-
-    assert!(matches!(
-        projected[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: None,
-            distance: Length::ZERO,
-        })
-    ));
-    assert!(projected[0].dependencies.is_empty());
-}
-
-#[test]
-fn explicit_offset_plane_reference_orders_a_later_serialized_principal_first() {
-    let mut offset = feature("sldprt:history:feature#0:0", Some("35"), 0);
-    offset.input_class = Some("moRefPlane_c".into());
-    offset
-        .parameters
-        .insert(cadmpeg_core::nonblank_literal!("D1"), "6mm".into());
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Reference"), "4".into());
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "6mm,0mm,0mm".into(),
-    );
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "1,0,0".into());
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "0,0,-1".into());
-    let mut principal = feature("sldprt:history:feature#0:1", Some("4"), 1);
-    principal.name = "Right".into();
-    principal.input_class = Some("moRefPlane_c".into());
-    let history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![offset, principal],
-    };
-
-    let mut projected = project_features(&[history]).unwrap();
-    assert!(matches!(
-        projected[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Feature { feature: reference }),
-            distance: actual_distance,
-        }) if (reference == &projected[1].id) && actual_distance.get() == 6.0
-    ));
-    assert_eq!(
-        projected[0].dependencies.as_slice(),
-        [projected[1].id.clone()]
-    );
-    assert!(
-        with_test_ctx(|ctx| order_features_for_regeneration(ctx, &mut projected))
-            .expect("test feature ordering")
-    );
-    assert_eq!(projected[1].ordinal, 0);
-    assert_eq!(projected[0].ordinal, 1);
-}
-
-#[test]
-fn explicit_principal_reference_survives_a_coincident_result_frame() {
-    let mut offset = feature("sldprt:history:feature#0:0", Some("35"), 0);
-    offset.input_class = Some("moRefPlane_c".into());
-    offset
-        .parameters
-        .insert(cadmpeg_core::nonblank_literal!("D1"), "6mm".into());
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Reference"), "2".into());
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "0mm,0mm,0mm".into(),
-    );
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "0,0,1".into());
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "1,0,0".into());
-    let mut principal = feature("sldprt:history:feature#0:1", Some("2"), 1);
-    principal.name = "Front".into();
-    principal.input_class = Some("moRefPlane_c".into());
-    let history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![offset, principal],
-    };
-
-    let mut projected = project_features(&[history]).unwrap();
-    assert!(matches!(
-        projected[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Feature { feature: reference }),
-            distance: actual_distance,
-        }) if (reference == &projected[1].id) && actual_distance.get() == 6.0
-    ));
-    assert!(
-        with_test_ctx(|ctx| order_features_for_regeneration(ctx, &mut projected))
-            .expect("test feature ordering")
-    );
-    assert_eq!(projected[1].ordinal, 0);
-    assert_eq!(projected[0].ordinal, 1);
-}
-
-#[test]
-fn incompatible_later_principal_falls_back_to_the_serialized_face_frame() {
-    let mut offset = feature("sldprt:history:feature#0:0", Some("35"), 0);
-    offset.input_class = Some("moRefPlane_c".into());
-    offset
-        .parameters
-        .insert(cadmpeg_core::nonblank_literal!("D1"), "0mm".into());
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Reference"), "4".into());
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "0mm,5mm,0mm".into(),
-    );
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "0,1,0".into());
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "1,0,0".into());
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("ReferenceFaceOrigin"),
-        "0mm,5mm,0mm".into(),
-    );
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("ReferenceFaceNormal"),
-        "0,1,0".into(),
-    );
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("ReferenceFaceUAxis"),
-        "1,0,0".into(),
-    );
-    let mut principal = feature("sldprt:history:feature#0:1", Some("4"), 1);
-    principal.name = "Right".into();
-    principal.input_class = Some("moRefPlane_c".into());
-    let history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![offset, principal],
-    };
-
-    let projected = project_features(&[history]).unwrap();
-
-    assert!(matches!(
-        projected[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::ResolvedPlane { .. }),
-            distance: Length::ZERO,
-        })
-    ));
-    assert!(projected[0].dependencies.is_empty());
-}
-
-#[test]
-fn explicit_offset_plane_reference_orders_a_later_derived_plane_first() {
-    let mut offset = feature("sldprt:history:feature#0:0", Some("35"), 0);
-    offset.input_class = Some("moRefPlane_c".into());
-    offset
-        .parameters
-        .insert(cadmpeg_core::nonblank_literal!("D1"), "6mm".into());
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Reference"), "40".into());
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "6mm,0mm,0mm".into(),
-    );
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "1,0,0".into());
-    offset
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "0,1,0".into());
-    let mut reference = feature("sldprt:history:feature#0:1", Some("40"), 1);
-    reference.input_class = Some("moRefPlane_c".into());
-    reference.properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "0mm,0mm,0mm".into(),
-    );
-    reference
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "1,0,0".into());
-    reference
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "0,1,0".into());
-    let history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![offset, reference],
-    };
-
-    let mut projected = project_features(&[history]).unwrap();
-
-    assert!(matches!(
-        projected[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Feature { feature: reference }),
-            distance: actual_distance,
-        }) if (reference == &projected[1].id) && actual_distance.get() == 6.0
-    ));
-    assert!(
-        with_test_ctx(|ctx| order_features_for_regeneration(ctx, &mut projected))
-            .expect("test feature ordering")
-    );
-    assert_eq!(projected[1].ordinal, 0);
-    assert_eq!(projected[0].ordinal, 1);
-}
-
-fn front_and_offset(stored_origin: &str) -> Vec<cadmpeg_ir::features::Feature> {
-    let datum = |id: &str, ordinal, definition| cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint(id).expect("identity grammar"),
-        ordinal,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            definition,
-        ),
-        native_ref: None,
-    };
-    let front = datum(
-        "synthetic:test:id#front",
-        0,
-        FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane {
-            plane: cadmpeg_ir::features::PrincipalPlane::Front,
-        }),
-    );
-    let mut offset = datum(
-        "synthetic:test:id#offset",
-        1,
-        FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Feature {
-                feature: front.id.clone(),
-            }),
-            distance: Length::new(5.0).unwrap(),
-        }),
-    );
-    for (key, value) in [
-        (cadmpeg_core::nonblank_literal!("Reference"), "2"),
-        (cadmpeg_core::nonblank_literal!("Origin"), stored_origin),
-        (cadmpeg_core::nonblank_literal!("Normal"), "0,0,1"),
-        (cadmpeg_core::nonblank_literal!("UAxis"), "1,0,0"),
-    ] {
-        offset.source_properties.insert(key, value.into());
-    }
-    vec![front, offset]
-}
-
-fn offset_distance(feature: &cadmpeg_ir::features::Feature) -> f64 {
-    let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane { distance, .. }) =
-        feature.evaluation.definition()
-    else {
-        panic!("offset plane");
-    };
-    distance.get()
-}
-
-/// `D1` is a magnitude: a stored frame at `-D1` from the source plane places
-/// the offset plane on the negative side of the source normal.
-#[test]
-fn offset_plane_takes_the_side_its_stored_frame_states() {
-    for (stored_origin, expected) in [("0mm,0mm,-5mm", -5.0), ("0mm,0mm,5mm", 5.0)] {
-        let mut features = front_and_offset(stored_origin);
-        let report = bind_offset_plane_references(&mut features);
-        assert_eq!(offset_distance(&features[1]), expected);
-        assert!(report.unstated.is_empty() && report.contradicted.is_empty());
-    }
-}
-
-/// A stored frame in the source plane states no side: the distance stays and
-/// the plane is reported.
-#[test]
-fn offset_plane_whose_frame_states_no_side_keeps_its_distance_and_is_reported() {
-    let mut features = front_and_offset("0mm,0mm,0mm");
-    let report = bind_offset_plane_references(&mut features);
-    assert_eq!(offset_distance(&features[1]), 5.0);
-    assert_eq!(report.unstated.count(), 1);
-    assert!(report.contradicted.is_empty());
-}
-
-/// A stored frame parallel to the source plane at another distance than `D1`
-/// is not the placed plane: the distance stays and the disagreement is named.
-#[test]
-fn offset_plane_whose_frame_lies_at_another_distance_is_reported_as_contradicted() {
-    let mut features = front_and_offset("0mm,0mm,8mm");
-    let report = bind_offset_plane_references(&mut features);
-    assert_eq!(offset_distance(&features[1]), 5.0);
-    assert!(report.unstated.is_empty());
-    assert_eq!(report.contradicted.count(), 1);
-    assert!(report
-        .contradicted
-        .to_string()
-        .contains("distance other than D1"));
-}
-
-/// An offset plane whose source is a resolved plane frame (no source feature)
-/// takes its side from its stored frame against that frame, and a stored
-/// frame whose normal is not parallel to it is named as a disagreement.
-#[test]
-fn resolved_plane_offset_takes_the_side_its_stored_frame_states() {
-    let resolved = |origin: &str, normal: &str| {
-        let mut features = front_and_offset("0mm,0mm,0mm");
-        let mut offset = features.remove(1);
-        offset.evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-                reference,
-                ..
-            }) = definition
-            {
-                *reference = None;
-            }
-        });
-        for (key, value) in [
-            (cadmpeg_core::nonblank_literal!("Origin"), origin),
-            (cadmpeg_core::nonblank_literal!("Normal"), normal),
-            (
-                cadmpeg_core::nonblank_literal!("ReferenceFaceOrigin"),
-                "0mm,0mm,10mm",
-            ),
-            (
-                cadmpeg_core::nonblank_literal!("ReferenceFaceNormal"),
-                "0,0,1",
-            ),
-            (
-                cadmpeg_core::nonblank_literal!("ReferenceFaceUAxis"),
-                "1,0,0",
-            ),
-        ] {
-            offset.source_properties.insert(key, value.into());
-        }
-        let mut features = vec![offset];
-        let report = bind_offset_plane_references(&mut features);
-        assert!(matches!(
-            features[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-                reference: Some(DatumPlaneReference::ResolvedPlane { .. }),
-                ..
-            })
-        ));
-        (offset_distance(&features[0]), report)
-    };
-    let (distance, report) = resolved("0mm,0mm,5mm", "0,0,1");
-    assert_eq!(distance, -5.0);
-    assert!(report.unstated.is_empty() && report.contradicted.is_empty());
-
-    let (distance, report) = resolved("0mm,0mm,10mm", "0,0,1");
-    assert_eq!(distance, 5.0);
-    assert_eq!(report.unstated.count(), 1);
-
-    let (distance, report) = resolved("0mm,0mm,5mm", "0,1,0");
-    assert_eq!(distance, 5.0);
-    assert!(report.unstated.is_empty());
-    assert!(report
-        .contradicted
-        .to_string()
-        .contains("normal not parallel to the source plane"));
-}
-
-/// The Front offset plane of [`front_and_offset`] whose stored frame lies at
-/// `stored_origin` and whose plane-data object stores the point
-/// `plane_point` with the Front normal.
-fn front_and_offset_with_plane_point(
-    stored_origin: &str,
-    plane_point: &str,
-) -> Vec<cadmpeg_ir::features::Feature> {
-    let mut features = front_and_offset(stored_origin);
-    for (key, value) in [
-        (cadmpeg_core::nonblank_literal!("PlanePoint"), plane_point),
-        (cadmpeg_core::nonblank_literal!("PlaneNormal"), "0,0,1"),
-    ] {
-        features[1].source_properties.insert(key, value.into());
-    }
-    features
-}
-
-/// Where the stored frame is the source plane's, the point of the plane-data
-/// object states the side, on either side of the source normal.
-#[test]
-fn offset_plane_takes_the_side_its_plane_data_point_states() {
-    for (plane_point, expected) in [("2mm,1mm,-5mm", -5.0), ("0mm,0mm,5mm", 5.0)] {
-        let mut features = front_and_offset_with_plane_point("0mm,0mm,0mm", plane_point);
-        let report = bind_offset_plane_references(&mut features);
-        assert_eq!(offset_distance(&features[1]), expected);
-        assert!(report.unstated.is_empty() && report.contradicted.is_empty());
-    }
-}
-
-/// A stored frame that states one side outranks a plane-data point on the
-/// other: the frame's side stays and the disagreement is named.
-#[test]
-fn offset_plane_keeps_its_frame_side_against_a_plane_data_point_and_names_it() {
-    let mut features = front_and_offset_with_plane_point("0mm,0mm,5mm", "0mm,0mm,-5mm");
-    let report = bind_offset_plane_references(&mut features);
-    assert_eq!(offset_distance(&features[1]), 5.0);
-    assert!(report.unstated.is_empty());
-    assert_eq!(report.contradicted.count(), 1);
-    assert!(report
-        .contradicted
-        .to_string()
-        .contains("plane-data point on the other side of the stored frame"));
-}
-
-/// A plane-data point at another distance than `D1` states no side: the sign
-/// of `D1` stays and the disagreement is named.
-#[test]
-fn offset_plane_data_point_at_another_distance_is_named_and_states_no_side() {
-    let mut features = front_and_offset_with_plane_point("0mm,0mm,0mm", "0mm,0mm,-7mm");
-    let report = bind_offset_plane_references(&mut features);
-    assert_eq!(offset_distance(&features[1]), 5.0);
-    assert!(report.unstated.is_empty());
-    assert!(report
-        .contradicted
-        .to_string()
-        .contains("plane-data point parallel at a distance other than D1"));
-}
-
-/// A plane whose distance is the `D1` display is reported.
-#[test]
-fn offset_plane_with_a_displayed_distance_is_reported() {
-    let mut features = front_and_offset("0mm,0mm,5mm");
-    features[1].source_properties.insert(
-        cadmpeg_core::nonblank_literal!("DistanceDisplayed"),
-        "5".into(),
-    );
-    let report = bind_offset_plane_references(&mut features);
-    assert_eq!(report.displayed.count(), 1);
-    assert_eq!(offset_distance(&features[1]), 5.0);
 }

@@ -83,6 +83,7 @@ pub(crate) fn scope(
         occurrences,
         current: Vec::new(),
         unproduced,
+        unstated: None,
     }))
 }
 
@@ -116,7 +117,7 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut body = decode_body(DecodeDepth::Full);
+        let mut body = decode_body(DecodeDepth::Design);
         project(&ctx, &mut ir, &mut body, &grounded(&id)).expect("projection");
         assert!(ir.model.assembly_joints.is_empty());
         assert!(body.losses.is_empty(), "{:#?}", body.losses);
@@ -158,7 +159,7 @@ mod tests {
         project(
             &ctx,
             &mut ir,
-            &mut decode_body(DecodeDepth::Full),
+            &mut decode_body(DecodeDepth::Design),
             &grounded(&id),
         )
         .expect("projection");
@@ -198,7 +199,7 @@ mod tests {
         project(
             &ctx,
             &mut ir,
-            &mut decode_body(DecodeDepth::Full),
+            &mut decode_body(DecodeDepth::Design),
             &grounded,
         )
         .expect("projection");

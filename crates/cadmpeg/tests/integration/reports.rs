@@ -779,7 +779,7 @@ fn restored_and_stale_sidecars_keep_current_read_losses_separate() {
     fs::write(&path, &text).unwrap();
     let previous: DecodeReport = json::from_value(cadmpeg_core::json!({
         "identity": {"kind": "unclassified", "format": "test"},
-        "transfer": {"kind": "full", "geometry_transferred": false},
+        "transfer": {"kind": "design", "geometry_transferred": false},
         "coverage": {}, "losses": [], "notes": [], "transfer_ledger": {"entries": []}
     }))
     .unwrap();

@@ -763,6 +763,7 @@ impl Builder<'_, '_, '_, '_> {
             label: None,
             description: prim.metadata_text("documentation").map(str::to_owned),
             part_number: None,
+            title: None,
             bom_properties: BTreeMap::new(),
             bodies,
             sketches: Vec::new(),
@@ -771,6 +772,7 @@ impl Builder<'_, '_, '_, '_> {
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
             units: None,
+            unstated: None,
         });
         self.admit("usd_definition")
     }
@@ -1130,7 +1132,6 @@ impl Builder<'_, '_, '_, '_> {
             appearance,
             precedence: None,
             source_entity_id: Some(surface.material),
-            object_type: None,
             visible: None,
             channels: BTreeMap::new(),
             native_ref: None,
@@ -1187,7 +1188,6 @@ impl Builder<'_, '_, '_, '_> {
             appearance,
             precedence: None,
             source_entity_id: Some(surface.material),
-            object_type: None,
             visible: None,
             channels: BTreeMap::new(),
             native_ref: None,

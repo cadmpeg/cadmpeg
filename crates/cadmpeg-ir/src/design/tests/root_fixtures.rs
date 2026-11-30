@@ -241,6 +241,7 @@ pub(super) fn design_scopes() -> Vec<DesignScope> {
             occurrences: BTreeMap::from([(id("occurrence", 1), occurrence_designs().remove(0))]),
             current: current_states(),
             unproduced: BTreeSet::from([id("body", 8), id("body", 9)]),
+            unstated: None,
         },
         DesignScope {
             definition: id("product-definition", 2),
@@ -250,6 +251,7 @@ pub(super) fn design_scopes() -> Vec<DesignScope> {
             occurrences: BTreeMap::new(),
             current: Vec::new(),
             unproduced: BTreeSet::default(),
+            unstated: None,
         },
     ]
 }
@@ -358,6 +360,7 @@ pub(super) fn operation_families() -> Vec<OperationFamily> {
         RigidGroup,
         ComponentPattern,
         MirrorComponents,
+        MaterialRemoval,
     ]
 }
 
@@ -373,6 +376,7 @@ pub(super) fn feature_operations() -> Vec<FeatureOperation> {
         FeatureOperation::Sketch(id("sketch", 1)),
         FeatureOperation::SpatialSketch(id("spatial-sketch", 1)),
         FeatureOperation::Spreadsheet(id("spreadsheet", 1)),
+        FeatureOperation::MaterialRemoval,
         FeatureOperation::Stored {
             bodies: Some(vec![id("body", 1)]),
             tessellations: vec![id("tessellation", 1)],
@@ -511,7 +515,8 @@ pub(super) fn definition_overrides() -> Vec<DefinitionOverride> {
             label: Some("Bracket".to_owned()),
             description: Some("Large bracket".to_owned()),
             part_number: Some(PartNumber::ConfigurationName),
-            bom_properties: BTreeMap::from([(text("Title"), "Bracket".to_owned())]),
+            title: Some("Bracket".to_owned()),
+            bom_properties: BTreeMap::from([(text("Category"), "Part".to_owned())]),
         },
         DefinitionOverride::default(),
     ]
@@ -565,6 +570,7 @@ pub(super) fn design_configurations() -> Vec<DesignConfiguration> {
             active_arrangements: BTreeSet::from([id("arrangement", 1)]),
             materials: material_overrides(),
             native_ref: Some("sldprt:configuration#1".to_owned()),
+            unstated: None,
         },
         DesignConfiguration {
             id: id("configuration", 2),
@@ -577,6 +583,7 @@ pub(super) fn design_configurations() -> Vec<DesignConfiguration> {
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
             native_ref: None,
+            unstated: None,
         },
     ]
 }
@@ -661,6 +668,7 @@ pub(super) fn arrangements() -> Vec<Arrangement> {
             moves: arrangement_moves(),
             nested: nested_arrangements(),
             native_ref: Some("sldprt:display-state#1".to_owned()),
+            unstated: None,
         },
         Arrangement {
             id: id("arrangement", 2),
@@ -673,6 +681,7 @@ pub(super) fn arrangements() -> Vec<Arrangement> {
             moves: Vec::new(),
             nested: Vec::new(),
             native_ref: None,
+            unstated: None,
         },
     ]
 }
@@ -727,9 +736,9 @@ pub(super) fn limit_sides() -> Vec<LimitSide> {
 
 fn fit(zone: FitZone) -> LimitsAndFits {
     LimitsAndFits {
-        form_variance: "H".to_owned(),
+        form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
         zone,
-        grade: "7".to_owned(),
+        grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
         source: Some(FitStandard::Iso286),
     }
 }

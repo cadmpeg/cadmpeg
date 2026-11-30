@@ -123,6 +123,7 @@ pub(crate) fn project(
         occurrences: BTreeMap::default(),
         current,
         unproduced,
+        unstated: None,
     });
     Ok(())
 }

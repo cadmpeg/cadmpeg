@@ -562,7 +562,8 @@ mod tests {
     impl cadmpeg_ir::codec::write::EncoderBackend for RootRefused {
         const FORMAT: cadmpeg_ir::codec::FormatId = cadmpeg_ir::codec::FormatId::new("cadir");
         const NAME: &'static str = "CADIR";
-        const REQUEST: cadmpeg_core::decode::DecodeDepth = cadmpeg_core::decode::DecodeDepth::Full;
+        const REQUEST: cadmpeg_core::decode::DecodeDepth =
+            cadmpeg_core::decode::DecodeDepth::Design;
         const REUSES_SOURCE: bool = false;
         const DEFINITION_PER_FILE: bool = true;
         type Target = cadmpeg_ir::codec::write::target::DialectFree;

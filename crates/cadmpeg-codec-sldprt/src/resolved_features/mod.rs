@@ -79,6 +79,8 @@ pub(crate) mod component_paths;
 
 pub(crate) mod curves;
 
+pub(crate) mod datums;
+
 pub(crate) mod dimensions;
 
 pub(crate) mod extrusion_start;
@@ -88,8 +90,6 @@ pub(crate) mod direct_edits;
 mod drafts;
 
 mod endpoints;
-
-pub(crate) mod hashes;
 
 mod helix;
 
@@ -142,7 +142,7 @@ pub(crate) mod side_generators;
 
 pub(crate) mod stream_readings;
 
-mod sketch_write;
+pub(crate) mod sketch_write;
 
 pub(crate) mod terminations;
 

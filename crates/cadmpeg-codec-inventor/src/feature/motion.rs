@@ -338,6 +338,32 @@ pub(super) fn project(
         return None;
     }
     let motion = decode(source, &index.properties, &index.transforms)?;
+    let recorded = match &motion.operation {
+        FeatureOperation::MoveBody {
+            translation,
+            rotation,
+            copies,
+            ..
+        } => {
+            let record = super::operation::Operation::MoveBody {
+                bodies: super::maps::BodyOperand::local(
+                    motion.selection.id(),
+                    motion.bodies.clone(),
+                ),
+                translation: *translation,
+                rotation: rotation.as_ref().map(|turn| super::operation::Turn {
+                    origin: turn.origin,
+                    direction: turn.direction,
+                    angle: turn.angle,
+                }),
+                copies: *copies,
+            };
+            let arena = record.arena()?;
+            index.note_operation(&source.id(), record);
+            Some(arena)
+        }
+        _ => None,
+    };
     let members = FeatureResultMembers::new(
         motion
             .bodies
@@ -373,7 +399,7 @@ pub(super) fn project(
             .into(),
         );
         feature.evaluation = cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(motion.operation),
+            FeatureDefinition::Operation(recorded.unwrap_or(motion.operation)),
         );
         Ok((feature, result))
     })())

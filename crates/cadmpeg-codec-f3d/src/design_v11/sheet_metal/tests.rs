@@ -2,9 +2,10 @@
 
 use super::*;
 use crate::records::feature::{
-    scope::{DesignFeatureKind, DesignScopePayloadMut},
+    scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut},
     sheet_metal::DesignBaseFlangeOperation,
 };
+use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, OperationFamily};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
@@ -100,7 +101,8 @@ fn base_flange_wall_keeps_the_governing_rule_and_profile_identity() {
         let mut ir = fixture(ctx, Some(0.125));
         let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
         let mut losses = Vec::new();
-        project(ctx, &mut ir, &definitions, &mut losses).unwrap();
+        let records = Records::load(ctx, ir.native.namespace("f3d").unwrap()).unwrap();
+        project(ctx, &mut ir, &records, &definitions, &mut losses).unwrap();
         let FeatureOperation::SheetMetal(sheet) = &ir.design.features[0].definition.operation
         else {
             panic!("sheet-metal wall");
@@ -160,7 +162,8 @@ fn base_flange_without_readable_settings_keeps_its_decoded_operands() {
     crate::test_support::with_decode_context(|ctx| {
         let mut ir = fixture(ctx, None);
         let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
-        project(ctx, &mut ir, &definitions, &mut Vec::new()).unwrap();
+        let records = Records::load(ctx, ir.native.namespace("f3d").unwrap()).unwrap();
+        project(ctx, &mut ir, &records, &definitions, &mut Vec::new()).unwrap();
         let FeatureOperation::SheetMetal(sheet) = &ir.design.features[0].definition.operation
         else {
             panic!("sheet-metal wall");
@@ -191,7 +194,8 @@ fn same_numbered_settings_in_another_stream_preserve_the_scope_thickness() {
             .set_arena(ctx, "design_sheet_metal_settings", &[foreign])
             .unwrap();
         let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
-        project(ctx, &mut ir, &definitions, &mut Vec::new()).unwrap();
+        let records = Records::load(ctx, ir.native.namespace("f3d").unwrap()).unwrap();
+        project(ctx, &mut ir, &records, &definitions, &mut Vec::new()).unwrap();
         let FeatureOperation::SheetMetal(sheet) = &ir.design.features[0].definition.operation
         else {
             panic!("sheet-metal wall");
@@ -245,7 +249,8 @@ fn base_flange_profile_binds_its_preceding_sketch_feature() {
             ir.design.features.insert(0, projected_owner);
             ir.model.features.push(owner.clone());
             let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
-            project(ctx, &mut ir, &definitions, &mut Vec::new()).unwrap();
+            let records = Records::load(ctx, ir.native.namespace("f3d").unwrap()).unwrap();
+            project(ctx, &mut ir, &records, &definitions, &mut Vec::new()).unwrap();
             let FeatureOperation::SheetMetal(sheet) = &ir.design.features[1].definition.operation
             else {
                 panic!("sheet-metal wall");
@@ -299,7 +304,8 @@ fn native_region_profiles_keep_owned_rules_and_unresolved_sides() {
             *side = None;
         });
         let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
-        project(ctx, &mut ir, &definitions, &mut Vec::new()).unwrap();
+        let records = Records::load(ctx, ir.native.namespace("f3d").unwrap()).unwrap();
+        project(ctx, &mut ir, &records, &definitions, &mut Vec::new()).unwrap();
         assert!(matches!(
             ir.design.features[0].definition.operation,
             FeatureOperation::Unresolved {
@@ -335,7 +341,8 @@ fn unread_profiles_preserve_independent_thickness_side_and_rule() {
             *profile = PlanarProfileRef::Unresolved(source.clone());
         });
         let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
-        project(ctx, &mut ir, &definitions, &mut Vec::new()).unwrap();
+        let records = Records::load(ctx, ir.native.namespace("f3d").unwrap()).unwrap();
+        project(ctx, &mut ir, &records, &definitions, &mut Vec::new()).unwrap();
         let FeatureOperation::SheetMetal(sheet) = &ir.design.features[0].definition.operation
         else {
             panic!("sheet-metal wall");
@@ -371,7 +378,8 @@ fn unread_required_thickness_keeps_the_v11_operation_unresolved() {
             *thickness = None;
         });
         let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
-        project(ctx, &mut ir, &definitions, &mut Vec::new()).unwrap();
+        let records = Records::load(ctx, ir.native.namespace("f3d").unwrap()).unwrap();
+        project(ctx, &mut ir, &records, &definitions, &mut Vec::new()).unwrap();
         assert!(matches!(
             ir.design.features[0].definition.operation,
             FeatureOperation::Unresolved {

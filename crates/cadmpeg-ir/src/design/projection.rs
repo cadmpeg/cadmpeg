@@ -6,13 +6,18 @@
 //! the CADIR v11 specification): the design layer stays as it was before the
 //! projection, and one `record.undecoded` loss names the layer.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 
 use crate::annotations::{AnnotationBuilder, AnnotationKey, ExactnessNote};
-use crate::document::CadIr;
+use crate::design::dimension::Dimension;
+use crate::design::feature::FeatureOperation;
+use crate::design::names::CodecName;
+use crate::design::options::NativeOption;
+use crate::document::{CadIr, Design};
 use crate::provenance::Exactness;
 use crate::report::loss::LossNote;
 use crate::unknown::part::Cause;
@@ -64,9 +69,59 @@ pub fn project_layer(
             Cause::Undecoded.note(format!("{codec} v11 design layer is not stated: {error}")),
         );
     } else {
+        name_sketch_owners(&mut ir.design, codec);
         restated::restate_features(ctx, ir)?;
     }
     Ok(())
+}
+
+/// Moves the name of each sketch that a sketch feature owns to the feature
+/// (§6.1). A sketch name that differs from its feature's is the source
+/// setting `<codec>:sketch_name`.
+pub fn name_sketch_owners(design: &mut Design, codec: &str) {
+    let mut owners = design
+        .features
+        .iter_mut()
+        .filter(|feature| {
+            matches!(
+                feature.definition.operation,
+                FeatureOperation::Sketch(_) | FeatureOperation::SpatialSketch(_)
+            )
+        })
+        .map(|feature| (&feature.id, &mut feature.name))
+        .collect::<HashMap<_, _>>();
+    let sketches = design
+        .sketches
+        .iter_mut()
+        .map(|sketch| (&sketch.owner, &mut sketch.name, &mut sketch.source_settings))
+        .chain(
+            design
+                .spatial_sketches
+                .iter_mut()
+                .map(|sketch| (&sketch.owner, &mut sketch.name, &mut sketch.source_settings)),
+        );
+    for (owner, name, settings) in sketches {
+        let Some(owner) = owners.get_mut(owner) else {
+            continue;
+        };
+        let Some(name) = name.take() else {
+            continue;
+        };
+        if owner.as_ref() == Some(&name) {
+            continue;
+        }
+        match owner {
+            None => **owner = Some(name),
+            Some(_) => {
+                if let (Ok(key), Some(name)) = (
+                    CodecName::try_from(format!("{codec}:sketch_name")),
+                    NonBlankString::new(name),
+                ) {
+                    settings.insert(key, NativeOption::Text(Dimension::Literal(name)));
+                }
+            }
+        }
+    }
 }
 
 /// The model fields a decoder's projection reads to build each field of a

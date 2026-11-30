@@ -5,19 +5,24 @@ use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::feature_history::draft::{
     class_942_boundary_surface_entity_graph, feature_allows_linear_extrusion,
     feature_is_sheet_extrusion, numbered_feature_name_has_family,
-    preceding_features_establish_body, schema_feature_definition,
-    section_sweep_allows_linear_extrusion, section_sweep_boolean_operation,
+    preceding_features_establish_body, schema_operation, section_sweep_allows_linear_extrusion,
+    section_sweep_boolean_operation,
 };
 use crate::decode::feature_history::knit::{
-    draft_neutral_plane_selection, feature_surface_transitions, filled_surface_feature_definition,
+    draft_neutral_plane_selection, feature_surface_transitions, fill_operation,
     surface_transition_dependencies, thicken_plane_offset,
 };
-use crate::decode::feature_history::named::{
-    named_feature_definition, reference_named_feature_definition,
-};
+use crate::decode::feature_history::named::{named_operation, reference_named_operation};
 use crate::decode::feature_history::outputs::{new_sheet_output_surface_id, sweep_output_kind};
+use crate::decode::feature_record::FeatureRecord;
 use crate::decode::holes::placement::ExtrusionSpan;
 use crate::decode::holes::sweep::extrusion_extent_and_direction;
+use crate::decode::operation::{
+    Chamfer, CoordinateFrame, Effect, Extrude, ExtrudeExtent, FillBoundary, Operand, Operation,
+    PlaneFrame, Profile, Revolve, Thicken, ThickenSide, Travel,
+};
+use crate::decode::section::test_support::{carriers, entity, forward, section};
+use crate::decode::section::SectionGeometry;
 use crate::decode::sketch_transfer::recipe::{
     current_additive_feature_recipe, current_feature_recipe, current_feature_recipe_parent,
 };
@@ -32,29 +37,15 @@ use crate::decode::uniqueness::unique_feature_profile_definition;
 use crate::feature::schema::SchemaClass;
 use crate::lane_refusal::LaneRefusals;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::direct_edit::ThickenSide;
-use cadmpeg_ir::features::edge_treatments::ChamferSpec;
-use cadmpeg_ir::features::extents::{
-    AngularTermination, ExtrudeDirection, ExtrudeExtent, ExtrudeSide, LinearTermination,
-};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
-use cadmpeg_ir::features::surface_inputs::SurfaceBoundary;
-use cadmpeg_ir::features::{
-    Feature, FeatureDefinition as IrFeatureDefinition, FeatureId as IrFeatureId,
-    FeatureOperation as IrFeatureOperation, UnresolvedFamily,
-};
+use cadmpeg_ir::features::FeatureId as IrFeatureId;
 use cadmpeg_ir::geometry::{
     pcurve::PcurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId,
-};
+use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::BodyKind;
 use std::collections::BTreeMap;
 
@@ -77,8 +68,8 @@ fn interpolation_spline_remains_a_closed_extrusion_profile() {
         SketchEntityId::mint("creo:model:sketch_entity#first-line".to_string()).unwrap();
     let second_line_id =
         SketchEntityId::mint("creo:model:sketch_entity#second-line".to_string()).unwrap();
-    let spline = SketchGeometry::nurbs(
-        cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+    let spline = SectionGeometry::Nurbs {
+        curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
             3,
             vec![2.0, 2.0, 2.0, 2.0, 5.0, 5.0, 5.0, 5.0],
             vec![
@@ -91,59 +82,25 @@ fn interpolation_spline_remains_a_closed_extrusion_profile() {
             false,
         )
         .unwrap(),
-    );
-    let first_line = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: Point2::new(0.0, 1.0),
-        end: Point2::new(0.0, 0.0),
-    })
-    .unwrap();
-    let second_line = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: Point2::new(0.0, 0.0),
-        end: Point2::new(1.0, 0.0),
-    })
-    .unwrap();
-    let mut ir = CadIr::empty();
-    ir.model.sketches.push(Sketch {
-        id: sketch_id.clone(),
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![vec![
-            SketchEntityUse {
-                entity: spline_id.clone(),
-                reversed: false,
-            },
-            SketchEntityUse {
-                entity: first_line_id.clone(),
-                reversed: false,
-            },
-            SketchEntityUse {
-                entity: second_line_id.clone(),
-                reversed: false,
-            },
-        ]])
-        .unwrap(),
-        native_ref: None,
-    });
-    for (id, geometry) in [
-        (spline_id, spline.clone()),
-        (first_line_id, first_line.clone()),
-        (second_line_id, second_line.clone()),
-    ] {
-        ir.model
-            .sketch_entities
-            .push(SketchEntity::new(id, sketch_id.clone(), geometry));
-    }
+    };
+    let first_line = SectionGeometry::line(Point2::new(0.0, 1.0), Point2::new(0.0, 0.0)).unwrap();
+    let second_line = SectionGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap();
+    let carriers = carriers(section(
+        &sketch_id,
+        vec![
+            entity(&spline_id, spline.clone()),
+            entity(&first_line_id, first_line.clone()),
+            entity(&second_line_id, second_line.clone()),
+        ],
+        vec![vec![
+            forward(&spline_id),
+            forward(&first_line_id),
+            forward(&second_line_id),
+        ]],
+    ));
 
     let profiles = crate::decode::with_service_context(|ctx| {
-        resolved_sketch_profiles(
-            ctx,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            &sketch_id,
-            1,
-        )
+        resolved_sketch_profiles(ctx, &carriers, &sketch_id, 1)
     })
     .expect("resolve the sketch profiles")
     .expect("spline profile");
@@ -168,8 +125,8 @@ fn interpolation_spline_remains_a_closed_extrusion_profile() {
     assert!(!outside);
     let diagonal = ProfileEntity::new(
         &ctx,
-        SketchGeometry::nurbs(
-            cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+        SectionGeometry::Nurbs {
+            curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
                 vec![Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)],
@@ -177,18 +134,14 @@ fn interpolation_spline_remains_a_closed_extrusion_profile() {
                 false,
             )
             .unwrap(),
-        ),
+        },
         false,
     )
     .expect("construct the profile entity")
     .expect("valid profile entity");
     let crossing_line = ProfileEntity::new(
         &ctx,
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 1.0),
-            end: Point2::new(1.0, 0.0),
-        })
-        .unwrap(),
+        SectionGeometry::line(Point2::new(0.0, 1.0), Point2::new(1.0, 0.0)).unwrap(),
         false,
     )
     .expect("construct the profile entity")
@@ -325,10 +278,10 @@ fn extrusion_profiles_require_one_oppositely_oriented_hole() {
                 let end = points[(index + 1) % 4];
                 ProfileEntity::new(
                     &ctx,
-                    SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                        start: Point2::new(start[0], start[1]),
-                        end: Point2::new(end[0], end[1]),
-                    })
+                    SectionGeometry::line(
+                        Point2::new(start[0], start[1]),
+                        Point2::new(end[0], end[1]),
+                    )
                     .expect("valid test fixture"),
                     false,
                 )
@@ -385,12 +338,12 @@ fn extrusion_profiles_require_one_oppositely_oriented_hole() {
     .map(|(end_angle, start_angle, _, _)| {
         ProfileEntity::new(
             &ctx,
-            SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-                center: Point2::new(0.0, 0.0),
-                radius: Length::new(0.5).expect("finite length fixture"),
-                start_angle: Angle::new(start_angle).expect("finite angle fixture"),
-                end_angle: Angle::new(end_angle).expect("finite angle fixture"),
-            })
+            SectionGeometry::arc(
+                Point2::new(0.0, 0.0),
+                Length::new(0.5).expect("finite length fixture"),
+                Angle::new(start_angle).expect("finite angle fixture"),
+                Angle::new(end_angle).expect("finite angle fixture"),
+            )
             .expect("valid test fixture"),
             true,
         )
@@ -455,15 +408,7 @@ fn equal_opposite_cap_planes_define_symmetric_extent() {
     assert_eq!(
         extent,
         Some((
-            ExtrudeExtent::Symmetric {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: cadmpeg_ir::scalar::NonZeroLength::new(8.0)
-                            .expect("nonzero length fixture")
-                    },
-                    draft: None,
-                }
-            },
+            ExtrudeExtent::Symmetric(NonZeroLength::new(8.0).expect("nonzero length fixture")),
             [0.0, -1.0, 0.0]
         ))
     );
@@ -556,7 +501,7 @@ fn class_942_linear_sweep_requires_a_numbered_extrude_reference() {
         Some(BodyKind::Sheet)
     );
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| schema_feature_definition(
+        crate::decode::with_service_context(|ctx| schema_operation(
             ctx,
             &scan,
             &CadIr::empty(),
@@ -566,9 +511,9 @@ fn class_942_linear_sweep_requires_a_numbered_extrude_reference() {
             "Surface"
         ))
         .expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::Extrude {
-            profile: ProfileRef::Planar(PlanarProfileRef::Unresolved(_)),
-            op: BooleanOp::NewBody,
+        Operation::Extrude(Extrude {
+            profile: Profile::Unread,
+            effect: Effect::NewBody,
             solid: Some(false),
             ..
         })
@@ -582,7 +527,7 @@ fn class_942_linear_sweep_requires_a_numbered_extrude_reference() {
         None
     );
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| schema_feature_definition(
+        crate::decode::with_service_context(|ctx| schema_operation(
             ctx,
             &scan,
             &CadIr::empty(),
@@ -592,9 +537,7 @@ fn class_942_linear_sweep_requires_a_numbered_extrude_reference() {
             "Surface"
         ))
         .expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::Unresolved {
-            family: UnresolvedFamily::BoundarySurface
-        })
+        Operation::BoundaryBlend
     ));
 }
 
@@ -621,7 +564,7 @@ fn class_942_schema_state_precedes_surface_body_tree_fallback() {
 
     assert!(matches!(
         crate::decode::with_service_context(
-            |ctx| schema_feature_definition(
+            |ctx| schema_operation(
                 ctx,
                 &scan,
                 &CadIr::empty(),
@@ -631,7 +574,7 @@ fn class_942_schema_state_precedes_surface_body_tree_fallback() {
                 "Surface"
             )
         ).expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::Native { kind, .. }) if kind.as_str() == "Surface"
+        Operation::Native { kind } if kind == "Surface"
     ));
 }
 
@@ -728,7 +671,7 @@ fn class_942_sheet_extrusion_uses_linear_cap_extent_evaluation() {
 
     assert!(matches!(
         crate::decode::with_service_context(
-            |ctx| schema_feature_definition(
+            |ctx| schema_operation(
                 ctx,
                 &scan,
                 &ir,
@@ -738,23 +681,13 @@ fn class_942_sheet_extrusion_uses_linear_cap_extent_evaluation() {
                 "Surface"
             )
         ).expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::Extrude {
-            direction: cadmpeg_ir::features::extents::ExtrudeDirection::Explicit {
-                vector: direction,
-                ..
-            },
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: actual_length,
-                    },
-                    ..
-                }
-            },
-            op: BooleanOp::NewBody,
+        Operation::Extrude(Extrude {
+            travel: Travel::Vector(direction),
+            extent: Some(ExtrudeExtent::OneSided(length)),
+            effect: Effect::NewBody,
             solid: Some(false),
             ..
-        }) if (direction == Vector3::new(0.0, 0.0, 1.0)) && actual_length.get() == 6.0
+        }) if direction == Vector3::new(0.0, 0.0, 1.0) && length.get() == 6.0
     ));
 }
 
@@ -766,37 +699,24 @@ fn numbered_reference_name_selects_only_its_exact_feature_family() {
     assert!(!numbered_feature_name_has_family("Thicken A", "Thicken"));
     assert!(!numbered_feature_name_has_family("GThicken 1", "Thicken"));
     assert!(matches!(
-        reference_named_feature_definition("Boundary Blend 1"),
-        Some(IrFeatureDefinition::Operation(
-            IrFeatureOperation::Unresolved {
-                family: UnresolvedFamily::BoundarySurface
-            }
-        ))
+        reference_named_operation("Boundary Blend 1"),
+        Some(Operation::BoundaryBlend)
     ));
     assert!(matches!(
-        reference_named_feature_definition("Thicken 1"),
-        Some(IrFeatureDefinition::Operation(
-            IrFeatureOperation::Thicken {
-                faces: FaceSelection::Unresolved,
-                thickness: None,
-                side: None,
-                ..
-            }
-        ))
+        reference_named_operation("Thicken 1"),
+        Some(Operation::Thicken(Thicken {
+            faces: Operand::Unread,
+            offset: None
+        }))
     ));
-    assert!(reference_named_feature_definition("Fill 1").is_none());
+    assert!(reference_named_operation("Fill 1").is_none());
     assert!(matches!(
-        reference_named_feature_definition("Merge 2"),
-        Some(IrFeatureDefinition::Operation(
-            IrFeatureOperation::KnitSurface {
-                faces: FaceSelection::Unresolved,
-                merge_entities: Some(true),
-                create_solid: Some(false),
-                gap_tolerance: None,
-            }
-        ))
+        reference_named_operation("Merge 2"),
+        Some(Operation::Merge {
+            faces: Operand::Unread
+        })
     ));
-    assert!(reference_named_feature_definition("Extrude 2").is_none());
+    assert!(reference_named_operation("Extrude 2").is_none());
 }
 
 #[test]
@@ -918,14 +838,11 @@ fn draft_neutral_plane_requires_one_owned_class_209_plane() {
         .push(row(226, crate::surface::SurfaceKind::Plane, 225));
     assert_eq!(
         draft_neutral_plane_selection(&scan, 225),
-        FaceSelection::Native("creo:visibgeom:surface#226".to_string())
+        Operand::Native("creo:visibgeom:surface#226".to_string())
     );
 
     scan.features.entity_tables[0].mark_surface_ids([]);
-    assert_eq!(
-        draft_neutral_plane_selection(&scan, 225),
-        FaceSelection::Unresolved
-    );
+    assert_eq!(draft_neutral_plane_selection(&scan, 225), Operand::Unread);
     scan.features.entity_tables[0].mark_surface_ids([226]);
     scan.features
         .entity_tables
@@ -933,10 +850,7 @@ fn draft_neutral_plane_requires_one_owned_class_209_plane() {
     scan.surfaces
         .rows
         .push(row(227, crate::surface::SurfaceKind::Plane, 225));
-    assert_eq!(
-        draft_neutral_plane_selection(&scan, 225),
-        FaceSelection::Unresolved
-    );
+    assert_eq!(draft_neutral_plane_selection(&scan, 225), Operand::Unread);
 }
 
 #[test]
@@ -970,10 +884,7 @@ fn draft_neutral_plane_rejects_foreign_or_non_plane_surface_rows() {
             next_surface: 0,
             offset: 0,
         });
-        assert_eq!(
-            draft_neutral_plane_selection(&scan, 225),
-            FaceSelection::Unresolved
-        );
+        assert_eq!(draft_neutral_plane_selection(&scan, 225), Operand::Unread);
     }
 }
 
@@ -1005,14 +916,20 @@ fn thicken_plane_offsets_require_parallel_agreeing_oriented_distances() {
 
     assert_eq!(
         thicken_plane_offset(&transitions, &planes, &rows),
-        Some((5.0, ThickenSide::Reverse))
+        Some((
+            PositiveLength::new(5.0).expect("thickness"),
+            ThickenSide::Reverse
+        ))
     );
 
     planes.get_mut(&201).expect("plane").origin[1] = 7.0;
     planes.get_mut(&202).expect("plane").origin[0] = 9.0;
     assert_eq!(
         thicken_plane_offset(&transitions, &planes, &rows),
-        Some((5.0, ThickenSide::Forward))
+        Some((
+            PositiveLength::new(5.0).expect("thickness"),
+            ThickenSide::Forward
+        ))
     );
 
     planes.get_mut(&202).expect("plane").origin[0] = -2.0;
@@ -1127,11 +1044,11 @@ fn feature_profile_definition_uses_unique_transform_or_unique_owner() {
 
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.definitions.push(definition);
-    let mut ir = CadIr::empty();
+    let ir = CadIr::empty();
     for kind in ["Revolve", "Revolve 2"] {
         assert!(matches!(
             crate::decode::with_service_context(
-                |ctx| named_feature_definition(
+                |ctx| named_operation(
                     ctx,
                     &scan,
                     &ir,
@@ -1140,13 +1057,13 @@ fn feature_profile_definition_uses_unique_transform_or_unique_owner() {
                     kind
                 )
             ),
-            Ok(Some(IrFeatureDefinition::Operation(IrFeatureOperation::Revolve {
-                ref construction,
-                op: BooleanOp::Unresolved,
-            }))) if matches!(construction.profile(), Some(PlanarProfileRef::Native(profile))
-                if profile == "creo:featdefs:sketch#822")
-                && construction.axis().is_none()
-                && construction.extent().is_none()
+            Ok(Some(Operation::Revolve(Revolve {
+                profile: Profile::Native(ref profile),
+                axis: None,
+                angle: None,
+                effect: Effect::Unread,
+                ..
+            }))) if profile == "creo:featdefs:sketch#822"
         ));
     }
 
@@ -1158,7 +1075,7 @@ fn feature_profile_definition_uses_unique_transform_or_unique_owner() {
         });
     assert!(matches!(
         crate::decode::with_service_context(
-            |ctx| named_feature_definition(
+            |ctx| named_operation(
                 ctx,
                 &scan,
                 &ir,
@@ -1167,41 +1084,25 @@ fn feature_profile_definition_uses_unique_transform_or_unique_owner() {
                 "Revolve"
             )
         ),
-        Ok(Some(IrFeatureDefinition::Operation(IrFeatureOperation::Revolve {
-            ref construction,
+        Ok(Some(Operation::Revolve(Revolve {
+            angle: Some(angle),
             ..
-        }))) if matches!(construction.extent(), Some(cadmpeg_ir::features::revolve::RevolveExtent::OneSided {
-                    termination: AngularTermination::Angle { angle: value },
-                }) if (value.get() - std::f64::consts::TAU).abs() < EPS_FULL_TURN)
+        }))) if (angle.get() - std::f64::consts::TAU).abs() < EPS_FULL_TURN
     ));
 
     let sketch = SketchId::mint("creo:model:sketch#822".to_string()).expect("valid test fixture");
-    ir.model.sketches.push(Sketch {
-        id: sketch.clone(),
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
-        native_ref: Some("creo:featdefs:sketch#822".to_string()),
-    });
+    let carriers = carriers(section(&sketch, Vec::new(), Vec::new()));
     assert!(matches!(
-        filled_surface_feature_definition(&scan, &ir, 822),
-        IrFeatureDefinition::Operation(IrFeatureOperation::FilledSurface {
-            boundary: SurfaceBoundary::Path(PathRef::Sketch(boundary)),
-            ..
-        }) if boundary == sketch
+        fill_operation(&scan, &carriers, 822),
+        Operation::Fill(FillBoundary::Sketch(boundary)) if boundary == sketch
     ));
 
     scan.features
         .definitions
         .push(scan.features.definitions[0].clone());
     assert!(matches!(
-        filled_surface_feature_definition(&scan, &ir, 822),
-        IrFeatureDefinition::Operation(IrFeatureOperation::FilledSurface {
-            boundary: SurfaceBoundary::Edges(EdgeSelection::Unresolved),
-            ..
-        })
+        fill_operation(&scan, &carriers, 822),
+        Operation::Fill(FillBoundary::Unread)
     ));
 }
 
@@ -1275,21 +1176,12 @@ fn named_linear_sweep_reuses_materialized_cap_extent() {
         .surfaces
         .extend([plane(31, 2.0), plane(32, 8.0)]);
 
-    let IrFeatureDefinition::Operation(IrFeatureOperation::Extrude {
-        direction: ExtrudeDirection::Explicit {
-            vector: direction, ..
-        },
-        extent:
-            ExtrudeExtent::OneSided {
-                side:
-                    ExtrudeSide {
-                        termination: LinearTermination::Blind { length },
-                        ..
-                    },
-            },
+    let Operation::Extrude(Extrude {
+        travel: Travel::Vector(direction),
+        extent: Some(ExtrudeExtent::OneSided(length)),
         ..
     }) = crate::decode::with_service_context(|ctx| {
-        named_feature_definition(
+        named_operation(
             ctx,
             &scan,
             &ir,
@@ -1306,7 +1198,7 @@ fn named_linear_sweep_reuses_materialized_cap_extent() {
     assert_eq!(direction, Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(
         length,
-        cadmpeg_ir::scalar::NonZeroLength::new(6.0).expect("nonzero length fixture")
+        NonZeroLength::new(6.0).expect("nonzero length fixture")
     );
 }
 
@@ -1425,43 +1317,43 @@ fn stored_section_sweep_family_defines_boolean_operation() {
 
     assert_eq!(
         section_sweep_boolean_operation(Some(Protrude), "Körper", false, true),
-        BooleanOp::Join
+        Effect::Join
     );
     assert_eq!(
         section_sweep_boolean_operation(Some(Cut), "Ausschnitt", false, false),
-        BooleanOp::Cut
+        Effect::Cut
     );
     assert_eq!(
         section_sweep_boolean_operation(Some(Protrude), "Protrusion", true, false),
-        BooleanOp::NewBody
+        Effect::NewBody
     );
     assert_eq!(
         section_sweep_boolean_operation(Some(Protrude), "Protrusion", true, true),
-        BooleanOp::Join
+        Effect::Join
     );
     assert_eq!(
         section_sweep_boolean_operation(Some(Cut), "Cut", true, true),
-        BooleanOp::Cut
+        Effect::Cut
     );
     assert_eq!(
         section_sweep_boolean_operation(Some(Protrude), "Körper", false, false),
-        BooleanOp::NewBody
+        Effect::NewBody
     );
     assert_eq!(
         section_sweep_boolean_operation(None, "Protrusion", false, false),
-        BooleanOp::NewBody
+        Effect::NewBody
     );
     assert_eq!(
         section_sweep_boolean_operation(None, "Protrusion", false, true),
-        BooleanOp::Join
+        Effect::Join
     );
     assert_eq!(
         section_sweep_boolean_operation(None, "Körper", false, true),
-        BooleanOp::Unresolved
+        Effect::Unread
     );
     assert_eq!(
         section_sweep_boolean_operation(None, "Körper", true, false),
-        BooleanOp::NewBody
+        Effect::NewBody
     );
 }
 
@@ -1493,7 +1385,7 @@ fn datum_feature_uses_its_unique_transferred_plane_carrier() {
     });
 
     assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_feature_definition(
+        crate::decode::with_service_context(|ctx| schema_operation(
             ctx,
             &scan,
             &ir,
@@ -1503,17 +1395,14 @@ fn datum_feature_uses_its_unique_transferred_plane_carrier() {
             "Datum Plane"
         ))
         .expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::DatumPlane {
-            frame: cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
-                Point3::new(0.0, 1.0, 0.0),
-                Vector3::new(0.0, 1.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0)
-            )
-            .expect("valid test fixture"),
-        })
+        Operation::DatumPlane(PlaneFrame::new(
+            Point3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0)
+        ))
     );
     assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_feature_definition(
+        crate::decode::with_service_context(|ctx| schema_operation(
             ctx,
             &scan,
             &ir,
@@ -1523,14 +1412,11 @@ fn datum_feature_uses_its_unique_transferred_plane_carrier() {
             "Native Feature"
         ))
         .expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::DatumPlane {
-            frame: cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
-                Point3::new(0.0, 1.0, 0.0),
-                Vector3::new(0.0, 1.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0)
-            )
-            .expect("valid test fixture"),
-        })
+        Operation::DatumPlane(PlaneFrame::new(
+            Point3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0)
+        ))
     );
 
     scan.surfaces.rows.push(crate::surface::SurfaceRow {
@@ -1543,7 +1429,7 @@ fn datum_feature_uses_its_unique_transferred_plane_carrier() {
         offset: 1,
     });
     assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_feature_definition(
+        crate::decode::with_service_context(|ctx| schema_operation(
             ctx,
             &scan,
             &ir,
@@ -1553,12 +1439,10 @@ fn datum_feature_uses_its_unique_transferred_plane_carrier() {
             "Datum Plane"
         ))
         .expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::Unresolved {
-            family: UnresolvedFamily::DatumPlane
-        })
+        Operation::DatumPlane(None)
     );
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| schema_feature_definition(
+        crate::decode::with_service_context(|ctx| schema_operation(
             ctx,
             &scan,
             &ir,
@@ -1568,7 +1452,7 @@ fn datum_feature_uses_its_unique_transferred_plane_carrier() {
             "Native Feature"
         ))
         .expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::Native { .. })
+        Operation::Native { .. }
     ));
 }
 
@@ -1593,7 +1477,7 @@ fn datum_feature_preserves_its_unique_transferred_plane_chart() {
     });
 
     assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_feature_definition(
+        crate::decode::with_service_context(|ctx| schema_operation(
             ctx,
             &scan,
             &CadIr::empty(),
@@ -1603,14 +1487,11 @@ fn datum_feature_preserves_its_unique_transferred_plane_chart() {
             "Datum Plane",
         ))
         .expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::DatumPlane {
-            frame: cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
-                Point3::new(0.0, 1.0, 0.0),
-                Vector3::new(0.0, 1.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0)
-            )
-            .expect("valid test fixture"),
-        })
+        Operation::DatumPlane(PlaneFrame::new(
+            Point3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0)
+        ))
     );
 }
 
@@ -1657,7 +1538,7 @@ fn datum_feature_uses_its_unique_complete_local_system() {
         });
 
     assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_feature_definition(
+        crate::decode::with_service_context(|ctx| schema_operation(
             ctx,
             &scan,
             &CadIr::empty(),
@@ -1667,14 +1548,11 @@ fn datum_feature_uses_its_unique_complete_local_system() {
             "Datum Plane"
         ))
         .expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::DatumPlane {
-            frame: cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
-                Point3::new(3.0, 4.0, 5.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0)
-            )
-            .expect("valid test fixture"),
-        })
+        Operation::DatumPlane(PlaneFrame::new(
+            Point3::new(3.0, 4.0, 5.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0)
+        ))
     );
 }
 
@@ -1721,7 +1599,7 @@ fn coordinate_system_feature_uses_its_unique_complete_local_system() {
         });
 
     assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_feature_definition(
+        crate::decode::with_service_context(|ctx| schema_operation(
             ctx,
             &scan,
             &CadIr::empty(),
@@ -1731,15 +1609,12 @@ fn coordinate_system_feature_uses_its_unique_complete_local_system() {
             "PRT_CSYS_DEF"
         ))
         .expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::DatumCoordinateSystem {
-            frame: cadmpeg_ir::features::geometry::FeatureCoordinateFrame::new(
-                Point3::new(5.0, 6.0, 7.0),
-                Vector3::new(0.0, 1.0, 0.0),
-                Vector3::new(-1.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0)
-            )
-            .expect("valid test fixture")
-        })
+        Operation::CoordinateSystem(CoordinateFrame::new(
+            Point3::new(5.0, 6.0, 7.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(-1.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0)
+        ))
     );
 }
 
@@ -1777,7 +1652,7 @@ fn coordinate_system_feature_rejects_a_reflected_local_system() {
         });
 
     assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_feature_definition(
+        crate::decode::with_service_context(|ctx| schema_operation(
             ctx,
             &scan,
             &CadIr::empty(),
@@ -1787,9 +1662,7 @@ fn coordinate_system_feature_rejects_a_reflected_local_system() {
             "PRT_CSYS_DEF"
         ))
         .expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::Unresolved {
-            family: UnresolvedFamily::DatumCoordinateSystem
-        })
+        Operation::CoordinateSystem(None)
     );
 }
 
@@ -1837,7 +1710,7 @@ fn coordinate_system_feature_rejects_a_local_system_outside_the_record_tolerance
     .is_some());
     // The record is written to a tighter bound, so the feature stays unresolved.
     assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_feature_definition(
+        crate::decode::with_service_context(|ctx| schema_operation(
             ctx,
             &scan,
             &CadIr::empty(),
@@ -1847,92 +1720,43 @@ fn coordinate_system_feature_rejects_a_local_system_outside_the_record_tolerance
             "PRT_CSYS_DEF"
         ))
         .expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::Unresolved {
-            family: UnresolvedFamily::DatumCoordinateSystem
-        })
+        Operation::CoordinateSystem(None)
     );
 }
 
 #[test]
 fn only_body_evidence_or_a_new_body_sweep_establishes_prior_material() {
-    let feature = |definition, outputs: Vec<cadmpeg_ir::ids::BodyId>| Feature {
-        product_definition: None,
-        id: IrFeatureId::mint("creo:model:feature#1".to_string()).expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            definition,
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(outputs)
-                .expect("distinct output fixture"),
-        ),
-        native_ref: None,
-    };
-    let mut ir = CadIr::empty();
-    ir.model.features.push(feature(
-        IrFeatureDefinition::Operation(IrFeatureOperation::Chamfer {
-            groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(
-                cadmpeg_ir::features::edge_treatments::ChamferGroup {
-                    edges: EdgeSelection::Unresolved,
-                    spec: ChamferSpec::Unresolved { form: None },
-                },
-            ),
-            flip_direction: false,
-        }),
-        Vec::new(),
-    ));
-    assert!(!preceding_features_establish_body(&ir));
-
-    ir.model.features[0].evaluation.set_outputs(
-        cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![BodyId::mint(
-            "creo:model:body#1".to_string(),
+    let feature = |operation| {
+        FeatureRecord::new(
+            IrFeatureId::mint("creo:model:feature#1".to_string()).expect("identity grammar"),
+            operation,
         )
-        .expect("identity grammar")])
-        .expect("distinct output fixture"),
-    );
-    assert!(preceding_features_establish_body(&ir));
+    };
+    let mut chamfer = feature(Operation::Chamfer(Chamfer {
+        edges: Operand::Unread,
+        distance: None,
+    }));
+    assert!(!preceding_features_establish_body(std::slice::from_ref(
+        &chamfer
+    )));
 
-    ir.model.features[0] = feature(
-        IrFeatureDefinition::Operation(IrFeatureOperation::Extrude {
-            profile: ProfileRef::Planar(PlanarProfileRef::Native("creo:section#1".to_string())),
-            direction: cadmpeg_ir::features::extents::ExtrudeDirection::ProfileNormal {},
-            extent: ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: cadmpeg_ir::scalar::NonZeroLength::new(1.0)
-                            .expect("nonzero length fixture"),
-                    },
-                    draft: None,
-                },
-            },
-            op: BooleanOp::NewBody,
-            start: cadmpeg_ir::features::extents::ExtrudeStart::ProfilePlane {},
+    chamfer.outputs =
+        vec![BodyId::mint("creo:model:body#1".to_string()).expect("identity grammar")];
+    assert!(preceding_features_establish_body(&[chamfer]));
+
+    let extrude = |effect| {
+        feature(Operation::Extrude(Extrude {
+            profile: Profile::Native("creo:section#1".to_string()),
+            travel: Travel::Unread,
+            extent: None,
+            effect,
             solid: Some(true),
-            face_maker: None,
-            inner_wire_taper: None,
-            length_along_profile_normal: None,
-            allow_multi_profile_faces: None,
-        }),
-        Vec::new(),
-    );
-    assert!(preceding_features_establish_body(&ir));
-    ir.model.features[0].suppressed = Some(true);
-    assert!(!preceding_features_establish_body(&ir));
-    ir.model.features[0].suppressed = Some(false);
-    ir.model.features[0].evaluation.edit(|definition, _| {
-        let IrFeatureDefinition::Operation(IrFeatureOperation::Extrude { op, .. }) = definition
-        else {
-            unreachable!();
-        };
-        *op = BooleanOp::Join;
-    });
-    assert!(!preceding_features_establish_body(&ir));
+        }))
+    };
+    assert!(preceding_features_establish_body(&[extrude(
+        Effect::NewBody
+    )]));
+    assert!(!preceding_features_establish_body(&[extrude(Effect::Join)]));
 }
 
 #[test]

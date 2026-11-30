@@ -3,12 +3,12 @@
 use super::super::literals::{
     dimension_display, format_f64_literal, parse_length_mm, parse_parameter_literal,
 };
-use super::super::write::parameters::rewrite_parameter_expression;
 use super::eval;
 use super::eval::{
     compare_parameter_values, exact_integer_f64, exponentiate_parameter_value,
     ParameterExpressionParser,
 };
+use super::rewrite_parameter_expression;
 use super::{bare_text_parameter_literal, formatted_text_dimension_literal};
 use cadmpeg_ir::features::parameters::{DimensionDisplay, ParameterValue};
 

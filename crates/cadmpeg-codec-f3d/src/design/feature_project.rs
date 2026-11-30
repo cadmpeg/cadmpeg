@@ -98,7 +98,7 @@ pub(crate) mod thicken;
 mod thread_companions;
 mod thread_detail;
 mod unstitch;
-mod work_axes;
+pub(crate) mod work_axes;
 
 /// Millimetres per Design length unit (the Design stream stores centimetres).
 pub(crate) const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;

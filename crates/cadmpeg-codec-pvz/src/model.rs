@@ -52,6 +52,7 @@ pub(crate) fn definitions(
     let mut dropped = Vec::new();
     for (index, definition) in structure.definitions.iter().enumerate() {
         let mut bom_properties = BTreeMap::new();
+        let mut title = None;
         for property in &definition.properties {
             let key = if property.stream.is_empty() {
                 property.name.to_string()
@@ -64,6 +65,29 @@ pub(crate) fn definitions(
                 dropped.push(note);
                 continue;
             };
+            if key.as_str() == "Title" {
+                match &title {
+                    None => {
+                        ctx.retain_bytes(
+                            u64_from_index(key.as_str().len() + property.value.len()),
+                            RETAIN_DEFINITION_TEXT,
+                        )?;
+                        title = Some(property.value.to_string());
+                    }
+                    Some(kept) if kept.as_str() == property.value.as_ref() => {}
+                    Some(kept) => {
+                        let note = format!(
+                            "{:?} = {:?} on definition {index}, which keeps {:?}",
+                            key.as_str(),
+                            property.value,
+                            kept
+                        );
+                        ctx.retain_bytes(u64_from_index(note.len()), RETAIN_DEFINITION_TEXT)?;
+                        dropped.push(note);
+                    }
+                }
+                continue;
+            }
             match bom_properties.entry(key) {
                 Entry::Vacant(slot) => {
                     ctx.retain_bytes(
@@ -101,6 +125,7 @@ pub(crate) fn definitions(
             label: None,
             description: None,
             part_number: None,
+            title,
             bom_properties,
             bodies: Vec::new(),
             native_ref: Some(format!("definition {index}")),
@@ -108,6 +133,7 @@ pub(crate) fn definitions(
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
             units: None,
+            unstated: None,
         });
         ctx.admit_entities(
             u64_from_index(ir.entity_count()),
@@ -500,7 +526,6 @@ pub(crate) fn display_geometry(
                         appearance: crate::ids::appearance(member, base),
                         precedence: None,
                         source_entity_id: None,
-                        object_type: None,
                         visible: None,
                         channels: BTreeMap::new(),
                         native_ref: None,

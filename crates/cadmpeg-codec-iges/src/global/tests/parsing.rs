@@ -278,7 +278,7 @@ fn a_twenty_seventh_global_field_decodes_with_the_noncanonical_framing_loss() {
     let error = IgesCodec
         .decode(
             &mut Cursor::new(bytes),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Full),
+            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
         )
         .unwrap_err();
     match error {

@@ -42,7 +42,7 @@ pub(in crate::validate) fn after(key: &str) -> Position {
     Position::After(Member::Feature(feature(key)))
 }
 
-pub(in crate::validate) fn unresolved(key: &str, family: OperationFamily) -> Feature {
+pub(crate) fn unresolved(key: &str, family: OperationFamily) -> Feature {
     Feature {
         unstated: None,
         id: feature(key),
@@ -72,6 +72,7 @@ pub(in crate::validate) fn configuration(key: &str, parent: Option<&str>) -> Des
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     }
 }
 
@@ -123,6 +124,7 @@ pub(in crate::validate) fn arrangement(key: &str, kind: ArrangementKind) -> Arra
         moves: Vec::new(),
         nested: Vec::new(),
         native_ref: None,
+        unstated: None,
     }
 }
 
@@ -175,6 +177,7 @@ pub(crate) fn document() -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     design.containers.push(Container::Ordered {
         id: id("container", "timeline"),
