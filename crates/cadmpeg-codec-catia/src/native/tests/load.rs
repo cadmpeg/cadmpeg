@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native-namespace tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::wire;
@@ -523,13 +523,6 @@ fn schema_configuration_productions_retain_exact_same_graph_incidence() {
         wire::coverage_count(
             decoded.report(),
             crate::coverage::UNRESOLVED_SCHEMA_CONFIGURATION_ROW_ORDER_COUNT.as_str()
-        ),
-        0
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::TRANSFERRED_CONFIGURATION_COUNT.as_str()
         ),
         0
     );

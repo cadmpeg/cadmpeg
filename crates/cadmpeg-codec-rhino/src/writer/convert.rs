@@ -1457,7 +1457,6 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
             id: vertex.clone(),
             point,
             tolerance: Some(reach),
-            native_ref: None,
         });
         chain.push(vertex);
     }
@@ -1484,7 +1483,6 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
         if widest > tolerance {
             piece.tolerance = Some(PositiveLength::new(widest.next_up())?);
         }
-        piece.native_ref = None;
         curves.push(copy);
         edges.push(piece);
     }
@@ -1523,7 +1521,6 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
                 let id = PcurveId::mint(format!("{}.piece-{run}", pcurve.id.as_str())).ok()?;
                 let mut copy = pcurve.clone();
                 copy.id = id.clone();
-                copy.native_ref = None;
                 if let PcurveMetadata::General { form } = &pcurve.metadata {
                     let mut metadata = PcurveMetadata::general(
                         form.wrapper_reversed,
@@ -1560,7 +1557,6 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
                 sense: coedge.sense,
                 pcurves: std::mem::take(&mut uses[run]),
                 use_curve: None,
-                native_ref: None,
             });
             ring.push(id);
         }

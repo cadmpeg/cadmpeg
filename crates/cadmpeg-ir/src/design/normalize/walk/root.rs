@@ -33,6 +33,7 @@ impl Walk for Arrangement {
             moves,
             nested: _,
             native_ref: _,
+            unstated: _,
         } = self;
         overrides.walk(into)?;
         moves.walk(into)?;
@@ -64,6 +65,7 @@ impl Walk for DesignConfiguration {
             active_arrangements: _,
             materials,
             native_ref: _,
+            unstated: _,
         } = self;
         overrides.walk(into)?;
         materials.walk(into)?;
@@ -160,7 +162,8 @@ impl Walk for Container {
                 id: _,
                 kind: _,
                 members: _,
-            } => Ok(()),
+            }
+            | Self::Unstated { id: _, members: _ } => Ok(()),
         }
     }
 }
@@ -175,6 +178,7 @@ impl Walk for Feature {
             placement,
             component: _,
             driven_by: _,
+            unstated: _,
             native_ref: _,
         } = self;
         definition.walk(into)?;
@@ -253,8 +257,20 @@ impl Walk for FeatureOperation {
                 bodies: _,
                 tessellations: _,
                 origin,
-            } => origin.walk(into),
-            Self::Native {
+                native_options,
+                source_settings,
+            } => {
+                origin.walk(into)?;
+                native_options.walk(into)?;
+                source_settings.walk(into)?;
+                Ok(())
+            }
+            Self::Unresolved {
+                family: _,
+                native_options,
+                source_settings,
+            }
+            | Self::Native {
                 kind: _,
                 native_options,
                 source_settings,
@@ -266,8 +282,7 @@ impl Walk for FeatureOperation {
             Self::Sketch(_)
             | Self::SpatialSketch(_)
             | Self::Spreadsheet(_)
-            | Self::MaterialRemoval
-            | Self::Unresolved { family: _ } => Ok(()),
+            | Self::MaterialRemoval => Ok(()),
         }
     }
 }
@@ -308,17 +323,25 @@ impl Walk for Boolean {
 
 impl Walk for NativeOption {
     fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Selection(f0) => f0.walk(into),
-            Self::OrderedSelection(f0) => f0.walk(into),
-            Self::Bool(_)
-            | Self::Integer(_)
-            | Self::Real(_)
-            | Self::Length(_)
-            | Self::Angle(_)
-            | Self::Text(_)
-            | Self::Blank(_) => Ok(()),
+        let mut pending = vec![self];
+        while let Some(value) = pending.pop() {
+            match value {
+                Self::Selection(f0) => f0.walk(into)?,
+                Self::OrderedSelection(f0) => f0.walk(into)?,
+                Self::List(values) => pending.extend(values.iter_mut().rev()),
+                Self::Bool(_)
+                | Self::Integer(_)
+                | Self::Real(_)
+                | Self::Length(_)
+                | Self::Angle(_)
+                | Self::Text(_)
+                | Self::Blank(_)
+                | Self::Point(_)
+                | Self::Vector(_)
+                | Self::Frame(_) => {}
+            }
         }
+        Ok(())
     }
 }
 
@@ -487,6 +510,7 @@ impl Walk for DesignScope {
             occurrences,
             current: _,
             unproduced: _,
+            unstated: _,
         } = self;
         occurrences.walk(into)?;
         Ok(())

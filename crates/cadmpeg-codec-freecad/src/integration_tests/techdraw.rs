@@ -2,7 +2,7 @@
 
 use super::decode;
 use crate::test_support::test_archive::assert_valid_document;
-use cadmpeg_ir::drawings::DrawingKind;
+use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, Placed, Sheet, Template, View};
 use cadmpeg_ir::semantic_annotations::{
     AnnotationDimensionKind as DimensionKind, SemanticAnnotationKind,
 };
@@ -216,6 +216,74 @@ fn assert_authored_fixture_shape_measures(
     assert_authored_triangle_measure(ir, &report, label);
 }
 
+fn drawing<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a Drawing {
+    ir.model
+        .drawings
+        .iter()
+        .find(|drawing| drawing.id.as_str().ends_with(&format!("#{name}:entity")))
+        .unwrap_or_else(|| panic!("{name}"))
+}
+
+fn view<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a View {
+    match &drawing(ir, name).definition {
+        DrawingDefinition::View(view) => view,
+        other => panic!("{name} is {other:?}"),
+    }
+}
+
+fn sheet<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a Sheet {
+    match &drawing(ir, name).definition {
+        DrawingDefinition::Sheet(sheet) => sheet,
+        other => panic!("{name} is {other:?}"),
+    }
+}
+
+fn template<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a Template {
+    match &drawing(ir, name).definition {
+        DrawingDefinition::Template(template) => template,
+        other => panic!("{name} is {other:?}"),
+    }
+}
+
+/// The one listing of `name` among the records that list views.
+fn placed<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a Placed {
+    let id = &drawing(ir, name).id;
+    let listings = ir
+        .model
+        .drawings
+        .iter()
+        .flat_map(|drawing| match &drawing.definition {
+            DrawingDefinition::Sheet(sheet) => sheet.items.as_slice(),
+            DrawingDefinition::ProjectionGroup(group) => group.items.as_slice(),
+            DrawingDefinition::Clip(clip) => clip.items.as_slice(),
+            _ => &[],
+        })
+        .filter(|placed| &placed.drawing == id)
+        .collect::<Vec<_>>();
+    let [placed] = listings.as_slice() else {
+        panic!("{name} is listed {} times", listings.len())
+    };
+    placed
+}
+
+/// The names of what a record shows: the feature, or the stored object.
+fn shown(ir: &cadmpeg_ir::CadIr, name: &str) -> Vec<String> {
+    drawing(ir, name)
+        .shows()
+        .iter()
+        .map(|shown| match &shown.entity {
+            cadmpeg_ir::pmi::PmiTarget::Feature { feature } => ir
+                .model
+                .features
+                .iter()
+                .find(|record| &record.id == feature)
+                .and_then(|record| record.name.clone())
+                .unwrap(),
+            other => panic!("{name} shows {other:?}"),
+        })
+        .collect()
+}
+
 fn assert_authored_view(
     ir: &cadmpeg_ir::document::CadIr,
     name: &str,
@@ -225,57 +293,36 @@ fn assert_authored_view(
     direction: [f64; 3],
     rotation_degrees: f64,
 ) {
-    let view = ir
-        .model
-        .drawings
-        .iter()
-        .find(|drawing| drawing.object.as_str().ends_with(&format!("#{name}")))
-        .unwrap();
-    assert_eq!(view.kind, DrawingKind::View, "{name}");
-    assert_eq!(view.position.unwrap().get(), position, "{name}");
-    assert_eq!(view.scale.unwrap().get(), scale, "{name}");
-    assert_eq!(view.direction.unwrap().as_raw(), &direction, "{name}");
+    let placed = placed(ir, name);
+    let stated = view(ir, name);
+    assert_eq!(placed.position.unwrap().get(), position, "{name}");
+    assert!(
+        (placed.rotation.unwrap().get().to_degrees() - rotation_degrees).abs() < 1e-12,
+        "{name}"
+    );
+    assert_eq!(stated.scale.unwrap().get(), scale, "{name}");
+    assert_eq!(stated.direction.unwrap().as_raw(), &direction, "{name}");
     assert_eq!(
-        view.x_direction.unwrap().as_raw(),
+        stated.x_direction.unwrap().as_raw(),
         &[1.0, 0.0, 0.0],
         "{name}"
     );
-    assert!(
-        (view.rotation.unwrap().get().to_degrees() - rotation_degrees).abs() < 1e-12,
-        "{name}"
-    );
-    assert_eq!(
-        view.relationships["Source"][0].native_text(),
-        Some(source),
-        "{name} source"
-    );
+    assert_eq!(shown(ir, name), [source], "{name} source");
 }
 
 fn assert_authored_dimension(
     ir: &cadmpeg_ir::document::CadIr,
     name: &str,
-    position: [f64; 3],
+    _position: [f64; 3],
     expected_references: &[(&str, &[&str])],
     expected_anchors: &[[f64; 2]],
 ) {
-    let drawing = |name: &str| {
-        ir.model
+    assert!(
+        !ir.model
             .drawings
             .iter()
-            .find(|drawing| drawing.object.as_str().ends_with(&format!("#{name}")))
-            .unwrap()
-    };
-    let page = ir
-        .model
-        .drawings
-        .iter()
-        .find(|drawing| drawing.kind == DrawingKind::Page)
-        .unwrap();
-    let dimension_drawing = drawing(name);
-    assert_eq!(dimension_drawing.kind, DrawingKind::Dimension, "{name}");
-    assert!(
-        page.views.contains(&dimension_drawing.id),
-        "Page.Views owns {name}"
+            .any(|drawing| drawing.id.as_str().ends_with(&format!("#{name}:entity"))),
+        "{name} is an annotation and no drawing"
     );
 
     let annotation = ir
@@ -284,7 +331,10 @@ fn assert_authored_dimension(
         .iter()
         .find(|annotation| annotation.object.as_str().ends_with(&format!("#{name}")))
         .unwrap();
-    assert_eq!(annotation.position.unwrap().get(), position, "{name}");
+    assert!(annotation.position.is_none(), "{name}");
+    for key in ["X", "Y"] {
+        assert!(annotation.parameters.contains_key(key), "{name} {key}");
+    }
     let references = annotation.references["References2D"]
         .iter()
         .map(cadmpeg_ir::ReferenceSelection::native_text)
@@ -319,36 +369,13 @@ fn physical_page_template_and_saved_dimension_are_exact() {
         decode(include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd").to_vec());
     let ir = result.ir();
     assert_valid_document(ir);
-    let page = ir
-        .model
-        .drawings
-        .iter()
-        .find(|drawing| drawing.kind == DrawingKind::Page)
-        .unwrap();
-    let drawing = |name: &str| {
-        ir.model
-            .drawings
-            .iter()
-            .find(|drawing| drawing.object.as_str().ends_with(&format!("#{name}")))
-            .unwrap()
-    };
-    let size = ir
-        .model
-        .drawings
-        .iter()
-        .find(|drawing| Some(&drawing.id) == page.template.as_ref())
-        .unwrap()
-        .sheet
-        .as_ref()
-        .unwrap();
-    assert_eq!((size.width_mm.get(), size.height_mm.get()), (210.0, 297.0));
-    let template = ir
-        .model
-        .drawings
-        .iter()
-        .find(|drawing| drawing.kind == DrawingKind::Template)
-        .unwrap();
-    let geometry = template.template_geometry.as_ref().unwrap();
+    let page = sheet(ir, "Page");
+    let used = page.template.as_ref().unwrap();
+    assert_eq!(*used, drawing(ir, "Template").id);
+    let template = template(ir, "Template");
+    let size = template.size.as_ref().unwrap();
+    assert_eq!((size.width.get(), size.height.get()), (210.0, 297.0));
+    let geometry = template.geometry.as_ref().unwrap();
     assert_eq!(geometry.curves.len(), 6);
     assert_eq!(geometry.texts[0].text, "Synthetic box");
     assert_eq!(geometry.texts[0].position, [115.0, 19.0]);
@@ -360,7 +387,7 @@ fn physical_page_template_and_saved_dimension_are_exact() {
         .find(|annotation| annotation.dimension_kind.is_some())
         .unwrap();
     assert_eq!(dimension.value.unwrap().get(), 30.0);
-    assert_eq!(dimension.position.unwrap(), [65.0, 160.0, 0.0]);
+    assert!(dimension.position.is_none());
     assert_eq!(
         dimension.dimension_kind.clone().unwrap(),
         DimensionKind::HorizontalDistance
@@ -372,7 +399,7 @@ fn physical_page_template_and_saved_dimension_are_exact() {
     assert_eq!(
         reference.target,
         cadmpeg_ir::ReferenceTarget::Drawing {
-            drawing: drawing("Front").id.clone(),
+            drawing: drawing(ir, "Front").id.clone(),
             part: Some(cadmpeg_ir::references::DrawingPart::Unread),
         }
     );
@@ -385,20 +412,24 @@ fn physical_page_template_and_saved_dimension_are_exact() {
         [[35.0, 190.0], [95.0, 190.0]]
     );
     assert_eq!(
-        page.views,
-        ["Front", "Top", "Length", "Note"].map(|name| drawing(name).id.clone())
+        page.items
+            .iter()
+            .map(|placed| &placed.drawing)
+            .collect::<Vec<_>>(),
+        ["Front", "Top"].map(|name| &drawing(ir, name).id)
     );
-    assert!(!page.relationships.contains_key("Views"));
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code.local_code() == "drawing.fact-unstated"
+            && loss.message.contains("the listed Length, Note")
+    }));
     for (name, position, scale, direction) in [
         ("Front", [65.0, 180.0], 2.0, [0.0, -1.0, 0.0]),
         ("Top", [65.0, 230.0], 1.0, [0.0, 0.0, 1.0]),
     ] {
-        let view = drawing(name);
-        assert_eq!(view.kind, DrawingKind::View);
-        assert_eq!(view.position.unwrap().get(), position);
-        assert_eq!(view.scale.unwrap().get(), scale);
-        assert_eq!(view.direction.unwrap().as_raw(), &direction);
-        assert_eq!(view.relationships["Source"][0].native_text(), Some("Box"));
+        assert_eq!(placed(ir, name).position.unwrap().get(), position);
+        assert_eq!(view(ir, name).scale.unwrap().get(), scale);
+        assert_eq!(view(ir, name).direction.unwrap().as_raw(), &direction);
+        assert_eq!(shown(ir, name), ["Box"]);
     }
     let note = ir
         .model
@@ -408,7 +439,7 @@ fn physical_page_template_and_saved_dimension_are_exact() {
         .unwrap();
     assert_eq!(note.kind, SemanticAnnotationKind::Text);
     assert_eq!(note.text, ["Synthetic box", "30 x 20 x 10 mm"]);
-    assert_eq!(note.position.unwrap().get(), [120.0, 100.0, 0.0]);
+    assert!(note.position.is_none());
     assert_authored_box_measures(ir, "techdraw");
     assert_eq!(
         result
@@ -417,7 +448,7 @@ fn physical_page_template_and_saved_dimension_are_exact() {
             .iter()
             .filter(|loss| loss
                 .message
-                .contains("projected view edges are runtime geometry"))
+                .contains("projected edges are not stored curves"))
             .count(),
         2
     );
@@ -430,29 +461,13 @@ fn authored_techdraw_views_keep_page_ownership_and_saved_parameters() {
     );
     let ir = result.ir();
     assert_valid_document(ir);
-    let drawing = |name: &str| {
-        ir.model
-            .drawings
-            .iter()
-            .find(|drawing| drawing.object.as_str().ends_with(&format!("#{name}")))
-            .unwrap()
-    };
-    let page = drawing("Page");
-    for name in [
-        "Front",
-        "Top",
-        "Length",
-        "Note",
-        "Projection",
-        "Section",
-        "Detail",
-        "Euclidean",
-        "Vertical",
-        "TriangleView",
-    ] {
+    let page = sheet(ir, "Page");
+    for name in ["Front", "Top", "Section", "Detail", "TriangleView"] {
         assert!(
-            page.views.contains(&drawing(name).id),
-            "Page.Views owns {name}"
+            page.items
+                .iter()
+                .any(|placed| placed.drawing == drawing(ir, name).id),
+            "{name} is placed on the page"
         );
     }
     let note = ir
@@ -463,21 +478,16 @@ fn authored_techdraw_views_keep_page_ownership_and_saved_parameters() {
         .unwrap();
     assert_eq!(note.kind, SemanticAnnotationKind::Text);
     assert_eq!(note.text, ["Synthetic box", "30 x 20 x 10 mm"]);
-    assert_eq!(note.position.unwrap().get(), [120.0, 100.0, 0.0]);
+    assert!(note.position.is_none());
 
-    let triangle_view = drawing("TriangleView");
-    assert_eq!(triangle_view.kind, DrawingKind::View);
-    assert_eq!(triangle_view.position.unwrap().get(), [105.0, 148.5]);
-    assert_eq!(triangle_view.scale.unwrap().get(), 2.0);
-    assert_eq!(triangle_view.direction.unwrap().as_raw(), &[0.0, 0.0, 1.0]);
-    assert_eq!(
-        triangle_view.x_direction.unwrap().as_raw(),
-        &[1.0, 0.0, 0.0]
-    );
-    assert!((triangle_view.rotation.unwrap().get().to_degrees() - 30.0).abs() < 1e-12);
-    assert_eq!(
-        triangle_view.relationships["Source"][0].native_text(),
-        Some("Triangle")
+    assert_authored_view(
+        ir,
+        "TriangleView",
+        "Triangle",
+        [105.0, 148.5],
+        2.0,
+        [0.0, 0.0, 1.0],
+        30.0,
     );
     for (name, kind, value) in [
         ("Euclidean", DimensionKind::Distance, 30.0),
@@ -493,33 +503,28 @@ fn authored_techdraw_views_keep_page_ownership_and_saved_parameters() {
         assert_eq!(annotation.value.unwrap().get(), value, "{name}");
     }
 
-    let projection = drawing("Projection");
-    assert_eq!(
-        projection.relationships["Source"][0].native_text(),
-        Some("Box")
-    );
+    assert_eq!(shown(ir, "Projection"), ["Box"]);
+    for (name, position, scale, direction) in [
+        ("Front", [65.0, 180.0], 2.0, [0.0, -1.0, 0.0]),
+        ("Top", [65.0, 230.0], 1.0, [0.0, 0.0, 1.0]),
+    ] {
+        assert_eq!(placed(ir, name).position.unwrap().get(), position);
+        assert_eq!(view(ir, name).scale.unwrap().get(), scale);
+        assert_eq!(view(ir, name).direction.unwrap().as_raw(), &direction);
+        assert_eq!(shown(ir, name), ["Box"]);
+    }
 
-    let front = drawing("Front");
-    assert_eq!(front.position.unwrap().get(), [65.0, 180.0]);
-    assert_eq!(front.scale.unwrap().get(), 2.0);
-    assert_eq!(front.direction.unwrap().as_raw(), &[0.0, -1.0, 0.0]);
-    assert_eq!(front.relationships["Source"][0].native_text(), Some("Box"));
-    let top = drawing("Top");
-    assert_eq!(top.position.unwrap().get(), [65.0, 230.0]);
-    assert_eq!(top.scale.unwrap().get(), 1.0);
-    assert_eq!(top.direction.unwrap().as_raw(), &[0.0, 0.0, 1.0]);
-    assert_eq!(top.relationships["Source"][0].native_text(), Some("Box"));
-
-    let section = drawing("Section");
-    assert_eq!(
-        section.relationships["Source"][0].native_text(),
-        Some("Box")
-    );
-    assert_eq!(section.base_view.as_ref(), Some(&front.id));
-    assert!(!section.relationships.contains_key("BaseView"));
-    let detail = drawing("Detail");
-    assert_eq!(detail.base_view.as_ref(), Some(&front.id));
-    assert!(!detail.relationships.contains_key("BaseView"));
+    let front = &drawing(ir, "Front").id;
+    assert_eq!(shown(ir, "Section"), ["Box"]);
+    for name in ["Section", "Detail"] {
+        assert_eq!(drawing(ir, name).derivation_of(), Some(front), "{name}");
+    }
+    let Some(cadmpeg_ir::drawings::ViewDerivation::Section { normal, .. }) =
+        &view(ir, "Section").derivation
+    else {
+        panic!("section")
+    };
+    assert_eq!(normal.unwrap().as_raw(), &[1.0, 0.0, 0.0]);
     let properties = ir
         .native
         .namespace("fcstd")
@@ -554,43 +559,29 @@ fn drawing_only_pages_keep_independent_physical_sheets() {
         include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw-pages.FCStd").to_vec(),
     );
     assert_valid_document(result.ir());
-    let pages = result
-        .ir()
+    let ir = result.ir();
+    let pages = ir
         .model
         .drawings
         .iter()
-        .filter(|drawing| drawing.kind == DrawingKind::Page)
-        .collect::<Vec<_>>();
-    assert_eq!(pages.len(), 2);
-    let drawing = |name: &str| {
-        result
-            .ir()
-            .model
-            .drawings
-            .iter()
-            .find(|drawing| drawing.object.as_str().ends_with(&format!("#{name}")))
-            .unwrap()
-    };
-    let first_template = drawing("FirstTemplate");
-    let second_template = drawing("SecondTemplate");
-    assert_ne!(first_template.id, second_template.id);
-    for (name, x, template) in [
-        ("First", 20.0, first_template),
-        ("Second", 40.0, second_template),
-    ] {
-        let page = pages
-            .iter()
-            .find(|page| page.object.as_str().ends_with(&format!("#{name}")))
-            .unwrap();
+        .filter(|drawing| matches!(drawing.definition, DrawingDefinition::Sheet(_)))
+        .count();
+    assert_eq!(pages, 2);
+    assert_ne!(
+        drawing(ir, "FirstTemplate").id,
+        drawing(ir, "SecondTemplate").id
+    );
+    for (name, template_name) in [("First", "FirstTemplate"), ("Second", "SecondTemplate")] {
+        let page = sheet(ir, name);
         assert_eq!(
             page.template.as_ref(),
-            Some(&template.id),
+            Some(&drawing(ir, template_name).id),
             "{name} template"
         );
-        assert_eq!(template.kind, DrawingKind::Template, "{name} template");
-        let size = template.sheet.as_ref().unwrap();
-        assert_eq!((size.width_mm.get(), size.height_mm.get()), (210.0, 297.0));
-        let geometry = template.template_geometry.as_ref().unwrap();
+        let template = template(ir, template_name);
+        let size = template.size.as_ref().unwrap();
+        assert_eq!((size.width.get(), size.height.get()), (210.0, 297.0));
+        let geometry = template.geometry.as_ref().unwrap();
         assert_eq!(geometry.texts.len(), 1, "{name} template title");
         assert_eq!(
             geometry.texts[0].text, "Synthetic box",
@@ -621,21 +612,13 @@ fn drawing_only_pages_keep_independent_physical_sheets() {
             .unwrap();
         assert_eq!(note.kind, SemanticAnnotationKind::Text);
         assert_eq!(note.text, [name]);
-        assert_eq!(note.position.unwrap().get(), [x, 30.0, 0.0]);
+        assert!(note.position.is_none());
         assert_eq!(note.text_style.height.unwrap().get(), 5.0);
-        let view = result
-            .ir()
-            .model
-            .drawings
-            .iter()
-            .find(|drawing| drawing.object.as_str().ends_with(&format!("#{note_name}")))
-            .unwrap();
-        assert_eq!(view.kind, DrawingKind::Annotation);
-        assert_eq!(
-            page.views,
-            std::slice::from_ref(&view.id),
-            "{name} page owns one view"
-        );
+        assert!(page.items.is_empty(), "{name} lists its note only");
+        assert!(result.report().losses.iter().any(|loss| {
+            loss.code.local_code() == "drawing.fact-unstated"
+                && loss.message.contains(&format!("the listed {note_name}"))
+        }));
     }
 }
 
@@ -743,10 +726,10 @@ fn expanded_templates_dimensions_and_view_families_keep_exact_data_and_losses() 
     let template = model
         .drawings
         .iter()
-        .find(|drawing| drawing.kind == DrawingKind::Template)
-        .unwrap()
-        .template_geometry
-        .as_ref()
+        .find_map(|drawing| match &drawing.definition {
+            DrawingDefinition::Template(template) => template.geometry.as_ref(),
+            _ => None,
+        })
         .unwrap();
     assert_eq!(template.texts[0].text, "Edited title");
     assert_eq!(template.curves.len(), 8);
@@ -756,33 +739,78 @@ fn expanded_templates_dimensions_and_view_families_keep_exact_data_and_losses() 
     assert!(
         matches!(&template.curves[7],DrawingCurveGeometry::Arc { center, start, end, .. } if *center == [20.0,267.0] && *start == [20.0,277.0] && *end == [30.0,267.0])
     );
-    for runtime in [
-        "TechDraw::DrawViewPart",
-        "TechDraw::DrawProjGroup",
-        "TechDraw::DrawProjGroupItem",
-        "TechDraw::DrawViewSection",
-        "TechDraw::DrawViewDetail",
-    ] {
-        for view in model
-            .drawings
-            .iter()
-            .filter(|drawing| drawing.runtime_type == runtime)
-        {
-            assert!(
-                result.report().losses.iter().any(|loss| loss
-                    .message
-                    .contains(view.object.as_str())
+    let views = model
+        .drawings
+        .iter()
+        .filter(|drawing| matches!(drawing.definition, DrawingDefinition::View(_)))
+        .collect::<Vec<_>>();
+    assert!(!views.is_empty());
+    for view in views {
+        let object = view.native_ref.as_ref().unwrap();
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains(object.as_str())
                     && loss
                         .message
-                        .contains("projected view edges are runtime geometry")),
-                "{runtime}"
-            );
-        }
-        assert!(model
-            .drawings
-            .iter()
-            .any(|drawing| drawing.runtime_type == runtime));
+                        .contains("projected edges are not stored curves")),
+            "{object}"
+        );
     }
+    assert!(model
+        .drawings
+        .iter()
+        .any(|drawing| matches!(drawing.definition, DrawingDefinition::ProjectionGroup(_))));
+}
+
+#[test]
+fn relative_view_drops_page_anchors_but_keeps_dimension_measurement() {
+    use crate::test_support::test_archive::rewrite_entry;
+    let fixture = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd");
+    let baseline = decode(fixture.to_vec());
+    let bytes = rewrite_entry(fixture, "Document.xml", |bytes| {
+        let source = std::str::from_utf8(bytes).unwrap();
+        let declaration = "type=\"TechDraw::DrawViewPart\" name=\"Top\"";
+        assert_eq!(source.matches(declaration).count(), 1);
+        let source = source.replace(declaration, "type=\"TechDraw::DrawViewClip\" name=\"Top\"");
+        let start = source
+            .find("<Object name=\"Top\" Extensions=\"True\">")
+            .unwrap();
+        let property_start = start
+            + source[start..]
+                .find("<Properties Count=\"31\" TransientCount=\"0\">")
+                .unwrap();
+        let open = "<Properties Count=\"31\" TransientCount=\"0\">";
+        let replacement = "<Properties Count=\"32\" TransientCount=\"0\"><Property name=\"Views\" type=\"App::PropertyLinkList\"><LinkList count=\"1\"><Link value=\"Front\"/></LinkList></Property>";
+        let mut output = source;
+        output.replace_range(property_start..property_start + open.len(), replacement);
+        output.into_bytes()
+    });
+    let relative = decode(bytes);
+    assert_valid_document(relative.ir());
+    let dimension = |ir: &cadmpeg_ir::CadIr| {
+        ir.model
+            .semantic_annotations
+            .iter()
+            .find(|a| a.object.as_str().ends_with("#Length"))
+            .unwrap()
+            .clone()
+    };
+    let before = dimension(baseline.ir());
+    let after = dimension(relative.ir());
+    assert_eq!(before.value.unwrap().get(), 30.0);
+    assert_eq!(after.value, before.value);
+    assert_eq!(before.reference_anchors.len(), 2);
+    assert!(after.reference_anchors.is_empty());
+    let front = placed(relative.ir(), "Front");
+    assert_eq!(front.position.unwrap().get(), [65.0, 180.0]);
+    let front = drawing(relative.ir(), "Front");
+    assert!(front
+        .native_options
+        .keys()
+        .all(|key| { !["fcstd:X", "fcstd:Y"].contains(&key.as_str()) }));
 }
 
 #[test]
@@ -812,7 +840,7 @@ fn refused_dimension_measurements_keep_the_kind_placement_and_explicit_loss() {
             .unwrap();
         assert!(dimension.value.is_none());
         assert!(dimension.reference_anchors.is_empty());
-        assert!(dimension.position.is_some());
+        assert!(dimension.position.is_none());
         assert!(result
             .report()
             .losses
@@ -834,10 +862,10 @@ fn unsupported_template_and_absent_reference_cache_report_losses() {
         .model
         .drawings
         .iter()
-        .find(|drawing| drawing.kind == DrawingKind::Template)
-        .unwrap()
-        .template_geometry
-        .is_none());
+        .all(|drawing| match &drawing.definition {
+            DrawingDefinition::Template(template) => template.geometry.is_none(),
+            _ => true,
+        }));
     assert!(result
         .ir()
         .model
@@ -1062,7 +1090,7 @@ fn asymmetric_saved_reference_y_is_reflected_into_page_coordinates() {
         .unwrap();
     assert_eq!(annotation.value.unwrap().get(), 40.0);
     assert_eq!(annotation.dimension_kind, Some(DimensionKind::Distance));
-    assert_eq!(annotation.position.unwrap(), [80.0, 100.0, 0.0]);
+    assert!(annotation.position.is_none());
     assert_eq!(
         annotation
             .reference_anchors
@@ -1139,35 +1167,22 @@ fn physical_text_and_upstream_sheet_fields_have_one_owner() {
         .unwrap();
     assert_eq!(note.text_style.height.unwrap().get(), 5.0);
     assert_eq!(note.text_style.font_family.as_deref(), Some("osifont"));
-    let page = model
-        .drawings
-        .iter()
-        .find(|drawing| drawing.kind == DrawingKind::Page)
-        .unwrap();
-    assert!(page.sheet.is_none());
-    let template = model
-        .drawings
-        .iter()
-        .find(|drawing| Some(&drawing.id) == page.template.as_ref())
-        .unwrap();
-    let fields = &template.sheet.as_ref().unwrap().fields;
+    let page = sheet(result.ir(), "Page");
+    assert!(page.size.is_none());
+    assert_eq!(
+        page.template.as_ref(),
+        Some(&drawing(result.ir(), "Template").id)
+    );
+    let template = template(result.ir(), "Template");
+    let fields = &template.fields;
     assert_eq!(fields.len(), 1);
     assert_eq!(fields[0].name.as_str(), "Title");
     assert_eq!(fields[0].value, "Synthetic box");
     assert_eq!(
-        template.template_geometry.as_ref().unwrap().texts[0].text,
+        template.geometry.as_ref().unwrap().texts[0].text,
         fields[0].value
     );
-    assert!(model
-        .drawings
-        .iter()
-        .filter(|drawing| drawing.kind == DrawingKind::Dimension)
-        .all(|drawing| drawing.position.is_none()));
-    let front = model
-        .drawings
-        .iter()
-        .find(|drawing| drawing.object.as_str().ends_with("#Front"))
-        .unwrap();
+    let front = view(result.ir(), "Front");
     assert_eq!(front.x_direction.unwrap().as_raw(), &[1.0, 0.0, 0.0]);
 }
 
@@ -1220,21 +1235,14 @@ fn a_zero_horizontal_axis_stays_native_with_an_explicit_loss() {
     });
     let result = decode(bytes);
     assert_valid_document(result.ir());
-    let front = result
-        .ir()
-        .model
-        .drawings
-        .iter()
-        .find(|drawing| drawing.object.as_str().ends_with("#Front"))
-        .unwrap();
-    assert!(front.x_direction.is_none());
+    assert!(view(result.ir(), "Front").x_direction.is_none());
     assert!(result
         .report()
         .losses
         .iter()
         .any(
             |loss| loss.code.local_code() == "drawing.view-axis-not-transferred"
-                && loss.message.contains(front.object.as_str())
+                && loss.message.contains("#Front")
         ));
     let dimension = result
         .ir()

@@ -18,11 +18,6 @@
 //! The rolled-back flags of the items' scope tails place the rollback marker
 //! of a timeline before its first rolled-back item. A timeline whose items
 //! carry no rolled-back flag is built through its last item.
-//!
-//! A Base Feature is stored geometry (§5.10) where the v10 projection names
-//! its bodies and each is a body of the current geometry, whose records the
-//! state after it holds; otherwise its bodies are typed with the carrier
-//! unread, and it is native.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -30,14 +25,11 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{
-    Feature as LegacyFeature, FeatureId, FeatureOperation as LegacyOperation,
-};
+use cadmpeg_ir::features::{Feature as LegacyFeature, FeatureId};
 use cadmpeg_ir::ids::IdentityKeyTail;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -74,16 +66,14 @@ pub(super) struct Projected {
 
 /// The timeline containers and item features of every document of the
 /// decode, keyed by the document's identity prefix (empty for the root
-/// document, the definition key and `@` for a referenced design). `bodies` are
-/// the bodies of the current geometry. A timeline whose rollback marker the
-/// flags leave open charges a loss to `losses`.
+/// document, the definition key and `@` for a referenced design). A timeline
+/// whose rollback marker the flags leave open charges a loss to `losses`.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     features: &[LegacyFeature],
     timelines: &[DesignFeatureTimeline],
     types: &[SegmentType],
     scope_inputs: &ScopeInputs<'_>,
-    bodies: &BTreeSet<&str>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<String, Projected>, CodecError> {
     let mut scopes_of = HashMap::<&str, Vec<&DesignParameterScope>>::new();
@@ -101,7 +91,6 @@ pub(super) fn project(
             types,
         },
         scope_inputs,
-        bodies,
         &|stream, run| {
             StreamOrder::new(
                 stream,
@@ -127,7 +116,6 @@ pub(super) fn project_ordered(
     ctx: &DecodeContext<'_>,
     sources: &Sources<'_>,
     scope_inputs: &ScopeInputs<'_>,
-    bodies: &BTreeSet<&str>,
     order_of: &dyn Fn(&str, &[u64]) -> StreamOrder,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<String, Projected>, CodecError> {
@@ -137,11 +125,6 @@ pub(super) fn project_ordered(
         types,
     } = *sources;
     let tail_flags = scope_inputs.tail_flags;
-    let scopes = scope_inputs
-        .records
-        .iter()
-        .map(|scope| (scope.id.as_str(), scope))
-        .collect::<HashMap<_, _>>();
     let companion_suppressed = scope_inputs
         .records
         .iter()
@@ -218,7 +201,7 @@ pub(super) fn project_ordered(
                         };
                         // discarded-value: a feature id is listed once however often it is taken.
                         let _ = consumed.insert(feature.id.as_str());
-                        resolved_item(feature, bodies, &scopes, flags, companion, losses)
+                        resolved_item(feature, flags, companion, losses)
                     }
                     Entry::Item(record) => {
                         let owned = order.owned(record);
@@ -250,7 +233,7 @@ pub(super) fn project_ordered(
                             Some(feature) => {
                                 // discarded-value: a feature id is listed once however often it is taken.
                                 let _ = consumed.insert(feature.id.as_str());
-                                resolved_item(feature, bodies, &scopes, flags, companion, losses)
+                                resolved_item(feature, flags, companion, losses)
                             }
                             None => unprojected_item(
                                 stream,
@@ -493,8 +476,6 @@ fn item_feature<'a>(
 
 fn resolved_item(
     feature: &LegacyFeature,
-    bodies: &BTreeSet<&str>,
-    scopes: &HashMap<&str, &crate::records::feature::scope::DesignParameterScope>,
     flags: Option<DesignScopeTailFlags>,
     companion: Option<bool>,
     losses: &mut Vec<LossNote>,
@@ -506,26 +487,12 @@ fn resolved_item(
         flags.map(|flags| flags.suppressed()).or(companion)
     });
     let operation = feature.evaluation.definition().operation();
-    let typed_pattern = |losses: &mut Vec<LossNote>| {
-        let scope = scopes.get(feature.native_ref.as_deref()?)?;
-        scope.rectangular_pattern_construction()?;
-        let projected = super::pattern::project(operation, scope, losses);
-        if projected.is_none() {
-            losses.push(F3dLossCode::FeatureRectangularPatternDesignNative.note(format!(
-                "feature {} retains its rectangular pattern in its native record: its direction, seeds, or run cannot be transferred to a v11 linear layout.", feature.id
-            )));
-        }
-        projected
+    let operation = match family(operation) {
+        Family::Typed(family) => FeatureOperation::unresolved(family),
+        Family::Native(kind) => native(&kind),
     };
-    let operation = super::datum::project(feature, losses)
-        .or_else(|| stored(operation, bodies))
-        .or_else(|| typed_pattern(losses))
-        .or_else(|| super::split::project(operation, feature.native_ref.as_deref()?))
-        .unwrap_or_else(|| match family(operation) {
-            Family::Typed(family) => FeatureOperation::Unresolved { family },
-            Family::Native(kind) => native(&kind),
-        });
     Feature {
+        unstated: None,
         id: feature.id.clone(),
         name: feature.name.clone(),
         suppressed: suppressed.map(Dimension::Literal),
@@ -540,25 +507,6 @@ fn resolved_item(
         driven_by: None,
         native_ref: feature.native_ref.clone(),
     }
-}
-
-/// The stored geometry of a Base Feature whose bodies the v10 projection
-/// names, each a body of the current geometry.
-fn stored(operation: &LegacyOperation, bodies: &BTreeSet<&str>) -> Option<FeatureOperation> {
-    let LegacyOperation::BaseFeature {
-        bodies: BodySelection::Bodies(named) | BodySelection::Resolved { bodies: named, .. },
-    } = operation
-    else {
-        return None;
-    };
-    let named = named.iter().cloned().collect::<Vec<_>>();
-    (!named.is_empty() && named.iter().all(|body| bodies.contains(body.as_str()))).then(|| {
-        FeatureOperation::Stored {
-            bodies: Some(named),
-            tessellations: Vec::new(),
-            origin: StoredOrigin::Base {},
-        }
-    })
 }
 
 /// The feature of an item the v10 projection did not resolve: its record
@@ -579,11 +527,12 @@ fn unprojected_item(
         losses.extend(flags.assumption_notes(&format!("feature {id}")));
     }
     let operation = match types.guid(record).map(kind_family) {
-        Some(Family::Typed(family)) => FeatureOperation::Unresolved { family },
+        Some(Family::Typed(family)) => FeatureOperation::unresolved(family),
         Some(Family::Native(kind)) => native(&kind),
         None => native("timeline-item"),
     };
     Ok(Feature {
+        unstated: None,
         id,
         name: None,
         suppressed: flags

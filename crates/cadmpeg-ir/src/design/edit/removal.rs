@@ -17,7 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use serde_json::Value as Json;
 
-use super::history::{currents, Graph, History, Node, Step};
+use super::history::{currents, Graph, History, Node, Order, Step};
+use super::listed::ListedBodies;
 use super::members::shift_for_remove;
 use super::states::{compose, ids, reached, remove};
 use super::wire::{clear_resolved, names_deleted, positions, re_anchor, retarget, rewrite, Target};
@@ -32,6 +33,7 @@ use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::features::FeatureId;
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::process::state::{ProcessBase, ProcessContent};
+use crate::products::RepresentationContent;
 use crate::CadIr;
 
 /// Lists the model-class arenas of the `model` home.
@@ -224,8 +226,19 @@ impl CadIr {
             .and_then(<[Step]>::last)
             .cloned()
             .ok_or_else(|| EditError::NotAMember(member.clone()))?;
+        let unstated = history.members_under(member).into_iter().find_map(|under| {
+            let Member::Container(container) = under else {
+                return None;
+            };
+            let (order, _) = history.members(container.as_str())?;
+            (*order == Order::Unstated).then_some(container)
+        });
+        if let Some(container) = unstated {
+            return Err(EditError::Unstated(container.as_str().to_owned()));
+        }
         let removal = self.removal(&history, member);
-        let stale = if step.ordered {
+        let held = self.held_listed_bodies();
+        let stale = if step.order == Order::Ordered {
             self.features_after_edit(&history, member)?
         } else {
             Graph::new(&self.design, &history)?
@@ -237,7 +250,7 @@ impl CadIr {
                 .features
         };
         self.mark_states_stale(&history, &stale);
-        let before = if step.ordered {
+        let before = if step.order == Order::Ordered {
             let (_, members) = history
                 .members(&step.container)
                 .ok_or_else(|| EditError::NotAMember(member.clone()))?;
@@ -312,7 +325,7 @@ impl CadIr {
                 rewrite(&mut self.process, |json| Ok(re_anchor(json, &from)))?;
             }
         }
-        let stored: BTreeSet<String> = if step.ordered {
+        let stored: BTreeSet<String> = if step.order == Order::Ordered {
             BTreeSet::new()
         } else {
             self.design
@@ -333,6 +346,7 @@ impl CadIr {
         rewrite(&mut self.process, |json| Ok(clear_resolved(json, &cleared)))?;
         self.clean_names(&removal.records)?;
         self.delete_records(&removal);
+        self.unlist_bodies(&held);
         self.leave_container(member, &step)?;
         let referring = self.referring(&gone, &lost)?;
         if !referring.is_empty() {
@@ -593,6 +607,24 @@ impl CadIr {
         Ok(())
     }
 
+    /// Takes out of every representation's list each body of `held`, the
+    /// listed bodies that their definition held before the removal, that it
+    /// no longer holds.
+    fn unlist_bodies(&mut self, held: &ListedBodies) {
+        let kept = self.held_listed_bodies();
+        for definition in &mut self.model.product_definitions {
+            let id = &definition.id;
+            for representation in definition.representations.iter_mut().flatten() {
+                if let Some(RepresentationContent::Listed(listed)) = &mut representation.content {
+                    listed.bodies.retain(|body| {
+                        let entry = (id.clone(), body.clone());
+                        kept.contains(&entry) || !held.contains(&entry)
+                    });
+                }
+            }
+        }
+    }
+
     /// Deletes the removal's design records, and every override keyed by
     /// one of them.
     fn delete_records(&mut self, removal: &Removal) {
@@ -602,6 +634,13 @@ impl CadIr {
             .containers
             .retain(|container| !gone(container.id().as_str()));
         design.features.retain(|feature| !gone(feature.id.as_str()));
+        for definition in &mut self.model.product_definitions {
+            for representation in definition.representations.iter_mut().flatten() {
+                if let Some(RepresentationContent::Listed(listed)) = &mut representation.content {
+                    listed.features.retain(|feature| !gone(feature.as_str()));
+                }
+            }
+        }
         design.sketches.retain(|sketch| !gone(sketch.id.as_str()));
         design
             .sketch_entities
@@ -680,6 +719,9 @@ impl CadIr {
             }
             Container::Unordered { members, .. } => {
                 members.remove(member);
+            }
+            Container::Unstated { id, .. } => {
+                return Err(EditError::Unstated(id.as_str().to_owned()));
             }
         }
         Ok(())

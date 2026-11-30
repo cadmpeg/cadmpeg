@@ -2,7 +2,6 @@
 //! Linear historical radius replacement and ordered coedge incidence.
 use crate::history::topology_rows::historical_topology;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
-use cadmpeg_ir::geometry::legacy_cache::CacheContract;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
 use cadmpeg_ir::geometry::ProceduralSurface;
@@ -19,7 +18,7 @@ fn historical_radii_replace_each_carrier_once_and_keep_last_blend() {
             None,
             BlendRadiusLaw::constant(radius).unwrap(),
             BlendCrossSection::Circular,
-            CacheContract::legacy(),
+            None,
         )
         .unwrap();
         (
@@ -60,7 +59,6 @@ fn historical_coedge_neighbors_follow_ring_order() {
         id: owner.clone(),
         face: FaceId::mint("test:brep:face#2").unwrap(),
         boundary: LoopBoundary::Ring(LoopRing::new(ids.clone(), Vec::new()).unwrap()),
-        native_ref: None,
     });
     for id in &ids {
         brep.coedges.push(Coedge {
@@ -71,7 +69,6 @@ fn historical_coedge_neighbors_follow_ring_order() {
             sense: Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
     }
     let topology = historical_topology(&brep).unwrap().unwrap();
@@ -102,7 +99,6 @@ fn appended_tolerant_coedge_curves_join_the_curve_family_in_key_order() {
                 LineCurve::try_new(Point3::new(x, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
     }
     let topology = historical_topology(&brep).unwrap().unwrap();

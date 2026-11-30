@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
 //! Format-neutral CAD documents and the codec interfaces that produce them.
 //!
 //! [`CadIr`] stores units, tolerances, and flat entity arenas connected by
@@ -114,19 +113,18 @@ pub use native::{
     LossCount, Native, NativeConvertError, NativeField, NativeNamespace, NativeRecord,
 };
 pub use pmi::{
-    DatumReference, DatumTargetForm, DimensionModifier, FitStandard, FitZone,
-    GeometricToleranceKind, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension,
-    PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
-};
-pub use presentation::{
-    CameraState, PresentationDocument, PresentationId, PresentationState, PresentationStateKind,
-    ViewPresentation,
+    AngleSelection, DatumReference, DatumTargetForm, DimensionDisplay, DimensionModifier,
+    FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn,
+    Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity,
+    PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
 };
 pub use presentation::{PresentationItem, PresentationLayer};
 pub use products::{
-    AssemblyJoint, ExternalDocument, InstanceBodies, JointConnector, JointId, JointLimits,
-    JointOperand, JointOperands, Occurrence, OperandContainer, PairedJointKind, PlaneSense,
-    ProductDefinition, ProductDefinitionKind, Storage, TangentContact,
+    AssemblyJoint, ExternalDocument, GeneratedFrom, InstanceBodies, JointConnector, JointId,
+    JointLimits, JointOperand, JointOperands, ListedContent, MemberAction, MemberRule, Occurrence,
+    OperandContainer, PairedJointKind, PlaneSense, ProductDefinition, ProductDefinitionKind,
+    Representation, RepresentationContent, RepresentationDetail, RepresentationMember,
+    RepresentationRef, Storage, TangentContact,
 };
 /// Source location attached to a [`report::loss::LossNote`].
 pub use provenance::{

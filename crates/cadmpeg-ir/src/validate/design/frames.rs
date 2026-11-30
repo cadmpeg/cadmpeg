@@ -47,7 +47,8 @@ pub(super) fn held_by<'b>(bodies: impl IntoIterator<Item = &'b Body>) -> Option<
 /// The map from the frame that `feature` states its values in into its
 /// definition's frame (§5.2). `configuration` names the configuration whose
 /// value is read; `None` is `resolved`. `None` where the placement holds no
-/// value for the configuration, or its value is not rigid.
+/// value for the configuration, its value is not rigid, or a container above
+/// the feature does not state whether it has one.
 pub(super) fn values_frame(
     records: &DesignRecords<'_>,
     feature: &str,
@@ -67,6 +68,7 @@ pub(super) fn values_frame(
                 placement = Some(held.as_deref());
                 break;
             }
+            Container::Unstated { .. } => return None,
             Container::Unordered { .. } => {
                 above = records
                     .parents

@@ -6,16 +6,18 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::design::dimension::Dimension;
+use crate::design::feature::FeatureOperation;
 use crate::design::ops::sketch::{
-    DefiningRole, EntityDefinition, EntityForm, Planar, Sketch, SketchConstraint, SketchEntity,
-    SketchPlane,
+    DefiningRole, EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, Sketch,
+    SketchConstraint, SketchEntity, SketchPlane,
 };
 use crate::design::options::NativeOption;
 use crate::design::parameter::ParameterDefinition;
+use crate::design::selection::PrincipalEntity;
 use crate::document::CadIr;
 use crate::sketches::{
     Sketch as ModelSketch, SketchConstraint as ModelConstraint, SketchEntity as ModelEntity,
-    SketchGeometryDefinition,
+    SketchGeometryDefinition, SketchLocus, SketchNativeOperand,
 };
 use crate::units::UnitVector3;
 
@@ -52,10 +54,22 @@ pub(super) fn sketch_cuts<'ir>(
                 .push(entity);
         }
     }
+    let features = ir
+        .design
+        .features
+        .iter()
+        .map(|feature| (&feature.id, feature))
+        .collect::<HashMap<_, _>>();
+    let owner_name = |sketch: &Sketch| {
+        let owner = features.get(&sketch.owner)?;
+        matches!(owner.definition.operation, FeatureOperation::Sketch(_))
+            .then_some(owner.name.as_ref())
+            .flatten()
+    };
     let sketch_cuts = ir.model.sketches.iter().filter_map(|model| {
         let id = model.id.as_str();
         let design = sketches.get(id).filter(|_| compared(id))?;
-        Some((id, sketch_cut(model, design)))
+        Some((id, sketch_cut(model, design, owner_name(design))))
     });
     let entity_cuts = ir.model.sketch_entities.iter().filter_map(|model| {
         let id = model.id().as_str();
@@ -65,8 +79,13 @@ pub(super) fn sketch_cuts<'ir>(
     sketch_cuts.chain(entity_cuts).collect()
 }
 
-/// The fields `design` leaves out of `model`.
-fn sketch_cut(model: &ModelSketch, design: &Sketch) -> BTreeSet<&'static str> {
+/// The fields `design` leaves out of `model`. `owner` is the name of the
+/// sketch feature that owns the sketch.
+fn sketch_cut(
+    model: &ModelSketch,
+    design: &Sketch,
+    owner: Option<&String>,
+) -> BTreeSet<&'static str> {
     let mut cut = BTreeSet::new();
     let mut leave = |field: ModelSketchField, carried: bool| {
         if !carried {
@@ -75,7 +94,7 @@ fn sketch_cut(model: &ModelSketch, design: &Sketch) -> BTreeSet<&'static str> {
     };
     leave(
         ModelSketchField::Name,
-        model.name.is_none() || model.name == design.name,
+        model.name.is_none() || model.name.as_ref() == design.name.as_ref().or(owner),
     );
     leave(
         ModelSketchField::Configuration,
@@ -261,7 +280,7 @@ pub(super) fn constraint_cuts<'ir>(
         .filter_map(|model| {
             let id = model.id.as_str();
             let design = constraints.get(id).filter(|_| compared(id))?;
-            Some((id, constraint_cut(model, design, &driven)?))
+            Some((id, constraint_cut(model, design, &driven, ir)?))
         })
         .collect()
 }
@@ -272,6 +291,7 @@ fn constraint_cut(
     model: &ModelConstraint,
     design: &SketchConstraint<Planar>,
     driven: &HashSet<&str>,
+    ir: &CadIr,
 ) -> Option<BTreeSet<Cow<'static, str>>> {
     let typed = [
         (
@@ -293,6 +313,30 @@ fn constraint_cut(
         &cadmpeg_core::serde_erase::json::to_value(model).ok()?,
         &cadmpeg_core::serde_erase::json::to_value(design).ok()?,
     );
+    let loci = ConstraintLoci {
+        ir,
+        sketch: &design.sketch,
+    };
+    let kind = model.definition.kind();
+    let geometric = super::super::sketch::geometric(kind, &loci);
+    let dimensional = super::super::sketch::dimension_parameter(kind, |_, _| None)
+        .and_then(|(parameter, quantity)| {
+            ir.design
+                .parameters
+                .iter()
+                .any(|p| {
+                    &p.id == parameter
+                        && p.kind == crate::design::units::ValueKind::Quantity(quantity)
+                })
+                .then(|| super::super::sketch::DimensionValue::Parameter(parameter.clone()))
+        })
+        .and_then(|value| super::super::sketch::dimension(kind, &value, &loci));
+    if geometric
+        .or(dimensional)
+        .is_some_and(|relation| relation == design.relation)
+    {
+        cut.remove("definition");
+    }
     for (field, carried) in typed {
         cut.remove(field.key());
         if !carried {
@@ -300,6 +344,122 @@ fn constraint_cut(
         }
     }
     Some(cut)
+}
+
+struct ConstraintLoci<'a> {
+    ir: &'a CadIr,
+    sketch: &'a crate::sketches::SketchId,
+}
+
+impl ConstraintLoci<'_> {
+    fn is_fusion_origin(&self, id: &crate::sketches::SketchEntityId) -> bool {
+        let Some(entity) = self.ir.model.sketch_entities.iter().find(|entity| {
+            entity.sketch == *self.sketch
+                && entity.id() == id
+                && matches!(
+                    entity.geometry.definition(),
+                    SketchGeometryDefinition::Point { .. }
+                )
+        }) else {
+            return false;
+        };
+        let Some(native) = entity.native_ref.as_deref() else {
+            return false;
+        };
+        let Some(records) = self
+            .ir
+            .native
+            .namespace("f3d")
+            .and_then(|namespace| namespace.arenas().get("sketch_points"))
+        else {
+            return false;
+        };
+        let mut records = records.iter().filter(|record| record.id() == native);
+        let Some(record) = records.next() else {
+            return false;
+        };
+        if records.next().is_some() {
+            return false;
+        }
+        record
+            .field("flags")
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .is_some_and(|flags| flags.as_bytes().get(10..12) == Some(b"01"))
+    }
+}
+
+impl super::super::sketch::Loci for ConstraintLoci<'_> {
+    fn operand(&self, locus: &SketchLocus) -> Option<Operand<Planar>> {
+        let (id, role) = match locus {
+            SketchLocus::Entity(id) => return Some(self.entity(id)),
+            SketchLocus::Start(id) => (id, DefiningRole::Start),
+            SketchLocus::End(id) => (id, DefiningRole::End),
+            SketchLocus::Center(id) => (id, DefiningRole::Center),
+        };
+        let mut points = self.ir.design.sketch_entities.iter().filter(|point| {
+            &point.sketch == self.sketch
+                && point
+                    .roles
+                    .iter()
+                    .any(|held| &held.of == id && held.role == role)
+        });
+        let point = points.next()?;
+        points
+            .next()
+            .is_none()
+            .then(|| Operand::Entity(point.id.clone()))
+    }
+    fn position(&self, locus: &SketchLocus) -> Option<[f64; 2]> {
+        if let SketchLocus::Entity(id) = locus {
+            if self.is_fusion_origin(id) {
+                let entity = self
+                    .ir
+                    .model
+                    .sketch_entities
+                    .iter()
+                    .find(|entity| entity.sketch == *self.sketch && entity.id() == id)?;
+                return match entity.geometry.definition() {
+                    SketchGeometryDefinition::Point { position } => Some([position.u, position.v]),
+                    _ => None,
+                };
+            }
+        }
+        let Operand::Entity(id) = self.operand(locus)? else {
+            return None;
+        };
+        let mut entities = self
+            .ir
+            .design
+            .sketch_entities
+            .iter()
+            .filter(|entity| entity.sketch == *self.sketch && entity.id == id);
+        let entity = entities.next()?;
+        if entities.next().is_some() {
+            return None;
+        }
+        let curve = match &entity.definition {
+            EntityDefinition::Free(curve) => curve,
+            EntityDefinition::Defined {
+                solved: Some(curve),
+                ..
+            } => curve,
+            EntityDefinition::Defined { solved: None, .. } => return None,
+        };
+        match curve {
+            PlanarCurve::Point(point) => Some([point.u, point.v]),
+            _ => None,
+        }
+    }
+    fn record(&self, _: &SketchNativeOperand) -> Option<Operand<Planar>> {
+        None
+    }
+    fn entity(&self, id: &crate::sketches::SketchEntityId) -> Operand<Planar> {
+        if self.is_fusion_origin(id) {
+            Operand::Frame(PrincipalEntity::Origin)
+        } else {
+            Operand::Entity(id.clone())
+        }
+    }
 }
 
 /// Whether `design` states the driving flag of `model`: a relation is a

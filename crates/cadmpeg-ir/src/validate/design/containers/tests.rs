@@ -3,8 +3,11 @@
 use crate::design::container::{Container, Folder, OrderedKind, Rollback};
 use crate::design::feature::OperationFamily;
 use crate::design::refs::Member;
+use crate::ids::ProductDefinitionId;
+use crate::products::{ProductDefinition, Storage};
+use crate::topology::Unstated;
 use crate::validate::design::fixture::{
-    assert_finding, design_findings, document, feature, id, unresolved,
+    assert_finding, assert_no_design_finding, design_findings, document, feature, id, unresolved,
 };
 
 #[test]
@@ -134,4 +137,62 @@ fn a_scope_holds_something() {
     spare.scope = crate::validate::design::fixture::id("definition", "spare");
     ir.design.parameters.push(spare);
     assert!(!empty(&ir));
+}
+
+/// The design of an unread container and an unread scope: no rule reads the
+/// order of the container's members, or what the scope does not state.
+#[test]
+fn an_unstated_container_and_a_marked_scope_state_no_order_and_no_current_state() {
+    let mut ir = document();
+    let Container::Ordered { id, members, .. } = &ir.design.containers[0] else {
+        unreachable!()
+    };
+    ir.design.containers[0] = Container::Unstated {
+        id: id.clone(),
+        members: members.iter().cloned().collect(),
+    };
+    assert_no_design_finding(&ir);
+    ir.design
+        .features
+        .push(unresolved("unlisted", OperationFamily::Hole));
+    assert_no_design_finding(&ir);
+
+    let mut ir = document();
+    let scope = &mut ir.design.scopes[0];
+    scope.unstated = Some(Unstated::Members);
+    scope.active_configuration = None;
+    scope.current.clear();
+    assert_no_design_finding(&ir);
+    ir.design.scopes[0].roots.clear();
+    assert_no_design_finding(&ir);
+}
+
+#[test]
+fn a_marked_definition_may_own_a_body_and_place_a_definition_that_it_does_not_state() {
+    let errors = |ir: &crate::document::CadIr| {
+        crate::validate::validate_neutral(ir, Vec::new())
+            .expect("validation runs")
+            .findings
+            .into_iter()
+            .filter(|finding| finding.severity >= crate::report::Severity::Error)
+            .map(|finding| finding.message)
+            .collect::<Vec<_>>()
+    };
+    let mut ir = document();
+    let other: ProductDefinitionId = id("definition", "other");
+    ir.design.features[0].component = Some(other.clone());
+    ir.model
+        .product_definitions
+        .push(ProductDefinition::new(other, Storage::Embedded));
+    ir.finalize();
+    let part = ir
+        .model
+        .product_definitions
+        .iter()
+        .position(|definition| definition.id == id("definition", "part"))
+        .unwrap();
+    ir.model.product_definitions[part].bodies.clear();
+    assert_ne!(errors(&ir), Vec::<String>::new());
+    ir.model.product_definitions[part].unstated = Some(Unstated::Members);
+    assert_eq!(errors(&ir), Vec::<String>::new());
 }

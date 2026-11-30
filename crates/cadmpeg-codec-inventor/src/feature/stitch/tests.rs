@@ -6,6 +6,8 @@ use crate::feature::tests::{
 };
 use crate::feature::PmDcFeatureProperty;
 use crate::test_support::test_fixtures::parse;
+use cadmpeg_ir::features::selections::{BodySelection, NativeSelections};
+use cadmpeg_ir::features::SewBodySelection;
 
 fn boolean(ordinal: u32, value: bool) -> PmDcFeatureProperty {
     test_property(
@@ -169,7 +171,7 @@ fn stitch_operation_is_rederived_from_the_slots() {
     let parameters = parameters(0.25);
     let index = test_projection_index(&properties, &parameters, &[], &[], &[], &[], &[], &[]);
     let token = source.identity.segment_token.as_str();
-    let (operation, wrapper) = operation(
+    let (operation, wrapper, _) = operation(
         &source,
         |reference| crate::feature::resolve_property(token, reference, &index),
         |reference| crate::feature::raw_length_reference(token, reference, &index),

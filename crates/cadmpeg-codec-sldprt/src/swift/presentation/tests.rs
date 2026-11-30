@@ -249,12 +249,11 @@ fn only<T>(items: &[T]) -> &T {
 }
 
 fn depicted(annotation: &PmiAnnotation) -> (Option<&str>, Vec<&str>) {
-    let PmiDefinition::Presentation {
-        text, semantics, ..
-    } = &annotation.definition
-    else {
+    let PmiDefinition::Presentation(presentation) = &annotation.definition else {
         panic!("presentation definition")
     };
+    let text = &presentation.text;
+    let semantics = &presentation.semantics;
     (
         text.as_deref(),
         semantics
@@ -525,6 +524,7 @@ fn face(key: u32) -> FaceId {
 
 fn tolerance(id: &str, kind: GeometricToleranceKind, magnitude: f64, target: u32) -> PmiAnnotation {
     PmiAnnotation {
+        unstated: None,
         id: pmi(id),
         name: Some(id.into()),
         visible: None,
@@ -542,6 +542,7 @@ fn tolerance(id: &str, kind: GeometricToleranceKind, magnitude: f64, target: u32
             modifiers: Vec::new(),
             displacement: None,
             maximum_upper: None,
+            composite_of: None,
             zones: Vec::new(),
         },
         native_ref: None,
@@ -550,14 +551,29 @@ fn tolerance(id: &str, kind: GeometricToleranceKind, magnitude: f64, target: u32
     }
 }
 
+fn lower_tolerance() -> PmiAnnotation {
+    let mut lower = tolerance(
+        "A1:lower-tier",
+        GeometricToleranceKind::SurfaceProfile,
+        0.2,
+        10,
+    );
+    let PmiDefinition::GeometricTolerance { composite_of, .. } = &mut lower.definition else {
+        unreachable!();
+    };
+    *composite_of = Some(pmi("A1"));
+    lower
+}
+
 fn datum(id: &str, letter: &str) -> PmiAnnotation {
     PmiAnnotation {
+        unstated: None,
         id: pmi(id),
         name: None,
         visible: None,
         targets: Vec::new(),
         definition: PmiDefinition::Datum {
-            identification: letter.into(),
+            identification: cadmpeg_core::text::NonBlankString::new(letter),
         },
         native_ref: None,
         native_options: NativeOptions::new(),
@@ -595,14 +611,16 @@ fn datum_letters(projected: &[PmiAnnotation], tolerance: &str) -> Vec<String> {
         .as_slice()
         .iter()
         .map(|reference| {
-            let Some(PmiDefinition::Datum { identification }) = projected
+            let Some(PmiDefinition::Datum {
+                identification: Some(identification),
+            }) = projected
                 .iter()
                 .find(|annotation| annotation.id == reference.datum)
                 .map(|annotation| &annotation.definition)
             else {
                 panic!("datum")
             };
-            identification.clone()
+            identification.as_str().to_owned()
         })
         .collect()
 }
@@ -637,12 +655,7 @@ fn a_display_without_a_feature_path_depicts_the_tolerances_on_its_faces_and_supp
     };
     let mut projected = vec![
         tolerance("A1", GeometricToleranceKind::SurfaceProfile, 2.0, 10),
-        tolerance(
-            "A1:lower-tier",
-            GeometricToleranceKind::SurfaceProfile,
-            0.2,
-            10,
-        ),
+        lower_tolerance(),
         tolerance("A2", GeometricToleranceKind::Flatness, 0.254, 20),
         datum("D", "D"),
         datum("G", "G"),
@@ -871,12 +884,7 @@ fn composite_transfer(
 fn composite_projected() -> Vec<PmiAnnotation> {
     vec![
         tolerance("A1", GeometricToleranceKind::SurfaceProfile, 2.0, 10),
-        tolerance(
-            "A1:lower-tier",
-            GeometricToleranceKind::SurfaceProfile,
-            0.2,
-            10,
-        ),
+        lower_tolerance(),
         tolerance("A2", GeometricToleranceKind::Flatness, 0.254, 20),
         datum("D", "D"),
         datum("G", "G"),
@@ -928,6 +936,7 @@ fn a_disagreeing_datum_system_withholds_the_display_datum_systems() {
     };
     *datum_system = Some(system.clone());
     projected.push(PmiAnnotation {
+        unstated: None,
         id: system,
         name: None,
         visible: None,

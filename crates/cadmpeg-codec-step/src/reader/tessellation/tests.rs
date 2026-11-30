@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! AP242 indexed tessellation tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use std::fmt::Write as _;
@@ -480,7 +479,8 @@ fn repositioned_annotation_mesh_transfers_one_placement() {
         loss.code == StepLossCode::TessellationItemBodyUnresolved.kind()
             && loss.message.contains("tessellation item #7")
     }));
-    assert!(decoded
+    // The mesh and its placement are all that the set states.
+    assert!(!decoded
         .ir()
         .native_unknowns("step")
         .expect("STEP native namespace")

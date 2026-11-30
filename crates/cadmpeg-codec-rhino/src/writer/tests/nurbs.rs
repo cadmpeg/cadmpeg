@@ -217,7 +217,6 @@ fn explicit_nurbs_pcurve_sheet(wrapped: bool) -> CadIr {
                             .expect("finite non-negative fixture tolerance"),
                     ),
                 ),
-                native_ref: None,
             });
         ir.geometry.coedges[coedge].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
             pcurve: id,
@@ -305,7 +304,6 @@ fn inconsistent_explicit_pcurve_is_written_and_named_invalid() {
                 ir.geometry.edges[0].param_range(),
                 None,
             ),
-            native_ref: None,
         });
     ir.geometry.coedges[0].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
         pcurve: id,
@@ -353,7 +351,6 @@ fn a_pcurve_use_on_another_surface_is_left_out_of_the_face() {
                 .unwrap(),
             ),
             metadata,
-            native_ref: None,
         });
     ir.geometry.coedges[0]
         .pcurves
@@ -413,7 +410,6 @@ fn explicit_line_pcurve_round_trips_as_native_c2() {
                         .expect("finite non-negative fixture tolerance"),
                 ),
             ),
-            native_ref: None,
         });
     ir.geometry.coedges[0].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
         pcurve: id,
@@ -875,7 +871,6 @@ fn reversed_trim_reflects_interior_knots_without_domain_sum_overflow() {
                     .expect("finite non-negative fixture tolerance"),
             ),
         ),
-        native_ref: None,
     };
     let surface = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
@@ -956,7 +951,6 @@ fn numerical_ranges_trim_sampling_avoids_wide_domain_subtraction() {
                     .expect("finite non-negative fixture tolerance"),
             ),
         ),
-        native_ref: None,
     };
     let surface = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),

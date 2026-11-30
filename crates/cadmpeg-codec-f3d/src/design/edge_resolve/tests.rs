@@ -6,17 +6,17 @@
     clippy::uninlined_format_args
 )]
 
+use super::arena::resolved_edge_flange_group;
+use super::arena::resolved_edge_group;
+use super::arena::resolved_edge_treatment_group;
+use super::arena::resolved_edge_treatment_group_with_corners;
+use super::arena::resolved_surface_patch_edge_group;
 use super::contextual_deleted_edge_group_candidates;
 use super::deleted_boundary_edge_group_candidates;
-use super::partial_historical_edge_selection;
+use super::partial_edges;
 use super::project_fixed_fillet;
 use super::radius_edge_identity_group_candidates;
-use super::resolved_edge_flange_group;
-use super::resolved_edge_group;
 use super::resolved_edge_operand;
-use super::resolved_edge_treatment_group;
-use super::resolved_edge_treatment_group_with_corners;
-use super::resolved_surface_patch_edge_group;
 use super::result_boundary_reference_edge_group_candidates;
 use super::surface_patch_grouped_recipe_edges;
 use super::transition_chain_is_supported_by_recipe;
@@ -181,6 +181,39 @@ fn sole_compact_identity_group_projects_fixed_fillet_transition_chain() {
             tangency_weight: Some(weight),
         }] if weight.get() == 1.0 && (edges.len() == 2) && actual_radius.get() == 3.0
     ));
+}
+
+#[test]
+fn a_group_takes_the_edges_that_its_records_show() {
+    let scopes = [fixed_scope()];
+    let groups = [group(2, 10)];
+    let identities = [identity(10, &[(17, 3.0), (18, 5.0), (19, 3.0)])];
+    let resolved = crate::test_support::with_decode_context(|ctx| {
+        super::group_edges::resolve(
+            ctx,
+            super::group_edges::Sources {
+                scopes: &scopes,
+                groups: &groups,
+                radius_groups: &[],
+                operands: &[],
+                identities: &identities,
+                vertices: &[],
+                owners: &[],
+                parameters: &[],
+                boundaries: &[],
+            },
+            &[],
+            &mut Vec::new(),
+        )
+    })
+    .unwrap()
+    .into_groups();
+    let mut bound = groups.clone();
+    super::group_edges::bind(&mut bound, &resolved, &[], &identities);
+    let selected = bound[0].selected.as_ref().expect("selected edges");
+    assert_eq!(selected.state_id, 7);
+    assert_eq!(selected.slots, [17, 19]);
+    assert!(!selected.inferred);
 }
 
 #[test]
@@ -723,7 +756,7 @@ fn grouped_surface_patch_recipe_projects_historical_edges() {
             &[first, second],
             &[],
             &[],
-            super::EdgeGroupTransition {
+            super::arena::EdgeGroupTransition {
                 previous_state_id: Some(7),
                 feature_id: &feature_id,
             },
@@ -762,7 +795,7 @@ fn contradictory_surface_patch_references_suppress_generic_resolution() {
             std::slice::from_ref(&operand),
             &[],
             &[],
-            super::EdgeGroupTransition {
+            super::arena::EdgeGroupTransition {
                 previous_state_id: Some(7),
                 feature_id: &feature_id
             },
@@ -1437,55 +1470,26 @@ fn hem_transition_edge_is_the_unique_non_support_boundary() {
 
 #[test]
 fn partial_historical_edge_selection_retains_proofs_and_unresolved_operands() {
-    use cadmpeg_ir::features::selections::EdgeSelection;
-    use cadmpeg_ir::ids::FeatureInputTopologyId;
-
-    let state =
-        FeatureInputTopologyId::mint("f3d:history-input:state#feature").expect("identity grammar");
-    let feature = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#feature")
-        .expect("identity grammar");
-    let selection = partial_historical_edge_selection(
+    let selection = partial_edges(
         [
             ("operand-a", Some(17)),
             ("operand-b", None),
             ("operand-c", Some(17)),
         ],
         41,
-        &feature,
-        state.clone(),
-        "group",
-    )
-    .expect("mixed proof state");
+    );
     assert_eq!(
         selection,
-        EdgeSelection::historical_partial(
-            state,
-            vec![
-                cadmpeg_ir::ids::HistoricalEdgeId::mint("f3d:history-input:edge#7:feature:41:17")
-                    .expect("identity grammar")
-            ],
-            vec!["operand-b".into()],
-            "group".into(),
-        )
-        .unwrap()
+        Some(super::group_edges::GroupEdges::State {
+            state_id: 41,
+            slots: vec![17],
+            unresolved: vec!["operand-b".into()],
+            inferred: false,
+        })
     );
-    assert!(partial_historical_edge_selection(
-        [("operand-a", Some(17)), ("operand-b", Some(18))],
-        41,
-        &feature,
-        FeatureInputTopologyId::mint("test:model:feature-input#state").expect("identity grammar"),
-        "group",
-    )
-    .is_none());
+    assert!(partial_edges([("operand-a", Some(17)), ("operand-b", Some(18))], 41).is_none());
     assert_eq!(
-        partial_historical_edge_selection(
-            [("operand-a", None), ("operand-b", None)],
-            41,
-            &feature,
-            FeatureInputTopologyId::mint("test:model:feature-input#state")
-                .expect("identity grammar"),
-            "group"
-        ),
+        partial_edges([("operand-a", None), ("operand-b", None)], 41),
         None
     );
 }

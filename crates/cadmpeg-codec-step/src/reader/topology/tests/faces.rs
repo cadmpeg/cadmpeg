@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP B-rep, shell, face, and wire tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use crate::ids::kind;
@@ -643,7 +642,6 @@ pub(crate) fn face_outer_bound_is_canonicalized_ahead_of_inner_bounds() {
             vertex,
             pcurves: Vec::new(),
         },
-        native_ref: None,
     });
     let outer = ir.geometry.faces[0].loops.stated().next().unwrap().clone();
     ir.geometry.faces[0].loops = cadmpeg_ir::topology::FaceLoops::classified(outer, vec![inner]);

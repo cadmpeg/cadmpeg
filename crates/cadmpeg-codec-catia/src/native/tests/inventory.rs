@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native-namespace tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -375,13 +375,6 @@ fn decode_retains_outer_object_graph_order_and_references() {
         wire::coverage_count(
             decoded.report(),
             crate::coverage::TRANSFERRED_SKETCH_CONSTRAINT_COUNT.as_str()
-        ),
-        0
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::TRANSFERRED_CONFIGURATION_COUNT.as_str()
         ),
         0
     );

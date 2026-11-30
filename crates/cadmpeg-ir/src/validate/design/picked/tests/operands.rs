@@ -312,7 +312,7 @@ fn a_break_corner_edge_is_no_shorter_than_the_sheet() {
     let mut ir = fixture::document();
     let corner = sheet(SheetMetalKind::BreakCorner {
         corners: input(current(vec![edge(&ir, 0)])),
-        size: positive(0.5),
+        size: Some(positive(0.5)),
         shape: CornerBreak::Chamfer,
     });
     ir.design.features[1].definition.operation = corner;
@@ -327,8 +327,8 @@ fn a_break_corner_edge_is_no_shorter_than_the_sheet() {
         });
         assert_eq!(ruled(&ir, rule).len(), found, "thickness {thickness}");
     }
-    with(&mut ir, |_| FeatureOperation::Unresolved {
-        family: crate::design::feature::OperationFamily::Extrude,
+    with(&mut ir, |_| {
+        FeatureOperation::unresolved(crate::design::feature::OperationFamily::Extrude)
     });
     assert!(ruled(&ir, rule).is_empty());
 }
@@ -339,7 +339,7 @@ fn a_break_corner_reads_the_sheet_of_its_state_configuration() {
     let mut ir = fixture::document();
     ir.design.features[1].definition.operation = sheet(SheetMetalKind::BreakCorner {
         corners: input(current(vec![edge(&ir, 0)])),
-        size: positive(0.5),
+        size: Some(positive(0.5)),
         shape: CornerBreak::Chamfer,
     });
     let wall = |thickness| {
@@ -372,7 +372,7 @@ fn a_break_corner_edge_of_a_placed_body_is_no_shorter_than_the_sheet() {
     let mut ir = fixture::document();
     ir.design.features[1].definition.operation = sheet(SheetMetalKind::BreakCorner {
         corners: input(current(vec![edge(&ir, 0)])),
-        size: positive(0.5),
+        size: Some(positive(0.5)),
         shape: CornerBreak::Chamfer,
     });
     turn_body(&mut ir);

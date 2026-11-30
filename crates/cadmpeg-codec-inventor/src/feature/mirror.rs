@@ -8,12 +8,12 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::patterns::{PatternKind, PatternSeed, PatternTransform};
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::features::patterns::{PatternKind, PatternTransform};
+use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId};
 use cadmpeg_ir::ids::FeatureResultTopologyId;
 use cadmpeg_ir::math::{Point3, Vector3};
 
+use super::operation::{Operation, Seed};
 use super::{
     history_feature_id, native_feature, ClassId, PmDcFeatureLabel, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, PmDcPatternFamily, PmDcPatternFeature,
@@ -126,7 +126,7 @@ pub(crate) struct MirrorIndex<'a> {
 }
 
 struct ResolvedMirror {
-    definition: FeatureDefinition,
+    operation: Operation,
     result_native: String,
     members: FeatureResultMembers,
 }
@@ -255,12 +255,12 @@ impl<'a> MirrorIndex<'a> {
 
     /// Source of a body-mode mirror: the surface-body wrappers that the
     /// object collection lists, grouped under the collection record.
-    fn body_source(
+    fn body_operand(
         &self,
         token: &str,
         collection: &PmDcFeatureProperty,
         items: &[PmDcReference],
-    ) -> Option<BodySelection> {
+    ) -> Option<super::maps::BodyOperand> {
         let mut wrappers = Vec::new();
         for reference in items {
             let wrapper = self.property(token, *reference)?;
@@ -269,7 +269,9 @@ impl<'a> MirrorIndex<'a> {
             }
             wrappers.push(wrapper.id());
         }
-        BodySelection::local(wrappers, collection.id()).ok()
+        let operand = super::maps::BodyOperand::local(collection.id(), wrappers);
+        operand.arena()?;
+        Some(operand)
     }
 
     pub(crate) fn with_record_lengths(
@@ -484,9 +486,12 @@ impl<'a> MirrorIndex<'a> {
         ))?;
         // History drops this reference where the supplying work plane becomes
         // a dependency of the Mirror (`without_supplied_plane_reference`).
-        let plane_reference = Some(cadmpeg_ir::features::selections::FaceSelection::Native(
-            plane.id(),
-        ));
+        let mirror_bodies = |source| Operation::MirrorBodies {
+            source,
+            origin,
+            normal: unit_normal,
+            plane: Some(plane.id()),
+        };
         let collection = self.property(token, slot(if bodies_mode { 10 } else { 9 })?)?;
         let PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::ObjectCollection,
@@ -507,12 +512,11 @@ impl<'a> MirrorIndex<'a> {
             )
             .ok()?;
             return Some(ResolvedMirror {
-                definition: FeatureDefinition::Operation(FeatureOperation::MirrorShape {
-                    source: self.body_source(token, collection, items.references())?,
-                    plane_origin: origin,
-                    plane_normal: unit_normal,
-                    plane_reference,
-                }),
+                operation: mirror_bodies(self.body_operand(
+                    token,
+                    collection,
+                    items.references(),
+                )?),
                 result_native: collection.id(),
                 members,
             });
@@ -537,12 +541,11 @@ impl<'a> MirrorIndex<'a> {
             )
             .ok()?;
             return Some(ResolvedMirror {
-                definition: FeatureDefinition::Operation(FeatureOperation::MirrorShape {
-                    source: self.body_source(token, collection, items.references())?,
-                    plane_origin: origin,
-                    plane_normal: unit_normal,
-                    plane_reference,
-                }),
+                operation: mirror_bodies(self.body_operand(
+                    token,
+                    collection,
+                    items.references(),
+                )?),
                 result_native: map.id(),
                 members,
             });
@@ -564,9 +567,9 @@ impl<'a> MirrorIndex<'a> {
             if !source.participants.references().is_empty() {
                 return None;
             }
-            vec![PatternSeed::Bodies(
-                self.body_source(token, collection, items.references())
-                    .unwrap_or_else(|| BodySelection::Native(collection.id())),
+            vec![Seed::Bodies(
+                self.body_operand(token, collection, items.references())
+                    .unwrap_or_else(|| super::maps::BodyOperand::one(collection.id())),
             )]
         } else {
             if source.participants.references().is_empty() {
@@ -579,7 +582,7 @@ impl<'a> MirrorIndex<'a> {
                 if !seen.insert(ordinal) {
                     return None;
                 }
-                seeds.push(PatternSeed::Feature(seed_feature(ordinal)?));
+                seeds.push(Seed::Feature(seed_feature(ordinal)?));
             }
             seeds
         };
@@ -588,8 +591,9 @@ impl<'a> MirrorIndex<'a> {
             plane_normal: normal,
         })
         .ok()?;
+        let operation = Operation::pattern(seeds, &pattern)?;
         Some(ResolvedMirror {
-            definition: FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern }),
+            operation,
             result_native,
             members,
         })
@@ -631,15 +635,14 @@ impl<'a> MirrorIndex<'a> {
         label: &PmDcFeatureLabel,
         seed_feature: impl FnMut(u32) -> Option<FeatureId>,
         refused: impl FnMut(Refusal),
+        note: impl FnOnce(Operation),
     ) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
         self.resolve_with_refusal(source, label, seed_feature, refused)
             .map(|resolved| {
                 let mut feature = native_feature(ctx, &source.identity, Some(label), source.id())?;
                 feature.source_tag = Some("mirror".into());
-                feature.evaluation =
-                    cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                        resolved.definition,
-                    );
+                resolved.operation.copy_to(&mut feature)?;
+                note(resolved.operation);
                 ctx.charge_entities(1, "project Inventor mirror result topology")?;
                 let result = FeatureResultTopology::new(
                     FeatureResultTopologyId::compose(
@@ -670,8 +673,11 @@ impl<'a> MirrorIndex<'a> {
             return false;
         };
         if plane_supplied {
-            without_supplied_plane_reference(&mut resolved.definition);
+            without_supplied_plane_reference(&mut resolved.operation);
         }
+        let Some(copied) = resolved.operation.arena() else {
+            return false;
+        };
         let Ok(feature_id) = history_feature_id(&source.identity) else {
             return false;
         };
@@ -681,7 +687,7 @@ impl<'a> MirrorIndex<'a> {
         if feature.id != feature_id
             || feature.native_ref.as_deref() != Some(source.id().as_str())
             || {
-                let mut expected = resolved.definition.clone();
+                let mut expected = FeatureDefinition::Operation(copied);
                 if let Some(bodies) = self.bodies {
                     super::body_selection::definition(&mut expected, bodies, None);
                 }
@@ -705,12 +711,9 @@ impl<'a> MirrorIndex<'a> {
 
 /// Drop the native plane reference of a Mirror whose slot-12 plane is the
 /// supplying work plane, which the Mirror consumes as a dependency.
-pub(crate) fn without_supplied_plane_reference(definition: &mut FeatureDefinition) {
-    if let FeatureDefinition::Operation(FeatureOperation::MirrorShape {
-        plane_reference, ..
-    }) = definition
-    {
-        *plane_reference = None;
+pub(crate) fn without_supplied_plane_reference(operation: &mut Operation) {
+    if let Operation::MirrorBodies { plane, .. } = operation {
+        *plane = None;
     }
 }
 
@@ -786,13 +789,24 @@ pub(super) fn native_loss() -> cadmpeg_ir::report::loss::LossNote {
 
 pub(super) fn native_losses(
     patterns: &[PmDcPatternFeature],
-    features: &[Feature],
+    nodes: super::node::Nodes<'_>,
     refusals: &[Option<Refusal>],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let neutral = features.iter().filter(|feature| {
-        matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::MirrorShape { .. }))
-            || matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) if matches!(pattern.definition(), PatternTransform::Mirror { .. }))
-    }).filter_map(|feature| feature.native_ref.as_deref()).collect::<HashSet<_>>();
+    use super::operation::PatternLaw;
+    let neutral = nodes
+        .stated()
+        .filter(|(_, operation)| {
+            matches!(
+                operation,
+                Operation::MirrorBodies { .. }
+                    | Operation::Pattern {
+                        law: PatternLaw::Mirror { .. },
+                        ..
+                    }
+            )
+        })
+        .map(|(node, _)| node.record.as_str())
+        .collect::<HashSet<_>>();
     patterns
         .iter()
         .enumerate()

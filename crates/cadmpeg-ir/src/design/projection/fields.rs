@@ -133,6 +133,8 @@ pub enum FeatureField {
     Component,
     /// `driven_by`
     DrivenBy,
+    /// `unstated`
+    Unstated,
     /// `native_ref`
     NativeRef,
 }
@@ -145,6 +147,7 @@ design_fields! {
         placement => Placement,
         component => Component,
         driven_by => DrivenBy,
+        unstated => Unstated,
         native_ref => NativeRef,
     }
 }
@@ -223,6 +226,8 @@ pub enum ArrangementField {
     Moves,
     /// `nested`
     Nested,
+    /// `unstated`
+    Unstated,
     /// `native_ref`
     NativeRef,
 }
@@ -237,6 +242,7 @@ design_fields! {
         appearances => Appearances,
         moves => Moves,
         nested => Nested,
+        unstated => Unstated,
         native_ref => NativeRef,
     }
 }

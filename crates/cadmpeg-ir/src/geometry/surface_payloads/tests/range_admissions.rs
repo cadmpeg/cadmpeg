@@ -213,7 +213,7 @@ fn the_blend_admissions_hold_ordered_ranges_and_refuse_non_finite_scalars() {
     assert_positive_revision_lane(&json::to_value(&blend).unwrap(), "/cache/form/revision");
 
     let blend_with_native_ranges = |u_range, v_range| {
-        let CacheContract::Revision { mut form } = rolling(admitted) else {
+        let Some(CacheContract::Revision { mut form }) = rolling(admitted) else {
             panic!("rolling construction is revision-gated")
         };
         form.u_range = u_range;
@@ -223,7 +223,7 @@ fn the_blend_admissions_hold_ordered_ranges_and_refuse_non_finite_scalars() {
             None,
             BlendRadiusLaw::constant(1.0).unwrap(),
             BlendCrossSection::Circular,
-            CacheContract::Revision { form },
+            Some(CacheContract::Revision { form }),
         )
     };
     let ordered = blend_with_native_ranges([Some(0.0), Some(1.0)], [None, Some(2.0)]).unwrap();

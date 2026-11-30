@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests of the v11 design of a Fusion document.
-#![allow(clippy::unwrap_used)]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -135,7 +134,6 @@ fn rollback_of(
                 records: &[],
                 tail_flags: &flags,
             },
-            &BTreeSet::new(),
             &mut losses,
         )
     })
@@ -307,66 +305,7 @@ fn the_root_scope_is_the_root_component_where_its_record_stands_for_the_root() {
     );
 }
 
-#[test]
-fn a_base_feature_whose_bodies_are_current_is_stored_geometry() {
-    let body = BodyId::mint("f3d:brep:entity#1").unwrap();
-    let base = |bodies: Vec<BodyId>| {
-        legacy(
-            "base:10",
-            0,
-            Some(false),
-            LegacyOperation::BaseFeature {
-                bodies: cadmpeg_ir::features::selections::BodySelection::Bodies(
-                    bodies.into_iter().collect(),
-                ),
-            },
-        )
-    };
-    let project = |feature: LegacyFeature, current: &[&str]| {
-        let current = current.iter().copied().collect::<BTreeSet<_>>();
-        let timelines = [timeline(STREAM, 0, &[10])];
-        crate::test_support::with_decode_context(|ctx| {
-            super::timeline::project(
-                ctx,
-                &[feature],
-                &timelines,
-                &[],
-                &super::timeline::ScopeInputs {
-                    records: &[],
-                    tail_flags: &super::timeline::TailFlags::new(),
-                },
-                &current,
-                &mut Vec::new(),
-            )
-        })
-        .unwrap()
-        .remove("")
-        .unwrap()
-        .features
-        .remove(0)
-        .definition
-        .operation
-    };
-    assert_eq!(
-        project(base(vec![body.clone()]), &[body.as_str()]),
-        FeatureOperation::Stored {
-            bodies: Some(vec![body.clone()]),
-            tessellations: Vec::new(),
-            origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
-        }
-    );
-    for (bodies, current) in [
-        (vec![body.clone()], &[][..]),
-        (Vec::new(), &[body.as_str()][..]),
-    ] {
-        assert!(matches!(
-            project(base(bodies), current),
-            FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:base_feature"
-        ));
-    }
-}
-
-fn parameter(
+pub(super) fn parameter(
     key: &str,
     owner: Option<&str>,
     expression: &str,
@@ -419,10 +358,96 @@ fn number(value: f64, unit: Option<cadmpeg_ir::design::units::UnitSymbol>) -> Ex
     }))
 }
 
+#[test]
+fn parameters_keep_declared_units_and_stored_values() {
+    use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
+    use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
+    use cadmpeg_ir::features::parameters::ParameterValue as V10;
+    use cadmpeg_ir::scalar::{FiniteReal, Length};
+    let legacy = [
+        parameter(
+            "inch",
+            None,
+            "1 in",
+            Some(V10::Length(Length::new(25.4).unwrap())),
+            &[],
+            &[("unit", "in")],
+        ),
+        parameter(
+            "area",
+            None,
+            "2 mm^2",
+            None,
+            &[],
+            &[("unit", "mm^2"), ("evaluated_scalar", "0.02")],
+        ),
+        parameter(
+            "mass",
+            None,
+            "3 kg",
+            None,
+            &[],
+            &[("unit", "kg"), ("evaluated_scalar", "3")],
+        ),
+        parameter(
+            "unknown",
+            None,
+            "4 custom",
+            None,
+            &[],
+            &[("unit", "custom"), ("evaluated_scalar", "4")],
+        ),
+    ];
+    let projected = super::parameters::project(
+        &legacy,
+        &HashMap::new(),
+        &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &mut Vec::new(),
+    );
+    assert_eq!(
+        projected[0].unit.as_ref().unwrap().0[0].symbol,
+        UnitSymbol::In
+    );
+    assert_eq!(
+        projected[0].value,
+        Some(ParameterValue::Number(FiniteReal::new(25.4).unwrap()))
+    );
+    assert_eq!(projected[1].kind, ValueKind::Quantity(Quantity::AREA));
+    assert!(matches!(
+        &projected[1].definition,
+        ParameterDefinition::Expression(Expression::Neutral(_))
+    ));
+    assert_eq!(
+        projected[1].value,
+        Some(ParameterValue::Number(FiniteReal::new(2.0).unwrap()))
+    );
+    assert_eq!(
+        projected[2].kind,
+        ValueKind::Quantity(Quantity::of(0, 1, 0, 0))
+    );
+    assert!(matches!(
+        &projected[2].definition,
+        ParameterDefinition::Expression(Expression::Neutral(_))
+    ));
+    assert_eq!(
+        projected[2].value,
+        Some(ParameterValue::Number(FiniteReal::new(3.0).unwrap()))
+    );
+    assert!(matches!(projected[3].kind, ValueKind::Native(_)));
+    assert_eq!(
+        projected[3].value,
+        Some(ParameterValue::Number(FiniteReal::new(4.0).unwrap()))
+    );
+    assert_eq!(projected[3].unit, None);
+}
+
 fn source(tokens: Vec<ExpressionToken<ParameterRef>>) -> Expression {
     Expression::Source {
         dialect: ExpressionDialect::Fusion,
         tokens,
+        unplaced: Vec::new(),
     }
 }
 
@@ -953,7 +978,7 @@ fn the_active_row_is_the_base_and_other_rows_state_their_cells() {
     let [wide, narrow] = projected.records.as_slice() else {
         panic!("two configurations")
     };
-    assert_eq!(wide.name, "wide");
+    assert!(wide.name.as_ref().is_some_and(|name| name == "wide"));
     assert_eq!((wide.position, narrow.position), (Some(0), Some(1)));
     assert_eq!(
         wide.overrides,
@@ -1344,6 +1369,8 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
             OwnerPlace {
                 list: (STREAM.to_owned(), 7),
                 ordinal,
+                owner_index: ordinal,
+                evaluated: cadmpeg_ir::scalar::FiniteReal::new(0.0).unwrap(),
             },
         )
     };

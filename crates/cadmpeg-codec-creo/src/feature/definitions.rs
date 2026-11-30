@@ -2782,20 +2782,21 @@ fn trim_entity_table(payload: &[u8], start: usize, end: usize) -> Option<Feature
     let table = find_bytes(payload, b"ent_tab\0", start, end)?;
     let header = trim_table_header(payload, b"ent_tab\0", start, end);
     let prototype = find_bytes(payload, b"entry_ptr(entity_entry)", table, end)?;
-    let mut cursor = header
-        .and_then(|header| {
+    let mut cursor = find_bytes(payload, &[0xf2, psb::token::ENTITY_REF], prototype, end)
+        .and_then(|close| {
+            psb::reference_id(payload, close + 2)
+                .ok()
+                .map(|(_, next)| next)
+        })
+        .or_else(|| {
+            let header = header?;
             (prototype..end).find_map(|offset| {
                 (payload.get(offset..offset + 3) == Some(&[0xf4, 0x04, psb::token::ENTITY_REF]))
                     .then_some(())?;
-                let (class, after_reference) = psb::reference_id(payload, offset + 3).ok()?;
-                (class == header.classes.table && payload.get(after_reference) == Some(&0xe2))
-                    .then_some(after_reference + 1)
+                let (class, next) = psb::reference_id(payload, offset + 3).ok()?;
+                (class == header.classes.table && payload.get(next) == Some(&0xe2))
+                    .then_some(next + 1)
             })
-        })
-        .or_else(|| {
-            let close = find_bytes(payload, &[0xf2, psb::token::ENTITY_REF], prototype, end)?;
-            let (_, after_reference) = psb::reference_id(payload, close + 2).ok()?;
-            Some(after_reference)
         })?;
     if payload.get(cursor) == Some(&0xe3) {
         cursor += 1;
@@ -3449,6 +3450,31 @@ fn trim_vertex_table(
     cursor = first_marker;
 
     let mut rows = Vec::new();
+    if let Some(header) = header {
+        if named_trim_vertex_prototype_complete(
+            payload,
+            table,
+            first_marker + marker_len,
+            header.classes,
+        ) {
+            let label = find_bytes(payload, b"ent_ids\0", table, first_marker)?;
+            let array = label + b"ent_ids\0".len();
+            let (count, mut position) = psb::compact_int(payload, array + 1);
+            let mut entities = Vec::new();
+            for _ in 0..count {
+                entities.push(next_segment_int(payload, &mut position)?);
+            }
+            let label = find_bytes(payload, b"vertex_id\0", position, first_marker)?;
+            let mut position = label + b"vertex_id\0".len();
+            let vertex_id = next_segment_int(payload, &mut position)?;
+            rows.push(FeatureTrimVertex {
+                section_coordinates: trim_vertex_intersection(&entities, segments, variables),
+                vertex_id,
+                entities,
+                offset: array,
+            });
+        }
+    }
     while cursor < region_end {
         if is_block_marker(cursor) {
             cursor += marker_len;

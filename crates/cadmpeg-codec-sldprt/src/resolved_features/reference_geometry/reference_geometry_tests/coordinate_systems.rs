@@ -4,7 +4,8 @@ use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
 };
 use crate::resolved_features::{
-    reference_geometry::{enrich_history_coordinate_systems, resolved_coordinate_system},
+    datums::Datums,
+    reference_geometry::{coordinate_systems, resolved_coordinate_system},
     NAME_MARKER,
 };
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
@@ -37,14 +38,13 @@ fn coordinate_system_enrichment_refuses_path_nesting_limit() {
         .copy_from_slice(&[0x38, 0x80, 0x3b, 0, 0x68, 1, 0, 0, 0xbc, 2, 0, 0]);
     record.lane.native_payload[entry + 16..entry + 20].copy_from_slice(&10u32.to_le_bytes());
     let lanes = [record.lane];
-    let mut histories = [coordinate_system_history()];
+    let histories = [coordinate_system_history()];
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();
     policy.limits.max_recursion_depth = 0;
     let (ctx, _) =
         DecodeContext::from_root_bytes(&lanes[0].native_payload, &arena, &policy).unwrap();
-    let error =
-        super::super::enrich_history_coordinate_systems(&ctx, &mut histories, &lanes).unwrap_err();
+    let error = coordinate_systems(&ctx, &histories, &lanes).unwrap_err();
     assert!(matches!(error, CodecError::ResourceLimit(limit)
         if limit.dimension == ResourceDimension::RecursionDepth
             && limit.operation == "decode SLDPRT sparse component path"));
@@ -178,37 +178,38 @@ fn solved_coordinate_system_projects_orthogonalized_flipped_frame() {
         &[[1.0, 0.0, 0.0], [0.2, 0.979_795_897_113_271_2, 0.0]],
         [1, 1, 0],
     );
-    let mut histories = vec![coordinate_system_history()];
-    enrich_history_coordinate_systems(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &mut histories,
-        &[record.lane],
-    )
-    .unwrap();
-    assert_eq!(
-        histories[0].features[0].properties.get("Origin"),
-        Some(&"125mm,-250mm,500mm".to_string())
+    let histories = vec![coordinate_system_history()];
+    let datums = Datums {
+        frames: coordinate_systems(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &histories,
+            &[record.lane],
+        )
+        .unwrap(),
+        ..Datums::default()
+    };
+    let axes = (
+        Point3::new(125.0, -250.0, 500.0),
+        Vector3::new(-1.0, 0.0, 0.0),
+        Vector3::new(0.0, -1.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
     );
-    assert!(matches!(
-        crate::history::project::project_features(&histories).unwrap()[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumCoordinateSystem { frame }) if matches!(frame.origin().get(), Point3 {
-                x: 125.0,
-                y: -250.0,
-                z: 500.0
-            }) && matches!(*frame.x_axis().as_raw(), Vector3 {
-                x: -1.0,
-                y: 0.0,
-                z: 0.0
-            }) && matches!(*frame.y_axis().as_raw(), Vector3 {
-                x: 0.0,
-                y: -1.0,
-                z: 0.0
-            }) && matches!(*frame.z_axis().as_raw(), Vector3 {
-                x: 0.0,
-                y: 0.0,
-                z: 1.0
-            })
-    ));
+    assert_eq!(datums.frames["coordinate-system"], axes);
+    let features = crate::history::project::project_features(&histories, &datums).unwrap();
+    let FeatureDefinition::Operation(FeatureOperation::DatumCoordinateSystem { frame }) =
+        features[0].evaluation.definition()
+    else {
+        panic!("a coordinate system");
+    };
+    assert_eq!(
+        (
+            frame.origin().get(),
+            *frame.x_axis().as_raw(),
+            *frame.y_axis().as_raw(),
+            *frame.z_axis().as_raw(),
+        ),
+        axes
+    );
 }
 
 #[test]
@@ -590,12 +591,11 @@ fn solved_coordinate_system_rejects_cross_lane_disagreement() {
         &[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
         [0, 0, 0],
     );
-    let mut histories = vec![coordinate_system_history()];
-    enrich_history_coordinate_systems(
+    let frames = coordinate_systems(
         &cadmpeg_core::decode::test_support::service_decode_context(),
-        &mut histories,
+        &[coordinate_system_history()],
         &[first.lane, second.lane],
     )
     .unwrap();
-    assert!(histories[0].features[0].properties.is_empty());
+    assert!(frames.is_empty());
 }

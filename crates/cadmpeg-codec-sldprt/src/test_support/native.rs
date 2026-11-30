@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native-namespace load and store helpers for crate tests.
-#![allow(clippy::unwrap_used)]
 
 /// Loads `namespace` in a session of its own under `limits`.
 pub(crate) fn load_under(
@@ -12,7 +11,7 @@ pub(crate) fn load_under(
     let ctx = cadmpeg_core::decode::DecodeContext::new(
         &arena,
         &cadmpeg_core::decode::DecodePolicy { limits },
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     );
     crate::native::SldprtNative::load_in(&ctx, namespace, linear)
 }

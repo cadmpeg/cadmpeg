@@ -27,19 +27,12 @@ pub(crate) const CLASS: Uuid = Uuid::from_canonical([
 
 #[derive(Debug, Clone)]
 pub(crate) struct Cage {
-    pub(crate) source_range: Range<usize>,
     pub(crate) dimension: usize,
     pub(crate) orders: [usize; 3],
     pub(crate) counts: [usize; 3],
     pub(crate) knots: [Vec<FiniteReal>; 3],
     pub(crate) control_points: Vec<Vec<FiniteReal>>,
     pub(crate) weights: Option<Vec<NonZeroReal>>,
-}
-
-impl Cage {
-    pub(crate) const fn rational(&self) -> bool {
-        self.weights.is_some()
-    }
 }
 
 fn refused(offset: usize, error: &CodecError) -> GeometryError {
@@ -286,7 +279,6 @@ pub(crate) fn decode_at(
         .map_err(|error| refused(body.position(), &error))?;
     Ok((
         Cage {
-            source_range: offset..chunk.next_offset(),
             dimension,
             orders,
             counts,
@@ -360,6 +352,46 @@ mod tests {
         assert_eq!(
             cage.weights.as_ref().expect("required invariant")[7].get(),
             2.0
+        );
+    }
+
+    #[test]
+    fn a_rational_cage_states_weighted_control_points() {
+        use crate::test_support::{native_feature, native_option, real_option};
+        use cadmpeg_ir::design::options::NativeOption;
+        use cadmpeg_ir::features::geometry::FinitePoint3;
+        let payload = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &rational_cage_body());
+        let mut scan = crate::test_support::test_dump::scan_with_objects(&[
+            crate::test_support::test_dump::object_record_with_payload(
+                ArchiveVersion::V5,
+                0x2000_0000,
+                super::CLASS.to_wire(),
+                &payload,
+            ),
+        ]);
+        crate::test_support::test_dump::set_test_units(&mut scan, 10.0);
+        let result = crate::decode::decode_for_test(&scan);
+        let cage = native_feature(result.ir(), "nurbs_cage");
+        let poles = (0..8)
+            .map(|index| {
+                let point = cadmpeg_ir::math::Point3::new(10.0 * f64::from(index), 0.0, 0.0);
+                NativeOption::List(vec![
+                    NativeOption::Point(FinitePoint3::new(point).expect("finite")),
+                    real_option(if index == 7 { 2.0 } else { 1.0 }),
+                ])
+            })
+            .collect();
+        assert_eq!(
+            native_option(cage, "weighted_control_points"),
+            Some(&NativeOption::List(poles))
+        );
+        assert_eq!(native_option(cage, "control_points"), None);
+        assert_eq!(
+            native_option(cage, "w_knots"),
+            Some(&NativeOption::List(vec![
+                real_option(0.0),
+                real_option(3.0)
+            ]))
         );
     }
 

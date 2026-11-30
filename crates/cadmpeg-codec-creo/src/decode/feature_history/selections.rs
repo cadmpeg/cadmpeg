@@ -7,10 +7,10 @@ use super::dependencies::{
 };
 use super::outputs::CommaList;
 use crate::container::ContainerScan;
+use crate::decode::operation::Edges;
 use crate::feature::rows::agreed_feature_affected_ids;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::selections::{EdgeSelection, GeneratedEdgeRef};
 use cadmpeg_ir::features::FeatureId as IrFeatureId;
 use cadmpeg_ir::ids::EdgeId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,7 +23,7 @@ pub(in super::super) fn feature_edge_selection(
     scan: &ContainerScan,
     ir: &CadIr,
     feature_id: u32,
-) -> Result<Option<EdgeSelection>, CodecError> {
+) -> Result<Option<Edges>, CodecError> {
     let (ids, native) = if let Some(ids) = agreed_feature_affected_ids(
         &scan.features.affected_ids,
         feature_id,
@@ -31,8 +31,8 @@ pub(in super::super) fn feature_edge_selection(
     ) {
         if ids.is_empty() {
             let native = edge_selection_native("creo:allfeatur:edgs_affected", feature_id, ids);
-            return Ok(Some(EdgeSelection::Resolved {
-                edges: Vec::new(),
+            return Ok(Some(Edges::Current {
+                entities: Vec::new(),
                 native,
             }));
         }
@@ -52,8 +52,8 @@ pub(in super::super) fn feature_edge_selection(
             if ids.is_empty() {
                 let native =
                     edge_selection_native("creo:allfeatur:replay_edgs_affected", feature_id, ids);
-                return Ok(Some(EdgeSelection::Resolved {
-                    edges: Vec::new(),
+                return Ok(Some(Edges::Current {
+                    entities: Vec::new(),
                     native,
                 }));
             }
@@ -98,7 +98,10 @@ pub(in super::super) fn feature_edge_selection(
                 .any(|candidate| candidate.id == *edge)
         })
     {
-        Ok(Some(EdgeSelection::Resolved { edges, native }))
+        Ok(Some(Edges::Current {
+            entities: edges,
+            native,
+        }))
     } else if edges.iter().any(|edge| {
         ir.geometry
             .edges
@@ -108,19 +111,16 @@ pub(in super::super) fn feature_edge_selection(
         // A typed generated selection names one result namespace. A roster
         // that mixes current B-rep edges with absent edges has no neutral
         // mixed identity, so retain the exact native selection.
-        Ok(Some(EdgeSelection::Native(native)))
+        Ok(Some(Edges::Native(native)))
     } else if let Some(edges) = generated_curve_edge_refs(
         ids,
         &scan.curves.topology_rows,
         &model_feature_ids(scan)?,
         &feature_result_edge_ids_by_feature(&scan.curves.topology_rows),
     )? {
-        Ok(Some(
-            EdgeSelection::generated(edges, native.clone())
-                .unwrap_or(EdgeSelection::Native(native)),
-        ))
+        Ok(Some(Edges::generated(edges, native)))
     } else {
-        Ok(Some(EdgeSelection::Native(native)))
+        Ok(Some(Edges::Native(native)))
     }
 }
 
@@ -129,7 +129,7 @@ pub(in super::super) fn generated_curve_edge_refs(
     rows: &[crate::curve::CurveTopologyRow],
     available_features: &BTreeSet<IrFeatureId>,
     result_edge_ids: &BTreeMap<u32, Vec<u32>>,
-) -> Result<Option<Vec<GeneratedEdgeRef>>, CodecError> {
+) -> Result<Option<Vec<(IrFeatureId, u32)>>, CodecError> {
     let mut unique_curve_ids = BTreeSet::new();
     for &curve_id in curve_ids {
         if unique_curve_ids.contains(&curve_id) {
@@ -162,11 +162,7 @@ pub(in super::super) fn generated_curve_edge_refs(
         {
             return Ok(None);
         }
-        let local_id = format!("curve#{curve_id}");
-        let Some(edge) = GeneratedEdgeRef::new(feature, local_id).ok() else {
-            return Ok(None);
-        };
-        generated.push(edge);
+        generated.push((feature, curve_id));
     }
     Ok(Some(generated))
 }

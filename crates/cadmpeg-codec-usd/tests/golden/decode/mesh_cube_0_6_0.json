@@ -53,7 +53,6 @@
         {
           "id": "usd:stage:occurrence#/Cube",
           "name": "Cube",
-          "native_ref": "/Cube",
           "overrides": [],
           "prototype": "usd:stage:definition#/Cube",
           "transform": [
@@ -80,7 +79,6 @@
         {
           "id": "usd:stage:occurrence#/Cube/Box",
           "name": "Box",
-          "native_ref": "/Cube/Box",
           "overrides": [],
           "prototype": "usd:stage:definition#/Cube/Box",
           "transform": [
@@ -109,7 +107,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -118,11 +115,9 @@
           "id": "usd:stage:definition#/Cube",
           "instance_bodies": [],
           "kind": "part",
-          "native_ref": "/Cube",
           "occurrences": [
             "usd:stage:occurrence#/Cube/Box"
           ],
-          "representations": [],
           "source_name": "Cube",
           "storage": {
             "kind": "embedded"
@@ -134,9 +129,7 @@
           "id": "usd:stage:definition#/Cube/Box",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Cube/Box",
           "occurrences": [],
-          "representations": [],
           "source_name": "Box",
           "storage": {
             "kind": "embedded"
@@ -150,7 +143,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Cube"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -503,9 +495,9 @@
           "of": {
             "color": {
               "a": 1.0,
-              "b": 0.10000000149011612,
-              "g": 0.20000000298023224,
-              "r": 0.800000011920929
+              "b": 0.34919021513783693,
+              "g": 0.48452920783154513,
+              "r": 0.9063317593127924
             },
             "definition": "usd:stage:definition#/Cube/Box",
             "kind": "definition"
@@ -665,8 +657,7 @@
           ],
           "triangle_groups": []
         }
-      ],
-      "view_presentations": []
+      ]
     },
     "native": {},
     "process": {
@@ -685,7 +676,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -741,7 +732,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

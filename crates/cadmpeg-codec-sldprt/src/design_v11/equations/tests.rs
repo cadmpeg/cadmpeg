@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -492,7 +491,7 @@ fn decode_with(streams: &[(&str, Vec<u8>)]) -> (CadIr, Vec<LossNote>) {
 
 fn decode_keywords(keywords: &[u8], streams: &[(&str, Vec<u8>)]) -> (CadIr, Vec<LossNote>) {
     let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x42, "Contents/Keywords", keywords));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source.extend(make_block(
         0x42,
         "Contents/Config-0-ResolvedFeatures",
@@ -735,6 +734,7 @@ fn valued(name: &str, kind: ValueKind, value: ParameterValue) -> DesignParameter
         definition: ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::SolidWorks,
             tokens: Vec::new(),
+            unplaced: Vec::new(),
         }),
         value: Some(value),
         ..global(name, kind)

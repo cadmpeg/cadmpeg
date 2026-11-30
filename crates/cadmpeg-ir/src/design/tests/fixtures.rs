@@ -474,6 +474,7 @@ pub(super) fn pick_targets() -> Vec<PickTarget> {
         },
         PickTarget::Feature(feature(3)),
         PickTarget::FeatureResult(feature(3)),
+        PickTarget::ContainerResult(container(1)),
         PickTarget::TemplateInput {
             instance: feature(4),
             input: 0,
@@ -488,6 +489,7 @@ pub(super) fn native_owners() -> Vec<NativeOwner> {
         NativeOwner::Sketch(id("sketch", 1)),
         NativeOwner::SpatialSketch(id::<SpatialSketchId>("spatial-sketch", 1)),
         NativeOwner::Feature(feature(1)),
+        NativeOwner::Container(container(1)),
     ]
 }
 
@@ -907,6 +909,7 @@ pub(super) fn expressions() -> Vec<Expression<ParameterRef>> {
             ExpressionToken::Reference(parameter_ref(1)),
             ExpressionToken::Text(" * 2".to_owned()),
         ],
+        unplaced: vec![parameter_ref(2)],
     });
     out
 }
@@ -924,6 +927,7 @@ pub(super) fn process_expressions() -> Vec<Expression<ParamRef>> {
         Expression::Source {
             dialect: ExpressionDialect::FreeCad,
             tokens: vec![ExpressionToken::Text("Box.Height".to_owned())],
+            unplaced: Vec::new(),
         },
     ]
 }

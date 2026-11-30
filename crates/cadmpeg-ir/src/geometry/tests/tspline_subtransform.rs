@@ -56,7 +56,7 @@ fn surface_admission_requires_ordered_ranges_and_resolved_subtransform() {
             0,
             Default::default(),
             false,
-            crate::geometry::legacy_cache::CacheContract::from_form(None),
+            None,
         )
     };
     let valid = admit([[0.0, 1.0], [2.0, 2.0]], inline.clone()).unwrap();
@@ -158,7 +158,7 @@ fn a_tspline_construction_states_no_program_graph_on_its_wire() {
         4,
         Default::default(),
         false,
-        crate::geometry::legacy_cache::CacheContract::from_form(None),
+        None,
     )
     .unwrap();
     let wire = json::to_value(&construction).unwrap();
@@ -196,7 +196,7 @@ fn a_tspline_construction_holds_its_admitted_discontinuities() {
         4,
         lanes.clone(),
         false,
-        crate::geometry::legacy_cache::CacheContract::from_form(None),
+        None,
     )
     .unwrap();
     assert_eq!(FiniteReal::raw_lanes(construction.discontinuities()), lanes);
@@ -213,7 +213,7 @@ fn a_tspline_construction_holds_its_admitted_discontinuities() {
         4,
         refused,
         false,
-        crate::geometry::legacy_cache::CacheContract::from_form(None),
+        None,
     )
     .is_err());
 }

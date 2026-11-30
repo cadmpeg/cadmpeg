@@ -25,8 +25,10 @@ fn numerical_0922_hyperbola_loci_remain_finite() {
             bounds: Some([710., 711.]),
         },
     );
-    let r = sketch_entity_loci(&e);
-    println!("SW tiny-radius hyperbola endpoints t710,711: {r:?}");
+    let r = sketch_entity_locus_points(&e)
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
     assert_eq!(r.len(), 3);
     assert!(r.iter().all(|(p, _)| p.is_finite()));
     let reference = cadmpeg_ir::math::scaled_sinh_cosh(
@@ -52,7 +54,10 @@ fn hyperbola_locus_uses_finite_minor_sinh_when_cosh_overflows() {
             bounds: Some([0.0, 1.0e-7]),
         },
     );
-    let loci = sketch_entity_loci(&e);
+    let loci = sketch_entity_locus_points(&e)
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
     assert_eq!(loci.len(), 3);
     let end = loci[2].0;
     assert!((end.u - 1.0e-7_f64.cosh()).abs() < 16.0 * f64::EPSILON);

@@ -458,6 +458,43 @@ impl ProfileGeometryWork {
         self.piece_partition_assumed.set(flags[10]);
     }
 
+    /// The number of assumptions that the closed selections made.
+    pub(crate) fn assumptions(&self) -> usize {
+        [
+            &self.crossing_runs_assumed_selections,
+            &self.crossing_loop_assumed_selections,
+            &self.coincident_direction_assumed_selections,
+            &self.loop_flags_assumed_selections,
+            &self.cut_regions_assumed_selections,
+            &self.cut_regions_beyond_profile_selections,
+            &self.island_absence_assumed_selections,
+            &self.piece_partition_assumed_selections,
+            &self.polyline_side_assumed_selections,
+            &self.cap_outline_assumed_selections,
+            &self.cap_carrier_assumed_selections,
+            &self.spatial_transition_assumed_selections,
+            &self.hole_boundary_inferred_selections,
+            &self.region_hole_inferred_selections,
+            &self.composed_profile_groups,
+            &self.body_circle_rings_assumed_selections,
+        ]
+        .into_iter()
+        .map(Cell::get)
+        .sum()
+    }
+
+    /// The result of `run`, and whether it made an assumption.
+    pub(crate) fn assuming<T>(&self, run: impl FnOnce() -> T) -> (T, bool) {
+        let outer = self.assumed_flags();
+        let counted = self.assumptions();
+        self.set_assumed_flags(Default::default());
+        let result = run();
+        let flags = self.assumed_flags();
+        let assumed = flags.contains(&true) || self.assumptions() != counted;
+        self.set_assumed_flags(std::array::from_fn(|flag| outer[flag] || flags[flag]));
+        (result, assumed)
+    }
+
     /// Close one profile selection. Count it against each cap that skipped a
     /// search since the previous selection closed.
     pub(crate) fn finish_selection(&self) {

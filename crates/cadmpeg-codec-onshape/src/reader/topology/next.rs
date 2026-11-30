@@ -3,11 +3,11 @@
 //! ray of a closed convex line profile meets. Face footprints are line boundaries;
 //! no sample, area or bounding box decides coverage.
 use cadmpeg_core::json;
-use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::document::Model;
 use serde_json::Value;
 
-use super::super::{features, number, rows, text, Mapping};
+use super::super::selection::Profile as Selected;
+use super::super::sketch::{self, SolvedSketch};
+use super::super::{features, rows, text, Mapping};
 use super::{cross, sub, unit, vector, State};
 
 const ROUNDOFF_FACTOR: f64 = 128.0;
@@ -396,51 +396,32 @@ struct Profile {
 
 fn read_profile(
     feature: &Value,
-    profile: &Value,
-    model: &Model,
+    profile: &Selected,
+    sketches: &[SolvedSketch],
     work: &mut usize,
 ) -> Mapping<Profile> {
-    if text(profile, "kind")? != "sketch" {
+    let Selected::Sketch(sketch) = profile else {
         return Err("needs one closed source sketch boundary".into());
-    }
-    let sketch_id = text(profile, "value")?;
-    let sketch = model
-        .sketches
-        .iter()
-        .find(|sketch| sketch.id.as_str() == sketch_id)
-        .ok_or("source sketch is missing")?;
-    let wire = json::to_value(sketch).map_err(|_| "source sketch is unreadable")?;
-    let frame = wire
-        .pointer("/placement/frame")
-        .ok_or("source frame is missing")?;
-    let origin = vector(frame.get("origin").ok_or("source origin is missing")?, 1.0)?;
-    let normal = unit(vector(
-        frame.get("normal").ok_or("source normal is missing")?,
-        1.0,
-    )?)?;
-    let x = unit(vector(
-        frame.get("u_axis").ok_or("source x axis is missing")?,
-        1.0,
-    )?)?;
+    };
+    let sketch = sketch::find(sketches, sketch.as_str()).ok_or("source sketch is missing")?;
+    let frame = sketch.frame;
+    let origin = frame.origin;
+    let normal = unit(frame.normal)?;
+    let x = unit(frame.u_axis)?;
     let y = cross(normal, x);
     let reversed = features::enabled(feature, "oppositeDirection")?;
     let travel = normal.map(|v| if reversed { -v } else { v });
     let mut segments = Vec::new();
-    for entity in model
-        .sketch_entities
-        .iter()
-        .filter(|entity| entity.sketch.as_str() == sketch_id && !entity.construction)
-    {
-        let wire = json::to_value(entity).map_err(|_| "source curve is unreadable")?;
-        let geometry = wire.get("geometry").ok_or("source geometry is missing")?;
-        if text(geometry, "kind")? != "line" {
+    for entity in &sketch.entities {
+        if entity.construction {
+            continue;
+        }
+        if entity.geometry.kind() != "line" {
             return Err("needs stored straight source edges".into());
         }
         let local = |key| -> Mapping<Point> {
-            let p = geometry
-                .get(key)
-                .ok_or("stored source endpoint is missing")?;
-            Ok([number(p, "u")?, number(p, "v")?])
+            let p = entity.geometry.at(key)?;
+            Ok([p.u, p.v])
         };
         segments.push((local("start")?, local("end")?));
     }
@@ -673,11 +654,11 @@ fn read_face(
 pub(super) fn prove(
     state: &State,
     feature: &Value,
-    profile: &Value,
-    model: &Model,
+    profile: &Selected,
+    sketches: &[SolvedSketch],
 ) -> Mapping<Value> {
     let mut work = WORK_LIMIT;
-    let profile = read_profile(feature, profile, model, &mut work)?;
+    let profile = read_profile(feature, profile, sketches, &mut work)?;
     convex(&profile.corners, &profile.ends, profile.normal)?;
     let reach = bounds(&profile.ring.0);
     let tolerance =
@@ -735,7 +716,7 @@ pub(super) fn prove(
         }
         if first {
             return Ok(
-                json!({"kind":"historical","value":{"state":state.row.get("id"),"native":"Onshape UP_TO_NEXT","faces":[candidate.id]}}),
+                json!({"kind":"historical","value":{"state":&state.input.id,"native":"Onshape UP_TO_NEXT","faces":[candidate.id]}}),
             );
         }
     }

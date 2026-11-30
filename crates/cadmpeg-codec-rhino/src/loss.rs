@@ -165,11 +165,13 @@ pub(crate) enum RhinoLossCode {
     DuplicateRecordResolved,
     /// A stored quad was converted to neutral triangles.
     MeshQuadTopologyTriangulated,
+    /// A history value of a type with no grammar is not stated.
+    HistoryValueNotTransferred,
     /// Embedded history geometry could not be decoded.
     HistoryEmbeddedGeometryDropped,
     /// A dimension-style override object was not applied.
     DimensionOverrideDropped,
-    /// A history dependency points to a later producer and cannot enter ordered IR.
+    /// A history dependency names an object several records produce.
     HistoryDependencyDropped,
     /// Instance-definition records were malformed, ambiguous, or checksum-degraded.
     ContainerInstanceDefinitionDegraded,
@@ -193,10 +195,10 @@ pub(crate) enum RhinoLossCode {
     PolyedgeReferencesNotResolved,
     /// Detail-view projection state is retained as a digest, not a decoded view.
     DetailViewNotTransferred,
-    /// Trivariate cage control lattice is retained as text, not a typed deformation.
-    CageLatticeNotTransferred,
     /// Space-morph deformation is retained as native parameters, not applied.
     MorphDeformationNotApplied,
+    /// An insert of a native object states only some of the object's values.
+    ReferenceNativeValuesNotStated,
     /// Curve-on-surface trim binding is retained as native parameters.
     CurveOnSurfaceBindingNotTransferred,
     /// A dimension style reference does not resolve to a decoded style record.
@@ -301,6 +303,7 @@ impl RhinoLossCode {
             Self::BrepMeshCacheDegraded => "brep.mesh-cache-degraded",
             Self::DuplicateRecordResolved => "container.duplicate-record-resolved",
             Self::MeshQuadTopologyTriangulated => "mesh.quad-topology-triangulated",
+            Self::HistoryValueNotTransferred => "history.value-not-transferred",
             Self::HistoryEmbeddedGeometryDropped => "history.embedded-geometry-dropped",
             Self::DimensionOverrideDropped => "dimension.override-dropped",
             Self::HistoryDependencyDropped => "history.dependency-dropped",
@@ -315,11 +318,11 @@ impl RhinoLossCode {
             Self::HatchFillNotTransferred => "hatch.fill-not-transferred",
             Self::PolyedgeReferencesNotResolved => "polyedge.references-not-resolved",
             Self::DetailViewNotTransferred => "detail.view-not-transferred",
-            Self::CageLatticeNotTransferred => "cage.lattice-not-transferred",
             Self::MorphDeformationNotApplied => "morph.deformation-not-applied",
             Self::CurveOnSurfaceBindingNotTransferred => "curve-on-surface.binding-not-transferred",
             Self::DimensionStyleUnresolved => "dimension.style-unresolved",
             Self::DimensionDetailReferenceUnresolved => "dimension.detail-reference-unresolved",
+            Self::ReferenceNativeValuesNotStated => "reference.native-values-not-stated",
             Self::ReferenceMemberUnresolved => "reference.member-unresolved",
             Self::ReferenceMemberAmbiguous => "reference.member-ambiguous",
             Self::HistoryGeometryNotTransferred => "history.geometry-not-transferred",
@@ -391,9 +394,10 @@ impl RhinoLossCode {
             Self::HatchFillNotTransferred
             | Self::PolyedgeReferencesNotResolved
             | Self::DetailViewNotTransferred
-            | Self::CageLatticeNotTransferred
             | Self::MorphDeformationNotApplied
+            | Self::ReferenceNativeValuesNotStated
             | Self::CurveOnSurfaceBindingNotTransferred
+            | Self::HistoryValueNotTransferred
             | Self::HistoryGeometryNotTransferred => LossTaxonomy::RecordNotTyped,
             Self::DimensionStyleUnresolved | Self::DimensionDetailReferenceUnresolved => {
                 LossTaxonomy::PmiOmitted
@@ -507,6 +511,7 @@ mod tests {
                 "brep.mesh-cache-degraded",
                 "container.duplicate-record-resolved",
                 "mesh.quad-topology-triangulated",
+                "history.value-not-transferred",
                 "history.embedded-geometry-dropped",
                 "dimension.override-dropped",
                 "history.dependency-dropped",
@@ -521,8 +526,8 @@ mod tests {
                 "hatch.fill-not-transferred",
                 "polyedge.references-not-resolved",
                 "detail.view-not-transferred",
-                "cage.lattice-not-transferred",
                 "morph.deformation-not-applied",
+                "reference.native-values-not-stated",
                 "curve-on-surface.binding-not-transferred",
                 "dimension.style-unresolved",
                 "dimension.detail-reference-unresolved",

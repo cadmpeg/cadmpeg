@@ -4,10 +4,10 @@
 use crate::axis::Axis;
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
-use cadmpeg_ir::features::extents::LinearTermination;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::NonZeroLength;
 
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
 const EPS_SIGNED_LENGTH: f64 = 1.0e-9;
@@ -46,7 +46,7 @@ impl ExtrusionSpan {
 
 pub(in crate::decode) fn hole_extent_and_direction(
     planes: impl IntoIterator<Item = ([f64; 3], [f64; 3])>,
-) -> Option<([f64; 3], LinearTermination)> {
+) -> Option<([f64; 3], NonZeroLength)> {
     let mut planes = planes.into_iter();
     let (first_origin, first_normal) = planes.next()?;
     let (second_origin, second_normal) = planes.next()?;
@@ -80,15 +80,13 @@ pub(in crate::decode) fn hole_extent_and_direction(
     }
     Some((
         first_normal.map(|value| value * signed_length.signum()),
-        LinearTermination::Blind {
-            length: cadmpeg_ir::scalar::NonZeroLength::new(signed_length.abs())?,
-        },
+        NonZeroLength::new(signed_length.abs())?,
     ))
 }
 
 pub(in crate::decode) fn hole_placement(
     planes: impl IntoIterator<Item = (u32, [f64; 3], [f64; 3])>,
-) -> Option<(u32, [f64; 3], LinearTermination)> {
+) -> Option<(u32, [f64; 3], NonZeroLength)> {
     let mut planes = planes.into_iter();
     let (entry_id, entry_origin, entry_normal) = planes.next()?;
     let (_, termination_origin, termination_normal) = planes.next()?;
@@ -283,7 +281,7 @@ pub(in crate::decode) fn cylinder_from_complementary_outline_bounds(
 pub(in crate::decode) struct SimpleHoleGeometry<'a> {
     pub(in crate::decode) entry_surface_id: Option<u32>,
     pub(in crate::decode) cylinder_rows: Vec<&'a crate::surface::SurfaceRow>,
-    pub(in crate::decode) extent: LinearTermination,
+    pub(in crate::decode) extent: NonZeroLength,
     pub(in crate::decode) geometry: CylinderSurface,
 }
 

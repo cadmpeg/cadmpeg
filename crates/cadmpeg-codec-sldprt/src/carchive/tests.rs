@@ -870,6 +870,7 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
     assert_eq!(
         super::pattern_seeds(&lists, &positions, &names),
         [super::PatternSeeds {
+            at: 100,
             pattern: Some("CirPattern1".to_owned()),
             seeds: vec![Some("Cut-Extrude2".to_owned()), None, None],
             parameters: Vec::new(),

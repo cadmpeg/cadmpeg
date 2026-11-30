@@ -553,7 +553,8 @@ pub(crate) struct DesignCombineBodySelection {
     pub(crate) body_node: Option<DesignCombineBodyNode>,
 }
 
-/// Browser node of one body selected by an operand-list `Combine`.
+/// Browser node of one body selected by an operand-list `Combine` or a join
+/// `Extrude`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DesignCombineBodyNode {
     /// Browser-node record index.

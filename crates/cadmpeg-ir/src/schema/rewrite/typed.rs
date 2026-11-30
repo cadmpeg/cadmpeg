@@ -152,7 +152,10 @@ impl<'ctx> IdentityMap<'ctx> {
             .map(crate::ids::Identity::into_string)
     }
 
-    fn identity_value(&mut self, source: &str) -> Result<crate::ids::Identity, CodecError> {
+    pub(crate) fn identity_value(
+        &mut self,
+        source: &str,
+    ) -> Result<crate::ids::Identity, CodecError> {
         let result = self.replace_identity(source);
         if let Err(CodecError::ResourceLimit(limit)) = &result {
             if self.resource_refusal.is_none() {

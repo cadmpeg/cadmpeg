@@ -9,7 +9,7 @@ use cadmpeg_core::text::NonBlankString;
 
 use crate::design::configuration::{DefinitionOverride, PartNumber};
 use crate::design::construction::{Construction, FrameAxis, PostStep};
-use crate::design::dimension::{Dimension, ParamRef, ParameterRef, RefTarget};
+use crate::design::dimension::{Dimension, ParameterRef, RefTarget};
 use crate::design::expr::{
     parse, Expression, ExpressionDialect, ExpressionToken, Measure, MeasureKind, MeasureTarget,
     Neutral,
@@ -27,14 +27,13 @@ use crate::design::options::SolidOutput;
 use crate::design::parameter::{
     Deviations, ParameterDefinition, ParameterOwner, ParameterValue, Tolerance,
 };
-use crate::design::program::{ParameterProgram, ProgramBody, ProgramStage, Statement};
+use crate::design::program::{ParameterProgram, ProgramBody, Statement};
 use crate::design::selection::{Anchor, OccurrencePath, Picks, Selection};
 use crate::design::spreadsheet::Spreadsheet;
 use crate::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use crate::document::CadIr;
 use crate::ids::ProductDefinitionId;
 use crate::pmi::{FitZone, LimitsAndFits};
-use crate::process::groups::{ProcessDefinition, ProcessOwner, ProcessParameter};
 use crate::products::{
     AngularGeneral, ExternalDocument, GeneralTolerance, LinearGeneral, LinearGeneralClass,
     ProductDefinition, Storage,
@@ -252,57 +251,6 @@ fn each_sheet_is_named_by_one_feature_that_owns_its_cells() {
     assert_finding(&ir, "is no spreadsheet of the design");
 }
 
-fn program(key: &str, body: Vec<Statement>) -> ParameterProgram {
-    ParameterProgram {
-        id: id("program", key),
-        scope: id("definition", "part"),
-        owner: None,
-        stage: None,
-        name: None,
-        body: ProgramBody::Neutral(body),
-        native_ref: None,
-    }
-}
-
-#[test]
-fn programs_assign_exactly_their_parameters() {
-    let mut ir = with_width();
-    ir.design.parameters[0].definition = ParameterDefinition::Assigned(id("program", "missing"));
-    assert_finding(&ir, "which is no program of the design");
-    let mut ir = with_width();
-    ir.design.parameters[0].definition = ParameterDefinition::Assigned(id("program", "rules"));
-    ir.design.programs.push(program("rules", Vec::new()));
-    assert_finding(
-        &ir,
-        "program assigns test:design:parameter#width on no path",
-    );
-    ir.design.programs[0] = program(
-        "rules",
-        vec![Statement::If {
-            condition: neutral("true", &[]),
-            then: vec![Statement::Assign {
-                target: reference("width"),
-                value: neutral("3[mm]", &[]),
-            }],
-            otherwise: Vec::new(),
-        }],
-    );
-    assert_no_design_finding(&ir);
-    ir.design.programs[0].owner = Some(feature("extrude"));
-    ir.design.programs[0].stage = Some(ProgramStage::Initial);
-    assert_finding(&ir, "program has an owner and states the stage");
-    let mut ir = with_width();
-    ir.design.programs.push(program(
-        "rules",
-        vec![Statement::Assign {
-            target: reference("width"),
-            value: neutral("true", &[]),
-        }],
-    ));
-    assert_finding(&ir, "whose definition is not `assigned` by this program");
-    assert_finding(&ir, "expression's root does not have the parameter's kind");
-}
-
 #[test]
 fn expressions_type_check_and_resolve() {
     let mut ir = with_width();
@@ -313,13 +261,35 @@ fn expressions_type_check_and_resolve() {
     ir.design.parameters[0].definition = ParameterDefinition::Expression(Expression::Source {
         dialect: ExpressionDialect::Fusion,
         tokens: vec![ExpressionToken::Reference(reference("width"))],
+        unplaced: Vec::new(),
     });
     assert_finding(&ir, "source expression holds no text token");
     ir.design.parameters[0].definition = ParameterDefinition::Expression(Expression::Source {
         dialect: ExpressionDialect::Fusion,
         tokens: Vec::new(),
+        unplaced: Vec::new(),
     });
     assert_no_finding_containing(&ir, "source expression");
+    let unplaced = |tokens, unplaced| {
+        ParameterDefinition::Expression(Expression::Source {
+            dialect: ExpressionDialect::Creo,
+            tokens,
+            unplaced,
+        })
+    };
+    let text = || ExpressionToken::Text("2".to_owned());
+    ir.design.parameters[0].definition = unplaced(vec![text()], vec![reference("missing")]);
+    assert_finding(&ir, "which is no parameter of the design");
+    for repeated in [
+        unplaced(vec![text()], vec![reference("width"), reference("width")]),
+        unplaced(
+            vec![text(), ExpressionToken::Reference(reference("width"))],
+            vec![reference("width")],
+        ),
+    ] {
+        ir.design.parameters[0].definition = repeated;
+        assert_finding(&ir, "states an unplaced reference twice");
+    }
     let mut ir = with_width();
     let mut flag = parameter("flag", ValueKind::Boolean);
     flag.definition = expression("$0", &[reference("width")]);
@@ -493,42 +463,176 @@ fn an_unset_parameter_has_no_value() {
 }
 
 #[test]
+fn a_general_parameter_needs_its_definitions_rule_and_an_entry() {
+    let mut ir = with_width();
+    ir.design.parameters[0].tolerance = Some(Tolerance::General);
+    assert_finding(&ir, "states no general tolerance rule for its quantity");
+
+    let part_id = id::<ProductDefinitionId>("definition", "part");
+    let part = ir
+        .model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.id == part_id)
+        .expect("part");
+    part.general_tolerance = Some(GeneralTolerance {
+        linear: Some(LinearGeneral::Iso2768(LinearGeneralClass::Fine)),
+        angular: None,
+    });
+    assert_no_design_finding(&ir);
+
+    ir.design.parameters[0].value = Some(number(0.1));
+    assert_finding(&ir, "states no entry for it");
+
+    ir.design.parameters[0].value = Some(number(2.0));
+    ir.design.parameters[0].decimals = Some(2);
+    let part = ir
+        .model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.id == part_id)
+        .expect("part");
+    part.general_tolerance = Some(GeneralTolerance {
+        linear: Some(LinearGeneral::ByDecimals(BTreeMap::from([(
+            1,
+            Deviations {
+                lower: FiniteReal::new(-0.1).unwrap(),
+                upper: FiniteReal::new(0.1).unwrap(),
+            },
+        )]))),
+        angular: Some(AngularGeneral::Uniform(Deviations {
+            lower: FiniteReal::new(0.1).unwrap(),
+            upper: FiniteReal::new(0.1).unwrap(),
+        })),
+    });
+    assert_finding(&ir, "states no entry for it");
+    assert_finding(&ir, "is not below its upper deviation");
+    let part = ir
+        .model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.id == part_id)
+        .expect("part");
+    part.general_tolerance = Some(GeneralTolerance {
+        linear: None,
+        angular: None,
+    });
+    assert_finding(&ir, "states neither a linear nor an angular rule");
+}
+
+fn symmetric(value: f64) -> Deviations {
+    Deviations {
+        lower: FiniteReal::new(-value).unwrap(),
+        upper: FiniteReal::new(value).unwrap(),
+    }
+}
+
+/// The rules on a definition's own general tolerance hold for a document
+/// whose design holds no record.
+#[test]
+fn a_general_tolerance_is_checked_without_a_design() {
+    let with = |general| {
+        let mut ir = document();
+        ir.design = crate::document::Design::default();
+        ir.model.product_definitions[0].general_tolerance = Some(general);
+        ir
+    };
+    let linear = |linear| GeneralTolerance {
+        linear: Some(linear),
+        angular: None,
+    };
+    assert_no_design_finding(&with(linear(LinearGeneral::ByDecimals(BTreeMap::from([
+        (1, symmetric(0.1)),
+    ])))));
+    assert_finding(
+        &with(GeneralTolerance {
+            linear: None,
+            angular: None,
+        }),
+        "states neither a linear nor an angular rule",
+    );
+    assert_finding(
+        &with(linear(LinearGeneral::ByDecimals(BTreeMap::new()))),
+        "rule holds no entry",
+    );
+    assert_finding(
+        &with(linear(LinearGeneral::Uniform(symmetric(0.0)))),
+        "is not below its upper deviation",
+    );
+}
+
+#[test]
+fn a_general_parameter_under_decimals_states_a_key_the_rule_holds() {
+    const FRAGMENT: &str = "states no entry for it";
+    let mut ir = with_width();
+    ir.design.parameters[0].tolerance = Some(Tolerance::General);
+    ir.model.product_definitions[0].general_tolerance = Some(GeneralTolerance {
+        linear: Some(LinearGeneral::ByDecimals(BTreeMap::from([(
+            1,
+            symmetric(0.1),
+        )]))),
+        angular: None,
+    });
+    for decimals in [None, Some(0)] {
+        ir.design.parameters[0].decimals = decimals;
+        assert_finding(&ir, FRAGMENT);
+    }
+    ir.design.parameters[0].decimals = Some(1);
+    assert_no_design_finding(&ir);
+}
+
+/// The document of `target` with a program that assigns it 1 mm.
+fn assigning(mut ir: CadIr, key: &str, target: ParameterRef) -> CadIr {
+    ir.design.programs.push(ParameterProgram {
+        id: id("program", key),
+        scope: id("definition", "part"),
+        owner: None,
+        stage: None,
+        name: None,
+        body: ProgramBody::Neutral(vec![Statement::Assign {
+            target,
+            value: neutral("1[mm]", &[]),
+        }]),
+        native_ref: None,
+    });
+    ir
+}
+
+#[test]
+fn one_program_assigns_a_parameter() {
+    const FRAGMENT: &str = "whose definition is not `assigned` by this program";
+    let mut ir = with_width();
+    ir.design.parameters[0].definition = ParameterDefinition::Assigned(id("program", "first"));
+    let ir = assigning(ir, "first", reference("width"));
+    assert_no_finding_containing(&ir, FRAGMENT);
+    let ir = assigning(ir, "second", reference("width"));
+    assert_finding(&ir, FRAGMENT);
+}
+
+#[test]
+fn a_neutral_program_assigns_no_parameter_the_document_does_not_hold() {
+    let (ir, external) = with_library();
+    let ir = assigning(ir, "relations", external);
+    assert_finding(
+        &ir,
+        "which the document does not hold; its body is `source`",
+    );
+}
+
+#[test]
 fn fit_designations_are_capital_letters_and_a_grade() {
     let mut ir = with_width();
     ir.design.parameters[0].tolerance = Some(Tolerance::Fit {
         fit: LimitsAndFits {
-            form_variance: "h".into(),
+            form_variance: cadmpeg_core::text::NonBlankString::new("h").unwrap(),
             zone: FitZone::Shaft,
-            grade: String::new(),
+            grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
             source: None,
         },
         mate: None,
         deviations: None,
     });
     assert_finding(&ir, "is not capital letters only");
-    assert_finding(&ir, "states an empty grade");
-}
-
-#[test]
-fn a_general_tolerance_needs_a_rule_and_an_entry() {
-    let mut ir = with_width();
-    ir.design.parameters[0].tolerance = Some(Tolerance::General);
-    assert_finding(&ir, "states no general tolerance rule for its quantity");
-    let part = id::<ProductDefinitionId>("definition", "part");
-    let definition = ir
-        .model
-        .product_definitions
-        .iter_mut()
-        .find(|definition| definition.id == part)
-        .unwrap();
-    definition.general_tolerance = Some(GeneralTolerance {
-        linear: Some(LinearGeneral::Iso2768(LinearGeneralClass::Medium)),
-        angular: None,
-    });
-    assert_no_design_finding(&ir);
-    ir.design.parameters[0].definition = expression("0.25[mm]", &[]);
-    ir.design.parameters[0].value = Some(number(0.25));
-    assert_finding(&ir, "states no entry for it");
 }
 
 #[test]
@@ -586,100 +690,6 @@ fn assert_no_finding_containing(ir: &CadIr, fragment: &str) {
     );
 }
 
-/// `with_width`, where `width` is assigned by the program `rules`, which
-/// assigns it `2[mm]`.
-fn with_assigned_width() -> CadIr {
-    let mut ir = with_width();
-    ir.design.parameters[0].definition = ParameterDefinition::Assigned(id("program", "rules"));
-    ir.design.programs.push(program(
-        "rules",
-        vec![Statement::Assign {
-            target: reference("width"),
-            value: neutral("2[mm]", &[]),
-        }],
-    ));
-    ir
-}
-
-#[test]
-fn programs_assign_through_paths_and_external_names() {
-    let mut ir = with_assigned_width();
-    let ProgramBody::Neutral(statements) = &mut ir.design.programs[0].body else {
-        unreachable!()
-    };
-    statements[0] = Statement::Assign {
-        target: ParameterRef {
-            target: RefTarget::Parameter(id("parameter", "width")),
-            through: Some(OccurrencePath(Vec::new())),
-        },
-        value: neutral("2[mm]", &[]),
-    };
-    assert_no_finding_containing(&ir, "program assigns");
-    ir.design.parameters[0].definition = expression("2[mm]", &[]);
-    assert_finding(
-        &ir,
-        "program assigns test:design:parameter#width through an occurrence path, whose definition is not `assigned`",
-    );
-
-    let mut ir = with_width();
-    ir.model.product_definitions.push(ProductDefinition::new(
-        id("definition", "unread"),
-        Storage::External(ExternalDocument::path("unread.prt")),
-    ));
-    ir.design.programs.push(program(
-        "rules",
-        vec![Statement::Assign {
-            target: ParameterRef {
-                target: RefTarget::External {
-                    definition: id("definition", "unread"),
-                    name: NonBlankString::new("d0").unwrap(),
-                },
-                through: None,
-            },
-            value: neutral("4[mm]", &[]),
-        }],
-    ));
-    assert_finding(
-        &ir,
-        "program assigns d0 of the external definition test:design:definition#unread, which the document does not hold; its body is `source`",
-    );
-
-    let unread = ParameterRef {
-        target: RefTarget::External {
-            definition: id("definition", "unread"),
-            name: NonBlankString::new("d1").unwrap(),
-        },
-        through: None,
-    };
-    ir.design.programs[0].body = ProgramBody::Neutral(vec![Statement::If {
-        condition: neutral("$0 > 1[mm]", std::slice::from_ref(&unread)),
-        then: vec![Statement::Assign {
-            target: reference("width"),
-            value: neutral("$0 * 2", &[unread]),
-        }],
-        otherwise: Vec::new(),
-    }]);
-    assert_finding(
-        &ir,
-        "program reads d1 of the external definition test:design:definition#unread in a condition",
-    );
-    assert_finding(&ir, "program reads d1 of the external definition test:design:definition#unread in an assigned value");
-    ir.design.programs[0].body = ProgramBody::Source {
-        dialect: ExpressionDialect::Creo,
-        tokens: vec![
-            ExpressionToken::Reference(ParameterRef {
-                target: RefTarget::External {
-                    definition: id("definition", "unread"),
-                    name: NonBlankString::new("d0").unwrap(),
-                },
-                through: None,
-            }),
-            ExpressionToken::Text(" = 4".to_owned()),
-        ],
-    };
-    assert_no_finding_containing(&ir, "program");
-}
-
 /// `with_width` with the angle parameter `turn`, of expression 270° and of
 /// cache `cached` radians, bound as the angle of a rotation step of an
 /// equation curve's frame where `bound` is true.
@@ -712,129 +722,6 @@ fn a_rotation_cache_agrees_with_its_expression_to_within_a_whole_turn() {
     assert_no_finding_containing(&with_turn(-FRAC_PI_2, true), FRAGMENT);
     assert_warning(&with_turn(-FRAC_PI_2, false), FRAGMENT);
     assert_warning(&with_turn(-FRAC_PI_2 + 0.1, true), FRAGMENT);
-}
-
-#[test]
-fn assigned_caches_are_compared() {
-    let mut ir = with_assigned_width();
-    let mut double = parameter("double", LENGTH);
-    double.definition = expression("$0 * 2", &[reference("width")]);
-    double.value = Some(number(5.0));
-    ir.design.parameters.push(double);
-    assert_warning(&ir, "disagrees with its expression's value");
-    ir.design.parameters[1].value = Some(number(4.0));
-    assert_no_design_finding(&ir);
-
-    let ProgramBody::Neutral(statements) = &mut ir.design.programs[0].body else {
-        unreachable!()
-    };
-    let measure = Measure {
-        kind: MeasureKind::Length,
-        of: MeasureTarget::Model,
-        cached: None,
-    };
-    statements[0] = Statement::Assign {
-        target: reference("width"),
-        value: Neutral(parse("@0", &[], &[measure]).unwrap()),
-    };
-    ir.design.parameters[1].value = Some(number(5.0));
-    assert_no_finding_containing(&ir, "disagrees");
-}
-
-fn process_parameter(
-    key: &str,
-    kind: Option<ValueKind>,
-    text: &str,
-    refs: &[ParamRef],
-) -> ProcessParameter {
-    ProcessParameter {
-        id: id("process-parameter", key),
-        owner: ProcessOwner::Setup(id("setup", "job")),
-        name: NonBlankString::new(key).unwrap(),
-        kind,
-        definition: ProcessDefinition::Expression(Expression::Neutral(Neutral(
-            parse(text, refs, &[]).unwrap(),
-        ))),
-        value: None,
-        native_ref: None,
-    }
-}
-
-#[test]
-fn process_expressions_type_check() {
-    let mut ir = with_width();
-    ir.process.parameters.push(process_parameter(
-        "depth",
-        Some(LENGTH),
-        "1[mm] + $0",
-        &[ParamRef::Design(reference("width"))],
-    ));
-    assert_no_finding_containing(&ir, "process-parameter");
-    ir.process.parameters.push(process_parameter(
-        "bad",
-        Some(LENGTH),
-        "1[mm] + 1[deg]",
-        &[],
-    ));
-    assert_finding(&ir, "expression does not type-check");
-    ir.process.parameters[1] = process_parameter("bad", Some(LENGTH), "true", &[]);
-    assert_finding(&ir, "expression's root does not have the parameter's kind");
-    ir.process.parameters[1] = process_parameter(
-        "bad",
-        None,
-        "$0 + 1[deg]",
-        &[ParamRef::Process(id("process-parameter", "depth"))],
-    );
-    assert_finding(&ir, "expression does not type-check");
-    ir.process.parameters[1] = process_parameter("bad", None, "3 * 2", &[]);
-    assert_finding(
-        &ir,
-        "process parameter has no kind, so its expression is `source`",
-    );
-    ir.process.parameters[1].definition = ProcessDefinition::Expression(Expression::Source {
-        dialect: ExpressionDialect::FreeCad,
-        tokens: vec![ExpressionToken::Text("3 * 2".to_owned())],
-    });
-    assert_no_finding_containing(&ir, "process-parameter");
-    ir.process.parameters.push(process_parameter(
-        "reads",
-        Some(LENGTH),
-        "$0 * 1[mm]",
-        &[ParamRef::Process(id("process-parameter", "bad"))],
-    ));
-    assert_finding(
-        &ir,
-        "neutral expression references test:design:process-parameter#bad, a process parameter with no kind",
-    );
-}
-
-#[test]
-fn a_process_record_shares_no_id_with_a_design_or_process_record() {
-    let mut ir = with_width();
-    let mut shared = process_parameter("depth", Some(LENGTH), "1[mm]", &[]);
-    shared.id = ir.design.parameters[0]
-        .id
-        .as_str()
-        .to_owned()
-        .try_into()
-        .unwrap();
-    ir.process.parameters.push(shared);
-    assert_finding(
-        &ir,
-        "process.parameters record id is also the id of a design.parameters record",
-    );
-
-    let mut ir = with_width();
-    ir.process
-        .parameters
-        .push(process_parameter("depth", Some(LENGTH), "1[mm]", &[]));
-    let mut twin = process_parameter("depth", Some(LENGTH), "2[mm]", &[]);
-    twin.name = NonBlankString::new("twin").unwrap();
-    ir.process.parameters.push(twin);
-    assert_finding(
-        &ir,
-        "process.parameters record id is also the id of a process.parameters record",
-    );
 }
 
 fn equation_curve(x: &str) -> FeatureOperation {
@@ -883,50 +770,6 @@ fn law_expressions_type_check() {
     ir.design.parameters[0].definition = expression("t * 1[mm]", &[]);
     ir.design.features[0].definition.operation = equation_curve("t * 10[mm]");
     assert_finding(&ir, "the law parameter occurs only in a law expression");
-}
-
-#[test]
-fn a_definitions_general_tolerance_is_checked() {
-    let mut ir = with_width();
-    let part = id::<ProductDefinitionId>("definition", "part");
-    let index = ir
-        .model
-        .product_definitions
-        .iter()
-        .position(|definition| definition.id == part)
-        .unwrap();
-    let deviations = |lower: f64, upper: f64| Deviations {
-        lower: FiniteReal::new(lower).unwrap(),
-        upper: FiniteReal::new(upper).unwrap(),
-    };
-    ir.model.product_definitions[index].general_tolerance = Some(GeneralTolerance {
-        linear: Some(LinearGeneral::Uniform(deviations(-0.1, 0.2))),
-        angular: Some(AngularGeneral::ByDecimals(BTreeMap::from([(
-            1,
-            deviations(-0.01, 0.01),
-        )]))),
-    });
-    assert_no_design_finding(&ir);
-    ir.model.product_definitions[index].general_tolerance = Some(GeneralTolerance {
-        linear: Some(LinearGeneral::Uniform(deviations(0.2, -0.1))),
-        angular: Some(AngularGeneral::ByDecimals(BTreeMap::new())),
-    });
-    assert_finding(
-        &ir,
-        "general tolerance's linear lower deviation 0.2 is not below its upper deviation -0.1",
-    );
-    assert_finding(
-        &ir,
-        "general tolerance's angular `by_decimals` rule holds no entry",
-    );
-    ir.model.product_definitions[index].general_tolerance = Some(GeneralTolerance {
-        linear: None,
-        angular: None,
-    });
-    assert_finding(
-        &ir,
-        "general tolerance states neither a linear nor an angular rule",
-    );
 }
 
 /// Part 10: a `through` path resolves from the referencing scope's

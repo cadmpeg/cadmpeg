@@ -231,6 +231,7 @@ pub(crate) struct ObjectAttributes {
     pub(crate) display_materials: Vec<(Uuid, Uuid)>,
     /// Active space selector.
     pub(crate) active_space: u8,
+    pub(crate) model_space: bool,
     /// Viewport selector.
     pub(crate) viewport_id: Uuid,
     /// Display order.
@@ -1091,6 +1092,7 @@ pub(crate) fn parse_attributes(
                 explicit_display_materials
             },
             active_space,
+            model_space: active_space != 1,
             viewport_id,
             display_order: 0,
             clip_participation_source: 0,
@@ -1161,6 +1163,7 @@ pub(crate) fn parse_attributes(
         groups: Vec::new(),
         display_materials: Vec::new(),
         active_space: 0,
+        model_space: true,
         viewport_id: Uuid::nil(),
         display_order: 0,
         clip_participation_source: 0,
@@ -1263,7 +1266,10 @@ pub(crate) fn parse_attributes(
                     attributes.groups.push(reader.i32()?);
                 }
             }
-            AttributeItem::ActiveSpace => attributes.active_space = reader.u8()?,
+            AttributeItem::ActiveSpace => {
+                attributes.active_space = reader.u8()?;
+                attributes.model_space = attributes.active_space == 1;
+            }
             AttributeItem::ViewportId => attributes.viewport_id = uuid(&mut reader)?,
             AttributeItem::DisplayMaterials => {
                 let count = reader.i32()?;
