@@ -147,3 +147,23 @@ pub(crate) mod folder_object {
     /// Offset of `member_count` (`u32`, little-endian). Spec §4.3.
     pub(crate) const MEMBER_COUNT: usize = 8;
 }
+
+/// Byte offsets for the `parts_lite_body_entry` record.
+///
+/// Spec §7.2. Record length 32 B.
+pub(crate) mod parts_lite_body_entry {
+    /// Record length in bytes. Spec §7.2.
+    pub(crate) const LEN: usize = 32;
+    /// Stated value of `magic` (`bytes[4]`). Spec §7.2.
+    pub(crate) const MAGIC_VALUE: [u8; 4] = *b"QQQQ";
+    /// Stated value of `marker_word` (`u32`). Spec §7.2.
+    pub(crate) const MARKER_WORD_VALUE: u32 = 8;
+    /// Offset of `flags` (`u32`, little-endian). Spec §7.2.
+    pub(crate) const FLAGS: usize = 8;
+    /// Offset of `kind` (`u32`, little-endian). Spec §7.2.
+    pub(crate) const KIND: usize = 16;
+    /// Offset of `body_id` (`u32`, little-endian). Spec §7.2.
+    pub(crate) const BODY_ID: usize = 20;
+    /// Offset of `name_count` (`u32`, little-endian). Spec §7.2.
+    pub(crate) const NAME_COUNT: usize = 28;
+}

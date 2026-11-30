@@ -396,3 +396,70 @@ offset = 8
 type = "u32"
 source = "spec"
 anchor = "The `u32`\nat object offset 8 is the member count `c`."
+
+
+[[record]]
+name = "parts_lite_body_entry"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/parts_lite.rs"
+section = "7.2"
+anchor = "A body entry has this layout."
+size = 32
+
+[[record.field]]
+name = "magic"
+offset = 0
+type = "bytes[4]"
+value = "QQQQ"
+source = "spec"
+anchor = "| 0 | ASCII `QQQQ` |"
+
+[[record.field]]
+name = "marker_word"
+offset = 4
+type = "u32"
+value = 8
+source = "spec"
+anchor = "| 4 | `u32` `8` |"
+
+[[record.field]]
+name = "flags"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` flag word |"
+
+[[record.field]]
+name = "word_a"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` |"
+
+[[record.field]]
+name = "kind"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| 16 | `u32` entry kind: `1` design body, `2` construction body |"
+
+[[record.field]]
+name = "body_id"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "| 20 | `u32` body identifier |"
+
+[[record.field]]
+name = "ordinal"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "| 24 | `u32` entry ordinal |"
+
+[[record.field]]
+name = "name_count"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "| 28 | `u32` name count `n` |"
