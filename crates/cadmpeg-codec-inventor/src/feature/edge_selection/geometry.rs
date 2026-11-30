@@ -34,11 +34,11 @@ const EPS_ELLIPSE_RANGE: f64 = 1.0e-9;
 const EPS_SAME_TANGENT: f64 = 1.0e-6;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(in crate::feature) struct EdgeGeometry {
-    pub(in crate::feature) start: FinitePoint3,
-    pub(in crate::feature) end: FinitePoint3,
-    pub(in crate::feature) interior: FinitePoint3,
-    pub(in crate::feature) tangent: UnitVector3,
+pub(crate) struct EdgeGeometry {
+    pub(crate) start: FinitePoint3,
+    pub(crate) end: FinitePoint3,
+    pub(crate) interior: FinitePoint3,
+    pub(crate) tangent: UnitVector3,
 }
 
 impl EdgeGeometry {

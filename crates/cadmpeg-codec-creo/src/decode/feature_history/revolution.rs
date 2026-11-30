@@ -464,7 +464,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                     )?
                     .into(),
                     false,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .map(|admitted_payload| {
                     ProceduralSurface::new(

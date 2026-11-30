@@ -1355,7 +1355,7 @@ fn add_procedural_curve(
         construction.clone(),
         ProceduralCurveDefinition::Intersection {
             context,
-            discontinuity_flag: false,
+            asm: None,
             cache: None,
         },
     ));
@@ -1379,7 +1379,6 @@ fn add_procedural_surface(
     key: &str,
     pcurve: Option<crate::geometry::pcurve::PcurveGeometry>,
 ) {
-    use crate::geometry::legacy_cache::CacheContract;
     use crate::geometry::procedural_surfaces::{ProceduralSurfaceDefinition, TaperSurfaceKind};
     use crate::geometry::surface_payloads::TaperSurfaceConstruction;
     use crate::geometry::{ProceduralSurface, Surface, SurfaceGeometry};
@@ -1391,7 +1390,7 @@ fn add_procedural_surface(
         pcurve,
         0.0,
         TaperSurfaceKind::Standard {},
-        CacheContract::legacy(),
+        None,
     )
     .unwrap();
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(

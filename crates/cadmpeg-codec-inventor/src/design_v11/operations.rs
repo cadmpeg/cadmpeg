@@ -4,24 +4,26 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{FeatureDefinition, FeatureOperation, StoredOrigin};
-use cadmpeg_ir::features::FeatureOperation as LegacyOperation;
+use cadmpeg_ir::design::feature::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
+use crate::feature::operation::Operation;
 use crate::loss::InventorLossCode;
 
 mod body;
-mod dressup;
+mod recorded;
 mod selections;
-mod sheet_metal;
 mod swept;
+
+pub(super) use selections::edge_witness;
 
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     records: &[crate::feature::PmDcFeature],
     parameters: &[crate::design::PmDcParameter],
+    reads: super::Reads<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     if ir.model.product_definitions.is_empty() {
@@ -29,6 +31,12 @@ pub(super) fn project(
     }
     // One arrangement per sketch serves every feature that cuts it.
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
+    let entities = reads
+        .sketches
+        .entities
+        .iter()
+        .filter_map(crate::sketch::read::arena_entity)
+        .collect::<Vec<_>>();
     let records = cadmpeg_core::decode::unique_index(records.iter().map(|r| (r.id(), r)));
     let parameters = cadmpeg_core::decode::unique_index(parameters.iter().map(|p| {
         (
@@ -37,49 +45,36 @@ pub(super) fn project(
         )
     }));
     let values = cadmpeg_core::decode::unique_index(
-        ir.model
+        reads
             .parameters
             .iter()
-            .filter_map(|p| Some((p.native_ref.as_deref()?, &p.id))),
+            .map(|parameter| (parameter.native_ref.as_str(), &parameter.id)),
     );
-    for source in &ir.model.features {
-        if let LegacyOperation::Native { parameters, .. } =
-            source.evaluation.definition().operation()
-        {
-            if !parameters.is_empty() {
-                losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(
-                    "Feature {} has unstated native operation parameters.",
-                    source.id
-                )));
-            }
-        }
-        if !projects(source.evaluation.definition().operation()) {
-            continue;
-        }
+    for (node, recorded) in reads.nodes.stated() {
         let index = ir
             .design
             .features
-            .binary_search_by(|item| item.id.cmp(&source.id))
+            .binary_search_by(|item| item.id.cmp(&node.id))
             .map_err(|_| {
                 CodecError::malformed("Inventor v11 feature is absent from its history")
             })?;
         let target = &mut ir.design.features[index];
         ctx.charge_entities(1, "project Inventor v11 operation")?;
-        let (mut definition, reason) = definition(
-            source,
+        let (operation, reason, partial) = recorded::stated(
+            recorded,
             selections::SketchData {
-                sketches: ir.model.sketches.as_slice(),
-                entities: ir.model.sketch_entities.as_slice(),
+                sketches: &reads.sketches.sketches,
+                entities: &entities,
                 arrangements: Some(&arrangements),
             },
-            &ir.model.feature_input_topologies,
-        )?;
-        if let Some(record) = source
-            .native_ref
-            .as_ref()
-            .and_then(|id| records.get(id))
-            .and_then(Option::as_ref)
-        {
+        );
+        let mut definition = FeatureDefinition {
+            operation,
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        };
+        if let Some(record) = records.get(&node.record).and_then(Option::as_ref) {
             let binding = |slot: usize| {
                 let ordinal = record.properties.references().get(slot)?.record_ordinal()?;
                 let parameter = parameters
@@ -112,17 +107,16 @@ pub(super) fn project(
                     }
                 }
             }
-            bind_operands(
-                &mut definition.operation,
-                source.source_tag.as_deref(),
-                &binding,
-            );
+            bind_operands(&mut definition.operation, recorded, &binding);
         }
         target.definition = definition;
+        if partial {
+            target.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+        }
         if let Some(reason) = reason {
             losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(
                 "Feature {} has an incomplete operation: {reason}.",
-                source.id
+                node.id
             )));
         }
     }
@@ -131,7 +125,7 @@ pub(super) fn project(
 
 fn bind_operands(
     operation: &mut FeatureOperation,
-    tag: Option<&str>,
+    recorded: &Operation,
     binding: &impl Fn(usize) -> Option<cadmpeg_ir::features::ParameterId>,
 ) {
     use cadmpeg_ir::design::ops::dressup::{HoleBottom, HoleHead, HoleShape};
@@ -145,8 +139,8 @@ fn bind_operands(
         }
     }
 
-    match (tag, operation) {
-        (Some("hole"), FeatureOperation::Hole(hole)) => {
+    match (recorded, operation) {
+        (Operation::Hole(_), FeatureOperation::Hole(hole)) => {
             if let Some(Limit::Amount(amount)) = &mut hole.extent {
                 if let Some(id) = binding(2) {
                     *amount = Dimension::Parameter(id);
@@ -170,14 +164,14 @@ fn bind_operands(
                 }
             }
         }
-        (Some("shell"), FeatureOperation::Shell(shell)) => {
+        (Operation::Shell { .. }, FeatureOperation::Shell(shell)) => {
             if let Some(Thickness::OneSide { value, .. }) = &mut shell.thickness {
                 if let Some(id) = binding(3) {
                     *value = Some(Dimension::Parameter(id));
                 }
             }
         }
-        (Some("thicken"), FeatureOperation::Thicken(thicken)) => {
+        (Operation::Thicken { .. }, FeatureOperation::Thicken(thicken)) => {
             match (&mut thicken.thickness, binding(6)) {
                 (Some(Thickness::OneSide { value, .. }), Some(id)) => {
                     *value = Some(Dimension::Parameter(id));
@@ -188,7 +182,10 @@ fn bind_operands(
                 _ => {}
             }
         }
-        (Some("sheet_metal_face"), FeatureOperation::SheetMetal(sheet)) => {
+        (
+            Operation::Wall { .. } | Operation::AttachedPlate { .. },
+            FeatureOperation::SheetMetal(sheet),
+        ) => {
             if let SheetMetalKind::Wall { thickness, .. } = &mut sheet.kind {
                 set(thickness, binding(3));
             }
@@ -197,137 +194,7 @@ fn bind_operands(
     }
 }
 
-fn projects(operation: &LegacyOperation) -> bool {
-    !matches!(
-        operation,
-        LegacyOperation::Native { .. }
-            | LegacyOperation::Unresolved { .. }
-            | LegacyOperation::TreeNode { .. }
-            | LegacyOperation::Sketch { .. }
-            | LegacyOperation::SpatialSketch { .. }
-            | LegacyOperation::SketchBlockDefinition { .. }
-            | LegacyOperation::DatumPrincipalPlane { .. }
-            | LegacyOperation::DatumPlane { .. }
-            | LegacyOperation::DatumThreePointPlane { .. }
-            | LegacyOperation::DatumOffsetPlane { .. }
-            | LegacyOperation::DatumAxis { .. }
-            | LegacyOperation::DatumPoint { .. }
-            | LegacyOperation::DatumCoordinateSystem { .. }
-    )
-}
-
-fn definition(
-    source: &cadmpeg_ir::features::Feature,
-    sketches: selections::SketchData<'_>,
-    inputs: &[cadmpeg_ir::features::evaluation::FeatureInputTopology],
-) -> Result<(FeatureDefinition, Option<&'static str>), CodecError> {
-    let operation = source.evaluation.definition().operation();
-    let (mut operation, reason) = match typed(operation, sketches, inputs) {
-        Ok(value) => (value, None),
-        Err(reason) => {
-            let mut partial = operation.clone();
-            if let LegacyOperation::Extrude {
-                extent,
-                inner_wire_taper,
-                ..
-            } = &mut partial
-            {
-                match extent {
-                    cadmpeg_ir::features::extents::ExtrudeExtent::OneSided { side }
-                    | cadmpeg_ir::features::extents::ExtrudeExtent::Symmetric { side } => {
-                        side.draft = None;
-                    }
-                    cadmpeg_ir::features::extents::ExtrudeExtent::TwoSided { first, second } => {
-                        first.draft = None;
-                        second.draft = None;
-                    }
-                }
-                *inner_wire_taper = None;
-                match typed(&partial, sketches, inputs) {
-                    Ok(value) if reason == "the extrusion draft sign and neutral plane require a source reading" => (value, Some(reason)),
-                    _ => (super::operation(operation)?, Some(reason)),
-                }
-            } else {
-                let removed = match &mut partial {
-                    LegacyOperation::SheetMetalUnfold { construction } => {
-                        construction.neutral_factor.take().is_some()
-                    }
-                    LegacyOperation::SheetMetalRefold { construction } => {
-                        construction.unfold.take().is_some()
-                    }
-                    LegacyOperation::SheetMetalContourFlange { construction } => {
-                        construction.neutral_factor.take().is_some()
-                    }
-                    _ => false,
-                };
-                match (removed, typed(&partial, sketches, inputs)) {
-                    (true, Ok(value)) => (value, Some(reason)),
-                    _ => (super::operation(operation)?, Some(reason)),
-                }
-            }
-        }
-    };
-    if let FeatureOperation::Stored { bodies, .. } = &mut operation {
-        *bodies =
-            (!source.evaluation.outputs().is_empty()).then(|| source.evaluation.outputs().clone());
-    }
-    let mut result = FeatureDefinition {
-        operation,
-        assembly: None,
-        refine: None,
-        fuzzy_tolerance: None,
-    };
-    if let cadmpeg_ir::features::FeatureDefinition::PostProcess {
-        refine,
-        fuzzy_tolerance,
-        ..
-    } = source.evaluation.definition()
-    {
-        use cadmpeg_ir::design::feature::FuzzyTolerance;
-        result.refine = Some(*refine);
-        result.fuzzy_tolerance = Some(match fuzzy_tolerance {
-            cadmpeg_ir::features::operation_settings::FuzzyTolerance::KernelDefault => {
-                FuzzyTolerance::KernelDefault
-            }
-            cadmpeg_ir::features::operation_settings::FuzzyTolerance::Automatic => {
-                FuzzyTolerance::Automatic
-            }
-            cadmpeg_ir::features::operation_settings::FuzzyTolerance::Explicit(value) => {
-                FuzzyTolerance::Explicit(Dimension::Literal(*value))
-            }
-        });
-    }
-    Ok((result, reason))
-}
-
 type Projected<T> = Result<T, &'static str>;
-
-fn typed(
-    operation: &LegacyOperation,
-    sketches: selections::SketchData<'_>,
-    inputs: &[cadmpeg_ir::features::evaluation::FeatureInputTopology],
-) -> Projected<FeatureOperation> {
-    if let Some(value) = swept::operation(operation, sketches) {
-        return value;
-    }
-    if let Some(value) = dressup::operation(operation, sketches, inputs) {
-        return value;
-    }
-    if let Some(value) = body::operation(operation) {
-        return value;
-    }
-    if let Some(value) = sheet_metal::operation(operation, sketches) {
-        return value;
-    }
-    match operation {
-        LegacyOperation::StoredGeometry {} => Ok(FeatureOperation::Stored {
-            bodies: None,
-            tessellations: Vec::new(),
-            origin: StoredOrigin::Base {},
-        }),
-        _ => Err("the operation has operands outside the v11 operation contract"),
-    }
-}
 
 #[cfg(test)]
 mod tests;

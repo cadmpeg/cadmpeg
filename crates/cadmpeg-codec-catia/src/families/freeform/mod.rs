@@ -2313,14 +2313,9 @@ pub(super) fn append_freeform_surface_pools(
             ProceduralSurface::new(
                 procedural_id,
                 ProceduralSurfaceDefinition::Offset(
-                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
+                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                         carrier_ids[carrier].clone(),
                         offset.distance,
-                        None,
-                        None,
-                        false,
-                        cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                        None,
                     ),
                 ),
                 Some(RecordBounds::from_corners(offset.u_range, offset.v_range)),
@@ -2834,14 +2829,9 @@ fn append_resolved_consolidated_surface_curves(
                         let _attached = ir.geometry.add_procedural_surface(&procedural_owner_id, ProceduralSurface::new(
                                 procedural_id,
                                 ProceduralSurfaceDefinition::Offset(
-                                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
+                                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                                         support,
                                         *offset,
-                                        None,
-                                        None,
-                                        false,
-                                        cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                                        None,
                                     ),
                                 ),
                                 None,
@@ -3396,7 +3386,7 @@ fn append_resolved_consolidated_surface_curves(
         let definition = if exact_side_count == 2 {
             ProceduralCurveDefinition::Intersection {
                 context,
-                discontinuity_flag: false,
+                asm: None,
                 cache: None,
             }
         } else {
@@ -3405,6 +3395,8 @@ fn append_resolved_consolidated_surface_curves(
                     context,
                     tail: None,
                 },
+
+                fit_tolerance: None,
             }
         };
         if let Some(((edge_index, procedure_index, curve_id, _), partner_pcurves)) = attachment {
@@ -4887,16 +4879,15 @@ mod tests {
                 )
                 .expect("identity grammar"),
                 ProceduralCurveDefinition::Intersection {
-                    context: IntcurveSupportContext::try_new(
+                    context: IntcurveSupportContext::without_discontinuities(
                         std::array::from_fn(|side| IntcurveSupportSide {
                             surface: Some(support_ids[side].clone()),
                             pcurve: None,
                         }),
                         [0.0, 1.0],
-                        std::array::from_fn(|_| Vec::new()),
                     )
                     .expect("valid IntcurveSupportContext fixture"),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
@@ -4925,7 +4916,7 @@ mod tests {
         assert_eq!(ir.geometry.coedges[1].pcurves.len(), 0);
         assert_eq!(ir.geometry.curves.len(), 1);
         assert_eq!(ir.geometry.edges[0].curve(), Some(&curve_id));
-        let ProceduralCurveDefinition::SurfaceCurve { family } =
+        let ProceduralCurveDefinition::SurfaceCurve { family, .. } =
             ir.geometry.procedural_curves[0].definition()
         else {
             panic!("one exact support remains a parametric surface curve");
@@ -5006,7 +4997,7 @@ mod tests {
         };
         let context = match procedural.definition() {
             ProceduralCurveDefinition::Intersection { context, .. } => context,
-            ProceduralCurveDefinition::SurfaceCurve { family } => family.context(),
+            ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
             _ => panic!("consolidated surface-curve construction"),
         };
         assert!(context
@@ -5074,7 +5065,7 @@ mod tests {
         };
         let context = match procedural.definition() {
             ProceduralCurveDefinition::Intersection { context, .. } => context,
-            ProceduralCurveDefinition::SurfaceCurve { family } => family.context(),
+            ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
             _ => panic!("consolidated surface-curve construction"),
         };
         assert!(context
@@ -5217,16 +5208,15 @@ mod tests {
                 )
                 .expect("identity grammar"),
                 ProceduralCurveDefinition::Intersection {
-                    context: IntcurveSupportContext::try_new(
+                    context: IntcurveSupportContext::without_discontinuities(
                         std::array::from_fn(|side| IntcurveSupportSide {
                             surface: Some(support_ids[side].clone()),
                             pcurve: None,
                         }),
                         [0.0, 1.0],
-                        std::array::from_fn(|_| Vec::new()),
                     )
                     .expect("valid IntcurveSupportContext fixture"),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
@@ -5344,16 +5334,15 @@ mod tests {
                 )
                 .expect("identity grammar"),
                 ProceduralCurveDefinition::Intersection {
-                    context: IntcurveSupportContext::try_new(
+                    context: IntcurveSupportContext::without_discontinuities(
                         std::array::from_fn(|side| IntcurveSupportSide {
                             surface: Some(support_ids[side].clone()),
                             pcurve: None,
                         }),
                         [0.0, 1.0],
-                        std::array::from_fn(|_| Vec::new()),
                     )
                     .expect("valid IntcurveSupportContext fixture"),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
@@ -5378,7 +5367,7 @@ mod tests {
         assert_eq!(attached.standard_edges, 1);
         let context = match ir.geometry.procedural_curves[0].definition() {
             ProceduralCurveDefinition::Intersection { context, .. } => context,
-            ProceduralCurveDefinition::SurfaceCurve { family } => family.context(),
+            ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
             _ => panic!("sphere support keeps a surface construction"),
         };
         let [_, end] = context.parameter_range().endpoints();

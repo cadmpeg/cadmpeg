@@ -144,6 +144,8 @@ fn a_cornered_curve_on_a_spline_surface_is_fitted_with_a_pole_on_the_corner() {
                 context,
                 tail: None,
             },
+
+            fit_tolerance: None,
         },
     ));
     ir.geometry.curves.push(Curve {
@@ -254,6 +256,8 @@ fn a_constant_parameter_curve_across_a_spline_surface_becomes_the_exact_isocurve
                 context,
                 tail: None,
             },
+
+            fit_tolerance: None,
         },
     ));
     ir.geometry.curves.push(Curve {
@@ -370,6 +374,8 @@ fn a_constant_parameter_curve_across_a_linear_sweep_becomes_the_moved_directrix(
                 context,
                 tail: None,
             },
+
+            fit_tolerance: None,
         },
     ));
     ir.geometry.curves.push(Curve {
@@ -463,6 +469,8 @@ fn a_kinked_curve_on_a_plane_becomes_the_exact_spline_through_the_plane() {
                 context,
                 tail: None,
             },
+
+            fit_tolerance: None,
         },
     ));
     ir.geometry.curves.push(Curve {
@@ -535,6 +543,8 @@ fn fitting_retains_an_evaluation_resource_refusal() {
                 context,
                 tail: None,
             },
+
+            fit_tolerance: None,
         },
     ));
     ir.geometry.curves.push(Curve {

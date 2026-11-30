@@ -260,7 +260,11 @@ fn projects_generated_fillet_and_chamfer() {
                 .to_owned(),
             42,
         ),
-        Some(generated_edge.clone()),
+        Some(crate::feature::operation::operands::GeneratedEdge {
+            feature: generated_edge.feature.clone(),
+            local_id: cadmpeg_core::text::NonBlankString::new(generated_edge.local_id.as_str())
+                .expect("name"),
+        }),
     );
     let (named, _) = project_fillet(&ctx, &fillet, &label, &named_index)
         .expect("named fillet candidate")
@@ -362,7 +366,11 @@ fn projects_generated_fillet_and_chamfer() {
                 .to_owned(),
             17,
         ),
-        Some(generated_edge.clone()),
+        Some(crate::feature::operation::operands::GeneratedEdge {
+            feature: generated_edge.feature.clone(),
+            local_id: cadmpeg_core::text::NonBlankString::new(generated_edge.local_id.as_str())
+                .expect("name"),
+        }),
     );
     let (named, _) = project_chamfer(&ctx, &chamfer, &label, &named_index)
         .expect("named chamfer candidate")

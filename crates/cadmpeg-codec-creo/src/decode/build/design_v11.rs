@@ -24,6 +24,7 @@ use cadmpeg_ir::ids::{BodyId, IdentityNamespace, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
 use crate::decode::feature_record::FeatureRecord;
@@ -81,7 +82,58 @@ pub(super) fn project(
     project_scope(ctx, ir, definition, &timeline, &owners, &names)?;
     note_later_parents(&timeline, &owners, &names, losses);
     ir.design.names = names.table(ctx, ir)?;
-    names.restate_results(ir);
+    names.restate_results(carriers.results(), ir);
+    Ok(())
+}
+
+/// Marks what the projection infers: the Boolean of a sweep whose effect the
+/// decoder infers, and the order of a timeline that lists a feature without a
+/// stored operation beside another feature.
+pub(super) fn mark_inferred(
+    scan: &ContainerScan,
+    carriers: &SourceUnitCarriers,
+    ir: &CadIr,
+    annotations: &mut AnnotationBuilder,
+) -> Result<(), CodecError> {
+    const BOOLEAN: &str = "definition.operation.value.output.boolean";
+    const ORDER: &str = "value.members";
+
+    let inferred = carriers
+        .features()
+        .iter()
+        .filter(|record| match &record.operation {
+            Operation::Extrude(extrude) => extrude.effect.is_inferred(),
+            Operation::Revolve(revolve) => revolve.effect.is_inferred(),
+            _ => false,
+        })
+        .map(|record| &record.id)
+        .collect::<BTreeSet<_>>();
+    for feature in &ir.design.features {
+        if inferred.contains(&feature.id) {
+            annotations.field_exactness(&feature.id, BOOLEAN, Exactness::Inferred)?;
+        }
+    }
+    let operations = scan
+        .features
+        .operations
+        .iter()
+        .map(|operation| operation.feature_id)
+        .collect::<BTreeSet<_>>();
+    let stored = |member: &Member| match member {
+        Member::Feature(feature) => {
+            crate::identity::numbered_identity(feature.as_str(), names::FEATURE)
+                .is_some_and(|key| operations.contains(&key))
+        }
+        Member::Container(_) => false,
+    };
+    for container in &ir.design.containers {
+        let Container::Ordered { id, members, .. } = container else {
+            continue;
+        };
+        if members.len() > 1 && !members.iter().all(stored) {
+            annotations.field_exactness(id, ORDER, Exactness::Inferred)?;
+        }
+    }
     Ok(())
 }
 
@@ -259,6 +311,7 @@ fn feature(id: FeatureId, operation: FeatureOperation, native_ref: Option<String
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref,
     }
 }

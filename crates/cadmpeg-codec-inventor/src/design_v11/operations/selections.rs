@@ -5,23 +5,26 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, BoundaryUse, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
-    Picks, Selection, SetSelection, SketchRegion,
+    Picks, Selection, SetSelection, SketchRegion, Witness,
 };
-use cadmpeg_ir::features::evaluation::FeatureInputTopology;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
-use cadmpeg_ir::sketches::{Sketch, SketchEntity};
+use cadmpeg_ir::features::profiles::SketchProfileBoundaryUse;
+use cadmpeg_ir::features::selections::NonEmptyMembers;
+use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId};
 
 use super::Projected;
 
 use cadmpeg_ir::design::regions;
 
-/// The planar sketches of the feature layer and their entities, and the
-/// arrangements built from them so far. Without a cache, each use builds its
-/// own.
+use crate::feature::edge_selection::geometry::EdgeGeometry;
+use crate::feature::maps::{BodyDecision, BodyOperand, BoundaryPiece, ProfileRead, RegionRead};
+use crate::feature::operation::operands::{EdgeRead, FaceRead};
+use crate::sketch::read::ReadSketch;
+
+/// The sketches read from the part and their entities, and the arrangements
+/// built from them so far. Without a cache, each use builds its own.
 #[derive(Clone, Copy, Default)]
 pub(super) struct SketchData<'a> {
-    pub(super) sketches: &'a [Sketch],
+    pub(super) sketches: &'a [ReadSketch],
     pub(super) entities: &'a [SketchEntity],
     pub(super) arrangements: Option<&'a regions::Arrangements>,
 }
@@ -92,75 +95,30 @@ pub(super) fn set(selection: OrderedSelection) -> Projected<SetSelection> {
     })
 }
 
-pub(super) fn face(value: &FaceSelection) -> Projected<SetSelection> {
-    match value {
-        FaceSelection::Faces(faces) if faces.is_empty() => selection(Vec::new()),
-        FaceSelection::Native(text) => native(text),
-        FaceSelection::Historical {
-            faces,
-            native: text,
-            ..
-        } => source_group(
-            text.as_str(),
-            faces.iter().map(cadmpeg_ir::ids::HistoricalFaceId::as_str),
-            &[],
-        ),
-        FaceSelection::HistoricalPartial {
-            faces,
-            unresolved,
-            native: text,
-            ..
-        } => source_group(
-            text.as_str(),
-            faces.iter().map(cadmpeg_ir::ids::HistoricalFaceId::as_str),
-            unresolved,
-        ),
-
-        _ => Err("the face selection has no persistent name"),
-    }
-}
-
-fn named_group<'a, O: MemberOrder>(
-    group: &str,
-    names: impl Iterator<Item = &'a str>,
-) -> Projected<Selection<O>> {
-    let mut value = selection(
-        names
-            .map(|name| named(name, None))
-            .collect::<Projected<_>>()?,
-    )?;
-    value.native = Some(
-        vec![group.to_owned()]
-            .try_into()
-            .map_err(|_| "a native group is blank")?,
-    );
-    Ok(value)
-}
-
-/// The native name of a historical face or edge: the source selector index
-/// that the input state keys it by within the owning feature's segment.
-fn source_pick(id: &str) -> Projected<Picked> {
-    let selector = id
-        .rsplit_once('-')
-        .and_then(|(_, selector)| selector.parse::<u32>().ok())
-        .ok_or("a historical selection has no source selector")?;
+/// The pick of a face or edge of the input state. The state keys it by the
+/// source index of its stored selector, within the owning feature's segment.
+pub(super) fn source_pick(selector: u32) -> Picked {
     let mut pick = picked(PickTarget::Native { within: None });
     pick.native = Some(NativeName {
         codec: cadmpeg_ir::codec_id!("inventor"),
         value: NativeNameValue::Integers(vec![i64::from(selector)]),
     });
-    Ok(pick)
+    pick
 }
 
-fn source_group<'a, O: MemberOrder>(
-    group: &str,
-    ids: impl Iterator<Item = &'a str>,
-    unresolved: &[String],
-) -> Projected<Selection<O>> {
-    let mut picks = ids.map(source_pick).collect::<Projected<Vec<_>>>()?;
-    for name in unresolved {
-        picks.push(named(name, None)?);
+/// The witness of an edge of the input state: its interior point, the carrier
+/// tangent there, and its two end points.
+pub(in crate::design_v11) fn edge_witness(sample: &EdgeGeometry) -> Witness {
+    Witness {
+        point: Some(sample.interior),
+        direction: Some(sample.tangent),
+        endpoints: Some([sample.start, sample.end]),
+        ..Witness::default()
     }
+}
+
+/// `picks` under the native record that groups them.
+fn grouped<O: MemberOrder>(picks: Vec<Picked>, group: &str) -> Projected<Selection<O>> {
     let mut value = selection(picks)?;
     value.native = Some(
         vec![group.to_owned()]
@@ -170,252 +128,181 @@ fn source_group<'a, O: MemberOrder>(
     Ok(value)
 }
 
-fn historical_edges<'a>(
-    state: &cadmpeg_ir::ids::FeatureInputTopologyId,
-    edges: impl Iterator<Item = &'a cadmpeg_ir::ids::HistoricalEdgeId>,
-    group: &str,
-    inputs: &[FeatureInputTopology],
-) -> Projected<OrderedSelection> {
-    let mut states = inputs.iter().filter(|input| &input.id == state);
-    let input = states.next().ok_or("the selected edge state is absent")?;
-    if states.next().is_some() {
-        return Err("the selected edge state is ambiguous");
-    }
-    let mut picks = Vec::new();
-    for edge in edges {
-        if !input.edges.contains(edge) {
-            return Err("the selected edge is absent from its state");
-        }
-        let mut pick = source_pick(edge.as_str())?;
-        let mut samples = input
-            .edge_geometry
-            .iter()
-            .filter(|sample| &sample.edge == edge);
-        if let Some(sample) = samples.next() {
-            if samples.next().is_some() {
-                return Err("the selected edge sample is ambiguous");
-            }
-            pick.witness = Some(crate::design_v11::topologies::edge_witness(sample));
-        }
-        picks.push(pick);
-    }
-    let mut value = selection(picks)?;
-    value.native = Some(
-        vec![group.to_owned()]
-            .try_into()
-            .map_err(|_| "an edge group is blank")?,
-    );
-    Ok(value)
-}
-
-pub(super) fn edge(
-    value: &EdgeSelection,
-    inputs: &[FeatureInputTopology],
-) -> Projected<OrderedSelection> {
+pub(super) fn faces(value: &FaceRead) -> Projected<SetSelection> {
     match value {
-        EdgeSelection::Native(text) => native(text),
-        EdgeSelection::Generated {
-            edges,
-            native: text,
+        FaceRead::Empty => selection(Vec::new()),
+        FaceRead::Native(text) => native(text),
+        FaceRead::Historical {
+            faces,
+            unresolved,
+            native: group,
+            ..
         } => {
-            let mut result = selection(
-                edges
-                    .iter()
-                    .map(|edge| {
-                        named(
-                            edge.local_id.as_str(),
-                            Some(NativeOwner::Feature(edge.feature.clone())),
-                        )
-                    })
-                    .collect::<Projected<_>>()?,
-            )?;
-            result.native = Some(
-                vec![text.as_str().to_owned()]
-                    .try_into()
-                    .map_err(|_| "an edge group is blank")?,
-            );
-            Ok(result)
+            let mut picks = faces
+                .iter()
+                .map(|face| source_pick(face.selector))
+                .collect::<Vec<_>>();
+            for name in unresolved {
+                picks.push(named(name, None)?);
+            }
+            grouped(picks, group)
         }
-        EdgeSelection::Historical {
-            state,
-            edges,
-            native: text,
-        } => historical_edges(state, edges.iter(), text.as_str(), inputs),
-
-        _ => Err("the edge selection has no persistent name"),
     }
 }
 
-/// The support face of an oriented chamfer: the one face that its input state
-/// holds beside the selected edge.
-pub(super) fn support_face(
-    edges: &EdgeSelection,
-    inputs: &[FeatureInputTopology],
-) -> Projected<SetSelection> {
-    let EdgeSelection::Historical { state, .. } = edges else {
-        return Err("the chamfer support side has no v11 reference selection");
-    };
-    let mut states = inputs.iter().filter(|input| &input.id == state);
-    let input = states.next().ok_or("the selected edge state is absent")?;
-    if states.next().is_some() {
-        return Err("the selected edge state is ambiguous");
-    }
-    let [face] = input.faces.as_slice() else {
-        return Err("the chamfer support side has no v11 reference selection");
-    };
-    selection(vec![source_pick(face.as_str())?])
-}
-
-pub(super) fn bodies(value: &BodySelection) -> Projected<OrderedSelection> {
+pub(super) fn edges(value: &EdgeRead) -> Projected<OrderedSelection> {
     match value {
-        BodySelection::Native(text) => native(text),
-        // The bodies are those of the final geometry, not of the stored
-        // anchored state, so the pick keeps only its native name.
-        BodySelection::Resolved { native: text, .. } => selection(vec![named(text, None)?]),
-        BodySelection::Local {
-            bodies,
-            native: text,
-        } => named_group(text.as_str(), bodies.iter().map(String::as_str)),
-        BodySelection::NativeSet(names) => selection(
+        EdgeRead::Native(text) => native(text),
+        EdgeRead::Generated {
+            edges,
+            native: group,
+        } => grouped(
+            edges
+                .iter()
+                .map(|edge| {
+                    named(
+                        edge.local_id.as_str(),
+                        Some(NativeOwner::Feature(edge.feature.clone())),
+                    )
+                })
+                .collect::<Projected<_>>()?,
+            group,
+        ),
+        EdgeRead::Historical {
+            edges,
+            native: group,
+            ..
+        } => grouped(
+            edges
+                .iter()
+                .map(|edge| {
+                    let mut pick = source_pick(edge.selector);
+                    pick.witness = Some(edge_witness(&edge.sample));
+                    pick
+                })
+                .collect(),
+            group,
+        ),
+    }
+}
+
+fn absent() -> OrderedSelection {
+    Selection {
+        at: Anchor::Input,
+        picks: Picks::Unread,
+        native: None,
+    }
+}
+
+pub(super) fn state_body(operand: Option<&BodyOperand>) -> Projected<OrderedSelection> {
+    let Some(operand) = operand else {
+        return Ok(absent());
+    };
+    match &operand.decision {
+        BodyDecision::Unread { native: text } => native(text),
+        BodyDecision::Named { native, .. } => selection(vec![named(native, None)?]),
+        BodyDecision::Set { names } => selection(
             names
                 .iter()
                 .map(|name| named(name, None))
                 .collect::<Projected<_>>()?,
         ),
-        _ => Err("the body selection has no persistent name"),
+        BodyDecision::Local { native, names } => grouped(
+            names
+                .iter()
+                .map(|name| named(name, None))
+                .collect::<Projected<_>>()?,
+            native,
+        ),
     }
 }
 
-pub(super) fn path(value: &cadmpeg_ir::features::profiles::PathRef) -> Projected<OrderedSelection> {
-    match value {
-        cadmpeg_ir::features::profiles::PathRef::Native(text) => native(text),
-        cadmpeg_ir::features::profiles::PathRef::Sketch(id) => {
-            selection(vec![picked(PickTarget::Sketch(id.clone()))])
-        }
-        cadmpeg_ir::features::profiles::PathRef::SketchCurves { curves, .. } => selection(
+pub(super) fn path_read(path: &crate::feature::operation::PathRead) -> Projected<OrderedSelection> {
+    match path {
+        crate::feature::operation::PathRead::Native(text) => native(text),
+        crate::feature::operation::PathRead::Curves { curves, .. } => selection(
             curves
                 .iter()
                 .map(|id| picked(PickTarget::SketchEntity(id.clone())))
                 .collect(),
         ),
-        cadmpeg_ir::features::profiles::PathRef::SpatialSketchCurves { curves, .. } => selection(
-            curves
-                .iter()
-                .map(|id| picked(PickTarget::SpatialSketchEntity(id.clone())))
-                .collect(),
-        ),
-        cadmpeg_ir::features::profiles::PathRef::SpatialSketchSelection { sketch, selections } => {
-            selection(
-                selections
-                    .iter()
-                    .map(|text| named(text, Some(NativeOwner::SpatialSketch(sketch.clone()))))
-                    .collect::<Projected<_>>()?,
-            )
-        }
-        cadmpeg_ir::features::profiles::PathRef::HistoricalEdges { native: text, .. } => {
-            native(text.as_str())
-        }
-        _ => Err("the path selection has unresolved members"),
     }
 }
 
-pub(super) fn profile(
-    value: &cadmpeg_ir::features::profiles::ProfileRef,
-    sketches: SketchData<'_>,
-) -> Projected<OrderedSelection> {
-    match value {
-        cadmpeg_ir::features::profiles::ProfileRef::Planar(value) => planar(value, sketches),
-        _ => Err("the spatial profile has no v11 sketch"),
+fn boundary_of(ids: &[SketchEntityId]) -> Vec<BoundaryUse> {
+    ids.iter()
+        .map(|entity| BoundaryUse {
+            entity: entity.clone(),
+            fragment: None,
+        })
+        .collect()
+}
+
+fn piece_use(piece: &BoundaryPiece) -> SketchProfileBoundaryUse {
+    SketchProfileBoundaryUse {
+        entity: piece.entity.clone(),
+        parameter_range: piece.parameter_range,
+        reversed: piece.reversed,
     }
 }
 
-pub(super) fn planar(
-    value: &PlanarProfileRef,
+pub(super) fn state_profile(
+    read: Option<&ProfileRead>,
     data: SketchData<'_>,
 ) -> Projected<OrderedSelection> {
-    let sketches = data.sketches;
-    let loop_region =
-        |sketch: &cadmpeg_ir::sketches::SketchId, outer, holes: &[u32]| -> Projected<Picked> {
-            let source = sketches
+    let Some(read) = read else {
+        return Ok(absent());
+    };
+    match read {
+        ProfileRead::Native(text) => native(text),
+        ProfileRead::Selection { sketch, names } => selection(
+            names
                 .iter()
-                .find(|item| &item.id == sketch)
-                .ok_or("the profile sketch is absent")?;
-            let ring = |index: u32| -> Projected<Vec<BoundaryUse>> {
-                Ok(source
-                    .profiles
-                    .get(usize::try_from(index).map_err(|_| "profile index overflow")?)
-                    .ok_or("profile index is outside its sketch")?
-                    .iter()
-                    .map(|usage| BoundaryUse {
-                        entity: usage.entity.clone(),
-                        fragment: None,
-                    })
-                    .collect())
-            };
-            Ok(picked(PickTarget::SketchRegion {
-                sketch: sketch.clone(),
-                region: SketchRegion {
-                    outer: ring(outer)?,
-                    holes: holes
-                        .iter()
-                        .map(|index| ring(*index))
-                        .collect::<Projected<_>>()?,
-                },
-            }))
-        };
-    match value {
-        PlanarProfileRef::Native(text) => native(text),
-        PlanarProfileRef::Sketch(id) => selection(vec![picked(PickTarget::Sketch(id.clone()))]),
-        PlanarProfileRef::SketchProfiles { .. } => {
-            Err("the selected loops have no explicit region nesting")
-        }
-        PlanarProfileRef::SketchRegions { sketch, regions } => {
-            let mut arrangement: Option<std::rc::Rc<regions::Arrangement>> = None;
+                .map(|text| named(text, Some(NativeOwner::Sketch(sketch.clone()))))
+                .collect::<Projected<_>>()?,
+        ),
+        ProfileRead::Entities { entities, .. } => selection(
+            entities
+                .iter()
+                .map(|id| picked(PickTarget::SketchEntity(id.clone())))
+                .collect(),
+        ),
+        ProfileRead::Regions { sketch, regions } => {
+            let mut arrangement = None;
             let mut picks = Vec::new();
-            for region in regions.iter() {
+            for region in regions {
                 picks.push(match region {
-                    cadmpeg_ir::features::profiles::SketchProfileRegion::Loops { loops } => {
-                        loop_region(sketch, loops.outer(), loops.holes())?
-                    }
-                    cadmpeg_ir::features::profiles::SketchProfileRegion::Trimmed {
-                        outer_boundary,
-                        hole_boundaries,
-                    } => {
-                        let arrangement = match &arrangement {
+                    RegionRead::Loops { outer, holes, .. } => picked(PickTarget::SketchRegion {
+                        sketch: sketch.clone(),
+                        region: SketchRegion {
+                            outer: boundary_of(outer),
+                            holes: holes.iter().map(|ring| boundary_of(ring)).collect(),
+                        },
+                    }),
+                    RegionRead::Trimmed { outer, holes } => {
+                        let built = match &arrangement {
                             Some(built) => built,
                             None => arrangement.insert(data.arrangement(sketch)?),
                         };
+                        let outer = outer.iter().map(piece_use).collect::<Vec<_>>();
+                        let holes = holes
+                            .iter()
+                            .map(|ring| {
+                                NonEmptyMembers::try_from(
+                                    ring.iter().map(piece_use).collect::<Vec<_>>(),
+                                )
+                                .map_err(|_| "a trimmed hole is empty")
+                            })
+                            .collect::<Projected<Vec<_>>>()?;
                         picked(PickTarget::SketchRegion {
                             sketch: sketch.clone(),
-                            region: arrangement.region(outer_boundary, hole_boundaries)?,
+                            region: built.region(&outer, &holes)?,
                         })
                     }
                 });
             }
             selection(picks)
         }
-        PlanarProfileRef::SketchEntities { entities, .. } => selection(
-            entities
-                .iter()
-                .map(|id| picked(PickTarget::SketchEntity(id.clone())))
-                .collect(),
-        ),
-        PlanarProfileRef::SketchSelection { sketch, selections } => selection(
-            selections
-                .iter()
-                .map(|text| named(text, Some(NativeOwner::Sketch(sketch.clone()))))
-                .collect::<Projected<_>>()?,
-        ),
-        PlanarProfileRef::HistoricalFaces { native: names, .. } => Ok(Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: Some(names.clone()),
-        }),
-        PlanarProfileRef::Feature(id) => {
-            selection(vec![picked(PickTarget::FeatureResult(id.clone()))])
-        }
-        PlanarProfileRef::Generated { native: text, .. } => native(text.as_str()),
-        _ => Err("the profile selection has unresolved members"),
     }
 }
 
