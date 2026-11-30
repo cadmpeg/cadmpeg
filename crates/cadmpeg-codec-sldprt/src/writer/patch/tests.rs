@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::io::Cursor;
 
 use cadmpeg_core::nonblank_literal;
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
@@ -106,7 +107,7 @@ fn records(design: &Design) -> BTreeSet<String> {
                     .get("definition")
                     .and_then(|definition| definition.pointer("/value/value"));
                 let literal = text.is_some_and(|text| {
-                    text.get("refs") == Some(&serde_json::json!([]))
+                    text.get("refs") == Some(&cadmpeg_core::json!([]))
                         || text
                             .pointer("/tokens/0/value")
                             .and_then(Value::as_str)
@@ -133,7 +134,7 @@ fn records(design: &Design) -> BTreeSet<String> {
             _ => {}
         }
     }
-    let mut design = serde_json::to_value(design).unwrap();
+    let mut design = json::to_value(design).unwrap();
     let mut records = BTreeSet::new();
     for (arena, value) in design.as_object_mut().unwrap() {
         if arena == "evaluations" || arena == "bodies" {

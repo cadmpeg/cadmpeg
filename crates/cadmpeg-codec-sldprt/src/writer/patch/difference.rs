@@ -51,11 +51,15 @@ pub(super) const DOCUMENT: Comparison = Comparison {
     derived: &["status"],
 };
 
+/// The relative difference by which the write and the decode of a number
+/// round it.
+const WRITE_ROUNDING: f64 = 1.0e-9;
+
 /// A written part with the document it is written from: a change of unit and
 /// of a frame's coordinates rounds a number, and the decode derives the order
 /// of a timeline's members from their dependencies.
 const READ_BACK: Comparison = Comparison {
-    tolerance: 1.0e-9,
+    tolerance: WRITE_ROUNDING,
     derived: &["members", "resolved", "resolved_in", "status"],
 };
 
