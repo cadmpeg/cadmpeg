@@ -368,7 +368,7 @@ refusal,
         Some(Ok(FamilyOutput {
             ir,
             report: DecodeBody {
-                transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+                transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true),
                 coverage: cadmpeg_ir::report::decode::Coverage::default(),
                 losses,
                 notes: Vec::new(),

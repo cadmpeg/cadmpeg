@@ -356,7 +356,10 @@ pub(super) fn build_geometry_report(
         losses.push(loss.clone());
     }
     Ok(DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        ),
         coverage: cadmpeg_ir::report::decode::Coverage::default(),
         losses,
         notes: notes.to_vec(),

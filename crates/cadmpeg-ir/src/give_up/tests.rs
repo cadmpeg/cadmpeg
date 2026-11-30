@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::json;
 
-use super::{give_up, Arena, References, Seed};
+mod lost_pmi;
+
+use super::{give_up, release_lost, take, Arena, References, Released, Seed};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use crate::document::CadIr;
 use crate::ids::{FaceId, Identity};
@@ -60,6 +62,7 @@ fn run_annotated(
     let mut fidelity = SourceFidelity::for_root(root);
     fidelity.annotations = annotations;
     let mut outcome = Outcome::default();
+    let given_up = seed.id.clone();
     let losses = give_up(
         &ctx,
         ir,
@@ -72,24 +75,51 @@ fn run_annotated(
                 path: released.path.clone(),
                 dropped: released.dropped.clone(),
                 marked: released.marked.clone(),
-                states: released
-                    .states
-                    .values()
-                    .map(|state| {
-                        (
-                            state.path.clone(),
-                            (state.dropped.clone(), state.marked.clone()),
-                        )
-                    })
-                    .collect(),
-                tail: released.tail(&[]),
+                states: states(released),
+                tail: released.tail(&given_up),
             };
-            LossNote::new(record_unreadable_kind(), released.tail(&[]))
+            LossNote::new(record_unreadable_kind(), released.tail(&given_up))
         },
     )
     .expect("the give-up commits");
     assert_eq!(losses.len(), 1);
     (outcome, fidelity)
+}
+
+/// Takes the record `seed` out of `ir`, as a read that finds no stand-in for
+/// it leaves it out, and returns what its release did.
+fn lose(ir: &mut CadIr, seed: &Seed) -> Outcome {
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("root");
+    ir.finalize();
+    assert_eq!(take(ir, &seed.arena, &seed.id), 1);
+    let lost = [(seed.id.clone(), BTreeSet::new())];
+    let mut released = Vec::new();
+    release_lost(&ctx, ir, &lost, References::default(), &mut released).expect("the release runs");
+    let (_, mut released) = released.remove(0);
+    let tail = released.tail(&seed.id);
+    released.dropped.remove(&seed.id);
+    Outcome {
+        tail,
+        states: states(&released),
+        dropped: released.dropped,
+        marked: released.marked,
+        ..Outcome::default()
+    }
+}
+
+/// The records of the delta of each stored state that `released` dropped and
+/// marked, by the state's path.
+fn states(released: &Released) -> BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)> {
+    released
+        .states
+        .values()
+        .map(|state| {
+            let changed = (state.dropped.clone(), state.marked.clone());
+            (state.path.clone(), changed)
+        })
+        .collect()
 }
 
 /// Every id the give-up removed that no record of `ir` still holds.
@@ -447,9 +477,9 @@ fn a_feature_whose_component_is_lost_keeps_its_operation() {
     );
     held.component = Some(definition.clone());
     ir.design.features.push(held.clone());
-    let (outcome, _) = run(
+    let outcome = lose(
         &mut ir,
-        seed("model", "product_definitions", definition.as_str()),
+        &seed("model", "product_definitions", definition.as_str()),
     );
     assert!(outcome.dropped.is_empty(), "{outcome:?}");
     assert_eq!(
@@ -483,7 +513,10 @@ fn a_feature_whose_fuzzy_tolerance_parameter_is_lost_states_its_members_unstated
         crate::design::dimension::Dimension::Parameter(parameter.id.clone()),
     ));
     ir.design.features.push(held.clone());
-    let (outcome, _) = run(&mut ir, seed("design", "parameters", parameter.id.as_str()));
+    let outcome = lose(
+        &mut ir,
+        &seed("design", "parameters", parameter.id.as_str()),
+    );
     assert!(outcome.dropped.is_empty(), "{outcome:?}");
     held.definition.fuzzy_tolerance = None;
     held.unstated = Some(Unstated::Members);
@@ -713,7 +746,7 @@ fn an_expression_that_names_a_lost_parameter_states_it_source() {
         }}}),
     );
     ir.design.parameters = vec![a.clone(), b.clone()];
-    let (outcome, _) = run(&mut ir, seed("design", "parameters", a.id.as_str()));
+    let outcome = lose(&mut ir, &seed("design", "parameters", a.id.as_str()));
     assert!(outcome.dropped.is_empty());
     assert_eq!(outcome.marked, BTreeSet::from([b.id.as_str().to_owned()]));
     assert_eq!(
@@ -747,7 +780,7 @@ fn a_procedural_curve_on_a_lost_surface_states_its_definition_unknown() {
         cache: Some(solved),
     };
     ir.geometry.procedural_curves.push(spine.clone());
-    let (outcome, _) = run(&mut ir, seed("geometry", "surfaces", &surface));
+    let outcome = lose(&mut ir, &seed("geometry", "surfaces", &surface));
     assert!(outcome.marked.contains(spine.id.as_str()));
     assert!(!outcome.dropped.contains(spine.id.as_str()));
     let kept = ir
@@ -855,10 +888,16 @@ fn a_construction_goes_with_the_carrier_that_owns_it() {
     };
     let owner = owner.id.as_str().to_owned();
     ir.geometry.procedural_curves.push(spine.clone());
-    let (outcome, _) = run(&mut ir, seed("geometry", "curves", &owner));
-    assert!(outcome.dropped.contains(spine.id.as_str()));
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("root");
+    let seeds = vec![seed("geometry", "curves", &owner)];
+    let released =
+        crate::give_up::drop_records_needing(&ctx, &mut ir, BTreeSet::new(), seeds, Vec::new())
+            .unwrap();
+    assert!(released.dropped.contains(spine.id.as_str()));
     assert!(ir.geometry.procedural_curves.is_empty());
-    assert_closed(&ir, &owner, &outcome);
+    assert!(!json::to_value(&ir).unwrap().to_string().contains(&owner));
 }
 
 /// A carrier that names a given-up construction is stated in the form that
@@ -1158,7 +1197,7 @@ fn an_override_keyed_by_a_given_up_record_is_released() {
     ir.finalize();
     assert_no_dangling_reference(&ir);
 
-    let (outcome, _) = run(&mut ir, seed("design", "parameters", length.id.as_str()));
+    let outcome = lose(&mut ir, &seed("design", "parameters", length.id.as_str()));
     assert!(outcome.dropped.is_empty(), "{outcome:?}");
     let holders: BTreeSet<String> = ir
         .design
@@ -1296,9 +1335,9 @@ fn a_record_a_delta_drops_leaves_the_document_record_of_its_id() {
     }];
     ir.finalize();
 
-    let (outcome, _) = run(
+    let outcome = lose(
         &mut ir,
-        seed("geometry", "surfaces", neighbour.surface.as_str()),
+        &seed("geometry", "surfaces", neighbour.surface.as_str()),
     );
     let evaluation = after_extrude(&ir).id.as_str().to_owned();
     let id = face.id.as_str().to_owned();
@@ -1433,9 +1472,9 @@ fn an_owner_entry_of_a_given_up_definition_takes_its_body_out_of_the_state() {
     assert_no_dangling_reference(&ir);
     let before = resolved_findings(&ir);
 
-    let (outcome, _) = run(
+    let outcome = lose(
         &mut ir,
-        seed("model", "product_definitions", other.as_str()),
+        &seed("model", "product_definitions", other.as_str()),
     );
     let evaluation = after_extrude(&ir).id.as_str().to_owned();
     assert!(outcome.dropped.is_empty(), "{outcome:?}");
@@ -1482,9 +1521,9 @@ fn a_member_entry_of_a_given_up_definition_drops_the_state() {
     ir.finalize();
     let evaluation = after_extrude(&ir).id.as_str().to_owned();
 
-    let (outcome, _) = run(
+    let outcome = lose(
         &mut ir,
-        seed("model", "product_definitions", other.as_str()),
+        &seed("model", "product_definitions", other.as_str()),
     );
     assert!(outcome.dropped.contains(&evaluation), "{outcome:?}");
     assert!(!ir
@@ -1841,8 +1880,14 @@ fn release_shell(references: super::References) -> (serde_json::Value, Releases)
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("root");
     let mut released = Vec::new();
-    super::release_lost(&ctx, &mut ir, &[shell, native], references, &mut released)
-        .expect("the release runs");
+    super::release_lost(
+        &ctx,
+        &mut ir,
+        &[shell, native].map(|id| (id, BTreeSet::new())),
+        references,
+        &mut released,
+    )
+    .expect("the release runs");
     let releases = released
         .into_iter()
         .map(|(id, release)| {

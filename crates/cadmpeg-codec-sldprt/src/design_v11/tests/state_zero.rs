@@ -59,7 +59,13 @@ pub(super) fn project(
     .unwrap();
     let mut typed = super::super::typed::project(
         &ir.model,
-        &super::super::read::Read::new(&native.feature_histories, &[]),
+        &super::super::read::Read::new(
+            &native.feature_histories,
+            &[],
+            &crate::resolved_features::datums::Datums::default(),
+            Vec::new(),
+            ir.tolerances.angular.get(),
+        ),
         &mut timeline,
         &entries,
         &super::super::typed::Scope {
@@ -68,7 +74,6 @@ pub(super) fn project(
             outside_profile: outside,
             surfaces: &ir.geometry.surfaces,
             linear: ir.tolerances.linear.get(),
-            angular: ir.tolerances.angular.get(),
         },
     )
     .expect("the session admits the evaluation");

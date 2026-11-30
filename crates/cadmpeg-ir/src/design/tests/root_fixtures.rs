@@ -360,6 +360,7 @@ pub(super) fn operation_families() -> Vec<OperationFamily> {
         RigidGroup,
         ComponentPattern,
         MirrorComponents,
+        MaterialRemoval,
     ]
 }
 
@@ -375,6 +376,7 @@ pub(super) fn feature_operations() -> Vec<FeatureOperation> {
         FeatureOperation::Sketch(id("sketch", 1)),
         FeatureOperation::SpatialSketch(id("spatial-sketch", 1)),
         FeatureOperation::Spreadsheet(id("spreadsheet", 1)),
+        FeatureOperation::MaterialRemoval,
         FeatureOperation::Stored {
             bodies: Some(vec![id("body", 1)]),
             tessellations: vec![id("tessellation", 1)],
@@ -734,9 +736,9 @@ pub(super) fn limit_sides() -> Vec<LimitSide> {
 
 fn fit(zone: FitZone) -> LimitsAndFits {
     LimitsAndFits {
-        form_variance: "H".to_owned(),
+        form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
         zone,
-        grade: "7".to_owned(),
+        grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
         source: Some(FitStandard::Iso286),
     }
 }

@@ -680,7 +680,7 @@ fn sat_container_only_ignores_malformed_entity_payload() {
         .decode(&mut Cursor::new(source.as_bytes()), &options)
         .expect("container scope does not parse entities");
     assert!(result.ir().geometry.surfaces.is_empty());
-    options.depth = cadmpeg_core::decode::DecodeDepth::Full;
+    options.depth = cadmpeg_core::decode::DecodeDepth::Design;
     assert!(SatCodec
         .decode(&mut Cursor::new(source.as_bytes()), &options)
         .is_err());
@@ -696,7 +696,7 @@ fn sat_header_conversion_keeps_geometry_with_default_tolerance() {
             1,
         );
         for depth in [
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
             cadmpeg_core::decode::DecodeDepth::Container,
         ] {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
@@ -742,7 +742,7 @@ fn sat_unusable_header_values_keep_independent_records() {
             SatLossCode::HeaderLengthUnitUnresolved
         };
         for depth in [
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
             cadmpeg_core::decode::DecodeDepth::Container,
         ] {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;

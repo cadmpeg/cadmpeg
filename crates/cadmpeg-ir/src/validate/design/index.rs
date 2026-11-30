@@ -55,6 +55,7 @@ pub(in crate::validate) struct DesignIndex<'a> {
     places: BTreeMap<MemberKey<'a>, (&'a Container, usize)>,
     pub(super) sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Planar>>,
     pub(super) spatial_sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Spatial>>,
+    pub(super) publications: BTreeSet<&'a str>,
     /// The features each feature's references name.
     dependencies: BTreeMap<&'a str, BTreeSet<&'a str>>,
     /// Memoized [`Self::state_features`] results, keyed by state.
@@ -86,6 +87,11 @@ impl<'a> DesignIndex<'a> {
                 .spatial_sketch_entities
                 .iter()
                 .map(|entity| (entity.id.as_str(), entity))
+                .collect(),
+            publications: design
+                .publications
+                .iter()
+                .map(|publication| publication.id.as_str())
                 .collect(),
             dependencies: BTreeMap::new(),
             state_cache: RefCell::new(HashMap::new()),
@@ -129,10 +135,10 @@ impl<'a> DesignIndex<'a> {
     /// Whether the member's container is ordered, or does not state whether
     /// it is.
     pub(super) fn in_ordered(&self, key: MemberKey<'_>) -> bool {
-        matches!(
-            self.place(key),
-            Some((Container::Ordered { .. } | Container::Unstated { .. }, _))
-        )
+        match self.place(key) {
+            Some((container, _)) => !matches!(container, Container::Unordered { .. }),
+            None => self.records.members_unstated(),
+        }
     }
 
     /// The definition of the scope a member belongs to, through its
@@ -184,7 +190,8 @@ impl<'a> DesignIndex<'a> {
             PickTarget::Entity(_)
             | PickTarget::Principal { .. }
             | PickTarget::ContainerResult(_)
-            | PickTarget::Component => None,
+            | PickTarget::Component
+            | PickTarget::Publication(_) => None,
         }
     }
 

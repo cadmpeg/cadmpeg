@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A PMI dimension's bound nominal (part 10, §8): the nominal's quantity is
-//! the kind of the parameter it binds, a length, an angle, or dimensionless,
-//! and it agrees with `dimension` as a literal nominal's quantity does.
+//! the kind of the parameter it binds, a length, an angle, an area, or
+//! dimensionless, and it agrees with `dimension` as a literal nominal's
+//! quantity does.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -45,12 +46,13 @@ impl<'a> BoundParameters<'a> {
 }
 
 /// The quantity a PMI nominal has that binds a parameter of `kind`: a
-/// length, an angle, or a dimensionless ratio. `None` for any other kind.
+/// length, an angle, an area, or a dimensionless ratio. `None` for any other kind.
 pub(super) fn bound_quantity(kind: &ValueKind) -> Option<PmiQuantity> {
     match kind {
         ValueKind::Quantity(Quantity::LENGTH) => Some(PmiQuantity::Length),
         ValueKind::Quantity(Quantity::ANGLE) => Some(PmiQuantity::Angle),
         ValueKind::Quantity(Quantity::REAL) => Some(PmiQuantity::Ratio),
+        ValueKind::Quantity(Quantity::AREA) => Some(PmiQuantity::Area),
         ValueKind::Quantity(_)
         | ValueKind::Integer
         | ValueKind::Boolean
@@ -104,7 +106,7 @@ pub(super) fn check_bound_nominal(
                 findings,
                 annotation,
                 crate::rule!("pmi.dimension-nominal-binds-kind-no-length", 
-                    "dimension nominal binds {id}, whose kind is no length, angle, or dimensionless quantity"
+                    "dimension nominal binds {id}, whose kind is no length, angle, area, or dimensionless quantity"
                 ),
             );
             return;

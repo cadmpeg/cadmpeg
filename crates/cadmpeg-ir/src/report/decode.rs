@@ -42,35 +42,21 @@ pub enum DecodeTransfer {
     /// semantic geometry.
     #[serde(rename = "container")]
     ContainerOnly {},
-    /// The decoder transferred the model and left every design arena empty,
+    /// The decoder transferred the model and left every design and process arena empty,
     /// with the recorded B-rep geometry outcome.
     Geometry {
         /// Whether B-rep geometry was transferred into the IR.
         geometry_transferred: bool,
     },
     /// The decoder transferred the model and its design, with the recorded
-    /// B-rep geometry outcome.
+    /// B-rep geometry outcome. `process` is a separate class (§2.1).
     Design {
-        /// Whether B-rep geometry was transferred into the IR.
-        geometry_transferred: bool,
-    },
-    /// The decoder transferred the model and its design, with the recorded
-    /// B-rep geometry outcome.
-    Full {
         /// Whether B-rep geometry was transferred into the IR.
         geometry_transferred: bool,
     },
 }
 
 impl DecodeTransfer {
-    /// Constructs the state for a full decode with its geometry outcome.
-    #[must_use]
-    pub const fn full(geometry_transferred: bool) -> Self {
-        Self::Full {
-            geometry_transferred,
-        }
-    }
-
     /// Constructs the state for a decode that delivered `depth`, with its
     /// geometry outcome. A container decode carries no geometry outcome.
     #[must_use]
@@ -83,7 +69,6 @@ impl DecodeTransfer {
             DecodeDepth::Design => Self::Design {
                 geometry_transferred,
             },
-            DecodeDepth::Full => Self::full(geometry_transferred),
         }
     }
 
@@ -94,7 +79,6 @@ impl DecodeTransfer {
             Self::ContainerOnly {} => DecodeDepth::Container,
             Self::Geometry { .. } => DecodeDepth::Geometry,
             Self::Design { .. } => DecodeDepth::Design,
-            Self::Full { .. } => DecodeDepth::Full,
         }
     }
 
@@ -112,8 +96,6 @@ impl DecodeTransfer {
             Self::Geometry {
                 geometry_transferred: true
             } | Self::Design {
-                geometry_transferred: true
-            } | Self::Full {
                 geometry_transferred: true
             }
         )

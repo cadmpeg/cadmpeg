@@ -133,12 +133,38 @@ pub enum EntityKind {
     DesignSpreadsheet,
     /// Sheet-metal rule.
     DesignSheetMetalRule,
+    /// Parameter program.
+    DesignProgram,
     /// Configuration of the `design` home.
     DesignConfiguration,
     /// Arrangement.
     DesignArrangement,
+    /// Publication.
+    DesignPublication,
     /// Evaluation.
     DesignEvaluation,
+    /// Setup.
+    ProcessSetup,
+    /// Operation.
+    ProcessOperation,
+    /// Machining feature.
+    ProcessFeature,
+    /// Process group.
+    ProcessGroup,
+    /// Tool.
+    ProcessTool,
+    /// Tool preset.
+    ProcessPreset,
+    /// Machine.
+    ProcessMachine,
+    /// NC program.
+    ProcessProgram,
+    /// Process parameter.
+    ProcessParameter,
+    /// Toolpath.
+    ProcessToolpath,
+    /// Process state.
+    ProcessState,
 }
 
 impl EntityKind {
@@ -206,14 +232,27 @@ impl EntityKind {
             Self::DesignParameter => 58,
             Self::DesignSpreadsheet => 59,
             Self::DesignSheetMetalRule => 60,
-            Self::DesignConfiguration => 61,
-            Self::DesignArrangement => 62,
-            Self::DesignEvaluation => 63,
+            Self::DesignProgram => 61,
+            Self::DesignConfiguration => 62,
+            Self::DesignArrangement => 63,
+            Self::DesignPublication => 64,
+            Self::DesignEvaluation => 65,
+            Self::ProcessSetup => 66,
+            Self::ProcessOperation => 67,
+            Self::ProcessFeature => 68,
+            Self::ProcessGroup => 69,
+            Self::ProcessTool => 70,
+            Self::ProcessPreset => 71,
+            Self::ProcessMachine => 72,
+            Self::ProcessProgram => 73,
+            Self::ProcessParameter => 74,
+            Self::ProcessToolpath => 75,
+            Self::ProcessState => 76,
         }
     }
 
     /// Every registered entity kind in canonical arena order.
-    pub const ALL: [Self; 64] = [
+    pub const ALL: [Self; 77] = [
         Self::Body,
         Self::Region,
         Self::Shell,
@@ -275,16 +314,29 @@ impl EntityKind {
         Self::DesignParameter,
         Self::DesignSpreadsheet,
         Self::DesignSheetMetalRule,
+        Self::DesignProgram,
         Self::DesignConfiguration,
         Self::DesignArrangement,
+        Self::DesignPublication,
         Self::DesignEvaluation,
+        Self::ProcessSetup,
+        Self::ProcessOperation,
+        Self::ProcessFeature,
+        Self::ProcessGroup,
+        Self::ProcessTool,
+        Self::ProcessPreset,
+        Self::ProcessMachine,
+        Self::ProcessProgram,
+        Self::ProcessParameter,
+        Self::ProcessToolpath,
+        Self::ProcessState,
     ];
 }
 
 /// The kind and identity of a record of any registered arena.
 ///
-/// Every [`EntitySchema`] record has them. A record of the `design` home has
-/// them without the identity rewrite of [`EntitySchema`];
+/// Every [`EntitySchema`] record has them. A record of the `design` or
+/// `process` home has them without the identity rewrite of [`EntitySchema`];
 /// a design record shares the id of the `model` record it restates.
 pub trait ArenaRecord {
     /// The record's canonical arena kind.
@@ -358,6 +410,7 @@ impl_arena_record!(
     DesignSheetMetalRule,
     id
 );
+impl_arena_record!(crate::design::program::ParameterProgram, DesignProgram, id);
 impl_arena_record!(
     crate::design::configuration::DesignConfiguration,
     DesignConfiguration,
@@ -368,7 +421,31 @@ impl_arena_record!(
     DesignArrangement,
     id
 );
+impl_arena_record!(
+    crate::design::configuration::Publication,
+    DesignPublication,
+    id
+);
 impl_arena_record!(crate::design::evaluation::Evaluation, DesignEvaluation, id);
+impl_arena_record!(crate::process::setup::Setup, ProcessSetup, id);
+impl_arena_record!(crate::process::operation::Operation, ProcessOperation, id);
+impl_arena_record!(
+    crate::process::feature::MachiningFeature,
+    ProcessFeature,
+    id
+);
+impl_arena_record!(crate::process::groups::ProcessGroup, ProcessGroup, id);
+impl_arena_record!(crate::process::tool::Tool, ProcessTool, id);
+impl_arena_record!(crate::process::tool::Preset, ProcessPreset, id);
+impl_arena_record!(crate::process::tool::Machine, ProcessMachine, id);
+impl_arena_record!(crate::process::setup::Program, ProcessProgram, id);
+impl_arena_record!(
+    crate::process::groups::ProcessParameter,
+    ProcessParameter,
+    id
+);
+impl_arena_record!(crate::process::toolpath::Toolpath, ProcessToolpath, id);
+impl_arena_record!(crate::process::state::ProcessState, ProcessState, id);
 
 /// Schema behavior required for every entity admitted to a model arena.
 pub trait EntitySchema: Serialize + rewrite::typed::RewriteIdentities {
@@ -521,7 +598,7 @@ impl EntitySchema for crate::tessellation::Tessellation {
 impl_entity_schema!(crate::appearance::Appearance, Appearance, id; id, name, asset_guid, library_id, visual_guid, physical_token, schema, category, base_color, properties, textures, native_ref);
 impl_entity_schema!(crate::appearance::AppearanceBinding, AppearanceBinding, id; id, target, appearance, precedence, source_entity_id, visible, channels, native_ref);
 impl_entity_schema!(crate::attributes::SourceAttribute, SourceAttribute, id; id, target, name, values, native_ref);
-impl_entity_schema!(crate::pmi::PmiAnnotation, PmiAnnotation, id; id, name, visible, targets, definition, native_ref, native_options, source_settings);
+impl_entity_schema!(crate::pmi::PmiAnnotation, PmiAnnotation, id; id, name, visible, targets, unstated, definition, native_ref, native_options, source_settings);
 impl_entity_schema!(
     crate::presentation::PresentationLayer,
     PresentationLayer,

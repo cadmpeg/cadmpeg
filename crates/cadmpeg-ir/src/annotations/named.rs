@@ -8,14 +8,21 @@ use super::{AnnotationKey, AnnotationTarget, Annotations};
 use crate::document::{ArenaHome, ArenaName, CadIr, Topology};
 use crate::native::NativeRecord;
 
-/// The id and the delta records of each evaluation of `ir` that has content.
+/// The id and the delta records of each evaluation and process state of `ir`
+/// that has content.
 pub(crate) fn deltas(ir: &CadIr) -> impl Iterator<Item = (&str, &Topology)> {
-    ir.design.evaluations.iter().filter_map(|evaluation| {
+    let evaluations = ir.design.evaluations.iter().filter_map(|evaluation| {
         Some((
             evaluation.id.as_str(),
             &evaluation.content.as_ref()?.delta.records,
         ))
-    })
+    });
+    let states = ir
+        .process
+        .states
+        .iter()
+        .filter_map(|state| Some((state.id.as_str(), &state.content.as_ref()?.delta.records)));
+    evaluations.chain(states)
 }
 
 /// The `(qualifier, record)` ids of each record of each delta of [`deltas`].
@@ -30,13 +37,13 @@ pub(crate) fn delta_records(ir: &CadIr) -> BTreeSet<(&str, &str)> {
         .collect()
 }
 
-/// The ids of the records of the design arenas of `ir`, which the model
-/// index leaves out.
-pub(crate) fn design_records(ir: &CadIr) -> BTreeSet<&str> {
+/// The ids of the records of the design and process arenas of `ir`, which
+/// the model index leaves out.
+pub(crate) fn design_and_process_records(ir: &CadIr) -> BTreeSet<&str> {
     ir.arenas()
         .record_ids()
         .into_iter()
-        .filter(|(arena, _)| arena.home() == ArenaHome::Design)
+        .filter(|(arena, _)| matches!(arena.home(), ArenaHome::Design | ArenaHome::Process))
         .flat_map(|(_, (_, ids))| ids)
         .collect()
 }
@@ -92,6 +99,9 @@ impl<'ir> Named<'ir> {
 pub(crate) struct Removed {
     entities: BTreeSet<String>,
     deltas: BTreeSet<(String, String)>,
+    /// The records the removal stated in their stand-ins, which the document
+    /// names and whose annotations it does not.
+    stood_in: BTreeSet<String>,
 }
 
 impl Removed {
@@ -133,7 +143,15 @@ impl Removed {
         Self {
             entities: entities.into_iter().collect(),
             deltas: deltas.into_iter().collect(),
+            stood_in: BTreeSet::new(),
         }
+    }
+
+    /// `self` with the records `stood_in`, which the removal stated in their
+    /// stand-ins.
+    pub(crate) fn and_stood_in(mut self, stood_in: BTreeSet<String>) -> Self {
+        self.stood_in.extend(stood_in);
+        self
     }
 
     /// What of `self` `ir`, the document after the removal, does not name.
@@ -165,14 +183,16 @@ impl Removed {
     }
 
     fn is_empty(&self) -> bool {
-        self.entities.is_empty() && self.deltas.is_empty()
+        self.entities.is_empty() && self.deltas.is_empty() && self.stood_in.is_empty()
     }
 
     /// Whether `key` names a removed record, a record of the delta of a
-    /// removed evaluation, or a removed record of a delta.
+    /// removed evaluation or process state, or a removed record of a delta.
     pub(crate) fn names(&self, key: &AnnotationKey) -> bool {
         match key.target() {
-            AnnotationTarget::Entity(id) => self.entities.contains(id),
+            AnnotationTarget::Entity(id) => {
+                self.entities.contains(id) || self.stood_in.contains(id)
+            }
             AnnotationTarget::Delta { qualifier, record } => {
                 self.entities.contains(qualifier)
                     || self

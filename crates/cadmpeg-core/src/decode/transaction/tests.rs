@@ -11,7 +11,7 @@ fn decode_trace_replays_charges_in_order_without_partial_commit() {
         },
     };
     let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let task_arena = DecodeArena::new();
     let task = ctx.checkpoint().resume(&task_arena);
     task.charge_entities(5, "first").unwrap();
@@ -32,7 +32,7 @@ fn decode_trace_applies_nested_depth_relative_to_its_composition_site() {
         },
     };
     let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let task_arena = DecodeArena::new();
     let task = ctx.checkpoint().resume(&task_arena);
     {
@@ -55,7 +55,7 @@ fn decode_trace_accepts_changed_allowance_only_when_decisions_match() {
         },
     };
     let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let task_arena = DecodeArena::new();
     let task = ctx.checkpoint().resume(&task_arena);
     let available = task.retained_allowance();
@@ -75,7 +75,7 @@ fn decode_checkpoint_is_send_sync_and_tasks_use_independent_counters() {
     assert_send_sync::<super::DecodeCheckpoint>();
     assert_send_sync::<super::DecodeTrace>();
     let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let checkpoint = ctx.checkpoint();
     std::thread::scope(|scope| {
         scope
@@ -93,7 +93,7 @@ fn decode_checkpoint_is_send_sync_and_tasks_use_independent_counters() {
 #[test]
 fn decode_trace_compacts_charges_and_balanced_nesting_between_observations() {
     let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let task_arena = DecodeArena::new();
     let task = ctx.checkpoint().resume(&task_arena);
     for _ in 0..3 {
@@ -112,7 +112,7 @@ fn decode_trace_compacts_charges_and_balanced_nesting_between_observations() {
 #[test]
 fn decode_trace_compaction_keeps_retained_observations_in_order() {
     let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let task_arena = DecodeArena::new();
     let task = ctx.checkpoint().resume(&task_arena);
     task.retain_bytes(13, "before observation").unwrap();
@@ -141,7 +141,7 @@ fn decode_context_temporary_arena_commits_charges_and_refusal() {
             ..ResourceLimits::default()
         },
     };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let temporary = DecodeArena::new();
     let error = ctx
         .with_arena(&temporary, |local| {
@@ -161,7 +161,7 @@ fn decode_context_temporary_arena_commits_charges_and_refusal() {
 fn decode_context_temporary_arena_commits_trace_and_space_ids() {
     use crate::decode::{ByteRange, View};
     let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let task_arena = DecodeArena::new();
     let task = ctx.checkpoint().resume(&task_arena);
     let temporary = DecodeArena::new();
@@ -188,7 +188,7 @@ fn decode_trace_refused_task_releases_its_recording() {
             ..ResourceLimits::default()
         },
     };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let task_arena = DecodeArena::new();
     let task = ctx.checkpoint().resume(&task_arena);
     task.charge_entities(11, "before refusal").unwrap();
@@ -203,7 +203,7 @@ fn decode_trace_refused_task_releases_its_recording() {
 fn decode_trace_rebinds_member_spaces_after_prior_expansion() {
     use crate::decode::{ExpandSpec, View};
     let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let task_arena = DecodeArena::new();
     let task = ctx.checkpoint().resume(&task_arena);
     let expand = |ctx: &DecodeContext<'_>| {
@@ -235,7 +235,7 @@ fn decode_trace_rebinds_member_spaces_after_prior_expansion() {
 fn decode_trace_rebinding_refusal_preserves_counters_and_space_ids() {
     use crate::decode::{ByteRange, View};
     let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let task_arena = DecodeArena::new();
     let task = ctx.checkpoint().resume(&task_arena);
     task.charge_entities(5, "member entities").unwrap();
@@ -251,7 +251,7 @@ fn decode_trace_rebinding_refusal_preserves_counters_and_space_ids() {
 fn decode_trace_rebinding_records_composed_space_ids_for_outer_transactions() {
     use crate::decode::{ByteRange, View};
     let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let outer_arena = DecodeArena::new();
     let outer = ctx.checkpoint().resume(&outer_arena);
     let member_arena = DecodeArena::new();
@@ -275,7 +275,7 @@ fn decode_trace_available_observations_accept_equal_threshold_decisions() {
         },
     };
     let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let task_arena = DecodeArena::new();
     let task = ctx.checkpoint().resume(&task_arena);
     let available = task.retained_bytes_available();
@@ -298,7 +298,7 @@ fn decode_trace_rejects_a_refused_optional_decision_that_would_now_fit() {
         },
     };
     let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let task_arena = DecodeArena::new();
     let task = ctx.checkpoint().resume(&task_arena);
     task.retain_bytes(80, "task prefix").unwrap();
@@ -315,7 +315,7 @@ fn decode_trace_rejects_a_refused_optional_decision_that_would_now_fit() {
 fn captured_operations_charge_the_original_context_and_its_enclosing_trace() {
     let policy = DecodePolicy::default();
     let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let outer_arena = DecodeArena::new();
     let outer = ctx.checkpoint().resume(&outer_arena);
     outer.charge_entities(2, "before capture").unwrap();
@@ -336,7 +336,7 @@ fn captured_operations_charge_the_original_context_and_its_enclosing_trace() {
 fn an_unwound_capture_leaves_completed_operations_in_its_enclosing_trace() {
     let policy = DecodePolicy::default();
     let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let outer_arena = DecodeArena::new();
     let outer = ctx.checkpoint().resume(&outer_arena);
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -360,7 +360,7 @@ fn opened_inputs_share_the_session_input_ceiling() {
             ..ResourceLimits::default()
         },
     };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let first = ctx.open_input(b"abc", "first input").unwrap();
     assert_eq!(first.window(), b"abc");
     let temporary = DecodeArena::new();
@@ -387,7 +387,7 @@ fn a_lent_arena_admits_the_nesting_it_is_given_and_keeps_the_callers() {
             ..ResourceLimits::default()
         },
     };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let temporary = DecodeArena::new();
     ctx.with_arena_nesting(&temporary, 2, |local| {
         let _outer = local.enter_nested("outer").unwrap();

@@ -36,6 +36,7 @@ mod physics;
 mod pmi;
 mod point_clouds;
 mod presentation;
+pub(crate) mod process;
 mod products;
 mod referential_integrity;
 mod semantic_annotations;
@@ -185,7 +186,7 @@ fn validate_model_with_index<'ir>(
     )?;
     history_bodies::check_history_bodies(ctx, ir, ids, nests, &mut findings)?;
     let matchers = design::matching::Matchers::shared(state_records);
-    design::check_design(ctx, design_records, ids, &matchers, &mut findings)?;
+    process::check_design_and_process_with(ctx, design_records, ids, &matchers, &mut findings)?;
 
     Ok(ValidationReport {
         entity_counts: crate::document::census::count(ids.native_view()),

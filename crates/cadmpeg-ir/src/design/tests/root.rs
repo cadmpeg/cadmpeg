@@ -166,8 +166,10 @@ fn an_assembly_context_is_pairs_beside_the_operation() {
 
 #[test]
 fn the_operation_arms_take_the_adjacent_tag() {
-    assert!(serde_json::from_str::<FeatureOperation>(r#"{"kind":"material_removal"}"#).is_err());
-    assert!(serde_json::from_str::<OperationFamily>(r#""material_removal""#).is_err());
+    assert_eq!(
+        to_value(&FeatureOperation::MaterialRemoval),
+        json!({"kind": "material_removal"})
+    );
     assert_eq!(
         to_value(&FeatureOperation::unresolved(OperationFamily::HelicalSweep)),
         json!({"kind": "unresolved", "value": {
@@ -295,7 +297,7 @@ fn the_design_root_writes_every_arena_in_order() {
     let text = json::to_string(&Design::default()).unwrap();
     assert_eq!(
         text,
-        r#"{"scopes":[],"containers":[],"features":[],"sketches":[],"sketch_entities":[],"sketch_constraints":[],"spatial_sketches":[],"spatial_sketch_entities":[],"spatial_sketch_constraints":[],"parameters":[],"spreadsheets":[],"sheet_metal_rules":[],"configurations":[],"arrangements":[],"evaluations":[],"names":[]}"#
+        r#"{"scopes":[],"containers":[],"features":[],"sketches":[],"sketch_entities":[],"sketch_constraints":[],"spatial_sketches":[],"spatial_sketch_entities":[],"spatial_sketch_constraints":[],"parameters":[],"spreadsheets":[],"sheet_metal_rules":[],"programs":[],"configurations":[],"arrangements":[],"publications":[],"evaluations":[],"names":[]}"#
     );
     refuses::<Design>(r#"{"scopes": []}"#);
     let mut extra = to_value(&Design::default());

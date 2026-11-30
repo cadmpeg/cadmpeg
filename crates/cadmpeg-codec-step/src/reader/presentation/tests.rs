@@ -379,14 +379,11 @@ fn complex_presentation_annotation_inherits_text_and_placement() {
         .expect("decode complex presentation PMI");
 
     assert_eq!(result.ir().model.pmi.len(), 1);
-    let PmiDefinition::Presentation {
-        ref text,
-        ref placement,
-        ..
-    } = result.ir().model.pmi[0].definition
-    else {
+    let PmiDefinition::Presentation(presentation) = &result.ir().model.pmi[0].definition else {
         panic!("complex annotation occurrence is not presentation PMI")
     };
+    let text = &presentation.text;
+    let placement = presentation.at_transform();
     assert_eq!(
         result.ir().model.pmi[0].name.as_deref(),
         Some("surface note")
@@ -409,9 +406,10 @@ fn composite_presentation_text_does_not_depend_on_set_order() {
 #4=ANNOTATION_TEXT_OCCURRENCE('note',(),#3);",
     );
 
-    let PmiDefinition::Presentation { ref text, .. } = result.ir().model.pmi[0].definition else {
+    let PmiDefinition::Presentation(presentation) = &result.ir().model.pmi[0].definition else {
         panic!("composite annotation is not presentation PMI")
     };
+    let text = &presentation.text;
     assert!(text.is_none());
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == StepLossCode::PresentationAnnotationTextUnordered.kind()
@@ -1805,15 +1803,16 @@ fn presentation_layer_round_trips_product_occurrence_and_pmi_items() {
     ir.model.occurrences.push(child_occurrence);
     let annotation = PmiId::mint("test:model:pmi#note").expect("identity grammar");
     ir.model.pmi.push(PmiAnnotation {
+        unstated: None,
         id: annotation.clone(),
         name: Some("inspection note".into()),
         visible: None,
         targets: Vec::new(),
-        definition: PmiDefinition::Presentation {
-            text: Some("inspect this assembly".into()),
-            placement: Some(Transform::identity()),
-            semantics: Vec::new(),
-        },
+        definition: PmiDefinition::Presentation(cadmpeg_ir::pmi::Presentation::new(
+            Some("inspect this assembly".into()),
+            Some(cadmpeg_ir::pmi::Placement::plane(Transform::identity())),
+            Vec::new(),
+        )),
         native_ref: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
