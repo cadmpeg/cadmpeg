@@ -1958,7 +1958,7 @@ The reference-plane layout below is the head with *h*, *n*, *f* and *m* `0` and 
 
 A face or edge selection is stored as a persistent identity: a `moFaceRef_c` or `moEdgeRef_c` object holding a list of *hops*, each an identity-representation object whose class name ends in `IdRep_c`. These objects are written as follows.
 
-A `moFaceRef_c` or `moEdgeRef_c` object writes a 38-byte header: little-endian u32 `1`, u32 `0`, u32 count *c*, a four-byte selector, a little-endian u32 record identifier, the 16 bytes `7d c3 94 25 ad 49 b2 54 7d c3 94 25 ad 49 b2 54`, and u16 `0`. Then come *c* entries, each an object pointer (§2.2): an identity-representation object written in place, a reference to one already written, or a null pointer (u16 `0`). Eight zero bytes follow the entries. In a file whose `swVersion` is 14000 or above, a little-endian u32 version number and u32 `0` follow them.
+A `moFaceRef_c` or `moEdgeRef_c` object writes a 38-byte header: little-endian u32 `1`, u32 `0`, u32 count *c*, a four-byte selector, a little-endian u32 record identifier, the 16 bytes `7d c3 94 25 ad 49 b2 54 7d c3 94 25 ad 49 b2 54`, and u16 `0`. Then come *c* entries, each an object pointer (§2.2): an identity-representation object written in place, a reference to one already written, or a null pointer (u16 `0`). Eight zero bytes follow the entries. In a file whose `swVersion` is 14000 or above, a little-endian u32 version number and u32 `0` follow them. The first entry of a `moFaceRef_c` names the face, and the entries after it name the faces beside it.
 
 An identity-representation object writes u16 `0`, then a `moFR_c` object written in place, then bytes of its own class:
 
