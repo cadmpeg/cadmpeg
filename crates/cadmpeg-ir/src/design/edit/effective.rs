@@ -844,6 +844,9 @@ impl PathResolver<'_> {
             }
             return Ok(parent.configuration.clone());
         };
+        if scope.unstated.is_some() {
+            self.passed_over.set(true);
+        }
         match self.selected_configuration(parent, stated)? {
             Some(selected) if self.holds(scope, &selected) => Ok(Some(selected)),
             other => {

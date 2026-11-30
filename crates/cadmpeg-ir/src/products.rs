@@ -110,6 +110,14 @@ pub struct ProductDefinition {
         deserialize_with = "deserialize_units"
     )]
     pub units: Option<UnitSystem>,
+    /// Marks a definition a record or value of which the document does not
+    /// state (§8.1).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// Format-native object supplying this definition.
     #[serde(
         default,
@@ -137,6 +145,7 @@ impl ProductDefinition {
             instance_bodies: Vec::new(),
             sketches: Vec::new(),
             units: None,
+            unstated: None,
             native_ref: None,
         }
     }
@@ -1542,6 +1551,7 @@ mod nonblank_literal_tests {
 }
 
 // Each optional key below names itself in whatever it refuses.
+cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");
 cadmpeg_core::named_optional_field!(deserialize_kind, ProductDefinitionKind, "kind");
 cadmpeg_core::named_optional_field!(deserialize_source_name, String, "source_name");
 cadmpeg_core::named_optional_field!(deserialize_label, String, "label");

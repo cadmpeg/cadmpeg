@@ -1007,6 +1007,7 @@ pub(crate) fn project(
             native_ref: None,
         }],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     ir.design.features.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketches.sort_by(|a, b| a.id.cmp(&b.id));

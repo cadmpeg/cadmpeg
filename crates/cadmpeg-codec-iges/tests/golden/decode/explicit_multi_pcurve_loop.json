@@ -403,18 +403,6 @@
           "items": [
             {
               "entity": {
-                "curve": "iges:model:curve#D7",
-                "kind": "curve"
-              }
-            },
-            {
-              "entity": {
-                "curve": "iges:model:curve#D9",
-                "kind": "curve"
-              }
-            },
-            {
-              "entity": {
                 "curve": "iges:model:curve#D11",
                 "kind": "curve"
               }
@@ -434,6 +422,18 @@
             {
               "entity": {
                 "curve": "iges:model:curve#D21",
+                "kind": "curve"
+              }
+            },
+            {
+              "entity": {
+                "curve": "iges:model:curve#D7",
+                "kind": "curve"
+              }
+            },
+            {
+              "entity": {
+                "curve": "iges:model:curve#D9",
                 "kind": "curve"
               }
             },

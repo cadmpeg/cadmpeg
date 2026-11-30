@@ -1336,7 +1336,7 @@ fn writer_round_trips_presentation_layer_visibility() {
         parent: None,
         description: Some("layer visibility".into()),
         visible: Some(false),
-        items: vec![PresentationItem::Body { body }.into()],
+        items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
         native_ref: None,
     });
 
@@ -1380,7 +1380,7 @@ fn writer_round_trips_empty_presentation_layer_label() {
         parent: None,
         description: Some("unnamed layer".into()),
         visible: Some(false),
-        items: vec![PresentationItem::Body { body }.into()],
+        items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
         native_ref: None,
     });
 

@@ -405,7 +405,7 @@ pub(crate) fn project(
                     .collect();
                 (current, BTreeSet::new())
             }
-            Some(Container::Unordered { .. }) => (Vec::new(), bodies),
+            Some(Container::Unordered { .. } | Container::Unstated { .. }) => (Vec::new(), bodies),
             None => continue,
         };
         let unordered = projected
@@ -413,7 +413,7 @@ pub(crate) fn project(
             .iter()
             .filter_map(|container| match container {
                 Container::Unordered { members, .. } => Some(members),
-                Container::Ordered { .. } => None,
+                Container::Ordered { .. } | Container::Unstated { .. } => None,
             })
             .flatten()
             .filter_map(|member| match member {
@@ -469,6 +469,7 @@ pub(crate) fn project(
             occurrences: BTreeMap::new(),
             current,
             unproduced,
+            unstated: None,
         });
         let first_container = ir.design.containers.len();
         ir.design.containers.extend(projected.containers);

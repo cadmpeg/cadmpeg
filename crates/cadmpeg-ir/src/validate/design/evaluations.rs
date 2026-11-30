@@ -103,11 +103,11 @@ fn has_own_result(
     feature: &Feature,
     configuration: Option<&str>,
 ) -> Option<bool> {
-    let operation = &index.definition_in(feature, configuration, None).operation;
+    let operation = &index.definition_in(feature, configuration, None)?.operation;
     if matches!(operation, FeatureOperation::Native { .. }) {
         return None;
     }
-    if is_stateless(index, feature, configuration) {
+    if is_stateless(index, feature, configuration)? {
         return Some(false);
     }
     Some(!operation.places_occurrences())
@@ -292,7 +292,7 @@ pub(super) fn check_evaluations(
         };
         if let OfKey::State(position) = of {
             let resultless = unordered_feature(index, position).filter(|feature| {
-                !is_stateless(index, feature, configuration)
+                is_stateless(index, feature, configuration) == Some(false)
                     && has_own_result(index, feature, configuration) == Some(false)
             });
             if let Some(member) = resultless {
@@ -307,7 +307,7 @@ pub(super) fn check_evaluations(
             }
         }
         if let Some(feature) = feature.and_then(|feature| index.features.get(feature)) {
-            if is_stateless(index, feature, configuration) {
+            if is_stateless(index, feature, configuration) == Some(true) {
                 super::error(
                     findings,
                     id,
@@ -317,9 +317,11 @@ pub(super) fn check_evaluations(
                     ),
                 );
             } else if matches!(of, OfKey::Tool(_))
-                && super::ops::builds_tool_body(
-                    &index.definition_in(feature, configuration, None).operation,
-                ) == Some(false)
+                && index
+                    .definition_in(feature, configuration, None)
+                    .is_some_and(|definition| {
+                        super::ops::builds_tool_body(&definition.operation) == Some(false)
+                    })
             {
                 super::error(
                     findings,
@@ -368,7 +370,11 @@ pub(super) fn check_evaluations(
                             crate::rule!("design.state-base-names-stated-rollback-position", "state base names {position}; a stated rollback position is spelled through its member"),
                         );
                     }
-                    if !current_positions(index, scope).contains(&position) {
+                    let stated = index
+                        .scopes
+                        .get(scope)
+                        .is_none_or(|scope| scope.unstated.is_none());
+                    if stated && !current_positions(index, scope).contains(&position) {
                         super::error(
                             findings,
                             id,
@@ -518,13 +524,15 @@ pub(in crate::validate) fn state_chains<'a>(
 /// states what decides it: the feature's `suppressed` resolves to true in
 /// `configuration`, or the operation of the definition that applies there
 /// cannot change a state. A suppression bound to a parameter resolves through
-/// the parameter's value in `configuration`.
+/// the parameter's value in `configuration`. `None` where the overrides of
+/// `configuration` are not known.
 pub(super) fn is_stateless(
     index: &DesignRecords<'_>,
     feature: &Feature,
     configuration: Option<&str>,
-) -> bool {
-    let chain = index.configuration_chain(configuration);
+) -> Option<bool> {
+    let scope = index.scope_of(MemberKey::Feature(feature.id.as_str()));
+    let chain = index.configuration_chain(scope, configuration)?;
     let suppressed = chain
         .iter()
         .find_map(|configuration| {
@@ -542,12 +550,10 @@ pub(super) fn is_stateless(
             }
         });
     if suppressed == Some(true) {
-        return true;
+        return Some(true);
     }
-    index
-        .definition_in(feature, configuration, None)
-        .operation
-        .cannot_change_state()
+    let definition = index.definition_in(feature, configuration, None)?;
+    Some(definition.operation.cannot_change_state())
 }
 
 /// The bodies a definition lists in `bodies` and in its `instance_bodies`.
@@ -573,6 +579,7 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
     for scope in &ir.design.scopes {
         let entity = scope.definition.as_str();
         let spanned = index.spanned_definitions(entity);
+        let marked = index.spans_marked(&spanned);
         let spanned: Vec<&ProductDefinition> = spanned
             .iter()
             .filter_map(|definition| index.definitions.get(definition).copied())
@@ -630,7 +637,7 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
                     ),
                 );
             }
-            if !owned.contains(body.as_str()) {
+            if !marked && !owned.contains(body.as_str()) {
                 super::error(
                     findings,
                     entity,
@@ -649,7 +656,8 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
             .chain(&scope.unproduced)
             .map(crate::ids::BodyId::as_str)
             .collect();
-        for body in required.difference(&here) {
+        let stated = scope.unstated.is_none();
+        for body in required.difference(&here).filter(|_| stated) {
             super::error(
                 findings,
                 body,
@@ -754,9 +762,7 @@ fn check_stored_features(index: &DesignRecords<'_>, findings: &mut Vec<Finding>)
         else {
             continue;
         };
-        let spanned = index
-            .scope_of(MemberKey::Feature(feature))
-            .map(|scope| index.spanned_definitions(scope));
+        let scope = index.scope_of(MemberKey::Feature(feature));
         for tessellation in named {
             let id = tessellation.as_str();
             match tessellations.get(id) {
@@ -769,10 +775,7 @@ fn check_stored_features(index: &DesignRecords<'_>, findings: &mut Vec<Finding>)
                     ),
                 ),
                 Some(Meshed::Definition { definition, .. }) => {
-                    if spanned
-                        .as_ref()
-                        .is_some_and(|spanned| !spanned.contains(definition.as_str()))
-                    {
+                    if scope.is_some_and(|scope| !index.may_span(scope, definition.as_str())) {
                         super::error(
                             findings,
                             holder,
@@ -813,8 +816,9 @@ fn check_stored_features(index: &DesignRecords<'_>, findings: &mut Vec<Finding>)
             .active_configuration
             .as_ref()
             .map(ConfigurationId::as_str);
-        let FeatureOperation::Stored { bodies, .. } =
-            &index.definition_in(feature, active, None).operation
+        let Some(FeatureOperation::Stored { bodies, .. }) = index
+            .definition_in(feature, active, None)
+            .map(|definition| &definition.operation)
         else {
             continue;
         };

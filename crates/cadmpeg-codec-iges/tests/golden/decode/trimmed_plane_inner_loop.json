@@ -672,6 +672,12 @@
             },
             {
               "entity": {
+                "curve": "iges:model:curve#D11",
+                "kind": "curve"
+              }
+            },
+            {
+              "entity": {
                 "curve": "iges:model:curve#D3",
                 "kind": "curve"
               }
@@ -685,12 +691,6 @@
             {
               "entity": {
                 "curve": "iges:model:curve#D9",
-                "kind": "curve"
-              }
-            },
-            {
-              "entity": {
-                "curve": "iges:model:curve#D11",
                 "kind": "curve"
               }
             },
