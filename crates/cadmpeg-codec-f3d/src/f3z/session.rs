@@ -230,6 +230,14 @@ impl<'a> F3zSession<'a> {
         })
     }
 
+    /// The identity the archive's design description states for the member `path`.
+    pub(super) fn document_identity(
+        &self,
+        path: &str,
+    ) -> Option<&cadmpeg_ir::products::ExternalDocument> {
+        self.identities.get(path)
+    }
+
     /// Members in deterministic list order, with the model root first.
     pub fn members(&self) -> &[F3zMember] {
         &self.members

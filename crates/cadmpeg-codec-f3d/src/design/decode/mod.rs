@@ -12,6 +12,7 @@ pub(crate) mod configuration_root;
 pub(crate) mod decal;
 pub(crate) mod deleted_members;
 pub(crate) mod derived_base;
+pub(crate) mod external_derive;
 pub(crate) mod dimension_frames;
 pub(crate) mod hidden_occurrences;
 mod image;

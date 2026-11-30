@@ -18,6 +18,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 mod archive;
 mod combine_tools;
+mod derives;
 mod member_keys;
 pub(crate) mod merge;
 pub(crate) mod observer;
@@ -142,7 +143,10 @@ fn compose(
             report,
             fidelity,
             &merge::InstanceScopes::new(),
-            crate::design_v11::joint::RootOperands::new(),
+            (
+                crate::design_v11::joint::RootOperands::new(),
+                &derives::Followed::default(),
+            ),
         );
     }
 
@@ -165,6 +169,7 @@ fn compose(
     report.notes.push(format!(
         "merged {merged} external occurrence(s) from the f3z archive"
     ));
+    let followed = derives::resolve(ctx, session)?;
     combine_tools::bind(ctx, &mut ir, &mut report.losses)?;
     crate::scene::bind(
         ctx,
@@ -181,7 +186,7 @@ fn compose(
         report,
         fidelity,
         &instance_scopes,
-        joint_roots,
+        (joint_roots, &followed),
     )
 }
 
@@ -239,7 +244,7 @@ fn finalize_result(
     mut body: DecodeBody,
     mut source_fidelity: cadmpeg_ir::SourceFidelity,
     instance_scopes: &merge::InstanceScopes,
-    joint_roots: crate::design_v11::joint::RootOperands,
+    (joint_roots, followed): (crate::design_v11::joint::RootOperands, &derives::Followed),
 ) -> Result<Decoded, CodecError> {
     let members = member_keys::MemberKeys::new(&ir.model, instance_scopes);
     body.losses
@@ -276,6 +281,7 @@ fn finalize_result(
             crate::design_v11::project(ctx, ir, depth, &joint_roots, None, losses).map(drop)
         },
     )?;
+    derives::apply(ctx, &mut ir, followed, &mut body.losses, &mut body.notes)?;
     ir.finalize();
     ir.source = Some(source);
     Ok(Decoded {
