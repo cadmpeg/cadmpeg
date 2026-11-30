@@ -3067,7 +3067,7 @@ pub(crate) fn attach_design(
     ir: &mut CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    let producers = crate::design::configurations::body_producers(&ir.model.features);
+    let producers = crate::design::stored_results::body_producers(native);
     crate::design::decode::sketch_owners::attach(ctx, scan, native, &mut ir.model, losses)?;
     crate::design::owners::attach(scan, native, ir, losses)?;
     crate::design::configurations::attach(native, &mut ir.model, &producers, losses)

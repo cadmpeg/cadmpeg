@@ -419,6 +419,7 @@ fn a_producer_the_active_row_suppresses_is_charged_with_the_condition_of_the_rea
         .unwrap()])
         .unwrap(),
     );
+    natives.scopes[0].output_bodies = producer.evaluation.outputs().as_slice().to_vec();
     natives.neutral_features[0] = producer;
     let documents = active_in_source("tall");
     let configurations = natives.attach(&documents);
@@ -1350,7 +1351,6 @@ fn configurations_decoded_after_an_owner_conflict_are_written_as_stated() {
             scopes: native.design_parameter_scopes.clone(),
             neutral_parameters: ir.model.parameters.clone(),
             neutral_features: features,
-            producers: BTreeSet::new(),
         };
         let decoded = reconciled(&natives, &documents);
         let (written, losses) = write(&documents, &decoded, &ir.model.configurations, &natives);

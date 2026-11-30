@@ -958,8 +958,15 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &scope_histories,
             &chamfer_senses,
         );
+    let producers = crate::design::stored_results::read(
+        &design.design_parameter_scopes,
+        timelines,
+        &crate::design::features::ordinals(&design.design_parameter_scopes, timelines),
+        &prereqs.design_body_bindings,
+    );
     let mut bound_outputs = crate::history::feature_outputs::bind_feature_outputs(
         &mut model.features,
+        &producers,
         &design.design_parameter_scopes,
         &mut design.asm_histories,
         geometry.bodies,
@@ -967,14 +974,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         geometry.primary_brep,
     )?;
     losses.extend(bound_outputs.losses);
+    let feature_ids = producers
+        .into_iter()
+        .map(|producer| producer.id)
+        .collect::<std::collections::HashSet<_>>();
     for scope in &mut design.design_parameter_scopes {
         scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
     }
-    let feature_ids = model
-        .features
-        .iter()
-        .map(|feature| &feature.id)
-        .collect::<std::collections::HashSet<_>>();
     derived_snapshots.retain(|snapshot| {
         snapshot
             .produced_by

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{history_in_source, native_base_feature};
-use crate::history::feature_outputs::bind_feature_outputs;
 use crate::loss::F3dLossCode;
+use crate::test_support::producers::bind_feature_outputs;
 use cadmpeg_ir::features::direct_edit::FaceMotion;
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
