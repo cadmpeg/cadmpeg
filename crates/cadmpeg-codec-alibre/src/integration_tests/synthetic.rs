@@ -979,6 +979,11 @@ fn constraints_on_datums_state_joints_and_the_others_are_reported() {
         ),
         angle,
         distance(2.0, plane.as_str()),
+        Mating::new(
+            "COINCIDENTMATEOPERATION",
+            (0, plane.as_str()),
+            (1, "[{512,0,1,0,3,F[{513,0,0[#0][#2]}]}]"),
+        ),
     ];
     let result = decode_synth(&synth, &Beside::parts());
     assert_valid(&result, "datum constraints");
@@ -1006,15 +1011,16 @@ fn constraints_on_datums_state_joints_and_the_others_are_reported() {
     let losses = losses_of(&result, AlibreLossCode::AssemblyConstraintUnresolved);
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(
-        losses[0].starts_with("5 of 7 constraint(s) state no joint"),
+        losses[0].starts_with("6 of 8 constraint(s) state no joint"),
         "{}",
         losses[0]
     );
     for reason in [
-        "names a face or an edge",
+        "put the planes 10 mm apart, and a coincident mate holds them together",
         "names no datum of asm_box",
-        "names a plane datum of asm_box, where the mate needs a datum of the kind axis",
-        "no joint family",
+        "names a plane of asm_box, where the mate needs one of the kind axis",
+        "put the plane normals 0 rad apart, and the mate states 0.5 rad",
+        "is neither the GUID of a datum nor the face record of a face",
         "put the planes 10 mm apart, and the mate states 20 mm",
     ] {
         assert!(losses[0].contains(reason), "{reason}: {}", losses[0]);

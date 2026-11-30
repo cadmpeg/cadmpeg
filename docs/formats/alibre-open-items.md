@@ -88,11 +88,11 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ### ALB-09. Assembly constraints
 
-**Question.** What does a bracketed `TOPOLOGYSIGNATURE` name, and what do the logicals of a mate operation state?
+**Question.** What do the logicals of a mate operation state, and what does a signature of an edge name?
 
-**Known.** `alibre.md` §5.2.1 lists the entities of a constraint. The specimens `M01a` to `M05a` hold a coincident, a distance (7.5 and 20 mm), a concentric, and an angle (30 and 60 degrees) mate, and an Insert as two constraints. The decoder reads the datum GUIDs of an operand (`M02a`) and states `AxisCoincidence` for it. It reports every operand with a bracketed signature, and the angle mates, as `alibre/assembly.constraint-unresolved`, and the logicals as `alibre/assembly.constraint-field-unmapped`.
+**Known.** `alibre.md` §5.2.1 lists the entities of a constraint. The specimens `M01a` to `M05a` hold a coincident, a distance (7.5 and 20 mm), a concentric, and an angle (30 and 60 degrees) mate, and an Insert as two constraints. A bracketed signature is a face record of the `AUTOGRAPH_DATA` stream of the component, and the decoder resolves it to the face that the part names and states the joint: `PlaneCoincidence` for a coincident or a distance mate of two planar faces (with the signed separation for a distance), `AxisCoincidence` for a concentric mate of two cylindrical faces or two datum axes, and `Angle` for an angle mate of two planar faces, each checked against the solved placements of the file. The decoder reports as `alibre/assembly.constraint-unresolved` an operand that no face of the component states, a face that is neither planar nor cylindrical, and a mate whose placements do not hold its value, and the logicals as `alibre/assembly.constraint-field-unmapped`. The integer after the second zero of a record is 3 in every specimen; the decoder compares it as stated.
 
-**Need.** A part with a known face (a box with one marked face) whose face the signatures of a mate name, with the tails `FF`, `BF`, and `LF,<k>` compared against the solved placements; a coincident mate with the aligned sense and a mate with the second operand flipped, to compare the logicals at attributes 3 to 6 and 8; a distance mate with a negative distance.
+**Need.** A coincident mate with the aligned sense and a mate with the second operand flipped, to compare the logicals at attributes 3 to 6 and 8; a distance mate with a negative distance; a mate on an edge, a cone, a sphere, or a face of a feature that is not an extrusion or a hole, to read the signature that names it; a part whose faces carry a record with an integer other than 3 after the second zero; an angle mate whose second operand is flipped, to state which of the angle and its supplement the mate holds.
 
 ### ALB-10. Component references and document streams of an assembly
 

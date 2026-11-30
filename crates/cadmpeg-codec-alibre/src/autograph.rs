@@ -35,6 +35,9 @@ pub(crate) struct FaceRecord {
     /// The state of the face: the index of the `DESIGNSTATE` of the feature that
     /// made the face, and the `StateID-Alibre-attrib` of the face.
     pub(crate) state: u32,
+    /// The integer after the second zero, which the decoder compares as
+    /// stated and does not read.
+    pub(crate) k: u32,
     pub(crate) code: FaceCode,
     /// The numbers that follow the code.
     pub(crate) numbers: Vec<u32>,
@@ -88,9 +91,7 @@ fn face(body: &str) -> Option<FaceRecord> {
     if fields.next()? != "0" {
         return None;
     }
-    // The count of the feature's faces or edges, which the decoder does not
-    // read.
-    fields.next()?.parse::<u32>().ok()?;
+    let k = fields.next()?.parse().ok()?;
     let code = match fields.next()? {
         "LF" => FaceCode::Lateral,
         "FF" => FaceCode::Front,
@@ -102,9 +103,40 @@ fn face(body: &str) -> Option<FaceRecord> {
         .collect::<Option<Vec<u32>>>()?;
     Some(FaceRecord {
         state,
+        k,
         code,
         numbers,
     })
+}
+
+impl FaceRecord {
+    /// The face record that an inline signature `[{512,0,<s>,0,<k>,<code>[,<d>...]}]`
+    /// states, the text of a record of the stream between braces and in square
+    /// brackets. `None` for any other text, a fillet-face record included.
+    pub(crate) fn from_signature(text: &str) -> Option<Self> {
+        let body = text.strip_prefix("[{")?.strip_suffix("}]")?;
+        if body.contains(['{', '[', '}', ']']) {
+            return None;
+        }
+        face(body)
+    }
+
+    /// The inline signature of the record: the text that `from_signature`
+    /// reads back.
+    pub(crate) fn signature(&self) -> String {
+        let code = match self.code {
+            FaceCode::Lateral => "LF",
+            FaceCode::Front => "FF",
+            FaceCode::Back => "BF",
+        };
+        let mut text = format!("[{{{FACE_CLASS},0,{},0,{},{code}", self.state, self.k);
+        for number in &self.numbers {
+            text.push(',');
+            text.push_str(&number.to_string());
+        }
+        text.push_str("}]");
+        text
+    }
 }
 
 impl Autograph {
@@ -176,6 +208,7 @@ mod tests {
             parsed.face(0),
             Some(&FaceRecord {
                 state: 1,
+                k: 3,
                 code: FaceCode::Lateral,
                 numbers: vec![1],
             })
@@ -188,6 +221,40 @@ mod tests {
         assert_eq!(parsed.target("#1"), Some(Target::Face(2)));
         assert_eq!(parsed.target("#2"), None);
         assert_eq!(parsed.target("0"), None);
+    }
+
+    #[test]
+    fn an_inline_signature_is_a_face_record_in_brackets() {
+        for text in [
+            "[{512,0,1,0,3,FF}]",
+            "[{512,0,1,0,3,BF}]",
+            "[{512,0,1,0,3,LF,1}]",
+            "[{512,0,2,0,3,LF,65537}]",
+        ] {
+            let record = FaceRecord::from_signature(text).unwrap();
+            assert_eq!(record.signature(), text);
+        }
+        let record = FaceRecord::from_signature("[{512,0,2,0,3,LF,65537}]").unwrap();
+        assert_eq!(
+            record,
+            FaceRecord {
+                state: 2,
+                k: 3,
+                code: FaceCode::Lateral,
+                numbers: vec![65537],
+            }
+        );
+        for text in [
+            "{512,0,1,0,3,FF}",
+            "[{513,0,1,0,3,FF}]",
+            "[{512,0,1,0,3,XF}]",
+            "[{512,0,1,0,3,FF,x}]",
+            "[{512,0,1,0,3,F[{513,0,0[#0][#2]}]}]",
+            "#4",
+            "3922767D-C201-427B-AD5C-9C63204D57C0",
+        ] {
+            assert_eq!(FaceRecord::from_signature(text), None, "{text}");
+        }
     }
 
     #[test]

@@ -31,7 +31,8 @@ use crate::assembly::{
     self, Assembly, Constraint, Datum, DatumKind, Datums, Inclusion, MateKind, Placement, Target,
     DEFAULT_CONFIGURATION, DEFAULT_UNITS,
 };
-use crate::container::{AlibreContainer, DocumentKind, STEP_STREAM};
+use crate::autograph::{Autograph, FaceRecord};
+use crate::container::{AlibreContainer, DocumentKind, AUTOGRAPH_STREAM, STEP_STREAM};
 use crate::dialect::classify_assembly;
 use crate::loss::AlibreLossCode;
 use crate::merge::merge_component;
@@ -717,7 +718,7 @@ fn decode_file<'a>(
         DocumentKind::Part => crate::decode::decode_part(ctx, view, &container)?,
         DocumentKind::Assembly => decode_assembly(ctx, view, &container, Some(id), expansion)?,
     };
-    let datums = if wants_datums {
+    let mut datums = if wants_datums {
         match container.stream(ctx, STEP_STREAM) {
             Ok(step) => match part21::parse(ctx, step.window()) {
                 Ok(part) => assembly::datums(&part),
@@ -730,6 +731,18 @@ fn decode_file<'a>(
     } else {
         Datums::new()
     };
+    if wants_datums && container.kind() == DocumentKind::Part {
+        // The faces that a constraint names by a face record.
+        match container.stream(ctx, AUTOGRAPH_STREAM) {
+            Ok(stream) => {
+                if let Some(autograph) = Autograph::parse(stream) {
+                    datums.extend(crate::faces::datums(&decoded.ir, &autograph));
+                }
+            }
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(_) => {}
+        }
+    }
     Ok(FileDecode::Decoded(Box::new(decoded), datums))
 }
 
@@ -902,28 +915,38 @@ fn operand(
         ));
     };
     let signature = &target.signature;
-    if !is_guid(signature) {
+    // A datum is named by its GUID and a face by its face record.
+    let key = if is_guid(signature) {
+        signature.to_ascii_uppercase()
+    } else if let Some(record) = FaceRecord::from_signature(signature) {
+        record.signature()
+    } else {
         return Err(format!(
-            "the topology signature {signature:?} of the component {file} names a face or an edge, which the decode does not resolve"
-        ));
-    }
-    let Some(datums) = build.datums.get(prototype) else {
-        return Err(format!(
-            "the component {file} is not decoded, so its datum {signature} is unknown"
+            "the topology signature {signature:?} of the component {file} is neither the GUID of a datum nor the face record of a face; the decode reads no other form"
         ));
     };
-    let Some(datum) = datums.get(&signature.to_ascii_uppercase()) else {
-        return Err(format!("the GUID {signature} names no datum of {file}"));
+    let Some(datums) = build.datums.get(prototype) else {
+        return Err(format!(
+            "the component {file} is not decoded, so {signature} is unknown"
+        ));
+    };
+    let Some(datum) = datums.get(&key) else {
+        return Err(if is_guid(signature) {
+            format!("the GUID {signature} names no datum of {file}")
+        } else {
+            format!(
+                "the face record {signature} names no face of {file} that the part names (alibre.md section 4.7)"
+            )
+        });
     };
     if datum.kind != wanted {
         return Err(format!(
-            "the GUID {signature} names a {} datum of {file}, where the mate needs a datum of the kind {}",
+            "{signature} names a {} of {file}, where the mate needs one of the kind {}",
             datum.kind.word(),
             wanted.word()
         ));
     }
-    let frame =
-        datum_frame(datum).map_err(|why| format!("the datum {signature} of {file}: {why}"))?;
+    let frame = datum_frame(datum).map_err(|why| format!("{signature} of {file}: {why}"))?;
     let in_assembly = inclusion
         .placement
         .as_ref()
@@ -949,13 +972,7 @@ fn mate(
 ) -> Result<AssemblyJoint, String> {
     let wanted = match constraint.kind {
         MateKind::Concentric => DatumKind::Axis,
-        MateKind::Coincident | MateKind::Distance => DatumKind::Plane,
-        MateKind::Angle => {
-            return Err(format!(
-                "the angle of {} rad between two references has no joint family: the Angle joint turns one frame about the z axis of the other",
-                constraint.value.unwrap_or_default()
-            ));
-        }
+        MateKind::Coincident | MateKind::Distance | MateKind::Angle => DatumKind::Plane,
     };
     if let Some(code) = constraint.odd_code {
         return Err(format!(
@@ -981,42 +998,91 @@ fn mate(
         return Err(reasons.join("; "));
     };
     let kind = match constraint.kind {
-        MateKind::Concentric => PairedJointKind::AxisCoincidence {},
-        _ => {
+        MateKind::Concentric => {
+            if let (Some((origin0, z0)), Some((origin1, z1))) = (first.world, second.world) {
+                // The axes of a concentric mate coincide in the placements of
+                // the file: parallel, and the second origin on the first axis.
+                let apart = [
+                    origin1[0] - origin0[0],
+                    origin1[1] - origin0[1],
+                    origin1[2] - origin0[2],
+                ];
+                let along = dot(apart, z0);
+                let off = norm([
+                    apart[0] - along * z0[0],
+                    apart[1] - along * z0[1],
+                    apart[2] - along * z0[2],
+                ]);
+                if !near(dot(z0, z1).abs(), 1.0) {
+                    return Err(
+                        "the axes are not parallel in the placements of the file".to_owned()
+                    );
+                }
+                if !near(off, 0.0) {
+                    return Err(format!(
+                        "the placements of the file put the axes {off} mm apart, and a concentric mate holds them together"
+                    ));
+                }
+            }
+            PairedJointKind::AxisCoincidence {}
+        }
+        kind => {
             let (Some((origin0, z0)), Some((origin1, z1))) = (first.world, second.world) else {
                 return Err(
                     "an occurrence has no rigid placement to state the planes in".to_owned(),
                 );
             };
             let alignment = dot(z0, z1);
-            let sense = if near(alignment, 1.0) {
-                PlaneSense::Aligned
-            } else if near(alignment, -1.0) {
-                PlaneSense::Opposed
-            } else {
-                return Err("the planes are not parallel in the placements of the file".to_owned());
-            };
-            let separation = dot(
-                [
-                    origin1[0] - origin0[0],
-                    origin1[1] - origin0[1],
-                    origin1[2] - origin0[2],
-                ],
-                z0,
-            );
-            let offset = match constraint.value {
-                Some(distance) if !near(separation.abs(), distance) => {
+            if kind == MateKind::Angle {
+                // The angle between the outward normals of the two planes.
+                let stated = constraint.value.unwrap_or_default();
+                let held = alignment.clamp(-1.0, 1.0).acos();
+                if !near(held, stated) {
                     return Err(format!(
-                        "the placements of the file put the planes {separation} mm apart, and the mate states {distance} mm"
+                        "the placements of the file put the plane normals {held} rad apart, and the mate states {stated} rad"
                     ));
                 }
-                Some(_) => Some(
-                    FiniteReal::new(separation)
-                        .ok_or_else(|| "the separation of the planes is not finite".to_owned())?,
-                ),
-                None => None,
-            };
-            PairedJointKind::PlaneCoincidence { sense, offset }
+                let angle = FiniteReal::new(stated)
+                    .ok_or_else(|| "the angle of the mate is not finite".to_owned())?;
+                PairedJointKind::Angle { angle: Some(angle) }
+            } else {
+                let sense = if near(alignment, 1.0) {
+                    PlaneSense::Aligned
+                } else if near(alignment, -1.0) {
+                    PlaneSense::Opposed
+                } else {
+                    return Err(
+                        "the planes are not parallel in the placements of the file".to_owned()
+                    );
+                };
+                let separation = dot(
+                    [
+                        origin1[0] - origin0[0],
+                        origin1[1] - origin0[1],
+                        origin1[2] - origin0[2],
+                    ],
+                    z0,
+                );
+                let offset = match constraint.value {
+                    Some(distance) if !near(separation.abs(), distance) => {
+                        return Err(format!(
+                            "the placements of the file put the planes {separation} mm apart, and the mate states {distance} mm"
+                        ));
+                    }
+                    Some(_) => {
+                        Some(FiniteReal::new(separation).ok_or_else(|| {
+                            "the separation of the planes is not finite".to_owned()
+                        })?)
+                    }
+                    None if !near(separation, 0.0) => {
+                        return Err(format!(
+                            "the placements of the file put the planes {separation} mm apart, and a coincident mate holds them together"
+                        ));
+                    }
+                    None => None,
+                };
+                PairedJointKind::PlaneCoincidence { sense, offset }
+            }
         }
     };
     Ok(AssemblyJoint::paired(

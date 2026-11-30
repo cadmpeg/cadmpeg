@@ -6,12 +6,16 @@
 //! 2.5 mm radius and 20 mm height). The expected boxes are the placements that
 //! the builder recorded from the Alibre solver, in millimetres.
 
-use cadmpeg_ir::products::{JointOperands, OperandContainer, PairedJointKind};
+use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_ir::products::{
+    JointConnector, JointOperands, OperandContainer, PairedJointKind, PlaneSense,
+};
 use cadmpeg_ir::transform::Transform;
 
 use super::assembly::{
     assembled_extent, assert_extent, assert_valid, count_loss, decode_with, named,
-    occurrence_extent, twin_extent, Extent, Files, M01A, M02A, M02B, M03A, M03B, M04A, M04B, M05A,
+    occurrence_extent, swap, twin_extent, Extent, Files, M01A, M02A, M02B, M03A, M03B, M04A, M04B,
+    M05A, P01A,
 };
 use crate::loss::AlibreLossCode;
 
@@ -138,67 +142,280 @@ fn a_concentric_constraint_on_datum_axes_is_an_axis_coincidence() {
     );
 }
 
-/// The unresolved-constraint loss of a decode of `bytes`, which holds the
-/// grounded joint of the anchored occurrence and no other joint.
-fn unresolved(bytes: &[u8], name: &str) -> String {
-    let result = decode_with(bytes, &Files::corpus());
-    assert_valid(&result, name);
-    let joints = &result.ir().model.assembly_joints;
-    assert!(
-        joints
-            .iter()
-            .all(|joint| matches!(joint.operands(), JointOperands::Grounded { .. })),
-        "{name}: {joints:?}"
-    );
-    let losses = result
+/// A paired joint: its kind and the two connectors.
+type Pair<'a> = (&'a PairedJointKind, &'a [JointConnector; 2]);
+
+/// The paired joints of a decode, in the order of the constraints.
+fn pairs(result: &DecodeResult) -> Vec<Pair<'_>> {
+    result
+        .ir()
+        .model
+        .assembly_joints
+        .iter()
+        .filter_map(|joint| match joint.operands() {
+            JointOperands::Pair {
+                kind, connectors, ..
+            } => Some((kind, &**connectors)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The unresolved-constraint losses of a decode.
+fn unresolved(result: &DecodeResult) -> Vec<String> {
+    result
         .report()
         .losses
         .iter()
         .filter(|loss| loss.code == AlibreLossCode::AssemblyConstraintUnresolved.kind())
         .map(|loss| loss.message.clone())
-        .collect::<Vec<_>>();
-    assert_eq!(losses.len(), 1, "{name}: {losses:?}");
-    losses[0].clone()
+        .collect()
 }
 
-#[test]
-fn constraints_on_faces_and_edges_are_reported_with_their_signatures() {
-    let mate = unresolved(M01A, "M01a");
+fn near(actual: [f64; 3], expected: [f64; 3], what: &str) {
     assert!(
-        mate.starts_with("1 of 1 constraint(s) state no joint: #110 \"Mate\" (coincident)"),
-        "{mate}"
+        (0..3).all(|axis| (actual[axis] - expected[axis]).abs() < 1e-6),
+        "{what}: {actual:?}, expected {expected:?}"
     );
-    for signature in ["[{512,0,1,0,3,FF}]", "[{512,0,1,0,3,BF}]"] {
-        assert!(mate.contains(signature), "{signature}: {mate}");
-    }
-    assert!(mate.contains("names a face or an edge"), "{mate}");
+}
 
-    let insert = unresolved(M02B, "M02b");
-    for text in [
-        "2 of 2 constraint(s) state no joint",
-        "#116 \"InsertMate\" (coincident)",
-        "#117 \"InsertAxis\" (concentric)",
-        "[{512,0,1,0,3,LF,1}]",
-        "[{512,0,2,0,3,LF,65537}]",
-    ] {
-        assert!(insert.contains(text), "{text}: {insert}");
-    }
-    for (bytes, name, text) in [
-        (M03A, "M03a", "(distance 7.5 mm)"),
-        (M03B, "M03b", "(distance 20 mm)"),
-        (M04A, "M04a", "(angle 0.523598775598299 rad)"),
-        (M04B, "M04b", "(angle 1.0471975511966 rad)"),
-        (M05A, "M05a", "(coincident)"),
-    ] {
-        let message = unresolved(bytes, name);
-        assert!(message.contains(text), "{name}: {text}: {message}");
+/// An operand of a joint: the occurrence it names, its native element, the
+/// origin and the z axis of its connector frame in the frame of the part.
+fn check(
+    result: &DecodeResult,
+    connector: &JointConnector,
+    occurrence: &str,
+    element: &str,
+    origin: [f64; 3],
+    z: [f64; 3],
+) {
+    let OperandContainer::Occurrence {
+        occurrence: owner, ..
+    } = &connector.operand.container
+    else {
+        panic!("an operand of an occurrence");
+    };
+    assert_eq!(*owner, named(result.ir(), occurrence).id, "{element}");
+    assert_eq!(connector.operand.subelements, [element]);
+    let rows = connector.frame.affine_rows();
+    near([rows[0][3], rows[1][3], rows[2][3]], origin, element);
+    near([rows[0][2], rows[1][2], rows[2][2]], z, element);
+}
+
+/// The one paired joint of a decode of `bytes` with `files`, and no loss for
+/// a constraint that states no joint.
+fn single(bytes: &[u8], name: &str) -> DecodeResult {
+    let result = decode_with(bytes, &Files::corpus());
+    assert_valid(&result, name);
+    assert_eq!(pairs(&result).len(), 1, "{name}");
+    assert_eq!(unresolved(&result), Vec::<String>::new(), "{name}");
+    result
+}
+
+const FRONT: &str = "[{512,0,1,0,3,FF}]";
+const BACK: &str = "[{512,0,1,0,3,BF}]";
+
+#[test]
+fn a_coincident_constraint_on_faces_is_a_plane_coincidence_of_their_outward_normals() {
+    // The front face is the face the sketch started on, with its outward
+    // normal down, and the back face the end of the extrusion, with it up.
+    for (bytes, name) in [(M01A, "M01a"), (M05A, "M05a")] {
+        let result = single(bytes, name);
+        let [(kind, connectors)] = pairs(&result)[..] else {
+            panic!("one joint");
+        };
+        assert_eq!(
+            *kind,
+            PairedJointKind::PlaneCoincidence {
+                sense: PlaneSense::Opposed,
+                offset: None
+            },
+            "{name}"
+        );
+        check(
+            &result,
+            &connectors[0],
+            "P01a<2>",
+            FRONT,
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0],
+        );
+        check(
+            &result,
+            &connectors[1],
+            "P01a<1>",
+            BACK,
+            [0.0, 0.0, 10.0],
+            [0.0, 0.0, 1.0],
+        );
     }
 }
 
 #[test]
-fn an_angle_has_no_joint_family() {
-    let message = unresolved(M04A, "M04a");
-    assert!(message.contains("no joint family"), "{message}");
+fn a_distance_constraint_on_faces_states_the_signed_separation() {
+    for (bytes, name, distance) in [(M03A, "M03a", 7.5), (M03B, "M03b", 20.0)] {
+        let result = single(bytes, name);
+        let [(kind, connectors)] = pairs(&result)[..] else {
+            panic!("one joint");
+        };
+        let PairedJointKind::PlaneCoincidence { sense, offset } = kind else {
+            panic!("{name}: {kind:?}");
+        };
+        assert_eq!(*sense, PlaneSense::Opposed, "{name}");
+        assert!(
+            (offset.expect("an offset").get() - distance).abs() < 1e-9,
+            "{name}: {offset:?}"
+        );
+        assert_eq!(connectors[0].operand.subelements, [FRONT], "{name}");
+        assert_eq!(connectors[1].operand.subelements, [BACK], "{name}");
+    }
+}
+
+#[test]
+fn an_angle_constraint_on_faces_is_the_angle_between_their_outward_normals() {
+    for (bytes, name, angle) in [
+        (M04A, "M04a", 0.523_598_775_598_299),
+        (M04B, "M04b", 1.047_197_551_196_6),
+    ] {
+        let result = single(bytes, name);
+        let [(kind, connectors)] = pairs(&result)[..] else {
+            panic!("one joint");
+        };
+        let PairedJointKind::Angle { angle: stated } = kind else {
+            panic!("{name}: {kind:?}");
+        };
+        assert!(
+            (stated.expect("an angle").get() - angle).abs() < 1e-9,
+            "{name}: {stated:?}"
+        );
+        for connector in connectors {
+            assert_eq!(connector.operand.subelements, [BACK], "{name}");
+            let rows = connector.frame.affine_rows();
+            near([rows[0][2], rows[1][2], rows[2][2]], [0.0, 0.0, 1.0], name);
+        }
+    }
+}
+
+#[test]
+fn an_insert_is_a_plane_coincidence_and_an_axis_coincidence_of_two_faces() {
+    let result = decode_with(M02B, &Files::corpus());
+    assert_valid(&result, "M02b");
+    assert_eq!(unresolved(&result), Vec::<String>::new());
+    let joints = pairs(&result);
+    let [(plane, planes), (axis, axes)] = joints[..] else {
+        panic!("two joints, found {joints:?}");
+    };
+    assert_eq!(
+        *plane,
+        PairedJointKind::PlaneCoincidence {
+            sense: PlaneSense::Opposed,
+            offset: None
+        }
+    );
+    // The pin stands on the end of the plate: its front face, which points
+    // down, lies on the back face of the plate, which points up.
+    check(
+        &result,
+        &planes[0],
+        "P16a<1>",
+        FRONT,
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0],
+    );
+    check(
+        &result,
+        &planes[1],
+        "P03a<1>",
+        BACK,
+        [0.0, 0.0, 10.0],
+        [0.0, 0.0, 1.0],
+    );
+    assert_eq!(*axis, PairedJointKind::AxisCoincidence {});
+    // The lateral face of the pin and the wall of the hole share an axis.
+    check(
+        &result,
+        &axes[0],
+        "P16a<1>",
+        "[{512,0,1,0,3,LF,1}]",
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+    );
+    check(
+        &result,
+        &axes[1],
+        "P03a<1>",
+        "[{512,0,2,0,3,LF,65537}]",
+        [0.0, 0.0, 10.0],
+        [0.0, 0.0, -1.0],
+    );
+}
+
+/// Each patch of the text of a signature is a face record that the part does
+/// not hold, and the constraint states no joint.
+#[test]
+fn a_signature_that_matches_no_face_record_of_the_part_states_no_joint() {
+    for (to, why) in [
+        // The state names another feature.
+        ("[{512,0,9,0,3,FF}]", "state"),
+        // The integer after the second zero is compared as stated.
+        ("[{512,0,1,0,7,FF}]", "k"),
+        // A code with a discriminator that the part does not hold.
+        ("[{512,0,1,0,3,LF}]", "discriminator"),
+    ] {
+        let patched = swap(M01A, FRONT, to);
+        let result = decode_with(&patched, &Files::corpus());
+        assert_valid(&result, why);
+        assert!(pairs(&result).is_empty(), "{why}");
+        let losses = unresolved(&result);
+        assert_eq!(losses.len(), 1, "{why}: {losses:?}");
+        assert!(
+            losses[0]
+                .starts_with("1 of 1 constraint(s) state no joint: #110 \"Mate\" (coincident)"),
+            "{why}: {}",
+            losses[0]
+        );
+        assert!(
+            losses[0].contains(&format!("the face record {to} names no face of P01a")),
+            "{why}: {}",
+            losses[0]
+        );
+    }
+    // Only the discriminator that the part holds resolves.
+    let patched = swap(M02B, "[{512,0,1,0,3,LF,1}]", "[{512,0,1,0,3,LF,9}]");
+    let result = decode_with(&patched, &Files::corpus());
+    assert_eq!(pairs(&result).len(), 1);
+    let losses = unresolved(&result);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(
+        losses[0].starts_with("1 of 2 constraint(s) state no joint: #117 \"InsertAxis\""),
+        "{}",
+        losses[0]
+    );
+}
+
+#[test]
+fn two_face_records_of_one_name_name_no_face() {
+    // The back face states the record of the front face, so the part names
+    // neither and the mate of the two has no operand.
+    let patched = swap(P01A, "#5{512,0,1,0,3,BF}", "#5{512,0,1,0,3,FF}");
+    let files = Files::corpus().replacing("P01a.AD_PRT", patched);
+    let result = decode_with(M01A, &files);
+    assert_valid(&result, "M01a");
+    assert!(pairs(&result).is_empty());
+    let losses = unresolved(&result);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0].contains("names no face of P01a"), "{}", losses[0]);
+}
+
+#[test]
+fn a_face_record_of_another_state_than_its_face_names_no_face() {
+    // The record of the front face states a state that its face does not
+    // hold.
+    let patched = swap(P01A, "#4{512,0,1,0,3,FF}", "#4{512,0,7,0,3,FF}");
+    let files = Files::corpus().replacing("P01a.AD_PRT", patched);
+    let result = decode_with(M01A, &files);
+    assert!(pairs(&result).is_empty());
+    assert_eq!(unresolved(&result).len(), 1);
 }
 
 #[test]

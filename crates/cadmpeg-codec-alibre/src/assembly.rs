@@ -285,7 +285,7 @@ pub(crate) struct Target {
     /// The `DESIGNMEMBER` that holds the referenced component (attribute 0).
     pub(crate) member: u32,
     /// The text of the `TOPOLOGYSIGNATURE` (attribute 1): the GUID of a datum
-    /// of the component, or the signature of a face or an edge.
+    /// of the component, or the face record of a face.
     pub(crate) signature: String,
 }
 

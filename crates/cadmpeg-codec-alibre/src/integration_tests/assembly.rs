@@ -67,22 +67,33 @@ pub(crate) fn assembly_specimens() -> [(&'static str, &'static [u8]); 12] {
 
 /// Component files by name, each with its identity.
 #[derive(Debug)]
-pub(crate) struct Files(Vec<(&'static str, &'static [u8])>);
+pub(crate) struct Files(Vec<(&'static str, std::borrow::Cow<'static, [u8]>)>);
 
 impl Files {
     /// The committed files of the specimens: the parts and the assemblies that
     /// other assemblies place.
     pub(crate) fn corpus() -> Self {
         Self(vec![
-            ("asm_box.AD_PRT", ASM_BOX),
-            ("asm_cylinder.AD_PRT", ASM_CYLINDER),
-            ("asm_two.AD_ASM", ASM_TWO),
-            ("asm_repeat.AD_ASM", ASM_REPEAT),
-            ("asm_nested.AD_ASM", ASM_NESTED),
-            ("P01a.AD_PRT", P01A),
-            ("P03a.AD_PRT", P03A),
-            ("P16a.AD_PRT", P16A),
+            ("asm_box.AD_PRT", ASM_BOX.into()),
+            ("asm_cylinder.AD_PRT", ASM_CYLINDER.into()),
+            ("asm_two.AD_ASM", ASM_TWO.into()),
+            ("asm_repeat.AD_ASM", ASM_REPEAT.into()),
+            ("asm_nested.AD_ASM", ASM_NESTED.into()),
+            ("P01a.AD_PRT", P01A.into()),
+            ("P03a.AD_PRT", P03A.into()),
+            ("P16a.AD_PRT", P16A.into()),
         ])
+    }
+
+    /// The same files with the file `name` replaced by `bytes`.
+    pub(crate) fn replacing(mut self, name: &str, bytes: Vec<u8>) -> Self {
+        let entry = self
+            .0
+            .iter_mut()
+            .find(|(entry, _)| *entry == name)
+            .expect("a committed file");
+        entry.1 = bytes.into();
+        self
     }
 }
 
@@ -594,8 +605,8 @@ fn components_that_are_not_available_stay_external() {
 #[test]
 fn a_component_that_does_not_decode_stays_external() {
     let files = Files(vec![
-        ("asm_box.AD_PRT", ASM_BOX),
-        ("asm_cylinder.AD_PRT", &ASM_TWO[..64]),
+        ("asm_box.AD_PRT", ASM_BOX.into()),
+        ("asm_cylinder.AD_PRT", ASM_TWO[..64].into()),
     ]);
     let result = decode_with(ASM_TWO, &files);
     assert_valid(&result, "asm_two with a truncated component");
