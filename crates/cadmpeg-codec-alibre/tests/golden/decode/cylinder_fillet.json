@@ -385,7 +385,52 @@
                         "alibre:topology-signature:#0"
                       ],
                       "picks": {
-                        "kind": "unread"
+                        "kind": "named",
+                        "value": [
+                          {
+                            "native": {
+                              "codec": "alibre",
+                              "value": {
+                                "kind": "text",
+                                "value": "#0"
+                              }
+                            },
+                            "target": {
+                              "kind": "entity",
+                              "value": {
+                                "kind": "bounded",
+                                "value": {
+                                  "ends": [],
+                                  "faces": [
+                                    {
+                                      "kind": "generated",
+                                      "value": {
+                                        "feature": "alibre:step:feature#164",
+                                        "kind": "face",
+                                        "role": {
+                                          "kind": "other",
+                                          "value": "alibre:BF"
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "kind": "generated",
+                                      "value": {
+                                        "feature": "alibre:step:feature#164",
+                                        "index": 1,
+                                        "kind": "face",
+                                        "role": {
+                                          "kind": "other",
+                                          "value": "alibre:LF"
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        ]
                       }
                     },
                     "hold": [
@@ -412,7 +457,87 @@
           "name": "F1"
         }
       ],
-      "names": [],
+      "names": [
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#12"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#164",
+                "kind": "face",
+                "role": {
+                  "kind": "other",
+                  "value": "alibre:BF"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#2"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#20"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#164",
+                "kind": "face",
+                "role": {
+                  "kind": "other",
+                  "value": "alibre:FF"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#1"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#7"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#164",
+                "index": 1,
+                "kind": "face",
+                "role": {
+                  "kind": "other",
+                  "value": "alibre:LF"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#0"
+              }
+            }
+          }
+        ]
+      ],
       "parameters": [
         {
           "definition": {
@@ -2186,7 +2311,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, AUTOGRAPH_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -2211,18 +2336,6 @@
           }
         },
         "message": "state E1 holds a dimension annotation, which the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.edge-selection-unresolved",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "state F1 selects its edges by topology signature, which names no edge of the body",
         "severity": "warning"
       },
       {
@@ -2609,7 +2722,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "501a6bd3d78716ebddf7482fe1ab54272c30daaaaa3eda259189af05c9867534",
+    "content_digest": "d70fa580a21e14142b92f140e111e76680858041855fa0f7d34a86c8b5f496a8",
     "decode_digest": "a2d5b839460a8e33cd680fe58d5c48a436e6d3964538a51edb591f83bb6725ee",
     "file_digests": {},
     "retained_records": {},
