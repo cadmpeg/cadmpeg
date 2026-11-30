@@ -32,6 +32,7 @@ pub struct Inspected {
 
 /// Why [`resolve_and_inspect_with`] produced no summary.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum InspectError {
     /// Typed failure acquiring or probing input before codec selection.
     #[error(transparent)]

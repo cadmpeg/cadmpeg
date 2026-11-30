@@ -60,7 +60,7 @@ fn a_dimension_only_a_pmi_record_states_is_a_parameter_of_its_feature() {
             .map(cadmpeg_core::text::NonBlankString::as_str),
         Some("D1")
     );
-    assert_eq!(parameter.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(parameter.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     let Some(ParameterValue::Number(value)) = &parameter.value else {
         panic!("a length value: {parameter:#?}");
     };

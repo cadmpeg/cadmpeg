@@ -813,7 +813,7 @@ fn a_record_past_the_expression_bound_is_given_up() {
         owner: None,
         position: None,
         name: None,
-        kind: crate::design::units::ValueKind::Text,
+        kind: Some(crate::design::units::ValueKind::Text),
         unit: None,
         definition: ParameterDefinition::Expression(crate::design::expr::Expression::Neutral(
             shallow.clone(),
@@ -845,9 +845,9 @@ fn a_record_past_the_expression_bound_is_given_up() {
 
     assert_eq!(codes(&read.report), ["decode/record.undecoded"]);
     let mut expected = ir.design.parameters;
-    expected[0].kind = crate::design::units::ValueKind::Native(
+    expected[0].kind = Some(crate::design::units::ValueKind::Native(
         cadmpeg_core::text::NonBlankString::new("cadir:unread").unwrap(),
-    );
+    ));
     expected[0].definition =
         ParameterDefinition::Expression(crate::design::expr::Expression::Source {
             dialect: crate::design::expr::ExpressionDialect::Native(

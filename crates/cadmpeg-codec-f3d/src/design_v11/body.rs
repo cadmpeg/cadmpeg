@@ -188,7 +188,7 @@ impl<'a> Source<'a> {
 
     /// The parameters of `kind` that the feature owns.
     fn owned_parameters(&self, kind: &ValueKind) -> impl Iterator<Item = &'a DesignParameter> + '_ {
-        let kind = kind.clone();
+        let kind = Some(kind.clone());
         self.own_parameters()
             .filter(move |parameter| parameter.kind == kind)
     }

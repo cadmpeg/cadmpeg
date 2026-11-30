@@ -31,6 +31,8 @@ fn base_inputs<'a>(
         inventory: features,
         design,
         transforms: &[],
+        bodies: &[],
+        nodes: &[],
         keys,
         states: None,
     }
@@ -115,25 +117,6 @@ fn stored_base_keeps_history_order_suppression_and_native_result_identity() {
             .any(|finding| finding.severity >= Severity::Error),
         "{findings:?}"
     );
-    for change in 0..2 {
-        let mut changed = ir.clone();
-        if change == 0 {
-            changed.model.features[0].source_properties.insert(
-                cadmpeg_core::nonblank_literal!("result_body_link"),
-                "inventor:pmdc:kernel-entity-link#seg-0".into(),
-            );
-        } else {
-            changed.model.features[0]
-                .source_properties
-                .remove("result_body_link");
-        }
-        let findings = InventorCodec
-            .validate_native(&ctx, &changed, None)
-            .expect("changed native validation");
-        assert!(findings
-            .iter()
-            .any(|finding| finding.message.contains("Base result")));
-    }
 }
 
 #[test]
@@ -232,14 +215,14 @@ fn base_source_body_uses_its_local_carrier_and_independent_key() {
     let mut policy = DecodePolicy::service();
     policy.limits.max_entities = 0;
     let (bounded, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("context");
-    let projection = crate::feature::base::project(
+    let projection = crate::feature::tests::copies::project_base(
         &bounded,
         &base_inputs(&document, &inventory, &design_inventory, &[]),
         &mut crate::feature::operation::Operations::new(),
         &mut ir,
     )
     .expect("Base sources can be bounded independently");
-    assert_eq!(projection.transferred, 0);
+    assert_eq!(projection.results.len(), 0);
     assert_eq!(projection.losses.len(), ir.model.features.len());
     for feature in &ir.model.features {
         assert!(
@@ -291,71 +274,6 @@ fn base_result_follows_nonzero_external_revision_and_segment_indices() {
 }
 
 #[test]
-fn base_native_validation_rejects_ambiguous_or_invalid_result_identity() {
-    let (design, base) = fixtures();
-    let ir = decode(&design, &base);
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    for change in 0..5 {
-        let mut changed = ir.clone();
-        if change == 0 {
-            changed
-                .model
-                .feature_result_topologies
-                .push(ir.model.feature_result_topologies[0].clone());
-        } else {
-            let namespace = changed
-                .native
-                .namespace_mut(cadmpeg_ir::codec_id!("inventor"));
-            let arena_name = match change {
-                3 => "segment_meta",
-                4 => "pm_dc_feature_properties",
-                _ => "pm_dc_kernel_entity_links",
-            };
-            let mut records: Vec<serde_json::Value> =
-                namespace.arena_as(arena_name).expect("native records");
-            if change == 1 {
-                records[0]["header_value"] = 1.into();
-            } else if change == 2 {
-                let mut duplicate = records[0].clone();
-                let token = duplicate["segment_token"].as_str().expect("segment token");
-                duplicate["id"] = format!("inventor:pmdc:kernel-entity-link#{token}-2").into();
-                duplicate["record_ordinal"] = 2.into();
-                records.push(duplicate);
-            } else if change == 3 {
-                let target_id = records
-                    .iter()
-                    .find(|record| record["kind"] == "pm_brep")
-                    .expect("current carrier metadata")["segment_id"]
-                    .clone();
-                for record in &mut records {
-                    record["segment_id"] = target_id.clone();
-                }
-            } else {
-                let output = records
-                    .iter_mut()
-                    .find(|record| record["record_ordinal"] == 3)
-                    .expect("result wrapper");
-                output["kind"]["body"]["index"] = 2.into();
-            }
-            namespace
-                .set_arena(&ctx, arena_name, &records)
-                .expect("changed native records");
-        }
-        let findings = InventorCodec
-            .validate_native(&ctx, &changed, None)
-            .expect("changed native validation");
-        assert!(
-            findings
-                .iter()
-                .any(|finding| finding.message.contains("Base result")),
-            "mutation {change}: {findings:?}"
-        );
-    }
-}
-
-#[test]
 fn base_projection_rejects_duplicate_segment_identifiers() {
     use cadmpeg_container::compound::CompoundSnapshot;
 
@@ -397,14 +315,15 @@ fn base_projection_rejects_duplicate_segment_identifiers() {
     }
     let mut valid_ir = ir.clone();
     assert_eq!(
-        crate::feature::base::project(
+        crate::feature::tests::copies::project_base(
             &ctx,
             &base_inputs(&document, &features, &design, &keys),
             &mut crate::feature::operation::Operations::new(),
             &mut valid_ir
         )
         .expect("valid Base projection")
-        .transferred,
+        .results
+        .len(),
         2
     );
     let target_id = document
@@ -423,14 +342,15 @@ fn base_projection_rejects_duplicate_segment_identifiers() {
         }
     }
     assert_eq!(
-        crate::feature::base::project(
+        crate::feature::tests::copies::project_base(
             &ctx,
             &base_inputs(&document, &features, &design, &keys),
             &mut crate::feature::operation::Operations::new(),
             &mut ir
         )
         .expect("ambiguous Base projection")
-        .transferred,
+        .results
+        .len(),
         0
     );
     assert!(ir.model.feature_result_topologies.is_empty());

@@ -101,7 +101,7 @@ fn blank_parameter(key: u32) -> DesignParameter {
         owner: None,
         position: None,
         name: Some(NonBlankString::new(format!("p{key}")).unwrap()),
-        kind: ValueKind::Quantity(Quantity::LENGTH),
+        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
         unit: None,
         definition: ParameterDefinition::Driven,
         value: None,
@@ -274,7 +274,6 @@ fn machined() -> CadIr {
             parse("$0 * 3", &[ParamRef::Design(design_ref(1))], &[]).unwrap(),
         ))),
         value: Some(ParameterValue::Number(real(30.0))),
-        native_ref: None,
     }];
     process.toolpaths = (1..=4).map(|key| toolpath(key, key)).collect();
     process.states = (1..=4)
