@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::ops::shared::{Law, Limit, Span};
+use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
 use cadmpeg_ir::design::ops::swept::{
     DraftNeutral, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, Revolve, ScalingLaw,
     SpineLimits, Sweep, SweepControls, SweepOrientation, SweepSection,
@@ -57,6 +58,8 @@ pub(super) struct Context<'c, 'a> {
     /// The parameter each feature owns for an input, by the feature and the
     /// input's `FeatureScript` role.
     pub(super) owned: &'c std::collections::BTreeMap<(&'c str, &'c str), &'c ParameterId>,
+    /// The sketch entities the design states.
+    pub(super) curves: &'c [SketchEntity<Planar>],
     /// The sketch arrangements built so far.
     pub(super) arrangements: &'c cadmpeg_ir::design::regions::Arrangements,
     pub(super) topology: &'c crate::reader::topology::Inputs<'a>,

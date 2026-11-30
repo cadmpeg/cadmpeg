@@ -7,25 +7,23 @@ use cadmpeg_ir::design::selection::{
     Anchor, BoundaryUse, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, Selection, SetSelection, SketchRegion, Witness,
 };
-use cadmpeg_ir::features::profiles::SketchProfileBoundaryUse;
-use cadmpeg_ir::features::selections::NonEmptyMembers;
-use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId};
+use cadmpeg_ir::sketches::SketchEntityId;
 
 use super::Projected;
 
 use cadmpeg_ir::design::regions;
 
 use crate::feature::edge_selection::geometry::EdgeGeometry;
-use crate::feature::maps::{BodyDecision, BodyOperand, BoundaryPiece, ProfileRead, RegionRead};
+use crate::feature::maps::{BodyDecision, BodyOperand, ProfileRead, RegionRead};
 use crate::feature::operation::operands::{EdgeRead, FaceRead};
-use crate::sketch::read::ReadSketch;
+use crate::sketch::read::{ReadEntity, ReadSketch};
 
 /// The sketches read from the part and their entities, and the arrangements
 /// built from them so far. Without a cache, each use builds its own.
 #[derive(Clone, Copy, Default)]
 pub(super) struct SketchData<'a> {
     pub(super) sketches: &'a [ReadSketch],
-    pub(super) entities: &'a [SketchEntity],
+    pub(super) entities: &'a [ReadEntity],
     pub(super) arrangements: Option<&'a regions::Arrangements>,
 }
 
@@ -238,14 +236,6 @@ fn boundary_of(ids: &[SketchEntityId]) -> Vec<BoundaryUse> {
         .collect()
 }
 
-fn piece_use(piece: &BoundaryPiece) -> SketchProfileBoundaryUse {
-    SketchProfileBoundaryUse {
-        entity: piece.entity.clone(),
-        parameter_range: piece.parameter_range,
-        reversed: piece.reversed,
-    }
-}
-
 pub(super) fn state_profile(
     read: Option<&ProfileRead>,
     data: SketchData<'_>,
@@ -284,19 +274,9 @@ pub(super) fn state_profile(
                             Some(built) => built,
                             None => arrangement.insert(data.arrangement(sketch)?),
                         };
-                        let outer = outer.iter().map(piece_use).collect::<Vec<_>>();
-                        let holes = holes
-                            .iter()
-                            .map(|ring| {
-                                NonEmptyMembers::try_from(
-                                    ring.iter().map(piece_use).collect::<Vec<_>>(),
-                                )
-                                .map_err(|_| "a trimmed hole is empty")
-                            })
-                            .collect::<Projected<Vec<_>>>()?;
                         picked(PickTarget::SketchRegion {
                             sketch: sketch.clone(),
-                            region: built.region(&outer, &holes)?,
+                            region: built.region(outer, holes)?,
                         })
                     }
                 });

@@ -28,14 +28,15 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_test_support::solids::{closed_edge, solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RADIUS};
 
-use super::super::super::extrude::profile::{profile, LoopEntry, ProfileLoop};
+use super::super::super::extrude::profile::{LoopEntry, ProfileLoop};
 use super::super::super::sketch::{CurveGeometry, PlannedCurve, PlannedSketch};
 use super::super::roster::segment;
 use super::super::sketch::{feature_id, frame, picked, point2, principal, sketch_id, Source};
 use super::super::{loss, neutral, number, parameter_id, write, write_bytes};
+use super::NESTED_MEET;
 use super::{
-    blind, decoded_extrude, entry, kinds, planned, reference_at, sketch_and_extrude_of, square,
-    u32_at, u64_at, SIDE, TOLERANCE,
+    blind, decoded_extrude, entry, kinds, loops, planned, reference_at, sketch_and_extrude_of,
+    square, u32_at, u64_at, CONTACT, SIDE, TOLERANCE,
 };
 
 /// `lines` (see [`planned`]) then one circle per `(center, radius)`, in cm.
@@ -80,12 +81,12 @@ fn a_tube_profile_is_one_region_with_one_hole() {
     let sketch = sketch_id("tube");
     let outer_first = with_circles(&id, &sketch, &[], &[([0.0, 0.0], 2.0), ([0.0, 0.0], 1.0)]);
     assert_eq!(
-        profile(&outer_first, TOLERANCE),
+        loops(&outer_first),
         Ok(vec![exterior(vec![entry(0, false)]), hole(1)])
     );
     let inner_first = with_circles(&id, &sketch, &[], &[([0.0, 0.0], 1.0), ([0.0, 0.0], 2.0)]);
     assert_eq!(
-        profile(&inner_first, TOLERANCE),
+        loops(&inner_first),
         Ok(vec![exterior(vec![entry(1, false)]), hole(0)])
     );
     assert_eq!(hole(0).entries[0].traversal_flag(), 1);
@@ -103,7 +104,7 @@ fn a_square_with_a_round_hole_runs_the_walk_then_the_hole() {
         &[([2.0, 2.0], 1.0)],
     );
     assert_eq!(
-        profile(&plate, TOLERANCE),
+        loops(&plate),
         Ok(vec![
             exterior(vec![
                 entry(3, false),
@@ -127,7 +128,7 @@ fn a_circle_with_two_holes_stores_the_holes_in_curve_order() {
         &[([1.5, 0.0], 0.5), ([0.0, 0.0], 3.0), ([-1.5, 0.0], 0.5)],
     );
     assert_eq!(
-        profile(&disc, TOLERANCE),
+        loops(&disc),
         Ok(vec![exterior(vec![entry(1, false)]), hole(0), hole(2)])
     );
 }
@@ -150,7 +151,7 @@ fn profiles_outside_one_region_are_refused() {
                 &[],
                 &[([0.0, 0.0], 3.0), ([0.0, 0.0], 2.0), ([0.0, 0.0], 1.0)],
             ),
-            "its profile has a loop inside a hole",
+            "its profile has several regions",
         ),
         (
             with_circles(&id, &sketch, &square[..3], &[]),
@@ -158,11 +159,11 @@ fn profiles_outside_one_region_are_refused() {
         ),
         (
             with_circles(&id, &sketch, &[], &[]),
-            "its profile has no curves",
+            "its profile is not closed",
         ),
     ];
     for (sketch, reason) in &cases {
-        assert_eq!(profile(sketch, TOLERANCE), Err(*reason));
+        assert_eq!(loops(sketch), Err(*reason));
     }
 }
 
@@ -171,82 +172,51 @@ fn profiles_outside_one_region_are_refused() {
 /// describe it.
 #[test]
 fn loops_that_cross_or_touch_are_refused() {
+    const MEET: &str = "loops of its profile meet";
+    const PIECE: &str = "its profile holds a piece of a sketch curve";
+    const SEVERAL: &str = "its profile has several regions";
+    const TWICE: &str = "its sketch draws a curve of its profile twice";
     let id = feature_id("meet");
     let sketch = sketch_id("meet");
     let (a, b, c, d) = ([-5.0, -5.0], [5.0, -5.0], [5.0, 5.0], [-5.0, 5.0]);
     let square = [(a, b), (b, c), (c, d), (d, a)];
     let outer = ([0.0, 0.0], 10.0);
-    let holes_meet = [
+    let round = |circles: &[([f64; 2], f64)]| with_circles(&id, &sketch, &[], circles);
+    let squared = |circles: &[([f64; 2], f64)]| with_circles(&id, &sketch, &square, circles);
+    let cases = [
         // Two holes that cross.
-        with_circles(
-            &id,
-            &sketch,
-            &[],
-            &[outer, ([-1.0, 0.0], 2.0), ([1.0, 0.0], 2.0)],
+        (
+            round(&[outer, ([-1.0, 0.0], 2.0), ([1.0, 0.0], 2.0)]),
+            PIECE,
         ),
         // Two holes that touch.
-        with_circles(
-            &id,
-            &sketch,
-            &[],
-            &[outer, ([-2.0, 0.0], 2.0), ([2.0, 0.0], 2.0)],
-        ),
+        (round(&[outer, ([-2.0, 0.0], 2.0), ([2.0, 0.0], 2.0)]), MEET),
         // Two holes that touch within the tolerance.
-        with_circles(
-            &id,
-            &sketch,
-            &[],
-            &[
-                outer,
-                ([-2.0, 0.0], 2.0),
-                ([2.0 + TOLERANCE / 2.0, 0.0], 2.0),
-            ],
+        (
+            round(&[outer, ([-2.0, 0.0], 2.0), ([2.0 + CONTACT / 2.0, 0.0], 2.0)]),
+            MEET,
         ),
         // The same hole twice.
-        with_circles(
-            &id,
-            &sketch,
-            &[],
-            &[outer, ([1.0, 0.0], 2.0), ([1.0, 0.0], 2.0)],
-        ),
+        (round(&[outer, ([1.0, 0.0], 2.0), ([1.0, 0.0], 2.0)]), TWICE),
         // Two holes of a square that cross.
-        with_circles(
-            &id,
-            &sketch,
-            &square,
-            &[([-1.0, 0.0], 2.0), ([1.0, 0.0], 2.0)],
-        ),
-    ];
-    let loops_meet = [
-        // A hole that touches the outer circle from inside.
-        with_circles(&id, &sketch, &[], &[([0.0, 0.0], 5.0), ([3.0, 0.0], 2.0)]),
+        (squared(&[([-1.0, 0.0], 2.0), ([1.0, 0.0], 2.0)]), PIECE),
+        // A circle that touches the outer circle from inside.
+        (round(&[([0.0, 0.0], 5.0), ([3.0, 0.0], 2.0)]), NESTED_MEET),
         // A hole closer to the outer circle than the tolerance.
-        with_circles(
-            &id,
-            &sketch,
-            &[],
-            &[([0.0, 0.0], 5.0), ([3.0 - TOLERANCE / 2.0, 0.0], 2.0)],
+        (
+            round(&[([0.0, 0.0], 5.0), ([3.0 - CONTACT / 2.0, 0.0], 2.0)]),
+            NESTED_MEET,
         ),
         // A hole that crosses the outer circle.
-        with_circles(&id, &sketch, &[], &[([0.0, 0.0], 2.0), ([1.5, 0.0], 1.0)]),
+        (round(&[([0.0, 0.0], 2.0), ([1.5, 0.0], 1.0)]), SEVERAL),
         // A hole that touches an edge of the square.
-        with_circles(&id, &sketch, &square, &[([3.0, 0.0], 2.0)]),
+        (squared(&[([3.0, 0.0], 2.0)]), NESTED_MEET),
         // A hole that crosses an edge of the square.
-        with_circles(&id, &sketch, &square, &[([4.0, 0.0], 2.0)]),
+        (squared(&[([4.0, 0.0], 2.0)]), SEVERAL),
     ];
-    let refusals = |cases: &[PlannedSketch<'_>]| {
-        cases
-            .iter()
-            .map(|case| profile(case, TOLERANCE))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        (refusals(&holes_meet), refusals(&loops_meet)),
-        (
-            vec![Err("holes of its profile meet"); holes_meet.len()],
-            vec![Err("loops of its profile meet"); loops_meet.len()]
-        )
-    );
+    for (index, (case, reason)) in cases.iter().enumerate() {
+        assert_eq!(loops(case), Err(*reason), "case {index}");
+    }
 }
 
 pub(super) fn mint<T>(mint: fn(String) -> Result<T, IdentityError>, kind: &str, key: &str) -> T {

@@ -568,6 +568,9 @@ pub(super) fn losses(
             "records 193, 215, 219 to 222 (the second Body owner and the parameter-side records of the import roster, kept where f3d-open-items.md DR-916 states the presentation owner as the result body's only presentation record)".to_owned(),
         ]);
     }
+    if plan.open_curve {
+        entries.push(super::swept::open_curve_entry(records.selection.regions));
+    }
     let arcs = plan.profile.iter().any(|profile_loop| {
         profile_loop.entries.iter().any(|entry| {
             ctx.sketches
