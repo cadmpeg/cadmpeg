@@ -73,7 +73,7 @@ macro_rules! test_ctx {
         let $ctx = cadmpeg_core::decode::DecodeContext::new(
             &arena,
             &cadmpeg_core::decode::DecodePolicy::default(),
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
         );
     };
 }

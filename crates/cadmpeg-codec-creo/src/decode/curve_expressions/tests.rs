@@ -22,7 +22,8 @@ fn curve_expression_frame_admits_only_finite_local_origin() {
         crate::decode::with_service_context(|ctx| crate::curve::expression_helix(ctx, &record))
             .expect("decode the expression helix")
             .expect("affine helix");
-    assert!(super::curve_expression_helix_definition(&record, &helix).is_some());
+    let frame = super::curve_expression_frame(&record).expect("orthogonal frame");
+    assert!(super::curve_expression_helix_definition(frame, &helix).is_some());
 }
 
 #[test]

@@ -19,7 +19,7 @@ use crate::design::ops::datum::DatumElement;
 use crate::design::refs::{EntityRef, Member, Position};
 use crate::design::selection::{
     Anchor, DatumPart, DefinitionRef, OccurrencePath, PickContext, PickDomain, PickTarget, Picked,
-    SelectionRule, StepRef,
+    SelectionRule, SetSelection, StepRef,
 };
 use crate::features::ConfigurationId;
 use crate::ids::ProductDefinitionId;
@@ -84,6 +84,24 @@ pub(super) fn check<'a>(
                 check_witness_body(ctx, document, site.holder.record(), pick, findings)?;
             }
         }
+    }
+    for publication in &index.records.ir.design.publications {
+        let site = Site {
+            holder: Holder::Record {
+                record: publication.id.as_str(),
+                scope: Some(&publication.scope),
+            },
+            anchor: &Anchor::Current,
+            owner: Some(&publication.scope),
+        };
+        check_pick(index, matchers, site, &publication.target, moved, findings);
+        check_witness_body(
+            ctx,
+            document,
+            publication.id.as_str(),
+            &publication.target,
+            findings,
+        )?;
     }
     for evaluation in &index.records.ir.design.evaluations {
         for path in evaluation
@@ -452,6 +470,189 @@ fn check_pick<'a>(
     }
 }
 
+/// A pick of a process record with no context, which resolves in its
+/// setup's scope (§5.8, part 7).
+pub(in crate::validate) struct ProcessPick<'a> {
+    pub(in crate::validate) record: &'a str,
+    pub(in crate::validate) scope: &'a ProductDefinitionId,
+    pub(in crate::validate) anchor: &'a Anchor,
+    pub(in crate::validate) pick: &'a Picked,
+    pub(in crate::validate) workpieces: Vec<(&'a str, &'a crate::design::selection::SetSelection)>,
+}
+
+/// The bodies `selection` names in `scope`, where every anchored state
+/// resolves it to one set of bodies. `None` where the selection is unread,
+/// anchored `input` or `native`, names anything other than bodies, or the
+/// states disagree: the caller then checks nothing about it.
+pub(in crate::validate) fn selected_bodies<'a>(
+    index: &DesignIndex<'a>,
+    matchers: &Matchers<'a>,
+    scope: &ProductDefinitionId,
+    selection: &SetSelection,
+) -> Option<BTreeSet<&'a str>> {
+    use crate::design::selection::Picks;
+    if matches!(selection.at, Anchor::Input | Anchor::Native(_)) {
+        return None;
+    }
+    let selected = match &selection.picks {
+        Picks::Named(picks) => picks.as_slice(),
+        Picks::Rule {
+            resolved: Some(picks),
+            ..
+        } => picks.as_slice(),
+        _ => return None,
+    };
+    let site = Site {
+        holder: Holder::Record {
+            record: "",
+            scope: Some(scope),
+        },
+        anchor: &selection.at,
+        owner: Some(scope),
+    };
+    let mut found = None;
+    for state in anchored_states(index, matchers.states(), site) {
+        let matcher = matchers.get(&state)?;
+        let topology = matcher.topology()?;
+        let candidate =
+            selected
+                .iter()
+                .try_fold(BTreeSet::new(), |mut bodies: BTreeSet<&'a str>, pick| {
+                    if pick.context.is_some() {
+                        return None;
+                    }
+                    let ids: Vec<&str> = match &pick.resolved {
+                        Some(resolved) => resolved.iter().map(EntityRef::id).collect(),
+                        None => match &pick.target {
+                            PickTarget::Entity(name) => {
+                                let matches = matcher.matched(name);
+                                if matches.is_empty() {
+                                    return None;
+                                }
+                                matches.into_iter().collect()
+                            }
+                            _ => return None,
+                        },
+                    };
+                    for id in ids {
+                        let (key, _) = topology.bodies.get_key_value(id)?;
+                        bodies.insert(*key);
+                    }
+                    Some(bodies)
+                })?;
+        if found.as_ref().is_some_and(|bodies| *bodies != candidate) {
+            return None;
+        }
+        found = Some(candidate);
+    }
+    found
+}
+
+/// Whether `id` is a body in `bodies`, or a face, edge, vertex, surface, or
+/// curve of one. `None` where the state does not hold `id` as one of those.
+fn of_workpiece(
+    topology: &super::matching::StateTopology<'_>,
+    bodies: &BTreeSet<&str>,
+    id: &str,
+) -> Option<bool> {
+    if topology.bodies.contains_key(id) {
+        return Some(bodies.contains(id));
+    }
+    if topology.faces.contains_key(id) {
+        return topology
+            .face_body(id)
+            .map(|body| bodies.contains(body.id.as_str()));
+    }
+    if topology.edges.contains_key(id) {
+        let owners = topology.edge_bodies(id);
+        return (!owners.is_empty()).then(|| owners.iter().any(|body| bodies.contains(body)));
+    }
+    if topology.vertices.contains_key(id) {
+        let owners = topology.vertex_bodies(id);
+        return (!owners.is_empty()).then(|| owners.iter().any(|body| bodies.contains(body)));
+    }
+    if topology.surfaces.contains_key(id) {
+        return Some(topology.faces.values().any(|face| {
+            face.surface.as_str() == id
+                && topology
+                    .face_body(face.id.as_str())
+                    .is_some_and(|body| bodies.contains(body.id.as_str()))
+        }));
+    }
+    if topology.curves.contains_key(id) {
+        return Some(topology.edges.values().any(|edge| {
+            edge.curve().is_some_and(|curve| curve.as_str() == id)
+                && topology
+                    .edge_bodies(edge.id.as_str())
+                    .iter()
+                    .any(|body| bodies.contains(body))
+        }));
+    }
+    None
+}
+
+/// Each process pick resolves in its anchored state by the matching rule
+/// of §5.7, as a design pick does: a `Current` pick in the current geometry
+/// of its setup's scope (§5.8).
+pub(in crate::validate) fn check_process_picks<'a>(
+    index: &DesignIndex<'a>,
+    matchers: &Matchers<'a>,
+    picks: &[ProcessPick<'_>],
+    findings: &mut Vec<Finding>,
+) {
+    for pick in picks {
+        let site = Site {
+            holder: Holder::Record {
+                record: pick.record,
+                scope: Some(pick.scope),
+            },
+            anchor: pick.anchor,
+            owner: Some(pick.scope),
+        };
+        check_anchored(index, matchers, site, pick.pick, findings);
+        for &(scope, workpiece) in &pick.workpieces {
+            if scope != pick.scope.as_str()
+                || matches!(pick.anchor, Anchor::Input | Anchor::Native(_))
+            {
+                continue;
+            }
+            let Some(bodies) = selected_bodies(index, matchers, pick.scope, workpiece) else {
+                continue;
+            };
+            for state in anchored_states(index, matchers.states(), site) {
+                let Some(matcher) = matchers.get(&state) else {
+                    continue;
+                };
+                let Some(topology) = matcher.topology() else {
+                    continue;
+                };
+                if !bodies.iter().all(|id| topology.bodies.contains_key(id)) {
+                    continue;
+                }
+                let candidates: Vec<&str> = match &pick.pick.resolved {
+                    Some(resolved) => resolved.iter().map(EntityRef::id).collect(),
+                    None => match &pick.pick.target {
+                        PickTarget::Entity(name) => matcher.matched(name).into_iter().collect(),
+                        _ => Vec::new(),
+                    },
+                };
+                for id in candidates {
+                    if of_workpiece(topology, &bodies, id) == Some(false) {
+                        super::error(
+                            findings,
+                            pick.record,
+                            crate::rule!(
+                                "design.process-pick-outside-workpiece",
+                                "a process pick resolves to {id}, outside its selected workpiece"
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A pick with no context resolves in each stored state its anchor names.
 fn check_anchored<'a>(
     index: &DesignIndex<'a>,
@@ -647,6 +848,7 @@ fn target_kind(target: &PickTarget) -> &'static str {
         PickTarget::ContainerResult(_) => "result's container",
         PickTarget::TemplateInput { .. } => "template instance",
         PickTarget::Component => "component",
+        PickTarget::Publication(_) => "publication",
     }
 }
 
@@ -669,6 +871,7 @@ fn target_exists(index: &DesignIndex<'_>, target: &PickTarget) -> bool {
         | PickTarget::TemplateInput {
             instance: feature, ..
         } => index.records.features.contains_key(feature.as_str()),
+        PickTarget::Publication(publication) => index.publications.contains(publication.as_str()),
         PickTarget::Native { within } => match within {
             None => true,
             Some(NativeOwner::Sketch(sketch)) => {
@@ -720,7 +923,7 @@ fn check_target_order<'a>(
     let Some(features) = features else {
         return;
     };
-    if features.contains(target) {
+    if features.contains(target) || index.names_own_sketch(site.holder, &pick.target) {
         return;
     }
     let at = site.holder.record();

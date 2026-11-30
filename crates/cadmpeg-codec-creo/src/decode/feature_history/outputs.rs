@@ -6,7 +6,7 @@ use super::super::uniqueness::{exactly_one, unique_feature_definition_for_transf
 use super::draft::feature_is_sheet_extrusion;
 use super::selections::{agreed_feature_geometry_ids, feature_edge_selection};
 use crate::container::ContainerScan;
-use crate::decode::feature_record::{FeatureRecord, RowParameter, RowValue};
+use crate::decode::feature_record::{FeatureRecord, GeneratedEntity, RowParameter, RowValue};
 use crate::decode::operation::Edges;
 use crate::decode::sketch_transfer::recipe::{
     admitted_feature_recipe, current_feature_operation, feature_recipe, feature_row_schema_classes,
@@ -569,10 +569,7 @@ pub(in super::super) fn feature_parameters(
         );
     }
     if unique_feature_revolution_extent(&scan.features.revolution_extents, feature_id).is_some() {
-        add(
-            "revolution_extent".to_owned(),
-            RowValue::Text("full_turn".to_owned()),
-        );
+        add("revolution_extent".to_owned(), RowValue::FullTurn);
     }
     for table in scan
         .features
@@ -580,20 +577,21 @@ pub(in super::super) fn feature_parameters(
         .iter()
         .filter(|table| table.feature_id == feature_id)
     {
-        for entry in &table.entries {
-            let Some(source_entity_id) = entry.source_entity_id() else {
-                continue;
-            };
+        let generated = table
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                Some(GeneratedEntity {
+                    entity: entry.entity_id,
+                    source: entry.source_entity_id()?,
+                    class: entry.class_id(),
+                })
+            })
+            .collect::<Vec<_>>();
+        if !generated.is_empty() {
             add(
-                format!(
-                    "generated_entity.{}.source_section_entity_id",
-                    entry.entity_id
-                ),
-                RowValue::Integer(source_entity_id),
-            );
-            add(
-                format!("generated_entity.{}.entry_class", entry.entity_id),
-                RowValue::Integer(entry.class_id()),
+                "generated_entities".to_owned(),
+                RowValue::Generated(generated),
             );
         }
     }
@@ -684,6 +682,20 @@ pub(in super::super) fn feature_reference_name<'a>(
     records
         .all(|candidate| candidate.name_bytes.as_slice() == record.name_bytes.as_slice())
         .then_some(record.name_bytes.as_slice())
+}
+
+/// Whether the file stores states of the feature and they agree on no
+/// operation.
+pub(in super::super) fn has_rejected_state(scan: &ContainerScan, feature_id: u32) -> bool {
+    let features = &scan.features;
+    features
+        .operation_states
+        .iter()
+        .any(|state| state.feature_id == feature_id)
+        && !features
+            .operations
+            .iter()
+            .any(|operation| operation.feature_id == feature_id)
 }
 
 pub(in super::super) fn owned_section_feature_id(

@@ -50,15 +50,15 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
     crate::test_support::with_decode_context(|ctx| {
         let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
         namespace
-            .set_arena(ctx, super::super::TIMELINES, &timelines)
+            .set_arena(ctx, "design_feature_timelines", &timelines)
             .unwrap();
         namespace
-            .set_arena(ctx, super::super::SCOPES, &[scope])
+            .set_arena(ctx, "design_parameter_scopes", &[scope])
             .unwrap();
         namespace
             .set_arena(
                 ctx,
-                super::super::HISTORIES,
+                crate::design_v11::records::HISTORIES,
                 &[cadmpeg_core::json!({"id": "f3d:BREP.test:asm-history#0"})],
             )
             .unwrap();

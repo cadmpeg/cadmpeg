@@ -3,7 +3,7 @@
 //! everything a geometry encoder reads.
 //!
 //! [`assert_geometry_agrees_with_full`] decodes every input at
-//! [`DecodeDepth::Full`] and at [`DecodeDepth::Geometry`] through the public
+//! [`DecodeDepth::Design`] and at [`DecodeDepth::Geometry`] through the public
 //! [`Codec::decode`] path and asserts that:
 //!
 //! - each document's scope holds every class its decode requested;
@@ -75,7 +75,7 @@ pub fn assert_geometry_agrees_with_full<N: AsRef<str>>(
         let name = name.as_ref();
         summary.inputs += 1;
         match (
-            decode(codec, bytes, DecodeDepth::Full),
+            decode(codec, bytes, DecodeDepth::Design),
             decode(codec, bytes, DecodeDepth::Geometry),
         ) {
             (Ok(full), Ok(geometry)) => {
@@ -147,7 +147,7 @@ pub fn assert_each_depth_records_its_scope(codec: &dyn Codec, bytes: &[u8]) {
         DecodeDepth::Container,
         DecodeDepth::Geometry,
         DecodeDepth::Design,
-        DecodeDepth::Full,
+        DecodeDepth::Design,
     ] {
         match decode(codec, bytes, depth) {
             Ok(result) => {
@@ -185,7 +185,10 @@ fn compare(
     geometry: &DecodeResult,
 ) -> Vec<String> {
     let mut failures = Vec::new();
-    for (requested, result) in [(DecodeDepth::Full, full), (DecodeDepth::Geometry, geometry)] {
+    for (requested, result) in [
+        (DecodeDepth::Design, full),
+        (DecodeDepth::Geometry, geometry),
+    ] {
         for class in result.ir().scope().missing_from(requested.scope()) {
             failures.push(format!(
                 "a {requested} request did not deliver the {class} class"
@@ -428,10 +431,13 @@ mod tests {
 
     /// Full decodes carry a design parameter; geometry decodes cut it.
     fn sound_cut(depth: DecodeDepth) -> Decoded {
-        if depth < DecodeDepth::Full {
+        if depth < DecodeDepth::Design {
             decoded(cube(), DecodeTransfer::at(DecodeDepth::Geometry, true))
         } else {
-            decoded(cube_with_parameter(), DecodeTransfer::full(true))
+            decoded(
+                cube_with_parameter(),
+                DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true),
+            )
         }
     }
 
@@ -455,7 +461,7 @@ mod tests {
     #[should_panic(expected = "the documents differ outside the design arenas at `/geometry")]
     fn a_cut_that_changes_a_model_arena_diverges() {
         fn changes_geometry(depth: DecodeDepth) -> Decoded {
-            if depth < DecodeDepth::Full {
+            if depth < DecodeDepth::Design {
                 decoded(
                     directed_subd_sum().expect("valid subd fixture"),
                     DecodeTransfer::at(DecodeDepth::Geometry, true),
@@ -487,7 +493,7 @@ mod tests {
     fn a_cut_that_adds_a_loss_diverges() {
         fn adds_a_loss(depth: DecodeDepth) -> Decoded {
             let mut decoded = sound_cut(depth);
-            if depth < DecodeDepth::Full {
+            if depth < DecodeDepth::Design {
                 decoded.body.losses.push(LossNote::new(
                     LossKind::shared(LossTaxonomy::TopologyNotTransferred),
                     "scripted",
@@ -502,7 +508,7 @@ mod tests {
     #[should_panic(expected = "a geometry request did not deliver the model class")]
     fn an_under_delivery_diverges() {
         fn delivers_container(depth: DecodeDepth) -> Decoded {
-            if depth < DecodeDepth::Full {
+            if depth < DecodeDepth::Design {
                 decoded(CadIr::empty(), DecodeTransfer::ContainerOnly {})
             } else {
                 sound_cut(depth)

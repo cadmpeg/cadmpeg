@@ -459,7 +459,7 @@ fn unheld_records(
                 of(Some(definition))
             }
             Meshed::Unresolved => Reach::Unowned,
-            Meshed::Body { .. } | Meshed::Pmi { .. } => return None,
+            Meshed::Body { .. } | Meshed::Presentation { .. } => return None,
         };
         Some((tessellation.id.as_str(), reach))
     });
