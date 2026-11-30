@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::feature::{PmDcFeaturePropertyKind as Kind, PmDcFeatureReferenceFamily as Family};
+use crate::test_support::records::records;
 use crate::test_support::sheet_metal::{list, property, reference, Fixture};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::features::selections::GeneratedEdgeRef;
-use cadmpeg_ir::features::FeatureContent;
+use cadmpeg_ir::features::selections::{EdgeSelection, GeneratedEdgeRef};
+use cadmpeg_ir::features::{FeatureContent, FeatureDefinition, FeatureOperation};
 
 #[test]
 fn paired_inputs_select_their_own_complete_independent_rows() {
@@ -92,7 +93,7 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
                 cadmpeg_ir::sketches::SketchId::mint("test:design:sketch#wall").expect("sketch"),
             ),
             thickness: values.thickness,
-            side: values.side,
+            side: values.side.arena(),
             attachment: selection.clone(),
         },
     );
@@ -104,8 +105,8 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
             plate: plate_id.clone(),
             attachment: selection,
             inside_radius: values.inside_radius,
-            relief: values.relief,
-            transition: values.transition,
+            relief: values.relief.arena(),
+            transition: crate::feature::operation::operands::transition_arena(values.transition),
         },
     );
     let sample = crate::feature::edge_selection::geometry::EdgeGeometry {
@@ -146,7 +147,8 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
         DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::service())
             .expect("context");
     let mut features = vec![plate, bend];
-    let inputs = project(&ctx, &mut features, &inventory).expect("inputs");
+    let mut operations = records(&features);
+    let inputs = project(&ctx, &mut features, &mut operations, &inventory).expect("inputs");
     assert_eq!(inputs.len(), 2);
     assert_eq!(inputs[0].input_of, plate_id);
     assert_eq!(inputs[1].input_of, bend_id);

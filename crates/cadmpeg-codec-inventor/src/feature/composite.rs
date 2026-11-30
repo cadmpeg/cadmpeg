@@ -425,8 +425,8 @@ pub(crate) struct Projection {
     pub(crate) losses: Vec<LossNote>,
     /// Result link identifiers with the current bodies they join.
     pub(crate) bodies: HashMap<String, BodyId>,
-    /// Stored-body joins recorded when a composite feature is admitted.
-    pub(crate) joins: Vec<super::maps::StoredJoin>,
+    /// The records of the composites, keyed by their feature record.
+    pub(crate) operations: super::operation::Operations,
 }
 
 /// Project every composite whose body join resolves as a stored-geometry
@@ -445,7 +445,7 @@ pub(crate) fn project(
         transferred: 0,
         losses: Vec::new(),
         bodies: HashMap::new(),
-        joins: Vec::new(),
+        operations: super::operation::Operations::new(),
     };
     if !inventory
         .labels
@@ -575,10 +575,13 @@ pub(crate) fn project(
             .map_err(CodecError::malformed)?;
         ctx.charge_entities(1, "project Inventor composite result identity")?;
         let owner_id = target.id.clone();
-        projection.joins.push(super::maps::StoredJoin {
-            feature: owner_id.clone(),
-            keys,
-        });
+        projection.operations.insert(
+            feature.id(),
+            super::operation::Operation::Stored {
+                keys,
+                bodies: Vec::new(),
+            },
+        );
         for (key, value) in [
             (
                 cadmpeg_core::nonblank_literal!("source_body_set"),

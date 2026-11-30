@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Browser work planes as datum-plane history features.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame;
 use cadmpeg_ir::features::selections::DistinctMembers;
@@ -13,7 +14,9 @@ use cadmpeg_ir::features::{
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::units::UnitVector3;
 
+use super::node::{Node, NodeKind};
 use super::{history_feature_id, PmDcFeatureLabel, PmDcWorkPlane};
 
 /// Unit-length and orthogonality bound of the stored in-plane axes.
@@ -42,6 +45,16 @@ pub(crate) fn frame(record: &PmDcWorkPlane) -> Option<FeatureDatumPlaneFrame> {
         .origin
         .map(|value| value.get() * CENTIMETRE_TO_MILLIMETRE);
     FeatureDatumPlaneFrame::new(Point3::new(origin[0], origin[1], origin[2]), u.cross(v), u)
+}
+
+/// The plane of a work-plane record, when its frame admits.
+pub(super) fn plane(record: &PmDcWorkPlane) -> Option<PlaneValue> {
+    let frame = frame(record)?;
+    Some(PlaneValue {
+        origin: frame.origin(),
+        normal: UnitVector3::normalized_nonzero(frame.normal().into())?,
+        x_axis: UnitVector3::normalized_nonzero(frame.u_axis().into())?,
+    })
 }
 
 /// The history feature of a browser work plane: a datum plane when its
@@ -81,20 +94,10 @@ pub(super) fn project(
 }
 
 /// One loss per history work plane that stays native.
-pub(crate) fn native_losses(planes: &[PmDcWorkPlane], features: &[Feature]) -> Vec<LossNote> {
-    let ids = planes.iter().map(PmDcWorkPlane::id).collect::<HashSet<_>>();
-    features
+pub(crate) fn native_losses(nodes: &[Node]) -> Vec<LossNote> {
+    nodes
         .iter()
-        .filter(|feature| {
-            feature
-                .native_ref
-                .as_ref()
-                .is_some_and(|native| ids.contains(native))
-                && matches!(
-                    feature.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::Native { .. })
-                )
-        })
+        .filter(|node| node.kind == NodeKind::WorkPlane(None))
         .map(|_| {
             crate::loss::InventorLossCode::FeatureWorkPlaneFrameNative.note(
                 "A work plane whose stored in-plane axes are not orthonormal remains a native history feature.",
