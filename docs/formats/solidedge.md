@@ -863,10 +863,71 @@ when they do not, and a wire body (type 2) when it holds only edges. Converting
 a closed construction body to a design body changes the role number from 96 to
 86 and leaves the body type 1.
 
+The `fields` list of the attribute holds one REAL_VALUES node of two values.
+The first value is a whole number, the body identifier. The second value is
+the entry ordinal of §12.2.
+
 The feature that creates a construction body is an object of class
 `CLSID_JMConstruction`. The object stays in the document when the body is
 converted to a design body, and a `JMBodyStateToggleAssocFunction` feature is
 added. The class of the object does not state the role of the body.
+
+### 12.2 Body entries of PartsLiteData
+
+The root stream `PartsLiteData` holds entries. An entry starts with the ASCII
+bytes `QQQQ` and the `u32` value 8. A body entry has this layout. All integers
+are little-endian.
+
+| Offset | Field |
+| ---: | --- |
+| 0 | ASCII `QQQQ` |
+| 4 | `u32` `8` |
+| 8 | `u32` flag word |
+| 12 | `u32` |
+| 16 | `u32` entry kind: `1` design body, `2` construction body |
+| 20 | `u32` body identifier |
+| 24 | `u32` entry ordinal |
+| 28 | `u32` name count `n` |
+| 32 | feature name: `n` UTF-16LE code units, ending with one NUL code unit |
+
+The entry kind agrees with the role number of §12.1: kind 1 for role number
+86 and kind 2 for role number 96. The body identifier equals the first value
+of the REAL_VALUES node of the body's role attribute. The entry ordinal equals
+the second value of that node. An entry of another kind, and an entry whose
+name does not fit in the stream, is not a body entry.
+
+Bit `0x0800` of the flag word is set while the body is displayed and clear
+while it is hidden. No other bit of the flag word changes with the display
+state. The state is the same for a construction body and for a design body.
+
+### 12.3 Body records of CLSID_JMPartOwner
+
+A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `c`, then `c`
+body records of 41 bytes each. A record whose byte 3 is `0x84` has this
+layout. All integers are little-endian.
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u8` display: `1` displayed, `0` hidden |
+| 1 | `u8` `0` |
+| 2 | `u8` kind: `1` design body, `2` construction body |
+| 3 | `u8` `0x84` |
+| 4 | `u32` with bit 31 set |
+| 8 | 8 zero bytes |
+| 16 | `u32` body identifier |
+| 20 | `u32` `0` |
+| 24 | `u8` `1` |
+| 25 | `u32` identifier of the feature object |
+| 29 | `u32` `1` |
+| 33 | `u32` identifier of the feature object, as at offset 25 |
+| 37 | `u32` entry ordinal |
+
+The body identifier and the entry ordinal equal those of the entry of §12.2
+with the same kind. The feature object is the object that created the body:
+of class `CLSID_JMConstruction` for kind 2 and of class `CLSID_JMPart` for
+kind 1. A document with `k` construction bodies holds `k` such objects. The
+display byte and bit `0x0800` of the flag word of the entry with the same body
+identifier hold the same state.
 
 ## 13. Document version declarations
 
