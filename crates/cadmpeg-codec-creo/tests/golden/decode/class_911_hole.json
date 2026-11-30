@@ -24,16 +24,53 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "hole",
               "value": {
-                "family": "hole",
                 "native_options": {},
-                "source_settings": {}
+                "positions": {
+                  "kind": "placed",
+                  "value": [
+                    {
+                      "after": [],
+                      "inputs": [
+                        {
+                          "reference": {
+                            "kind": "picks",
+                            "value": {
+                              "at": {
+                                "kind": "input"
+                              },
+                              "picks": {
+                                "kind": "unread"
+                              }
+                            }
+                          }
+                        }
+                      ],
+                      "resolved_in": {}
+                    }
+                  ]
+                },
+                "series": [],
+                "shape": {
+                  "kind": "bore"
+                },
+                "source_settings": {},
+                "targets": {
+                  "at": {
+                    "kind": "input"
+                  },
+                  "kind": "selected",
+                  "picks": {
+                    "kind": "unread"
+                  }
+                }
               }
             }
           },
           "id": "creo:model:feature#4",
-          "name": "Hole id 4"
+          "name": "Hole id 4",
+          "unstated": "members"
         }
       ],
       "names": [

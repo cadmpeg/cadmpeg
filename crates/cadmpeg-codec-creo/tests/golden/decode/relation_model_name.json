@@ -24,16 +24,42 @@
         {
           "definition": {
             "operation": {
-              "kind": "native",
+              "kind": "curve",
               "value": {
-                "kind": "creo:CurveFromEquation",
+                "definition": {
+                  "kind": "equation",
+                  "value": {
+                    "coordinates": {
+                      "kind": "native",
+                      "value": "creo:depdb:curve_expression#active-7-125"
+                    },
+                    "frame": {
+                      "after": [],
+                      "inputs": [
+                        {
+                          "reference": {
+                            "kind": "picks",
+                            "value": {
+                              "at": {
+                                "kind": "input"
+                              },
+                              "picks": {
+                                "kind": "unread"
+                              }
+                            }
+                          }
+                        }
+                      ],
+                      "resolved_in": {}
+                    }
+                  }
+                },
                 "native_options": {},
                 "source_settings": {}
               }
             }
           },
           "id": "creo:depdb:curve_expression_feature#7-125",
-          "name": "Curve Equation 7",
           "native_ref": "creo:depdb:curve_expression#active-7-125"
         }
       ],

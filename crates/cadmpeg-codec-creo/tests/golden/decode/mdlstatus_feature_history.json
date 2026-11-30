@@ -40,16 +40,39 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "fillet",
               "value": {
-                "family": "fillet",
+                "controls": {
+                  "corners": [],
+                  "limits": [],
+                  "transitions": []
+                },
                 "native_options": {},
+                "sets": [
+                  {
+                    "edges": {
+                      "at": {
+                        "kind": "input"
+                      },
+                      "picks": {
+                        "kind": "unread"
+                      }
+                    },
+                    "hold": [
+                      null,
+                      null
+                    ],
+                    "kind": "edges",
+                    "section": {}
+                  }
+                ],
                 "source_settings": {}
               }
             }
           },
           "id": "creo:model:feature#41",
-          "name": "Round id 41"
+          "name": "Round id 41",
+          "unstated": "members"
         },
         {
           "definition": {
@@ -68,9 +91,30 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "datum",
               "value": {
-                "family": "datum",
+                "element": {
+                  "kind": "plane",
+                  "value": {
+                    "after": [],
+                    "inputs": [
+                      {
+                        "reference": {
+                          "kind": "picks",
+                          "value": {
+                            "at": {
+                              "kind": "input"
+                            },
+                            "picks": {
+                              "kind": "unread"
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "resolved_in": {}
+                  }
+                },
                 "native_options": {},
                 "source_settings": {}
               }
@@ -82,16 +126,47 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "draft",
               "value": {
-                "family": "draft",
                 "native_options": {},
+                "neutral": {
+                  "after": [],
+                  "inputs": [
+                    {
+                      "reference": {
+                        "kind": "picks",
+                        "value": {
+                          "at": {
+                            "kind": "input"
+                          },
+                          "picks": {
+                            "kind": "unread"
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "resolved_in": {}
+                },
+                "sets": [
+                  {
+                    "faces": {
+                      "at": {
+                        "kind": "input"
+                      },
+                      "picks": {
+                        "kind": "unread"
+                      }
+                    }
+                  }
+                ],
                 "source_settings": {}
               }
             }
           },
           "id": "creo:model:feature#44",
-          "name": "Draft id 44"
+          "name": "Draft id 44",
+          "unstated": "members"
         },
         {
           "definition": {

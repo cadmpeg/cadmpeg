@@ -6932,6 +6932,50 @@ integers. `note_att` stores the attachment fields of a tolerance placement:
 named in its first occurrence, then `e3 [f0] [f7 <class>] <type> <attach_id>`.
 Attachment type `25` selects a surface. Type `5` selects a `dim_array` slot.
 
+### 8.10 Feature records in version 11
+
+A version 11 timeline lists the stored operations in their order. A feature
+that has `AllFeatur` rows and no stored operation follows the last operation
+whose row precedes its first row. A datum plane or geometry generator with
+neither a row nor an operation precedes them, and a curve relation, which
+names no feature, follows them.
+
+A class-926 feature owns the section its row holds. A section no class-926 row
+holds belongs to the one feature whose operation names it as its profile, else
+to the one feature its definition record names. A section that none of these
+places is the sketch of a feature without a name, in the unordered group
+`creo:model:sections#root`.
+
+A native operation has the kind `creo:<schema class>`. Without an established
+class the kind is the family of the stored display name, else `creo:feature`.
+The kinds `creo:annotations`, `creo:cross_sections`, `creo:solid_bodies`,
+`creo:surface_bodies`, `creo:merge`, and `creo:stored_geometry` are nodes and
+operations that the rows identify otherwise.
+
+The stored values that have no field in the operation are its native options
+under Rule N case (a). The options of a sketch feature are its sketch's. A name
+that occurs more than once has the list of its values in row order.
+
+| Native option | Value |
+|---|---|
+| `creo:parents` | The features the rows name as parents that precede the feature and that no other operand names. |
+| `creo:section` | The section the feature's definition record holds, where no operand of the operation names it. |
+| `creo:choice.<label>.<field>` | The value of a feature choice field. |
+| `creo:affected_geometry_ids`, `creo:affected_edge_ids`, `creo:affected_quilt_ids`, `creo:contour_ids`, `creo:strong_parent_feature_ids`, `creo:parent_feature_ids` | The id list of the row field. |
+| `creo:replay_affected_geometry_ids`, `creo:replay_affected_edge_ids` | The id lists of a replayed affected-id row. |
+| `creo:replay_geometry_extent`, `creo:replay_edge_extent` | `explicit`, or `inherited` where the row repeats the preceding list's length. |
+| `creo:surface_merge_replay_affected_geometry_ids`, `creo:surface_merge_replay_affected_edge_ids`, `creo:surface_merge_replay_affected_quilt_ids` | The id lists of a replayed surface-merge row. |
+| `creo:surface_merge_replay_geometry_extent`, `creo:surface_merge_replay_edge_extent`, `creo:surface_merge_replay_quilt_extent` | The extent of each list, as above. |
+| `creo:loop_restore.direction`, `creo:loop_restore.direction2` | The stored direction code. |
+| `creo:revolution_extent` | `full_turn`, where the operation states no angle. |
+| `creo:generated_entities` | For each entity table, its entries that name a section entity, each as the list of entity id, section entity id, and entry class. |
+| `creo:row_classes` | The schema classes of the feature's rows, where they establish none. |
+| `creo:faces` | The faces a surface merge names. |
+| `creo:bore_axes` | Each axis of a hole, as a point and a direction. |
+
+A parent that the stored order puts after the feature is not in `creo:parents`.
+`feature.parent-after-feature` reports it.
+
 ## 9. Assembly component table
 
 The second token of the `#UGC:2` header line is the model kind: `PART`,

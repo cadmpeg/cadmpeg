@@ -716,7 +716,7 @@ fn check_target_order<'a>(
     let Some(features) = features else {
         return;
     };
-    if features.contains(target) {
+    if features.contains(target) || index.names_own_sketch(site.holder, &pick.target) {
         return;
     }
     let at = site.holder.record();
