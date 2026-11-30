@@ -2577,7 +2577,8 @@ competing readings, including zero atoms inside a binary64 encoding, leave the
 witness unassigned. The native record retains the class selector, exact atoms,
 ordered reference tokens, sentinel presence, and complete witness span. Its
 point in millimetres is the coordinate tuple multiplied by 250. The reference
-lane has no assigned authored face or axial extent role.
+lane has no assigned authored face or axial extent role. No byte of the record
+has an assigned start, hand, or length role.
 
 For an admitted witness, the second complete type-`03` text frame supplies the
 nominal diameter when it is `M<diameter>_x_<pitch>` (also uppercase `X`), or

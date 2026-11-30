@@ -30,10 +30,9 @@ use cadmpeg_ir::design::ops::surface::{
 };
 use cadmpeg_ir::design::ops::swept::{Extrude, Primitive, PrimitiveShape, Rib};
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOptions, SheetOutput, SolidOutput, Targets, Thickness,
-    WallSide,
+    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, SolidOutput, Targets,
+    Thickness, WallSide,
 };
-use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
@@ -153,7 +152,7 @@ pub(super) fn state(
                 source_settings: NativeOptions::new(),
             })))
         }
-        Definition::SymbolicThread(value) => Stated::partly_read(symbolic_thread(value)),
+        Definition::SymbolicThread(value) => symbolic_thread(value),
         Definition::Thread | Definition::DetailedThread => Stated::partly_read(thread(
             unread(),
             ThreadSpec {
@@ -166,6 +165,7 @@ pub(super) fn state(
                 length: None,
                 modeled: None,
             },
+            NativeOptions::new(),
         )),
         Definition::StoredBrep | Definition::Brep | Definition::Snapshot => {
             stored(operation, StoredOrigin::Base {})
@@ -406,36 +406,33 @@ fn coincident<K: ConstructionKind>(subject: Subject, with: AnyConstruction) -> C
     )
 }
 
-fn pick(name: &str, resolved: Option<Vec<EntityRef>>) -> Option<Picked> {
+/// The codec's own name of a body or a face.
+pub(super) fn native_name(name: &str) -> Option<NativeName> {
+    Some(NativeName {
+        codec: cadmpeg_ir::codec_id!("nx"),
+        value: NativeNameValue::Text(NonBlankString::new(name)?),
+    })
+}
+
+fn pick(name: &str) -> Option<Picked> {
     Some(Picked {
         target: PickTarget::Native { within: None },
         context: None,
-        native: Some(NativeName {
-            codec: cadmpeg_ir::codec_id!("nx"),
-            value: NativeNameValue::Text(NonBlankString::new(name)?),
-        }),
+        native: Some(native_name(name)?),
         domain: None,
         witness: None,
-        resolved,
+        resolved: None,
     })
 }
 
 /// The selection that `native` names, with its picks where the decoder reads
-/// them. Picks with resolved entities are of the current geometry: the
-/// decoder finds those entities there, and an NX part stores no state that
-/// enters an operation.
+/// them.
 fn selected<O: MemberOrder>(native: &str, picks: Option<Vec<Picked>>) -> Selection<O> {
-    let picks = picks.and_then(|picks| Members::new(picks).ok());
-    let current = picks
-        .as_ref()
-        .is_some_and(|picks| picks.as_slice().iter().any(|pick| pick.resolved.is_some()));
     Selection {
-        at: if current {
-            Anchor::Current
-        } else {
-            Anchor::Input
-        },
-        picks: picks.map_or(Picks::Unread, Picks::Named),
+        at: Anchor::Input,
+        picks: picks
+            .and_then(|picks| Members::new(picks).ok())
+            .map_or(Picks::Unread, Picks::Named),
         native: vec![native.to_owned()].try_into().ok(),
     }
 }
@@ -444,9 +441,8 @@ fn faces_selection<O: MemberOrder>(faces: &FaceOperand) -> Selection<O> {
     match faces {
         FaceOperand::Unread => unread(),
         FaceOperand::Native(native) => selected(native, None),
-        FaceOperand::Resolved { faces, native } => {
-            let resolved = faces.iter().cloned().map(EntityRef::Face).collect();
-            selected(native, pick(native, Some(resolved)).map(|pick| vec![pick]))
+        FaceOperand::Resolved { native, .. } => {
+            selected(native, pick(native).map(|pick| vec![pick]))
         }
     }
 }
@@ -609,30 +605,47 @@ fn wall(value: PositiveLength, side: Option<ThickenSide>) -> Thickness {
     }
 }
 
-fn thread(face: cadmpeg_ir::design::selection::SetSelection, spec: ThreadSpec) -> FeatureOperation {
+fn thread(
+    face: cadmpeg_ir::design::selection::SetSelection,
+    spec: ThreadSpec,
+    native_options: NativeOptions,
+) -> FeatureOperation {
     FeatureOperation::Thread(Box::new(Thread {
         face,
         start: None,
         spec,
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     }))
 }
 
-/// A symbolic thread leaves the geometry as it is.
-fn symbolic_thread(value: &SymbolicThread) -> FeatureOperation {
-    thread(
-        faces_selection(&value.face),
-        ThreadSpec {
-            standard: value.standard.clone(),
-            major_diameter: value.diameter.map(Dimension::Literal),
-            minor_diameter: None,
-            pitch_diameter: None,
-            pitch: value.pitch.map(Dimension::Literal),
-            hand: None,
-            length: None,
-            modeled: Some(Dimension::Literal(false)),
-        },
+/// A symbolic thread leaves the geometry as it is. Its record assigns no
+/// start, hand, or length.
+fn symbolic_thread(value: &SymbolicThread) -> Stated {
+    let mut options = NativeOptions::new();
+    if let Some(mode) = &value.mode {
+        options.insert(
+            cadmpeg_ir::codec_name!("nx:mode"),
+            NativeOption::Text(Dimension::Literal(mode.clone())),
+        );
+    }
+    let read = value.diameter.is_some() && value.pitch.is_some() && value.standard.is_some();
+    Stated::new(
+        thread(
+            faces_selection(&value.face),
+            ThreadSpec {
+                standard: value.standard.clone(),
+                major_diameter: value.diameter.map(Dimension::Literal),
+                minor_diameter: None,
+                pitch_diameter: None,
+                pitch: value.pitch.map(Dimension::Literal),
+                hand: None,
+                length: None,
+                modeled: Some(Dimension::Literal(false)),
+            },
+            options,
+        ),
+        !read,
     )
 }
 
