@@ -149,6 +149,7 @@ fn an_encode_that_names_no_output_of_the_part_is_refused() {
     let error = SldprtCodec.plan(EncodeInput::new(&ir, None)).unwrap_err();
     let cadmpeg_ir::codec::write::EncodeError::OutputUnnamed {
         definition: unnamed,
+        ..
     } = error
     else {
         panic!("the part's output has no name, got {error}")

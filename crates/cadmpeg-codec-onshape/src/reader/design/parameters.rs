@@ -182,7 +182,7 @@ fn project_one<'a>(
                 .first()
                 .is_some_and(|factor| units.contains(&factor.symbol))
         }),
-        kind: ValueKind::Quantity(quantity),
+        kind: Some(ValueKind::Quantity(quantity)),
         definition: ParameterDefinition::Expression(match tree {
             Some(tree) => Expression::Neutral(Neutral(tree)),
             None => source(parameter, text),

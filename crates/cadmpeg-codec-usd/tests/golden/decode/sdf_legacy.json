@@ -53,7 +53,6 @@
         {
           "id": "usd:stage:occurrence#/Legacy",
           "name": "Legacy",
-          "native_ref": "/Legacy",
           "overrides": [],
           "prototype": "usd:stage:definition#/Legacy",
           "transform": [
@@ -90,7 +89,6 @@
           "id": "usd:stage:definition#/Legacy",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Legacy",
           "occurrences": [],
           "source_name": "Legacy",
           "storage": {
@@ -112,7 +110,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

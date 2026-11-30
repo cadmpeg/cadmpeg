@@ -51,8 +51,6 @@ mod thread_extent;
 mod thread_nominal_diameter;
 mod timeline;
 mod treatments;
-mod work_plane;
-mod work_point_binding;
 
 #[test]
 fn audit_regression_near_half_turn_retains_negative_axis() {

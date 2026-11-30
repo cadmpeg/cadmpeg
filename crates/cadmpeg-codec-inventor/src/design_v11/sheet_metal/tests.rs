@@ -472,7 +472,7 @@ fn sheet_metal_binds_projected_length_parameters() {
         owner: None,
         position: None,
         name: cadmpeg_core::text::NonBlankString::new("Thickness"),
-        kind: ValueKind::Quantity(Quantity::LENGTH),
+        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
         unit: None,
         definition: ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::Inventor,
@@ -606,7 +606,7 @@ fn style_factor_fallback_binds_the_decoded_unitless_parameter() {
         owner: None,
         position: None,
         name: cadmpeg_core::text::NonBlankString::new("KFactor"),
-        kind: ValueKind::Quantity(Quantity::REAL),
+        kind: Some(ValueKind::Quantity(Quantity::REAL)),
         unit: None,
         definition: ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::Inventor,

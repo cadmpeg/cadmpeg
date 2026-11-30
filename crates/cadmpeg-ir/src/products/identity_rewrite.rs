@@ -31,7 +31,7 @@ rewrite_enum!(JointOperands, []; {
 rewrite_record!(Occurrence, []; {id, prototype, transform, suppressed, visible, representation, overrides, name, native_ref});
 rewrite_record!(NestedOverride, []; {path, transform, suppressed, visible, representation});
 rewrite_record!(GeneratedFrom, []; {definition, configuration});
-rewrite_record!(Representation, []; {name, content, native_ref});
+rewrite_record!(Representation, []; {name, content});
 rewrite_enum!(RepresentationContent, []; {
     Listed(field0),
     Members(field0),

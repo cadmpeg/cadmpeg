@@ -92,9 +92,9 @@ pub(super) fn project(
             .as_ref()?;
         let parameter = design.get(parameter.id().as_str())?.as_ref()?;
         (parameter.kind
-            == cadmpeg_ir::design::units::ValueKind::Quantity(
+            == Some(cadmpeg_ir::design::units::ValueKind::Quantity(
                 cadmpeg_ir::design::units::Quantity::LENGTH,
-            ))
+            )))
         .then(|| Dimension::Parameter(parameter.id.clone()))
     };
     let mut projected = rules(
@@ -114,9 +114,9 @@ pub(super) fn project(
                     .and_then(Option::as_ref)
                     .filter(|parameter| {
                         parameter.kind
-                            == cadmpeg_ir::design::units::ValueKind::Quantity(
+                            == Some(cadmpeg_ir::design::units::ValueKind::Quantity(
                                 cadmpeg_ir::design::units::Quantity::REAL,
-                            )
+                            ))
                     })
                 {
                     rule.allowance = Some(BendAllowance::KFactor(Dimension::Parameter(

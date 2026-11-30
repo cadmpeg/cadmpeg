@@ -110,20 +110,28 @@ fn a_cache_takes_the_variant_the_history_stored() {
         history_value(
             Some(&number),
             Some(&length),
-            &ValueKind::Quantity(Quantity::REAL)
+            Some(&ValueKind::Quantity(Quantity::REAL))
         ),
         Some(HistoryValue::Length(Length::new(20.0).expect("length")))
     );
     assert_eq!(
-        history_value(Some(&number), None, &ValueKind::Quantity(Quantity::LENGTH)),
+        history_value(
+            Some(&number),
+            None,
+            Some(&ValueKind::Quantity(Quantity::LENGTH))
+        ),
         Some(HistoryValue::Length(Length::new(20.0).expect("length")))
     );
     assert_eq!(
-        history_value(Some(&number), None, &ValueKind::Quantity(Quantity::REAL)),
+        history_value(
+            Some(&number),
+            None,
+            Some(&ValueKind::Quantity(Quantity::REAL))
+        ),
         Some(HistoryValue::Real(FiniteReal::new(20.0).expect("finite")))
     );
     assert_eq!(
-        history_value(None, Some(&length), &ValueKind::Integer),
+        history_value(None, Some(&length), Some(&ValueKind::Integer)),
         None
     );
 }

@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sheet-metal edge flange and hem projection.
 
-use crate::design::edge_resolve::resolved_edge_flange_group;
+use crate::design::edge_resolve::arena::resolved_edge_flange_group;
 use crate::design::face_resolve::design_angle;
 use crate::design::feature_project::design_length;
 use crate::design::feature_project::design_positive_length;
 use crate::design::feature_project::merge_edge_selections;
 
-use crate::design::feature_project::unique_feature_match;
 use crate::design::feature_project::ProjectInputs;
 use crate::ids::native_stream;
 use crate::records::feature::scope::DesignParameterScope;
@@ -288,36 +287,7 @@ pub(super) fn project_edge_flange(
         {
             return Ok(None);
         }
-        let mut matching = inputs.sheet_metal_settings.iter().filter(|settings| {
-            native_stream(settings.id()) == Some(stream)
-                && settings.record_index == u64::from(operation.settings_record_index)
-                && settings.owner_record_index == u64::from(scope.record_index)
-        });
-        let settings = or_none!(matching.next());
-        if matching.next().is_some() || settings.mask != Some(0) {
-            return Ok(None);
-        }
-        let thickness = or_none!(settings.rule_thickness).get() * 10.0;
-        let mut selected = operation.selection.shape().edges();
-        let first = or_none!(selected.next());
-        let second = or_none!(selected.next());
-        if selected.next().is_some() {
-            return Ok(None);
-        }
-        let slot = |edge: &crate::records::feature::sheet_metal::DesignEdgeFlangeEdge| {
-            unique_feature_match(edge_operands.iter().filter(|operand| {
-                native_stream(&operand.id) == Some(stream)
-                    && operand.scope_record_index == scope.record_index
-                    && operand.record_index() == edge.operand_record_index()
-            }))?
-            .resolved_edge_slot
-        };
-        or_none!(crate::history::edge_flange::inside_radius_for_scope(
-            scope,
-            [or_none!(slot(first)), or_none!(slot(second))],
-            thickness,
-            inputs.histories,
-        ))
+        or_none!(operation.resolved_bend_radius)
     } else {
         or_none!(cadmpeg_ir::scalar::PositiveLength::new(
             operation.bend_radius.get() * 10.0
@@ -385,7 +355,7 @@ pub(super) fn project_hem(
     inputs: &ProjectInputs<'_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<cadmpeg_ir::features::FeatureDefinition>, CodecError> {
-    use crate::records::feature::sheet_metal::DesignHemParameterOwners;
+    use crate::records::feature::sheet_metal::{DesignHemGapForm, DesignHemParameterOwners};
     use cadmpeg_ir::features::sheet_metal_forms::{SheetMetalHemDirection, SheetMetalHemForm};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
@@ -503,7 +473,7 @@ pub(super) fn project_hem(
         return Ok(None);
     };
 
-    let edges = crate::design::edge_resolve::resolved_hem_edge_group(
+    let edges = crate::design::edge_resolve::arena::resolved_hem_edge_group(
         edge_group,
         groups,
         edge_operands,
@@ -513,31 +483,13 @@ pub(super) fn project_hem(
         ctx,
     )?;
 
-    let edge_slot = match unique_feature_match(edge_operands.iter().filter(|operand| {
-        native_stream(&operand.id) == native_stream(&edge_group.id)
-            && operand.scope_record_index == edge_group.scope_record_index
-            && operand.record_index() == operation.edge_operand_record_index()
-    })) {
-        Some(operand) => crate::design::edge_resolve::resolved_hem_edge_slot(
-            operand,
-            crate::history::history_states::effective_scope_previous_history_state_id(
-                scope, histories,
-            ),
-        ),
-        None => None,
-    };
-    let gap_length_form = edge_slot.and_then(|edge_slot| {
-        crate::history::hem_gap_forms::hem_gap_length_form_for_scope(scope, edge_slot, histories)
-    });
-    let form = match (form, gap_length_form) {
-        (
-            SheetMetalHemForm::GapLength { gap: _, length },
-            Some(crate::history::hem_gap_forms::HemGapLengthForm::Flat),
-        ) => SheetMetalHemForm::Flat { length },
-        (
-            SheetMetalHemForm::GapLength { gap, length },
-            Some(crate::history::hem_gap_forms::HemGapLengthForm::Open),
-        ) => SheetMetalHemForm::Open { gap, length },
+    let form = match (form, operation.gap_form) {
+        (SheetMetalHemForm::GapLength { gap: _, length }, Some(DesignHemGapForm::Flat)) => {
+            SheetMetalHemForm::Flat { length }
+        }
+        (SheetMetalHemForm::GapLength { gap, length }, Some(DesignHemGapForm::Open)) => {
+            SheetMetalHemForm::Open { gap, length }
+        }
         (form, _) => form,
     };
     let direction = if operation.flipped {

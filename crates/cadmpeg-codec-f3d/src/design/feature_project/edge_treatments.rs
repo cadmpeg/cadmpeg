@@ -3,7 +3,7 @@
 
 use crate::design::feature_project::chamfer;
 
-use crate::design::edge_resolve::resolved_edge_treatment_group_with_corners;
+use crate::design::edge_resolve::arena::resolved_edge_treatment_group_with_corners;
 use crate::design::face_resolve::design_angle;
 use crate::design::feature_project::design_positive_length;
 use crate::design::feature_project::full_round_fillet_source;

@@ -1291,6 +1291,10 @@ pub(crate) enum AnnotationRuntimeType {
     DrawViewSymbol,
     /// The `TechDraw::DrawViewSymbolPython` runtime type.
     DrawViewSymbolPython,
+    /// The `TechDraw::DrawViewImage` runtime type.
+    DrawViewImage,
+    /// The `TechDraw::DrawViewImagePython` runtime type.
+    DrawViewImagePython,
     /// The `TechDraw::DrawWeldSymbol` runtime type.
     DrawWeldSymbol,
     /// The `TechDraw::DrawWeldSymbolPython` runtime type.
@@ -1315,9 +1319,18 @@ impl AnnotationRuntimeType {
             Self::DrawLeaderLinePython => "TechDraw::DrawLeaderLinePython",
             Self::DrawViewSymbol => "TechDraw::DrawViewSymbol",
             Self::DrawViewSymbolPython => "TechDraw::DrawViewSymbolPython",
+            Self::DrawViewImage => "TechDraw::DrawViewImage",
+            Self::DrawViewImagePython => "TechDraw::DrawViewImagePython",
             Self::DrawWeldSymbol => "TechDraw::DrawWeldSymbol",
             Self::DrawWeldSymbolPython => "TechDraw::DrawWeldSymbolPython",
         }
+    }
+
+    pub(crate) const fn is_dimension(self) -> bool {
+        matches!(
+            self,
+            Self::DrawViewDimension | Self::DrawViewDimExtent | Self::LandmarkDimension
+        )
     }
 
     pub(crate) fn from_label(label: &str) -> Option<Self> {
@@ -1336,6 +1349,8 @@ impl AnnotationRuntimeType {
             "TechDraw::DrawLeaderLinePython" => Some(Self::DrawLeaderLinePython),
             "TechDraw::DrawViewSymbol" => Some(Self::DrawViewSymbol),
             "TechDraw::DrawViewSymbolPython" => Some(Self::DrawViewSymbolPython),
+            "TechDraw::DrawViewImage" => Some(Self::DrawViewImage),
+            "TechDraw::DrawViewImagePython" => Some(Self::DrawViewImagePython),
             "TechDraw::DrawWeldSymbol" => Some(Self::DrawWeldSymbol),
             "TechDraw::DrawWeldSymbolPython" => Some(Self::DrawWeldSymbolPython),
             _ => None,
